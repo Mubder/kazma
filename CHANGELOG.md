@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## Memory benchmarks: dev 200 written as Kazma writes it (2026-11-28)
+
+- The 200 dev questions of LongMemEval now have their weekly summaries,
+  roll-ups and nightly merge written by the product's own code, on top of
+  the facts its deep pass wrote (the memory plan's W6 step 5c, W9's first
+  use). Answered from Kazma's recall block: 0.765 with everything written,
+  against 0.67 from the conversations alone on the same run (reader
+  qwen3.7-plus; judges qwen3.8-flash and qwen3.7-plus). Multi-session
+  questions: 0.64 against 0.38. The summaries cost $3.52 (5,398 calls),
+  the answers about $0.93.
+- The fact and summary writers take the report split's 300 questions too,
+  and refuse them without a logged reason (`--look`), as the answer step
+  always did.
+
 ## Spaces: Kazma's own database has one answer (2026-11-27)
 
 - Memory's copies on Postgres (the mirror and pgvector) now know Kazma's own

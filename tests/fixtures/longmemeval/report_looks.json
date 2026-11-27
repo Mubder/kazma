@@ -11,6 +11,18 @@
    "reason": "W0 starting numbers, the same look (the first run was stopped while embedding, before it asked any question)",
    "commit": "f1c0f0617b600aef0a000dd54148da53414efad9",
    "command": "retrieve"
+  },
+  {
+   "date": "2026-11-27",
+   "reason": "W9: the report split written the product's way (deep pass on every round, qwen3.8-flash, as dev), answered once; owner's Qwen budget 27 Nov",
+   "commit": "714f4d2ae7cbd70382b7fbcfd3bb8b97fb5e55ac",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-27",
+   "reason": "W9: the same extraction resumed with 32 questions at once (8 were too slow); no score read",
+   "commit": "714f4d2ae7cbd70382b7fbcfd3bb8b97fb5e55ac",
+   "command": "facts-pilot extract --label w9-report-qwen"
   }
  ]
 }

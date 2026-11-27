@@ -420,7 +420,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--data", required=True, type=Path, help="the folder LongMemEval was downloaded into")
     p.add_argument("--facts", required=True, help="the facts run its stores are copied from (facts-pilot/RUN)")
     p.add_argument("--label", required=True, help="the written run's name (cache/written/LABEL)")
-    p.add_argument("--questions", choices=("pilot", "dev"), default="pilot")
+    p.add_argument("--questions", choices=pilot.QUESTION_SETS, default="pilot")
+    p.add_argument("--look", default=None, help="with --questions report: why (the look is logged)")
     p.add_argument("--model", default="qwen3.8-flash")
     p.add_argument("--base-url", default="", help="the model's OpenAI-shaped address (not for --evidence)")
     p.add_argument("--key-env", default="DASHSCOPE_API_KEY")
@@ -444,6 +445,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {args.evidence}: {len(made['questions'])} questions, "
               f"{sum(r['changed'] for r in made['questions'])} blocks changed")
         return 0
+    # The report split is looked at only with a reason, logged before
+    # anything is read or asked (§2.2).
+    bench.log_look(args.questions, args.look, f"written --facts {args.facts} --label {args.label}")
     if not args.base_url:
         p.error("--base-url is needed to write")
     if args.stop_usd is not None and not args.prices:
