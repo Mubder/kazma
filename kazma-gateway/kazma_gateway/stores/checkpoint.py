@@ -721,10 +721,10 @@ async def create_checkpoint_manager(
         raise ValueError(f"a checkpoint store is Postgres (as set up) or sqlite, not {backend!r}")
     if backend is None and use_postgres():
         try:
-            from kazma_core.checkpoints_pg import open_postgres_checkpointer
+            from kazma_core.checkpoints_pg import CHAT_APPS_POOL_MAX, open_postgres_checkpointer
             from kazma_core.db.backend import get_database_url
 
-            saver = await open_postgres_checkpointer(get_database_url() or "", max_size=10)
+            saver = await open_postgres_checkpointer(get_database_url() or "", max_size=CHAT_APPS_POOL_MAX)
             manager = CheckpointManager(saver)  # type: ignore[arg-type]
             logger.info(
                 "[Checkpoint] CheckpointManager using AsyncPostgresSaver (multi-replica)"

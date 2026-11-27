@@ -1066,10 +1066,10 @@ class KazmaAgent:
                 from kazma_core.db.backend import get_database_url, is_postgres
 
                 if is_postgres():
-                    from kazma_core.checkpoints_pg import open_postgres_checkpointer
+                    from kazma_core.checkpoints_pg import AGENT_POOL_MAX, open_postgres_checkpointer
 
                     self._checkpointer = await open_postgres_checkpointer(
-                        get_database_url() or "", max_size=8
+                        get_database_url() or "", max_size=AGENT_POOL_MAX
                     )
                     logger.info("KazmaAgent checkpointer: AsyncPostgresSaver")
             except Exception as exc:

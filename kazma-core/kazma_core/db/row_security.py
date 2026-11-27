@@ -1033,10 +1033,15 @@ class Proof:
     findings: list[Finding] = field(default_factory=list)
     strays: list[StrayRows] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    #: Memory's copies in this database against the local rows' own space
+    #: (step 6; 0b delta review L-b): each a reason the lock must not arm.
+    copies: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def holds(self) -> bool:
-        return not self.failed and not self.strays and not any(f.blocking for f in self.findings)
+        return (not self.failed and not self.strays and not self.copies
+                and not any(f.blocking for f in self.findings))
 
 
 #: A space no registry holds (not a valid space id, so never one): the proof
@@ -1099,11 +1104,34 @@ def _space_checks(conn: Any, owner_counts: dict[str, int], all_rules: dict[str, 
     return failed
 
 
+def _compare_memory_copies(proof: Proof, cur: Any, known: Iterable[str]) -> None:
+    """Memory's copies in this database against the local rows' own space
+    (``memory.copy_spaces``; step 6, 0b delta review L-b): a mismatch, a
+    local memory of no space, or a copy whose address cannot be told is a
+    reason not to arm. Memory is an optional part."""
+    import sqlite3
+
+    try:
+        from kazma_core.memory.copy_spaces import compare_copies
+    except ImportError:
+        return
+    try:
+        found = compare_copies(cur, known)
+    except sqlite3.Error as exc:
+        proof.copies.append(f"the local memory store could not be read ({type(exc).__name__}): its rows' "
+                            "spaces were not compared with their copies'")
+        return
+    proof.copies += found.problems
+    proof.notes += found.notes
+
+
 def prove(url: str, known: Iterable[str], *, vector_table: str | None = None) -> Proof:
     """Whether the lock holds in the database at *url*, read-only.
 
     The catalog equals the rules (:func:`check`), every row's space is known
-    (:func:`space_rows`), and on a connection as the space role each space's
+    (:func:`space_rows`), memory's copies here name each row's space as its
+    local row does and every local memory is a space's
+    (``memory.copy_spaces``, step 6), and on a connection as the space role each space's
     table is under row security, raises with no space set, and shows nothing
     of a space that does not exist while its owner counts its rows. The
     install's tables are refused to it. Nothing is written: the space
@@ -1113,6 +1141,7 @@ def prove(url: str, known: Iterable[str], *, vector_table: str | None = None) ->
     """
     import psycopg
 
+    known = set(known)
     table = vector_table if vector_table is not None else _configured_vector_table()
     all_rules = rules(table)
     proof = Proof(findings=check(url, vector_table=table or ""), strays=space_rows(url, known, vector_table=table or ""))
@@ -1128,6 +1157,7 @@ def prove(url: str, known: Iterable[str], *, vector_table: str | None = None) ->
     with _owner_connect(url, autocommit=True) as conn, conn.cursor() as cur:
         counts = {t: int(_one(cur, f"SELECT count(*) FROM {_quoted(t)}"))  # noqa: S608  # nosec B608 - a rule's table, quoted
                   for t in _present(cur, all_rules)}
+        _compare_memory_copies(proof, cur, known)
     try:
         with _space_connect(url) as conn:
             proof.failed += _space_checks(conn, counts, all_rules)
@@ -1154,10 +1184,38 @@ def armed() -> bool:
 
 
 def _arm(value: bool = True) -> None:
-    """Arm (or disarm) the second lock in this process: tests now, the
-    server's start in step 6, after :func:`apply` and :func:`prove`."""
+    """Arm (or disarm) the second lock in this process, with no question
+    asked: the tests' seam. The product arms through :func:`arm` and
+    disarms through :func:`disarm` (``db.second_lock``)."""
     global _armed
     _armed = value
+
+
+class ArmingRefused(RuntimeError):
+    """The second lock may not be armed now (S4-01 step 6)."""
+
+
+def arm() -> None:
+    """Arm the second lock in this process: only with Spaces enforced by its
+    stored switch (S4-01 step 6). With Spaces off every request is the
+    owner's and work names no space, so armed every unbound statement would
+    be refused for the life of the process (step 3 review M3). Called at
+    the server's start by ``db.second_lock.arm_at_start``, after
+    :func:`apply` and :func:`prove`; raises :class:`ArmingRefused`."""
+    from kazma_core.spaces.scope import enforced_by_switch
+
+    if not enforced_by_switch():
+        raise ArmingRefused("Spaces is not enforced: the second lock arms only once Spaces is on")
+    _arm(True)
+
+
+def disarm() -> bool:
+    """Disarm the second lock in this process; whether it was armed. Spaces
+    switched off at run time does it (``db.second_lock``): from then on
+    every checkout is the install's, as before Spaces."""
+    was = _armed
+    _arm(False)
+    return was
 
 
 def _refusal_base() -> type:

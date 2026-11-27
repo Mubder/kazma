@@ -496,8 +496,18 @@ def _second_lock_note() -> list[str]:
         found = row_security.check(url)
     except (psycopg.Error, OSError) as exc:
         return [f"Spaces' second lock on Postgres could not be read ({type(exc).__name__})."]
-    head = ("Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is not "
-            "armed: the first lock holds alone.")
+    from kazma_core.db import second_lock
+
+    if second_lock.wanted():
+        head = (f"Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is asked "
+                f"for ({second_lock.SWITCH}=1): it arms at Kazma's next start once Spaces is on, its rules are in "
+                "place and the proof holds; the log says '[spaces] the second lock is armed', or why not.")
+    else:
+        head = ("Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is not "
+                "armed: the first lock holds alone. To arm it before a second person joins: the role "
+                f"{row_security.SPACE_ROLE} (kazma setup postgres), python scripts/row_security.py apply and prove, "
+                f"then {second_lock.SWITCH}=1 in the install's .env and a reload when idle, with Spaces on "
+                "(the Spaces guide, 'The second lock on Postgres').")
     role = [f for f in found if f.subject == row_security.SPACE_ROLE]
     if role:
         return [f"{head} It needs the role {row_security.SPACE_ROLE} ({role[0].problem}): {role[0].fix}."]

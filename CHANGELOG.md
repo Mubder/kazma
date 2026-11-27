@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## Spaces: the second lock can be switched on (2026-11-27)
+
+- When Kazma's database is Postgres, `KAZMA_PG_ROW_SECURITY=1` in `.env`
+  switches on Spaces' second lock: each space's rows are held apart by the
+  database as well as by Kazma's own code. It arms only when Kazma starts,
+  and only with Spaces on. Before arming, Kazma puts the rules in place,
+  proves them and checks that its connections fit the server's limit. If
+  anything is missing it stays unarmed, says why in the log and shows an
+  alert. Nothing changes on an install that does not set the variable.
+- The proof now also compares memory's copies on that database with the
+  memories they copy. A copy kept under another space, or a memory kept
+  under an older tenant that is not a space, stops the arming: with the
+  lock armed, forgetting such a memory would have reported a copy erased
+  while the copy stayed.
+- Switching Spaces off while the lock is armed disarms it at once.
+  Without this, every piece of work that names no space would have been
+  refused until a restart.
+- A restore of the shared tables takes the lock's rights on them. The first
+  statement refused for that makes Kazma put the rights back by itself; if
+  it cannot, an alert says so.
+- A memory copy on another server that is down now reads as that server's
+  outage, not as a refusal: recall goes on without it.
+- `kazma doctor`, `kazma spaces migrate --check` and the Spaces guide say
+  how to arm and disarm the lock.
+
 ## Spaces: Kazma's own database has one answer (2026-11-27)
 
 - Memory's copies on Postgres (the mirror and pgvector) now know Kazma's own

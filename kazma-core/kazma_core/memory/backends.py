@@ -722,7 +722,7 @@ class PgvectorBackend:
                 self._kazmas_database = kazmas
         from kazma_core.memory.state_backend import _armed_door
 
-        held = _armed_door(kazmas)
+        held = _armed_door(kazmas, store="pgvector", dsn=self._dsn)
         if held is not None:
             return held
         if kazmas:

@@ -200,6 +200,12 @@ CATALOG: tuple[_Entry, ...] = (
          page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
          "حفظ الإعدادات لا يدوم", page=_SYSTEM),
+    # Spaces' second lock (S4-01 step 6, db/second_lock.py): wanted and not
+    # armed at a start; armed, and the space role's rights not put back.
+    _ops("spaces.second_lock_not_armed", "error", "Spaces' second lock is not armed",
+         "القفل الثاني للمساحات غير مُفعَّل", page=_SYSTEM),
+    _ops("spaces.second_lock_not_in_place", "error", "Spaces' second lock lost its rights",
+         "فقد القفل الثاني للمساحات صلاحياته", page=_SYSTEM),
     # -- backups --------------------------------------------------------------------
     _ops("backup.restic_passphrase_missing", "critical", "Encrypted snapshots are skipped: no restic passphrase",
          "تُتخطّى اللقطات المشفّرة: لا توجد كلمة مرور restic", page=_BACKUP),

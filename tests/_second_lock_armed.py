@@ -75,3 +75,33 @@ def _second_lock_armed_again() -> None:
     that is not the armed one."""
     if ARMED:
         _in_place_and_armed(_url())
+
+
+def in_place_changed(before: bool, after: bool, test: str) -> str:
+    """Why a test that left the process's "rules in place" flag changed
+    fails, or "" (S4-01 step 6). Left set, the next test that makes a table
+    -- a checkpointer's setup -- puts the second lock's rules into the shared
+    test database, and a later drop of the role (the remove file's drill)
+    fails there: the first armed run of step 6 found it."""
+    if before == after:
+        return ""
+    return (f"{test} left row_security's 'rules in place' {after} (it was {before}): patch it "
+            "(monkeypatch.setattr(row_security, '_in_place', ...)) or give it back; a later table would get "
+            "the rules in the shared test database")
+
+
+@pytest.fixture(autouse=True)
+def _rules_in_place_kept(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Each test against a real database gives the flag back as it found it."""
+    if (os.environ.get("KAZMA_TEST_ALLOW_REAL_DB") or "") != "1":
+        yield
+        return
+    from kazma_core.db import row_security
+
+    before = row_security.in_place()
+    yield
+    why = in_place_changed(before, row_security.in_place(), request.node.nodeid)
+    if why:
+        row_security._mark_in_place(before)
+        pytest.fail(why)
+

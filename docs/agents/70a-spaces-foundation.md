@@ -292,13 +292,12 @@ an install with one account behaves as before.
   test starts says its own. A test that pins how an install reads with the
   lock not armed says so (`not_armed`; every arm or disarm in the tests is
   `not_armed` or `lock_armed`, `tests/test_armed_state_declared.py`): Spaces
-  off as before -- which holds armed only by step 6's requirement that the
-  lock is armed only with Spaces enforced and switching Spaces off disarms
-  or is refused -- step 1's
+  off as before (`spaces_off`, which holds armed by step 6: the lock arms
+  only with Spaces enforced and switching Spaces off disarms it) -- step 1's
   report mode, the first lock's controls, a database of a test's own that
   never had the rules, the mirror's own connections, and a restore of the
   shared tables while running, which takes the space role's rights until a
-  whole `apply` (step 6's to handle). A disarmed test's armed answer is
+  whole `apply` (step 6 puts them back). A disarmed test's armed answer is
   pinned beside it where it matters: armed, a delete of a fact kept under
   another space reads gone and the copy stays (`tests/test_pg_armed_flows.py`),
   the answer step 6's arming proof stands in for. The armed run found two
@@ -319,6 +318,50 @@ an install with one account behaves as before.
   them; the same outcomes, warnings and rows, while the sweeps changed rows
   of every space; the control, a sweep with its install declaration taken
   away, is seen).
+- **Arming the second lock** (S4-01 step 6, `db/second_lock.py`):
+  - **At start only, only with Spaces enforced.** `arm_at_start` runs once
+    in the server's start, right after the Spaces switch is read, and only
+    when the owner's switch `KAZMA_PG_ROW_SECURITY=1` asks for it: Postgres,
+    Spaces enforced by its stored switch (`scope.enforced_by_switch`, never
+    `as_if_enforced`), a whole `apply` (backfill included), `prove`
+    holding, and the connection budget fitting; then `row_security.arm()`,
+    the product's only way to arm (it refuses with Spaces off; `_arm` is the
+    tests' seam, and a gate refuses any other arm in the product). Anything
+    missing: not armed, a WARNING and the alert
+    `spaces.second_lock_not_armed` (decision 3's open problem). Never later
+    in a running process (review M7).
+  - **Spaces switched off disarms it** (`identity.prime_enforcement` ->
+    `second_lock.spaces_switched_off`): with Spaces off nothing is bound, so
+    armed every unbound checkout would be refused for the process's life
+    (step 3 review M3). Not refused instead: the switch is a settings write,
+    other processes make it too, and this process only follows it. So an
+    install with Spaces off is never armed, which is what the tests of
+    "Spaces off, as before" rest on (`tests/_as_request.spaces_off`; a gate
+    keeps them saying it).
+  - **The proof compares memory's copies** (`memory/copy_spaces.py`): for
+    the mirror and pgvector in Kazma's own database (told by identity), a
+    row kept under another space than its local row's, a local memory of
+    no space (`telegram:42`), or a copy whose address cannot be told
+    refuses to arm (0b delta review L-b, section 15 I). Every space table
+    memory makes is compared (gate).
+  - **A restore while armed**: a refused right (`42501`) on a space half,
+    or the mirror's "went back" probe, starts one look (a thread, at most
+    once a minute): `check`, and a whole `apply` when something is missing;
+    not put back, the alert `spaces.second_lock_not_in_place`. Every space
+    half's checkout hands its driver errors to `space_right_refused` (gate).
+  - **A memory store's own outage**: armed, a mirror or pgvector whose
+    address was not told because a server did not answer
+    (`availability.identity_away`) raises that outage
+    (`state_backend._store_away`), never `_UntoldDatabase`; a server that
+    answered and could not tell is still the refusal (gate).
+  - **The budget**: the shared pool, the two checkpointers' pools
+    (`CHAT_APPS_POOL_MAX` 10, `AGENT_POOL_MAX` 8), each with a space half as
+    large, the mirror's own pool when it is on Kazma's server in another
+    database, and 10 for other sign-ins, against `max_connections` less
+    the reserved slots and other databases' connections: refused when over,
+    with the numbers. Every pool the product makes is counted, its size by
+    name (gate). Tests: `tests/test_second_lock_arming.py`,
+    `tests/test_pg_second_lock_arming.py`.
 - **The identity store** (`spaces/identity.py`): accounts, spaces and
   memberships in one document (`identity.REGISTRY_KEY`) changed only by
   `update_registry`, one `atomic_update` per change. The owner

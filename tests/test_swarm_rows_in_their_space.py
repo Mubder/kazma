@@ -29,7 +29,7 @@ from kazma_core.swarm.engine import STORE_UNAVAILABLE, SwarmEngine
 from kazma_core.swarm.task import TaskResult
 from kazma_core.swarm.task_store import TaskStore
 
-from tests._as_request import not_armed, own
+from tests._as_request import own, spaces_off
 from tests._no_models import keep_models_out
 from tests._space_door import Calls, watched
 
@@ -266,7 +266,7 @@ def test_the_owners_list_has_the_tasks_of_before_spaces(store: Any, b: str) -> N
 
 
 def test_off_the_list_is_every_tasks_as_before(store: Any, b: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    not_armed(monkeypatch)  # Spaces off: the unbound list of every task, as before
+    spaces_off(monkeypatch)  # the unbound list of every task, as before
     kind, made = _before_and_after(store, b)
     assert _listed(store, kind) == {t.id for t in made.values()}
     assert _listed(store, kind, tenant_id=b) == {made["b"].id}, "a filter asked for is kept"
@@ -449,7 +449,7 @@ def test_new_work_of_no_space_is_refused_never_the_owners(store: Any, monkeypatc
 
 
 def test_off_work_of_no_tenant_runs_as_before(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    not_armed(monkeypatch)  # Spaces off: work dispatched with nothing bound runs as before
+    spaces_off(monkeypatch)  # work dispatched with nothing bound runs as before
     result, ran, (_engine_, task) = _dispatched(store, monkeypatch, None)
     assert result.status == "success" and ran == [None]
     assert own(store).get_task(task.id).metadata["tenant_id"] == "default"
@@ -575,7 +575,7 @@ def test_a_refused_task_is_said_to_be_refused(store: Any, a: str, monkeypatch: p
 
 
 def test_off_every_unrecorded_task_is_said_as_before(store: Any, a: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    not_armed(monkeypatch)  # Spaces off: an error reads as before (step 3 review M3)
+    spaces_off(monkeypatch)  # an error reads as before (step 3 review M3)
     result = _refused_admission(store, a, monkeypatch, NoSpaceBound("no space is bound"))
     assert (result.metadata["code"], result.metadata["retryable"]) == (STORE_UNAVAILABLE, True)
 
@@ -627,7 +627,7 @@ def test_every_other_failure_warns_as_before(monkeypatch: pytest.MonkeyPatch, tm
                                              caplog: pytest.LogCaptureFixture, on: bool) -> None:
     monkeypatch.setattr(scope, "_enforced", on)
     if not on:
-        not_armed(monkeypatch)  # Spaces off: an error reads as before (step 3 review M3)
+        spaces_off(monkeypatch)  # an error reads as before (step 3 review M3)
     caplog.set_level("WARNING", logger="kazma_core.swarm.task_store")
     _made_on_postgres(monkeypatch, tmp_path, ConnectionError("away") if on else NoSpaceBound("refused"))
     assert "Postgres schema update failed" in caplog.text

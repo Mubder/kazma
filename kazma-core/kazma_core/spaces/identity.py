@@ -917,7 +917,12 @@ def prime_enforcement() -> bool:
     from kazma_core.spaces import scope
 
     try:
-        set_enforced(enforcement_enabled())
+        if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
+            # Switched off while this process runs: Spaces' second lock, armed
+            # only with Spaces on, is disarmed with it (S4-01 step 6).
+            from kazma_core.db import second_lock
+
+            second_lock.spaces_switched_off()
     except IdentityUnavailable:
         logger.warning(
             "[identity] the Spaces switch could not be read; this process keeps "

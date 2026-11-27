@@ -214,6 +214,11 @@ _IDENTITIES_LOCK = threading.Lock()
 UNTOLD_FOR_SECONDS = 30.0
 #: Address -> the clock reading before which it is not read again.
 _UNTOLD: dict[str, float] = {}
+#: The addresses whose last identity read failed because their server did
+#: not answer (``is_outage``): told apart from a server that answered and
+#: would not say (S4-01 step 6: a memory store elsewhere that is down is its
+#: own outage, never a space refusal).
+_UNTOLD_AWAY: set[str] = set()
 
 
 def _first(cur: Any, sql: str) -> Any:
@@ -269,11 +274,26 @@ def server_identity(dsn: str, *, timeout: float = 5.0) -> tuple[str, str, str] |
         logger.debug("[db] a database's identity could not be read: %s", type(exc).__name__)
         with _IDENTITIES_LOCK:
             _UNTOLD[dsn] = _clock() + UNTOLD_FOR_SECONDS
+            if is_outage(exc):
+                _UNTOLD_AWAY.add(dsn)
+            else:
+                _UNTOLD_AWAY.discard(dsn)
         return None
     with _IDENTITIES_LOCK:
         _IDENTITIES[dsn] = found
         _UNTOLD.pop(dsn, None)
+        _UNTOLD_AWAY.discard(dsn)
     return found
+
+
+def identity_away(dsn: str | None) -> bool:
+    """Whether *dsn*'s identity was last not read because its server did not
+    answer (an outage of that server), as opposed to a server that answered
+    and could not tell. No I/O: what :func:`server_identity` last found."""
+    if not dsn:
+        return False
+    with _IDENTITIES_LOCK:
+        return dsn in _UNTOLD_AWAY and dsn not in _IDENTITIES
 
 
 def _same_identity(theirs: tuple[str, str, str], mine: tuple[str, str, str], *,
@@ -501,6 +521,7 @@ def reset() -> None:
     with _IDENTITIES_LOCK:
         _IDENTITIES.clear()
         _UNTOLD.clear()
+        _UNTOLD_AWAY.clear()
 
 
 # ── the prober ───────────────────────────────────────────────────────────

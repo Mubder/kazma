@@ -331,6 +331,69 @@ of who is in which, so a restore puts every chat back in its space.
   the machine is restic's encrypted copy. The plain copies (a cloud
   provider's zip, an rclone folder) are refused and the backup says so.
 
+## The second lock on Postgres
+
+When Kazma's database is Postgres, a second lock can hold each space's rows
+apart in the database itself: a statement that forgot to name its space
+reads and changes the rows of the space it runs in, and nothing of another
+space's. Kazma's own checks are the first lock; this one is there for the
+day one of them is missing. It is off until you switch it on, and it arms
+only at Kazma's start, only with Spaces on. Switch it on before a second
+person joins.
+
+1. **Spaces on.** `kazma spaces migrate --check` lists what must hold;
+   `kazma spaces migrate --switch-on` turns Spaces on once it does. Reload
+   Kazma when it is idle.
+2. **The role.** `kazma setup postgres` (a second run checks and repairs)
+   makes the role `kazma_space` from `deploy/postgres/kazma_app_role.sql`:
+   it cannot sign in and owns nothing. On a database you set up yourself,
+   run that file as the superuser.
+3. **The rules, and their proof.** When Kazma is idle:
+
+   ```bash
+   python scripts/row_security.py apply
+   python scripts/row_security.py prove
+   ```
+
+   `apply` asks first, then puts a rule on every Kazma table and gives each
+   chat's saved state its space. `prove` reads only: every table holds its
+   rule, every row belongs to a space Kazma knows, a statement with no space
+   is refused, and memory's copies on this database name each memory's own
+   space. It must end with "The lock holds." If not, it lists each row or
+   table to fix first (move or forget memories kept under an older tenant
+   such as `telegram:42`).
+4. **The switch.** Add `KAZMA_PG_ROW_SECURITY=1` to the install's `.env`
+   and reload Kazma when it is idle. At the start Kazma runs `apply` and
+   the proof again, checks that its connections fit the server's
+   `max_connections` (each pool gets a second half as large, about 66
+   connections with the defaults), and arms. The log says
+   `[spaces] the second lock is armed`; if something is missing it says
+   why, and the alert "Spaces' second lock is not armed" shows on the
+   Dashboard with the reason. `kazma doctor` shows the switch, the role and
+   the rules.
+
+`kazma spaces migrate --check` names the second lock in a note, never as a
+precondition: an install whose database is SQLite keeps the first lock
+alone, which is the one every install has.
+
+While it is armed:
+
+- **Switching Spaces off disarms it at once.** It arms again only at a
+  start with Spaces on.
+- **A restore of the shared tables** takes the role's rights (a dump never
+  carries them). The first refused statement makes Kazma put them back by
+  itself; if it cannot, the alert "Spaces' second lock lost its rights"
+  says why.
+- **A memory copy on another server that is down** is said as that
+  server's outage; recall goes on without it.
+
+To disarm it, remove the line from `.env` (or set it to `0`) and reload.
+To take it out for good, run `deploy/postgres/kazma_space_role_remove.sql`
+as the superuser: Kazma signs in as the tables' owner, whom the rules never
+held, so nothing it reads or writes changes. `kazma ask`, `kazma acp`,
+`kazma mcp` and the scripts are not armed: they run as the install, as
+before.
+
 ## What Spaces does not promise
 
 - **Spaces keeps people who use Kazma apart. It does not keep anything from

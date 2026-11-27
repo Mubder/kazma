@@ -147,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
             _print_strays(proof.strays)
             for failure in proof.failed:
                 print(f"  [FAILED] {failure}")
+            for problem in proof.copies:
+                print(f"  [MEMORY] {problem}")
+            for note in proof.notes:
+                print(f"  [note] {note}")
             print("The lock holds." if proof.holds else "The lock does not hold: it must not be armed.")
             return 0 if proof.holds else 1
         if not args.yes:
