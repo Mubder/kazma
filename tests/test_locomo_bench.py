@@ -1,0 +1,214 @@
+"""LoCoMo the product's way (the memory plan's W9, ``scripts/locomo_bench.py``),
+on a small conversation of our own in LoCoMo's shape, with a scripted model:
+no dataset text, no model call, no embedder.
+
+* The speakers' mapping (decision 1, written before the first run): each
+  conversation is a shared space of its two speakers and an asker; each
+  message is a turn by its speaker, written by the real quick pass and the
+  product's deep-pass task, and "I" is filed under the speaker's own entry.
+  Control: the same messages in a personal space file both people's "I" as
+  the one ``user``, the mix the mapping exists to prevent.
+* The recall block, asked by the asker, names both speakers and shows no
+  fact as "user".
+* The scored questions: the adversarial category left out; the audit's
+  answer taken only where its error changes the answer (a wrong citation,
+  the control, keeps the original); a judge asked for the audited answer
+  only where it differs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import sys
+from datetime import UTC
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def locomo():
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import locomo_bench
+    finally:
+        sys.path.pop(0)
+    return locomo_bench
+
+
+SARA_HOME = "I live in Lisbon these days."
+OMAR_JOB = "I work as a dentist at a small clinic."
+
+
+def _conversation() -> dict:
+    return {
+        "sample_id": "conv-test",
+        "conversation": {
+            "speaker_a": "Sara", "speaker_b": "Omar",
+            "session_1_date_time": "1:00 pm on 8 May, 2023",
+            "session_1": [
+                {"speaker": "Sara", "dia_id": "D1:1", "text": SARA_HOME},
+                {"speaker": "Omar", "dia_id": "D1:2", "text": OMAR_JOB},
+                {"speaker": "Sara", "dia_id": "D1:3", "text": "Look at this!", "blip_caption": "a red bicycle"},
+            ],
+            "session_2_date_time": "9:30 am on 20 May, 2023",
+            "session_2": [{"speaker": "Omar", "dia_id": "D2:1", "text": "We adopted a puppy named Biscuit."}],
+        },
+        "qa": [
+            {"question": "Where does Sara live?", "answer": "Porto", "evidence": ["D1:1"], "category": 4},
+            {"question": "What does Omar do?", "answer": "dentist", "evidence": ["D1:2"], "category": 4},
+            {"question": "When did Omar adopt a puppy?", "answer": "May 2023", "evidence": ["D2:1"], "category": 2},
+            {"question": "What is Sara's dog called?", "evidence": ["D2:1"], "category": 5,
+             "adversarial_answer": "Biscuit"},
+        ],
+    }
+
+
+def _audit(folder: Path) -> None:
+    (folder / "audit").mkdir(parents=True, exist_ok=True)
+    errors = [
+        {"question_id": "locomo_0_qa1", "question": "Where does Sara live?", "golden_answer": "Porto",
+         "category": 4, "error_type": "HALLUCINATION", "correct_answer": "Lisbon"},
+        {"question_id": "locomo_0_qa2", "question": "What does Omar do?", "golden_answer": "dentist",
+         "category": 4, "error_type": "WRONG_CITATION", "correct_answer": "a dentist"},
+    ]
+    (folder / "audit" / "errors.json").write_text(json.dumps(errors), encoding="utf-8")
+
+
+def test_the_scored_questions_leave_out_category_5_and_take_only_answer_changing_audits(locomo, tmp_path):
+    _audit(tmp_path)
+    asked = locomo.questions([_conversation()], locomo.audited_answers(tmp_path))
+    assert [q["id"] for q in asked] == ["locomo_0_qa1", "locomo_0_qa2", "locomo_0_qa3"]
+    sara, omar, puppy = asked
+    assert (sara["original"], sara["audited"], sara["changed"]) == ("Porto", "Lisbon", True)
+    # Control: a wrong citation changes only the evidence, never the answer.
+    assert (omar["audited"], omar["changed"]) == ("dentist", False)
+    assert locomo.evidence_sessions(puppy["evidence"]) == {"2"}
+
+
+def test_each_message_is_its_speakers_turn_with_no_reply(locomo):
+    rows = locomo.history_rows(_conversation(), 0)
+    said = [(r["speaker"], r["row"]["meta"]["said_by"], r["row"]["assistant_text"]) for r in rows]
+    assert said == [("Sara", "locomo_a", ""), ("Omar", "locomo_b", ""), ("Sara", "locomo_a", ""),
+                    ("Omar", "locomo_b", "")]
+    assert rows[2]["row"]["user_text"] == "Look at this! [shares a photo: a red bicycle]"
+    assert rows[1]["row"]["created_at"] - rows[0]["row"]["created_at"] == 60
+    assert locomo.parse_when("1:00 pm on 8 May, 2023") == 1683550800.0
+
+
+class Model:
+    """The deep pass's reply to Omar's turn: his job, as "user" (the model
+    reads every turn as its speaker's); nothing else. (Its fact name is
+    kept as ``current_role``, the name the product holds.)"""
+
+    def __init__(self) -> None:
+        self.config = type("C", (), {"model": "scripted"})()
+
+    async def chat(self, messages, **_kw):
+        from kazma_core.llm_provider import LLMResponse
+
+        beliefs = []
+        turn = messages[-1]["content"]
+        if "dentist" in turn and "Look at this" not in turn:
+            beliefs = [{"subject": "user", "predicate": "works_as", "predicate_type": "single",
+                        "object": "dentist", "confidence": 0.9}]
+        return LLMResponse(content=json.dumps({"beliefs": beliefs}), model="scripted",
+                           usage={"prompt_tokens": 100, "completion_tokens": 10})
+
+
+@pytest.fixture
+def private(tmp_path, monkeypatch):
+    import kazma_core.paths as paths
+    from kazma_core.memory import recall, task_queue
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "home"))
+    monkeypatch.setenv("KAZMA_OPS_ALERTS", "0")
+    monkeypatch.delenv("KAZMA_MEMORY_STATE_DB", raising=False)
+    for module, name in ((paths, "primary_memory_db"), (paths, "memory_ops_db"),
+                         (recall, "_memory_zone"), (task_queue, "enqueue_task")):
+        monkeypatch.setattr(module, name, getattr(module, name))
+    monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
+    monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
+    folder = tmp_path / "run"
+    for sub in ("stores", "done"):
+        (folder / sub).mkdir(parents=True)
+    return folder
+
+
+def _write(locomo, folder: Path, *, shared: bool) -> Path:
+    conv = _conversation()
+    cached = locomo.pilot.CachedModel(Model(), folder / "replies.jsonl")
+    registry = type("Registry", (), {"get_client": lambda self, *_a, **_k: cached})()
+    locomo.pilot._route_memory_paths()
+    import contextlib
+
+    rooms = locomo.private_rooms([conv]) if shared else contextlib.nullcontext()
+    with rooms, mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
+            mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+        stats = asyncio.run(locomo.write_conversation(0, conv, folder, cached.spend))
+    assert stats["deep"] == 4 and stats["deep_failed"] == 0
+    return folder / "stores" / "conv-0.db"
+
+
+def _current(store: Path) -> list[tuple[str, str, str]]:
+    conn = sqlite3.connect(str(store))
+    try:
+        return sorted(conn.execute(
+            "SELECT subject, predicate, object FROM beliefs WHERE predicate != 'related_to' "
+            "AND valid_until IS NULL AND invalidated_at IS NULL").fetchall())
+    finally:
+        conn.close()
+
+
+def test_each_speakers_i_is_filed_under_their_own_entry(locomo, private):
+    held = _current(_write(locomo, private, shared=True))
+    subjects = {(s, p) for s, p, _o in held}
+    assert ("member_locomo_a", "lives_in") in subjects
+    assert ("member_locomo_b", "current_role") in subjects
+    assert not any(s == "user" for s, _p, _o in held)
+
+
+def test_control_a_personal_space_files_both_people_as_one_user(locomo, private):
+    held = _current(_write(locomo, private, shared=False))
+    assert {("user", "lives_in"), ("user", "current_role")} <= {(s, p) for s, p, _o in held}
+    assert not any(s.startswith("member_") for s, _p, _o in held)
+
+
+def test_the_askers_block_names_both_speakers_and_shows_no_one_as_user(locomo, private):
+    store = _write(locomo, private, shared=True)
+    conv = _conversation()
+    with locomo.private_rooms([conv]):
+        block, shown = locomo.kazma_block({"question": "What does Omar do for work?", "conv": 0}, conv, store)
+    assert shown["facts"] >= 1
+    fenced = block.split("<kazma:data", 1)[1].split("</kazma:data>", 1)[0]
+    assert "Omar" in fenced and "dentist" in fenced
+    assert "user " not in fenced and "User:" not in fenced
+
+
+def test_the_audited_answer_is_judged_only_where_it_differs(locomo, tmp_path):
+    _audit(tmp_path)
+    sara, omar, _puppy = locomo.questions([_conversation()], locomo.audited_answers(tmp_path))
+    asked: list[str] = []
+
+    class Judge:
+        model = "judge"
+
+        def ask(self, prompt, *, max_tokens):
+            asked.append(prompt)
+            return ("yes" if "Correct Answer: Lisbon" in prompt else "no"), {"prompt_tokens": 1}
+
+    for q in (sara, omar):
+        entry = {"hypothesis": "Lisbon"}
+        locomo.judge_answer(entry, q, judges=[Judge(), None])
+        if q is sara:
+            assert locomo.verdict(entry, q, "original", "judge") is False
+            assert locomo.verdict(entry, q, "audited", "judge") is True
+        else:
+            # Unchanged: one verdict, read for both answers.
+            assert locomo.verdict(entry, q, "audited", "judge") is locomo.verdict(entry, q, "original", "judge")
+    assert len(asked) == 3
