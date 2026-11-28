@@ -116,7 +116,12 @@ def test_arm_at_start_says_why_it_did_not_arm(monkeypatch: pytest.MonkeyPatch) -
     assert "Spaces is not enforced" in state.why and not row_security.armed()
     monkeypatch.setattr(scope, "_enforced", True)
     state = second_lock.arm_at_start("postgresql://kazma@127.0.0.1:1/kazma")  # nothing listens there
-    assert not state.armed and "could not be put in place" in state.why, state.why
+    try:
+        import psycopg  # noqa: F401
+    except ImportError:  # CI's light job: no driver, said as such
+        assert not state.armed and "psycopg" in state.why, state.why
+    else:
+        assert not state.armed and "could not be put in place" in state.why, state.why
     assert "127.0.0.1" not in state.why, "said through described_error, no address"
     second_lock._reset_for_tests()
 

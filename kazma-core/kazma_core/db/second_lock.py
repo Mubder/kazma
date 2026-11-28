@@ -23,8 +23,8 @@ process is armed, and keeps it honest while it runs:
   other processes, and this process only follows it. Off is what Spaces
   off always meant: the install's door, as before Spaces.
 * **A restore of the shared tables** takes the space role's rights on them
-  (``pg_restore`` makes the tables again; every dump is
-  ``--no-privileges``). A space's statement then fails with "permission
+  (a restore makes the tables again, and no Kazma dump carries the
+  rights). A space's statement then fails with "permission
   denied"; :func:`space_right_refused` checks the rules once (at most once
   a minute, one at a time, off the caller's path) and, when rights are
   missing, puts them back with a whole ``apply``. The memory mirror's
@@ -249,6 +249,10 @@ def arm_at_start(url: str | None = None) -> Arming:
         return _record(Arming(why=f"{SWITCH} is not set"))
     if not address.startswith(("postgres://", "postgresql://")):
         return _not_armed("Kazma's database is not Postgres: there is no second lock")
+    try:
+        import psycopg  # noqa: F401 - the rules and the proof need the driver
+    except ImportError:
+        return _not_armed("the Postgres driver (psycopg) is not installed: kazma update --reinstall -y")
     from kazma_core.spaces.scope import enforced_by_switch
 
     if not enforced_by_switch():
