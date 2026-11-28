@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Memory benchmarks: LongMemEval's report split, written as Kazma writes it (2026-11-28)
+
+- LongMemEval-S's 300 report questions, never used to choose anything,
+  were written the product's way (the deep pass on all 74,781 rounds, then
+  the weekly summaries, roll-ups and nightly merge) and answered once.
+  From Kazma's recall block: 77.0 %, against 72.3 % from the conversations
+  alone, 84.3 % for plain top-10 retrieval at 3.4 times the tokens and
+  93.3 % for the oracle (reader qwen3.7-plus). The plan's gate, 80 %, is not
+  reached; the gap is in questions across conversations and over time, and
+  is written up as the plan's finding 22. Spend: $83.82 on Qwen.
+- A week the provider's content filter refuses on every try is now left
+  unsummarized in a benchmark store, as the product leaves a week whose
+  attempts ran out, and said on each answer (three report questions).
+- The benchmarks page has a section for these runs, every number from its
+  result file.
+
 ## Memory benchmarks: dev 200 written as Kazma writes it (2026-11-28)
 
 - The 200 dev questions of LongMemEval now have their weekly summaries,

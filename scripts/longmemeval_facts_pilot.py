@@ -210,6 +210,12 @@ class Spend:
         return self.stop is not None and self.usd >= self.stop
 
 
+#: The provider's content-filter refusals the running task met (an
+#: ``LLMError`` of kind ``content_refused``), for the caller to tell a
+#: refusal from an outage (``longmemeval_written.sweep``).
+REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("pilot_refused", default=None)
+
+
 class CachedModel:
     """Kazma's own provider for the deep pass, its replies kept by message
     (``replies.jsonl``) and its usage counted (prompt, cache, completion,
@@ -247,7 +253,14 @@ class CachedModel:
             return LLMResponse(content=self.replies[key], model=self.config.model)
         if self.spend.reached:
             raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
-        response = await self.provider.chat(messages, **kw)
+        try:
+            response = await self.provider.chat(messages, **kw)
+        except Exception as exc:
+            if getattr(exc, "kind", "") == "content_refused":
+                held = REFUSED.get()
+                if held is not None:
+                    held.append(str(exc)[:200])
+            raise
         usage = response.usage or {}
         counts = token_counts(usage)
         with self.lock:

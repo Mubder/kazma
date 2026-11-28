@@ -180,13 +180,45 @@ async def sweep(now: float, model: str, sweeps: int = SWEEPS) -> dict[str, Any] 
         if not queued and not planned.get("rollups"):
             return {**counts, "sweeps": passes, "weeks_left": len(await asyncio.to_thread(due_weeks, now))}
         for task_type, payload in queued:
-            for _ in range(TASK_TRIES):
-                if await handlers[task_type](payload):
-                    break
-            else:
-                return f"a {task_type} task's model call failed {TASK_TRIES} times; written again on the next run"
+            refused: list[str] = []
+            token = pilot.REFUSED.set(refused)
+            try:
+                for _ in range(TASK_TRIES):
+                    if await handlers[task_type](payload):
+                        break
+                else:
+                    if task_type != "topic_summaries" or not refused:
+                        return (f"a {task_type} task's model call failed {TASK_TRIES} times; written again on "
+                                "the next run")
+                    # The provider's content filter refuses this week every
+                    # time: the product's sweep leaves such a week
+                    # unsummarized once its attempts run out (``_due_periods``,
+                    # ``_MAX_PERIOD_ATTEMPTS``), and so does this one, said.
+                    key = str(payload.get("period_key") or "")
+                    await asyncio.to_thread(leave_unsummarized, str(payload.get("tenant_id") or ""), key)
+                    counts.setdefault("weeks_refused", []).append(key)
+                    continue
+            finally:
+                pilot.REFUSED.reset(token)
             counts["tasks"] += 1
     return f"{sweeps} sweep{'s' if sweeps != 1 else ''} did not settle its summaries; run again with a larger --sweeps"
+
+
+#: What a week the provider's content filter refused is called, on the page
+#: and in the result file.
+REFUSED_WEEK = "one week unsummarized: the provider's content filter refused it"
+
+
+def leave_unsummarized(tenant: str, key: str) -> None:
+    """Mark the running question's week *key* as the product's sweep marks a
+    week whose attempts ran out: ``failed``, left unsummarized."""
+    conn = sqlite3.connect((pilot._STORE.get() or ("", ""))[0])
+    try:
+        with conn:
+            conn.execute("UPDATE memory_summary_periods SET status = 'failed' WHERE tenant_id = ? AND period_key = ?",
+                         (tenant, key))
+    finally:
+        conn.close()
 
 
 def nightly_merge(db: Path, first: float, now: float) -> dict[str, Any]:
