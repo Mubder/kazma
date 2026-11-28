@@ -249,15 +249,15 @@ def arm_at_start(url: str | None = None) -> Arming:
         return _record(Arming(why=f"{SWITCH} is not set"))
     if not address.startswith(("postgres://", "postgresql://")):
         return _not_armed("Kazma's database is not Postgres: there is no second lock")
-    try:
-        import psycopg  # noqa: F401 - the rules and the proof need the driver
-    except ImportError:
-        return _not_armed("the Postgres driver (psycopg) is not installed: kazma update --reinstall -y")
     from kazma_core.spaces.scope import enforced_by_switch
 
     if not enforced_by_switch():
         return _not_armed("Spaces is not enforced: the second lock arms only once Spaces is on "
                           "(kazma spaces migrate --switch-on), at the next start")
+    try:
+        import psycopg  # noqa: F401 - the rules and the proof need the driver
+    except ImportError:
+        return _not_armed("the Postgres driver (psycopg) is not installed: kazma update --reinstall -y")
     try:
         return _arm_now(address)
     except _failures() as exc:  # a start goes on with the first lock alone, said

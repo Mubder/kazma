@@ -24,6 +24,7 @@ Real Postgres: ``tests/test_pg_second_lock_arming.py``.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import logging
 import re
 import subprocess
@@ -116,9 +117,7 @@ def test_arm_at_start_says_why_it_did_not_arm(monkeypatch: pytest.MonkeyPatch) -
     assert "Spaces is not enforced" in state.why and not row_security.armed()
     monkeypatch.setattr(scope, "_enforced", True)
     state = second_lock.arm_at_start("postgresql://kazma@127.0.0.1:1/kazma")  # nothing listens there
-    try:
-        import psycopg  # noqa: F401
-    except ImportError:  # CI's light job: no driver, said as such
+    if importlib.util.find_spec("psycopg") is None:  # CI's light job: no driver, said as such
         assert not state.armed and "psycopg" in state.why, state.why
     else:
         assert not state.armed and "could not be put in place" in state.why, state.why
