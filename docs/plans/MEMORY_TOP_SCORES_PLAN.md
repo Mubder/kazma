@@ -1018,16 +1018,21 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    (25 gained, 6 lost; W0's noise run flipped 2), multi-session 0.64 against
    0.38, temporal 0.66 against 0.60. One week was refused once by Qwen's
    content filter and written on a retry.
-2. **The report split, all 300, once** (looks logged in
-   `report_looks.json`; the whole-history column left out for its cost,
-   dev's 0.91 stands beside it): the deep pass on its 74,781 rounds
-   (72,919 answered, 345 failed four times; resumed four times past spend stops,
+2. **The report split, all 300** (every look logged in `report_looks.json`;
+   the whole-history column left out for its cost, dev's 0.91 stands beside
+   it). Answered in two looks: the first (entry 12) asked 297 questions, the
+   three with a refused week not yet written; once their stores were written
+   as the product leaves such a week, the second (entry 14) asked all 300,
+   its 297 answers reused from the first's cache, so no score moved between
+   them and nothing was chosen on either. The writing: the deep pass on its
+   74,781 rounds (73,264 of them asked one; small talk and empty rounds ask
+   none, the page's "of 73,264"): 72,919 answered, 345 failed four times; resumed four times past spend stops,
    $74.62, about 13 hours at 32 questions at once), the summaries and merge
    (7,911 calls, $5.17), the answers (5,400 calls, about $4.03). Kazma's
    block **0.770** (n 300; 95 % about 0.72-0.82), the episodes alone
    0.723, the same conversations read whole 0.770, oracle 0.933, bge-m3's 10
    rounds 0.843 (3.4 times the tokens), BM25's 0.777. Multi-session 0.625
-   (oracle 0.90, bge-m3 0.71), temporal 0.738 (0.94, 0.84). The 24 "no
+   (oracle 0.90, bge-m3 0.7125, printed 71.2 %), temporal 0.738 (0.94, 0.84). The 24 "no
    answer" questions: 20 answered as such (83 %). Judges agree on 98.3 %.
    The gate (80 %) is not reached: finding 22. Three questions
    (001be529, 6aeb4375_abs, b6019101) hold a week Qwen's content filter
@@ -1047,7 +1052,10 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    (cost; 19,254 calls, about $8.40). Kazma's block 36.4 % against the
    original answers and 37.3 % against the audited ones; BM25's ten messages
    43.8 / 44.4 %, bge-m3's 24.0 / 24.3 %, the oracle 76.2 / 77.2 %. Judges
-   agree on 93.9 %. Two faults found, findings 23 and 24. Result:
+   agree on 93.9 %. The oracle's rates are out of 1,537: three of its
+   prompts failed in transport on every try (re-asked once more on 29 Nov,
+   6 calls); the deep pass failed four times on 32 of the 5,882 messages.
+   Two faults found, findings 23 and 24. Result:
    `tests/fixtures/locomo/answers.json` (ids and scores).
 
 ### W10. Head to head, and the claim (L)
@@ -1622,7 +1630,7 @@ alone as the negative controls.
     Found by W9 (28 Nov, the report split's one look): Kazma's block 0.770
     against 0.843 for bge-m3's ten rounds read whole (4,944 tokens against
     1,436) and 0.933 for the oracle, on the same reader and judges. The gap
-    is in multi-session (0.625 against 0.713) and temporal reasoning (0.738
+    is in multi-session (0.625 against 0.7125) and temporal reasoning (0.738
     against 0.838); single-session questions are at or near the baselines.
     The same conversations read whole score the same as the block (0.770),
     so the loss is in which conversations recall shows, not in how much of
@@ -1641,18 +1649,19 @@ alone as the negative controls.
     `recall._for_asker` puts a member's name in place of "User:" only on a
     labelled turn. So in a shared space a member's message Kazma did not
     answer is shown bare: in LoCoMo, where Kazma answers no message, the
-    reader cannot tell who said what (the block for "What did Melanie
-    realize after the charity race?" shows five unlabelled lines). In the
+    reader cannot tell who said what (the block for `locomo_0_qa84`, a
+    question about one speaker, shows five unlabelled lines). In the
     product a shared space's turn nearly always has a reply; a turn whose
     reply failed or was cut does not. Proposed: label a one-sided member turn
-    with its author ("Caroline: ...") in a shared space, never "User:" for a
+    with its author (the member's name) in a shared space, never "User:" for a
     swarm result (the reason the label is held back today). Measured once
     fixed: LoCoMo's answers again from the same stores (about $8.40, no
     extraction).
 24. **A question naming a person ranks the turns that address them above
     the turns they wrote.** Found the same day: the five turns shown for
-    the Melanie question were all Caroline's ("Thanks, Melanie", "Glad it
-    helped ya, Melanie!"), none Melanie's own. The name's words count as the
+    `locomo_0_qa84` were all the other speaker's, each saying the asked-about
+    speaker's name in passing (thanks, greetings), none the asked-about
+    speaker's own. The name's words count as the
     question's words (`ranking_names`), and people address each other by
     name. In a shared space, a question about a member should weigh that
     member's own turns (`said_by`) above turns that only say their name.

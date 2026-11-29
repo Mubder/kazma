@@ -231,3 +231,52 @@ def test_the_result_file_holds_ids_and_scores_only():
     assert all(set(r) >= {"id", "category"} for r in data["results"])
     assert len(path.read_bytes()) < 700_000
     assert "CC BY-NC 4.0" in data["attribution"]
+
+
+def _row(qid: str, cat: int, oracle: bool | None) -> dict:
+    row = {"id": qid, "category": cat, "block_tokens": 100}
+    for c, v in (("kazma", True), ("oracle", oracle)):
+        for gold in ("original", "audited"):
+            row[f"{c}_{gold}"] = v
+    return row
+
+
+def test_a_question_the_reader_never_answered_is_counted_apart(locomo):
+    """Review M1: a reader error leaves a question without a verdict. Its
+    column's rate is out of the questions answered, and the summary says how
+    many were not; the page prints the real denominator. Control: a summary
+    without the count, today's silent drop, is refused by the page."""
+    rows = [_row("q1", 4, True), _row("q2", 4, None), _row("q3", 2, False)]
+    summary = locomo.summarise(rows, ("kazma", "oracle"), None)
+    assert summary["unanswered"] == {"kazma": 0, "oracle": 1}
+    assert summary["overall"]["oracle_n"] == 2 and summary["overall"]["oracle_original"] == 0.5
+    assert summary["overall"]["kazma_n"] == 3
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import benchmarks_page
+    finally:
+        sys.path.pop(0)
+    held = {"attribution": "LoCoMo (CC BY-NC 4.0)", "conditions": ["kazma", "oracle"], "questions": 3,
+            "left_out": "category 5", "reader": "r", "reader_reasoning": "default", "judge": "j", "judge2": None,
+            "written_with": "facts", "written": {"messages": 4, "facts": 2, "deep_failed": 1},
+            "kazma_block_tokens": {"p50": 100}, "usage": {},
+            "results": [], **summary}
+    page = "\n".join(benchmarks_page._locomo(held))
+    assert "50.0 % / 50.0 % (of 2)" in page and "never answered" in page and "Only the evidence sessions (oracle) 1" in page
+    assert "1 messages' deep pass failed" in page
+    silent = {k: v for k, v in held.items() if k != "unanswered"}
+    with pytest.raises(SystemExit, match="unanswered"):
+        benchmarks_page._locomo(silent)
+
+
+def test_the_file_keeps_the_rows_the_code_writes(locomo):
+    """Review M3: the committed rows are ``compact``'s, the shape the
+    writer makes."""
+    path = REPO / "tests" / "fixtures" / "locomo" / "answers.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    conditions = tuple(data["conditions"])
+    for row in data["results"]:
+        assert set(row) <= {"id", "conv", "category", "answer_audited", "kazma_shown", "block_tokens",
+                            *conditions, *(f"{c}_cut" for c in conditions)}
+        assert all(isinstance(row[c], list) and len(row[c]) == 4 for c in conditions)
+    assert set(data["unanswered"]) == set(conditions)

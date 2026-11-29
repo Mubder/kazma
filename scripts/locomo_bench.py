@@ -504,6 +504,9 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
     def part(rows: list[dict[str, Any]]) -> dict[str, Any]:
         out: dict[str, Any] = {"n": len(rows)}
         for c in conditions:
+            # The questions each rate is out of: one the reader never answered
+            # (an error past its tries) is counted apart, never dropped unsaid.
+            out[f"{c}_n"] = sum(1 for r in rows if r.get(f"{c}_original") is not None)
             for gold in GOLDS:
                 out[f"{c}_{gold}"] = rate(rows, f"{c}_{gold}")
                 if judge2:
@@ -514,7 +517,8 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
     agree = [r[f"{c}_original"] == r[f"{c}_original_judge2"] for r in results for c in conditions
              if judge2 and r.get(f"{c}_original") is not None and r.get(f"{c}_original_judge2") is not None]
     sizes = sorted(int(r.get("block_tokens") or 0) for r in results)
-    return {"overall": part(results), "categories": {str(c): part([r for r in results if r["category"] == c])
+    unanswered = {c: sum(1 for r in results if r.get(f"{c}_original") is None) for c in conditions}
+    return {"overall": part(results), "unanswered": unanswered, "categories": {str(c): part([r for r in results if r["category"] == c])
                                                      for c in cats},
             "judges_agree": round(sum(agree) / len(agree), 4) if agree else None,
             "kazma_block_tokens": {"p50": sizes[len(sizes) // 2] if sizes else 0,
@@ -643,8 +647,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                 "shared space of its two speakers), the whole conversation, the evidence sessions (oracle) and "
                 "the ten nearest messages by bge-m3 and BM25; LongMemEval's judge scores each answer against "
                 "the original and the audited answer. Ids, categories and scores only.",
-        "usage": usage_of(cache, [q["id"] for q in asked], conditions), **summary, "results": results,
-    }, indent=1) + "\n", encoding="utf-8", newline="\n")
+        "usage": usage_of(cache, [q["id"] for q in asked], conditions), **summary,
+        "results": [compact(r, conditions) for r in results],
+    }), encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
     return 0
 
