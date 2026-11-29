@@ -511,3 +511,20 @@ def test_the_locked_export_never_carries_colour(monkeypatch):
     # The call before named no colour setting: index() raised there (the control).
     assert argv[argv.index("--color") + 1] == "never"
     assert "\x1b[" not in out
+
+def test_the_linux_container_gets_ci_s_open_file_limit():
+    """29 Nov: Kazma's engine gives a container a soft limit of 1,024 open files and whole Linux chunks died
+    with "Too many open files"; GitHub's runners give 65,536. The container is started with CI's limit."""
+    import inspect
+
+    soft, hard = (int(n) for n in prepush.LINUX_NOFILE.removeprefix("nofile=").split(":"))
+    assert soft >= 65536 and hard >= soft
+    source = inspect.getsource(prepush)
+    run_call = source[source.index('docker(["run", "-d"'):]
+    run_call = run_call[:run_call.index('"sleep"')]
+    assert '"--ulimit", LINUX_NOFILE' in run_call
+
+
+def test_control_a_run_without_the_limit_is_seen():
+    run_call = 'docker(["run", "-d", "--rm", "--pids-limit", "4096", tag, "sleep"'
+    assert '"--ulimit", LINUX_NOFILE' not in run_call
