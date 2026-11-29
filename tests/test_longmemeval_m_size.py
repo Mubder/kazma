@@ -7,6 +7,7 @@ the whole file, and its report quotes none of the text.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import sys
@@ -193,6 +194,192 @@ def test_the_estimate_counts_distinct_texts_not_every_round(lme):
     assert "near-equal" in report["batch_what"]
 
 
+def _preorder(fn: ast.FunctionDef):
+    """Statements of *fn*, nested functions left for their own visit."""
+    stack: list[ast.AST] = []
+    for stmt in reversed(fn.body):
+        stack.append(stmt)
+    while stack:
+        cur = stack.pop()
+        yield cur
+        children = [child for child in ast.iter_child_nodes(cur)
+                    if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+        stack.extend(reversed(children))
+
+
+def _call_names(fn: ast.FunctionDef) -> list[str]:
+    names = []
+    for node in _preorder(fn):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if isinstance(name, str):
+                names.append(name)
+    return names
+
+
+def _reads_embed_lengths(expr: ast.AST) -> bool:
+    for node in ast.walk(expr):
+        if isinstance(node, ast.Constant) and node.value == "embed_lengths":
+            return True
+        if isinstance(node, ast.Name) and node.id == "embed_lengths":
+            return True
+    return False
+
+
+def _sample_plan_reads_every_round(fn: ast.FunctionDef) -> bool:
+    """True when a ``_sample_plan`` call's lengths are the per-round list."""
+    assigned: dict[str, ast.AST] = {}
+    for node in _preorder(fn):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            assigned[node.targets[0].id] = node.value
+        if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_sample_plan" and node.args):
+            continue
+        arg = node.args[0]
+        expr = assigned.get(arg.id, arg) if isinstance(arg, ast.Name) else arg
+        if _reads_embed_lengths(expr):
+            return True
+    return False
+
+
+def _sample_callers(tree: ast.AST) -> list[str]:
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and any(
+                isinstance(sub, ast.Call) and getattr(sub.func, "id", None) == "_sample_plan"
+                for sub in _preorder(node)):
+            names.append(node.name)
+    return names
+
+
+def _sample_population_gaps(tree: ast.AST) -> list[str]:
+    """Functions that draw the embedding sample from every round.
+
+    The population is the distinct non-empty texts. A caller that passes
+    ``embed_lengths`` (every round, empties and repeats included) is a gap.
+    No caller at all is a gap too: the sample would have nowhere to be drawn.
+    """
+    callers = _sample_callers(tree)
+    if not callers:
+        return ["no sample"]
+    return [name for name in callers
+            if _sample_plan_reads_every_round(_function(tree, name))]
+
+
+def _function(tree: ast.AST, name: str) -> ast.FunctionDef:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return node
+    raise AssertionError(name)
+
+
+def test_the_sample_is_the_distinct_texts(lme, tmp_path, monkeypatch):
+    """The sample is drawn from the distinct non-empty texts, the same set
+    the estimate multiplies by.
+
+    One long English text repeated, one Arabic text, and an empty round.
+    Drawing from every round is the control: that draw's two shortest are
+    the empty text and the Arabic one, and the English text is missing.
+    The streamed count takes the same population.
+    """
+    from kazma_core.memory.episode_text import embed_text
+
+    english = "alpha " * 40
+    arabic = "انتقلت إلى بورتو الشهر الماضي وبقيت هناك"
+    items = [_item("q1", [english, english]), _item("q2", [arabic])]
+    items[1]["haystack_sessions"].append([
+        {"role": "user", "content": "   "},
+        {"role": "assistant", "content": ""},
+    ])
+    items[1]["haystack_session_ids"].append("s-empty")
+    items[1]["haystack_dates"].append("2023/05/20 (Sat) 02:21")
+    long_text = embed_text(english, "Noted.", "")
+    arabic_text = embed_text(arabic, "Noted.", "")
+    # Lengths the sample must be drawn from. Computed here, not read off a
+    # new key: on the old count that key is missing and the failure would
+    # be the key, not the population.
+    distinct_lengths = [len(long_text), len(arabic_text)]
+    counts = lme.corpus_counts(items)
+    assert counts["rounds"] == 4
+    assert counts["unique_texts"] == 2
+    assert 0 in counts["embed_lengths"]
+    # The control population. The empty round is one of the two drawn, and
+    # the repeated English text is not.
+    wrong = lme._sample_plan(list(counts["embed_lengths"]), 2)
+    assert 0 in (counts["embed_lengths"][i] for i in wrong)
+    assert len(long_text) not in (counts["embed_lengths"][i] for i in wrong)
+
+    seen: list[list[int]] = []
+    real_plan = lme._sample_plan
+
+    def record(lengths, sample):
+        seen.append(list(lengths))
+        return real_plan(lengths, sample)
+
+    monkeypatch.setattr(lme, "_sample_plan", record)
+
+    class _Recording(_Stub):
+        def __init__(self) -> None:
+            super().__init__()
+            self.batches: list[list[str]] = []
+
+        def encode_batch(self, texts: list[str]) -> list[list[float]]:
+            self.batches.append(list(texts))
+            return super().encode_batch(texts)
+
+    stub = _Recording()
+    report = lme.size_report(items, stub, sample=2, clock=_clock())
+    assert seen == [distinct_lengths]
+    encoded = [text for batch in stub.batches for text in batch]
+    assert set(encoded) == {long_text, arabic_text}
+    assert encoded.count(long_text) == 1
+    assert "" not in encoded
+    assert report["sample_n"] == report["unique_texts"] == 2
+    assert report["sampled_all"] is True
+    assert report["rounds"] == 4
+    assert long_text not in json.dumps(report)
+    assert arabic_text not in json.dumps(report)
+    assert "the sample is drawn from the distinct non-empty texts" in report["embed_what"]
+
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(items), encoding="utf-8")
+    streamed = lme.stream_counts(path, chunk=3)
+    assert [length for _digest, length in streamed["distinct"]] == distinct_lengths
+    stream_stub = _Recording()
+    streamed_report = lme._size_from_counts(
+        streamed, lme.iter_m(path, chunk=3), stream_stub, sample=2, clock=_clock(), batch=32)
+    assert seen[1] == distinct_lengths
+    stream_encoded = [text for batch in stream_stub.batches for text in batch]
+    assert set(stream_encoded) == {long_text, arabic_text}
+    assert "" not in stream_encoded
+    assert streamed_report["unique_texts"] == 2
+    assert streamed_report["estimate_s"] == pytest.approx(
+        lme.embedding_estimate(2, streamed_report["sample_s"], streamed_report["sample_n"]))
+
+    source = (REPO / "scripts" / "longmemeval_bench.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    assert _sample_callers(tree) == ["_take_sample"]
+    assert _sample_population_gaps(tree) == []
+    # The digest list is dropped before the model loads. The control calls
+    # the embedder first and would hold every digest beside the model.
+    order = _call_names(_function(tree, "_cmd_size"))
+    assert order.index("_take_sample") < order.index("get_embedder")
+    early = ast.parse(
+        "def _cmd_size():\n"
+        "    embedder = get_embedder()\n"
+        "    want = _take_sample(counted, sample)\n"
+    )
+    early_order = _call_names(_function(early, "_cmd_size"))
+    assert early_order.index("_take_sample") > early_order.index("get_embedder")
+    old = ast.parse(
+        "def _size_from_counts(counted, sample):\n"
+        "    lengths = list(counted['embed_lengths'])\n"
+        "    return _sample_plan(lengths, sample)\n"
+    )
+    assert _sample_population_gaps(old) == ["_size_from_counts"]
+    absent = ast.parse("def size_report():\n    return 0\n")
+    assert _sample_population_gaps(absent) == ["no sample"]
+
+
 def test_questions_are_read_one_at_a_time(lme, tmp_path, monkeypatch):
     """A handful of characters at a time still yields the questions. Parsing
     the file as one string is the control."""
@@ -208,7 +395,7 @@ def test_questions_are_read_one_at_a_time(lme, tmp_path, monkeypatch):
     assert list(lme.iter_m(path, chunk=3)) == _fixture()
     streamed = lme.stream_counts(path, chunk=3)
     counted = lme.corpus_counts(_fixture())
-    for key in ("questions", "sessions", "rounds", "tokens", "unique_texts", "embed_lengths"):
+    for key in ("questions", "sessions", "rounds", "tokens", "unique_texts", "embed_lengths", "distinct"):
         assert streamed[key] == counted[key]
 
 

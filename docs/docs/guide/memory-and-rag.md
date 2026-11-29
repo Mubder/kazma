@@ -1623,8 +1623,10 @@ preference, English and Arabic alternating. Recall is the product's, local
 only, on a fixed set of English and Arabic questions. Each size embeds its
 own questions. One untimed recall runs first and is reported as the warm-up.
 `size` estimates the fill from a sample and does not time recall. `run`
-refuses 100 times when that estimate is two hours or more. Timed runs have
-not been published: they need a quiet machine.
+refuses 100 times when that estimate is two hours or more. Timed on 29 Nov
+and recorded in the memory plan's W8: 1x is inside the latency budget, 10x
+is over on the median because the search grows with the store, and 100 times
+was not started.
 
 ```bash
 python scripts/memory_scale_speed.py size

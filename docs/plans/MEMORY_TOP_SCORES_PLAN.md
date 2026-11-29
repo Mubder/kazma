@@ -997,7 +997,7 @@ LongMemEval-M (downloaded 21 Nov, revision `98d7416c24c7`,
 (embedding its rounds on CPU takes hours); recall p50 and p95, tokens and
 calls reported with every run; the scale bench at 10 and 100 times the store.
 
-Built 2026-11-28 (§15 G (2)): the harness, and no timed run.
+Built 2026-11-28 (§15 G (2)): the harness. Measured 29 Nov, below.
 
 `scripts/memory_scale_speed.py` fills a private store with its own INSERT
 (`episode_row` with the local embedder's vector inline, batch-encoded, then
@@ -1019,11 +1019,12 @@ two hours. 1x and 10x are not gated on it.
 
 `scripts/longmemeval_bench.py size` counts LongMemEval-M's rounds, tokens
 and distinct embed texts, one question at a time (the file is not parsed as
-one string), and estimates the embedding from a length-stratified sample of
-the product's embed text. The estimate multiplies by the distinct non-empty
-texts, which is what a retrieve run embeds. The sample's batches pad across
-length quartiles; a retrieve run pads within near-equal lengths. It does
-not retrieve or answer. The file stays outside the repository. On this
+one string), and estimates the embedding from a length-stratified sample
+drawn from the distinct non-empty embed texts, the same set the estimate
+multiplies by. A repeated text is drawn once and an empty text is not
+drawn. That count is what a retrieve run embeds. The sample's batches pad
+across length quartiles; a retrieve run pads within near-equal lengths. It
+does not retrieve or answer. The file stays outside the repository. On this
 machine it is `G:\BenchData\longmemeval-2026-11-21`. The script takes
 `--data` and does not default to that path.
 
@@ -1038,18 +1039,54 @@ the repository.
   This is the rule. The command estimates the fill from its sample (recall
   not included) and exits without starting when that estimate is two hours
   or more.
-* Scale sizing, recall not run: `python scripts/memory_scale_speed.py size`
+* Scale sizing, recall not run: `python scripts/memory_scale_speed.py size`.
+  The report carries `priority` (`below normal`, or `not lowered`).
 * LongMemEval-M sizing, retrieve and answer nothing:
   `python scripts/longmemeval_bench.py size --data G:\BenchData\longmemeval-2026-11-21`
 
 Gates, the embedder a stub: `tests/test_memory_scale_speed.py` (sizes as
 declared; a planted slow recall is the p95, the same questions all fast are
 the control; each size of a two-factor run embeds its questions, and one
-shared wrapper leaves the second size at 0), `tests/test_longmemeval_m_size.py`
-(a fixture; estimating from every round, and a report that quotes the text,
-are the controls).
+shared wrapper leaves the second size at 0; `size` prints its priority, and
+a report that prints the fill estimate without it is the control),
+`tests/test_longmemeval_m_size.py` (a fixture; estimating from every round,
+a sample drawn from every round rather than the distinct texts, and a
+report that quotes the text, are the controls).
 
-Timed runs: not yet, they need a quiet machine.
+Measured 29 Nov, below normal, no paid model. The reports are
+`G:\BenchData\scale-speed\1.json`, `10.json`, `size.out`, and the LongMemEval-M size
+command's stdout `lme-size.out`. Recall is 12 English and 12 Arabic questions. The
+budget is decision 4: p50 0.15 s, p95 0.40 s. Token counts stay 0: recall runs
+`local_only`.
+
+* 1x (1,723 episodes, 69 facts, the database 15.28 MB): recall p50 0.091 s, p95 0.180 s
+  (English 0.091 / 0.167, Arabic 0.091 / 0.177). The question's embedding p50 0.048 s,
+  p95 0.0625 s; the search p50 0.034 s, p95 0.123 s. One untimed warm-up, kept out of
+  those percentiles, 0.318 s. The fill took 2,614.5 s, about 43.6 minutes. Inside the
+  budget. 24 local embeddings and 0 paid calls.
+* 10x (17,230 episodes, 672 facts, the database 145.64 MB): recall p50 0.182 s, p95
+  0.262 s (English 0.183 / 0.224, Arabic 0.182 / 0.262). Embedding p50 0.043 s, p95
+  0.045 s; search p50 0.141 s, p95 0.219 s. Warm-up 0.356 s. The fill took 27,190.5 s,
+  about 7.6 hours. The median is over the budget; the 95th is inside it. The slowest
+  timed question was the Arabic one ("وش قلت عن الميزانية الأسبوع الماضي؟"), at 0.411 s.
+* 100x (172,300 episodes): not run. The bench's own sizing
+  (`G:\BenchData\scale-speed\size.out`, 48 episodes in 54.82 s, recall not included)
+  estimates the fill at 196,781.1 s, about 54.7 hours, which is not under two hours, so
+  `run --factors 100` exits without starting.
+* LongMemEval-M (`longmemeval_m_cleaned.json`, revision
+  `98d7416c24c778c2fee6e6f3006e7a073259d48f`, below normal; the command's stdout
+  `G:\BenchData\scale-speed\lme-size.out`): 500 questions, 237,655 sessions, 1,233,449
+  rounds, 254,307 distinct embed texts, 604,607,981 tokens by the report's token count.
+  A sample of 64 texts took 25.6 s. Embedding those distinct texts estimates 101,769.5
+  s, about 28.3 hours. Retrieved nothing, answered nothing, no paid call. The sample
+  pads a short text out to a long one, so this overestimates a retrieve run that pads
+  within near-equal lengths.
+
+Against the budget (p50 0.15 s, p95 0.40 s): 1x is inside it. 10x's p50 is over it, and
+the time is in the search. The search grows with the store (p50 0.034 s to 0.141 s; p95
+0.123 s to 0.219 s) while the question's embedding stays at about 0.04 s (p50 0.048 s,
+then 0.043 s). Finding 25. Nothing is proposed to build. One builder on recall at a
+time, and the main session decides.
 
 ### W9. The outside benchmarks, published (L)
 
@@ -1722,3 +1759,18 @@ alone as the negative controls.
     Proposed: the named member's authorship as a ranking signal, measured on
     the speakers set and LoCoMo (blocks only, no model, with the free proxy
     "evidence message shown"). Both for the recall session after the reset.
+25. **At ten times this store, recall's median is over the latency budget, and
+    the time is in the search.** Found by W8 on 29 Nov (below normal, no paid
+    model; `G:\BenchData\scale-speed\1.json` and `10.json`). The budget those
+    reports carry is p50 0.15 s and p95 0.40 s. At 1,723 episodes recall is
+    inside it (p50 0.091 s, p95 0.180 s; English 0.091 / 0.167, Arabic 0.091 /
+    0.177). At 17,230 episodes the median is over it (p50 0.182 s) and the 95th
+    is inside it (p95 0.262 s; English 0.183 / 0.224, Arabic 0.182 / 0.262).
+    The question's embedding stays at about 0.04 s (p50 0.048 s at 1x, 0.043 s
+    at 10x). The search grows with the store (p50 0.034 s to 0.141 s, p95 0.123
+    s to 0.219 s). A profile of the slowest 10x question, taken once after the
+    timed set, spent 0.476 s of 0.493 s in episode recall and 0.227 s ranking
+    by evidence. The largest self time is SQLite execute (0.206 s, 31 calls);
+    word normalisation is 0.124 s over 44,090 calls, and the exact vector scan
+    is 0.091 s over 3 calls. Nothing is proposed to build. One builder on
+    recall at a time; the main session decides.
