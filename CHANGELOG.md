@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Recall's speed at one and ten times the store (2026-11-29)
+
+- The scale bench was timed, below normal, with no paid model. At 1,723
+  episodes recall is inside the budget (p50 0.091 s, p95 0.180 s). At
+  17,230 episodes the median is over it (p50 0.182 s, p95 0.262 s) and the
+  time is in the search: the question's embedding stays at about 0.04 s.
+  One hundred times was not started. The bench's own sizing puts that fill
+  at about 54.7 hours. LongMemEval-M was sized and not retrieved. The
+  numbers are in the memory plan's W8. Nothing is proposed to build.
+
 ## What Kazma masks in answers, errors and the log (2026-11-28)
 
 - One rule reads a credential phrase, in English and in Arabic, on the

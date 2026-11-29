@@ -13,6 +13,7 @@ model is not loaded.
 
 from __future__ import annotations
 
+import ast
 import json
 import sqlite3
 import sys
@@ -195,8 +196,12 @@ def test_each_size_embeds_its_questions(scale, tmp_path):
     assert second["local_embeds"] == 0
 
     report = scale.measure((1, 10), scale.StubEmbedder(), episodes=2, fact_every=0, questions=questions)
+    # The embed count for every size first. A run that reused one wrapper
+    # leaves 10x at 0, and that is the failure. Reading warmup_s in the same
+    # loop fails earlier, on a key the old report did not have.
     for key in ("1", "10"):
         assert report["sizes"][key]["local_embeds"] == len(questions)
+    for key in ("1", "10"):
         assert report["sizes"][key]["warmup_s"] >= 0.0
 
 
@@ -228,3 +233,214 @@ def test_a_failed_priority_drop_is_not_called_below_normal(scale, monkeypatch, c
     assert scale.main(["run", "--factors", "1"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["machine"]["priority"] == "not lowered"
+
+
+def _subcommands(tree: ast.AST) -> list[str]:
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "add_parser":
+            arg = node.args[0] if node.args else None
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                found.append(arg.value)
+    return found
+
+
+def _function(tree: ast.AST, name: str) -> ast.FunctionDef | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return node
+    return None
+
+
+def _size_branch_names_priority(fn: ast.FunctionDef | None) -> bool:
+    """The ``size`` branch of ``main`` sets the priority word before it prints."""
+    if fn is None:
+        return False
+    for stmt in fn.body:
+        if not isinstance(stmt, ast.If) or not isinstance(stmt.test, ast.Compare):
+            continue
+        compared = stmt.test.comparators
+        if not compared or not isinstance(compared[0], ast.Constant) or compared[0].value != "size":
+            continue
+        named = False
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_priority_word":
+                named = True
+            if isinstance(node, ast.Constant) and node.value == "priority":
+                named = True
+        return named
+    return False
+
+
+def _run_branch_names_priority(fn: ast.FunctionDef | None) -> bool:
+    """``run`` prints ``_machine``, which carries the priority word."""
+    if fn is None:
+        return False
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_machine":
+            return True
+    return False
+
+
+def _priority_gaps(tree: ast.AST) -> list[str]:
+    """Commands whose printed report does not name the priority.
+
+    ``size`` and ``run`` are the commands this bench has. A further command
+    is a gap until a report check names it. The word itself lives in one
+    place (``_priority_word``); ``run`` reaches it through ``_machine``.
+    """
+    commands = _subcommands(tree)
+    gaps = []
+    main = _function(tree, "main")
+    if "size" in commands and not _size_branch_names_priority(main):
+        gaps.append("size")
+    if "run" in commands and not _run_branch_names_priority(main):
+        gaps.append("run")
+    gaps.extend(cmd for cmd in commands if cmd not in {"size", "run"})
+    return gaps
+
+
+def test_size_prints_its_priority(scale, monkeypatch, capsys):
+    """``size`` names the priority in the report it prints, as ``run`` does.
+
+    The fill estimate on its own has no priority word: printing that dict is
+    the control, and it is what ``size`` used to print. A ``size`` branch
+    that prints the estimate and never names the priority is the source
+    control. ``run`` is the other command; its report is checked above.
+    """
+    source = (REPO / "scripts" / "memory_scale_speed.py").read_text(encoding="utf-8")
+    assert _priority_gaps(ast.parse(source)) == []
+    # The size branch prints the fill and never names the priority.
+    missing = ast.parse(
+        "def main(args):\n"
+        "    sub.add_parser('size')\n"
+        "    sub.add_parser('run')\n"
+        "    if args.cmd == 'size':\n"
+        "        print(estimate_fill())\n"
+        "        return 0\n"
+        "    report['machine'] = _machine(lowered)\n"
+    )
+    extra = ast.parse(
+        "def main(args):\n"
+        "    sub.add_parser('size')\n"
+        "    sub.add_parser('probe')\n"
+        "    if args.cmd == 'size':\n"
+        "        sized['priority'] = _priority_word(lowered)\n"
+        "        print(sized)\n"
+        "    report['machine'] = _machine(lowered)\n"
+    )
+    assert _priority_gaps(missing) == ["size"]
+    assert _priority_gaps(extra) == ["probe"]
+
+    monkeypatch.setattr(scale, "_private_data_folder", lambda: None)
+    monkeypatch.setattr(scale, "_limit_threads", lambda: None)
+    monkeypatch.setattr(scale, "_real_embedder", lambda: scale.StubEmbedder())
+    monkeypatch.setattr(scale, "_warm", lambda _embedder: None)
+    alone = scale.estimate_fill(scale.StubEmbedder(), sample=1, episodes=1)
+    assert "priority" not in alone  # the control: the fill dict is not the report
+
+    monkeypatch.setattr(scale, "_below_normal", lambda: False)
+    assert scale.main(["size", "--sample", "1"]) == 0
+    refused = json.loads(capsys.readouterr().out)
+    assert refused["priority"] == "not lowered"
+
+    monkeypatch.setattr(scale, "_below_normal", lambda: True)
+    assert scale.main(["size", "--sample", "1"]) == 0
+    lowered = json.loads(capsys.readouterr().out)
+    assert lowered["priority"] == "below normal"
+
+
+def _priority_lowered_fns(root: Path) -> list[tuple[str, ast.FunctionDef]]:
+    """Every ``_priority_lowered`` under ``scripts/``. The benches each have one."""
+    found = []
+    for path in sorted((root / "scripts").glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "_priority_lowered":
+                found.append((path.relative_to(root).as_posix(), node))
+    return found
+
+
+def _handle_gaps(fn: ast.FunctionDef) -> list[str]:
+    """A drop whose handle is not pointer-sized, or which uses ``ctypes.windll``.
+
+    ``windll`` truncates ``GetCurrentProcess`` and ``SetPriorityClass`` fails
+    with error 6. The class does not change.
+    """
+    has_handle = False
+    has_windll = False
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Attribute) and node.attr == "HANDLE":
+            has_handle = True
+        if isinstance(node, ast.Name) and node.id == "HANDLE":
+            has_handle = True
+        if isinstance(node, ast.Attribute) and node.attr == "windll":
+            has_windll = True
+    gaps = []
+    if not has_handle:
+        gaps.append("no HANDLE")
+    if has_windll:
+        gaps.append("windll")
+    return gaps
+
+
+def test_the_priority_drop_uses_a_pointer_handle(tmp_path):
+    """Both benches lower priority with a pointer-sized handle.
+
+    The truncated ``ctypes.windll`` call is the control: it returns false
+    with error 6 and leaves the class alone, which is what a report used to
+    call ``not lowered`` about a process that was already below normal.
+    """
+    import os
+    import subprocess
+
+    found = _priority_lowered_fns(REPO)
+    assert [name for name, _fn in found] == [
+        "scripts/longmemeval_bench.py",
+        "scripts/memory_scale_speed.py",
+    ]
+    assert [_handle_gaps(fn) for _name, fn in found] == [[], []]
+    broken = ast.parse(
+        "def _priority_lowered():\n"
+        "    import ctypes\n"
+        "    kernel = ctypes.windll.kernel32\n"
+        "    return bool(kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000))\n"
+    )
+    broken_fn = next(node for node in ast.walk(broken) if isinstance(node, ast.FunctionDef))
+    assert _handle_gaps(broken_fn) == ["no HANDLE", "windll"]
+    if os.name != "nt":
+        return
+    script = tmp_path / "drop_check.py"
+    script.write_text(
+        "import ctypes\n"
+        "import sys\n"
+        "from ctypes import wintypes\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import memory_scale_speed as scale\n"
+        "import longmemeval_bench as lme\n"
+        "kernel = ctypes.windll.kernel32\n"
+        "kernel.GetLastError.restype = wintypes.DWORD\n"
+        "bad = bool(kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x00004000))\n"
+        "err = int(kernel.GetLastError())\n"
+        "ok_scale = scale._priority_lowered()\n"
+        "ok_lme = lme._priority_lowered()\n"
+        "proper = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+        "proper.GetCurrentProcess.restype = wintypes.HANDLE\n"
+        "proper.GetPriorityClass.argtypes = [wintypes.HANDLE]\n"
+        "proper.GetPriorityClass.restype = wintypes.DWORD\n"
+        "cls = int(proper.GetPriorityClass(proper.GetCurrentProcess()))\n"
+        "print(f'{bad} {err} {ok_scale} {ok_lme} {cls}')\n",
+        encoding="utf-8",
+    )
+    ran = subprocess.run(
+        [sys.executable, str(script), str(REPO / "scripts")],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    bad, err, ok_scale, ok_lme, cls = ran.stdout.strip().split()
+    assert bad == "False" and err == "6"
+    assert ok_scale == "True" and ok_lme == "True"
+    assert cls == "16384"

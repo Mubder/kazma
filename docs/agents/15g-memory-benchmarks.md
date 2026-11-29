@@ -446,21 +446,28 @@
   embedding is counted for that size (one wrapper is served from recall's
   question-vector cache after the first). One untimed recall per size is
   `warmup_s`. `size` estimates a fill from a measured sample and `run` refuses
-  100x at two hours or over. A failed priority drop is reported as `not lowered`.
-  `scripts/longmemeval_bench.py size` counts LongMemEval-M's rounds, tokens
-  and distinct embed texts (one question at a time; the file is not parsed
-  whole) and estimates the embedding of the distinct non-empty texts from a
-  length-stratified sample. The sample's batches pad across length quartiles;
-  a retrieve run pads within near-equal lengths. It does not retrieve or
-  answer. The file stays outside the repository. On this machine it is
+  100x at two hours or over. A failed priority drop is reported as `not lowered`,
+  on `size` as on `run`. `scripts/longmemeval_bench.py size` counts
+  LongMemEval-M's rounds, tokens and distinct embed texts (one question at a
+  time; the file is not parsed whole) and estimates the embedding from a
+  length-stratified sample of those distinct non-empty texts, the same set
+  the estimate multiplies by. A repeated text is drawn once and an empty text
+  is not drawn. The sample's batches pad across length quartiles; a retrieve
+  run pads within near-equal lengths. It does not retrieve or answer. The
+  file stays outside the repository. On this machine it is
   `G:\BenchData\longmemeval-2026-11-21`; the script takes `--data` and does
-  not default to that path. Timed runs: not yet, they need a quiet machine
-  (the plan's W8). Gates: `tests/test_memory_scale_speed.py` (sizes as
+  not default to that path. Timed runs, 29 Nov, below normal, are in the
+  plan's W8: 1x is inside the budget, 10x is over on p50 because the search
+  grows with the store, and 100x was not started. LongMemEval-M was sized
+  and not retrieved. Nothing is proposed to build. Gates:
+  `tests/test_memory_scale_speed.py` (sizes as
   declared; a planted slow recall in p95, the same run without it as the
   control; each size of a two-factor run embeds its questions, and one shared
-  wrapper leaves the second size at 0), `tests/test_longmemeval_m_size.py`
-  (a fixture; estimating from every round, and a report that quotes the text,
-  as the controls).
+  wrapper leaves the second size at 0; `size` prints its priority, and a
+  report that prints the fill estimate without it is the control),
+  `tests/test_longmemeval_m_size.py` (a fixture; estimating from every round,
+  a sample drawn from every round rather than the distinct texts, and a
+  report that quotes the text, as the controls).
 - **Dataset v9: the facts under the names the product holds** (2026-11-26,
   the memory plan's W6, the framework audit's F-C (5)). v8 seeded the user's
   role as `job_title` and name as `name`, names no writer of the product keeps

@@ -31,8 +31,9 @@ script does not default to that path.
     DEEPSEEK_API_KEY=... python scripts/longmemeval_bench.py translate --data DIR
     python scripts/longmemeval_bench.py size --data DIR
         # LongMemEval-M only: rounds, tokens and distinct embed texts, one
-        # question parsed at a time, and an estimate of embedding the distinct
-        # texts from a measured sample. Retrieves nothing and answers nothing.
+        # question parsed at a time, and an estimate of embedding them. The
+        # sample is drawn from the distinct non-empty texts, the same set the
+        # estimate multiplies by. Retrieves nothing and answers nothing.
         # No paid model call.
     python scripts/longmemeval_bench.py parallel --data DIR
         # the parallel English and Arabic set: 40 of the sample's questions,
@@ -2197,28 +2198,35 @@ def _sample_plan(lengths: list[int], sample: int) -> list[int]:
     return picked[:sample]
 
 
-def _embed_texts(items: Iterable[dict[str, Any]], indices: list[int]) -> list[str]:
-    """The product's embed text of the rounds *indices* name, and nothing else
-    kept. A round embeds its question, else its answer, cut at 4,000
-    characters (``episode_text.embed_text``)."""
+def _texts_for_digests(items: Iterable[dict[str, Any]], digests: list[str]) -> list[str]:
+    """The product's embed text of each digest in *digests*, once.
+
+    The digest is the one :func:`_add_item` stored: SHA-256 of the non-empty
+    embed text (the question, else the answer, cut at 4,000 characters).
+    An empty embed text is not hashed. Stops when every digest has its text.
+    The text is not logged.
+    """
     from kazma_core.memory.episode_text import embed_text
 
-    want = set(indices)
-    found: dict[int, str] = {}
-    seen = 0
+    want = set(digests)
+    found: dict[str, str] = {}
     for item in items:
         for session in item.get("haystack_sessions") or []:
             for turn in rounds(session):
-                if seen in want:
-                    found[seen] = embed_text(turn["user"], turn["assistant"], "")
+                text = embed_text(turn["user"], turn["assistant"], "")
+                if not text:
+                    continue
+                digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                if digest in want and digest not in found:
+                    found[digest] = text
                     if len(found) == len(want):
-                        return [found[i] for i in indices]
-                seen += 1
-    return [found[i] for i in indices if i in found]
+                        return [found[d] for d in digests if d in found]
+    return [found[d] for d in digests if d in found]
 
 
 def _fresh_counts() -> dict[str, Any]:
-    return {"questions": 0, "sessions": 0, "rounds": 0, "tokens": 0, "embed_lengths": [], "unique": set()}
+    # ``unique`` is digest -> length, first seen, non-empty embed texts only.
+    return {"questions": 0, "sessions": 0, "rounds": 0, "tokens": 0, "embed_lengths": [], "unique": {}}
 
 
 def _add_item(counted: dict[str, Any], item: dict[str, Any]) -> None:
@@ -2241,18 +2249,27 @@ def _add_item(counted: dict[str, Any], item: dict[str, Any]) -> None:
             text = embed_text(turn["user"], turn["assistant"], "")
             counted["embed_lengths"].append(len(text))
             if text:
-                counted["unique"].add(hashlib.sha256(text.encode("utf-8")).hexdigest())
+                # First seen wins. A later copy of the same text is the same
+                # length, and the sample must not draw the copy again.
+                counted["unique"].setdefault(
+                    hashlib.sha256(text.encode("utf-8")).hexdigest(), len(text))
 
 
 def _public_counts(counted: dict[str, Any]) -> dict[str, Any]:
+    # ``distinct`` is ``(digest, length)`` in first-seen order. That list is
+    # the sample's population. It is not part of the printed report.
     return {"questions": counted["questions"], "sessions": counted["sessions"], "rounds": counted["rounds"],
             "tokens": counted["tokens"], "embed_lengths": counted["embed_lengths"],
-            "unique_texts": len(counted["unique"])}
+            "unique_texts": len(counted["unique"]),
+            "distinct": list(counted["unique"].items())}
 
 
 def corpus_counts(items: Iterable[dict[str, Any]]) -> dict[str, Any]:
-    """Questions, sessions, rounds and tokens of *items*, plus each round's
-    embed-text length (for the sample) and the distinct non-empty embed texts.
+    """Questions, sessions, rounds and tokens of *items*.
+
+    ``embed_lengths`` is every round, empty ones included. ``distinct`` is
+    the non-empty embed texts in first-seen order, ``(digest, length)``:
+    the set the sample is drawn from and the set the estimate multiplies by.
     Tokens are ``estimate_text_tokens`` on the question and the answer
     together: the size of the text, not what the embedder is given."""
     counted = _fresh_counts()
@@ -2299,16 +2316,40 @@ BATCH_WHAT = (
 )
 
 
+def _take_sample(counted: dict[str, Any], sample: int) -> list[str]:
+    """Digests of a length-stratified sample of the distinct non-empty texts.
+
+    That is the set :func:`embedding_estimate` multiplies by. Every round's
+    length is not the population: a repeated text would be drawn more often
+    than a text that occurs once, and an empty one is never embedded. The
+    per-round lengths and the full digest list are dropped here, so the
+    caller can load the model without holding them.
+    """
+    distinct = list(counted.pop("distinct", ()))
+    counted.pop("embed_lengths", None)
+    if not distinct:
+        return []
+    lengths = [length for _, length in distinct]
+    picked = _sample_plan(lengths, sample)
+    return [distinct[index][0] for index in picked]
+
+
 def _size_from_counts(counted: dict[str, Any], items: Iterable[dict[str, Any]], embedder: Any, *,
-                      sample: int, clock: Any, batch: int) -> dict[str, Any]:
-    """The size report from counts already taken. *items* is read only for the sample."""
-    lengths = list(counted["embed_lengths"])
+                      sample: int, clock: Any, batch: int, want: list[str] | None = None) -> dict[str, Any]:
+    """The size report from counts already taken.
+
+    *want* is the sample's digests (:func:`_take_sample`). When it is omitted
+    the sample is taken here, from the distinct non-empty texts. *items* is
+    read only for those texts.
+    """
+    if want is None:
+        want = _take_sample(counted, sample)
     unique = int(counted["unique_texts"])
-    if counted["rounds"] == 0:
+    if not want:
         measured = {"sample_n": 0, "sample_s": 0.0, "encoded": 0}
         estimate = 0.0
     else:
-        texts = _embed_texts(items, _sample_plan(lengths, sample))
+        texts = _texts_for_digests(items, want)
         measured = measure_sample(texts, embedder, clock=clock, batch=batch)
         estimate = embedding_estimate(unique, measured["sample_s"], measured["sample_n"])
     return {
@@ -2322,12 +2363,13 @@ def _size_from_counts(counted: dict[str, Any], items: Iterable[dict[str, Any]], 
         "tokens_what": "estimate_text_tokens on each round's question and answer (Latin characters / 4, "
                        "Arabic about 2.5 per character)",
         "embed_what": "episode embed_text: the question, else the answer, first 4000 characters; "
-                      "the estimate multiplies the sample by the distinct non-empty texts, which is what "
-                      "a retrieve run embeds (empty texts are skipped, and each remaining text once)",
+                      "the sample is drawn from the distinct non-empty texts, and the estimate multiplies "
+                      "by that same count, which is what a retrieve run embeds (an empty text is skipped, "
+                      "and each remaining text once)",
         "batch_what": BATCH_WHAT,
         "sample_n": measured["sample_n"],
         "sample_s": measured["sample_s"],
-        "sampled_all": measured["sample_n"] == counted["rounds"],
+        "sampled_all": measured["sample_n"] == unique,
         "estimate_s": estimate,
         "encoded": measured["encoded"],
         "recall_included": False,
@@ -2343,21 +2385,42 @@ def size_report(items: list[dict[str, Any]], embedder: Any, *, sample: int = 64,
 
     The estimate embeds the product's embed text (the question, else the
     answer, first 4,000 characters) and multiplies by the distinct non-empty
-    texts, not by every round. The sample is stratified by that length.
-    Recall is not run and no question is answered."""
+    texts, not by every round. The sample is drawn from those same texts,
+    stratified by their length: a repeated text once, an empty text not at
+    all. Recall is not run and no question is answered."""
     return _size_from_counts(corpus_counts(items), items, embedder, sample=sample, clock=clock, batch=batch)
 
 
 def _priority_lowered() -> bool:
-    """Ask for below-normal priority. False when the OS refuses. An OSError
-    propagates so the caller can say the failure."""
+    """Ask for below-normal priority. False when the OS refuses.
+
+    An OSError propagates so the caller can say the failure. On Windows the
+    process handle is a pointer. ``ctypes.windll`` truncates
+    ``GetCurrentProcess`` to 32 bits and ``SetPriorityClass`` fails with
+    error 6 (an invalid handle), so the class stays what it was and a report
+    would say ``not lowered`` about a process that is below normal. The
+    class is read back with a pointer-sized handle. Already below normal is
+    a drop that holds.
+    """
     if os.name != "nt":
         os.nice(10)
         return True
     import ctypes
+    from ctypes import wintypes
 
-    kernel = ctypes.windll.kernel32
-    return bool(kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x00004000))
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+    kernel.GetPriorityClass.restype = wintypes.DWORD
+    kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.SetPriorityClass.restype = wintypes.BOOL
+    me = kernel.GetCurrentProcess()
+    below = 0x00004000
+    if kernel.GetPriorityClass(me) == below:
+        return True
+    if kernel.SetPriorityClass(me, below):
+        return True
+    return kernel.GetPriorityClass(me) == below
 
 
 def _priority_word(lowered: bool) -> str:
@@ -2395,6 +2458,9 @@ def _cmd_size(data: Path, sample: int) -> int:
     os.environ.pop("KAZMA_EMBED_BASE_URL", None)
     path = load_m(data)
     counted = stream_counts(path)
+    # The sample's digests, then drop every round's length and the digest
+    # list, before the model is loaded.
+    want = _take_sample(counted, sample)
     from kazma_core.memory.embedder import get_embedder
 
     embedder = get_embedder()
@@ -2406,11 +2472,8 @@ def _cmd_size(data: Path, sample: int) -> int:
     if not embedder.encode("warm"):
         print("the local embedder returned no vector; sizing was not run", file=sys.stderr)
         return 2
-    if counted["rounds"] == 0:
-        source: Iterable[dict[str, Any]] = ()
-    else:
-        source = iter_m(path)
-    report = _size_from_counts(counted, source, embedder, sample=sample, clock=None, batch=32)
+    source: Iterable[dict[str, Any]] = iter_m(path) if want else ()
+    report = _size_from_counts(counted, source, embedder, sample=sample, clock=None, batch=32, want=want)
     report["priority"] = _priority_word(lowered)
     print(json.dumps(report, indent=1))
     return 0

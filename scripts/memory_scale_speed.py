@@ -39,11 +39,12 @@ untimed recall per size runs first and is reported as ``warmup_s``.
     python scripts/memory_scale_speed.py size
     python scripts/memory_scale_speed.py run --factors 1,10 --out REPORT.json
 
-``size`` fills a sample through the same insert and extrapolates. ``run``
-refuses 100x when that extrapolation is two hours or more (recall at 100x is
-not in the sample; it is small beside the fill on the measured-limits
-bench). The gate is this bench's write cost. Text is synthetic. Nothing of
-an install is read or written.
+``size`` fills a sample through the same insert and extrapolates. Its report
+names the process priority (``below normal``, or ``not lowered`` when the
+drop did not happen), as ``run`` does. ``run`` refuses 100x when that
+extrapolation is two hours or more (recall at 100x is not in the sample; it
+is small beside the fill on the measured-limits bench). The gate is this
+bench's write cost. Text is synthetic. Nothing of an install is read or written.
 """
 
 from __future__ import annotations
@@ -650,7 +651,7 @@ def _machine(lowered: bool) -> dict[str, Any]:
         "os": platform.platform(),
         "python": platform.python_version(),
         "sqlite": sqlite3.sqlite_version,
-        "priority": "below normal" if lowered else "not lowered",
+        "priority": _priority_word(lowered),
     }
     try:
         import psutil
@@ -773,16 +774,41 @@ def _private_data_folder() -> None:
     pin_project_root(REPO)
 
 
+def _priority_word(lowered: bool) -> str:
+    """What a report may say. ``below normal`` only when the drop happened."""
+    return "below normal" if lowered else "not lowered"
+
+
 def _priority_lowered() -> bool:
-    """Ask for below-normal priority. False when the OS refuses. An OSError
-    propagates so the caller can say the failure."""
+    """Ask for below-normal priority. False when the OS refuses.
+
+    An OSError propagates so the caller can say the failure. On Windows the
+    process handle is a pointer. ``ctypes.windll`` truncates
+    ``GetCurrentProcess`` to 32 bits and ``SetPriorityClass`` fails with
+    error 6 (an invalid handle), so the class stays what it was and a report
+    would say ``not lowered`` about a process that is below normal. The
+    class is read back with a pointer-sized handle. Already below normal is
+    a drop that holds.
+    """
     if os.name != "nt":
         os.nice(10)
         return True
     import ctypes
+    from ctypes import wintypes
 
-    kernel = ctypes.windll.kernel32
-    return bool(kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x00004000))
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+    kernel.GetPriorityClass.restype = wintypes.DWORD
+    kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.SetPriorityClass.restype = wintypes.BOOL
+    me = kernel.GetCurrentProcess()
+    below = 0x00004000
+    if kernel.GetPriorityClass(me) == below:
+        return True
+    if kernel.SetPriorityClass(me, below):
+        return True
+    return kernel.GetPriorityClass(me) == below
 
 
 def _below_normal() -> bool:
@@ -854,7 +880,11 @@ def main(argv: list[str] | None = None) -> int:
     embedder = _real_embedder()
     _warm(embedder)
     if args.cmd == "size":
-        print(json.dumps(_round(estimate_fill(embedder, sample=args.sample)), indent=1))
+        # The fill estimate has no priority of its own. The command's report
+        # does: the plan says every command names it, including this one.
+        sized = estimate_fill(embedder, sample=args.sample)
+        sized["priority"] = _priority_word(lowered)
+        print(json.dumps(_round(sized), indent=1))
         return 0
     factors = tuple(int(part) for part in args.factors.split(",") if part.strip())
     for factor in factors:
