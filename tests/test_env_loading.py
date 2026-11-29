@@ -277,6 +277,11 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         "folder and a private temporary data folder; an install's .env would point Kazma at the live stores, "
         "and the model's key is named on the command line as an environment variable"
     ),
+    "scripts/locomo_bench.py": (
+        "writes LoCoMo's conversations into stores in the benchmark's data folder and a private temporary "
+        "data folder; an install's .env would point Kazma at the live stores, and the model's key is named "
+        "on the command line as an environment variable"
+    ),
     "scripts/longmemeval_bench.py": (
         "measures recall on LongMemEval in private temp databases and a temp data folder; "
         "it reads no install"

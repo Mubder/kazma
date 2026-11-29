@@ -218,3 +218,28 @@ def test_the_sealed_set_is_printed_apart_with_its_looks(tmp_path, monkeypatch) -
     monkeypatch.setattr(module, "MEMORY", changed)
     text = module.render()
     assert "The sealed set**: 96 questions" in text and "81.2 %" in text and "1 look so far" in text
+
+
+def test_the_outside_benchmarks_print_from_their_files_and_say_what_was_left_out(tmp_path, monkeypatch) -> None:
+    """W9: the report split's table is its result file's; the questions with
+    a week the provider refused are named with their score; a column not
+    asked says where its number is. Control: a run with no such row prints
+    no such line, and a changed score changes the page."""
+    import json
+    import shutil
+
+    module = _page_module()
+    folder = tmp_path / "lme"
+    shutil.copytree(module.LONGMEMEVAL, folder)
+    page = "\n".join(module._w9(folder))
+    report = json.loads((folder / module.LME_REPORT_WRITTEN).read_text(encoding="utf-8"))
+    assert f"**{report['overall']['kazma'] * 100:.1f} %**" in page
+    held = [r["id"] for r in report["results"] if r.get("weeks_unsummarized")]
+    assert held and all(qid in page for qid in held)
+    assert "Not asked in this run: The whole history" in page
+    for row in report["results"]:
+        row.pop("weeks_unsummarized", None)
+    report["overall"]["kazma"] = 0.1234
+    (folder / module.LME_REPORT_WRITTEN).write_text(json.dumps(report), encoding="utf-8")
+    page = "\n".join(module._w9(folder))
+    assert "content filter refused" not in page and "**12.3 %**" in page

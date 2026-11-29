@@ -1060,6 +1060,58 @@ after W1 with its three rates (stored, shown, acted on) mapped to Kazma's
 real routes (pages, files, forwards). Every number on the benchmarks page,
 generated from its result file, with the reader and the baselines beside it.
 
+*Run, 27-28 Nov* (branch `claude/memory-w9-66692c`; every model on Qwen at the
+owner's budget, DeepSeek's balance being $4.62: deep pass and summaries
+qwen3.8-flash, reader qwen3.7-plus at its default reasoning, judges
+qwen3.8-flash then qwen3.7-plus, as W0 and step 5; spend at the owner's
+prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
+1. **W6's 5c, dev 200 written** (`4a68f6459`): map-qwen's kept replies
+   replayed through this checkout ($0), then the summaries, roll-ups and
+   merge (5,398 calls, $3.52); answered from the block (1,800 calls, about
+   $0.93): 0.765 written against 0.67 from the episodes alone on the same run
+   (25 gained, 6 lost; W0's noise run flipped 2), multi-session 0.64 against
+   0.38, temporal 0.66 against 0.60. One week was refused once by Qwen's
+   content filter and written on a retry.
+2. **The report split, all 300** (every look logged in `report_looks.json`;
+   the whole-history column left out for its cost, dev's 0.91 stands beside
+   it). Answered in two looks: the first (entry 12) asked 297 questions, the
+   three with a refused week not yet written; once their stores were written
+   as the product leaves such a week, the second (entry 14) asked all 300,
+   its 297 answers reused from the first's cache, so no score moved between
+   them and nothing was chosen on either. The writing: the deep pass on its
+   74,781 rounds (73,264 of them asked one; small talk and empty rounds ask
+   none, the page's "of 73,264"): 72,919 answered, 345 failed four times; resumed four times past spend stops,
+   $74.62, about 13 hours at 32 questions at once), the summaries and merge
+   (7,911 calls, $5.17), the answers (5,400 calls, about $4.03). Kazma's
+   block **0.770** (n 300; 95 % about 0.72-0.82), the episodes alone
+   0.723, the same conversations read whole 0.770, oracle 0.933, bge-m3's 10
+   rounds 0.843 (3.4 times the tokens), BM25's 0.777. Multi-session 0.625
+   (oracle 0.90, bge-m3 0.7125, printed 71.2 %), temporal 0.738 (0.94, 0.84). The 24 "no
+   answer" questions: 20 answered as such (83 %). Judges agree on 98.3 %.
+   The gate (80 %) is not reached: finding 22. Three questions
+   (001be529, 6aeb4375_abs, b6019101) hold a week Qwen's content filter
+   refuses on every try; they are answered on their stores without that
+   week, as the product leaves a week whose attempts ran out, and marked on
+   the page (all three right). Result:
+   `tests/fixtures/longmemeval/answers_report_w9.json`.
+3. **LoCoMo** (decision 1; the speakers' mapping written in
+   `scripts/locomo_bench.py` before its first run: each conversation a shared
+   space of its two speakers and an asker, each message a turn of its
+   speaker, Kazma's reply empty; category 5 left out, 1,540 questions, 99
+   audited answers): the deep pass on its 5,882 messages ($9.01, of which
+   about $3.8 re-asked after the PC's crash on 28 Nov: a resumed
+   conversation is written again from its first message and its prompts
+   name fact ids that differ, so few kept replies matched; facts filed under
+   each speaker, none under "user"), answered without the whole conversation
+   (cost; 19,254 calls, about $8.40). Kazma's block 36.4 % against the
+   original answers and 37.3 % against the audited ones; BM25's ten messages
+   43.8 / 44.4 %, bge-m3's 24.0 / 24.3 %, the oracle 76.2 / 77.2 %. Judges
+   agree on 93.9 %. The oracle's rates are out of 1,537: three of its
+   prompts failed in transport on every try (re-asked once more on 29 Nov,
+   6 calls); the deep pass failed four times on 32 of the 5,882 messages.
+   Two faults found, findings 23 and 24. Result:
+   `tests/fixtures/locomo/answers.json` (ids and scores).
+
 ### W10. Head to head, and the claim (L)
 
 The open frameworks (Mem0, Zep/Graphiti, Letta, and Mastra if its licence
@@ -1628,3 +1680,45 @@ alone as the negative controls.
     with the third review's M2: a sibling that holds a word of the question
     first, then the newest (an event by its day), in both languages
     (`recall._list_siblings`).
+22. **On the report split Kazma's block answers below plain retrieval.**
+    Found by W9 (28 Nov, the report split's one look): Kazma's block 0.770
+    against 0.843 for bge-m3's ten rounds read whole (4,944 tokens against
+    1,436) and 0.933 for the oracle, on the same reader and judges. The gap
+    is in multi-session (0.625 against 0.7125) and temporal reasoning (0.738
+    against 0.838); single-session questions are at or near the baselines.
+    The same conversations read whole score the same as the block (0.770),
+    so the loss is in which conversations recall shows, not in how much of
+    each it shows: recall picks too few of the answering sessions for
+    questions that need several. Dev said the same (W0, multi-session 0.40
+    against 0.92 for the whole history; with W4 and W6 0.64). Proposed (the
+    main session decides; one builder on recall): for a question that asks
+    across conversations or over time (W4's gathering already reads it),
+    measure on dev, with the free proxy "every answer session shown", a
+    block that keeps more conversations at shorter excerpts inside the same
+    1,500 tokens, then a larger budget for those questions only, each
+    against the product measures. Not fixed here.
+23. **A member's turn with no reply from Kazma is shown without its author.**
+    Found by W9's LoCoMo run (29 Nov): `episode_text.display_parts` labels a
+    turn "User: ... / Assistant: ..." only when both sides are there, and
+    `recall._for_asker` puts a member's name in place of "User:" only on a
+    labelled turn. So in a shared space a member's message Kazma did not
+    answer is shown bare: in LoCoMo, where Kazma answers no message, the
+    reader cannot tell who said what (the block for `locomo_0_qa84`, a
+    question about one speaker, shows five unlabelled lines). In the
+    product a shared space's turn nearly always has a reply; a turn whose
+    reply failed or was cut does not. Proposed: label a one-sided member turn
+    with its author (the member's name) in a shared space, never "User:" for a
+    swarm result (the reason the label is held back today). Measured once
+    fixed: LoCoMo's answers again from the same stores (about $8.40, no
+    extraction).
+24. **A question naming a person ranks the turns that address them above
+    the turns they wrote.** Found the same day: the five turns shown for
+    `locomo_0_qa84` were all the other speaker's, each saying the asked-about
+    speaker's name in passing (thanks, greetings), none the asked-about
+    speaker's own. The name's words count as the
+    question's words (`ranking_names`), and people address each other by
+    name. In a shared space, a question about a member should weigh that
+    member's own turns (`said_by`) above turns that only say their name.
+    Proposed: the named member's authorship as a ranking signal, measured on
+    the speakers set and LoCoMo (blocks only, no model, with the free proxy
+    "evidence message shown"). Both for the recall session after the reset.

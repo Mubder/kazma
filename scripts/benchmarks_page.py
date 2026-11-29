@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from longmemeval_bench import WRITTEN_EPISODES  # noqa: E402 - the harness's own words, one copy
+from longmemeval_written import REFUSED_WEEK  # noqa: E402
 
 PAGE = ROOT / "docs" / "docs" / "reference" / "benchmarks.md"
 MEMORY = ROOT / "tests" / "fixtures" / "memory_bench" / "thresholds.json"
@@ -480,9 +481,169 @@ def _longmemeval(folder: Path) -> list[str]:
             "",
         ]
     lines += _longmemeval_dev(folder)
+    lines += _w9(folder)
     lines += ["Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py "
               "retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).", ""]
     return lines
+
+
+#: The memory plan's W9 result files: dev and the report split written the
+#: product's way, and LoCoMo.
+LME_DEV_WRITTEN = "answers_dev_w9-5c.json"
+LME_REPORT_WRITTEN = "answers_report_w9.json"
+LOCOMO = ROOT / "tests" / "fixtures" / "locomo" / "answers.json"
+#: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
+REPORT_GATE = 0.80
+_W9_CONDITIONS = {
+    "kazma": "Kazma's recall (its memory as Kazma writes it)",
+    "kazma_episodes": "Kazma's recall on the conversations alone",
+    "kazma_whole": "The same recalled conversations read whole",
+    "full": "The whole history",
+    "oracle": "Only the answering conversations (oracle)",
+    "bge_top10": "bge-m3's 10 nearest rounds (plain retrieval)",
+    "bm25_top10": "BM25's 10 best rounds (plain retrieval)",
+}
+_LOCOMO_CONDITIONS = {
+    "kazma": "Kazma's recall",
+    "full": "The whole conversation",
+    "oracle": "Only the evidence sessions (oracle)",
+    "bge_top10": "bge-m3's 10 nearest messages",
+    "bm25_top10": "BM25's 10 best messages",
+}
+
+
+def _written_run(a: dict, title: str, absent: dict[str, str]) -> list[str]:
+    """One LongMemEval run written the product's way: each condition it
+    asked, by question type, and the conditions it did not ask with where
+    their number is."""
+    asked = [c for c in _W9_CONDITIONS if c in a["conditions"]]
+    o = a["overall"]
+    lines = [title, "", "| Question | " + " | ".join(_W9_CONDITIONS[c] for c in asked) + " |",
+             "|---|" + "---|" * len(asked)]
+    for key, name in _LME_TYPES.items():
+        row = (a.get("types") or {}).get(key)
+        if row:
+            lines.append(f"| {name} ({row['n']}) | " + " | ".join(_pct(row.get(c)) for c in asked) + " |")
+    lines.append(f"| **All questions ({o['n']})** | " + " | ".join(f"**{_pct(o.get(c))}**" for c in asked) + " |")
+    tokens = o.get("prompt_tokens_mean") or {}
+    agree = (a.get("judges_agree") or {}).get("overall")
+    u = a.get("usage") or {}
+    lines += ["", f"Reader {a['reader']} (reasoning: {a['reader_reasoning']}), judge {a['judge']}"
+              + (f", second judge {a['judge2']} (they agree on {_pct(agree)})" if a.get("judge2") else "")
+              + ". Tokens sent a question: " + "; ".join(f"{_W9_CONDITIONS[c]}: {tokens.get(c, 0):,}"
+                                                         for c in asked if c in tokens)
+              + f". Kazma's memory held: {a['written_with'].get('kazma', '')}. "
+              f"The answers cost {u.get('calls', 0):,} calls, {u.get('prompt_tokens', 0):,} prompt and "
+              f"{u.get('completion_tokens', 0):,} completion tokens."]
+    pair = a.get("kazma_vs_kazma_episodes")
+    if pair:
+        lines.append(f"Against the conversations alone, on the same run: {pair['gained']} questions gained, "
+                     f"{pair['lost']} lost.")
+    if all(c in o for c in ("kazma", "bge_top10", "oracle")):
+        ratio = tokens.get("bge_top10", 0) / max(1, tokens.get("kazma", 0))
+        gate = (f"; the plan's gate for this split, {_pct(REPORT_GATE)}, is "
+                f"{'reached' if o['kazma'] >= REPORT_GATE else 'not reached'}" if "report" in title else "")
+        lines.append(f"Said plainly: from its block Kazma answers {_pct(o['kazma'])}, {_than(o['kazma'], o['bge_top10'])} "
+                     f"plain top-10 retrieval ({_pct(o['bge_top10'])}, at {ratio:.1f} times the tokens) and "
+                     f"{_than(o['kazma'], o['oracle'])} the oracle ({_pct(o['oracle'])}){gate}.")
+    held_back = [r for r in a.get("results") or [] if r.get("weeks_unsummarized")]
+    if held_back:
+        lines.append(f"{len(held_back)} questions hold {REFUSED_WEEK} (answered on their written store without "
+                     f"that week, as the product leaves it); from Kazma's recall {sum(1 for r in held_back if r.get('kazma'))} "
+                     f"of them answered right: {', '.join(r['id'] for r in held_back)}.")
+    for c, where in absent.items():
+        lines.append(f"Not asked in this run: {_W9_CONDITIONS[c]} ({where}).")
+    return [*lines, ""]
+
+
+def _w9(folder: Path) -> list[str]:
+    """The memory plan's W9: the outside benchmarks with Kazma's memory as
+    Kazma writes it, every number from its result file."""
+    dev, report = folder / LME_DEV_WRITTEN, folder / LME_REPORT_WRITTEN
+    if not any(p.is_file() for p in (dev, report, LOCOMO)):
+        return []
+    lines = ["## The outside benchmarks, with memory written as Kazma writes it {#outside}", "",
+             "Each history is written into a private memory by the product's own code at the question's time: "
+             "every round's quick pass and deep pass (a model call a round), the weekly summaries and roll-ups, "
+             "and the nightly merge. The harness's differences: a private store, a fixed \"now\", recorded vectors, "
+             "the summaries written at once as after an import, and one reader call instead of a chat turn.", ""]
+    w0 = folder / "answers_dev.json"
+    base = json.loads(w0.read_text(encoding="utf-8"))["overall"] if w0.is_file() else {}
+    baselines = "; ".join(f"{_W9_CONDITIONS[c]}: {_pct(base[c])}" for c in ("full", "oracle", "bge_top10",
+                                                                                  "bm25_top10") if c in base)
+    if dev.is_file():
+        lines += _written_run(json.loads(dev.read_text(encoding="utf-8")),
+                              "**LongMemEval-S, dev 200** (the questions used to choose settings):",
+                              {"full": f"dev's baselines on the same reader, W0: {baselines}"} if baselines else {})
+    if report.is_file():
+        r = json.loads(report.read_text(encoding="utf-8"))
+        lines += _written_run(r, "**LongMemEval-S, the report split (300 questions never used to choose "
+                                 "anything; every look logged in `tests/fixtures/longmemeval/report_looks.json`)**:",
+                              {c: "left out for its cost; dev's on the same reader: "
+                                  + _pct(base.get(c)) for c in ("full",) if c not in r["conditions"]})
+    if LOCOMO.is_file():
+        lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
+    return lines
+
+
+def _than(a: float, b: float) -> str:
+    """How one score stands to another, said from the two numbers."""
+    gap = a - b
+    if abs(gap) < 0.005:
+        return "level with"
+    word = "above" if gap > 0 else "below"
+    return f"far {word}" if abs(gap) >= 0.2 else word
+
+
+def _out_of(row: dict, c: str) -> str:
+    """A LoCoMo cell: both scores, and the questions they are out of when a
+    question was never answered (M1: a rate is never out of a smaller number
+    unsaid)."""
+    cell = f"{_pct(row.get(c + '_original'))} / {_pct(row.get(c + '_audited'))}"
+    n = row.get(f"{c}_n")
+    return cell if n is None or n == row["n"] else f"{cell} (of {n})"
+
+
+def _locomo(a: dict) -> list[str]:
+    if "unanswered" not in a:
+        raise SystemExit("the LoCoMo result file does not count its unanswered questions: run locomo_bench.py "
+                         "answer again (it says how many a rate is out of)")
+    asked = [c for c in _LOCOMO_CONDITIONS if c in a["conditions"]]
+    o = a["overall"]
+    w = a.get("written") or {}
+    audited = sum(1 for r in a.get("results") or [] if r.get("answer_audited"))
+    lines = ["**LoCoMo**: ten long conversations between two people. " + a["attribution"] + " Each is written "
+             "as a shared space of its two speakers and a third member who asks, every message a turn of its "
+             f"speaker ({w.get('messages', 0):,} messages, {w.get('facts', 0):,} facts written; "
+             f"{w.get('deep_failed', 0):,} messages' deep pass failed four times); "
+             f"{a['left_out']} is left out. Scored against the original answers and against the audited ones "
+             f"({audited:,} of the {a['questions']:,} corrected).", "",
+             "| Category | " + " | ".join(f"{_LOCOMO_CONDITIONS[c]} (original / audited)" for c in asked) + " |",
+             "|---|" + "---|" * len(asked)]
+    for cat, row in sorted((a.get("categories") or {}).items()):
+        lines.append(f"| {cat} ({row['n']}) | " + " | ".join(_out_of(row, c) for c in asked) + " |")
+    lines.append(f"| **All ({o['n']})** | " + " | ".join(f"**{_out_of(o, c)}**" for c in asked) + " |")
+    u = a.get("usage") or {}
+    missing = {c: n for c, n in a["unanswered"].items() if n}
+    lines += ["", f"Reader {a['reader']} (reasoning: {a['reader_reasoning']}) with LoCoMo's published answer "
+                  f"prompt; LongMemEval's judge prompt, judge {a['judge']}"
+              + (f", second judge {a['judge2']} (they agree on {_pct(a.get('judges_agree'))})" if a.get("judge2")
+                 else "")
+              + f". Kazma's block: {a['kazma_block_tokens']['p50']:,} tokens median. Kazma's memory held: "
+              f"{a['written_with']}. The answers cost {u.get('reader_calls', 0) + u.get('judge_calls', 0):,} calls. "
+              + ("Questions the reader never answered (left out of that column's rate): "
+                 + ", ".join(f"{_LOCOMO_CONDITIONS[c]} {n}" for c, n in missing.items()) + "."
+                 if missing else "Every question was answered in every column.")]
+    if all(f"{c}_original" in o for c in ("kazma", "bm25_top10", "oracle")):
+        k, b, orc = o["kazma_original"], o["bm25_top10_original"], o["oracle_original"]
+        lines.append(f"Said plainly: Kazma answers {_pct(k)} from its block, {_than(k, b)} BM25's ten messages "
+                     f"({_pct(b)}) and {_than(k, orc)} the oracle ({_pct(orc)}). Two faults the run found are in "
+                     "the memory plan (findings 23 and 24): a member's turn that has no reply from Kazma is shown "
+                     "without its author, and a question naming a person ranks the turns that address them above "
+                     "the turns they wrote.")
+    if "full" not in asked:
+        lines.append("Not asked in this run: the whole conversation (left out for its cost).")
+    return [*lines, ""]
 
 
 def _judges_agree(results: list[dict]) -> dict[str, float]:

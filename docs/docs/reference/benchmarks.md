@@ -176,6 +176,58 @@ Answers cut at the reader's limit: 0; answers or verdicts the API refused: 4 (sc
 
 **The judges, read beside**: 50 answers read by Claude (labelled model-read until the owner checks them), the 27 the two judges disagree on first. qwen3.8-flash gave the reading's verdict on 86.0 % of them, qwen3.7-plus on 60.0 %; on the disagreements 74.1 % and 25.9 %. That is why qwen3.8-flash judges first: qwen3.7-plus's wrong verdicts were mostly refusals of an answer the reading took for right (17 of its 20), typically a right answer that adds a detail the expected answer leaves out.
 
+## The outside benchmarks, with memory written as Kazma writes it {#outside}
+
+Each history is written into a private memory by the product's own code at the question's time: every round's quick pass and deep pass (a model call a round), the weekly summaries and roll-ups, and the nightly merge. The harness's differences: a private store, a fixed "now", recorded vectors, the summaries written at once as after an import, and one reader call instead of a chat turn.
+
+**LongMemEval-S, dev 200** (the questions used to choose settings):
+
+| Question | Kazma's recall (its memory as Kazma writes it) | Kazma's recall on the conversations alone | The same recalled conversations read whole |
+|---|---|---|---|
+| Something the user said (28) | 100.0 % | 100.0 % | 100.0 % |
+| Something Kazma said (23) | 82.6 % | 82.6 % | 91.3 % |
+| A preference to apply (12) | 91.7 % | 83.3 % | 91.7 % |
+| A fact that changed (31) | 83.9 % | 80.7 % | 87.1 % |
+| When something happened (53) | 66.0 % | 60.4 % | 71.7 % |
+| Across several conversations (53) | 64.1 % | 37.7 % | 52.8 % |
+| **All questions (200)** | **76.5 %** | **67.0 %** | **76.5 %** |
+
+Reader qwen3.7-plus (reasoning: default), judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 98.7 %). Tokens sent a question: Kazma's recall (its memory as Kazma writes it): 1,440; Kazma's recall on the conversations alone: 1,322; The same recalled conversations read whole: 2,395. Kazma's memory held: written run w9-dev-qwen: the history's episodes, the facts of ed313074-w9-qwen (replayed; 494 of 48,604 rounds' deep pass never answered), weekly summaries and roll-ups on qwen3.8-flash as of the question's time (written at once, as after an import), and the nightly merge. The answers cost 1,800 calls, 1,309,450 prompt and 395,291 completion tokens.
+Against the conversations alone, on the same run: 25 questions gained, 6 lost.
+Not asked in this run: The whole history (dev's baselines on the same reader, W0: The whole history: 91.0 %; Only the answering conversations (oracle): 92.0 %; bge-m3's 10 nearest rounds (plain retrieval): 85.0 %; BM25's 10 best rounds (plain retrieval): 76.5 %).
+
+**LongMemEval-S, the report split (300 questions never used to choose anything; every look logged in `tests/fixtures/longmemeval/report_looks.json`)**:
+
+| Question | Kazma's recall (its memory as Kazma writes it) | Kazma's recall on the conversations alone | The same recalled conversations read whole | Only the answering conversations (oracle) | bge-m3's 10 nearest rounds (plain retrieval) | BM25's 10 best rounds (plain retrieval) |
+|---|---|---|---|---|---|---|
+| Something the user said (42) | 97.6 % | 92.9 % | 95.2 % | 100.0 % | 97.6 % | 95.2 % |
+| Something Kazma said (33) | 84.9 % | 84.9 % | 97.0 % | 100.0 % | 100.0 % | 100.0 % |
+| A preference to apply (18) | 77.8 % | 88.9 % | 88.9 % | 88.9 % | 83.3 % | 55.6 % |
+| A fact that changed (47) | 83.0 % | 76.6 % | 83.0 % | 89.4 % | 85.1 % | 87.2 % |
+| When something happened (80) | 73.8 % | 66.2 % | 68.8 % | 93.8 % | 83.8 % | 80.0 % |
+| Across several conversations (80) | 62.5 % | 56.2 % | 61.3 % | 90.0 % | 71.2 % | 56.2 % |
+| **All questions (300)** | **77.0 %** | **72.3 %** | **77.0 %** | **93.3 %** | **84.3 %** | **77.7 %** |
+
+Reader qwen3.7-plus (reasoning: default), judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 98.3 %). Tokens sent a question: Kazma's recall (its memory as Kazma writes it): 1,436; Kazma's recall on the conversations alone: 1,321; The same recalled conversations read whole: 2,408; Only the answering conversations (oracle): 6,234; bge-m3's 10 nearest rounds (plain retrieval): 4,944; BM25's 10 best rounds (plain retrieval): 5,205. Kazma's memory held: written run w9-report-qwen: the history's episodes, the facts of ed313074-w9-report-qwen (extracted; 345 of 73,264 rounds' deep pass never answered), weekly summaries and roll-ups on qwen3.8-flash as of the question's time (written at once, as after an import), and the nightly merge. The answers cost 5,400 calls, 7,319,236 prompt and 1,320,437 completion tokens.
+Against the conversations alone, on the same run: 29 questions gained, 15 lost.
+Said plainly: from its block Kazma answers 77.0 %, below plain top-10 retrieval (84.3 %, at 3.4 times the tokens) and below the oracle (93.3 %); the plan's gate for this split, 80.0 %, is not reached.
+3 questions hold one week unsummarized: the provider's content filter refused it (answered on their written store without that week, as the product leaves it); from Kazma's recall 3 of them answered right: 001be529, 6aeb4375_abs, b6019101.
+Not asked in this run: The whole history (left out for its cost; dev's on the same reader: 91.0 %).
+
+**LoCoMo**: ten long conversations between two people. LoCoMo: Maharana, Lee, Tulyakov, Bansal, Barbieri and Fang, "Evaluating Very Long-Term Conversational Memory of LLM Agents", ACL 2024 (snap-research/locomo, CC BY-NC 4.0). Audited answers: dial481/locomo-audit (CC BY-NC 4.0). Reader prompt: EverMind-AI/EverMemOS (Apache 2.0). Each is written as a shared space of its two speakers and a third member who asks, every message a turn of its speaker (5,882 messages, 5,752 facts written; 32 messages' deep pass failed four times); category 5 (adversarial, no answer to score) is left out. Scored against the original answers and against the audited ones (99 of the 1,540 corrected).
+
+| Category | Kazma's recall (original / audited) | Only the evidence sessions (oracle) (original / audited) | bge-m3's 10 nearest messages (original / audited) | BM25's 10 best messages (original / audited) |
+|---|---|---|---|---|
+| 1 (282) | 16.0 % / 16.0 % | 59.6 % / 61.4 % | 7.8 % / 7.8 % | 15.6 % / 16.0 % |
+| 2 (321) | 53.3 % / 56.4 % | 85.4 % / 87.8 % | 28.0 % / 29.3 % | 53.9 % / 56.7 % |
+| 3 (96) | 19.8 % / 21.9 % | 57.9 % / 55.8 % (of 95) | 19.8 % / 21.9 % | 29.2 % / 31.2 % |
+| 4 (841) | 38.6 % / 38.9 % | 80.3 % / 80.8 % (of 839) | 28.4 % / 28.3 % | 51.0 % / 50.8 % |
+| **All (1540)** | **36.4 % / 37.3 %** | **76.2 % / 77.2 % (of 1537)** | **24.0 % / 24.3 %** | **43.8 % / 44.4 %** |
+
+Reader qwen3.7-plus (reasoning: default) with LoCoMo's published answer prompt; LongMemEval's judge prompt, judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 93.9 %). Kazma's block: 729 tokens median. Kazma's memory held: facts written; weekly summaries and the nightly merge not written. The answers cost 19,263 calls. Questions the reader never answered (left out of that column's rate): Only the evidence sessions (oracle) 3.
+Said plainly: Kazma answers 36.4 % from its block, below BM25's ten messages (43.8 %) and far below the oracle (76.2 %). Two faults the run found are in the memory plan (findings 23 and 24): a member's turn that has no reply from Kazma is shown without its author, and a question naming a person ranks the turns that address them above the turns they wrote.
+Not asked in this run: the whole conversation (left out for its cost).
+
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
 ## Knowledge Library: does search find the right page? {#knowledge}

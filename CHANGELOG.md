@@ -102,6 +102,48 @@
   when one of them is deleted. A swarm approval on the same thread stays
   the swarm's.
 
+## Memory benchmarks: LoCoMo, written as a shared space of its two speakers (2026-11-29)
+
+- LoCoMo's ten conversations were written the product's way, as a shared
+  space of the two speakers and an asker, and its 1,540 scored questions
+  answered against both the original and the audited answers (with
+  attribution; no LoCoMo text in the repository). Kazma's block: 36.4 % /
+  37.3 %, below BM25's ten messages (43.8 %) and the oracle (76.2 %).
+  The run found two recall faults in shared spaces, now in the memory plan
+  (findings 23 and 24): a member's turn with no reply is shown without its
+  author, and a question naming a person shows the turns that address them
+  rather than the turns they wrote. Spend: $17.41 on Qwen.
+
+## Memory benchmarks: LongMemEval's report split, written as Kazma writes it (2026-11-28)
+
+- LongMemEval-S's 300 report questions, never used to choose anything,
+  were written the product's way (the deep pass on all 74,781 rounds, then
+  the weekly summaries, roll-ups and nightly merge) and answered once.
+  From Kazma's recall block: 77.0 %, against 72.3 % from the conversations
+  alone, 84.3 % for plain top-10 retrieval at 3.4 times the tokens and
+  93.3 % for the oracle (reader qwen3.7-plus). The plan's gate, 80 %, is not
+  reached; the gap is in questions across conversations and over time, and
+  is written up as the plan's finding 22. Spend: $83.82 on Qwen.
+- A week the provider's content filter refuses on every try is now left
+  unsummarized in a benchmark store, as the product leaves a week whose
+  attempts ran out, and said on each answer (three report questions).
+- The benchmarks page has a section for these runs, every number from its
+  result file.
+
+## Memory benchmarks: dev 200 written as Kazma writes it (2026-11-28)
+
+- The 200 dev questions of LongMemEval now have their weekly summaries,
+  roll-ups and nightly merge written by the product's own code, on top of
+  the facts its deep pass wrote (the memory plan's W6 step 5c, W9's first
+  use). Answered from Kazma's recall block: 0.765 with everything written,
+  against 0.67 from the conversations alone on the same run (reader
+  qwen3.7-plus; judges qwen3.8-flash and qwen3.7-plus). Multi-session
+  questions: 0.64 against 0.38. The summaries cost $3.52 (5,398 calls),
+  the answers about $0.93.
+- The fact and summary writers take the report split's 300 questions too,
+  and refuse them without a logged reason (`--look`), as the answer step
+  always did.
+
 ## Spaces: Kazma's own database has one answer (2026-11-27)
 
 - Memory's copies on Postgres (the mirror and pgvector) now know Kazma's own

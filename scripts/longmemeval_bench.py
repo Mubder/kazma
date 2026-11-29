@@ -892,7 +892,16 @@ def store_unfinished(store: Path, steps: dict[str, Any]) -> list[str]:
             except sqlite3.OperationalError:
                 return 0
 
-        if one("SELECT COUNT(*) FROM memory_summary_periods WHERE status != 'done'"):
+        # A week the provider's content filter refused is left unsummarized
+        # as the product leaves it ('failed'), and only when the steps name it.
+        refused = {str(k) for k in summaries.get("weeks_refused") or []}
+        try:
+            left = sum(1 for status, key in conn.execute(
+                "SELECT status, period_key FROM memory_summary_periods WHERE status != 'done'")
+                if not (status == "failed" and key in refused))
+        except sqlite3.OperationalError:
+            left = 0
+        if left:
             out.append("a week still queued")
         if one("SELECT COUNT(*) FROM memory_summaries WHERE status = 'rebuild'"):
             out.append("a summary still to be written again")
@@ -1433,6 +1442,9 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
         qid = str(item["question_id"])
         row: dict[str, Any] = {"id": qid, "type": str(item["question_type"]), "abstention": is_abstention(item),
                                "kazma_shown": histories[qid]["shown"], "full_sessions_dropped": histories[qid]["dropped"]}
+        unsummarized = ((steps.get(qid) or {}).get("summaries") or {}).get("weeks_refused") or []
+        if unsummarized:
+            row["weeks_unsummarized"] = len(unsummarized)
         for c in conditions:
             row.update(condition_columns(cache[qid][c], c, judge_model, judge2))
         results.append(row)
@@ -1444,7 +1456,9 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
     out = result_path(ANSWERS, split)
     if run:
         out = out.with_name(f"{out.stem}_{run}{out.suffix}")
-    out.write_text(json.dumps({
+    # One compact row a question: the report split's 300 stay under a result
+    # file's size (tests/test_longmemeval_harness.py).
+    out.write_text(dump_result({
         "source": SOURCE, "split": split, "run": run, "sample": len(items),
         **({"ids_from": ids.name} if ids is not None else {}), "reader": model,
         "reader_reasoning": reasoning, "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
@@ -1461,7 +1475,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                 "read tools, at most three tool rounds); "
                 "LongMemEval's judge prompts score each answer. Scores and token counts only.",
         "usage": usage, **summary, "results": results,
-    }, indent=1) + "\n", encoding="utf-8", newline="\n")
+    }), encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
     for t, row in summary["types"].items():
         print(f"  {t:<26} {row}")
