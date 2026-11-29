@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## Memory benchmarks: LoCoMo, written as a shared space of its two speakers (2026-11-29)
+
+- LoCoMo's ten conversations were written the product's way, as a shared
+  space of the two speakers and an asker, and its 1,540 scored questions
+  answered against both the original and the audited answers (with
+  attribution; no LoCoMo text in the repository). Kazma's block: 36.4 % /
+  37.3 %, below BM25's ten messages (43.8 %) and the oracle (76.2 %).
+  The run found two recall faults in shared spaces, now in the memory plan
+  (findings 23 and 24): a member's turn with no reply is shown without its
+  author, and a question naming a person shows the turns that address them
+  rather than the turns they wrote. Spend: $17.41 on Qwen.
+
 ## Memory benchmarks: LongMemEval's report split, written as Kazma writes it (2026-11-28)
 
 - LongMemEval-S's 300 report questions, never used to choose anything,

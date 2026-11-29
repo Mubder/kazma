@@ -1035,6 +1035,20 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    week, as the product leaves a week whose attempts ran out, and marked on
    the page (all three right). Result:
    `tests/fixtures/longmemeval/answers_report_w9.json`.
+3. **LoCoMo** (decision 1; the speakers' mapping written in
+   `scripts/locomo_bench.py` before its first run: each conversation a shared
+   space of its two speakers and an asker, each message a turn of its
+   speaker, Kazma's reply empty; category 5 left out, 1,540 questions, 99
+   audited answers): the deep pass on its 5,882 messages ($9.01, of which
+   about $3.8 re-asked after the PC's crash on 28 Nov: a resumed
+   conversation is written again from its first message and its prompts
+   name fact ids that differ, so few kept replies matched; facts filed under
+   each speaker, none under "user"), answered without the whole conversation
+   (cost; 19,254 calls, about $8.40). Kazma's block 36.4 % against the
+   original answers and 37.3 % against the audited ones; BM25's ten messages
+   43.8 / 44.4 %, bge-m3's 24.0 / 24.3 %, the oracle 76.2 / 77.2 %. Judges
+   agree on 93.9 %. Two faults found, findings 23 and 24. Result:
+   `tests/fixtures/locomo/answers.json` (ids and scores).
 
 ### W10. Head to head, and the claim (L)
 
@@ -1621,3 +1635,27 @@ alone as the negative controls.
     block that keeps more conversations at shorter excerpts inside the same
     1,500 tokens, then a larger budget for those questions only, each
     against the product measures. Not fixed here.
+23. **A member's turn with no reply from Kazma is shown without its author.**
+    Found by W9's LoCoMo run (29 Nov): `episode_text.display_parts` labels a
+    turn "User: ... / Assistant: ..." only when both sides are there, and
+    `recall._for_asker` puts a member's name in place of "User:" only on a
+    labelled turn. So in a shared space a member's message Kazma did not
+    answer is shown bare: in LoCoMo, where Kazma answers no message, the
+    reader cannot tell who said what (the block for "What did Melanie
+    realize after the charity race?" shows five unlabelled lines). In the
+    product a shared space's turn nearly always has a reply; a turn whose
+    reply failed or was cut does not. Proposed: label a one-sided member turn
+    with its author ("Caroline: ...") in a shared space, never "User:" for a
+    swarm result (the reason the label is held back today). Measured once
+    fixed: LoCoMo's answers again from the same stores (about $8.40, no
+    extraction).
+24. **A question naming a person ranks the turns that address them above
+    the turns they wrote.** Found the same day: the five turns shown for
+    the Melanie question were all Caroline's ("Thanks, Melanie", "Glad it
+    helped ya, Melanie!"), none Melanie's own. The name's words count as the
+    question's words (`ranking_names`), and people address each other by
+    name. In a shared space, a question about a member should weigh that
+    member's own turns (`said_by`) above turns that only say their name.
+    Proposed: the named member's authorship as a ranking signal, measured on
+    the speakers set and LoCoMo (blocks only, no model, with the free proxy
+    "evidence message shown"). Both for the recall session after the reset.

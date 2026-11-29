@@ -626,7 +626,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     summary = summarise(results, conditions, args.judge2)
-    out.write_text(json.dumps({
+    summary["prompt_tokens_mean"] = {c: round(sum(r[f"{c}_prompt_tokens"] for r in results) / max(1, len(results)))
+                                     for c in conditions}
+    out.write_text(bench.dump_result({
         "source": SOURCE, "attribution": ATTRIBUTION, "questions": len(asked), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
         "conditions": list(conditions), "provider": args.base_url.split("//")[-1],
@@ -645,6 +647,19 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     }, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
     return 0
+
+
+def compact(row: dict[str, Any], conditions: tuple[str, ...]) -> dict[str, Any]:
+    """A result row as the file keeps it: a verdict list a condition
+    (``[original, audited, original by judge2, audited by judge2]``, the
+    audited ones the original's when the audit changed nothing), without
+    the per-question token counts (their means are in the summary)."""
+    out = {k: row[k] for k in ("id", "conv", "category", "answer_audited", "kazma_shown", "block_tokens")}
+    for c in conditions:
+        out[c] = [row.get(f"{c}_{g}{j}") for j in ("", "_judge2") for g in GOLDS]
+        if row.get(f"{c}_cut"):
+            out[f"{c}_cut"] = True
+    return out
 
 
 def _cmd_check(args: argparse.Namespace) -> int:

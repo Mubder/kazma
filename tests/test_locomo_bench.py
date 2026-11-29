@@ -212,3 +212,22 @@ def test_the_audited_answer_is_judged_only_where_it_differs(locomo, tmp_path):
             # Unchanged: one verdict, read for both answers.
             assert locomo.verdict(entry, q, "audited", "judge") is locomo.verdict(entry, q, "original", "judge")
     assert len(asked) == 3
+
+
+def test_the_result_file_holds_ids_and_scores_only():
+    """No LoCoMo text in the repository (decision 1): the committed result
+    names questions by id and holds no field of the dataset's text."""
+    path = REPO / "tests" / "fixtures" / "locomo" / "answers.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def keys(value) -> set:
+        if isinstance(value, dict):
+            return set(value) | set().union(*(keys(v) for v in value.values()))
+        if isinstance(value, list):
+            return set().union(*(keys(v) for v in value)) if value else set()
+        return set()
+
+    assert not {"question", "answer", "text", "evidence", "hypothesis", "conversation"} & keys(data)
+    assert all(set(r) >= {"id", "category"} for r in data["results"])
+    assert len(path.read_bytes()) < 700_000
+    assert "CC BY-NC 4.0" in data["attribution"]

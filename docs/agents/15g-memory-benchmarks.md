@@ -532,3 +532,22 @@
   `tests/test_memory_real_use.py` (every kind of step in both languages, a
   suite missing one as the control; nothing of this machine's install in
   the server's environment; no reply text in a kept result).
+- **The outside benchmarks, published** (the memory plan's W9, 27-29 Nov).
+  `longmemeval_facts_pilot.py extract`, `longmemeval_written.py` and
+  `answer` take the report split (`--questions report` / `--split report`)
+  only with `--look "why"`, logged before any history is read
+  (`tests/test_longmemeval_report_looks.py`). A week the provider's content
+  filter refuses on every try is left unsummarized, as the product leaves a
+  week whose attempts ran out (`failed`), named in the steps
+  (`weeks_refused`) and on the answer row (`weeks_unsummarized`); an outage
+  still leaves the question unwritten. An answer file keeps one compact row
+  a question (`dump_result`). LoCoMo: `scripts/locomo_bench.py`, its
+  speakers' mapping in its docstring (a shared space of the two speakers and
+  an asker; Kazma's reply empty), scored against the original and the
+  audited answers, its data and the reader prompt read from the data folder,
+  never committed; `tests/test_locomo_bench.py` (the mapping through the real
+  write path, a personal space as the control). The page's W9 section
+  (`benchmarks_page._w9`) prints every number from its result file and says
+  what a run did not ask. Known harness flaw: a resumed LoCoMo conversation
+  is written again from its first message and rarely matches its kept
+  replies (fact ids differ), so a crash re-asks most of a conversation.

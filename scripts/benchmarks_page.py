@@ -586,7 +586,7 @@ def _locomo(a: dict) -> list[str]:
     asked = [c for c in _LOCOMO_CONDITIONS if c in a["conditions"]]
     o = a["overall"]
     w = a.get("written") or {}
-    lines = ["**LoCoMo** (" + a["attribution"] + "): ten long conversations between two people. Each is written "
+    lines = ["**LoCoMo**: ten long conversations between two people. " + a["attribution"] + " Each is written "
              "as a shared space of its two speakers and a third member who asks, every message a turn of its "
              f"speaker ({w.get('messages', 0):,} messages, {w.get('facts', 0):,} facts written); "
              f"{a['left_out']} is left out. Scored against the original answers and against the audited ones "
@@ -605,6 +605,12 @@ def _locomo(a: dict) -> list[str]:
                  else "")
               + f". Kazma's block: {a['kazma_block_tokens']['p50']:,} tokens median. Kazma's memory held: "
               f"{a['written_with']}. The answers cost {u.get('reader_calls', 0) + u.get('judge_calls', 0):,} calls."]
+    if all(f"{c}_original" in o for c in ("kazma", "bm25_top10", "oracle")):
+        lines.append(f"Said plainly: Kazma answers {_pct(o['kazma_original'])} from its block, below BM25's ten "
+                     f"messages ({_pct(o['bm25_top10_original'])}) and far below the oracle "
+                     f"({_pct(o['oracle_original'])}). Two faults the run found are in the memory plan (findings 23 "
+                     "and 24): a member's turn that has no reply from Kazma is shown without its author, and a "
+                     "question naming a person ranks the turns that address them above the turns they wrote.")
     if "full" not in asked:
         lines.append("Not asked in this run: the whole conversation (left out for its cost).")
     return [*lines, ""]
