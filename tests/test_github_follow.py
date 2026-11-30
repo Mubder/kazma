@@ -127,10 +127,15 @@ def test_a_shown_scope_is_a_whole_scope():
     assert _follow_grant("gho_example", 200, httpx.Headers({"X-OAuth-Scopes": "repo"})) == LACKS_FOLLOW
     assert _follow_grant("gho_example", 200, httpx.Headers({"X-OAuth-Scopes": "repo, read:user"})) == LACKS_FOLLOW
     assert _follow_grant("gho_example", 200, httpx.Headers({"X-OAuth-Scopes": ""})) == LACKS_FOLLOW
-    # No X-OAuth-Scopes header: a fine-grained, app, or installation token.
+    # No X-OAuth-Scopes header. An installation token cannot follow as a
+    # person: refused before the card. A fine-grained or app user token can
+    # hold the Followers permission, which no header shows: GitHub decides at
+    # the first write (live 2026-11-30: the owner's fine-grained token was
+    # refused here although it could follow).
     assert _follow_grant("ghs_install", 200, httpx.Headers({})) == _NEEDS_CLASSIC
-    assert _follow_grant("ghu_user", 200, {}) == _NEEDS_CLASSIC
-    assert _follow_grant("github_pat_fine", 200, {}) == _NEEDS_CLASSIC
+    assert _follow_grant("gho_noheader", 200, {}) == _NEEDS_CLASSIC
+    assert _follow_grant("ghu_user", 200, {}) is None
+    assert _follow_grant("github_pat_fine", 200, {}) is None
     assert "Sign in with GitHub" in _NEEDS_CLASSIC
     assert "classic token" in _NEEDS_CLASSIC
     assert "user:follow" in _NEEDS_CLASSIC
@@ -1125,3 +1130,106 @@ def test_follow_and_unfollow_are_always_ask_outward_writes():
         assert "موافق" in text["ar"]
         assert action in (getattr(tools, name).__doc__ or "")
         assert "approv" in (getattr(tools, name).__doc__ or "").lower()
+
+
+# ── a token whose permission GitHub decides at the write ───────────────
+# Live 2026-11-30: the owner's fine-grained token (Followers set) was refused
+# before the card because no header shows that permission. Now the card is
+# shown and GitHub decides; a 401/403 stops the batch with what to set.
+
+FINE = "github_pat_demo_fine_grained"
+
+
+def _no_scope_header(login: str = "octocat") -> httpx.Response:
+    return httpx.Response(200, json={"login": login})
+
+
+@pytest.mark.asyncio
+async def test_a_fine_grained_token_reaches_the_card(monkeypatch):
+    from kazma_core.safety.github_follow import preflight_refusal
+
+    seen: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        seen.append(method.upper() + " " + urlsplit(url).path)
+        return _no_scope_header()
+
+    _patch(monkeypatch, fake, FINE)
+    assert await preflight_refusal("github_follow", {"users": ["octocat"]}) is None
+    assert seen == ["GET /user"]
+    # Control: an installation token with no header is still refused there.
+    _patch(monkeypatch, fake, "ghs_demo_installation")
+    refused = await preflight_refusal("github_follow", {"users": ["octocat"]})
+    assert refused is not None and "classic token" in refused
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [403, 401])
+async def test_github_refusing_the_first_write_stops_the_batch(monkeypatch, answer):
+    from kazma_core.safety.github_follow import REFUSED_BY_GITHUB
+
+    seen: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        path = urlsplit(url).path
+        seen.append(method.upper() + " " + path)
+        if path == "/user":
+            return _no_scope_header()
+        if method.upper() == "GET":
+            return httpx.Response(404)
+        return httpx.Response(answer, json={"message": "Resource not accessible by personal access token"})
+
+    _patch(monkeypatch, fake, FINE)
+    result = await tools.github_follow(["ada", "bob", "cy"])
+    puts = [line for line in seen if line.startswith("PUT ")]
+    assert puts == ["PUT /user/following/ada"]
+    assert "- ada: refused" in result
+    assert "- bob: not sent" in result and "- cy: not sent" in result
+    assert "Followers: Read and write" in result
+    assert "user:follow" in result
+    assert "المتابِعون: قراءة وكتابة" in result
+    assert REFUSED_BY_GITHUB in result
+    assert FINE not in result
+    assert "Resource not accessible" not in result
+
+
+@pytest.mark.asyncio
+async def test_control_a_granted_fine_grained_token_follows_every_login(monkeypatch):
+    seen: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        path = urlsplit(url).path
+        seen.append(method.upper() + " " + path)
+        if path == "/user":
+            return _no_scope_header()
+        if method.upper() == "GET":
+            return httpx.Response(404)
+        return httpx.Response(204)
+
+    _patch(monkeypatch, fake, FINE)
+    result = await tools.github_follow(["ada", "bob", "cy"])
+    assert [line for line in seen if line.startswith("PUT ")] == [
+        "PUT /user/following/ada", "PUT /user/following/bob", "PUT /user/following/cy",
+    ]
+    for login in ("ada", "bob", "cy"):
+        assert "- " + login + ": followed" in result
+    assert "not sent" not in result and "Followers: Read and write" not in result
+
+
+@pytest.mark.asyncio
+async def test_a_refused_read_stops_the_batch_before_any_write(monkeypatch):
+    seen: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        path = urlsplit(url).path
+        seen.append(method.upper() + " " + path)
+        if path == "/user":
+            return _no_scope_header()
+        return httpx.Response(403)
+
+    _patch(monkeypatch, fake, FINE)
+    result = await tools.github_unfollow(["ada", "bob"])
+    assert not any(line.startswith(("PUT ", "DELETE ")) for line in seen)
+    assert seen.count("GET /user/following/ada") == 1
+    assert "GET /user/following/bob" not in seen
+    assert "- ada: refused" in result and "- bob: not sent" in result

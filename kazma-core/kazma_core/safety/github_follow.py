@@ -83,8 +83,14 @@ LACKS_FOLLOW = (
     "أعد ربطه من صفحة مساحة العمل (افصل جيت هاب ثم اربطه) وامنح صلاحية المتابعة."
 )
 
-#: A token with no X-OAuth-Scopes header cannot be given user:follow.
-#: A fine-grained PAT, an app user token and an installation token are this case.
+#: Token kinds that can hold GitHub's Followers permission although no header
+#: shows it ahead of a write: GitHub decides at the first write, and a 401 or
+#: 403 there stops the batch (:data:`REFUSED_BY_GITHUB`). Live 2026-11-30: the
+#: owner's fine-grained token, with Followers set, was refused before the card.
+_DECIDED_BY_GITHUB = frozenset({"fine-grained", "app-user"})
+
+#: A token with no X-OAuth-Scopes header that cannot follow as a person: an
+#: installation token, or a kind we do not know.
 _NEEDS_CLASSIC = (
     "Error: This token does not list OAuth scopes. "
     "Use Sign in with GitHub on the Workspace page, or a classic token with user:follow. "
@@ -92,6 +98,21 @@ _NEEDS_CLASSIC = (
     "هذا الرمز لا يعرض صلاحيات أوث. "
     "استخدم تسجيل الدخول بجيت هاب من صفحة مساحة العمل، أو رمزا كلاسيكيا يحمل user:follow. "
     "لم يتغير شيء."
+)
+
+#: Added to the receipt when GitHub answered a follow, an unfollow or its read
+#: with 401 or 403: that login was not changed and the rest were not sent.
+REFUSED_BY_GITHUB = (
+    "GitHub refused this account's follow or unfollow (HTTP 401 or 403), so the rest were not sent. "
+    "For a fine-grained token: on GitHub, Settings > Developer settings > Personal access tokens > "
+    "Fine-grained tokens > this token > Account permissions > Followers: Read and write. "
+    "For a classic token: tick user:follow. A rate limit answers the same way: if the permission "
+    "is set, try again in a few minutes. "
+    "رفض جيت هاب المتابعة أو إلغاءها لهذا الحساب (HTTP 401 أو 403)، فلم يُرسل الباقي. "
+    "للرمز الدقيق: في جيت هاب، الإعدادات > إعدادات المطورين > رموز الوصول الشخصية > "
+    "الرموز الدقيقة > هذا الرمز > صلاحيات الحساب > المتابِعون: قراءة وكتابة. "
+    "للرمز الكلاسيكي: فعّل user:follow. حدّ المعدل يجيب بالطريقة نفسها: إن كانت الصلاحية "
+    "مضبوطة فأعد المحاولة بعد دقائق."
 )
 
 UNREACHABLE = (
@@ -418,9 +439,10 @@ def _follow_grant(token: str, status: int, headers: Any) -> str | None:
 
     An OAuth token is judged by ``X-OAuth-Scopes`` as whole scopes: ``user:follow``,
     or the parent scope ``user`` (``read:user`` does not include follow).
-    A missing header is a token that cannot carry that scope (a fine-grained
-    PAT, an app token). An empty header is present and means no scopes.
-    Nothing here sends a follow.
+    A missing header is a fine-grained or app user token, whose Followers
+    permission no header shows: GitHub decides at the first write. Any
+    other token with no header cannot follow as a person. An empty header
+    is present and means no scopes. Nothing here sends a follow.
     """
     if status >= 500:
         return UNREACHABLE
@@ -428,7 +450,11 @@ def _follow_grant(token: str, status: int, headers: Any) -> str | None:
         return LACKS_FOLLOW
     raw = _oauth_scope_header(headers)
     if raw is None:
-        logger.info("[github-follow] no OAuth scope header (%s)", _token_kind(token))
+        kind = _token_kind(token)
+        if kind in _DECIDED_BY_GITHUB:
+            logger.info("[github-follow] follow permission not shown ahead (%s): GitHub decides", kind)
+            return None
+        logger.info("[github-follow] no OAuth scope header (%s)", kind)
         return _NEEDS_CLASSIC
     parts = {part.strip() for part in raw.split(",") if part.strip()}
     if "user" in parts or "user:follow" in parts:

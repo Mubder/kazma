@@ -1888,6 +1888,10 @@ async def _send_one(
         return "unknown", last_write
     if 200 <= outcome < 300:
         status = "followed" if action == "follow" else "unfollowed"
+    elif outcome in (401, 403):
+        # GitHub refused before acting: the token may not follow (or a rate
+        # limit). Known, not done; the caller stops the batch.
+        status = "refused"
     elif outcome == 404:
         status = "not found"
     else:
@@ -1912,7 +1916,9 @@ async def _act_held(
         return "already", last_write
     if settled == "resend":
         return await _send_one(action, login, token, last_write, over_unknown=True)
-    if relation is None or relation in (401, 403) or relation >= 500:
+    if relation in (401, 403):
+        return "refused", last_write
+    if relation is None or relation >= 500:
         return "failed", last_write
     if action == "follow" and relation == 204:
         return "already", last_write
@@ -1956,6 +1962,7 @@ async def _act_one(
 async def _change_follows(action: str, users: list[str] | str) -> str:
     from kazma_core.safety.github_follow import (
         NO_ACCOUNT,
+        REFUSED_BY_GITHUB,
         _NO_SPACE,
         linked_token,
         permission_sentence,
@@ -1978,10 +1985,18 @@ async def _change_follows(action: str, users: list[str] | str) -> str:
         raise RefusedBeforeEffect(blocked)
     rows: list[tuple[str, str]] = []
     last_write: float | None = None
-    for login in plan.act:
+    for index, login in enumerate(plan.act):
         status, last_write = await _act_one(action, login, token, last_write)
         rows.append((login, status))
-    return _scrub(render_receipt(action, rows, extra=plan.extra), token)
+        if status == "refused":
+            # GitHub refused this account (permission or rate limit): the
+            # rest would be refused the same way, so they are not sent.
+            rows.extend((rest, "not sent") for rest in plan.act[index + 1:])
+            break
+    text = render_receipt(action, rows, extra=plan.extra)
+    if any(status == "refused" for _login, status in rows):
+        text += "\n" + REFUSED_BY_GITHUB
+    return _scrub(text, token)
 
 
 async def github_follow(users: list[str] | str) -> str:
