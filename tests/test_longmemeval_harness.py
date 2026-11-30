@@ -573,6 +573,208 @@ def test_a_cut_single_reply_leaves_the_session_uncached(lme, capsys):
     assert long not in said and "tail note" not in said and "ألف" not in said and "نص مقطوع" not in said
 
 
+def _filter_body() -> dict:
+    return {"error": {"code": "data_inspection_failed",
+                      "message": "Input data may contain inappropriate content."}}
+
+
+def _scope_question(qid: str, sessions: list[str]) -> dict:
+    return {"question_id": qid, "question_type": "multi-session", "question": f"EN {qid}", "answer": f"A {qid}",
+            "haystack_session_ids": list(sessions),
+            "haystack_dates": ["2023/05/10 (Wed) 09:00"] * len(sessions),
+            "haystack_sessions": [[{"role": "user", "content": "hello"}] for _ in sessions]}
+
+
+def test_a_content_filter_refusal_leaves_its_question_out(lme, capsys, tmp_path, monkeypatch):
+    """Chat reports a content filter's HTTP 400 with ``content_refused``
+    (``content_refusal`` read the body). A scripted chat that reports the
+    same, on every attempt of one part, records the session as refused. Each
+    question that needs it is left out, named, and the rest are measured on
+    their own denominator. The page says how many were left out and why.
+
+    Control: a 400 the filter did not refuse leaves the session uncached, and
+    an untranslated, unrefused session still refuses the run.
+    """
+    import httpx
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json=_filter_body())
+
+    def other(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="parameter thinking is not supported")
+
+    chat = lme.Chat(model="qwen3.7-plus", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                    key="k", reasoning="off")
+    chat.client = httpx.Client(transport=httpx.MockTransport(refuse))
+    text, usage = chat.ask("q", max_tokens=10)
+    assert text == "" and usage["error"] == 400 and usage["content_refused"] is True
+    chat.client = httpx.Client(transport=httpx.MockTransport(other))
+    text, usage = chat.ask("q", max_tokens=10)
+    assert usage["error"] == 400 and "content_refused" not in usage and text == ""
+
+    long = "m" * lme._CHUNK_CHARS
+    messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    assert lme._chunks(messages) == [[0], [1]]
+    refusal = ("", {"error": 400, "content_refused": True})
+    scripted = _Prompts([json.dumps({"messages": ["ألف"]}), refusal, refusal, refusal, refusal])
+    held: dict = {"sessions": {}, "questions": {}, "usage": {}}
+    assert lme.translate_session("s_bad", messages, held, scripted) is True
+    assert "s_bad" not in held["sessions"]
+    assert held["refused"]["s_bad"] == lme.REFUSED_TRANSLATION
+    assert len(scripted.prompts) == 5
+    assert sum("Reply with JSON only" in prompt for prompt in scripted.prompts) == 4
+    assert "Reply with the translation alone" in scripted.prompts[-1]
+    assert "tail note" in scripted.prompts[-1] and long not in scripted.prompts[-1]
+    said = capsys.readouterr().out
+    assert lme.REFUSED_TRANSLATION in said and "s_bad" in said
+    for private in (long, "tail note", "ألف"):
+        assert private not in said and private not in json.dumps(held["refused"])
+
+    class _Boom:
+        def ask(self, prompt, *, max_tokens):
+            raise AssertionError("a refused session was asked again")
+
+    assert lme.translate_session("s_bad", messages, held, _Boom()) is False
+    assert lme.translation_work(["q_bad"], ["s_bad", "s_ok"], held)["sessions"] == ["s_ok"]
+
+    plain = _Prompts([("", {"error": 400})] * 4)
+    plain_held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s_plain", [{"role": "user", "content": "hello"}], plain_held, plain) is True
+    assert "s_plain" not in plain_held.get("sessions", {})
+    assert "s_plain" not in plain_held.get("refused", {})
+    plain_said = capsys.readouterr().out
+    assert "ask again later" in plain_said and "hello" not in plain_said
+
+    oracle = {"q_ok": _scope_question("q_ok", ["s_ok"]), "q_bad": _scope_question("q_bad", ["s_bad"]),
+              "q_both": _scope_question("q_both", ["s_ok", "s_bad"])}
+    for q in oracle:
+        held["questions"][q] = {"question": f"G {q}", "question_msa": f"M {q}", "answer": f"AR {q}"}
+    held["sessions"]["s_ok"] = [{"role": "user", "content": "مرحبا"}]
+    scope = lme.parallel_scope(["q_ok", "q_bad", "q_both"], oracle, held)
+    assert scope["missing"] == [] and scope["missing_questions"] == []
+    assert scope["kept"] == ["q_ok"]
+    assert scope["left_out"] == [
+        {"id": "q_bad", "why": lme.REFUSED_TRANSLATION},
+        {"id": "q_both", "why": lme.REFUSED_TRANSLATION},
+    ]
+    lme._say_left_out(scope["left_out"])
+    named = capsys.readouterr().out
+    assert "q_bad" in named and "q_both" in named and "q_ok" not in named
+    assert lme.REFUSED_TRANSLATION in named
+
+    def ask_fn(item: dict, lang: str) -> dict:
+        assert item["question_id"] == "q_ok"
+        return {"evidence_turn": True, "answer_session": True, "shown": 1, "precision": 1.0}
+
+    results = lme.score_parallel(scope["kept"], oracle, held, {}, {}, {}, ask_fn)
+    summary = lme.summarise_parallel(results)
+    assert summary["overall"]["n"] == 1 and summary["overall"]["en_n"] == 1
+    assert [row["id"] for row in results] == ["q_ok"]
+    doc = lme.parallel_document(scope["kept"], 1, "BAAI/bge-m3", held, summary, {"short": 0},
+                                left_out=scope["left_out"])
+    assert doc["questions"] == 1 and doc["sessions"] == 1
+    assert doc["left_out"] == {"n": 2, "why": lme.REFUSED_TRANSLATION, "ids": ["q_bad", "q_both"]}
+    assert "tail note" not in lme.dump_result({**doc, "results": results})
+    page = _page()
+    shown = "\n".join(page._parallel_lines(doc))
+    assert f"2 questions were left out: {lme.REFUSED_TRANSLATION} (q_bad, q_both)." in shown
+    assert "(of 1)" in shown
+    quiet = {k: v for k, v in doc.items() if k != "left_out"}
+    quiet_text = "\n".join(page._parallel_lines(quiet))
+    assert lme.REFUSED_TRANSLATION not in quiet_text
+    assert "were left out" not in quiet_text
+
+    # Control: the same session, not recorded as refused, refuses the run.
+    bare = {**held, "refused": {}}
+    blocked = lme.parallel_scope(["q_ok", "q_bad", "q_both"], oracle, bare)
+    assert blocked["missing"] == ["s_bad"] and blocked["kept"] == [] and blocked["left_out"] == []
+    data = tmp_path / "data"
+    (data / "arabic").mkdir(parents=True)
+    (data / "arabic" / "translations.json").write_text(json.dumps(bare), encoding="utf-8")
+    monkeypatch.setattr(lme, "_private_data_folder", lambda: None)
+    monkeypatch.setattr(lme, "_limit_cpu_threads", lambda: None)
+    monkeypatch.setattr(lme, "load", lambda *_a, **_k: list(oracle.values()))
+    monkeypatch.setattr(lme, "parallel_pool", lambda _oracle: (["q_ok", "q_bad", "q_both"], {"short": 0}))
+    assert lme._cmd_parallel(data) == 2
+    err = capsys.readouterr()
+    assert "not translated yet" in err.err and "s_bad" in err.err
+    assert lme.REFUSED_TRANSLATION not in err.out and "left out" not in err.out
+
+
+def _attempt_funcs(source: str) -> list[tuple[str, str]]:
+    """Functions that send a session part to the translator, with their text."""
+    import ast
+    import re
+
+    attempt = re.compile(r"\bTRANSLATE(?:_ONE)?\.format\(")
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        text = ast.unparse(node)
+        if attempt.search(text):
+            found.append((node.name, text))
+    return found
+
+
+def _gap_funcs(source: str) -> list[tuple[str, str]]:
+    """Functions that treat a session absent from the cache as a gap."""
+    import ast
+    import re
+
+    gap = re.compile(r"not in [^\n]*\bsessions\b")
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        text = ast.unparse(node)
+        if gap.search(text):
+            found.append((node.name, text))
+    return found
+
+
+def test_every_session_attempt_reads_the_content_filter_and_a_gap_reads_the_refusal(lme):
+    """The JSON try and the one-message try both ask whether the provider's
+    content filter refused. Every function that treats a session missing from
+    the cache as a gap also reads the refused record. Controls: a planted
+    attempt that only sees an error, and a planted gap that only sees the
+    cache, are the ones the gate names."""
+    source = Path(lme.__file__).read_text(encoding="utf-8")
+    attempts = _attempt_funcs(source)
+    assert [name for name, _text in attempts] == ["_translate_part_alone", "translate_session"]
+    assert [name for name, text in attempts if "_usage_content_refused(" not in text] == []
+    gaps = _gap_funcs(source)
+    assert [name for name, _text in gaps] == ["translation_work", "parallel_scope"]
+    assert [name for name, text in gaps if "refused" not in text] == []
+
+    planted_attempt = (
+        "def attempt(chat, usage):\n"
+        "    chat.ask(TRANSLATE.format('{}'), max_tokens=8)\n"
+        "    if 'error' in usage:\n"
+        "        return None\n"
+    )
+    assert [name for name, text in _attempt_funcs(planted_attempt) if "_usage_content_refused(" not in text] == [
+        "attempt"]
+    asked = planted_attempt.replace("return None", "return _usage_content_refused(usage)")
+    assert [name for name, text in _attempt_funcs(asked) if "_usage_content_refused(" not in text] == []
+    # A question's prompt is not a session attempt.
+    assert _attempt_funcs("def ask_question(chat):\n    chat.ask(TRANSLATE_QUESTION.format('{}'))\n") == []
+
+    planted_gap = (
+        "def gap(held, s):\n"
+        "    sessions = held.get('sessions') or {}\n"
+        "    if s not in sessions:\n"
+        "        return s\n"
+    )
+    assert [name for name, text in _gap_funcs(planted_gap) if "refused" not in text] == ["gap"]
+    closed = planted_gap.replace(
+        "if s not in sessions:", "if s not in sessions and s not in held.get('refused', {}):")
+    assert [name for name, text in _gap_funcs(closed) if "refused" not in text] == []
+
+
 def test_qwen_turns_thinking_off_with_its_own_switch(lme):
     """Qwen has no effort and no ``thinking`` field. Off is ``enable_thinking``
     false. A 400 that mentions thinking is not asked again without that
@@ -601,7 +803,9 @@ def test_qwen_turns_thinking_off_with_its_own_switch(lme):
     qwen = lme.Chat(model="qwen3.7-plus", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
                     key="k", reasoning="off")
     qwen.client = httpx.Client(transport=httpx.MockTransport(refuse))
-    assert qwen.ask("q", max_tokens=10)[1]["error"] == 400 and len(seen) == 1
+    refused_usage = qwen.ask("q", max_tokens=10)[1]
+    # A 400 that names the thinking field is not the content filter.
+    assert refused_usage["error"] == 400 and "content_refused" not in refused_usage and len(seen) == 1
     assert seen[0]["enable_thinking"] is False
     seen.clear()
     deep = lme.Chat(model="deepseek-flash", base_url="https://api.deepseek.com", key="k", reasoning="off")

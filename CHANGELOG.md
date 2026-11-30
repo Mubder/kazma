@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## A conversation the translator's filter refuses is left out of the parallel measure (2026-12-01)
+
+- `translate` records a session the provider's content filter refused on
+  every attempt (HTTP 400, the same reading as a chat turn). `parallel`
+  leaves out each question that needs that session, names it, and measures
+  the rest. The benchmarks page says how many were left out and why. A
+  session missing for any other reason still refuses the run.
+
 ## Recall's speed at one and ten times the store (2026-11-29)
 
 - The scale bench was timed, below normal, with no paid model. At 1,723

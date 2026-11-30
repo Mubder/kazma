@@ -312,7 +312,12 @@
   Arabic and MSA, one store; each question asked in English, in Gulf Arabic
   and in MSA. A cached translation is not asked again. A part whose JSON does
   not parse is translated one message at a time; a cut, refused or empty reply
-  leaves that session uncached. `reading-check`
+  leaves that session uncached, unless every attempt was the provider's content
+  filter (HTTP 400, read with `content_refusal`): that session is recorded as
+  refused, with the reason, and `parallel` leaves out each question that needs
+  it (the ids and the reason are printed and stored; the rest are measured on
+  real denominators; the page prints how many were left out and why). A session
+  missing for any other reason still refuses the run. `reading-check`
   writes a sheet of each new question, English and both Arabic wordings,
   outside the repository, and reads a reader's ok/wrong labels back into
   `parallel.json` as counts named with who read them). The data lives

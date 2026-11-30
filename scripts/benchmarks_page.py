@@ -407,7 +407,8 @@ def _parallel_of(row: dict, lang: str, key: str) -> str:
 def _parallel_lines(report: dict) -> list[str]:
     """The parallel English and Arabic set. The published 40 print as they
     do today. A later run names its real denominators, the questions recall
-    did not score, and the reading check; a run of that shape with no
+    did not score, the questions left out because a conversation could not
+    be translated, and the reading check; a run of that shape with no
     unanswered count is refused."""
     overall = report["overall"]
     if not _parallel_grown(report):
@@ -466,6 +467,18 @@ def _parallel_lines(report: dict) -> list[str]:
             f"{names.get(lang, lang)} {n}" for lang, n in missing.items()) + ".")
     else:
         lines.append("Every question was scored in every wording.")
+    left = report.get("left_out") or {}
+    left_ids = [str(i) for i in (left.get("ids") or []) if str(i)]
+    try:
+        left_n = int(left["n"]) if left.get("n") is not None else len(left_ids)
+    except (TypeError, ValueError):
+        left_n = len(left_ids)
+    if left_n:
+        verb = "was" if left_n == 1 else "were"
+        why = str(left.get("why") or "").strip()
+        named = f" ({', '.join(left_ids)})" if left_ids else ""
+        detail = f": {why}{named}" if why else ""
+        lines.append(f"{_count(left_n, 'question')} {verb} left out{detail}.")
     if report.get("deep_failed"):
         lines.append(f"{report['deep_failed']} rounds' deep pass failed.")
     reading = report.get("reading") or {}
