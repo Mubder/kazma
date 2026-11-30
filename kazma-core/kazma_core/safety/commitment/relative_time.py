@@ -588,27 +588,32 @@ def validate_timing_against_memory(
     # reason. An absolute date is a claim either way, so it keeps the
     # conservative default.
     scoped = list(memory_beliefs or [])
+    preds: set[str] = set()
     if user_text:
         try:
             preds = {p for p, _, _ in _match_events(user_text, scoped)}
         except Exception:  # pragma: no cover
             preds = set()
-        if preds:
-            scoped = [
-                b for b in scoped
-                if str(b.get("predicate") or "").strip().lower() in preds
-            ]
-        elif require_subject_match:
-            # A short offset ("10m", "in 2 hours") names no stored event.
-            # A long one is how a refused date was rewritten as minutes
-            # ("2660m") and skipped this guard. Past 24 hours, compare it
-            # with the beliefs anyway.
-            _short = timedelta(hours=24)
-            _delta = (
-                compact_relative_delta(timing) if request_at is not None else None
-            )
-            if _delta is None or _delta <= _short:
-                return ("no_memory", None)
+    if preds:
+        scoped = [
+            b for b in scoped
+            if str(b.get("predicate") or "").strip().lower() in preds
+        ]
+    elif require_subject_match:
+        # A short offset ("10m", "in 2 hours") names no stored event. A long
+        # one is how a refused date was rewritten as minutes ("2660m") and
+        # skipped this guard. Past 24 hours, compare it with the beliefs
+        # anyway.
+        #
+        # The exemption also covers a caller that passes no text at all (the
+        # recurrence path: "every mon at 09:00" names no subject, and the
+        # first occurrence is derived from the rule, not claimed for an event).
+        _short = timedelta(hours=24)
+        _delta = (
+            compact_relative_delta(timing) if request_at is not None else None
+        )
+        if _delta is None or _delta <= _short:
+            return ("no_memory", None)
 
     belief_dates: list[tuple[datetime, dict[str, Any]]] = []
     for b in scoped:

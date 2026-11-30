@@ -71,3 +71,32 @@ def test_the_guard_still_catches_an_invented_date():
     assert validate_timing_against_memory(
         "2026-09-13T23:18:00+00:00", stale, request_at=now
     )[0] == "conflict"
+
+
+# ── the second refusal: a real date, about an unrelated subject ─────────────
+#
+# With the non-date readings fixed, the same booking was still refused, now
+# naming renewal_date = "Oct 15, 2026" -- a true belief about something else
+# entirely. A recurrence names no stored event, so it must not be compared
+# against every dated belief in the tenant.
+
+
+def test_a_recurrence_is_not_refused_by_an_unrelated_dated_belief():
+    other = [{"predicate": "renewal_date", "object": "Oct 15, 2026"}]
+    assert validate_timing_against_memory(
+        "2026-12-07T09:00:00+03:00", other
+    )[0] == "conflict", "the conservative default, kept for bare absolute dates"
+    assert validate_timing_against_memory(
+        "2026-12-07T09:00:00+03:00", other, require_subject_match=True
+    )[0] == "no_memory", "a recurrence names no subject, so nothing contradicts"
+
+
+def test_a_recurrence_that_names_the_subject_is_still_checked():
+    """The exemption is about subjects, not about repeating things."""
+    beliefs = [{"predicate": "renewal_date", "object": "Oct 15, 2026"}]
+    assert validate_timing_against_memory(
+        "2026-12-07T09:00:00+03:00",
+        beliefs,
+        user_text="check the renewal_date every monday at 09:00",
+        require_subject_match=True,
+    )[0] == "conflict"

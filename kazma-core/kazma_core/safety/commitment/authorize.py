@@ -485,8 +485,15 @@ def _resolve_remind_act(
             # any stored date far from the first Monday refused it.
             _cons = "user_asserted"
         else:
+            # A recurrence names no stored event, so there is no subject for the
+            # guard to contradict -- the same reason a short offset is exempt.
+            # Without this the fallback compares the first Monday against EVERY
+            # dated belief, and one unrelated date (renewal_date = "Oct 15,
+            # 2026") refused the booking even after the non-date readings were
+            # fixed. A recurrence whose text does name a subject still blocks.
             _cons, _ = validate_timing_against_memory(
-                _first.isoformat(), memory_beliefs or [], user_text=user_text, request_at=request_at, zone=zone)
+                _first.isoformat(), memory_beliefs or [], user_text=user_text,
+                request_at=request_at, zone=zone, require_subject_match=True)
         if _cons == "conflict":
             return EffectDecision(
                 decision="deny",

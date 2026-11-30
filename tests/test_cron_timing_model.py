@@ -387,15 +387,32 @@ def test_a_repeat_the_person_asked_for_is_not_refused_by_a_stored_date(user_text
     assert d.rewritten_args is None
 
 
-def test_control_a_repeat_the_person_did_not_ask_for_is_still_checked(ops_db, monkeypatch):
-    """A bare "yes" names no repeat: the model's recurrence still meets the
-    guard, and a stored date it is far from still refuses it."""
+def test_a_yes_to_a_proposed_repeat_is_booked(ops_db, monkeypatch):
+    """Live 2026-12-01, after the first fix: Kazma proposed "every Monday at
+    09:00" and the operator said yes; the guard compared the first Monday with
+    an unrelated stored date (renewal_date) and refused. A recurrence names no
+    stored event, so with no subject named there is nothing to contradict."""
+    _set_zone(monkeypatch, "Asia/Kuwait")
+    from kazma_core.safety.commitment import authorize_effect
+
+    request_at = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
+    beliefs = [*_FAR_DATE, {"predicate": "renewal_date", "object": "Oct 15, 2026"}]
+    d = authorize_effect("schedule_task", {"timing": "every mon at 09:00", "prompt": "x"},
+                         user_text="yes", request_at=request_at, memory_beliefs=beliefs,
+                         thread_id="t-repeat-yes", turn_id="turn1")
+    assert d.decision == "allow", d.reason
+
+
+def test_control_a_repeat_tied_to_a_remembered_event_is_still_checked(ops_db, monkeypatch):
+    """The guard keeps its job: a recurrence the text ties to a stored event,
+    far from that event's date, is refused."""
     _set_zone(monkeypatch, "Asia/Kuwait")
     from kazma_core.safety.commitment import authorize_effect
 
     request_at = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
     d = authorize_effect("schedule_task", {"timing": "every mon at 09:00", "prompt": "x"},
-                         user_text="yes", request_at=request_at, memory_beliefs=_FAR_DATE,
-                         thread_id="t-repeat-yes", turn_id="turn1")
-    assert d.decision == "deny"
+                         user_text="ok, set it for the supergrok heavy reset",
+                         request_at=request_at, memory_beliefs=_FAR_DATE,
+                         thread_id="t-repeat-subject", turn_id="turn1")
+    assert d.decision == "deny", d.reason
     assert "conflicts with memory" in d.reason
