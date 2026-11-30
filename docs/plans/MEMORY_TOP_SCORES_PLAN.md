@@ -1148,6 +1148,19 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    6 calls); the deep pass failed four times on 32 of the 5,882 messages.
    Two faults found, findings 23 and 24. Result:
    `tests/fixtures/locomo/answers.json` (ids and scores).
+4. **MemoryAgentBench** (Hu et al., MIT; HF `ai-hyz/MemoryAgentBench` at
+   `7ea06698`): every Conflict Resolution set and, of Accurate Retrieval,
+   `ruler_qa1_197K` and the five `eventqa_65536` (1,400 questions; the larger
+   event sets and its LongMemEval part left out). Each long text written as a
+   user's turns, 4,000 characters a chunk, the product's way (1,461 chunks;
+   250 chunks' deep pass failed four times, Qwen's 60 s call timeout on long
+   thinking); scored by its substring exact match, no judge. Kazma's block
+   48.3 % (of 1,398), BM25's ten chunks 51.8 % (of 1,393), bge-m3's 50.9 %
+   (of 1,398). Kazma leads on the single-hop fact-consolidation sets at 6k,
+   64k and 262k and trails on `ruler_qa1` (47 % against 85 % for BM25) and
+   the multi-hop consolidation sets (all three conditions under 16 %).
+   Spend: writing $3.01 (three instances written again after the crashes),
+   answers about $13.6. Result: `tests/fixtures/memoryagentbench/answers.json`.
 
 ### W10. Head to head, and the claim (L)
 

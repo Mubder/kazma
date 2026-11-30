@@ -492,6 +492,9 @@ def _longmemeval(folder: Path) -> list[str]:
 LME_DEV_WRITTEN = "answers_dev_w9-5c.json"
 LME_REPORT_WRITTEN = "answers_report_w9.json"
 LOCOMO = ROOT / "tests" / "fixtures" / "locomo" / "answers.json"
+MAB = ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers.json"
+_MAB_CONDITIONS = {"kazma": "Kazma's recall", "bm25_top10": "BM25's 10 best chunks",
+                   "bge_top10": "bge-m3's 10 nearest chunks"}
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
 _W9_CONDITIONS = {
@@ -560,7 +563,7 @@ def _w9(folder: Path) -> list[str]:
     """The memory plan's W9: the outside benchmarks with Kazma's memory as
     Kazma writes it, every number from its result file."""
     dev, report = folder / LME_DEV_WRITTEN, folder / LME_REPORT_WRITTEN
-    if not any(p.is_file() for p in (dev, report, LOCOMO)):
+    if not any(p.is_file() for p in (dev, report, LOCOMO, MAB)):
         return []
     lines = ["## The outside benchmarks, with memory written as Kazma writes it {#outside}", "",
              "Each history is written into a private memory by the product's own code at the question's time: "
@@ -583,6 +586,8 @@ def _w9(folder: Path) -> list[str]:
                                   + _pct(base.get(c)) for c in ("full",) if c not in r["conditions"]})
     if LOCOMO.is_file():
         lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
+    if MAB.is_file():
+        lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
     return lines
 
 
@@ -644,6 +649,38 @@ def _locomo(a: dict) -> list[str]:
     if "full" not in asked:
         lines.append("Not asked in this run: the whole conversation (left out for its cost).")
     return [*lines, ""]
+
+
+def _mab(a: dict) -> list[str]:
+    """MemoryAgentBench's measured sets, each rate with what it is out of."""
+    if "unanswered" not in a:
+        raise SystemExit("the MemoryAgentBench result file does not count its unanswered questions")
+    asked = [c for c in _MAB_CONDITIONS if c in a["conditions"]]
+    w = a.get("written") or {}
+    lines = ["**MemoryAgentBench**, its Accurate Retrieval and Conflict Resolution sets named below. "
+             + a["attribution"] + f" Each of {a['instances']} long texts is written as a user's turns a chunk "
+             f"at a time ({w.get('chunks', 0):,} chunks, {w.get('facts', 0):,} facts written; "
+             f"{w.get('deep_failed', 0):,} chunks' deep pass failed four times), and its questions asked "
+             f"after; scored by the benchmark's {a['scored_by']}, no judge.", "",
+             "| Set | " + " | ".join(_MAB_CONDITIONS[c] for c in asked) + " |", "|---|" + "---|" * len(asked)]
+
+    def cell(row: dict, c: str) -> str:
+        n = row.get(f"{c}_n")
+        return _pct(row.get(c)) + ("" if n is None or n == row["n"] else f" (of {n})")
+
+    for name, row in sorted((a.get("sets") or {}).items()):
+        lines.append(f"| {name} ({row['n']}) | " + " | ".join(cell(row, c) for c in asked) + " |")
+    o = a["overall"]
+    lines.append(f"| **All ({o['n']})** | " + " | ".join(f"**{cell(o, c)}**" for c in asked) + " |")
+    missing = {c: n for c, n in a["unanswered"].items() if n}
+    lines += ["", f"Reader {a['reader']} (reasoning: {a['reader_reasoning']}). Kazma's memory held: "
+                  f"{a['written_with']}. The answers cost {(a.get('usage') or {}).get('calls', 0):,} calls. "
+              + ("Questions the reader never answered (left out of that column's rate): "
+                 + ", ".join(f"{_MAB_CONDITIONS[c]} {n}" for c, n in missing.items()) + "."
+                 if missing else "Every question was answered in every column."),
+              "Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; "
+              "LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.", ""]
+    return lines
 
 
 def _judges_agree(results: list[dict]) -> dict[str, float]:

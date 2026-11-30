@@ -228,6 +228,25 @@ Reader qwen3.7-plus (reasoning: default) with LoCoMo's published answer prompt; 
 Said plainly: Kazma answers 36.4 % from its block, below BM25's ten messages (43.8 %) and far below the oracle (76.2 %). Two faults the run found are in the memory plan (findings 23 and 24): a member's turn that has no reply from Kazma is shown without its author, and a question naming a person ranks the turns that address them above the turns they wrote.
 Not asked in this run: the whole conversation (left out for its cost).
 
+**MemoryAgentBench**, its Accurate Retrieval and Conflict Resolution sets named below. MemoryAgentBench: Hu, Wang and McAuley, "Evaluating Memory in LLM Agents via Incremental Multi-Turn Interactions", 2025 (ai-hyz/MemoryAgentBench, MIT). Each of 14 long texts is written as a user's turns a chunk at a time (1,461 chunks, 5,941 facts written; 250 chunks' deep pass failed four times), and its questions asked after; scored by the benchmark's substring exact match, no judge.
+
+| Set | Kazma's recall | BM25's 10 best chunks | bge-m3's 10 nearest chunks |
+|---|---|---|---|
+| eventqa_65536 (500) | 92.8 % (of 498) | 98.6 % (of 493) | 98.0 % (of 498) |
+| factconsolidation_mh_262k (100) | 3.0 % | 3.0 % | 4.0 % |
+| factconsolidation_mh_32k (100) | 2.0 % | 16.0 % | 11.0 % |
+| factconsolidation_mh_64k (100) | 3.0 % | 5.0 % | 8.0 % |
+| factconsolidation_mh_6k (100) | 3.0 % | 0.0 % | 0.0 % |
+| factconsolidation_sh_262k (100) | 35.0 % | 26.0 % | 29.0 % |
+| factconsolidation_sh_32k (100) | 27.0 % | 38.0 % | 50.0 % |
+| factconsolidation_sh_64k (100) | 50.0 % | 36.0 % | 40.0 % |
+| factconsolidation_sh_6k (100) | 43.0 % | 26.0 % | 26.0 % |
+| ruler_qa1_197K (100) | 47.0 % | 85.0 % | 55.0 % |
+| **All (1400)** | **48.3 % (of 1398)** | **51.8 % (of 1393)** | **50.9 % (of 1398)** |
+
+Reader qwen3.7-plus (reasoning: default). Kazma's memory held: facts written; weekly summaries and the nightly merge not written. The answers cost 4,189 calls. Questions the reader never answered (left out of that column's rate): Kazma's recall 2, BM25's 10 best chunks 7, bge-m3's 10 nearest chunks 2.
+Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.
+
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
 ## Knowledge Library: does search find the right page? {#knowledge}
