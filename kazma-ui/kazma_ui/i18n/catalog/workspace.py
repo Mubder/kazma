@@ -401,8 +401,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Providing a PAT raises API rate limits (unauthenticated limits are 60/hr) and enables secure access to private repository metadata. The token is saved in your local SQLite settings and synced directly to your .env file.",
     },
     "workspace.pat_follow_scopes": {
-        "ar": "متابعة الأشخاص تحتاج رمزاً كلاسيكياً يحمل repo وuser:follow. الرمز ذو الصلاحيات الدقيقة لا يستطيع متابعة الأشخاص.",
-        "en": "Following people needs a classic token with repo and user:follow. A fine-grained token cannot follow people.",
+        "ar": "متابعة الأشخاص تحتاج رمزاً كلاسيكياً يحمل repo وuser:follow، أو رمزاً دقيقاً بصلاحية المتابِعين: قراءة وكتابة (يقرر جيت هاب عند أول متابعة).",
+        "en": "Following people needs a classic token with repo and user:follow, or a fine-grained token with Followers: Read and write (GitHub decides at the first follow).",
     },
     "workspace.pat_label": {
         "ar": "رمز الوصول الشخصي (PAT)",

@@ -67,8 +67,8 @@ _CATALOG = {
     "workspace.gh_env_pat_instead": "A saved token is used instead of the .env one.",
     "workspace.gh_save_token": "Save a token",
     "workspace.pat_follow_scopes": (
-        "Following people needs a classic token with repo and user:follow. "
-        "A fine-grained token cannot follow people."
+        "Following people needs a classic token with repo and user:follow, or a "
+        "fine-grained token with Followers: Read and write (GitHub decides at the first follow)."
     ),
     "workspace.toast_gh_remains_env": (
         "The saved GitHub sign-in was removed. "
