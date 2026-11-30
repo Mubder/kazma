@@ -311,11 +311,16 @@ def test_control_the_retry_as_before_fails_the_gate() -> None:
 
 
 def _bound_to_the_environment(matrix: Matrix, monkeypatch) -> list[str]:
+    """The spy is undone inside the world it was set in: the test's own
+    monkeypatch, undone after the world, put back the world's stand-in
+    (a lambda) for good, and every later file's binding was a no-op
+    (found 2026-11-30, tests/test_github_token_source.py failing after it)."""
     from kazma_gateway.routers import github
 
+    del monkeypatch
     bound: list[str] = []
-    with world(matrix, connect_a=False) as w:
-        monkeypatch.setattr(github, "bind_github_token_to_process", bound.append)
+    with world(matrix, connect_a=False) as w, pytest.MonkeyPatch.context() as spy:
+        spy.setattr(github, "bind_github_token_to_process", bound.append)
         w.connect("a")
     return bound
 

@@ -136,6 +136,10 @@ _OWNERS_SPACE_ONLY = "owners_space_only"
 #: Live 2026-11-30: Disconnect deleted the saved token but its binding stayed,
 #: so the deleted token was still sent, named as the .env one.
 _ENV_BEFORE_SAVE: tuple[str, str] | None = None
+#: The token this process bound last: Disconnect restores the values above
+#: only while it is still the one in place (nothing else set the
+#: environment since).
+_ENV_BOUND: str = ""
 _ENV_LOCK = threading.Lock()
 
 
@@ -150,26 +154,32 @@ def bind_github_token_to_process(token: str) -> None:
     """
     from kazma_core.spaces.connected_accounts import owners_environment
 
-    global _ENV_BEFORE_SAVE
+    global _ENV_BEFORE_SAVE, _ENV_BOUND
     with _ENV_LOCK:
-        if _ENV_BEFORE_SAVE is None:
+        if _ENV_BEFORE_SAVE is None or owners_environment("GITHUB_TOKEN") != _ENV_BOUND:
             _ENV_BEFORE_SAVE = (owners_environment("GITHUB_TOKEN"), owners_environment("GITHUB_PAT"))
         os.environ["GITHUB_TOKEN"] = token
         os.environ["GITHUB_PAT"] = token
+        _ENV_BOUND = token
 
 
 def _unbind_github_token_from_process() -> None:
     """Put the environment back as it was before a saved token was bound:
     the token Kazma started with (its .env or the system), or empty. Nothing
-    when no token was bound in this process."""
-    global _ENV_BEFORE_SAVE
+    when no token was bound in this process, or when the environment no
+    longer holds the token bound here (something else set it since: that
+    value is left alone)."""
+    from kazma_core.spaces.connected_accounts import owners_environment
+
+    global _ENV_BEFORE_SAVE, _ENV_BOUND
     with _ENV_LOCK:
-        if _ENV_BEFORE_SAVE is None:
+        before, bound = _ENV_BEFORE_SAVE, _ENV_BOUND
+        _ENV_BEFORE_SAVE, _ENV_BOUND = None, ""
+        if before is None or not bound or owners_environment("GITHUB_TOKEN") != bound:
             return
-        token_before, pat_before = _ENV_BEFORE_SAVE
+        token_before, pat_before = before
         os.environ["GITHUB_TOKEN"] = token_before
         os.environ["GITHUB_PAT"] = pat_before
-        _ENV_BEFORE_SAVE = None
 
 
 class AppConfigSaveRequest(BaseModel):

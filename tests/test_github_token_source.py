@@ -80,6 +80,20 @@ _CATALOG = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _owners_space_and_no_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test here runs in the owner's space with Spaces off and no
+    saved token bound to the process: a file run before this one may leave
+    Spaces enforced or a binding recorded (prepush 2026-11-30: the revoke
+    tests failed beside tests/test_github_account_spaces.py, alone they passed)."""
+    from kazma_core.spaces import scope
+    from kazma_gateway.routers import github
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setattr(github, "_ENV_BEFORE_SAVE", None)
+    monkeypatch.setattr(github, "_ENV_BOUND", "")
+
+
 class _Settings:
     """The keys a token lookup reads, and nothing written anywhere."""
 
@@ -364,6 +378,7 @@ def _save_then_revoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: s
     from kazma_gateway.routers.github_client import get_github_token
 
     monkeypatch.setattr(github, "_ENV_BEFORE_SAVE", None)
+    monkeypatch.setattr(github, "_ENV_BOUND", "")
     monkeypatch.setenv("GITHUB_TOKEN", env)
     monkeypatch.setenv("GITHUB_PAT", "")
     monkeypatch.setenv("KAZMA_VAULT_KEY", "k" * 64)
@@ -425,3 +440,31 @@ def test_control_without_the_unbind_the_deleted_token_stays_in_use(tmp_path: Pat
     held = _save_then_revoke(tmp_path, monkeypatch, env="")
     assert held["in_use_after_revoke"] == _PAT
     assert held["revoke"]["remaining_source"] == "environment"
+
+
+def test_an_environment_set_after_the_binding_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A binding outlived by its environment (a restart, a reload, another
+    writer): Disconnect does not put back stale values over what is there
+    now. Found by prepush 2026-11-30: a test that saved a token left the
+    record, and a later Disconnect restored an empty token over its .env one."""
+    from kazma_gateway.routers import github
+
+    monkeypatch.setattr(github, "_ENV_BEFORE_SAVE", None)
+    monkeypatch.setattr(github, "_ENV_BOUND", "")
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+    monkeypatch.setenv("GITHUB_PAT", "")
+    github.bind_github_token_to_process(_PAT)
+    monkeypatch.setenv("GITHUB_TOKEN", _ENV)
+    monkeypatch.setenv("GITHUB_PAT", "")
+    github._unbind_github_token_from_process()
+    assert os.environ["GITHUB_TOKEN"] == _ENV
+    assert github._ENV_BEFORE_SAVE is None
+    # Control: the binding still in place is undone.
+    github.bind_github_token_to_process(_PAT)
+    github._unbind_github_token_from_process()
+    assert os.environ["GITHUB_TOKEN"] == _ENV
+    assert os.environ["GITHUB_PAT"] == ""
+    github.bind_github_token_to_process(_OAUTH)
+    assert os.environ["GITHUB_TOKEN"] == _OAUTH
+    github._unbind_github_token_from_process()
+    assert os.environ["GITHUB_TOKEN"] == _ENV
