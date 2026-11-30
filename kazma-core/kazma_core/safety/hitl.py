@@ -181,6 +181,10 @@ TOOL_TIERS: dict[str, str] = {
     "git_push_pull": "danger",
     "github_create_pr": "danger",
     "github_merge_pr": "danger",
+    # Follow and unfollow act in the owner's name. Always-ask: one card
+    # lists every login (ALWAYS_HITL_TOOLS).
+    "github_follow": "danger",
+    "github_unfollow": "danger",
     "install_python_packages": "danger",
     "install_npm_packages": "danger",
     "install_agent_skill": "danger",
@@ -320,6 +324,9 @@ TOOL_TIERS: dict[str, str] = {
     "git_diff": "read",
     "repository_metrics": "read",
     "github_list_issues": "read",
+    # A read of the linked account (or the public API). No card.
+    "github_read": "read",
+    "github_follow_back": "read",
     "knowledge_list_libraries": "read",
     "knowledge_search": "read",
     "mcp_get_prompt": "read",
@@ -398,6 +405,8 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
     "github_merge_pr",
     "github_create_issue",
     "github_comment_issue",
+    "github_follow",
+    "github_unfollow",
     "send_message",
     "send_file",
     "dispatch_notification",
@@ -451,12 +460,16 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
 # with no card.
 # Every other X API write (x_api_act, 2026-11-17): a like, a follow, a direct
 # message, a list -- done with the owner's account, often in public.
+# GitHub follow and unfollow (2026-11-30): outward, in the owner's name.
+# One card lists every login. YOLO and a grant cannot skip it.
 ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "x_post",
     "x_delete_post",
     "x_schedule_post",
     "x_cancel_scheduled_post",
     "x_api_act",
+    "github_follow",
+    "github_unfollow",
     "request_path_access",
     "vault_retrieve",
     "vault_store",

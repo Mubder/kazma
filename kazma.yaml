@@ -171,7 +171,9 @@ safety:
     - github_comment_issue
     - github_create_issue
     - github_create_pr
+    - github_follow
     - github_merge_pr
+    - github_unfollow
     - install_agent_skill
     - install_npm_packages
     - install_python_packages

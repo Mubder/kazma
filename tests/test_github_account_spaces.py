@@ -59,7 +59,7 @@ def matrix(monkeypatch) -> Matrix:
 def test_the_part_wrote_a_case_for_every_github_route_and_tool() -> None:
     ours = sorted(target for target, registered in CASES.items()
                   if registered.item == ITEM and ("/api/github" in target or target.startswith("tool:github_")))
-    assert len(ours) == 23, ours
+    assert len(ours) == 27, ours
     assert "POST /api/github/repos/clone" not in ours  # a clone is S1-20's (the workspace)
 
 

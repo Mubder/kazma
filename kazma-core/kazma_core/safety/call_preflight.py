@@ -78,6 +78,10 @@ async def call_refusal(name: str, arguments: Any, *, user_text: str | None = Non
         from kazma_core.x_api.policy import publishing_refusal
 
         return await asyncio.to_thread(publishing_refusal)
+    if name in ("github_follow", "github_unfollow"):
+        from kazma_core.safety.github_follow import preflight_refusal
+
+        return await preflight_refusal(name, args)
     return None
 
 
@@ -155,4 +159,5 @@ ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"})
 #: Every tool ``call_refusal`` answers for.
 PREFLIGHT_TOOLS = frozenset({
     "shell_exec", *BROWSER_TOOLS, *INSTALL_PAID_TOOLS, *OUTBOUND_CHECKED, *X_PUBLISH_TOOLS,
+    "github_follow", "github_unfollow",
 })

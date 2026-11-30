@@ -1181,11 +1181,14 @@ async def tool_worker_node(
                     uncertain_effect = not is_read_only(tc["name"])
                 if uncertain_effect:
                     state["turn_failed"] = True
-                    state["error_message"] = (
-                        f"⚠️ {tc['name']}: {exc}" if isinstance(exc, EffectUncertain) else
-                        f"⚠️ Tool '{tc['name']}' timed out. Its effects are unknown; "
-                        "verify the target before starting new work. The call must not be repeated."
-                    )
+                    if isinstance(exc, EffectUncertain):
+                        state["error_message"] = f"⚠️ {tc['name']}: {exc}"
+                    else:
+                        from kazma_core.agent.effect_journal import unknown_effect_note
+
+                        state["error_message"] = (
+                            f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
+                        )
                     logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], state["error_message"])
                 else:
                     logger.error(
@@ -1385,14 +1388,16 @@ async def tool_worker_node(
             danger_tools = []
 
         if danger_tools:
-            tools_payload = [
-                {
-                    "id": tc.get("id"),
-                    "name": tc["name"],
-                    "args": tc.get("arguments") or {},
-                }
-                for tc in danger_tools
-            ]
+            from kazma_core.safety.github_follow import approval_text
+
+            tools_payload = []
+            for tc in danger_tools:
+                _args = tc.get("arguments") or {}
+                item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
+                _lines = approval_text(str(tc.get("name") or ""), _args)
+                if _lines:
+                    item["login_lines"] = _lines
+                tools_payload.append(item)
             if len(danger_tools) == 1:
                 tc0 = danger_tools[0]
                 message = await asyncio.to_thread(  # the card's notes read settings (audit 2026-10-26 AUD-111)
@@ -1570,6 +1575,13 @@ async def tool_worker_node(
                 # wherever YOLO is off for the install.
                 "always_ask": bool(_batch_always),
             }
+            _login_lines = ""
+            for _item in tools_payload:
+                if _item.get("name") == primary_tool and isinstance(_item.get("login_lines"), str):
+                    _login_lines = _item["login_lines"]
+                    break
+            if _login_lines:
+                approval_input["login_lines"] = _login_lines
             # Who answers it, once Spaces is enforced (S2-05): the card goes
             # to its asker -- or the admin, or the asker's approvers -- and
             # nobody else answers it (spaces.approvals).

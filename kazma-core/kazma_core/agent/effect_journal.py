@@ -24,6 +24,10 @@ from kazma_core.spaces.scope import require_space_id, space_of_state
 
 logger = logging.getLogger(__name__)
 
+#: ``sqlite3.connect``'s wait for the write lock. A follow still inside its
+#: request is younger than the pinned-request timeout plus this.
+_CONNECT_TIMEOUT_S = 5
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tool_effects (
     effect_id TEXT PRIMARY KEY,
@@ -41,6 +45,73 @@ CREATE INDEX IF NOT EXISTS idx_tool_effects_thread ON tool_effects(thread_id);
 
 class EffectUncertain(RuntimeError):
     """An effect cannot be safely dispatched or repeated."""
+
+
+def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
+    """The warning a turn ends with when a tool's effects are unknown.
+
+    Every product string that says "must not be repeated" lives here, so a
+    sibling cannot write a shorter note. The receipt still blocks a replay
+    of this call. The turn stops on this warning; it is not a note the model
+    continues from. ``reason`` is a described_error / safe_error line, never
+    an exception's text.
+    """
+    kinds = {
+        "replay": (
+            "A previous dispatch has no durable result. Its effects are unknown; "
+            "verify the target before starting new work. This call must not be repeated."
+        ),
+        "recorded": (
+            "The recorded tool failure does not confirm its effects. "
+            "Verify the target before starting new work; this call must not be repeated."
+        ),
+        "dispatch": (
+            "The dispatch failed without a durable result. Its effects are unknown; "
+            "verify the target before starting new work. This call must not be repeated."
+        ),
+        "receipt": (
+            "The tool returned but its result receipt was not committed. "
+            "Its effects need reconciliation; this call must not be repeated."
+        ),
+        "reported": (
+            "The tool reported a failure after invocation. Its effects are unknown; "
+            "verify the target before starting new work. The failure was recorded "
+            "and this call must not be repeated."
+        ),
+        "timeout": (
+            "The tool timed out. Its effects are unknown; verify the target before "
+            "starting new work. The call must not be repeated."
+        ),
+        "swarm_timeout": (
+            "A mutating tool timed out. Its effects are unknown; inspect the target. "
+            "The call must not be repeated."
+        ),
+    }
+    text = kinds[kind]
+    if reason:
+        line = " ".join(str(reason).split())[:300]
+        if line:
+            text += " Reason: " + line
+    return text
+
+
+def tool_safe_reason(result: Any) -> str | None:
+    """One line of a tool's own safe error, or None.
+
+    Only an :class:`~kazma_core.errors.ErrorInfo` (``described_error`` /
+    ``safe_error``) counts. A plain string is exception text or the tool's
+    own wording, and it does not go in the note.
+    """
+    from kazma_core.errors import ErrorInfo
+
+    if not isinstance(result, dict):
+        return None
+    for key in ("safe_error", "described_error", "content"):
+        value = result.get(key)
+        if isinstance(value, ErrorInfo):
+            line = " ".join(str(value).split())
+            return line[:300] or None
+    return None
 
 
 def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
@@ -70,7 +141,7 @@ class _EffectJournal:
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=5)
+        conn = sqlite3.connect(self.path, timeout=_CONNECT_TIMEOUT_S)
         ready = False
         try:
             apply_sqlite_pragmas(conn)
@@ -139,10 +210,7 @@ class _EffectJournal:
                         "The tool-call identity is bound to a different request; dispatch was withheld."
                     )
                 if row[1] != "completed" or row[2] is None:
-                    raise EffectUncertain(
-                        "A previous dispatch has no durable result. Its effects are unknown; "
-                        "verify the target before starting new work. This call was not repeated."
-                    )
+                    raise EffectUncertain(unknown_effect_note("replay"))
                 result = json.loads(row[2])
                 if not isinstance(result, dict):
                     raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.")
@@ -161,6 +229,20 @@ class _EffectJournal:
                     raise EffectUncertain(
                         "The effect result could not be committed; verify its target before retrying."
                     )
+
+    def release_known(self, effect_id: str) -> bool:
+        """Drop a completed receipt so a later deliberate act can run.
+
+        A started row is an unknown outcome and is never deleted. Returns
+        whether a completed row was removed.
+        """
+        with closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM tool_effects WHERE effect_id = ? AND state = 'completed'",
+                    (effect_id,),
+                )
+                return int(cur.rowcount or 0) == 1
 
     def inspect(
         self, thread_id: str, *, limit: int = 200,
@@ -282,34 +364,25 @@ async def execute_effect(
     if cached is not None:
         logger.info("[effects] using recorded result tool=%s effect=%s", name, identity[:12])
         if cached.get("effect_uncertain"):
-            raise EffectUncertain(
-                "The recorded tool failure does not confirm its effects. "
-                "Verify the target before starting new work; this call was not repeated."
-            )
+            raise EffectUncertain(unknown_effect_note(
+                "recorded", reason=tool_safe_reason(cached),
+            ))
         return cached
     # Exceptions, cancellation and process death deliberately leave 'started'.
     try:
         result = await executor.execute(name, arguments)
-    except Exception as exc:
-        # Tool implementations may raise arbitrary application exceptions.
-        # Keep the admission receipt and terminate this turn rather than retry.
-        raise EffectUncertain(
-            "The dispatch failed without a durable result. Its effects are unknown; "
-            "verify the target before starting new work."
-        ) from exc
+    except Exception:
+        # The tool raised after admission. The receipt stays 'started'. The
+        # note does not carry the exception's text.
+        raise EffectUncertain(unknown_effect_note("dispatch")) from None
     try:
         await asyncio.to_thread(journal.finish, identity, result)
-    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
-        raise EffectUncertain(
-            "The tool returned but its result receipt was not committed. "
-            "Its effects need reconciliation; this call must not be repeated."
-        ) from exc
+    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
+        raise EffectUncertain(unknown_effect_note("receipt")) from None
     if result.get("effect_uncertain"):
-        raise EffectUncertain(
-            "The tool reported a failure after invocation. Its effects are unknown; "
-            "verify the target before starting new work. The failure was recorded "
-            "and this call must not be repeated."
-        )
+        raise EffectUncertain(unknown_effect_note(
+            "reported", reason=tool_safe_reason(result),
+        )) from None
     return result
 
 

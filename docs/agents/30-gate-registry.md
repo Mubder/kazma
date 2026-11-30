@@ -228,7 +228,10 @@ turn timestamp, iteration, provider call ID and tool; the request hash also
 binds arguments and workspace. A completed replay returns the recorded result;
 a started receipt, timeout or result-commit failure stops the turn with an
 honest assistant warning and no synthesis. Never reset an unknown receipt
-or enable whole-agent retries on this basis. Reads are not cached. Legacy
+or enable whole-agent retries on this basis. An unknown receipt of an
+idempotent act whose state can be read (GitHub follow and unfollow) is
+settled only by reading the target's state, never by sending again blind.
+Reads are not cached. Legacy
 states without thread/turn scope have no graph receipt. Direct IDE tool calls
 and in-process swarm tool loops now use the same receipt engine. The IDE HTTP
 boundary binds an `Idempotency-Key` to principal, tenant, payload and captured

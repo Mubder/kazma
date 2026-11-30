@@ -95,6 +95,16 @@ def render_arguments(tool_args: str | None, *, tool: str = "") -> CardArguments:
     if not isinstance(parsed, dict):
         parsed = {"arguments": parsed}
     parsed = redact_arguments(tool, parsed)
+    from kazma_core.safety.github_follow import approval_text
+
+    listed = approval_text(str(tool or ""), parsed)
+    if listed is not None:
+        footer = f"arguments sha256: {digest}"
+        text = listed + "\n" + footer
+        # The login list is the decision. Shown whole when it fits a chat
+        # card; when it does not, the card is incomplete so chat cannot
+        # approve a cut list. The web card shows the same words.
+        return CardArguments(text=text, digest=digest, complete=len(text) <= _LIMIT)
     pairs = [(str(k), _value(v)) for k, v in parsed.items()]
     footer = f"arguments sha256: {digest}"
     if not pairs:

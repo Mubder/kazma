@@ -75,4 +75,28 @@ tools:
     category: "git"
     prompt_chain:
       - "اعرض قائمة المشاكل المفتوحة لمتابعتها"
+  github_read:
+    arabic_name: "قراءة جيت هاب"
+    description: "Read GitHub with GET only. Use this for any GitHub question about a user, who they follow, who follows them, their stars, or their lists. path is one of these api.github.com shapes: /user, /user/followers, /user/following, /user/following/{login}, /user/starred, /user/repos, /user/orgs, /user/subscriptions, /users/{login}, /users/{login}/{followers|following|starred|repos|orgs|subscriptions}, /orgs/{org}, /orgs/{org}/{repos|public_members}, /search/users, /search/repositories, /repos/{owner}/{repo}, /repos/{owner}/{repo}/{stargazers|subscribers|forks|contributors|releases|tags|topics|languages}. Any other path is refused before a request. max_pages defaults to 10 and is at most 20. Read-only: uses the GitHub account linked to this space. With no linked account the public API is unauthenticated (60 requests an hour). Do not open api.github.com in the browser."
+    category: "git"
+    prompt_chain:
+      - "اقرأ من جيت هاب المستخدمين والمتابعين والنجوم والقوائم"
+  github_follow_back:
+    arabic_name: "المتابعة المتبادلة"
+    description: "Compare a GitHub account's following and followers and return, computed in code, who they follow that does not follow back and who follows them that they do not follow back. Use this for any question about followers, following, or follow-backs. user is the login; leave it empty to use the GitHub account linked to this space. Read-only: when the comparison is complete it may suggest unfollowing that count, and it never follows or unfollows anyone. When a page errors or the page cap is reached, both lists are partial and it suggests nothing. That suggestion asks for approval on its own call. With no linked account and no user, the linked login cannot be read (the public API allows 60 requests an hour)."
+    category: "git"
+    prompt_chain:
+      - "من أتابعهم ولا يتابعونني في جيت هاب"
+  github_follow:
+    arabic_name: "متابعة حسابات جيت هاب"
+    description: "Follow GitHub users with the account linked to this space. users is one login or many; a bare string is one login. Asks you to approve the whole list first, on your own channel; nothing is followed until you approve. One card names the first 50 logins and a count of the rest. At most 50 logins are followed per call. A list over 500 is refused before the card."
+    category: "git"
+    prompt_chain:
+      - "تابع هذه الحسابات في جيت هاب بعد موافقتي"
+  github_unfollow:
+    arabic_name: "إلغاء متابعة حسابات جيت هاب"
+    description: "Unfollow GitHub users with the account linked to this space. users is one login or many; a bare string is one login. Asks you to approve the whole list first, on your own channel; nothing is unfollowed until you approve. One card names the first 50 logins and a count of the rest. At most 50 logins are unfollowed per call. A list over 500 is refused before the card."
+    category: "git"
+    prompt_chain:
+      - "ألغِ متابعة هذه الحسابات في جيت هاب بعد موافقتي"
 

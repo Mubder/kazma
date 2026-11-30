@@ -3681,6 +3681,8 @@
     x_delete_post: [['hitl_public_x_delete_post', 'Delete a post from X — can’t be undone'], ['hitl_public_x_delete_post_btn', 'Delete post']],
     x_cancel_scheduled_post: [['hitl_public_x_cancel_scheduled_post', 'Cancel a scheduled X post'], ['hitl_public_x_cancel_scheduled_post_btn', 'Cancel scheduled post']],
     x_api_act: [['hitl_public_x_api_act', 'Act on X with your account — others may see it'], ['hitl_public_x_api_act_btn', 'Run on X']],
+    github_follow: [['hitl_public_github_follow', 'Follow these GitHub users — others may see it'], ['hitl_public_github_follow_btn', 'Follow']],
+    github_unfollow: [['hitl_public_github_unfollow', 'Unfollow these GitHub users — others may see it'], ['hitl_public_github_unfollow_btn', 'Unfollow']],
   };
 
   // The public action a card asks about: its labels, or null.
@@ -6147,10 +6149,11 @@
     if (tools.length > 1) {
       toolsHtml = '<ul class="hitl-tools-list" style="margin:6px 0;padding-left:18px;font-size:0.8rem;">' +
         tools.map(function(t) {
-          return '<li><code>' + escapeHtml(t.name || '') + '</code> ' +
-            '<span style="color:var(--text-muted);">' +
-            escapeHtml(truncateStr(JSON.stringify(t.args || {}), 120)) +
-            '</span></li>';
+          var listed = (t && typeof t.login_lines === 'string' && t.login_lines) ? t.login_lines : '';
+          var shown = listed
+            ? '<pre>' + escapeHtml(listed) + '</pre>'
+            : '<span style="color:var(--text-muted);">' + escapeHtml(truncateStr(JSON.stringify((t && t.args) || {}), 120)) + '</span>';
+          return '<li><code>' + escapeHtml((t && t.name) || '') + '</code> ' + shown + '</li>';
         }).join('') + '</ul>';
     }
 
@@ -6229,7 +6232,7 @@
         (publicAction ? proposalHtml : '') +
         '<p><strong>' + escapeHtml(ti('hitl_tool_label', 'Tool:')) + '</strong> <code>' + escapeHtml(data.tool || '') + '</code></p>' +
         (tools.length <= 1
-          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args) + '</div>'
+          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args, data.login_lines) + '</div>'
           : toolsHtml) +
         (publicAction ? '' : proposalHtml) +
         (data.jail_note
@@ -7937,7 +7940,14 @@
     return out.join('\n');
   }
 
-  function renderApprovalArgsHtml(tool, args) {
+  function receivedLoginLines(loginLines) {
+    if (typeof loginLines !== 'string' || !loginLines) return null;
+    return loginLines;
+  }
+
+  function renderApprovalArgsHtml(tool, args, loginLines) {
+    var listed = receivedLoginLines(loginLines);
+    if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var preview = formatPatchPreview(tool, args);
     if (preview == null) {
       return '<pre>' + escapeHtml(formatApprovalArgs(tool, args)) + '</pre>';

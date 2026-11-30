@@ -789,7 +789,7 @@ def _oauth_setup_page(request: Request) -> HTMLResponseType:
   <div class="alt">
     <strong>Faster alternative:</strong> on the Workspace page use a
     <a href="https://github.com/settings/tokens" style="color:#67e8f9" target="_blank" rel="noopener">Personal Access Token</a>
-    (classic, scope <code>repo</code>) via the PAT field — no OAuth App required.
+    (classic, scopes <code>repo</code> and <code>user:follow</code>) via the PAT field — no OAuth App required.
   </div>
   <a class="btn" href="/workspace">Back to Workspace</a>
   <a class="btn btn2" href="https://github.com/settings/developers" target="_blank" rel="noopener">Open GitHub OAuth Apps</a>

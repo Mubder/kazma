@@ -1,7 +1,7 @@
 """What an always-ask card says it does.
 
-The always-ask tools that act in public (the X writes among
-``safety.hitl.ALWAYS_HITL_TOOLS``) cannot be undone. Their approval card used
+The always-ask tools that act in public (the X writes, and GitHub follow
+and unfollow, among ``safety.hitl.ALWAYS_HITL_TOOLS``) cannot be undone. Their approval card used
 to look like every other card -- "Approval required", a tool name, "Approve"
 -- and on 2026-10-16 the
 owner approved an ``x_post`` card believing it was part of reading the
@@ -25,6 +25,8 @@ PUBLIC_ACTIONS: dict[str, tuple[str, str]] = {
     "x_delete_post": ("Delete a post from X — can't be undone", "Delete post"),
     "x_cancel_scheduled_post": ("Cancel a scheduled X post", "Cancel scheduled post"),
     "x_api_act": ("Act on X with your account — others may see it", "Run on X"),
+    "github_follow": ("Follow these GitHub users — others may see it", "Follow"),
+    "github_unfollow": ("Unfollow these GitHub users — others may see it", "Unfollow"),
 }
 
 
