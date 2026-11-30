@@ -27,6 +27,17 @@ Each with its test (the old rule as the negative control):
 - **A file_search query that reads like a file name is matched as a name
   first** (`_named_like`, any extension, whatever the glob).
   `tests/test_file_search_names_first.py`.
+- **The Workspace GitHub card says where the token comes from**
+  (`github_token_source`: the GitHub sign-in, a saved token, the GitHub App,
+  or the `GITHUB_TOKEN` Kazma started with, from its `.env` or the system;
+  never a saved token, whose process binding Disconnect undoes). An
+  environment token has no
+  Disconnect — it is removed in that file, then Kazma is reloaded — and Save
+  a token stays visible, because a saved token is used instead. After
+  Disconnect, a token that remains is named; the toast is not only
+  "disconnected". `tests/js/test_workspace_github_source.js` (the old
+  Disconnect button, shown for any authenticated token, is the control),
+  `tests/test_github_token_source.py`.
 
 **The weekly chaos drill** (plan J, `scripts/chaos_week.py`): the database
 stopped, the server killed, Docker stopped, the network cut, the disk filled

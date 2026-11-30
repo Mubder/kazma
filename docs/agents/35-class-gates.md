@@ -32,6 +32,10 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   2026-11-27). No other module reads a start, the boot time or
   `/proc/<pid>/stat`; the guard keeps its own copy of the Linux stamp for
   its orphan check, held to the helper's (`tests/test_process_start.py`).
+  Where a GitHub token comes from: `github_client.github_token_source`
+  (`oauth`, `pat`, `app`, `environment`, or none). `get_github_token` calls
+  it and does not walk that order again (`tests/test_github_token_source.py`;
+  the old walker, inlined, is the control).
 - **Every thread-taking route declares its rule** in
   `tests/test_thread_route_policy.py` (owner / admin / admin+owner / session).
 - **Closures scheduled from a loop bind the loop's names** as defaults or

@@ -192,6 +192,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "قطع الاتصال",
         "en": "Disconnect",
     },
+    "workspace.gh_env_pat_instead": {
+        "ar": "يُستخدم الرمز المحفوظ بدلاً من رمز ملف ‎.env.",
+        "en": "A saved token is used instead of the .env one.",
+    },
+    "workspace.gh_env_remove": {
+        "ar": "هذا الرمز مضبوط في ملف ‎.env الخاص بكاظمه. يُزال من هناك، ثم أعد تحميل كاظمه.",
+        "en": "This token is set in Kazma's .env file. It is removed there, then reload Kazma.",
+    },
     "workspace.gh_failed": {
         "ar": "فشل",
         "en": "Failed",
@@ -243,6 +251,26 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "workspace.gh_running": {
         "ar": "قيد التشغيل",
         "en": "Running",
+    },
+    "workspace.gh_save_token": {
+        "ar": "حفظ رمز",
+        "en": "Save a token",
+    },
+    "workspace.gh_source_app": {
+        "ar": "متصل عبر تطبيق GitHub.",
+        "en": "Connected with the GitHub App.",
+    },
+    "workspace.gh_source_env": {
+        "ar": "متصل عبر GITHUB_TOKEN في ملف ‎.env الخاص بكاظمه.",
+        "en": "Connected with the GITHUB_TOKEN in Kazma's .env file.",
+    },
+    "workspace.gh_source_oauth": {
+        "ar": "متصل عبر تسجيل الدخول إلى GitHub.",
+        "en": "Connected with the GitHub sign-in.",
+    },
+    "workspace.gh_source_pat": {
+        "ar": "متصل برمز محفوظ.",
+        "en": "Connected with a saved token.",
     },
     "workspace.gh_stars": {
         "ar": "النجوم",
@@ -371,6 +399,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "workspace.pat_desc": {
         "ar": "رفع رمز PAT لحدود معدل الاستدعاءات (الحد غير المصادق عليه 60/ساعة) ويتيح الوصول الآمن لبيانات المستودعات الخاصة. يُحفظ الرمز في إعدادات SQLite المحلية ويُزامن مباشرة مع ملف .env الخاص بك.",
         "en": "Providing a PAT raises API rate limits (unauthenticated limits are 60/hr) and enables secure access to private repository metadata. The token is saved in your local SQLite settings and synced directly to your .env file.",
+    },
+    "workspace.pat_follow_scopes": {
+        "ar": "متابعة الأشخاص تحتاج رمزاً كلاسيكياً يحمل repo وuser:follow، أو رمزاً دقيقاً بصلاحية المتابِعين: قراءة وكتابة (يقرر جيت هاب عند أول متابعة).",
+        "en": "Following people needs a classic token with repo and user:follow, or a fine-grained token with Followers: Read and write (GitHub decides at the first follow).",
     },
     "workspace.pat_label": {
         "ar": "رمز الوصول الشخصي (PAT)",
@@ -519,6 +551,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "workspace.toast_gh_disconnected": {
         "ar": "تم قطع اتصال GitHub.",
         "en": "GitHub disconnected.",
+    },
+    "workspace.toast_gh_remains_app": {
+        "ar": "أُزيل تسجيل الدخول المحفوظ إلى GitHub. ما زال تطبيق GitHub مستخدماً.",
+        "en": "The saved GitHub sign-in was removed. The GitHub App is still used.",
+    },
+    "workspace.toast_gh_remains_env": {
+        "ar": "أُزيل تسجيل الدخول المحفوظ إلى GitHub. ما زال GITHUB_TOKEN في ملف ‎.env الخاص بكاظمه مستخدماً.",
+        "en": "The saved GitHub sign-in was removed. The GITHUB_TOKEN in Kazma's .env file is still used.",
+    },
+    "workspace.toast_gh_remains_other": {
+        "ar": "أُزيل تسجيل الدخول المحفوظ إلى GitHub. ما زال هناك رمز مستخدماً.",
+        "en": "The saved GitHub sign-in was removed. A token is still used.",
     },
     "workspace.toast_gh_status_failed": {
         "ar": "فشل تحميل حالة تكامل GitHub.",

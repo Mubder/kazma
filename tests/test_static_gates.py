@@ -1113,7 +1113,7 @@ _LOOP_STALL_HELPERS = frozenset({
     # Whether a file is one Kazma saved from the web (2026-11-15): its first
     # line, read by file_read before it answers.
     "saved_from_web",
-    "get_github_token", "is_oauth_connected", "store_oauth_token", "clear_oauth_token",
+    "get_github_token", "github_token_source", "is_oauth_connected", "store_oauth_token", "clear_oauth_token",
     # The GitHub client made with no token reads the space's (the review of
     # Spaces S1-17c): the routes and the GitHub tools made it on the loop.
     # Async code makes it with ``GitHubClient.of_this_space()``. Disconnect's
