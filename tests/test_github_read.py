@@ -182,3 +182,157 @@ async def test_a_space_uses_its_own_token_and_never_anothers(monkeypatch):
         with pytest.raises(RefusedBeforeEffect, match="no GitHub account connected"):
             await tools.github_follow_back("")
     assert calls == []
+
+
+_ALLOWED = (
+    "/user",
+    "/user/followers",
+    "/user/following",
+    "/user/following/octocat",
+    "/user/starred",
+    "/user/repos",
+    "/user/orgs",
+    "/user/subscriptions",
+    "/users/octocat",
+    "/users/octocat/repos",
+    "/orgs/github",
+    "/orgs/github/members",
+    "/search/users",
+    "/repos/octocat/hello",
+    "/repos/octocat/hello/stargazers",
+    "/repos/octocat/hello/subscribers",
+    "/repos/octocat/hello/forks",
+    "/repos/octocat/hello/contributors",
+    "/repos/octocat/hello/releases",
+    "/repos/octocat/hello/releases/1",
+    "/repos/octocat/hello/tags",
+    "/repos/octocat/hello/topics",
+    "/repos/octocat/hello/languages",
+)
+
+_REFUSED = (
+    "/user/emails",
+    "/user/keys",
+    "/user/gpg_keys",
+    "/user/ssh_signing_keys",
+    "/user/installations",
+    "/repos/octocat/hello/contents",
+    "/repos/octocat/hello/contents/README.md",
+    "/repos/octocat/hello/git/trees/main",
+    "/repos/octocat/hello/hooks",
+    "/gists",
+    "/gists/abc",
+    "/authorizations",
+    "/user/following/octocat/emails",
+    "/notifications",
+    "/repos/octocat",
+    "/user/following/octocat/extra",
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _ALLOWED)
+async def test_an_allowed_github_read_is_requested(monkeypatch, path):
+    calls: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        calls.append(urlsplit(url).path)
+        return httpx.Response(200, json={"login": "octocat"})
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    await tools.github_read(path, max_pages=1)
+    assert calls == [path]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _REFUSED)
+async def test_a_refused_github_read_sends_nothing(monkeypatch, path):
+    calls: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        calls.append(url)
+        return httpx.Response(200, json={})
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    with pytest.raises(RefusedBeforeEffect) as raised:
+        await tools.github_read(path)
+    assert calls == []
+    text = str(raised.value)
+    assert "/user/following/{login}" in text
+    assert "Emails, keys" in text
+    assert "installations" in text
+
+
+@pytest.mark.asyncio
+async def test_a_next_link_outside_the_allowlist_is_not_requested(monkeypatch):
+    calls: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        calls.append(urlsplit(url).path)
+        return httpx.Response(
+            200,
+            json={"login": "octocat"},
+            headers={"Link": '<https://api.github.com/user/emails?page=2>; rel="next"'},
+        )
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    result = await tools.github_read("/user", max_pages=5)
+    assert calls == ["/user"]
+    assert "/user/emails" not in "".join(calls)
+
+
+def _follow_back_result_is_partial(result: str, methods: list[str]) -> None:
+    assert "following: partial" in result
+    assert "followers: partial" in result
+    assert '"following_partial":true' in result
+    assert '"followers_partial":true' in result
+    assert "unfollow these" not in result
+    assert "إلغاء متابعة هذا العدد" not in result
+    assert "لا يُقترح عدد" in result
+    assert set(methods) == {"GET"}
+
+
+@pytest.mark.asyncio
+async def test_follow_back_page_error_marks_both_lists_partial(monkeypatch):
+    methods: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        methods.append(method.upper())
+        path = urlsplit(url).path.rstrip("/")
+        if path.endswith("/following"):
+            return httpx.Response(500, json={"message": "down"})
+        if path.endswith("/followers"):
+            return httpx.Response(200, json=[{"login": "Ada"}])
+        return httpx.Response(200, json={"login": "octocat"})
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    result = await tools.github_follow_back("octocat")
+    _follow_back_result_is_partial(result, methods)
+
+
+@pytest.mark.asyncio
+async def test_follow_back_page_cap_marks_both_lists_partial(monkeypatch):
+    methods: list[str] = []
+    urls: list[str] = []
+    monkeypatch.setattr(tools, "_FOLLOW_HARD", 1)
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        methods.append(method.upper())
+        urls.append(url)
+        path = urlsplit(url).path.rstrip("/")
+        if path.endswith("/following"):
+            return httpx.Response(
+                200,
+                json=[{"login": "Ada"}],
+                headers={
+                    "Link": '<https://api.github.com/users/octocat/following?page=2>; rel="next"',
+                },
+            )
+        if path.endswith("/followers"):
+            return httpx.Response(200, json=[{"login": "Bea"}])
+        return httpx.Response(200, json={"login": "octocat"})
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    result = await tools.github_follow_back("octocat")
+    _follow_back_result_is_partial(result, methods)
+    assert not any("page=2" in url for url in urls)

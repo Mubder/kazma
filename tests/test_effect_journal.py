@@ -248,8 +248,8 @@ os._exit(75)
 
 
 @pytest.mark.asyncio
-async def test_worker_returns_uncertain_note_and_the_turn_continues(monkeypatch):
-    """A receipt that did not commit is a note. The model still gets the turn."""
+async def test_worker_ends_uncertain_turn_and_respond_does_not_synthesize(monkeypatch):
+    from kazma_core.agent.graph_respond import respond_node
     from kazma_core.agent.graph_tool_worker import tool_worker_node
 
     monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")
@@ -260,14 +260,15 @@ async def test_worker_returns_uncertain_note_and_the_turn_continues(monkeypatch)
                                     "arguments": {"subject": "fixture", "predicate": "is", "object": "test"}}]
     executor = Mock(execute=AsyncMock(return_value={"content": "stored"}))
     out = await tool_worker_node(state, tool_executor=executor, tracer=Mock(), hitl_config=None)
-    assert not out.get("turn_failed")
-    assert out["next_node"] == NodeName.SUPERVISOR
-    note = out["messages"][-1]
-    assert note["role"] == "tool"
-    assert "reconciliation" in note["content"]
-    assert "must not be repeated" in note["content"]
-    assert "another way" in note["content"]
-    assert "what was found" in note["content"]
+    assert out["turn_failed"] is True
+    assert out["next_node"] == NodeName.RESPOND
+    assert "reconciliation" in out["error_message"]
+    llm = Mock(chat=AsyncMock(), chat_stream=AsyncMock())
+    response = await respond_node({**state, **out}, llm=llm)
+    llm.chat.assert_not_called()
+    llm.chat_stream.assert_not_called()
+    assert response["messages"][-1]["content"] == out["error_message"]
+    assert "must not be repeated" in response["messages"][-1]["content"]
 
 
 def test_receipts_require_full_durability(tmp_path):
@@ -315,6 +316,7 @@ def test_inspection_excludes_results_and_preserves_state(tmp_path):
 @pytest.mark.asyncio
 async def test_mutator_timeout_surfaces_unknown_effect_and_prevents_replay(monkeypatch):
     from kazma_core.agent import graph_tool_worker
+    from kazma_core.agent.graph_respond import respond_node
 
     monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")
     monkeypatch.setattr(graph_tool_worker, "_resolve_tool_timeout", lambda *a: 1)
@@ -330,13 +332,12 @@ async def test_mutator_timeout_surfaces_unknown_effect_and_prevents_replay(monke
     out = await graph_tool_worker.tool_worker_node(
         state, tool_executor=executor, tracer=Mock(), hitl_config=None,
     )
-    assert not out.get("turn_failed")
-    assert out["next_node"] == NodeName.SUPERVISOR
-    note = out["messages"][-1]["content"]
-    assert "effects are unknown" in note
-    assert "must not be repeated" in note
-    assert "another way" in note
-    # The same call is not replayed. The receipt stayed 'started'.
+    assert out["turn_failed"] and out["next_node"] == NodeName.RESPOND
+    llm = Mock(chat=AsyncMock())
+    final = await respond_node({**state, **out}, llm=llm)
+    assert "effects are unknown" in final["messages"][-1]["content"]
+    assert "must not be repeated" in final["messages"][-1]["content"]
+    llm.chat.assert_not_called()
     with pytest.raises(EffectUncertain, match="effects are unknown"):
         await execute_effect(executor, state, call, call["arguments"])
     assert executor.execute.await_count == 1

@@ -44,13 +44,13 @@ class EffectUncertain(RuntimeError):
 
 
 def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
-    """The note a model reads when a tool's effects are unknown.
+    """The warning a turn ends with when a tool's effects are unknown.
 
     Every product string that says "must not be repeated" lives here, so a
-    sibling cannot write a shorter note that ends the turn. The receipt still
-    blocks a replay of this call. The model is told to finish another way and
-    to answer. ``reason`` is a described_error / safe_error line, never an
-    exception's text.
+    sibling cannot write a shorter note. The receipt still blocks a replay
+    of this call. The turn stops on this warning; it is not a note the model
+    continues from. ``reason`` is a described_error / safe_error line, never
+    an exception's text.
     """
     kinds = {
         "replay": (
@@ -83,10 +83,7 @@ def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
             "The call must not be repeated."
         ),
     }
-    text = kinds[kind] + (
-        " Finish the user's request another way if a read-only way exists."
-        " Always end with an answer that says what was found and what is missing."
-    )
+    text = kinds[kind]
     if reason:
         line = " ".join(str(reason).split())[:300]
         if line:

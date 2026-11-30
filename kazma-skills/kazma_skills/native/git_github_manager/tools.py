@@ -1394,6 +1394,55 @@ def _refuse_github(reason: str) -> None:
     raise RefusedBeforeEffect("Error: Nothing was requested. " + reason)
 
 
+_USER_LISTS = frozenset({
+    "followers", "following", "starred", "repos", "orgs", "subscriptions",
+})
+_REPO_LISTS = frozenset({
+    "stargazers", "subscribers", "forks", "contributors",
+    "releases", "tags", "topics", "languages",
+})
+_SECRET_PARTS = frozenset({
+    "emails", "keys", "gpg_keys", "contents", "git", "gists",
+    "authorizations", "installations", "hooks", "ssh_signing_keys",
+})
+_READ_COVERS = (
+    "GitHub reads cover /user, /user/followers, /user/following and "
+    "/user/following/{login}, /user/starred, /user/repos, /user/orgs, "
+    "/user/subscriptions, /users/..., /orgs/..., /search/..., and "
+    "/repos/{owner}/{repo} plus its stargazers, subscribers, forks, "
+    "contributors, releases, tags, topics and languages. "
+    "Emails, keys, gpg keys, contents, git data, gists, authorizations "
+    "and installations are not read."
+)
+
+
+def _read_path_allowed(path: str) -> bool:
+    """The allowlist for ``github_read``. Refused paths are not requested."""
+    parts = [piece for piece in str(path or "").split("/") if piece]
+    if not parts or any(piece in _SECRET_PARTS for piece in parts):
+        return False
+    head = parts[0]
+    if head == "search":
+        return len(parts) >= 2
+    if head == "orgs":
+        return len(parts) >= 2
+    if head == "users":
+        return len(parts) >= 2
+    if head == "user":
+        if len(parts) == 1:
+            return True
+        if len(parts) == 2 and parts[1] in _USER_LISTS:
+            return True
+        return len(parts) == 3 and parts[1] == "following"
+    if head == "repos" and len(parts) >= 3:
+        if len(parts) == 3:
+            return True
+        if len(parts) == 4 and parts[3] in _REPO_LISTS:
+            return True
+        return parts[3] == "releases" and len(parts) == 5
+    return False
+
+
 def _github_get_url(method: str, raw: str) -> str:
     """A GET URL on api.github.com, rebuilt by us. Anything else is refused
     before a request: another method, another host, userinfo, a fragment, or
@@ -1426,6 +1475,8 @@ def _github_get_url(method: str, raw: str) -> str:
     path = parts.path or "/"
     if not path.startswith("/") or ".." in path.split("/"):
         _refuse_github("The GitHub path is not an API path.")
+    if not _read_path_allowed(path):
+        _refuse_github(_READ_COVERS)
     return urlunsplit(("https", _API_HOST, path, "&".join(
         f"{key}={quote(str(value), safe='')}" for key, value in pairs
     ), ""))
@@ -1565,8 +1616,8 @@ async def _collect_pages(
             break
         try:
             url = _with_per_page(_github_get_url("GET", nxt))
-        except RefusedBeforeEffect:
-            note = "Pagination stopped: the next page is not on https://api.github.com."
+        except RefusedBeforeEffect as exc:
+            note = str(exc)
             break
         if index + 1 >= max_pages:
             capped = True
@@ -1735,27 +1786,29 @@ async def github_follow_back(user: str = "") -> str:
     )
     complete = following_done and followers_done
     not_back, not_followed = _diff_logins(following, followers)
-    from kazma_core.safety.github_follow import next_step_lines
+    from kazma_core.safety.github_follow import next_step_lines, partial_comparison_lines
 
+    partial = not complete
     lines = [
         _account_line(token),
         "Compared following and followers for " + login + " in code.",
-        "following: " + str(len(following)),
-        "followers: " + str(len(followers)),
+        "following: " + ("partial" if partial else str(len(following))),
+        "followers: " + ("partial" if partial else str(len(followers))),
         "follows that do not follow back: " + str(len(not_back)),
         "followed by accounts it does not follow: " + str(len(not_followed)),
-        *next_step_lines(len(not_back)),
     ]
-    if not complete:
-        lines.append(
-            "The comparison may be incomplete: a page was missing, an error, or capped."
-        )
+    if partial:
+        lines.extend(partial_comparison_lines())
+    else:
+        lines.extend(next_step_lines(len(not_back)))
     for extra in (following_note, followers_note):
         if extra:
             lines.append(extra)
     payload = {
         "login": login,
         "complete": complete,
+        "following_partial": partial,
+        "followers_partial": partial,
         "following_count": len(following),
         "followers_count": len(followers),
         "not_following_back": not_back,
@@ -1795,93 +1848,135 @@ async def _exchange(method: str, url: str, token: str) -> int | None:
     return status
 
 
-async def _act_one(action: str, login: str, token: str) -> str:
-    """One login's status. A write is journaled immediately before it is sent.
+async def _relation(action: str, login: str, token: str) -> tuple[int | None, bool]:
+    """``(status, read_performed)``. The read is this login's following state.
 
-    An unknown outcome leaves the receipt started and is not retried. A
-    known outcome is recorded and released so a later deliberate call can run.
+    ``read_performed`` is False only when a test removes the read. Production
+    always performs it. A started receipt is never written over without it.
     """
-    from kazma_core.safety.github_follow import LOGIN_RE, admit_write, complete_known
+    del action
+    status = await _exchange("GET", _follow_url(login), token)
+    return status, True
 
-    if not LOGIN_RE.fullmatch(login):
-        return "failed"
-    relation = await _exchange("GET", _follow_url(login), token)
-    if relation is None or relation in (401, 403) or relation >= 500:
-        return "failed"
-    if action == "follow" and relation == 204:
-        return "already"
-    if action == "unfollow" and relation == 404:
-        exists = await _exchange("GET", _user_url(login), token)
-        if exists == 404:
-            return "not found"
-        if exists is not None and 200 <= exists < 300:
-            return "already"
-        return "failed"
-    writing = (
-        (action == "follow" and relation == 404)
-        or (action == "unfollow" and relation == 204)
-    )
-    if not writing:
-        return "failed"
-    if not await admit_write(action, login):
-        return "failed"
+
+async def _send_one(
+    action: str, login: str, token: str, last_write: float | None, *, over_unknown: bool,
+) -> tuple[str, float | None]:
+    """Send one PUT or DELETE under a new or reused receipt. No read here."""
+    from kazma_core.safety.github_follow import _open_for_send, _pace_before_write, complete_known
+
+    _rec, opened = await _open_for_send(action, login)
+    if not opened:
+        return ("blocked" if over_unknown else "failed"), last_write
+    effect_id = str(_rec.get("slot_id") or "")
+    last_write = await _pace_before_write(last_write)
     method = "PUT" if action == "follow" else "DELETE"
     outcome = await _exchange(method, _follow_url(login), token)
     if outcome is None or outcome >= 500:
-        return "failed"
+        return "unknown", last_write
     if 200 <= outcome < 300:
         status = "followed" if action == "follow" else "unfollowed"
     elif outcome == 404:
         status = "not found"
     else:
         status = "failed"
-    await complete_known(action, login, status)
-    return status
+    await complete_known(action, login, status, effect_id=effect_id)
+    return status, last_write
 
 
-async def _change_follows(action: str, users: list[str]) -> str:
+async def _act_one(
+    action: str, login: str, token: str, last_write: float | None,
+) -> tuple[str, float | None]:
+    """One login's status, and the clock of the last write.
+
+    A started receipt is settled by the read: already, one new send, or
+    blocked. An unknown write leaves its receipt started and is not called
+    failed. Each known result is recorded before the next login.
+    """
+    from kazma_core.safety.github_follow import LOGIN_RE, _apply_started
+
+    if not LOGIN_RE.fullmatch(login):
+        return "failed", last_write
+    relation, performed = await _relation(action, login, token)
+    settled = await _apply_started(
+        action, login, relation, read_performed=performed,
+    )
+    if settled == "blocked":
+        return "blocked", last_write
+    if settled == "already":
+        return "already", last_write
+    if settled == "resend":
+        return await _send_one(action, login, token, last_write, over_unknown=True)
+    if relation is None or relation in (401, 403) or relation >= 500:
+        return "failed", last_write
+    if action == "follow" and relation == 204:
+        return "already", last_write
+    if action == "unfollow" and relation == 404:
+        exists = await _exchange("GET", _user_url(login), token)
+        if exists == 404:
+            return "not found", last_write
+        if exists is not None and 200 <= exists < 300:
+            return "already", last_write
+        return "failed", last_write
+    writing = (
+        (action == "follow" and relation == 404)
+        or (action == "unfollow" and relation == 204)
+    )
+    if not writing:
+        return "failed", last_write
+    return await _send_one(action, login, token, last_write, over_unknown=False)
+
+
+async def _change_follows(action: str, users: list[str] | str) -> str:
     from kazma_core.safety.github_follow import (
         NO_ACCOUNT,
+        _NO_SPACE,
         linked_token,
         permission_sentence,
         prepare_logins,
         render_receipt,
     )
+    from kazma_core.spaces.scope import NoSpaceBound
 
     plan, problem = prepare_logins(users)
     if problem or plan is None:
         raise RefusedBeforeEffect(problem or NO_ACCOUNT)
-    token = await asyncio.to_thread(linked_token)
+    try:
+        token = await asyncio.to_thread(linked_token)
+    except NoSpaceBound:
+        raise RefusedBeforeEffect(_NO_SPACE) from None
     if not token:
         raise RefusedBeforeEffect(NO_ACCOUNT)
     blocked = await permission_sentence(token)
     if blocked:
         raise RefusedBeforeEffect(blocked)
     rows: list[tuple[str, str]] = []
+    last_write: float | None = None
     for login in plan.act:
-        rows.append((login, await _act_one(action, login, token)))
-    for login in plan.held:
-        rows.append((login, "refused"))
-    return _scrub(render_receipt(action, rows), token)
+        status, last_write = await _act_one(action, login, token, last_write)
+        rows.append((login, status))
+    return _scrub(render_receipt(action, rows, extra=plan.extra), token)
 
 
-async def github_follow(users: list[str]) -> str:
+async def github_follow(users: list[str] | str) -> str:
     """Follow GitHub users with the account linked to this space.
 
-    ``users`` is one login or many. Asks you to approve the whole list
-    first, on your own channel; nothing is followed until you approve.
-    One card names every login. At most 100 logins are followed per call;
-    the rest are refused and named.
+    ``users`` is one login or many. A bare string is one login. Asks you to
+    approve the whole list first, on your own channel; nothing is followed
+    until you approve. One card names the first 50 logins and a count of the
+    rest. At most 50 logins are followed per call. A list over 500 is refused
+    before the card.
     """
     return await _change_follows("follow", users)
 
 
-async def github_unfollow(users: list[str]) -> str:
+async def github_unfollow(users: list[str] | str) -> str:
     """Unfollow GitHub users with the account linked to this space.
 
-    ``users`` is one login or many. Asks you to approve the whole list
-    first, on your own channel; nothing is unfollowed until you approve.
-    One card names every login. At most 100 logins are unfollowed per call;
-    the rest are refused and named.
+    ``users`` is one login or many. A bare string is one login. Asks you to
+    approve the whole list first, on your own channel; nothing is unfollowed
+    until you approve. One card names the first 50 logins and a count of the
+    rest. At most 50 logins are unfollowed per call. A list over 500 is
+    refused before the card.
     """
     return await _change_follows("unfollow", users)

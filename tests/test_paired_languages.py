@@ -1126,6 +1126,9 @@ DECLARED: dict[str, str] = {
     M + "safety/card_notes.py": "the approval cards' notes worded in both languages (NOTE_TEXT); "
                                 "the card's own language picks one, nothing is decided by "
                                 "Arabic text; tests/test_outside_text_fetch.py",
+    M + "safety/github_follow.py": "follow refusals, receipts and the card's login lines are one "
+                                   "sentence in both languages; nothing is decided by Arabic text; "
+                                   "tests/test_github_follow.py",
     M + "agent/state.py": "an attribute's documentation string names an Arabic pivot phrase",
     M + "agent/task_ledger.py": "reads Kazma's OWN Arabic next-step phrasing out of its replies "
                                 "(\"الآن\", \"سأقوم ب\"), beside the English forms",

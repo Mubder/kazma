@@ -5,6 +5,10 @@ card, the preflight and the skill share: which logins a call may change,
 whether the token shows the follow permission, and the words both
 languages use. A missing permission is refused before a card and before
 any follow is sent.
+
+An unknown write is not sent again blind. The next call reads
+``GET /user/following/{login}`` and only then completes the old receipt
+or sends once under a new one.
 """
 
 from __future__ import annotations
@@ -15,33 +19,44 @@ import json
 import logging
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "FOLLOW_ACT_CAP",
+    "FOLLOW_LIST_MAX",
     "FOLLOW_TOOLS",
     "LACKS_FOLLOW",
     "LOGIN_RE",
     "NO_ACCOUNT",
     "UNREACHABLE",
+    "WRITE_GAP_S",
     "LoginPlan",
-    "admit_write",
     "approval_text",
     "complete_known",
     "linked_token",
     "next_step_lines",
+    "partial_comparison_lines",
     "permission_sentence",
     "preflight_refusal",
     "prepare_logins",
     "render_receipt",
 ]
 
-#: How many logins one call may follow or unfollow. The rest are named
-#: and not sent.
-FOLLOW_ACT_CAP = 100
+#: How many logins one call may follow or unfollow. The rest are a count
+#: on the card and the receipt, never a second list of names.
+FOLLOW_ACT_CAP = 50
+
+#: A longer list is refused before a card and before any request.
+FOLLOW_LIST_MAX = 500
+
+#: GitHub's secondary limit is about 80 writes a minute. Writes wait at
+#: least this long apart. Reads do not.
+WRITE_GAP_S = 0.8
 
 #: Letters, digits, single hyphens, at most 39. Consecutive hyphens fail.
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -50,6 +65,7 @@ FOLLOW_TOOLS = frozenset({"github_follow", "github_unfollow"})
 
 _THREAD = "github-follow"
 _USER_URL = "https://api.github.com/user"
+_ATTEMPT_CAP = 20
 
 #: The same sentence the GitHub reads raise when this space has no account.
 #: ``git_github_manager.tools._NO_ACCOUNT`` is this string.
@@ -66,10 +82,26 @@ LACKS_FOLLOW = (
     "أعد ربطه من صفحة مساحة العمل (افصل جيت هاب ثم اربطه) وامنح صلاحية المتابعة."
 )
 
+#: A token with no X-OAuth-Scopes header cannot be given user:follow.
+#: A fine-grained PAT, an app user token and an installation token are this case.
+_NEEDS_CLASSIC = (
+    "Error: This token does not list OAuth scopes. "
+    "Use Sign in with GitHub on the Workspace page, or a classic token with user:follow. "
+    "Nothing was changed. "
+    "هذا الرمز لا يعرض صلاحيات أوث. "
+    "استخدم تسجيل الدخول بجيت هاب من صفحة مساحة العمل، أو رمزا كلاسيكيا يحمل user:follow. "
+    "لم يتغير شيء."
+)
+
 UNREACHABLE = (
     "Error: GitHub could not be reached, so the follow permission was not checked. "
     "Nothing was changed. "
     "تعذر الوصول إلى جيت هاب، فلم تُفحص صلاحية المتابعة. لم يتغير شيء."
+)
+
+_NO_SPACE = (
+    "Error: No space is bound, so this GitHub account cannot be used. Nothing was changed. "
+    "لا توجد مساحة مرتبطة، فلا يُستخدم حساب جيت هاب. لم يتغير شيء."
 )
 
 _EMPTY = (
@@ -88,24 +120,25 @@ _INVALID = (
     "ليس اسم حساب في جيت هاب. الاسم حروف وأرقام وشرطات مفردة، وبحد أقصى 39 حرفا. لم يتغير شيء."
 )
 
-_WILL = {
-    "follow": ("Will follow these logins:", "ستتم متابعة هذه الحسابات:"),
-    "unfollow": ("Will unfollow these logins:", "ستُلغى متابعة هذه الحسابات:"),
-}
-_HELD = (
-    "Will not change these logins (over the limit of 100):",
-    "لن تُغيَّر هذه الحسابات (تجاوزت حد 100):",
+_TOO_LONG = (
+    "Error: A follow or unfollow list is at most 500 logins. Nothing was changed. "
+    "قائمة المتابعة أو إلغاء المتابعة بحد أقصى 500 حساب. لم يتغير شيء."
 )
+
+_HEADING = {
+    "follow": "chat.github_follow_heading",
+    "unfollow": "chat.github_unfollow_heading",
+}
 
 _JOURNAL_ERRORS = (sqlite3.Error, OSError, TypeError, ValueError, OverflowError)
 
 
 @dataclass(frozen=True)
 class LoginPlan:
-    """Logins this call will change, then logins over the cap (not sent)."""
+    """Logins this call will change, and how many more are not included."""
 
     act: tuple[str, ...]
-    held: tuple[str, ...]
+    extra: int
 
 
 def _shown(raw: str) -> str:
@@ -119,11 +152,15 @@ def _shown(raw: str) -> str:
 def prepare_logins(users: Any) -> tuple[LoginPlan | None, str | None]:
     """``(plan, None)`` or ``(None, sentence)``. No network.
 
-    One login that is not a GitHub login refuses the whole call. Duplicates
-    collapse, case-insensitively, keeping the first spelling. The first
-    :data:`FOLLOW_ACT_CAP` are acted on; the rest are held and said.
+    A bare string is one login. One login that is not a GitHub login refuses
+    the whole call. Duplicates collapse, case-insensitively, keeping the first
+    spelling. The first :data:`FOLLOW_ACT_CAP` are acted on. The rest, up to
+    :data:`FOLLOW_LIST_MAX`, are a count and are not named. A longer list is
+    refused whole, before a card, and its names are not repeated.
     """
-    if isinstance(users, str) or not isinstance(users, list) or not users:
+    if isinstance(users, str):
+        users = [users]
+    if not isinstance(users, list) or not users:
         return None, _EMPTY
     seen: dict[str, str] = {}
     order: list[str] = []
@@ -141,9 +178,10 @@ def prepare_logins(users: Any) -> tuple[LoginPlan | None, str | None]:
         order.append(login)
     if not order:
         return None, _EMPTY
-    return LoginPlan(
-        tuple(order[:FOLLOW_ACT_CAP]), tuple(order[FOLLOW_ACT_CAP:]),
-    ), None
+    if len(order) > FOLLOW_LIST_MAX:
+        return None, _TOO_LONG
+    extra = max(0, len(order) - FOLLOW_ACT_CAP)
+    return LoginPlan(tuple(order[:FOLLOW_ACT_CAP]), extra), None
 
 
 def _for_graph(sentence: str) -> str:
@@ -156,14 +194,22 @@ def _for_graph(sentence: str) -> str:
     return text
 
 
+def _pair(key: str) -> tuple[str, str]:
+    """The catalog's English and Arabic for one card or receipt line."""
+    from kazma_ui.i18n.catalog.chat import TRANSLATIONS
+
+    row = TRANSLATIONS[key]
+    return str(row["en"]), str(row["ar"])
+
+
 def _card_lines(action: str, plan: LoginPlan) -> str:
-    """Both languages, every login that will change, then those that will not."""
-    english, arabic = _WILL[action]
+    """Both languages, the logins that will change, then a count of the rest."""
+    english, arabic = _pair(_HEADING[action])
     lines = [english + " / " + arabic]
     lines.extend("- " + login for login in plan.act)
-    if plan.held:
-        lines.append(_HELD[0] + " / " + _HELD[1])
-        lines.extend("- " + login for login in plan.held)
+    if plan.extra:
+        more_en, more_ar = _pair("chat.github_follow_more")
+        lines.append(more_en.format(n=plan.extra) + " / " + more_ar.format(n=plan.extra))
     return "\n".join(lines)
 
 
@@ -171,7 +217,8 @@ def approval_text(tool: str, args: Any) -> str | None:
     """The card's login list, or None when this call is not a follow list.
 
     None leaves the ordinary argument rendering. An invalid list is None
-    too: that call is refused before a card is shown.
+    too: that call is refused before a card is shown. Headings come from
+    the catalog, in both languages.
     """
     action = "follow" if tool == "github_follow" else "unfollow" if tool == "github_unfollow" else ""
     if not action:
@@ -184,7 +231,11 @@ def approval_text(tool: str, args: Any) -> str | None:
 
 
 def next_step_lines(count: int) -> list[str]:
-    """A suggestion the follow-back read may print. It follows or unfollows no one."""
+    """A suggestion the follow-back read may print. It follows or unfollows no one.
+
+    Only a complete comparison calls this. An incomplete one prints
+    :func:`partial_comparison_lines` and no count.
+    """
     if count <= 0:
         return []
     number = str(int(count))
@@ -196,7 +247,26 @@ def next_step_lines(count: int) -> list[str]:
     ]
 
 
-def render_receipt(action: str, rows: list[tuple[str, str]]) -> str:
+def partial_comparison_lines() -> list[str]:
+    """Both lists are partial. No unfollow count is suggested."""
+    return [
+        "Both lists are partial: a page was missing, an error, or the page cap was reached. "
+        "No unfollow count is suggested.",
+        "القائمتان ناقصتان: صفحة مفقودة أو خطأ أو بلغ الحد. لا يُقترح عدد لإلغاء المتابعة.",
+    ]
+
+
+def _shown_status(status: str) -> str:
+    if status == "unknown":
+        english, arabic = _pair("chat.github_follow_unknown")
+        return english + " / " + arabic
+    if status == "blocked":
+        english, arabic = _pair("chat.github_follow_blocked")
+        return english + " / " + arabic
+    return status
+
+
+def render_receipt(action: str, rows: list[tuple[str, str]], *, extra: int = 0) -> str:
     """Kazma's own per-login receipt. Not a GitHub body, and not an error line."""
     if action == "follow":
         head = (
@@ -210,12 +280,10 @@ def render_receipt(action: str, rows: list[tuple[str, str]]) -> str:
         )
     lines = [head]
     for login, status in rows:
-        lines.append("- " + login + ": " + status)
-    if any(status == "refused" for _login, status in rows):
-        lines.append(
-            "Some logins were over the limit of 100 and were not changed. "
-            "بعض الحسابات تجاوزت حد 100 ولم تُغيَّر."
-        )
+        lines.append("- " + login + ": " + _shown_status(status))
+    if extra > 0:
+        more_en, more_ar = _pair("chat.github_follow_more")
+        lines.append(more_en.format(n=extra) + " / " + more_ar.format(n=extra))
     payload = json.dumps(
         {"acts": [{"login": login, "status": status} for login, status in rows]},
         ensure_ascii=False,
@@ -223,13 +291,28 @@ def render_receipt(action: str, rows: list[tuple[str, str]]) -> str:
     return "\n".join(lines) + "\n" + payload
 
 
+def _space() -> str:
+    """The bound space. Spaces off is the owner's space. No fallback when enforced."""
+    from kazma_core.spaces.connected_accounts import connected_space
+
+    return connected_space()
+
+
 def linked_token() -> str:
     """The bound space's GitHub token. Blocking. Async callers use ``to_thread``.
 
     When the gateway imports, :func:`get_github_token` is the only source:
     a non-owner space never falls through to the process environment. The
-    environment is read only when that module cannot be imported.
+    environment is read only when that module cannot be imported. With
+    Spaces enforced and no space bound, :class:`NoSpaceBound` is raised
+    and the caller's token is not read.
     """
+    from kazma_core.spaces.scope import NoSpaceBound
+
+    try:
+        _space()
+    except NoSpaceBound:
+        raise
     try:
         from kazma_gateway.routers.github_client import get_github_token
     except ImportError:
@@ -273,10 +356,9 @@ def _follow_grant(token: str, status: int, headers: Any) -> str | None:
 
     An OAuth token is judged by ``X-OAuth-Scopes`` as whole scopes: ``user:follow``,
     or the parent scope ``user`` (``read:user`` does not include follow).
-    A missing header does not prove Followers write. A GitHub App user token
-    and a fine-grained PAT do not list that permission, and an installation
-    token cannot follow as the user, so a missing header is refused. Nothing
-    here sends a follow.
+    A missing header is a token that cannot carry that scope (a fine-grained
+    PAT, an app token). An empty header is present and means no scopes.
+    Nothing here sends a follow.
     """
     if status >= 500:
         return UNREACHABLE
@@ -284,8 +366,8 @@ def _follow_grant(token: str, status: int, headers: Any) -> str | None:
         return LACKS_FOLLOW
     raw = _oauth_scope_header(headers)
     if raw is None:
-        logger.info("[github-follow] follow permission not shown (%s)", _token_kind(token))
-        return LACKS_FOLLOW
+        logger.info("[github-follow] no OAuth scope header (%s)", _token_kind(token))
+        return _NEEDS_CLASSIC
     parts = {part.strip() for part in raw.split(",") if part.strip()}
     if "user" in parts or "user:follow" in parts:
         return None
@@ -325,8 +407,11 @@ async def preflight_refusal(name: str, arguments: Any) -> str | None:
     """Why this follow must not reach a card, or None when the card may be shown.
 
     The sentence has no ``Error:`` prefix: the graph adds one. Invalid
-    logins and a missing permission are refused here, before any follow.
+    logins, a list over 500, no bound space and a missing permission are
+    refused here, before any follow.
     """
+    from kazma_core.spaces.scope import NoSpaceBound
+
     if name not in FOLLOW_TOOLS:
         return None
     # No list yet (the always-ask card routing calls with empty arguments).
@@ -337,7 +422,10 @@ async def preflight_refusal(name: str, arguments: Any) -> str | None:
     _plan, problem = prepare_logins(users)
     if problem:
         return _for_graph(problem)
-    token = await asyncio.to_thread(linked_token)
+    try:
+        token = await asyncio.to_thread(linked_token)
+    except NoSpaceBound:
+        return _for_graph(_NO_SPACE)
     if not token:
         return _for_graph(NO_ACCOUNT)
     problem = await permission_sentence(token)
@@ -346,92 +434,227 @@ async def preflight_refusal(name: str, arguments: Any) -> str | None:
     return None
 
 
-def _space_id() -> str:
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope
-
-    bound = current_scope()
-    space = "" if bound is None else str(getattr(bound, "space_id", "") or "")
-    return space or OWNER_SPACE_ID
-
-
-def _ids(action: str, login: str) -> tuple[str, str, str, str]:
-    space = _space_id()
-    folded = login.casefold()
-    effect_id = "github-follow:" + space + ":" + action + ":" + folded
-    digest = hashlib.sha256(
-        json.dumps([space, action, folded], ensure_ascii=False).encode(),
+def _digest(space: str, action: str, login: str) -> str:
+    return hashlib.sha256(
+        json.dumps([space, action, login.casefold()], ensure_ascii=False).encode(),
     ).hexdigest()
-    tool = "github_follow" if action == "follow" else "github_unfollow"
-    return effect_id, digest, tool, space
 
 
-def _open_journal() -> Any:
-    from kazma_core.agent.effect_journal import _EffectJournal
+def _effect_id(base: str, attempt: int) -> str:
+    if attempt <= 1:
+        return base
+    return base + ":" + str(attempt)
+
+
+def _peek(path: str, effect_id: str) -> tuple[str, dict[str, Any] | None] | None:
+    """One receipt row, or None. Does not create the database."""
+    if not path or not Path(path).is_file():
+        return None
+    try:
+        conn = sqlite3.connect(path, timeout=5)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT state, result_json FROM tool_effects WHERE effect_id = ?",
+            (effect_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    result: dict[str, Any] | None = None
+    if row[1]:
+        try:
+            parsed = json.loads(row[1])
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            result = parsed
+    return str(row[0]), result
+
+
+def _receipt_sync(action: str, login: str) -> dict[str, Any]:
+    """The started receipt, if any, and the id a new send would use.
+
+    Runs in a worker thread: it opens the journal file. Completed rows
+    whose status is ``not done`` are evidence of a read and are skipped.
+    A started row blocks a blind send. A completed known outcome is the
+    id a later deliberate call releases and reuses.
+    """
     from kazma_core.paths import tool_effects_db
 
-    return _EffectJournal(tool_effects_db())
+    space = _space()
+    folded = login.casefold()
+    base = "github-follow:" + space + ":" + action + ":" + folded
+    path = tool_effects_db(create=False)
+    started: str | None = None
+    slot = ""
+    for attempt in range(1, _ATTEMPT_CAP + 1):
+        effect_id = _effect_id(base, attempt)
+        row = _peek(path, effect_id)
+        if row is None:
+            slot = effect_id
+            break
+        state, result = row
+        if state == "started":
+            started = effect_id
+            slot = _effect_id(base, attempt + 1) if attempt < _ATTEMPT_CAP else ""
+            break
+        status = str((result or {}).get("status") or "")
+        if status == "not done":
+            continue
+        slot = effect_id
+        break
+    return {
+        "space": space,
+        "started_id": started,
+        "slot_id": slot,
+        "digest": _digest(space, action, login),
+        "tool": "github_follow" if action == "follow" else "github_unfollow",
+    }
 
 
-async def admit_write(action: str, login: str) -> bool:
-    """True when this login's write may be sent.
+def _begin_sync(rec: dict[str, Any]) -> bool:
+    from kazma_core.agent.effect_journal import EffectUncertain, _EffectJournal
+    from kazma_core.paths import tool_effects_db
 
-    A started receipt blocks the send: an unknown outcome is not retried.
-    A completed receipt is a known earlier act; it is released and this
-    deliberate call may proceed. When the receipt cannot be written, nothing
-    is sent.
-    """
-    from kazma_core.agent.effect_journal import EffectUncertain
-
-    journal = _open_journal()
-    effect_id, digest, tool, space = _ids(action, login)
+    effect_id = str(rec.get("slot_id") or "")
+    if not effect_id or rec.get("started_id"):
+        return False
+    journal = _EffectJournal(tool_effects_db())
     try:
-        cached = await asyncio.to_thread(
-            journal.begin, effect_id, digest, _THREAD, tool, space=space,
+        cached = journal.begin(
+            effect_id, rec["digest"], _THREAD, rec["tool"], space=rec["space"],
         )
     except EffectUncertain:
-        logger.info("[github-follow] a receipt blocks %s %s", action, login)
+        logger.info("[github-follow] a receipt blocks %s", rec["tool"])
         return False
     except _JOURNAL_ERRORS:
-        logger.warning("[github-follow] receipt unavailable for %s", action)
+        logger.warning("[github-follow] receipt unavailable for %s", rec["tool"])
         return False
     if cached is None:
         return True
+    if str(cached.get("status") or "") == "not done":
+        return False
     try:
-        released = await asyncio.to_thread(journal.release_known, effect_id)
-        if not released:
+        if not journal.release_known(effect_id):
             return False
-        again = await asyncio.to_thread(
-            journal.begin, effect_id, digest, _THREAD, tool, space=space,
+        again = journal.begin(
+            effect_id, rec["digest"], _THREAD, rec["tool"], space=rec["space"],
         )
     except EffectUncertain:
-        logger.info("[github-follow] a receipt blocks %s %s", action, login)
+        logger.info("[github-follow] a receipt blocks %s", rec["tool"])
         return False
     except _JOURNAL_ERRORS:
-        logger.warning("[github-follow] receipt unavailable for %s", action)
+        logger.warning("[github-follow] receipt unavailable for %s", rec["tool"])
         return False
     return again is None
 
 
-async def complete_known(action: str, login: str, status: str) -> None:
-    """Record a known result and release it so a later deliberate call can run.
+def _finish_sync(effect_id: str, payload: dict[str, Any]) -> bool:
+    from kazma_core.agent.effect_journal import EffectUncertain, _EffectJournal
+    from kazma_core.paths import tool_effects_db
 
-    A failure to record leaves the row started. The next call does not send.
-    """
-    from kazma_core.agent.effect_journal import EffectUncertain
-
-    journal = _open_journal()
-    effect_id, _digest, _tool, _space = _ids(action, login)
+    journal = _EffectJournal(tool_effects_db())
     try:
-        await asyncio.to_thread(
-            journal.finish, effect_id, {"login": login, "status": status},
-        )
+        journal.finish(effect_id, payload)
     except EffectUncertain:
-        logger.warning("[github-follow] known result was not recorded for %s", action)
-        return
+        logger.warning("[github-follow] receipt was not recorded")
+        return False
     except _JOURNAL_ERRORS:
-        logger.warning("[github-follow] known result was not recorded for %s", action)
-        return
-    try:
-        await asyncio.to_thread(journal.release_known, effect_id)
-    except _JOURNAL_ERRORS:
-        logger.warning("[github-follow] known result stays recorded for %s", action)
+        logger.warning("[github-follow] receipt was not recorded")
+        return False
+    return True
+
+
+def _decide_unknown(action: str, read_status: int | None) -> str:
+    """``already``, ``resend`` or ``blocked``. Only 204 and 404 are a read.
+
+    Follow took effect on 204. Unfollow took effect on 404. Anything else,
+    including no answer and a 5xx, was not checked.
+    """
+    if read_status not in (204, 404):
+        return "blocked"
+    took = (
+        (action == "follow" and read_status == 204)
+        or (action == "unfollow" and read_status == 404)
+    )
+    return "already" if took else "resend"
+
+
+async def _apply_started(
+    action: str, login: str, read_status: int | None, *, read_performed: bool,
+) -> str | None:
+    """Settle a started receipt, or None when this login has none.
+
+    Without a read, nothing is sent and the receipt stays started.
+    A read that shows the act took effect completes the receipt and the
+    login is ``already``. A read that shows it did not completes it as
+    ``not done`` (the read is the evidence) and the caller may send once
+    under a new receipt. A failed read is ``blocked`` and nothing is sent.
+    """
+    rec = await asyncio.to_thread(_receipt_sync, action, login)
+    started = rec.get("started_id")
+    if not started:
+        return None
+    if not read_performed:
+        return "blocked"
+    status = read_status if isinstance(read_status, int) else None
+    decision = _decide_unknown(action, status)
+    if decision == "blocked":
+        return "blocked"
+    evidence = {"method": "GET", "status": int(status or 0)}
+    if decision == "already":
+        outcome = "followed" if action == "follow" else "unfollowed"
+        ok = await asyncio.to_thread(_finish_sync, started, {
+            "login": login, "status": outcome, "evidence": evidence,
+        })
+        return "already" if ok else "blocked"
+    ok = await asyncio.to_thread(_finish_sync, started, {
+        "login": login, "status": "not done", "evidence": evidence,
+    })
+    return "resend" if ok else "blocked"
+
+
+async def _pace_before_write(last: float | None) -> float:
+    """The monotonic time after waiting out the write gap. Reads do not call this."""
+    now = time.monotonic()
+    if last is not None:
+        wait = WRITE_GAP_S - (now - last)
+        if wait > 0:
+            await asyncio.sleep(wait)
+            now = time.monotonic()
+    return now
+
+
+async def complete_known(
+    action: str, login: str, status: str, *,
+    effect_id: str = "", evidence: dict[str, Any] | None = None,
+) -> None:
+    """Record a known result and keep the receipt.
+
+    The row stays completed so a call cut short still has every login that
+    finished. A later deliberate call releases a known outcome itself.
+    A failure to record leaves the row started. The next call does not send
+    blind.
+    """
+    payload: dict[str, Any] = {"login": login, "status": status}
+    if evidence:
+        payload["evidence"] = evidence
+    target = effect_id
+    if not target:
+        rec = await asyncio.to_thread(_receipt_sync, action, login)
+        target = str(rec.get("started_id") or rec.get("slot_id") or "")
+    if target:
+        await asyncio.to_thread(_finish_sync, target, payload)
+
+
+async def _open_for_send(action: str, login: str) -> tuple[dict[str, Any], bool]:
+    """Begin the slot a send uses. False when a started receipt is still open."""
+    rec = await asyncio.to_thread(_receipt_sync, action, login)
+    if rec.get("started_id") or not rec.get("slot_id"):
+        return rec, False
+    return rec, await asyncio.to_thread(_begin_sync, rec)

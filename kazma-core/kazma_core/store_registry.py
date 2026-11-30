@@ -1108,8 +1108,8 @@ TOOL_WRITES: dict[str, Write] = {
     "github_comment_issue": Write(("external:github",), ("github_list_issues",)),
     "github_create_pr": Write(("external:github",), ("github_list_issues",)),
     "github_merge_pr": Write(("external:github",), ("github_list_issues",)),
-    "github_follow": Write(("external:github",), ("github_read", "github_follow_back")),
-    "github_unfollow": Write(("external:github",), ("github_read", "github_follow_back")),
+    "github_follow": Write(("external:github", "tool_effects.db"), ("github_read", "github_follow_back")),
+    "github_unfollow": Write(("external:github", "tool_effects.db"), ("github_read", "github_follow_back")),
     # ── host execution ─────────────────────────────────────────────────
     "shell_exec": Write(("host",), note="output is the tool result; files it writes are read with file_read"),
     "python_exec": Write(("host",), note="output is the tool result; files it writes are read with file_read"),

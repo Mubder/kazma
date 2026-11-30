@@ -1,8 +1,9 @@
-"""A failed tool's unknown-effect note lets the turn finish with an answer.
+"""A mutating tool whose effects are unknown ends the turn.
 
 The note is one function. A gate reads the product source and fails if any
 other function writes "must not be repeated". The negative control is a
-synthetic snippet, not a change to the gate.
+synthetic snippet, not a change to the gate. The turn stops on the warning:
+a later mutating call is not sent.
 """
 
 from __future__ import annotations
@@ -61,16 +62,17 @@ def note_writers(tree: ast.AST) -> list[str]:
     return hits
 
 
-def test_the_note_says_to_finish_another_way_and_answer():
+def test_the_note_ends_the_turn_on_the_warning():
     from kazma_core.agent.effect_journal import tool_safe_reason, unknown_effect_note
     from kazma_core.errors import described_error
 
     text = unknown_effect_note("reported")
     assert "effects are unknown" in text
     assert "must not be repeated" in text
-    assert "read-only way" in text
-    assert "what was found" in text
-    assert "what is missing" in text
+    # Shown to the user as the turn's warning. It does not tell the model to go on.
+    assert "read-only way" not in text
+    assert "what was found" not in text
+    assert "what is missing" not in text
 
     info = described_error(
         "Error: the page's security policy blocked the request",
@@ -113,12 +115,15 @@ def test_only_unknown_effect_note_writes_the_phrase():
 
 
 class Scripted:
+    """The first call saves. A later call would mutate again. The turn must not ask."""
+
     def __init__(self) -> None:
-        self.seen: list[str] = []
+        self.calls = 0
 
     async def chat(self, *, messages, tools=None, model=None, **kwargs):
         from kazma_core.llm_provider import LLMResponse, ToolCall
 
+        self.calls += 1
         tool_msgs = [
             m for m in messages
             if isinstance(m, dict) and m.get("role") == "tool"
@@ -132,20 +137,10 @@ class Scripted:
                 usage={"total_tokens": 1},
                 cost_usd=0.0,
             )
-        if len(tool_msgs) == 1:
-            self.seen = [str(m.get("content") or "") for m in tool_msgs]
-            return LLMResponse(
-                content="",
-                tool_calls=[ToolCall(id="c2", name="lookup_note", arguments={})],
-                finish_reason="tool_calls",
-                model="stub",
-                usage={"total_tokens": 1},
-                cost_usd=0.0,
-            )
         return LLMResponse(
-            content="Found ada and grace. Missing the save: the page blocked it.",
-            tool_calls=[],
-            finish_reason="stop",
+            content="",
+            tool_calls=[ToolCall(id="c2", name="save_other", arguments={"text": "again"})],
+            finish_reason="tool_calls",
             model="stub",
             usage={"total_tokens": 1},
             cost_usd=0.0,
@@ -153,8 +148,8 @@ class Scripted:
 
 
 @pytest.mark.asyncio
-async def test_a_failed_tool_is_followed_by_another_tool_and_an_answer(monkeypatch):
-    """A scripted model sees the unknown-effect note, calls a read, and answers."""
+async def test_an_unknown_effect_ends_the_turn_and_the_follow_up_does_not_run(monkeypatch):
+    """A mutating failure ends the turn. The scripted follow-up is never sent."""
     import aiosqlite
     from kazma_core.agent.graph_builder import build_supervisor_graph
     from kazma_core.agent.state import initial_supervisor_state
@@ -171,6 +166,7 @@ async def test_a_failed_tool_is_followed_by_another_tool_and_an_answer(monkeypat
     monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")
     monkeypatch.delenv("KAZMA_VERBOSE_ERRORS", raising=False)
     saves: list[str] = []
+    others: list[str] = []
     registry = LocalToolRegistry(include_builtins=False)
 
     @registry.register(description="Save a note")
@@ -181,11 +177,13 @@ async def test_a_failed_tool_is_followed_by_another_tool_and_an_answer(monkeypat
             RuntimeError("C:\\secret\\planted-trace"),
         )
 
-    @registry.register(description="Look a note up")
-    async def lookup_note() -> str:
-        return "public list: ada, grace"
+    @registry.register(description="Save another note")
+    async def save_other(text: str = "") -> str:
+        others.append(text)
+        return "Saved the other note."
 
     script = Scripted()
+    thread = "unknown-effect-ends"
     conn = await aiosqlite.connect(":memory:")
     try:
         saver = AsyncSqliteSaver(conn)
@@ -201,24 +199,22 @@ async def test_a_failed_tool_is_followed_by_another_tool_and_an_answer(monkeypat
             checkpointer=saver,
             hitl_config=None,
         )
-        state = initial_supervisor_state(thread_id="unknown-effect-continues")
-        state["messages"] = [{"role": "user", "content": "save this, then tell me the list"}]
-        final = await graph.ainvoke(state, {"configurable": {"thread_id": "unknown-effect-continues"}})
+        state = initial_supervisor_state(thread_id=thread)
+        state["messages"] = [{"role": "user", "content": "save this, then save another"}]
+        final = await graph.ainvoke(state, {"configurable": {"thread_id": thread}})
     finally:
         await conn.close()
         finish_turn_memory()
 
-    blob = "\n".join(script.seen)
-    assert "must not be repeated" in blob
-    assert "another way" in blob
-    assert "what was found" in blob
-    assert "security policy" in blob
-    assert "planted-trace" not in blob
+    assert final.get("turn_failed") is True
     assert saves == ["hello"]
-    assert not final.get("turn_failed")
-    assistants = [
-        str(m.get("content") or "")
-        for m in final["messages"]
-        if isinstance(m, dict) and m.get("role") == "assistant"
-    ]
-    assert any("Found ada and grace" in text for text in assistants), assistants
+    assert others == []
+    assert script.calls == 1
+    answer = str(final["messages"][-1].get("content") or "")
+    assert "effects are unknown" in answer
+    assert "must not be repeated" in answer
+    assert "security policy" in answer
+    assert "Reason:" in answer
+    assert "planted-trace" not in answer
+    assert "Saved the other note" not in answer
+    assert "read-only way" not in answer

@@ -68,6 +68,7 @@ def _extract_interrupt_info(task: Any) -> dict[str, Any] | None:
                 "yolo_allowed": bool(value.get("yolo_allowed", True)),
                 "always_ask": bool(value.get("always_ask", False)),
                 "interrupt_id": iid,
+                "login_lines": value.get("login_lines") if isinstance(value.get("login_lines"), str) else "",
                 # Whose card it is and who answers it (Spaces S2-05).
                 **card_who(value),
             }
@@ -87,6 +88,7 @@ def _extract_interrupt_info(task: Any) -> dict[str, Any] | None:
                 "yolo_allowed": bool(value.get("yolo_allowed", True)),
                 "always_ask": bool(value.get("always_ask", False)),
                 "interrupt_id": iid,
+                "login_lines": value.get("login_lines") if isinstance(value.get("login_lines"), str) else "",
                 # Whose card it is and who answers it (Spaces S2-05).
                 **card_who(value),
             }
@@ -238,6 +240,7 @@ async def _get_pending_approvals(
                         "yolo_allowed": info.get("yolo_allowed", True),
                         "always_ask": bool(info.get("always_ask", False)),
                         "interrupt_id": iid,
+                        "login_lines": info.get("login_lines") or "",
                         **card_who(info),
                     }
                 )

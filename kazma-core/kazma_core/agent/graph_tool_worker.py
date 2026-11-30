@@ -1172,7 +1172,7 @@ async def tool_worker_node(
                         )
                     else:
                         result = await execute_effect(tool_executor, state, tc, _args)
-            except (EffectUncertain, TimeoutError) as exc:
+            except (EffectUncertain, asyncio.TimeoutError) as exc:
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)
                 if not uncertain_effect and state.get("created_at") and state.get("thread_id"):
@@ -1180,23 +1180,17 @@ async def tool_worker_node(
 
                     uncertain_effect = not is_read_only(tc["name"])
                 if uncertain_effect:
-                    # The receipt still refuses a replay of this call. The
-                    # turn does not end: the model reads the note, tries a
-                    # read-only way when one exists, and must answer.
-                    # Live 2026-11-30 a blocked browser fetch ended the turn
-                    # with no answer.
-                    from kazma_core.agent.effect_journal import unknown_effect_note
+                    state["turn_failed"] = True
+                    if isinstance(exc, EffectUncertain):
+                        state["error_message"] = f"⚠️ {tc['name']}: {exc}"
+                    else:
+                        from kazma_core.agent.effect_journal import unknown_effect_note
 
-                    note = str(exc) if isinstance(exc, EffectUncertain) else unknown_effect_note("timeout")
-                    content = "⚠️ " + str(tc["name"]) + ": " + note
-                    logger.error("[ToolWorker] effect withheld for %s", tc["name"])
+                        state["error_message"] = (
+                            f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
+                        )
+                    logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], state["error_message"])
                 else:
-                    content = (
-                        "Error: Tool '" + str(tc["name"]) + "' timed out after "
-                        + format(_tool_timeout, ".0f") + "s and was aborted. Do NOT retry the "
-                        "same call unchanged — narrow the request (smaller scope, "
-                        "fewer results) or pick a different tool."
-                    )
                     logger.error(
                         "[ToolWorker] %s timed out after %.0fs — returning tool error",
                         tc["name"], _tool_timeout,
@@ -1214,7 +1208,7 @@ async def tool_worker_node(
                             "end",
                             tc["name"],
                             call_id=str(tc.get("id") or ""),
-                            error="effect_uncertain" if uncertain_effect else "timed out after " + format(_tool_timeout, ".0f") + "s",
+                            error=state["error_message"] if uncertain_effect else f"timed out after {_tool_timeout:.0f}s",
                             thread_id=str(state.get("thread_id") or ""),
                         )
                     except Exception:
@@ -1222,12 +1216,16 @@ async def tool_worker_node(
                 return ToolResult(
                     tool_call_id=tc["id"],
                     name=tc["name"],
-                    content=content,
+                    content=(
+                        state["error_message"] if uncertain_effect else
+                        f"Error: Tool '{tc['name']}' timed out after "
+                        f"{_tool_timeout:.0f}s and was aborted. Do NOT retry the "
+                        "same call unchanged — narrow the request (smaller scope, "
+                        "fewer results) or pick a different tool."
+                    ),
                     is_error=True,
                     duration_ms=duration_ms,
-                    # "hard" counts toward the breaker and is not a turn-ender.
-                    # "terminal" would force RESPOND and the model would never answer.
-                    outcome="hard" if uncertain_effect else "error",
+                    outcome="terminal" if uncertain_effect else "error",
                 )
             duration_ms = (time.monotonic() - start) * 1000
 
@@ -1390,14 +1388,16 @@ async def tool_worker_node(
             danger_tools = []
 
         if danger_tools:
-            tools_payload = [
-                {
-                    "id": tc.get("id"),
-                    "name": tc["name"],
-                    "args": tc.get("arguments") or {},
-                }
-                for tc in danger_tools
-            ]
+            from kazma_core.safety.github_follow import approval_text
+
+            tools_payload = []
+            for tc in danger_tools:
+                _args = tc.get("arguments") or {}
+                item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
+                _lines = approval_text(str(tc.get("name") or ""), _args)
+                if _lines:
+                    item["login_lines"] = _lines
+                tools_payload.append(item)
             if len(danger_tools) == 1:
                 tc0 = danger_tools[0]
                 message = await asyncio.to_thread(  # the card's notes read settings (audit 2026-10-26 AUD-111)
@@ -1575,6 +1575,13 @@ async def tool_worker_node(
                 # wherever YOLO is off for the install.
                 "always_ask": bool(_batch_always),
             }
+            _login_lines = ""
+            for _item in tools_payload:
+                if _item.get("name") == primary_tool and isinstance(_item.get("login_lines"), str):
+                    _login_lines = _item["login_lines"]
+                    break
+            if _login_lines:
+                approval_input["login_lines"] = _login_lines
             # Who answers it, once Spaces is enforced (S2-05): the card goes
             # to its asker -- or the admin, or the asker's approvers -- and
             # nobody else answers it (spaces.approvals).

@@ -6149,10 +6149,11 @@
     if (tools.length > 1) {
       toolsHtml = '<ul class="hitl-tools-list" style="margin:6px 0;padding-left:18px;font-size:0.8rem;">' +
         tools.map(function(t) {
-          return '<li><code>' + escapeHtml(t.name || '') + '</code> ' +
-            '<span style="color:var(--text-muted);">' +
-            escapeHtml(truncateStr(JSON.stringify(t.args || {}), 120)) +
-            '</span></li>';
+          var listed = (t && typeof t.login_lines === 'string' && t.login_lines) ? t.login_lines : '';
+          var shown = listed
+            ? '<pre>' + escapeHtml(listed) + '</pre>'
+            : '<span style="color:var(--text-muted);">' + escapeHtml(truncateStr(JSON.stringify((t && t.args) || {}), 120)) + '</span>';
+          return '<li><code>' + escapeHtml((t && t.name) || '') + '</code> ' + shown + '</li>';
         }).join('') + '</ul>';
     }
 
@@ -6231,7 +6232,7 @@
         (publicAction ? proposalHtml : '') +
         '<p><strong>' + escapeHtml(ti('hitl_tool_label', 'Tool:')) + '</strong> <code>' + escapeHtml(data.tool || '') + '</code></p>' +
         (tools.length <= 1
-          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args) + '</div>'
+          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args, data.login_lines) + '</div>'
           : toolsHtml) +
         (publicAction ? '' : proposalHtml) +
         (data.jail_note
@@ -7939,7 +7940,14 @@
     return out.join('\n');
   }
 
-  function renderApprovalArgsHtml(tool, args) {
+  function receivedLoginLines(loginLines) {
+    if (typeof loginLines !== 'string' || !loginLines) return null;
+    return loginLines;
+  }
+
+  function renderApprovalArgsHtml(tool, args, loginLines) {
+    var listed = receivedLoginLines(loginLines);
+    if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var preview = formatPatchPreview(tool, args);
     if (preview == null) {
       return '<pre>' + escapeHtml(formatApprovalArgs(tool, args)) + '</pre>';
@@ -7955,47 +7963,7 @@
     return '<div class="hitl-diff" role="region" aria-label="Patch preview">' + lines + '</div>';
   }
 
-  // The login list is the decision (kazma_core.safety.github_follow.card_lines).
-  // Same words, same cap, on every card. An invalid login returns null:
-  // that call is refused before a card is shown.
-  var GITHUB_FOLLOW_CAP = 100;
-  var GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-
-  function formatGithubFollowArgs(tool, args) {
-    if (tool !== 'github_follow' && tool !== 'github_unfollow') return null;
-    if (!args || typeof args !== 'object' || !Array.isArray(args.users)) return null;
-    var seen = {};
-    var act = [];
-    var held = [];
-    for (var i = 0; i < args.users.length; i++) {
-      var raw = args.users[i];
-      if (typeof raw !== 'string') return null;
-      var login = raw.trim();
-      if (!GITHUB_LOGIN.test(login)) return null;
-      var key = login.toLowerCase();
-      if (seen[key]) continue;
-      seen[key] = true;
-      if (act.length < GITHUB_FOLLOW_CAP) act.push(login);
-      else held.push(login);
-    }
-    if (!act.length) return null;
-    var lines = [];
-    if (tool === 'github_follow') {
-      lines.push('Will follow these logins: / ستتم متابعة هذه الحسابات:');
-    } else {
-      lines.push('Will unfollow these logins: / ستُلغى متابعة هذه الحسابات:');
-    }
-    for (var a = 0; a < act.length; a++) lines.push('- ' + act[a]);
-    if (held.length) {
-      lines.push('Will not change these logins (over the limit of 100): / لن تُغيَّر هذه الحسابات (تجاوزت حد 100):');
-      for (var h = 0; h < held.length; h++) lines.push('- ' + held[h]);
-    }
-    return lines.join('\n');
-  }
-
   function formatApprovalArgs(tool, args) {
-    var listed = formatGithubFollowArgs(tool, args);
-    if (listed != null) return listed;
     var text = formatPatchPreview(tool, args);
     if (text == null) {
       try {

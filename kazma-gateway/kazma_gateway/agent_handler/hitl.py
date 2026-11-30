@@ -501,6 +501,22 @@ def _format_content_preview(tool: str, args: Any) -> str | None:
     return "\n".join(lines)
 
 
+def _clip_to_budget(tool: str, text: str, budget: int) -> str:
+    """The card text, cut only when it does not fit, and the cut is said."""
+    if len(text) <= budget:
+        return text
+    hidden = len(text) - budget
+    warning = f"\n\n⚠️ {hidden} MORE CHARACTERS ARE NOT SHOWN."
+    if tool in EXEC_TOOLS:
+        warning += (
+            "\nDo NOT approve this from chat — you would be authorising a "
+            "command you cannot read. Open the web UI, which shows all of it."
+        )
+    else:
+        warning += "\nOpen the web UI to see the rest before approving."
+    return text[:budget] + warning
+
+
 def _format_args_for_approval(
     tool: str, args: Any, *, budget: int = _ARGS_BUDGET
 ) -> str:
@@ -523,22 +539,20 @@ def _format_args_for_approval(
 
     from kazma_core.safety.github_follow import approval_text
 
-    # The login list is the decision. Cutting it at the chat budget would
-    # hide logins the card is asking the owner to follow or unfollow.
     listed = approval_text(str(tool or ""), args)
     if listed is not None:
-        return listed
-
-    preview = _format_patch_preview(tool, args)
-    if preview is None:
-        preview = _format_content_preview(tool, args)
-    if preview is not None:
-        text = preview
+        text = listed
     else:
-        try:
-            text = json.dumps(args, ensure_ascii=False, indent=2, default=str)
-        except Exception:  # noqa: BLE001
-            text = str(args)
+        preview = _format_patch_preview(tool, args)
+        if preview is None:
+            preview = _format_content_preview(tool, args)
+        if preview is not None:
+            text = preview
+        else:
+            try:
+                text = json.dumps(args, ensure_ascii=False, indent=2, default=str)
+            except Exception:  # noqa: BLE001
+                text = str(args)
     try:
         from kazma_core.tools.code_exec import jail_note_for_tool
 
@@ -548,21 +562,7 @@ def _format_args_for_approval(
     except Exception:
         pass
 
-    if len(text) <= budget:
-        return text
-
-    hidden = len(text) - budget
-    warning = (
-        f"\n\n⚠️ {hidden} MORE CHARACTERS ARE NOT SHOWN."
-    )
-    if tool in EXEC_TOOLS:
-        warning += (
-            "\nDo NOT approve this from chat — you would be authorising a "
-            "command you cannot read. Open the web UI, which shows all of it."
-        )
-    else:
-        warning += "\nOpen the web UI to see the rest before approving."
-    return text[:budget] + warning
+    return _clip_to_budget(tool, text, budget)
 
 
 def _gate_request_id(thread_id: str, payload: dict[str, Any]) -> str:
@@ -668,7 +668,11 @@ def _approval_prompt(
     # client_secret, bot_token...).
     from kazma_core.security.approval_args import redact_arguments
 
-    args_str = _format_args_for_approval(tool, redact_arguments(tool, args))
+    supplied = payload.get("login_lines")
+    if isinstance(supplied, str) and supplied.strip():
+        args_str = _clip_to_budget(str(tool or ""), supplied, _ARGS_BUDGET)
+    else:
+        args_str = _format_args_for_approval(tool, redact_arguments(tool, args))
     tools = payload.get("tools") or []
     _public, _labels, _clip = _public_card(tool, tools)
     _note_lines = _card_note_lines(payload)
@@ -713,7 +717,11 @@ def _approval_prompt(
                 continue
             tname = str(item.get("name") or item.get("tool") or "tool")
             targs = redact_arguments(tname, item.get("args") or item.get("arguments") or {})
-            tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET)
+            supplied = item.get("login_lines")
+            if isinstance(supplied, str) and supplied.strip():
+                tstr = _clip_to_budget(tname, supplied, _MULTI_BUDGET)
+            else:
+                tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET)
             lines.append(f"{i}. {tname}: {tstr}")
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
