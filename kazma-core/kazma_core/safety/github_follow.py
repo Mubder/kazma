@@ -20,6 +20,7 @@ import logging
 import re
 import sqlite3
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -130,6 +131,36 @@ _HEADING = {
     "unfollow": "chat.github_unfollow_heading",
 }
 
+#: The catalog sentences, used only when the UI package cannot be imported.
+#: The same words as ``kazma_ui.i18n.catalog.chat``.
+_CATALOG_FALLBACK = {
+    "chat.github_follow_heading": (
+        "Will follow these logins:",
+        "ستتم متابعة هذه الحسابات:",
+    ),
+    "chat.github_unfollow_heading": (
+        "Will unfollow these logins:",
+        "ستُلغى متابعة هذه الحسابات:",
+    ),
+    "chat.github_follow_more": (
+        "and {n} more, not included",
+        "و{n} غيرها، غير مشمولة",
+    ),
+    "chat.github_follow_unknown": (
+        "unknown (not repeated; check it on GitHub)",
+        "غير معروف (لم يُكرَّر؛ تحقق منه في جيت هاب)",
+    ),
+    "chat.github_follow_blocked": (
+        "blocked (an earlier outcome is unknown and could not be checked; check it on GitHub)",
+        "متوقف (نتيجة سابقة غير معروفة ولم يُتحقق منها؛ تحقق منها في جيت هاب)",
+    ),
+}
+
+#: One call at a time per login. The set is the lock; the guard only covers
+#: the check-and-add, never the HTTP call.
+_HELD_KEYS: set[tuple[str, str, str]] = set()
+_HELD_GUARD: asyncio.Lock | None = None
+
 _JOURNAL_ERRORS = (sqlite3.Error, OSError, TypeError, ValueError, OverflowError)
 
 
@@ -195,9 +226,15 @@ def _for_graph(sentence: str) -> str:
 
 
 def _pair(key: str) -> tuple[str, str]:
-    """The catalog's English and Arabic for one card or receipt line."""
-    from kazma_ui.i18n.catalog.chat import TRANSLATIONS
+    """The catalog's English and Arabic for one card or receipt line.
 
+    The same guard as the other core modules that read the UI catalog:
+    when that package is not installed, the baked sentence is used.
+    """
+    try:
+        from kazma_ui.i18n.catalog.chat import TRANSLATIONS
+    except ImportError:
+        return _CATALOG_FALLBACK[key]
     row = TRANSLATIONS[key]
     return str(row["en"]), str(row["ar"])
 
@@ -266,8 +303,37 @@ def _shown_status(status: str) -> str:
     return status
 
 
+def _receipt_payload(rows: list[tuple[str, str]]) -> str:
+    """The receipt's JSON, from the statuses already decided. No catalog."""
+    return json.dumps(
+        {"acts": [{"login": login, "status": status} for login, status in rows]},
+        ensure_ascii=False,
+    )
+
+
+def _receipt_plain(action: str, rows: list[tuple[str, str]]) -> str:
+    """A receipt that cannot raise: the statuses, then their JSON."""
+    kind = "follow" if action == "follow" else "unfollow"
+    lines = [kind]
+    lines.extend("- " + login + ": " + status for login, status in rows)
+    return "\n".join(lines) + "\n" + _receipt_payload(rows)
+
+
 def render_receipt(action: str, rows: list[tuple[str, str]], *, extra: int = 0) -> str:
-    """Kazma's own per-login receipt. Not a GitHub body, and not an error line."""
+    """Kazma's own per-login receipt. Not a GitHub body, and not an error line.
+
+    The rows are plain data. A failure while wording them still returns
+    those statuses, so a write that was already sent is not reported as an
+    unknown effect.
+    """
+    try:
+        return _receipt_words(action, rows, extra=extra)
+    except (ImportError, KeyError, TypeError, ValueError):
+        logger.warning("[github-follow] receipt text fell back action=%s", action)
+        return _receipt_plain(action, rows)
+
+
+def _receipt_words(action: str, rows: list[tuple[str, str]], *, extra: int) -> str:
     if action == "follow":
         head = (
             "Follow with the GitHub account linked to this space. Each login is one act. "
@@ -284,11 +350,7 @@ def render_receipt(action: str, rows: list[tuple[str, str]], *, extra: int = 0) 
     if extra > 0:
         more_en, more_ar = _pair("chat.github_follow_more")
         lines.append(more_en.format(n=extra) + " / " + more_ar.format(n=extra))
-    payload = json.dumps(
-        {"acts": [{"login": login, "status": status} for login, status in rows]},
-        ensure_ascii=False,
-    )
-    return "\n".join(lines) + "\n" + payload
+    return "\n".join(lines) + "\n" + _receipt_payload(rows)
 
 
 def _space() -> str:
@@ -446,17 +508,88 @@ def _effect_id(base: str, attempt: int) -> str:
     return base + ":" + str(attempt)
 
 
-def _peek(path: str, effect_id: str) -> tuple[str, dict[str, Any] | None] | None:
-    """One receipt row, or None. Does not create the database."""
+def _held_guard() -> asyncio.Lock:
+    global _HELD_GUARD
+    if _HELD_GUARD is None:
+        _HELD_GUARD = asyncio.Lock()
+    return _HELD_GUARD
+
+
+@asynccontextmanager
+async def _login_section(space: str, action: str, login: str):
+    """Own this login for the read, the decision, the send and the finish.
+
+    Yields False when another call in this process already owns it. That
+    call does not enter, so the two never overlap. The guard is not held
+    across the HTTP call.
+    """
+    key = (space, action, login.casefold())
+    guard = _held_guard()
+    owned = False
+    async with guard:
+        if key not in _HELD_KEYS:
+            _HELD_KEYS.add(key)
+            owned = True
+    try:
+        yield owned
+    finally:
+        if owned:
+            async with guard:
+                _HELD_KEYS.discard(key)
+
+
+def _pinned_timeout_s() -> float:
+    """``pinned_request``'s own timeout default, read once from that function."""
+    import inspect
+
+    from kazma_core.security.pinned_request import pinned_request
+
+    default = inspect.signature(pinned_request).parameters["timeout"].default
+    return float(default)
+
+
+#: Taken when this module loads, so a test stand-in for the sender cannot
+#: hide the timeout the real call uses.
+_PINNED_TIMEOUT_S = _pinned_timeout_s()
+
+
+def _write_bound_s() -> float:
+    """How long a started receipt is still in flight.
+
+    The pinned request's own timeout, plus the journal connection timeout
+    the finish waits on. Both numbers are those objects' own.
+    """
+    from kazma_core.agent.effect_journal import _CONNECT_TIMEOUT_S
+
+    return _PINNED_TIMEOUT_S + float(_CONNECT_TIMEOUT_S)
+
+
+def _started_in_flight(started_at: Any) -> bool:
+    """A started row younger than the write's bound. Nothing is sent or settled."""
+    try:
+        age = time.time() - float(started_at)
+    except (TypeError, ValueError):
+        return True
+    return age < _write_bound_s()
+
+
+def _peek(path: str, effect_id: str) -> tuple[str, float, dict[str, Any] | None] | None:
+    """``(state, started_at, result)`` or None. Does not create the database.
+
+    The same read open the effect journal uses for a receipt it must not
+    change (``connect_read_only``): no schema step, no WAL pragma.
+    """
     if not path or not Path(path).is_file():
         return None
+    from kazma_core.db.sqlite_session import connect_read_only
+
     try:
-        conn = sqlite3.connect(path, timeout=5)
-    except sqlite3.Error:
+        conn = connect_read_only(path)
+    except (sqlite3.Error, OSError):
         return None
     try:
         row = conn.execute(
-            "SELECT state, result_json FROM tool_effects WHERE effect_id = ?",
+            "SELECT state, started_at, result_json FROM tool_effects WHERE effect_id = ?",
             (effect_id,),
         ).fetchone()
     except sqlite3.Error:
@@ -466,14 +599,18 @@ def _peek(path: str, effect_id: str) -> tuple[str, dict[str, Any] | None] | None
     if row is None:
         return None
     result: dict[str, Any] | None = None
-    if row[1]:
+    if row[2]:
         try:
-            parsed = json.loads(row[1])
+            parsed = json.loads(row[2])
         except json.JSONDecodeError:
             parsed = None
         if isinstance(parsed, dict):
             result = parsed
-    return str(row[0]), result
+    try:
+        started_at = float(row[1])
+    except (TypeError, ValueError):
+        started_at = time.time()
+    return str(row[0]), started_at, result
 
 
 def _receipt_sync(action: str, login: str) -> dict[str, Any]:
@@ -491,6 +628,7 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
     base = "github-follow:" + space + ":" + action + ":" + folded
     path = tool_effects_db(create=False)
     started: str | None = None
+    started_at: float | None = None
     slot = ""
     for attempt in range(1, _ATTEMPT_CAP + 1):
         effect_id = _effect_id(base, attempt)
@@ -498,9 +636,10 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
         if row is None:
             slot = effect_id
             break
-        state, result = row
+        state, when, result = row
         if state == "started":
             started = effect_id
+            started_at = when
             slot = _effect_id(base, attempt + 1) if attempt < _ATTEMPT_CAP else ""
             break
         status = str((result or {}).get("status") or "")
@@ -511,6 +650,7 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
     return {
         "space": space,
         "started_id": started,
+        "started_at": started_at,
         "slot_id": slot,
         "digest": _digest(space, action, login),
         "tool": "github_follow" if action == "follow" else "github_unfollow",
@@ -554,18 +694,21 @@ def _begin_sync(rec: dict[str, Any]) -> bool:
     return again is None
 
 
-def _finish_sync(effect_id: str, payload: dict[str, Any]) -> bool:
+def _finish_sync(
+    effect_id: str, payload: dict[str, Any], login: str = "", action: str = "",
+) -> bool:
     from kazma_core.agent.effect_journal import EffectUncertain, _EffectJournal
     from kazma_core.paths import tool_effects_db
 
+    shown = login or str(payload.get("login") or "")
     journal = _EffectJournal(tool_effects_db())
     try:
         journal.finish(effect_id, payload)
-    except EffectUncertain:
-        logger.warning("[github-follow] receipt was not recorded")
-        return False
-    except _JOURNAL_ERRORS:
-        logger.warning("[github-follow] receipt was not recorded")
+    except (EffectUncertain, *_JOURNAL_ERRORS):
+        logger.warning(
+            "[github-follow] receipt was not recorded login=%s action=%s",
+            shown, action,
+        )
         return False
     return True
 
@@ -585,22 +728,22 @@ def _decide_unknown(action: str, read_status: int | None) -> str:
     return "already" if took else "resend"
 
 
-async def _apply_started(
-    action: str, login: str, read_status: int | None, *, read_performed: bool,
-) -> str | None:
+async def _apply_started(action: str, login: str, read_status: int | None) -> str | None:
     """Settle a started receipt, or None when this login has none.
 
-    Without a read, nothing is sent and the receipt stays started.
-    A read that shows the act took effect completes the receipt and the
-    login is ``already``. A read that shows it did not completes it as
-    ``not done`` (the read is the evidence) and the caller may send once
-    under a new receipt. A failed read is ``blocked`` and nothing is sent.
+    A started row younger than the write's bound is in flight: ``blocked``,
+    and nothing is sent or settled. Only an older row is settled by the read.
+    Without a read (no 204 and no 404), nothing is sent and the receipt
+    stays started. A read that shows the act took effect completes the
+    receipt and the login is ``already``. A read that shows it did not
+    completes it as ``not done`` (the read is the evidence) and the caller
+    may send once under a new receipt.
     """
     rec = await asyncio.to_thread(_receipt_sync, action, login)
     started = rec.get("started_id")
     if not started:
         return None
-    if not read_performed:
+    if _started_in_flight(rec.get("started_at")):
         return "blocked"
     status = read_status if isinstance(read_status, int) else None
     decision = _decide_unknown(action, status)
@@ -611,11 +754,11 @@ async def _apply_started(
         outcome = "followed" if action == "follow" else "unfollowed"
         ok = await asyncio.to_thread(_finish_sync, started, {
             "login": login, "status": outcome, "evidence": evidence,
-        })
+        }, login, action)
         return "already" if ok else "blocked"
     ok = await asyncio.to_thread(_finish_sync, started, {
         "login": login, "status": "not done", "evidence": evidence,
-    })
+    }, login, action)
     return "resend" if ok else "blocked"
 
 
@@ -633,13 +776,13 @@ async def _pace_before_write(last: float | None) -> float:
 async def complete_known(
     action: str, login: str, status: str, *,
     effect_id: str = "", evidence: dict[str, Any] | None = None,
-) -> None:
-    """Record a known result and keep the receipt.
+) -> bool:
+    """Record a known result and keep the receipt. False when the row was not still started.
 
     The row stays completed so a call cut short still has every login that
     finished. A later deliberate call releases a known outcome itself.
-    A failure to record leaves the row started. The next call does not send
-    blind.
+    A failure to record is logged with the login and the action. The caller
+    does not report that login as done.
     """
     payload: dict[str, Any] = {"login": login, "status": status}
     if evidence:
@@ -648,8 +791,9 @@ async def complete_known(
     if not target:
         rec = await asyncio.to_thread(_receipt_sync, action, login)
         target = str(rec.get("started_id") or rec.get("slot_id") or "")
-    if target:
-        await asyncio.to_thread(_finish_sync, target, payload)
+    if not target:
+        return False
+    return await asyncio.to_thread(_finish_sync, target, payload, login, action)
 
 
 async def _open_for_send(action: str, login: str) -> tuple[dict[str, Any], bool]:

@@ -24,6 +24,10 @@ from kazma_core.spaces.scope import require_space_id, space_of_state
 
 logger = logging.getLogger(__name__)
 
+#: ``sqlite3.connect``'s wait for the write lock. A follow still inside its
+#: request is younger than the pinned-request timeout plus this.
+_CONNECT_TIMEOUT_S = 5
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tool_effects (
     effect_id TEXT PRIMARY KEY,
@@ -137,7 +141,7 @@ class _EffectJournal:
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=5)
+        conn = sqlite3.connect(self.path, timeout=_CONNECT_TIMEOUT_S)
         ready = False
         try:
             apply_sqlite_pragmas(conn)

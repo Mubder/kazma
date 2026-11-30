@@ -501,6 +501,12 @@ def _format_content_preview(tool: str, args: Any) -> str | None:
     return "\n".join(lines)
 
 
+def _is_follow_tool(tool: str) -> bool:
+    from kazma_core.safety.github_follow import FOLLOW_TOOLS
+
+    return str(tool or "") in FOLLOW_TOOLS
+
+
 def _clip_to_budget(tool: str, text: str, budget: int) -> str:
     """The card text, cut only when it does not fit, and the cut is said."""
     if len(text) <= budget:
@@ -512,9 +518,64 @@ def _clip_to_budget(tool: str, text: str, budget: int) -> str:
             "\nDo NOT approve this from chat — you would be authorising a "
             "command you cannot read. Open the web UI, which shows all of it."
         )
+    elif _is_follow_tool(tool):
+        warning += (
+            "\nDo NOT approve this from chat — the login list is cut. "
+            "Open the web UI, which shows all of it."
+        )
     else:
         warning += "\nOpen the web UI to see the rest before approving."
     return text[:budget] + warning
+
+
+def _follow_card_clipped(tool: str, shown: str) -> bool:
+    return _is_follow_tool(tool) and "MORE CHARACTERS ARE NOT SHOWN" in shown
+
+
+def _decision_lines(request_id: str, *, approve: bool) -> list[str]:
+    if approve:
+        return [
+            f"Reply: hitl approve {request_id}",
+            f"   or: hitl deny {request_id}",
+        ]
+    return [
+        "The login list is cut. Open the web UI to approve it.",
+        f"   or: hitl deny {request_id}",
+    ]
+
+
+def _follow_login_lines(name: str, args: Any, supplied: Any) -> str:
+    """The login list the card was given, before the budget cut it.
+
+    The list is plain text already on the card. This does not re-render the
+    card (that path reads the code-exec note, a loop-stall helper).
+    """
+    if isinstance(supplied, str) and supplied.strip():
+        return supplied
+    from kazma_core.safety.github_follow import approval_text
+
+    listed = approval_text(str(name or ""), args)
+    return listed or ""
+
+
+def _payload_follow_clipped(payload: dict[str, Any]) -> bool:
+    """True when this card's follow list was cut at the budget the card uses."""
+    tools = payload.get("tools")
+    if isinstance(tools, list) and len(tools) > 1:
+        for item in tools:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or item.get("tool") or "")
+            args = item.get("args")
+            if args is None:
+                args = item.get("arguments")
+            lines = _follow_login_lines(name, args, item.get("login_lines"))
+            if _is_follow_tool(name) and len(lines) > _MULTI_BUDGET:
+                return True
+        return False
+    name = str(payload.get("tool") or "")
+    lines = _follow_login_lines(name, payload.get("args"), payload.get("login_lines"))
+    return _is_follow_tool(name) and len(lines) > _ARGS_BUDGET
 
 
 def _format_args_for_approval(
@@ -608,14 +669,14 @@ def _card_note_lines(payload: dict[str, Any]) -> list[str]:
 def _single_tool_card_text(
     tool: Any, args_str: str, proposal_lines: list[str], request_id: str,
     public: tuple[str, str] | None, *, always: bool = False,
-    notes: list[str] | None = None,
+    notes: list[str] | None = None, approve: bool = True,
 ) -> str:
     """A one-tool card's text: a public action first names itself and shows
     exactly what it publishes, then the call. *notes* are the card's notes
     (``safety.card_notes``), worded."""
     drafts = "\n".join(proposal_lines) + "\n" if proposal_lines else ""
     noted = "".join(f"{line}\n\n" for line in (notes or []))
-    reply = f"Reply: hitl approve {request_id}\n   or: hitl deny {request_id}"
+    reply = "\n".join(_decision_lines(request_id, approve=approve))
     if public:
         return (
             f"📢 {public[0]}\n\n{drafts}Tool: {tool}\nArgs: {args_str}\n\n{noted}"
@@ -712,6 +773,7 @@ def _approval_prompt(
             f"{count_noun(len(tools), 'action')} in this turn:",
             "",
         ]
+        chat_approve = True
         for i, item in enumerate(tools, 1):
             if not isinstance(item, dict):
                 continue
@@ -722,23 +784,25 @@ def _approval_prompt(
                 tstr = _clip_to_budget(tname, supplied, _MULTI_BUDGET)
             else:
                 tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET)
+            if _follow_card_clipped(tname, tstr):
+                chat_approve = False
             lines.append(f"{i}. {tname}: {tstr}")
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
         if not _labels["task"] and not _public:
             lines.extend(["", ASKS_EVERY_TIME])
-        lines.extend(
-            [
-                "",
-                f"Reply: hitl approve {request_id}",
-                f"   or: hitl deny {request_id}",
-            ]
-        )
+        lines.extend(["", *_decision_lines(request_id, approve=chat_approve)])
         text_multi = "\n".join(lines)
         from kazma_gateway.adapters.markup import approval_markup
 
         plat_multi = (platform or "telegram").lower()
-        markup_multi = approval_markup(plat_multi, request_id, details=text_multi, **_labels)
+        labels_multi = dict(_labels)
+        if not chat_approve:
+            labels_multi["approve"] = False
+            labels_multi["task"] = False
+        markup_multi = approval_markup(
+            plat_multi, request_id, details=text_multi, **labels_multi,
+        )
         return {"text": text_multi, "markup": markup_multi, "platform": plat_multi}
     # Phase 3: semantic clarify/confirm → render question + per-option keyboard
     kind = payload.get("kind", "security")
@@ -753,14 +817,19 @@ def _approval_prompt(
         plat = (platform or "telegram").lower()
         markup = semantic_markup(plat, request_id, question, options)
         return {"text": text, "markup": markup, "platform": plat}
+    chat_approve = not _follow_card_clipped(str(tool or ""), args_str)
     text = _single_tool_card_text(
         tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],
-        notes=_note_lines,
+        notes=_note_lines, approve=chat_approve,
     )
     from kazma_gateway.adapters.markup import approval_markup
 
     plat = (platform or "telegram").lower()
-    markup = approval_markup(plat, request_id, details=text, **_labels)
+    labels = dict(_labels)
+    if not chat_approve:
+        labels["approve"] = False
+        labels["task"] = False
+    markup = approval_markup(plat, request_id, details=text, **labels)
     return {"text": text, "markup": markup, "platform": plat}
 
 
@@ -1277,6 +1346,65 @@ async def _handle_hitl_resume(
     return await _handle_hitl_resume_here(msg, graph, config, thread_id, store, manager, lock_getter)
 
 
+async def _chat_approval_stopped(
+    msg: IncomingMessage,
+    manager: Any,
+    ctx: dict[str, Any],
+    target_thread: str,
+    pending: Any,
+    *,
+    approved: bool,
+    is_task_grant: bool,
+) -> bool:
+    """True when this chat press must not approve. Deny still answers the card.
+
+    A follow list cut at the card budget cannot be approved from chat: the
+    web UI shows the whole list. An always-ask tool (X writes) takes a
+    one-time approval only: "Approve for task" approved THIS call while
+    reading as "allow the task, it will still ask me" -- the web route's
+    "Allow tool" published a post that way on 2026-10-16. Both are refused
+    before anything is recorded; a one-time card stays answerable with
+    Approve or Deny.
+    """
+    if approved and isinstance(pending, dict) and _payload_follow_clipped(pending):
+        logger.warning(
+            "[HITL] clipped follow list refused from chat thread=%s",
+            target_thread,
+        )
+        await manager.send(OutboundMessage(
+            target_id=_build_target_id(msg.platform, ctx),
+            text=(
+                "Nothing was approved: the login list is cut. "
+                "Open the web UI to approve it."
+            ),
+            context_metadata=ctx,
+        ))
+        return True
+    if is_task_grant and isinstance(pending, dict):
+        from kazma_core.safety.hitl_grants import one_time_only
+
+        always = one_time_only(
+            list(pending.get("tools") or []), str(pending.get("tool") or "")
+        )
+        if always:
+            logger.warning(
+                "[HITL] task approval refused for one-time tool(s) %s thread=%s",
+                ",".join(always), target_thread,
+            )
+            await manager.send(OutboundMessage(
+                target_id=_build_target_id(msg.platform, ctx),
+                text=(
+                    "Nothing was approved: "
+                    + ", ".join(always)
+                    + " takes a one-time approval only. Use the card's "
+                    "Post now / Approve or Deny."
+                ),
+                context_metadata=ctx,
+            ))
+            return True
+    return False
+
+
 async def _handle_hitl_resume_here(
     msg: IncomingMessage,
     graph: Any,
@@ -1437,33 +1565,11 @@ async def _handle_hitl_resume_here(
                     ))
                     return True
 
-            # An always-ask tool (X writes) takes a one-time approval only:
-            # "Approve for task" approved THIS call while reading as "allow
-            # the task, it will still ask me" -- the web route's "Allow tool"
-            # published a post that way on 2026-10-16. Refused before anything
-            # is recorded; the card stays answerable with Approve or Deny.
-            if is_task_grant and isinstance(pending, dict):
-                from kazma_core.safety.hitl_grants import one_time_only
-
-                _always = one_time_only(
-                    list(pending.get("tools") or []), str(pending.get("tool") or "")
-                )
-                if _always:
-                    logger.warning(
-                        "[HITL] task approval refused for one-time tool(s) %s thread=%s",
-                        ",".join(_always), target_thread,
-                    )
-                    await manager.send(OutboundMessage(
-                        target_id=_build_target_id(msg.platform, ctx),
-                        text=(
-                            "Nothing was approved: "
-                            + ", ".join(_always)
-                            + " takes a one-time approval only. Use the card's "
-                            "Post now / Approve or Deny."
-                        ),
-                        context_metadata=ctx,
-                    ))
-                    return True
+            if await _chat_approval_stopped(
+                msg, manager, ctx, target_thread, pending,
+                approved=approved, is_task_grant=is_task_grant,
+            ):
+                return True
 
             logger.info(
                 "[HITL] Resume: thread=%s approved=%s action=%s",

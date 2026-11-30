@@ -479,13 +479,20 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         approval (``task=False``), as on every chat app (2026-10-16)."""
         from kazma_gateway.adapters.callback_store import encode_callback_data
 
-        approve = str(labels.get("approve_label") or "Approve")[:20]
-        buttons = [
-            (encode_callback_data(f"hitl:approve:{request_id}", max_bytes=256), approve),
-            (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256), "Deny"),
-        ]
-        if labels.get("task", True):
-            buttons.append((encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=256), "Approve for task"))
+        deny = (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256), "Deny")
+        if labels.get("approve", True) is False:
+            buttons = [deny]
+        else:
+            approve = str(labels.get("approve_label") or "Approve")[:20]
+            buttons = [
+                (encode_callback_data(f"hitl:approve:{request_id}", max_bytes=256), approve),
+                deny,
+            ]
+            if labels.get("task", True):
+                buttons.append((
+                    encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=256),
+                    "Approve for task",
+                ))
         return {"prompt": "Approve or deny the request above?", "buttons": buttons}
 
     @staticmethod

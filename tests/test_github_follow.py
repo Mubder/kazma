@@ -11,6 +11,8 @@ import asyncio
 import logging
 import sqlite3
 import subprocess
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -27,7 +29,10 @@ from kazma_core.safety.github_follow import (
     _NEEDS_CLASSIC,
     _decide_unknown,
     _follow_grant,
+    _write_bound_s,
+    approval_text,
     prepare_logins,
+    render_receipt,
 )
 from kazma_core.spaces import scope
 from kazma_skills.native.git_github_manager import tools
@@ -553,6 +558,18 @@ async def test_another_spaces_token_is_never_read(monkeypatch):
     assert OTHER not in result and OWN not in result
 
 
+def _age_started(action: str, login: str, *, space: str = "default") -> None:
+    """Backdate a started row past the write's bound so a later read may settle it."""
+    from kazma_core.paths import tool_effects_db
+
+    effect_id = _effect_id(action, login, space=space)
+    with sqlite3.connect(tool_effects_db()) as conn:
+        conn.execute(
+            "UPDATE tool_effects SET started_at = 0 WHERE effect_id = ?",
+            (effect_id,),
+        )
+
+
 def _effect_id(action: str, login: str, attempt: int = 1, space: str = "default") -> str:
     base = "github-follow:" + space + ":" + action + ":" + login.casefold()
     return base if attempt <= 1 else base + ":" + str(attempt)
@@ -576,6 +593,10 @@ class _GitHub:
         self.following: dict[str, Any] = {}
         self.write: dict[str, Any] = {}
         self.users: dict[str, Any] = {}
+        self.hold_first_write = False
+        self.release_write = asyncio.Event()
+        self.write_started = asyncio.Event()
+        self._held_write = False
 
     async def __call__(self, method, url, *, headers=None, **kwargs):
         path = urlsplit(url).path
@@ -591,6 +612,10 @@ class _GitHub:
         if verb == "GET" and path.startswith("/users/"):
             return self._answer(self.users.get(login, 200))
         if verb in {"PUT", "DELETE"}:
+            if self.hold_first_write and not self._held_write:
+                self._held_write = True
+                self.write_started.set()
+                await self.release_write.wait()
             return self._answer(self.write.get(login, 204))
         return httpx.Response(500)
 
@@ -642,6 +667,7 @@ async def test_a_later_read_that_shows_the_follow_completes_the_old_receipt(monk
     first = await tools.github_follow(["keptuser"])
     assert "- keptuser: unknown" in first
     assert _effects()[_effect_id("follow", "keptuser")][0] == "started"
+    _age_started("follow", "keptuser")
 
     github.calls.clear()
     github.write.clear()
@@ -661,6 +687,7 @@ async def test_a_later_read_that_shows_no_follow_sends_once_under_a_new_receipt(
     github.write["missuser"] = TimeoutError("dropped")
     _patch(monkeypatch, github, OWN)
     await tools.github_follow(["missuser"])
+    _age_started("follow", "missuser")
     github.calls.clear()
     github.write["missuser"] = 204
     github.following["missuser"] = 404
@@ -695,6 +722,7 @@ async def test_a_failed_read_blocks_and_sends_nothing(monkeypatch):
     github.write["blinduser"] = TimeoutError("dropped")
     _patch(monkeypatch, github, OWN)
     await tools.github_follow(["blinduser"])
+    _age_started("follow", "blinduser")
     github.calls.clear()
     github.following["blinduser"] = TimeoutError("unread")
     second = await tools.github_follow(["blinduser"])
@@ -716,10 +744,11 @@ async def test_without_the_read_an_unknown_receipt_sends_nothing(monkeypatch):
     github.write["noreaduser"] = TimeoutError("dropped")
     _patch(monkeypatch, github, OWN)
     await tools.github_follow(["noreaduser"])
+    _age_started("follow", "noreaduser")
     github.calls.clear()
 
-    async def no_read(action: str, login: str, token: str) -> tuple[None, bool]:
-        return None, False
+    async def no_read(action: str, login: str, token: str) -> None:
+        return None
 
     monkeypatch.setattr(tools, "_relation", no_read)
     second = await tools.github_follow(["noreaduser"])
@@ -740,6 +769,7 @@ async def test_a_dropped_unfollow_is_unknown_until_a_read_shows_it_landed(monkey
     assert "failed" not in first
     assert github.writes() == ["/user/following/goneuser"]
     assert _effects()[_effect_id("unfollow", "goneuser")][0] == "started"
+    _age_started("unfollow", "goneuser")
 
     github.calls.clear()
     github.write.clear()
@@ -930,26 +960,129 @@ async def test_a_receipt_is_filed_under_the_bound_space(monkeypatch):
     assert _effect_id("follow", "spaceuser") not in _effects()
 
 
+def test_the_in_flight_bound_is_the_pinned_timeout_plus_the_journal_connect_timeout():
+    import inspect
+
+    from kazma_core.agent.effect_journal import _CONNECT_TIMEOUT_S
+    from kazma_core.security.pinned_request import pinned_request
+
+    timeout = inspect.signature(pinned_request).parameters["timeout"].default
+    assert _write_bound_s() == float(timeout) + float(_CONNECT_TIMEOUT_S)
+    assert _write_bound_s() > float(timeout)
+
+
+async def _overlapped_follow(monkeypatch, login: str) -> tuple[_GitHub, str, str]:
+    github = _GitHub()
+    github.hold_first_write = True
+    _patch(monkeypatch, github, OWN)
+    first_task = asyncio.create_task(tools.github_follow([login]))
+    await asyncio.wait_for(github.write_started.wait(), timeout=5)
+    second = await tools.github_follow([login])
+    github.release_write.set()
+    first = await first_task
+    return github, first, second
+
+
+@pytest.mark.asyncio
+async def test_a_follow_still_in_flight_blocks_the_other_call(monkeypatch):
+    github, first, second = await _overlapped_follow(monkeypatch, "raceuser")
+    assert github.writes() == ["/user/following/raceuser"]
+    assert "- raceuser: blocked" in second
+    assert "متوقف" in second
+    assert "- raceuser: followed" in first
+    state, body = _effects()[_effect_id("follow", "raceuser")]
+    assert state == "completed"
+    assert '"status": "followed"' in body
+    assert '"status": "not done"' not in body
+
+
+@pytest.mark.asyncio
+async def test_without_the_lock_and_the_age_check_the_same_race_sends_twice(monkeypatch, caplog):
+    """The control: both guards removed, the reviewer's race sends two PUTs."""
+    import kazma_core.safety.github_follow as follow
+
+    @asynccontextmanager
+    async def _always(_space: str, _action: str, _login: str):
+        yield True
+
+    monkeypatch.setattr(follow, "_login_section", _always)
+    monkeypatch.setattr(follow, "_started_in_flight", lambda *_args, **_kwargs: False)
+    with caplog.at_level(logging.WARNING):
+        github, first, second = await _overlapped_follow(monkeypatch, "racectrl")
+    assert github.writes() == [
+        "/user/following/racectrl",
+        "/user/following/racectrl",
+    ]
+    assert "- racectrl: unknown" in first
+    assert "- racectrl: followed" not in first
+    assert "- racectrl: followed" in second
+    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert any("racectrl" in message and "action=follow" in message for message in warnings)
+    assert OWN not in "\n".join(warnings)
+    assert "ghp_" not in "\n".join(warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_catalog_still_renders_and_a_sent_follow_is_followed(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "kazma_ui.i18n.catalog.chat":
+            raise ImportError(name)
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    card = approval_text("github_follow", {"users": ["octocat"]})
+    assert card
+    assert "octocat" in card
+    assert "Will follow these logins:" in card
+    assert "ستتم متابعة هذه الحسابات" in card
+    receipt = render_receipt(
+        "follow", [("octocat", "followed"), ("other", "unknown")], extra=0,
+    )
+    assert "- octocat: followed" in receipt
+    assert "unknown" in receipt
+    assert "غير معروف" in receipt
+    github = _GitHub()
+    _patch(monkeypatch, github, OWN)
+    result = await tools.github_follow(["catuser"])
+    assert "- catuser: followed" in result
+    assert github.writes() == ["/user/following/catuser"]
+    assert _effects()[_effect_id("follow", "catuser")][0] == "completed"
+
+
 @pytest.mark.asyncio
 async def test_journal_opens_leave_the_event_loop(monkeypatch):
-    seen = {"on": 0, "off": 0}
-    real = sqlite3.connect
+    """The path resolve and the directory create run off the loop.
 
-    def _spy(*args, **kwargs):
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            seen["off"] += 1
-        else:
-            seen["on"] += 1
-        return real(*args, **kwargs)
+    Spying on ``sqlite3.connect`` passed on the old code: that open was
+    already inside ``to_thread``. What sat on the loop was ``tool_effects_db``
+    / ``data_dir`` (resolve and mkdir).
+    """
+    import kazma_core.paths as paths
 
-    monkeypatch.setattr(sqlite3, "connect", _spy)
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+    real_db = paths.tool_effects_db
+    real_dir = paths.data_dir
+
+    def spy_db(*args, **kwargs):
+        seen.append(threading.get_ident())
+        return real_db(*args, **kwargs)
+
+    def spy_dir(*args, **kwargs):
+        seen.append(threading.get_ident())
+        return real_dir(*args, **kwargs)
+
+    monkeypatch.setattr(paths, "tool_effects_db", spy_db)
+    monkeypatch.setattr(paths, "data_dir", spy_dir)
     github = _GitHub()
     _patch(monkeypatch, github, OWN)
     result = await tools.github_follow(["loopuser"])
-    assert seen["on"] == 0
-    assert seen["off"] >= 1
+    assert seen
+    assert all(ident != loop_thread for ident in seen)
     assert "- loopuser: followed" in result
     assert github.writes() == ["/user/following/loopuser"]
 

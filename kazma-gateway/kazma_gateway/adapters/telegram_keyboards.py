@@ -16,6 +16,7 @@ __all__ = [
 
 def build_approval_keyboard(
     request_id: str, *, approve_label: str = "", task: bool = True,
+    approve: bool = True,
 ) -> dict[str, Any]:
     """Build an inline keyboard for HITL approval prompts.
 
@@ -31,16 +32,19 @@ def build_approval_keyboard(
     (*approve_label*, "Post now") and has no task approval (``task=False``):
     it takes a one-time approval only (2026-10-16).
     """
+    deny = {
+        "text": "❌ Deny",
+        "callback_data": encode_callback_data(f"hitl:deny:{request_id}"),
+    }
+    if not approve:
+        return {"inline_keyboard": [[deny]]}
     rows: list[list[dict[str, Any]]] = [
         [
             {
                 "text": f"✅ {approve_label}" if approve_label else "✅ Approve",
                 "callback_data": encode_callback_data(f"hitl:approve:{request_id}"),
             },
-            {
-                "text": "❌ Deny",
-                "callback_data": encode_callback_data(f"hitl:deny:{request_id}"),
-            },
+            deny,
         ],
     ]
     if task:

@@ -189,22 +189,37 @@ _ALLOWED = (
     "/user/followers",
     "/user/following",
     "/user/following/octocat",
+    "/user/following/git",
     "/user/starred",
     "/user/repos",
     "/user/orgs",
     "/user/subscriptions",
     "/users/octocat",
+    "/users/git",
+    "/users/keys",
+    "/users/hooks",
+    "/users/contents",
+    "/users/emails",
+    "/users/gists",
+    "/users/octocat/followers",
+    "/users/octocat/following",
+    "/users/octocat/starred",
     "/users/octocat/repos",
+    "/users/octocat/orgs",
+    "/users/octocat/subscriptions",
     "/orgs/github",
-    "/orgs/github/members",
+    "/orgs/git",
+    "/orgs/github/repos",
+    "/orgs/github/public_members",
     "/search/users",
+    "/search/repositories",
     "/repos/octocat/hello",
+    "/repos/git/hello",
     "/repos/octocat/hello/stargazers",
     "/repos/octocat/hello/subscribers",
     "/repos/octocat/hello/forks",
     "/repos/octocat/hello/contributors",
     "/repos/octocat/hello/releases",
-    "/repos/octocat/hello/releases/1",
     "/repos/octocat/hello/tags",
     "/repos/octocat/hello/topics",
     "/repos/octocat/hello/languages",
@@ -220,6 +235,7 @@ _REFUSED = (
     "/repos/octocat/hello/contents/README.md",
     "/repos/octocat/hello/git/trees/main",
     "/repos/octocat/hello/hooks",
+    "/repos/octocat/hello/releases/1",
     "/gists",
     "/gists/abc",
     "/authorizations",
@@ -227,6 +243,13 @@ _REFUSED = (
     "/notifications",
     "/repos/octocat",
     "/user/following/octocat/extra",
+    "/search/code",
+    "/search/commits",
+    "/users/octocat/events",
+    "/users/octocat/received_events",
+    "/orgs/github/audit-log",
+    "/orgs/github/actions/secrets",
+    "/orgs/github/members",
 )
 
 
@@ -259,8 +282,9 @@ async def test_a_refused_github_read_sends_nothing(monkeypatch, path):
     assert calls == []
     text = str(raised.value)
     assert "/user/following/{login}" in text
-    assert "Emails, keys" in text
-    assert "installations" in text
+    assert "/search/users" in text
+    assert "/search/repositories" in text
+    assert "Anything else is refused." in text
 
 
 @pytest.mark.asyncio
@@ -276,7 +300,7 @@ async def test_a_next_link_outside_the_allowlist_is_not_requested(monkeypatch):
         )
 
     _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
-    result = await tools.github_read("/user", max_pages=5)
+    await tools.github_read("/user", max_pages=5)
     assert calls == ["/user"]
     assert "/user/emails" not in "".join(calls)
 

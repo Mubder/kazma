@@ -1397,49 +1397,48 @@ def _refuse_github(reason: str) -> None:
 _USER_LISTS = frozenset({
     "followers", "following", "starred", "repos", "orgs", "subscriptions",
 })
+_ORG_LISTS = frozenset({"repos", "public_members"})
 _REPO_LISTS = frozenset({
     "stargazers", "subscribers", "forks", "contributors",
     "releases", "tags", "topics", "languages",
 })
-_SECRET_PARTS = frozenset({
-    "emails", "keys", "gpg_keys", "contents", "git", "gists",
-    "authorizations", "installations", "hooks", "ssh_signing_keys",
-})
+_SEARCH_LISTS = frozenset({"users", "repositories"})
 _READ_COVERS = (
-    "GitHub reads cover /user, /user/followers, /user/following and "
+    "GitHub reads cover /user, /user/followers, /user/following, "
     "/user/following/{login}, /user/starred, /user/repos, /user/orgs, "
-    "/user/subscriptions, /users/..., /orgs/..., /search/..., and "
-    "/repos/{owner}/{repo} plus its stargazers, subscribers, forks, "
-    "contributors, releases, tags, topics and languages. "
-    "Emails, keys, gpg keys, contents, git data, gists, authorizations "
-    "and installations are not read."
+    "/user/subscriptions, /users/{login}, "
+    "/users/{login}/{followers|following|starred|repos|orgs|subscriptions}, "
+    "/orgs/{org}, /orgs/{org}/{repos|public_members}, "
+    "/search/users, /search/repositories, /repos/{owner}/{repo}, and "
+    "/repos/{owner}/{repo}/{stargazers|subscribers|forks|contributors|"
+    "releases|tags|topics|languages}. Anything else is refused."
 )
 
 
 def _read_path_allowed(path: str) -> bool:
-    """The allowlist for ``github_read``. Refused paths are not requested."""
+    """Whole-path shapes ``github_read`` may GET. Anything else is not requested."""
     parts = [piece for piece in str(path or "").split("/") if piece]
-    if not parts or any(piece in _SECRET_PARTS for piece in parts):
-        return False
-    head = parts[0]
-    if head == "search":
-        return len(parts) >= 2
-    if head == "orgs":
-        return len(parts) >= 2
-    if head == "users":
-        return len(parts) >= 2
-    if head == "user":
-        if len(parts) == 1:
-            return True
-        if len(parts) == 2 and parts[1] in _USER_LISTS:
-            return True
-        return len(parts) == 3 and parts[1] == "following"
-    if head == "repos" and len(parts) >= 3:
-        if len(parts) == 3:
-            return True
-        if len(parts) == 4 and parts[3] in _REPO_LISTS:
-            return True
-        return parts[3] == "releases" and len(parts) == 5
+    count = len(parts)
+    if count == 1:
+        return parts[0] == "user"
+    if count == 2 and parts[0] == "user":
+        return parts[1] in _USER_LISTS
+    if count == 3 and parts[0] == "user":
+        return parts[1] == "following"
+    if count == 2 and parts[0] == "users":
+        return True
+    if count == 3 and parts[0] == "users":
+        return parts[2] in _USER_LISTS
+    if count == 2 and parts[0] == "orgs":
+        return True
+    if count == 3 and parts[0] == "orgs":
+        return parts[2] in _ORG_LISTS
+    if count == 2 and parts[0] == "search":
+        return parts[1] in _SEARCH_LISTS
+    if count == 3 and parts[0] == "repos":
+        return True
+    if count == 4 and parts[0] == "repos":
+        return parts[3] in _REPO_LISTS
     return False
 
 
@@ -1848,21 +1847,20 @@ async def _exchange(method: str, url: str, token: str) -> int | None:
     return status
 
 
-async def _relation(action: str, login: str, token: str) -> tuple[int | None, bool]:
-    """``(status, read_performed)``. The read is this login's following state.
-
-    ``read_performed`` is False only when a test removes the read. Production
-    always performs it. A started receipt is never written over without it.
-    """
+async def _relation(action: str, login: str, token: str) -> int | None:
+    """This login's following state: 204, 404, another status, or None."""
     del action
-    status = await _exchange("GET", _follow_url(login), token)
-    return status, True
+    return await _exchange("GET", _follow_url(login), token)
 
 
 async def _send_one(
     action: str, login: str, token: str, last_write: float | None, *, over_unknown: bool,
 ) -> tuple[str, float | None]:
-    """Send one PUT or DELETE under a new or reused receipt. No read here."""
+    """Send one PUT or DELETE under a new or reused receipt. No read here.
+
+    A finish that does not land (the row was no longer started) is not
+    reported as followed. The receipt line says unknown.
+    """
     from kazma_core.safety.github_follow import _open_for_send, _pace_before_write, complete_known
 
     _rec, opened = await _open_for_send(action, login)
@@ -1880,27 +1878,20 @@ async def _send_one(
         status = "not found"
     else:
         status = "failed"
-    await complete_known(action, login, status, effect_id=effect_id)
+    recorded = await complete_known(action, login, status, effect_id=effect_id)
+    if not recorded:
+        return "unknown", last_write
     return status, last_write
 
 
-async def _act_one(
+async def _act_held(
     action: str, login: str, token: str, last_write: float | None,
 ) -> tuple[str, float | None]:
-    """One login's status, and the clock of the last write.
+    """The read, the settle, the send and the finish. The caller holds the login."""
+    from kazma_core.safety.github_follow import _apply_started
 
-    A started receipt is settled by the read: already, one new send, or
-    blocked. An unknown write leaves its receipt started and is not called
-    failed. Each known result is recorded before the next login.
-    """
-    from kazma_core.safety.github_follow import LOGIN_RE, _apply_started
-
-    if not LOGIN_RE.fullmatch(login):
-        return "failed", last_write
-    relation, performed = await _relation(action, login, token)
-    settled = await _apply_started(
-        action, login, relation, read_performed=performed,
-    )
+    relation = await _relation(action, login, token)
+    settled = await _apply_started(action, login, relation)
     if settled == "blocked":
         return "blocked", last_write
     if settled == "already":
@@ -1925,6 +1916,27 @@ async def _act_one(
     if not writing:
         return "failed", last_write
     return await _send_one(action, login, token, last_write, over_unknown=False)
+
+
+async def _act_one(
+    action: str, login: str, token: str, last_write: float | None,
+) -> tuple[str, float | None]:
+    """One login's status, and the clock of the last write.
+
+    One call per login at a time in this process. A started receipt is
+    settled by the read when it is older than the write's bound: already,
+    one new send, or blocked. A young one is blocked and nothing is sent.
+    An unknown write leaves its receipt started and is not called failed.
+    """
+    from kazma_core.safety.github_follow import LOGIN_RE, _login_section, _space
+
+    if not LOGIN_RE.fullmatch(login):
+        return "failed", last_write
+    space = await asyncio.to_thread(_space)
+    async with _login_section(space, action, login) as held:
+        if not held:
+            return "blocked", last_write
+        return await _act_held(action, login, token, last_write)
 
 
 async def _change_follows(action: str, users: list[str] | str) -> str:
