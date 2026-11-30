@@ -1403,6 +1403,16 @@ _REPO_LISTS = frozenset({
     "releases", "tags", "topics", "languages",
 })
 _SEARCH_LISTS = frozenset({"users", "repositories"})
+#: GitHub's Link headers name an account, an organization or a repository by
+#: its number: page 2 of /users/NAME/following is /user/ID/following?page=2.
+#: Live 2026-11-30: follow-back stopped at exactly 100 of 142 and 136 because
+#: that page was refused. Each numbered form allows the lists of its named
+#: form, no more.
+_NUMBERED_FORMS: dict[str, frozenset[str]] = {
+    "user": _USER_LISTS,
+    "organizations": _ORG_LISTS,
+    "repositories": _REPO_LISTS,
+}
 _READ_COVERS = (
     "GitHub reads cover /user, /user/followers, /user/following, "
     "/user/following/{login}, /user/starred, /user/repos, /user/orgs, "
@@ -1411,7 +1421,9 @@ _READ_COVERS = (
     "/orgs/{org}, /orgs/{org}/{repos|public_members}, "
     "/search/users, /search/repositories, /repos/{owner}/{repo}, and "
     "/repos/{owner}/{repo}/{stargazers|subscribers|forks|contributors|"
-    "releases|tags|topics|languages}. Anything else is refused."
+    "releases|tags|topics|languages}; and the same by number "
+    "(/user/{id}, /organizations/{id}, /repositories/{id}), the way "
+    "GitHub links the next page. Anything else is refused."
 )
 
 
@@ -1419,6 +1431,8 @@ def _read_path_allowed(path: str) -> bool:
     """Whole-path shapes ``github_read`` may GET. Anything else is not requested."""
     parts = [piece for piece in str(path or "").split("/") if piece]
     count = len(parts)
+    if count in (2, 3) and parts[0] in _NUMBERED_FORMS and re.fullmatch(r"[0-9]{1,20}", parts[1]):
+        return count == 2 or parts[2] in _NUMBERED_FORMS[parts[0]]
     if count == 1:
         return parts[0] == "user"
     if count == 2 and parts[0] == "user":

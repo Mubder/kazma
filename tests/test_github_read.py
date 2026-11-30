@@ -360,3 +360,94 @@ async def test_follow_back_page_cap_marks_both_lists_partial(monkeypatch):
     result = await tools.github_follow_back("octocat")
     _follow_back_result_is_partial(result, methods)
     assert not any("page=2" in url for url in urls)
+
+
+# ── GitHub links the next page by number ──────────────────────────────
+# Live 2026-11-30: the owner's follow-back stopped at exactly 100 of 142
+# following and 136 followers. GitHub's Link header for page 2 of
+# /users/NAME/following is /user/ID/following?per_page=100&page=2, and that
+# shape was refused, so the walk stopped after one page on both lists.
+
+_NUMBERED = {
+    # Each numbered form and the named form whose lists it pages.
+    "user": ("users/octocat", tools._USER_LISTS),
+    "organizations": ("orgs/github", tools._ORG_LISTS),
+    "repositories": ("repos/octocat/hello", tools._REPO_LISTS),
+}
+
+
+def _missing_numbered_pages() -> list[str]:
+    """Every list a named form allows whose numbered next page is refused,
+    and every numbered list the named form does NOT allow that is let in."""
+    wrong: list[str] = []
+    for form, (named, lists) in _NUMBERED.items():
+        if not tools._read_path_allowed("/" + form + "/583231"):
+            wrong.append("/" + form + "/583231 refused")
+        for name in sorted(lists):
+            assert tools._read_path_allowed("/" + named + "/" + name), named + "/" + name
+            if not tools._read_path_allowed("/" + form + "/583231/" + name):
+                wrong.append("/" + form + "/583231/" + name + " refused")
+        for name in ("events", "received_events", "emails", "keys", "hooks", "contents",
+                     "members", "audit-log", "actions"):
+            if name not in lists and tools._read_path_allowed("/" + form + "/583231/" + name):
+                wrong.append("/" + form + "/583231/" + name + " allowed")
+    return wrong
+
+
+def test_every_list_s_numbered_next_page_is_allowed_and_no_more():
+    """The gate: enumerated from the allowlist's own sets, so a list added
+    to a named form is checked for its numbered page too."""
+    assert _missing_numbered_pages() == []
+    for path in ("/user/abc/following", "/user/583231/following/octocat",
+                 "/user/١٢٣/following", "/organizations/x1/repos",
+                 "/repositories/583231/contents", "/user/583231/emails"):
+        assert not tools._read_path_allowed(path), path
+
+
+def test_control_the_gate_sees_a_refused_numbered_page(monkeypatch):
+    """Negative control: with no numbered forms (the code before the fix),
+    the gate names every refused numbered page."""
+    monkeypatch.setattr(tools, "_NUMBERED_FORMS", {})
+    wrong = _missing_numbered_pages()
+    assert "/user/583231/following refused" in wrong
+    assert "/organizations/583231/repos refused" in wrong
+    assert "/repositories/583231/stargazers refused" in wrong
+
+
+@pytest.mark.asyncio
+async def test_follow_back_reads_the_pages_github_links_by_number(monkeypatch):
+    """The live case: both lists span two pages and page 2 is linked by the
+    account's number. Every page is read and the comparison is complete."""
+    calls: list[str] = []
+
+    async def fake(method, url, *, headers=None, **kwargs):
+        calls.append(url)
+        parts = urlsplit(url)
+        path = parts.path.rstrip("/")
+        second = "page=2" in parts.query
+        for kind, first, rest in (("following", "Ada", "Bob"), ("followers", "Ada", "Cara")):
+            if path.endswith("/" + kind):
+                if second:
+                    assert path == "/user/583231/" + kind, path
+                    return httpx.Response(200, json=[{"login": rest}])
+                return httpx.Response(
+                    200,
+                    json=[{"login": first}],
+                    headers={"Link": "<https://api.github.com/user/583231/" + kind
+                             + '?per_page=100&page=2>; rel="next", '
+                             "<https://api.github.com/user/583231/" + kind
+                             + '?per_page=100&page=2>; rel="last"'},
+                )
+        return httpx.Response(200, json={"login": "octocat", "id": 583231})
+
+    _patch_fetch(monkeypatch, fake, "ghp_linkedaccounttoken123")
+    result = await tools.github_follow_back("octocat")
+    assert sum("page=2" in url for url in calls) == 2, calls
+    assert '"complete":true' in result
+    assert '"following_count":2' in result
+    assert '"followers_count":2' in result
+    assert '"not_following_back":["Bob"]' in result
+    assert '"not_followed_back":["Cara"]' in result
+    assert '"following_partial":false' in result
+    assert '"followers_partial":false' in result
+    assert "following: partial" not in result and "followers: partial" not in result
