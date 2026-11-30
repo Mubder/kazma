@@ -510,22 +510,25 @@ def _oauth_redirect_uri(request: Request) -> str:
 
 @router.get("/oauth/status")
 def oauth_status() -> JSONResponse:
-    """Report whether the OAuth App is configured and any usable token exists.
+    """Report whether the OAuth App is configured and which token is in use.
 
-    ``connected`` remains OAuth-specific (Disconnect button). ``has_token`` is
-    true for OAuth *or* PAT/env so the Workspace UI can show telemetry after a
-    PAT-only setup without requiring the OAuth flow.
+    ``connected`` stays the OAuth sign-in. ``has_token`` is true when any
+    token is in use. ``source`` is :func:`github_token_source` (``oauth``,
+    ``pat``, ``app``, ``environment``, or empty): the answer never carries
+    the token.
     """
     from kazma_gateway.routers.github_client import (
-        get_github_token,
+        github_token_source,
         is_oauth_connected,
         oauth_configured,
     )
 
+    source = github_token_source()
     return JSONResponse({
         "configured": oauth_configured(),
         "connected": is_oauth_connected(),
-        "has_token": bool(get_github_token()),
+        "has_token": bool(source),
+        "source": source,
     })
 
 
@@ -682,18 +685,25 @@ def oauth_setup(request: Request) -> Any:
 @router.post("/oauth/revoke")
 async def oauth_revoke() -> JSONResponse:
     """Disconnect: clear the space's GitHub credentials (OAuth, PAT) and, in
-    the owner's space, the GitHub App's (Spaces S1-17 part c) -- every copy
-    the vault keeps (``forget_github_keys``). A delete that fails answers
-    that it failed, never "disconnected" (the review of S1-17c: the failure
-    was logged and the page told it was disconnected)."""
+    the owner's space, the GitHub App's saved keys (Spaces S1-17 part c) --
+    every copy the vault keeps (``forget_github_keys``). A delete that fails
+    answers that it failed, never "disconnected" (the review of S1-17c: the
+    failure was logged and the page told it was disconnected).
+
+    The process environment and an App that still mints are not something
+    this route can remove. The answer names whatever source is still in use
+    (``remaining_source``) and ``has_token`` true when one is: never
+    "connected false, no token" over a token the next request still sends.
+    """
     from kazma_gateway.routers.github_client import (
         clear_oauth_token,
         forget_github_keys,
         github_key,
+        github_token_source,
         in_the_owners_space,
     )
 
-    def _clear() -> None:
+    def _clear() -> dict[str, Any]:
         # Deleted, never written empty: the settings store refuses to blank a
         # stored secret, and the empty batch left the token and the App's key
         # in place (S1-17 part c; X's Disconnect had the same bug).
@@ -709,9 +719,19 @@ async def oauth_revoke() -> JSONResponse:
             from kazma_core.config_store import get_config_store
 
             get_config_store().set("git.bot_identity.enabled", "false", category="git")
+        # Read after the deletes, in this same thread. ``connected`` is false
+        # because this runs only when the deletes raised nothing, so the saved
+        # sign-in is gone. What can remain is named, never returned.
+        source = github_token_source()
+        return {
+            "status": "ok",
+            "connected": False,
+            "has_token": bool(source),
+            "remaining_source": source,
+        }
 
     try:
-        await asyncio.to_thread(_clear)
+        cleared = await asyncio.to_thread(_clear)
     except Exception as exc:
         logger.error("[github/oauth] GitHub was not disconnected (%s)", type(exc).__name__)
         return JSONResponse(
@@ -720,8 +740,14 @@ async def oauth_revoke() -> JSONResponse:
             status_code=503,
         )
 
-    logger.info("[github/oauth] All GitHub credentials and tokens cleared (disconnected)")
-    return JSONResponse({"status": "ok", "connected": False, "has_token": False})
+    if cleared["remaining_source"]:
+        logger.info(
+            "[github/oauth] saved GitHub sign-in removed; still using %s",
+            cleared["remaining_source"],
+        )
+    else:
+        logger.info("[github/oauth] GitHub credentials cleared (disconnected)")
+    return JSONResponse(cleared)
 
 
 

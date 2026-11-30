@@ -256,6 +256,7 @@
           <p class="form-hint">
             {{ t('workspace.pat_desc') }}
           </p>
+          <p class="form-hint">{{ t('workspace.pat_follow_scopes') }}</p>
         </div>
       </div>
 
@@ -441,8 +442,9 @@
               {{ t('workspace.gh_rate_limited') }}
             </span>
           </template>
-          <!-- Connect options when not authenticated -->
-          <div x-show="!ghAuthenticated" class="ic-row" x-cloak>
+          <!-- Connect options when nothing is connected. An environment token
+               is already connected, and its save path is the row below. -->
+          <div x-show="!ghAuthenticated && !ghEnvToken" class="ic-row" x-cloak>
             <button class="btn btn-xs btn-primary" @click="showAppModal = true">
               <span class="ki" data-icon="github" aria-hidden="true"></span> {{ t('workspace.configure_app') }}
             </button>
@@ -453,11 +455,23 @@
               OAuth
             </button>
           </div>
-          <button x-show="ghAuthenticated" class="btn btn-xs btn-secondary ic-row-xs" @click="disconnectGitHub()" x-cloak>
+          <!-- The .env token cannot be disconnected here. A saved token replaces it. -->
+          <div x-show="ghEnvToken" class="ic-row" x-cloak>
+            <button class="btn btn-xs btn-secondary" @click="showPatModal = true">
+              <span class="ki" data-icon="key" aria-hidden="true"></span> {{ t('workspace.gh_save_token') }}
+            </button>
+            <button x-show="ghShowEnvOAuth" class="btn btn-xs btn-secondary" @click="connectGitHub()" x-cloak>
+              {{ t('workspace.ws.connect_oauth') }}
+            </button>
+          </div>
+          <button x-show="ghCanDisconnect" class="btn btn-xs btn-secondary ic-row-xs" @click="disconnectGitHub()" x-cloak>
             {{ t('workspace.gh_disconnect') }}
           </button>
         </div>
       </div>
+      <p x-show="ghSourceLabel" x-cloak class="form-hint" x-text="ghSourceLabel"></p>
+      <p x-show="ghEnvToken" x-cloak class="form-hint">{{ t('workspace.gh_env_remove') }}</p>
+      <p x-show="ghEnvToken" x-cloak class="form-hint">{{ t('workspace.gh_env_pat_instead') }}</p>
 
       <!-- Not authenticated (only after status has been checked) -->
       <div x-show="ghIsGitHub && ghOAuthChecked && !ghAuthenticated" class="empty-state ws-empty-state" x-cloak>
@@ -906,6 +920,8 @@ function workspaceApp() {
     ghOAuthConnected: false,
     ghOAuthChecked: false,
     ghOAuthConfigured: false,
+    // oauth, pat, app, environment, or '' — where the token in use comes from.
+    ghSource: '',
     ghActiveTab: 'overview',
     ghPrs: [],
     ghIssues: [],
@@ -1334,7 +1350,7 @@ function workspaceApp() {
           this.ghIsGitHub = data.is_github || false;
           this.ghOwner = data.owner || '—';
           this.ghRepo = data.repo || '—';
-          this.ghHasToken = data.has_token || false;
+          if (data.has_token !== undefined) this.ghHasToken = !!data.has_token;
           this.ghTokenValid = (data.token_valid !== false);
           this.ghPrivate = data.private || false;
           this.ghStars = data.stars || 0;
@@ -1364,11 +1380,11 @@ function workspaceApp() {
           const wasAuthed = this.ghOAuthConnected || this.ghHasToken;
           this.ghOAuthConfigured = data.configured || false;
           this.ghOAuthConnected = data.connected || false;
-          // Server reports any usable token (OAuth or PAT/env) so PAT-only
-          // setups don't sit on the "Connect GitHub" empty state forever.
-          if (data.has_token) {
-            this.ghHasToken = true;
-          }
+          // Any usable token, and which source it is. A poll that lost the
+          // token clears it; an environment token stays (Disconnect cannot
+          // remove it) and the card keeps the way to save a better one.
+          this.ghHasToken = !!data.has_token;
+          this.ghSource = data.source || '';
           this.ghOAuthChecked = true;
           // Refresh the overview when the connection APPEARS. This ran on
           // every 10 s poll, which already refreshes it, so each tick asked
@@ -1431,13 +1447,24 @@ function workspaceApp() {
       try {
         const resp = await fetch('/api/github/oauth/revoke', { method: 'POST' });
         if (resp.ok) {
-          this.ghOAuthConnected = false;
-          this.ghHasToken = false;
-          this.ghTokenValid = false;
-          this.ghActiveTab = 'overview';
-          this.ghPrs = []; this.ghIssues = []; this.ghCommits = []; this.ghWorkflows = []; this.ghReleases = [];
-          this.ghTabLoaded = { pulls: false, issues: false, commits: false, workflows: false, releases: false };
-          KazmaStream.toast(t('workspace.toast_gh_disconnected'), 'info', 2000);
+          const data = await resp.json().catch(() => ({}));
+          const remains = !!data.has_token;
+          this.ghOAuthConnected = !!data.connected;
+          this.ghHasToken = remains;
+          this.ghSource = data.remaining_source || '';
+          if (!remains) {
+            this.ghTokenValid = false;
+            this.ghActiveTab = 'overview';
+            this.ghPrs = []; this.ghIssues = []; this.ghCommits = []; this.ghWorkflows = []; this.ghReleases = [];
+            this.ghTabLoaded = { pulls: false, issues: false, commits: false, workflows: false, releases: false };
+            KazmaStream.toast(t('workspace.toast_gh_disconnected'), 'info', 2000);
+          } else if (data.remaining_source === 'environment') {
+            KazmaStream.toast(t('workspace.toast_gh_remains_env'), 'info', 5000);
+          } else if (data.remaining_source === 'app') {
+            KazmaStream.toast(t('workspace.toast_gh_remains_app'), 'info', 5000);
+          } else {
+            KazmaStream.toast(t('workspace.toast_gh_remains_other'), 'info', 5000);
+          }
           await this.loadOAuthStatus();
           await this.loadGitHubStatus();
         } else {
@@ -1526,6 +1553,28 @@ function workspaceApp() {
     // True when we can call the GitHub API: OAuth token or valid PAT/env.
     get ghAuthenticated() {
       return !!(this.ghOAuthConnected || (this.ghHasToken && this.ghTokenValid));
+    },
+
+    // A saved sign-in can be disconnected. The environment token cannot:
+    // it is removed in Kazma's .env file, then Kazma is reloaded.
+    get ghCanDisconnect() {
+      return this.ghAuthenticated && this.ghSource !== 'environment';
+    },
+
+    get ghEnvToken() {
+      return this.ghSource === 'environment';
+    },
+
+    get ghShowEnvOAuth() {
+      return this.ghEnvToken && this.ghOAuthConfigured;
+    },
+
+    get ghSourceLabel() {
+      if (this.ghSource === 'oauth') return t('workspace.gh_source_oauth');
+      if (this.ghSource === 'pat') return t('workspace.gh_source_pat');
+      if (this.ghSource === 'app') return t('workspace.gh_source_app');
+      if (this.ghSource === 'environment') return t('workspace.gh_source_env');
+      return '';
     },
 
     get ghActivityFiltered() {

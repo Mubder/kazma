@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## The Workspace GitHub card names an environment token (2026-11-30)
+
+- Disconnect cleared a saved token and said disconnected. The next poll
+  showed Connected again, because `GITHUB_TOKEN` in Kazma's `.env` was still
+  in use, and the page hid the way to save a token. The card now says where
+  the token comes from. An environment token has no Disconnect. A saved
+  token is used instead of the `.env` one. After Disconnect, a token that
+  remains is named.
+
 ## Recall's speed at one and ten times the store (2026-11-29)
 
 - The scale bench was timed, below normal, with no paid model. At 1,723

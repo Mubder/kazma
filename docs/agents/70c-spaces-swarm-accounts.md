@@ -293,7 +293,14 @@
     scope only -- live keeps two copies of the OAuth token), and a delete
     that fails answers 503 `disconnect_failed`, never "disconnected" (the
     review of S1-17c). The bot identity's switch has a settings rule
-    (`git.bot_identity.`).
+    (`git.bot_identity.`). Disconnect cannot remove `GITHUB_TOKEN` /
+    `GITHUB_PAT` or an App that still mints from the process environment.
+    `GET /api/github/oauth/status` names the source still in use (`source`,
+    from `github_token_source` — the only order `get_github_token` walks).
+    `POST /api/github/oauth/revoke` answers `remaining_source` and
+    `has_token` true when one remains, so the page does not say disconnected
+    over a token it still sends (2026-11-30: the Workspace card showed
+    Connected with a Disconnect that could never work, and hid Save a token).
   - **The GitHub client reads its token off the loop**: `GitHubClient()`
     with no token is a loop-stall helper; async code makes it with
     `await GitHubClient.of_this_space()` and the tools in a thread.
@@ -307,4 +314,7 @@
     `tests/test_github_account_spaces.py` (each rule with its control; a
     source gate on the environment -- any shape naming the variable but the
     one reader's and the owner's binding -- and on the sign-in's keys --
-    each key constant handed to `github_key` -- each with planted shapes).
+    each key constant handed to `github_key` -- each with planted shapes),
+    `tests/test_github_token_source.py` (the one order, status never returns
+    the token, revoke names an environment token that remains; the old
+    walker is the control).
