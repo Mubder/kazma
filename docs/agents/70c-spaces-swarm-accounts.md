@@ -295,7 +295,7 @@
     review of S1-17c). The bot identity's switch has a settings rule
     (`git.bot_identity.`). Saving a token binds it to this process's
     `GITHUB_TOKEN` / `GITHUB_PAT`; Disconnect puts those back as Kazma
-    started with them (`unbind_github_token_from_process`; 2026-11-30 the
+    started with them (`_unbind_github_token_from_process`; 2026-11-30 the
     binding outlived the deleted token, which was still sent and named as
     the `.env` one). What Disconnect cannot remove is the token Kazma
     started with (its `.env` or the system) or an App that still mints.
