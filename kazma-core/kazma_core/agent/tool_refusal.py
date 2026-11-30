@@ -1,8 +1,9 @@
 """A tool's refusal made before it changed anything.
 
 A mutating tool that fails after it was invoked leaves its effects unknown,
-and the effect journal (``agent/effect_journal.py``) ends the turn rather
-than risk repeating them. A refusal the tool makes from its arguments, its
+and the effect journal (``agent/effect_journal.py``) hands the model a note
+that the call must not be repeated. The turn continues so the model can
+finish another way and must answer. A refusal the tool makes from its arguments, its
 policy or a missing connection, BEFORE it writes, sends or starts anything,
 is not such a failure: nothing ran, the model can correct the call, and the
 turn goes on. Live 2026-10-18, twice: an approved ``shell_exec`` refused by

@@ -226,9 +226,12 @@ checkpoint, on `tool_effects.db` (WAL, synchronous FULL; carried in migration
 bundles and on the complete state volume). Identity binds tenant, thread,
 turn timestamp, iteration, provider call ID and tool; the request hash also
 binds arguments and workspace. A completed replay returns the recorded result;
-a started receipt, timeout or result-commit failure stops the turn with an
-honest assistant warning and no synthesis. Never reset an unknown receipt
-or enable whole-agent retries on this basis. Reads are not cached. Legacy
+a started receipt, timeout or result-commit failure is handed back to the
+model as a tool note: the call must not be repeated, a read-only way should
+be tried when one exists, and the turn must end with an answer that says
+what was found and what is missing (live 2026-11-30: a blocked browser fetch
+ended the turn with no answer). The receipt stays and is never replayed.
+Never reset an unknown receipt or enable whole-agent retries on this basis. Reads are not cached. Legacy
 states without thread/turn scope have no graph receipt. Direct IDE tool calls
 and in-process swarm tool loops now use the same receipt engine. The IDE HTTP
 boundary binds an `Idempotency-Key` to principal, tenant, payload and captured

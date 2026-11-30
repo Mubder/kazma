@@ -179,13 +179,11 @@ def test_approved_tools_actually_execute(harness: Harness) -> None:
 def test_failed_mutator_stops_before_followup_fixture_actions(
     harness: Harness, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An approved tool failure cannot be hidden by the scripted final answer.
+    """An approved tool failure is a note the model answers, not a hidden success.
 
     The failure comes AFTER the command started: an allowed command whose run
-    times out. "npm init -y" no longer serves -- since 2026-10-18 a command
-    the policy refuses is refused before anything runs, an ordinary error
-    the turn carries on from (agent/tool_refusal), and this test failed from
-    then on (found by bisecting, 2026-10-20)."""
+    times out. The script stops after that failure and says what was found
+    and what is missing. Later fixture writes do not run."""
     import subprocess
 
     from kazma_core.security import process_budget
@@ -194,12 +192,20 @@ def test_failed_mutator_stops_before_followup_fixture_actions(
         raise subprocess.TimeoutExpired(args, 30)
 
     monkeypatch.setattr(process_budget, "run_bounded_async", times_out)
+    harness.script.steps = harness.script.steps[:2]
     harness.script.steps[1].args = {"command": "git --version"}
+    harness.script.final = (
+        "Found the project file. Missing the rest of the scaffold: "
+        "the command's effects are unknown and the call must not be repeated."
+    )
     run = drive_turn(harness, "Set up the project scaffold.", [True] * 4, leg_timeout=120.0)
     assert _tools(run) == ["file_write", "shell_exec"]
     assert run.finished
-    assert "effects are unknown" in run.final_answer()
-    assert "Scaffold ready" not in run.final_answer()
+    answer = run.final_answer()
+    assert "Found the project file" in answer
+    assert "effects are unknown" in answer
+    assert "must not be repeated" in answer
+    assert "Scaffold ready" not in answer
     assert not os.path.exists(os.path.join(harness.data_dir, "src", "index.js"))
 
 

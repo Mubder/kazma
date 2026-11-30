@@ -75,4 +75,16 @@ tools:
     category: "git"
     prompt_chain:
       - "اعرض قائمة المشاكل المفتوحة لمتابعتها"
+  github_read:
+    arabic_name: "قراءة جيت هاب"
+    description: "Read GitHub with GET only. Use this for any GitHub question about a user, who they follow, who follows them, their stars, or their lists. path is an api.github.com path such as /users/NAME, /users/NAME/following, /users/NAME/followers, /users/NAME/starred, or /users/NAME/repos. max_pages defaults to 10 and is at most 20. Read-only: uses the GitHub account linked to this space. With no linked account the public API is unauthenticated (60 requests an hour). Do not open api.github.com in the browser."
+    category: "git"
+    prompt_chain:
+      - "اقرأ من جيت هاب المستخدمين والمتابعين والنجوم والقوائم"
+  github_follow_back:
+    arabic_name: "المتابعة المتبادلة"
+    description: "Compare a GitHub account's following and followers and return, computed in code, who they follow that does not follow back and who follows them that they do not follow back. Use this for any question about followers, following, or follow-backs. user is the login; leave it empty to use the GitHub account linked to this space. Read-only. With no linked account and no user, the linked login cannot be read (the public API allows 60 requests an hour)."
+    category: "git"
+    prompt_chain:
+      - "من أتابعهم ولا يتابعونني في جيت هاب"
 

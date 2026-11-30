@@ -954,6 +954,13 @@ class LocalToolRegistry:
                 )
                 await asyncio.to_thread(_record_procedural_outcome, tool_name, arguments, success=not _is_err)
                 payload: dict[str, Any] = {"content": content, "is_error": _is_err}
+                # Keep a described_error / safe_error past a hook that
+                # stringifies content, so the unknown-effect note can quote
+                # that one line and never the exception's text.
+                from kazma_core.errors import ErrorInfo
+
+                if isinstance(content, ErrorInfo):
+                    payload["safe_error"] = content
                 if _is_err and _read_only:
                     # A read that answered with an error changed nothing
                     # (a wrong path, a missing row): correctable, like a

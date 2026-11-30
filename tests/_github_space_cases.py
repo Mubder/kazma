@@ -157,6 +157,24 @@ def world(matrix: Matrix, *, connect_a: bool = True) -> Iterator[World]:
         patch.setattr(vault_mod, "get_vault", lambda: v)
         patch.setattr(auth, "get_request_principal",
                       lambda request: people.get(request.headers.get("x-matrix-person", "")))
+        async def pinned_stand_in(method: str, url: str, **kwargs: Any) -> httpx.Response:
+            from urllib.parse import urlsplit
+
+            headers = kwargs.get("headers") or {}
+            auth = str(headers.get("Authorization", ""))
+            token = auth.removeprefix("Bearer ").removeprefix("token ")
+            bound = scope.current_scope()
+            sent.append((bound.space_id if bound else None, token))
+            path = urlsplit(str(url)).path.rstrip("/")
+            if path.endswith("/following") or path.endswith("/followers"):
+                payload: Any = []
+            else:
+                payload = {"login": "octocat"}
+            return httpx.Response(200, json=payload)
+
+        import kazma_core.security.pinned_request as pinned_mod
+
+        patch.setattr(pinned_mod, "pinned_request", pinned_stand_in)
         patch.setattr(github_client.GitHubClient, "__aenter__", enter)
         patch.setattr(github_client, "resolve_repo", lambda cwd=None: ("octo", "planted-repo"))
         patch.setattr(git_identity, "get_app_installation_token", lambda: OWNER_APP_TOKEN)
@@ -371,6 +389,8 @@ _TOOL_CALLS: dict[str, dict[str, Any]] = {
     "github_comment_issue": {"number": 1, "body": "a comment of A's"},
     "github_create_pr": {"title": "a PR of A's", "body": "b", "head": "a-branch"},
     "github_merge_pr": {"number": 1},
+    "github_read": {"path": "/users/octocat"},
+    "github_follow_back": {},
 }
 
 #: What a GitHub tool answers in a space that has connected no account.

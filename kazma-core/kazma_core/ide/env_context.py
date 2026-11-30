@@ -77,6 +77,8 @@ _ANNOUNCED_TOOLS = (
     "git_pull",
     "github_create_pr",
     "github_list_issues",
+    "github_read",
+    "github_follow_back",
 )
 
 

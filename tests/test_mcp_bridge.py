@@ -594,9 +594,9 @@ class TestToolWorkerIntegration:
 
     @pytest.mark.asyncio
     async def test_worker_handles_tool_crash(self):
-        """A crashing mutator is contained and ends the turn with unknown effects."""
+        """A crashing mutator is a note. The turn stays open and the sibling still runs."""
         from kazma_core.agent.graph_builder import tool_worker_node
-        from kazma_core.agent.state import PendingToolCall, initial_supervisor_state
+        from kazma_core.agent.state import NodeName, PendingToolCall, initial_supervisor_state
         from kazma_core.tracing import KazmaTracer
 
         local = LocalToolRegistry(include_builtins=False)
@@ -627,6 +627,9 @@ class TestToolWorkerIntegration:
         # Calls already dispatched in this batch still report their results.
         assert "crasher" in results_by_id["tc_bad"]["content"]
         assert "effects are unknown" in results_by_id["tc_bad"]["content"].lower()
-        assert result["turn_failed"] is True
+        assert "must not be repeated" in results_by_id["tc_bad"]["content"]
+        assert "intentional crash" not in results_by_id["tc_bad"]["content"]
+        assert not result.get("turn_failed")
+        assert result["next_node"] == NodeName.SUPERVISOR
         assert results_by_id["tc_good"]["is_error"] is False
         assert results_by_id["tc_good"]["content"] == "ok"

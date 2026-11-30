@@ -320,6 +320,9 @@ TOOL_TIERS: dict[str, str] = {
     "git_diff": "read",
     "repository_metrics": "read",
     "github_list_issues": "read",
+    # A read of the linked account (or the public API). No card.
+    "github_read": "read",
+    "github_follow_back": "read",
     "knowledge_list_libraries": "read",
     "knowledge_search": "read",
     "mcp_get_prompt": "read",

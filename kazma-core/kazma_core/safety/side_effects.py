@@ -237,6 +237,10 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     "git_merge": (EffectKind.WRITE_FS, SemanticTier.HIGH, "mutate_fs", ()),
     "github_create_pr": (EffectKind.OUTBOUND, SemanticTier.HIGH, "send_outbound", ()),
     "github_merge_pr": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, "send_outbound", ()),
+    # Reads of the linked account. "follow" is not a read token, so without
+    # this profile github_follow_back would fail closed as unsafe.
+    "github_read": (EffectKind.READ, SemanticTier.NONE, None, ()),
+    "github_follow_back": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # install / delegate
     "install_python_packages": (EffectKind.EXEC, SemanticTier.CRITICAL, "exec", ()),
     "install_npm_packages": (EffectKind.EXEC, SemanticTier.CRITICAL, "exec", ()),

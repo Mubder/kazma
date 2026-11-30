@@ -722,9 +722,9 @@ class InProcessWorker(SwarmWorker):
                                     from kazma_core.safety.side_effects import is_read_only
 
                                     if not is_read_only(tc.name):
-                                        raise EffectUncertain(
-                                            "A mutating tool timed out. Its effects are unknown; inspect the target."
-                                        ) from None
+                                        from kazma_core.agent.effect_journal import unknown_effect_note
+
+                                        raise EffectUncertain(unknown_effect_note("swarm_timeout")) from None
                                     logger.error(
                                         "[InProcessWorker:%s] tool %s timed out",
                                         self.name, tc.name,
