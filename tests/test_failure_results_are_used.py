@@ -648,6 +648,12 @@ DECLARED: dict[tuple[str, str, str], str] = {
         "approvals panel and with /hitl, and the watchdog expires it",
     ("kazma-gateway/kazma_gateway/agent_handler/hitl.py", "_handle_hitl_resume_here",
      "gateway.GatewayManager.send"): _CHAT_REPLY,
+    ("kazma-gateway/kazma_gateway/agent_handler/hitl.py", "_chat_approval_stopped",
+     "gateway.GatewayManager.send"):
+        "why an approval given in chat was refused before anything was recorded (a follow list "
+        "cut at the card budget, a one-time tool's 'Approve for task'; moved out of "
+        "_handle_hitl_resume_here on 2026-11-30): " + _CHAT_REPLY + "; the card stays "
+        "decidable on the Web approvals panel",
     ("kazma-gateway/kazma_gateway/agent_handler/hitl.py", "_say_chat_gone",
      "gateway.GatewayManager.send"):
         _CHAT_REPLY + "; the decision's gate is ended by its chat's going away either way (the record says "
