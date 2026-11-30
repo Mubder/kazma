@@ -310,7 +310,9 @@
   the shortfall is printed with each question left out, and the first 40
   stay the set published on 21 Nov. Their answer conversations in Gulf
   Arabic and MSA, one store; each question asked in English, in Gulf Arabic
-  and in MSA. A cached translation is not asked again. `reading-check`
+  and in MSA. A cached translation is not asked again. A part whose JSON does
+  not parse is translated one message at a time; a cut, refused or empty reply
+  leaves that session uncached. `reading-check`
   writes a sheet of each new question, English and both Arabic wordings,
   outside the repository, and reads a reader's ok/wrong labels back into
   `parallel.json` as counts named with who read them). The data lives

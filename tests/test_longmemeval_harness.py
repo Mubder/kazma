@@ -349,6 +349,8 @@ class _Prompts:
         reply = self.replies.pop(0)
         if isinstance(reply, int):
             return "", {"error": reply}
+        if isinstance(reply, tuple):
+            return reply
         return reply, {"prompt_tokens": 2, "completion_tokens": 1}
 
 
@@ -383,16 +385,18 @@ def test_a_cached_translation_is_not_asked_again(lme):
     assert lme.translate_question("q3", oracle, held, again) is True
     assert "Kuwait" not in again.prompts[0] and held["questions"]["q3"]["question"] == "وين؟"
     assert held["questions"]["q3"]["question_msa"] == "أين؟"
-    # A cached session is not asked. A part that does not come back leaves it uncached.
+    # A cached session is not asked. A part whose JSON fails, and whose one
+    # message comes back empty, leaves the session uncached.
     class _Boom:
         def ask(self, prompt, *, max_tokens):
             raise AssertionError("a cached session was asked")
 
     assert lme.translate_session("s1", [{"role": "user", "content": "x"}], held, _Boom()) is False
-    broken = _Prompts(["not json", "still not", "no"])
+    broken = _Prompts(["not json", "still not", "no", ""])
     fresh: dict = {"sessions": {}, "usage": {}}
     assert lme.translate_session("s2", [{"role": "user", "content": "hello"}], fresh, broken) is True
-    assert "s2" not in fresh["sessions"] and len(broken.prompts) == 3
+    assert "s2" not in fresh["sessions"] and len(broken.prompts) == 4
+    assert "Reply with the translation alone" in broken.prompts[-1] and "hello" in broken.prompts[-1]
     done = _Prompts([json.dumps({"messages": ["مرحبا"]})])
     assert lme.translate_session("s2", [{"role": "user", "content": "hello", "has_answer": True}], fresh, done) is True
     assert fresh["sessions"]["s2"] == [{"role": "user", "content": "مرحبا", "has_answer": True}]
@@ -408,6 +412,165 @@ def test_a_cached_translation_is_not_asked_again(lme):
     lme._add_usage(usage, {"error": "transport", "prompt_tokens": 2, "ok": True})
     assert usage["usage"]["calls"] == 1 and usage["usage"]["prompt_tokens"] == 2
     assert "error" not in usage["usage"] and "ok" not in usage["usage"]
+
+
+def test_a_broken_json_part_is_translated_message_by_message(lme, capsys):
+    """A part whose JSON carries an unescaped quote fails every try
+    (``Expecting ',' delimiter``). Each message of that part is then
+    translated on its own — a user message under the Gulf rule, an assistant
+    message under the MSA rule — and the session is cached, the calls' usage
+    included.
+
+    Control: today's code stops after those JSON tries and leaves the session
+    uncached. A later try that does come back whole is kept, and those
+    messages are not asked alone. Only a part whose JSON failed is asked one
+    message at a time. Nothing of the messages is printed.
+    """
+    messages = [
+        {"role": "user", "content": "meet at five", "has_answer": True},
+        {"role": "assistant", "content": "I will remember."},
+    ]
+    assert lme._chunks(messages) == [[0, 1]]
+    broken = '{"messages": ["قال "خمسة"", "تم"]}'
+    with pytest.raises(json.JSONDecodeError, match="Expecting ',' delimiter"):
+        json.loads(broken)
+    gulf, msa = "الساعة خمسة", "سأتذكر ذلك."
+    chat = _Prompts([broken, broken, broken, gulf, msa])
+    held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-quote", messages, held, chat) is True
+    # Today's code leaves the session out of the cache here.
+    assert "s-quote" in held["sessions"]
+    assert held["sessions"]["s-quote"] == [
+        {"role": "user", "content": gulf, "has_answer": True},
+        {"role": "assistant", "content": msa},
+    ]
+    assert len(chat.prompts) == 5
+    assert chat.prompts[0] == chat.prompts[1] == chat.prompts[2]
+    assert "Reply with JSON only" in chat.prompts[0]
+    assert "meet at five" in chat.prompts[0] and "I will remember." in chat.prompts[0]
+    for prompt, role, text, other in (
+        (chat.prompts[3], "user", "meet at five", "I will remember."),
+        (chat.prompts[4], "assistant", "I will remember.", "meet at five"),
+    ):
+        assert "Reply with the translation alone" in prompt
+        assert "Reply with JSON only" not in prompt
+        assert "Gulf Arabic" in prompt and "Modern Standard Arabic" in prompt
+        assert f'"role": "{role}"' in prompt
+        assert text in prompt and other not in prompt
+    assert held["usage"]["calls"] == 5
+    assert held["usage"]["prompt_tokens"] == 10
+    assert held["usage"]["completion_tokens"] == 5
+    said = capsys.readouterr().out
+    for private in ("meet at five", "I will remember.", gulf, msa, "خمسة", broken):
+        assert private not in said
+
+    parsed = json.dumps({"messages": [gulf, msa]}, ensure_ascii=False)
+    retry = _Prompts([broken, parsed])
+    again: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-retry", messages, again, retry) is True
+    assert again["sessions"]["s-retry"][0]["content"] == gulf
+    assert again["sessions"]["s-retry"][1]["content"] == msa
+    assert again["sessions"]["s-retry"][0]["has_answer"] is True
+    assert len(retry.prompts) == 2
+    assert all("Reply with the translation alone" not in prompt for prompt in retry.prompts)
+    assert again["usage"]["calls"] == 2
+
+    long = "m" * lme._CHUNK_CHARS
+    split_messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    assert lme._chunks(split_messages) == [[0], [1]]
+    split = _Prompts([json.dumps({"messages": ["ألف"]}), broken, broken, broken, "ذيل"])
+    split_held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-split", split_messages, split_held, split) is True
+    assert split_held["sessions"]["s-split"] == [
+        {"role": "user", "content": "ألف", "has_answer": True},
+        {"role": "assistant", "content": "ذيل"},
+    ]
+    assert len(split.prompts) == 5
+    assert "Reply with JSON only" in split.prompts[0] and "Reply with the translation alone" not in split.prompts[0]
+    assert long in split.prompts[0] and "tail note" not in split.prompts[0]
+    assert split.prompts[1] == split.prompts[2] == split.prompts[3]
+    assert "tail note" in split.prompts[1] and long not in split.prompts[1]
+    assert "Reply with the translation alone" in split.prompts[4]
+    assert "tail note" in split.prompts[4] and long not in split.prompts[4]
+    assert '"role": "assistant"' in split.prompts[4]
+    assert split_held["usage"]["calls"] == 5
+    said = capsys.readouterr().out
+    for private in (long, "tail note", "ذيل", "ألف", "meet at five", gulf):
+        assert private not in said
+
+
+def test_a_cut_single_reply_leaves_the_session_uncached(lme, capsys):
+    """Control: a part that does not come back whole leaves the session
+    uncached, as today's code does when the JSON tries fail. A single reply
+    cut at the limit, refused, or empty is that same outcome. A cut on the
+    first message does not ask the rest. Nothing of the messages is printed.
+    """
+    messages = [
+        {"role": "user", "content": "meet at five", "has_answer": True},
+        {"role": "assistant", "content": "I will remember."},
+    ]
+    broken = '{"messages": ["قال "خمسة"", "تم"]}'
+    gulf = "الساعة خمسة"
+    bad_replies = (
+        ("cut", ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1})),
+        ("refused", 429),
+        ("empty", "  "),
+    )
+    for name, bad in bad_replies:
+        chat = _Prompts([broken, broken, broken, gulf, bad])
+        held: dict = {"sessions": {}, "usage": {}}
+        assert lme.translate_session("s-bad", messages, held, chat) is True, name
+        assert "s-bad" not in held["sessions"], name
+        assert len(chat.prompts) == 5, name
+        assert "Reply with the translation alone" in chat.prompts[3], name
+        assert "Reply with the translation alone" in chat.prompts[4], name
+        assert "meet at five" in chat.prompts[3] and "I will remember." in chat.prompts[4]
+        assert held["usage"]["calls"] == 5, name
+        if name == "cut":
+            assert held["usage"]["cut_at_limit"] == 1
+        said = capsys.readouterr().out
+        assert "a part did not come back whole" in said, name
+        for private in ("meet at five", "I will remember.", gulf, "نص مقطوع", "خمسة"):
+            assert private not in said, name
+
+    chat = _Prompts([
+        broken, broken, broken,
+        ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1}),
+        gulf,
+    ])
+    held = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-cut-first", messages, held, chat) is True
+    assert "s-cut-first" not in held["sessions"]
+    assert len(chat.prompts) == 4
+    assert "Reply with the translation alone" in chat.prompts[3]
+    assert held["usage"]["calls"] == 4
+    assert held["usage"]["cut_at_limit"] == 1
+    said = capsys.readouterr().out
+    assert "meet at five" not in said and "نص مقطوع" not in said and gulf not in said
+
+    # A part that parsed is not kept when a later part's single reply is cut.
+    long = "m" * lme._CHUNK_CHARS
+    split_messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    chat = _Prompts([
+        json.dumps({"messages": ["ألف"]}),
+        broken, broken, broken,
+        ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1}),
+    ])
+    held = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-split-cut", split_messages, held, chat) is True
+    assert "s-split-cut" not in held["sessions"]
+    assert len(chat.prompts) == 5
+    assert "Reply with JSON only" in chat.prompts[0] and long in chat.prompts[0]
+    assert "Reply with the translation alone" in chat.prompts[4] and "tail note" in chat.prompts[4]
+    assert held["usage"]["calls"] == 5
+    said = capsys.readouterr().out
+    assert long not in said and "tail note" not in said and "ألف" not in said and "نص مقطوع" not in said
 
 
 def test_qwen_turns_thinking_off_with_its_own_switch(lme):
