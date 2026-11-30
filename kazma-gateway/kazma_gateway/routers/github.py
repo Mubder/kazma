@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -130,14 +131,45 @@ def _redact_token(text: str | None, secret: str | None) -> str:
 _OWNERS_SPACE_ONLY = "owners_space_only"
 
 
+#: The process environment's GitHub values from before the first saved token
+#: was bound in this process (None: nothing bound). Disconnect puts them back.
+#: Live 2026-11-30: Disconnect deleted the saved token but its binding stayed,
+#: so the deleted token was still sent, named as the .env one.
+_ENV_BEFORE_SAVE: dict[str, str | None] | None = None
+_ENV_NAMES = ("GITHUB_TOKEN", "GITHUB_PAT")
+_ENV_LOCK = threading.Lock()
+
+
 def bind_github_token_to_process(token: str) -> None:
     """Bind GITHUB_TOKEN for this process only.
 
     Persistence is ConfigStore (vault-encrypts sensitive keys). Writing the
-    raw PAT into ``.env`` left a plaintext secret on disk (audit B8).
+    raw PAT into ``.env`` left a plaintext secret on disk (audit B8). The
+    values the environment had before the first binding are kept for
+    :func:`unbind_github_token_from_process`.
     """
-    os.environ["GITHUB_TOKEN"] = token
-    os.environ["GITHUB_PAT"] = token
+    global _ENV_BEFORE_SAVE
+    with _ENV_LOCK:
+        if _ENV_BEFORE_SAVE is None:
+            _ENV_BEFORE_SAVE = {name: os.environ.get(name) for name in _ENV_NAMES}
+        os.environ["GITHUB_TOKEN"] = token
+        os.environ["GITHUB_PAT"] = token
+
+
+def unbind_github_token_from_process() -> None:
+    """Put the environment back as it was before a saved token was bound:
+    the token Kazma started with (its .env or the system), or none. Nothing
+    when no token was bound in this process."""
+    global _ENV_BEFORE_SAVE
+    with _ENV_LOCK:
+        if _ENV_BEFORE_SAVE is None:
+            return
+        for name, value in _ENV_BEFORE_SAVE.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        _ENV_BEFORE_SAVE = None
 
 
 class AppConfigSaveRequest(BaseModel):
@@ -719,6 +751,9 @@ async def oauth_revoke() -> JSONResponse:
             from kazma_core.config_store import get_config_store
 
             get_config_store().set("git.bot_identity.enabled", "false", category="git")
+            # The saved token was also bound to this process (save_token):
+            # the environment goes back to what Kazma started with.
+            unbind_github_token_from_process()
         # Read after the deletes, in this same thread. ``connected`` is false
         # because this runs only when the deletes raised nothing, so the saved
         # sign-in is gone. What can remain is named, never returned.

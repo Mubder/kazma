@@ -29,7 +29,9 @@ Each with its test (the old rule as the negative control):
   `tests/test_file_search_names_first.py`.
 - **The Workspace GitHub card says where the token comes from**
   (`github_token_source`: the GitHub sign-in, a saved token, the GitHub App,
-  or the `GITHUB_TOKEN` in Kazma's `.env`). An environment token has no
+  or the `GITHUB_TOKEN` Kazma started with, from its `.env` or the system;
+  never a saved token, whose process binding Disconnect undoes). An
+  environment token has no
   Disconnect — it is removed in that file, then Kazma is reloaded — and Save
   a token stays visible, because a saved token is used instead. After
   Disconnect, a token that remains is named; the toast is not only

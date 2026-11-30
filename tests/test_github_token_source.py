@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -344,3 +345,83 @@ def test_the_catalog_names_the_source_in_both_languages() -> None:
     assert "repo" in TRANSLATIONS["workspace.pat_follow_scopes"]["ar"]
     assert "GITHUB_TOKEN" in TRANSLATIONS["workspace.gh_source_env"]["ar"]
     assert ".env" in TRANSLATIONS["workspace.gh_env_remove"]["ar"]
+
+
+# ── save, then Disconnect, through the real routes ─────────────────────
+# Live 2026-11-30 (the review of this branch): save_token also binds the PAT
+# to this process's GITHUB_TOKEN / GITHUB_PAT. Disconnect deleted the saved
+# key but left that binding, so the deleted token was still sent, and the
+# card named it as the .env token. Disconnect now puts the environment back
+# as it was before the save.
+
+
+def _save_then_revoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: str) -> dict[str, Any]:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.config_store import get_config_store
+    from kazma_core.security import vault as vault_mod
+    from kazma_gateway.routers import github
+    from kazma_gateway.routers.github_client import get_github_token
+
+    monkeypatch.setattr(github, "_ENV_BEFORE_SAVE", None)
+    monkeypatch.setenv("GITHUB_TOKEN", env)
+    monkeypatch.setenv("GITHUB_PAT", "")
+    monkeypatch.setenv("KAZMA_VAULT_KEY", "k" * 64)
+    vault = vault_mod.SecretVault(db_path=str(tmp_path / "vault.db"))
+    monkeypatch.setattr(vault_mod, "get_vault", lambda: vault)
+    monkeypatch.setattr("kazma_core.git_identity.get_app_installation_token", lambda: None)
+    store = get_config_store()
+    api = FastAPI()
+    api.include_router(github.router)
+    try:
+        with TestClient(api) as client:
+            saved = client.post("/api/github/token", json={"token": _PAT})
+            assert saved.status_code == 200, saved.text
+            in_use_after_save = get_github_token()
+            revoked = client.post("/api/github/oauth/revoke")
+            status = client.get("/api/github/oauth/status")
+        return {
+            "in_use_after_save": in_use_after_save,
+            "revoke": revoked.json(), "revoke_text": revoked.text,
+            "status": status.json(),
+            "in_use_after_revoke": get_github_token(),
+            "env_after": (os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_PAT")),
+        }
+    finally:
+        store.delete("connectors.github.token")
+        vault.close()
+
+
+def test_save_then_disconnect_with_an_env_token_goes_back_to_it(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    held = _save_then_revoke(tmp_path, monkeypatch, env=_ENV)
+    assert held["in_use_after_save"] == _PAT
+    assert held["in_use_after_revoke"] == _ENV
+    assert held["revoke"]["remaining_source"] == "environment"
+    assert held["status"]["source"] == "environment"
+    assert held["env_after"] == (_ENV, "")
+    _assert_no_token(held["revoke_text"], _PAT)
+    _assert_no_token(held["revoke_text"], _ENV)
+
+
+def test_save_then_disconnect_without_an_env_token_leaves_none(tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    held = _save_then_revoke(tmp_path, monkeypatch, env="")
+    assert held["in_use_after_save"] == _PAT
+    assert held["in_use_after_revoke"] == ""
+    assert held["revoke"]["remaining_source"] == ""
+    assert held["revoke"]["has_token"] is False
+    assert held["status"]["source"] == ""
+    assert held["env_after"] == ("", "")
+
+
+def test_control_without_the_unbind_the_deleted_token_stays_in_use(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Negative control: the binding left in place (the code before the fix)
+    keeps sending the deleted PAT and calls it the environment's."""
+    from kazma_gateway.routers import github
+
+    monkeypatch.setattr(github, "unbind_github_token_from_process", lambda: None)
+    held = _save_then_revoke(tmp_path, monkeypatch, env="")
+    assert held["in_use_after_revoke"] == _PAT
+    assert held["revoke"]["remaining_source"] == "environment"
