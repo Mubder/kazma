@@ -475,8 +475,18 @@ def _resolve_remind_act(
         if _first is None:
             return EffectDecision(decision="deny", reason=f"timing {_timing_arg!r} has no occurrence after now.",
                                   profile=profile, audit=audit)
-        _cons, _ = validate_timing_against_memory(
-            _first.isoformat(), memory_beliefs or [], user_text=user_text, request_at=request_at, zone=zone)
+        if is_recurring_request(user_text):
+            # The person asked, this turn, for something that repeats ("every
+            # Monday at 9", "كل اثنين"): the cadence is theirs, not a date the
+            # model claims for a remembered event, so there is nothing for the
+            # memory guard to catch. Live 2026-12-01: "every mon at 09:00" was
+            # refused as "not within 2 days of any stored date", and with no
+            # subject named the guard compares against every dated belief, so
+            # any stored date far from the first Monday refused it.
+            _cons = "user_asserted"
+        else:
+            _cons, _ = validate_timing_against_memory(
+                _first.isoformat(), memory_beliefs or [], user_text=user_text, request_at=request_at, zone=zone)
         if _cons == "conflict":
             return EffectDecision(
                 decision="deny",

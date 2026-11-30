@@ -360,3 +360,42 @@ def test_the_tool_signature_names_the_kinds():
     tree = ast.parse((ROOT / "kazma-skills/kazma_skills/native/task_scheduler_cron/tools.py").read_text(encoding="utf-8"))
     fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "schedule_task")
     assert [a.arg for a in fn.args.args] == ["timing", "prompt", "kind", "tools", "catchup_minutes"]
+
+
+# ── A repeat the person asked for is not checked against remembered dates ─
+# Live 2026-12-01: "every mon at 09:00" for a weekly GitHub report was refused,
+# "not within 2 days of any stored date". With no subject named, the memory
+# guard compares a first occurrence with every dated belief, so any stored
+# date far from the first Monday refused a cadence the operator asked for.
+
+_FAR_DATE = [{"predicate": "supergrok_heavy_reset", "object": "September 7, 2026"}]
+
+
+@pytest.mark.parametrize("user_text", [
+    "every Monday at 9am send me my GitHub follow-back report",
+    "كل اثنين الساعة 9 الصبح أرسل لي تقرير المتابعين في جيت هاب",
+])
+def test_a_repeat_the_person_asked_for_is_not_refused_by_a_stored_date(user_text, ops_db, monkeypatch):
+    _set_zone(monkeypatch, "Asia/Kuwait")
+    from kazma_core.safety.commitment import authorize_effect
+
+    request_at = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
+    d = authorize_effect("schedule_task", {"timing": "every mon at 09:00", "prompt": "x"},
+                         user_text=user_text, request_at=request_at, memory_beliefs=_FAR_DATE,
+                         thread_id="t-repeat", turn_id="turn1")
+    assert d.decision == "allow", d.reason
+    assert d.rewritten_args is None
+
+
+def test_control_a_repeat_the_person_did_not_ask_for_is_still_checked(ops_db, monkeypatch):
+    """A bare "yes" names no repeat: the model's recurrence still meets the
+    guard, and a stored date it is far from still refuses it."""
+    _set_zone(monkeypatch, "Asia/Kuwait")
+    from kazma_core.safety.commitment import authorize_effect
+
+    request_at = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
+    d = authorize_effect("schedule_task", {"timing": "every mon at 09:00", "prompt": "x"},
+                         user_text="yes", request_at=request_at, memory_beliefs=_FAR_DATE,
+                         thread_id="t-repeat-yes", turn_id="turn1")
+    assert d.decision == "deny"
+    assert "conflicts with memory" in d.reason
