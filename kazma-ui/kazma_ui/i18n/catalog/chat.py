@@ -1436,6 +1436,22 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نفّذ على X",
         "en": "Run on X",
     },
+    "chat.hitl_public_github_follow": {
+        "ar": "متابعة مستخدمي جيت هاب هؤلاء — قد يراها الآخرون",
+        "en": "Follow these GitHub users — others may see it",
+    },
+    "chat.hitl_public_github_follow_btn": {
+        "ar": "تابع",
+        "en": "Follow",
+    },
+    "chat.hitl_public_github_unfollow": {
+        "ar": "إلغاء متابعة مستخدمي جيت هاب هؤلاء — قد يراها الآخرون",
+        "en": "Unfollow these GitHub users — others may see it",
+    },
+    "chat.hitl_public_github_unfollow_btn": {
+        "ar": "ألغِ المتابعة",
+        "en": "Unfollow",
+    },
     "chat.hitl_public_note": {
         "ar": "هذا إجراء عام يُطلب له تأكيدك في كل مرة. اقرأ النص أعلاه قبل أن تجيب.",
         "en": "This is a public action and asks you every time. Read the text above before you answer.",

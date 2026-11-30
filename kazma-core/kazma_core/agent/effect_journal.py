@@ -229,6 +229,20 @@ class _EffectJournal:
                         "The effect result could not be committed; verify its target before retrying."
                     )
 
+    def release_known(self, effect_id: str) -> bool:
+        """Drop a completed receipt so a later deliberate act can run.
+
+        A started row is an unknown outcome and is never deleted. Returns
+        whether a completed row was removed.
+        """
+        with closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM tool_effects WHERE effect_id = ? AND state = 'completed'",
+                    (effect_id,),
+                )
+                return int(cur.rowcount or 0) == 1
+
     def inspect(
         self, thread_id: str, *, limit: int = 200,
         turn_ids: list[str] | None = None, space: str | None = None,

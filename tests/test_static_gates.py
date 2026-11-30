@@ -2788,6 +2788,9 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         # GitHub's own JSON: users, followers, stars, lists.
         "github_read": True,
         "github_follow_back": True,
+        # The receipt is Kazma's own per-login statuses, not GitHub's body.
+        "github_follow": False,
+        "github_unfollow": False,
     },
     "kazma-skills/kazma_skills/native/database_client/tools.py": {
         "inspect_db_schema": True,

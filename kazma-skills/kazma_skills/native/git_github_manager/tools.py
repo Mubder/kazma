@@ -1300,10 +1300,14 @@ def _env_token() -> str:
     return owners_environment("GITHUB_TOKEN")
 
 
-_NO_ACCOUNT = (
-    "Error: this space has no GitHub account connected. Connect one on the Workspace page "
-    "(a token, or Sign in with GitHub); the GitHub tools refuse here until then."
-)
+def _load_no_account() -> str:
+    """The one no-account sentence, shared with the follow tools."""
+    from kazma_core.safety.github_follow import NO_ACCOUNT
+
+    return NO_ACCOUNT
+
+
+_NO_ACCOUNT = _load_no_account()
 
 
 def _no_account_here(client: Any) -> None:
@@ -1706,9 +1710,11 @@ async def github_follow_back(user: str = "") -> str:
     ``user`` is the login. Leave it empty to use the GitHub account linked
     to this space. Also returns who follows that account that it does not
     follow back. Both lists are sorted. Use this for any question about
-    followers, following, or who does not follow back. Read-only. With no
-    linked account and no user, the linked login cannot be read; the public
-    API allows 60 requests an hour.
+    followers, following, or who does not follow back. Read-only: when some
+    do not follow back it may suggest unfollowing that count, and it never
+    follows or unfollows anyone. That suggestion asks for approval on its
+    own call. With no linked account and no user, the linked login cannot
+    be read; the public API allows 60 requests an hour.
     """
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
@@ -1729,6 +1735,8 @@ async def github_follow_back(user: str = "") -> str:
     )
     complete = following_done and followers_done
     not_back, not_followed = _diff_logins(following, followers)
+    from kazma_core.safety.github_follow import next_step_lines
+
     lines = [
         _account_line(token),
         "Compared following and followers for " + login + " in code.",
@@ -1736,6 +1744,7 @@ async def github_follow_back(user: str = "") -> str:
         "followers: " + str(len(followers)),
         "follows that do not follow back: " + str(len(not_back)),
         "followed by accounts it does not follow: " + str(len(not_followed)),
+        *next_step_lines(len(not_back)),
     ]
     if not complete:
         lines.append(
@@ -1757,3 +1766,122 @@ async def github_follow_back(user: str = "") -> str:
         _scrub("\n".join(lines), token),
         format_untrusted_block(_scrub(body, token), source="github:follow-back"),
     )
+
+
+def _follow_url(login: str) -> str:
+    return _API_ORIGIN + "/user/following/" + quote(login, safe="")
+
+
+def _user_url(login: str) -> str:
+    return _API_ORIGIN + "/users/" + quote(login, safe="")
+
+
+async def _exchange(method: str, url: str, token: str) -> int | None:
+    """The HTTP status, or None when no response arrived."""
+    from kazma_core.security.pinned_request import pinned_request
+    from kazma_core.web_acquire.result import AcquisitionError
+
+    try:
+        response = await pinned_request(
+            method, url, headers=_github_headers(token), timeout=20.0,
+        )
+    except (AcquisitionError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
+        logger.warning(
+            "[github] %s %s failed (%s)", method, _safe_path(url, token), type(exc).__name__,
+        )
+        return None
+    status = int(response.status_code)
+    logger.info("[github] %s %s status=%s", method, _safe_path(url, token), status)
+    return status
+
+
+async def _act_one(action: str, login: str, token: str) -> str:
+    """One login's status. A write is journaled immediately before it is sent.
+
+    An unknown outcome leaves the receipt started and is not retried. A
+    known outcome is recorded and released so a later deliberate call can run.
+    """
+    from kazma_core.safety.github_follow import LOGIN_RE, admit_write, complete_known
+
+    if not LOGIN_RE.fullmatch(login):
+        return "failed"
+    relation = await _exchange("GET", _follow_url(login), token)
+    if relation is None or relation in (401, 403) or relation >= 500:
+        return "failed"
+    if action == "follow" and relation == 204:
+        return "already"
+    if action == "unfollow" and relation == 404:
+        exists = await _exchange("GET", _user_url(login), token)
+        if exists == 404:
+            return "not found"
+        if exists is not None and 200 <= exists < 300:
+            return "already"
+        return "failed"
+    writing = (
+        (action == "follow" and relation == 404)
+        or (action == "unfollow" and relation == 204)
+    )
+    if not writing:
+        return "failed"
+    if not await admit_write(action, login):
+        return "failed"
+    method = "PUT" if action == "follow" else "DELETE"
+    outcome = await _exchange(method, _follow_url(login), token)
+    if outcome is None or outcome >= 500:
+        return "failed"
+    if 200 <= outcome < 300:
+        status = "followed" if action == "follow" else "unfollowed"
+    elif outcome == 404:
+        status = "not found"
+    else:
+        status = "failed"
+    await complete_known(action, login, status)
+    return status
+
+
+async def _change_follows(action: str, users: list[str]) -> str:
+    from kazma_core.safety.github_follow import (
+        NO_ACCOUNT,
+        linked_token,
+        permission_sentence,
+        prepare_logins,
+        render_receipt,
+    )
+
+    plan, problem = prepare_logins(users)
+    if problem or plan is None:
+        raise RefusedBeforeEffect(problem or NO_ACCOUNT)
+    token = await asyncio.to_thread(linked_token)
+    if not token:
+        raise RefusedBeforeEffect(NO_ACCOUNT)
+    blocked = await permission_sentence(token)
+    if blocked:
+        raise RefusedBeforeEffect(blocked)
+    rows: list[tuple[str, str]] = []
+    for login in plan.act:
+        rows.append((login, await _act_one(action, login, token)))
+    for login in plan.held:
+        rows.append((login, "refused"))
+    return _scrub(render_receipt(action, rows), token)
+
+
+async def github_follow(users: list[str]) -> str:
+    """Follow GitHub users with the account linked to this space.
+
+    ``users`` is one login or many. Asks you to approve the whole list
+    first, on your own channel; nothing is followed until you approve.
+    One card names every login. At most 100 logins are followed per call;
+    the rest are refused and named.
+    """
+    return await _change_follows("follow", users)
+
+
+async def github_unfollow(users: list[str]) -> str:
+    """Unfollow GitHub users with the account linked to this space.
+
+    ``users`` is one login or many. Asks you to approve the whole list
+    first, on your own channel; nothing is unfollowed until you approve.
+    One card names every login. At most 100 logins are unfollowed per call;
+    the rest are refused and named.
+    """
+    return await _change_follows("unfollow", users)

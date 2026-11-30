@@ -3681,6 +3681,8 @@
     x_delete_post: [['hitl_public_x_delete_post', 'Delete a post from X — can’t be undone'], ['hitl_public_x_delete_post_btn', 'Delete post']],
     x_cancel_scheduled_post: [['hitl_public_x_cancel_scheduled_post', 'Cancel a scheduled X post'], ['hitl_public_x_cancel_scheduled_post_btn', 'Cancel scheduled post']],
     x_api_act: [['hitl_public_x_api_act', 'Act on X with your account — others may see it'], ['hitl_public_x_api_act_btn', 'Run on X']],
+    github_follow: [['hitl_public_github_follow', 'Follow these GitHub users — others may see it'], ['hitl_public_github_follow_btn', 'Follow']],
+    github_unfollow: [['hitl_public_github_unfollow', 'Unfollow these GitHub users — others may see it'], ['hitl_public_github_unfollow_btn', 'Unfollow']],
   };
 
   // The public action a card asks about: its labels, or null.
@@ -7953,7 +7955,47 @@
     return '<div class="hitl-diff" role="region" aria-label="Patch preview">' + lines + '</div>';
   }
 
+  // The login list is the decision (kazma_core.safety.github_follow.card_lines).
+  // Same words, same cap, on every card. An invalid login returns null:
+  // that call is refused before a card is shown.
+  var GITHUB_FOLLOW_CAP = 100;
+  var GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+  function formatGithubFollowArgs(tool, args) {
+    if (tool !== 'github_follow' && tool !== 'github_unfollow') return null;
+    if (!args || typeof args !== 'object' || !Array.isArray(args.users)) return null;
+    var seen = {};
+    var act = [];
+    var held = [];
+    for (var i = 0; i < args.users.length; i++) {
+      var raw = args.users[i];
+      if (typeof raw !== 'string') return null;
+      var login = raw.trim();
+      if (!GITHUB_LOGIN.test(login)) return null;
+      var key = login.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      if (act.length < GITHUB_FOLLOW_CAP) act.push(login);
+      else held.push(login);
+    }
+    if (!act.length) return null;
+    var lines = [];
+    if (tool === 'github_follow') {
+      lines.push('Will follow these logins: / ستتم متابعة هذه الحسابات:');
+    } else {
+      lines.push('Will unfollow these logins: / ستُلغى متابعة هذه الحسابات:');
+    }
+    for (var a = 0; a < act.length; a++) lines.push('- ' + act[a]);
+    if (held.length) {
+      lines.push('Will not change these logins (over the limit of 100): / لن تُغيَّر هذه الحسابات (تجاوزت حد 100):');
+      for (var h = 0; h < held.length; h++) lines.push('- ' + held[h]);
+    }
+    return lines.join('\n');
+  }
+
   function formatApprovalArgs(tool, args) {
+    var listed = formatGithubFollowArgs(tool, args);
+    if (listed != null) return listed;
     var text = formatPatchPreview(tool, args);
     if (text == null) {
       try {

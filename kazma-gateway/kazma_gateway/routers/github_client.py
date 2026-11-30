@@ -435,9 +435,12 @@ class GitHubClient:
 
 _OAUTH_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 _OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
-# ``repo`` scope grants read of public + private repos (no public-only
-# scope exists for OAuth Apps; ``repo`` is the private-read enabler).
-_OAUTH_SCOPE = "repo"
+# ``repo`` reads public and private repositories (no public-only scope
+# exists for OAuth Apps). ``user:follow`` is follow and unfollow. The
+# parent ``user`` scope is not requested: it also grants email and profile.
+# A token linked before this change has only ``repo`` until the account
+# is re-linked on the Workspace page.
+_OAUTH_SCOPE = "repo user:follow"
 
 
 def get_oauth_client_id() -> str:

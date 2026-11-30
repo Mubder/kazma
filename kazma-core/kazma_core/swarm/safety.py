@@ -104,6 +104,8 @@ _ALWAYS_HITL_FALLBACK: frozenset[str] = frozenset({
     "x_schedule_post",
     "x_cancel_scheduled_post",
     "x_api_act",
+    "github_follow",
+    "github_unfollow",
     "request_path_access",
     "vault_retrieve",
     "vault_store",

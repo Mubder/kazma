@@ -83,8 +83,20 @@ tools:
       - "اقرأ من جيت هاب المستخدمين والمتابعين والنجوم والقوائم"
   github_follow_back:
     arabic_name: "المتابعة المتبادلة"
-    description: "Compare a GitHub account's following and followers and return, computed in code, who they follow that does not follow back and who follows them that they do not follow back. Use this for any question about followers, following, or follow-backs. user is the login; leave it empty to use the GitHub account linked to this space. Read-only. With no linked account and no user, the linked login cannot be read (the public API allows 60 requests an hour)."
+    description: "Compare a GitHub account's following and followers and return, computed in code, who they follow that does not follow back and who follows them that they do not follow back. Use this for any question about followers, following, or follow-backs. user is the login; leave it empty to use the GitHub account linked to this space. Read-only: it may suggest unfollowing that count, and it never follows or unfollows anyone. That suggestion asks for approval on its own call. With no linked account and no user, the linked login cannot be read (the public API allows 60 requests an hour)."
     category: "git"
     prompt_chain:
       - "من أتابعهم ولا يتابعونني في جيت هاب"
+  github_follow:
+    arabic_name: "متابعة حسابات جيت هاب"
+    description: "Follow GitHub users with the account linked to this space. users is one login or many. Asks you to approve the whole list first, on your own channel; nothing is followed until you approve. One card names every login. At most 100 logins are followed per call; the rest are refused and named."
+    category: "git"
+    prompt_chain:
+      - "تابع هذه الحسابات في جيت هاب بعد موافقتي"
+  github_unfollow:
+    arabic_name: "إلغاء متابعة حسابات جيت هاب"
+    description: "Unfollow GitHub users with the account linked to this space. users is one login or many. Asks you to approve the whole list first, on your own channel; nothing is unfollowed until you approve. One card names every login. At most 100 logins are unfollowed per call; the rest are refused and named."
+    category: "git"
+    prompt_chain:
+      - "ألغِ متابعة هذه الحسابات في جيت هاب بعد موافقتي"
 

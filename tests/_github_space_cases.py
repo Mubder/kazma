@@ -391,6 +391,8 @@ _TOOL_CALLS: dict[str, dict[str, Any]] = {
     "github_merge_pr": {"number": 1},
     "github_read": {"path": "/users/octocat"},
     "github_follow_back": {},
+    "github_follow": {"users": ["octocat"]},
+    "github_unfollow": {"users": ["octocat"]},
 }
 
 #: What a GitHub tool answers in a space that has connected no account.

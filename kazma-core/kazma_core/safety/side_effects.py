@@ -241,6 +241,12 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # this profile github_follow_back would fail closed as unsafe.
     "github_read": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "github_follow_back": (EffectKind.READ, SemanticTier.NONE, None, ()),
+    # Follow and unfollow are outward writes in the owner's name. One card
+    # lists every login (ALWAYS_HITL_TOOLS). act is None: the logins are not
+    # chat recipients, so the outbound allowlist does not judge them.
+    # CRITICAL keeps them out of swarm workers.
+    "github_follow": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, None, ()),
+    "github_unfollow": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, None, ()),
     # install / delegate
     "install_python_packages": (EffectKind.EXEC, SemanticTier.CRITICAL, "exec", ()),
     "install_npm_packages": (EffectKind.EXEC, SemanticTier.CRITICAL, "exec", ()),

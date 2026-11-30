@@ -521,6 +521,14 @@ def _format_args_for_approval(
     """
     import json
 
+    from kazma_core.safety.github_follow import approval_text
+
+    # The login list is the decision. Cutting it at the chat budget would
+    # hide logins the card is asking the owner to follow or unfollow.
+    listed = approval_text(str(tool or ""), args)
+    if listed is not None:
+        return listed
+
     preview = _format_patch_preview(tool, args)
     if preview is None:
         preview = _format_content_preview(tool, args)

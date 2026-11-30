@@ -79,6 +79,8 @@ _ANNOUNCED_TOOLS = (
     "github_list_issues",
     "github_read",
     "github_follow_back",
+    "github_follow",
+    "github_unfollow",
 )
 
 

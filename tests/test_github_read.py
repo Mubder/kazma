@@ -68,7 +68,10 @@ async def test_pages_are_followed_to_the_end_and_capped(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_follow_back_diff_folds_case(monkeypatch):
+    methods: list[str] = []
+
     async def fake(method, url, *, headers=None, **kwargs):
+        methods.append(method.upper())
         path = urlsplit(url).path.rstrip("/")
         if path.endswith("/following"):
             body = [{"login": "Alice"}, {"login": "Bob"}]
@@ -86,6 +89,9 @@ async def test_follow_back_diff_folds_case(monkeypatch):
     assert '"followers_count":2' in result
     assert '"complete":true' in result
     assert "alice" not in result.casefold()
+    assert "unfollow these 1" in result
+    assert "هذه القراءة لم تغيّر شيئا" in result
+    assert methods and set(methods) == {"GET"}
 
 
 @pytest.mark.asyncio
