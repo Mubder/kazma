@@ -421,7 +421,7 @@ def test_control_without_the_unbind_the_deleted_token_stays_in_use(tmp_path: Pat
     keeps sending the deleted PAT and calls it the environment's."""
     from kazma_gateway.routers import github
 
-    monkeypatch.setattr(github, "unbind_github_token_from_process", lambda: None)
+    monkeypatch.setattr(github, "_unbind_github_token_from_process", lambda: None)
     held = _save_then_revoke(tmp_path, monkeypatch, env="")
     assert held["in_use_after_revoke"] == _PAT
     assert held["revoke"]["remaining_source"] == "environment"
