@@ -485,8 +485,36 @@ def _parallel_lines(report: dict) -> list[str]:
     if reading:
         lines.append(f"Checked by reading ({reading.get('read_by')}): {reading.get('ok')} ok, "
                      f"{reading.get('wrong')} wrong, of {reading.get('n')} new questions.")
+    target = _parallel_target_line(overall, columns)
+    if target:
+        lines.append(target)
     lines.append("")
     return lines
+
+
+def _parallel_target_line(overall: dict, columns: list[tuple[str, str]]) -> str:
+    """The plan's target for answer shown: each wording, and how far apart.
+
+    A wording at or above the target is met. The wordings are within the
+    spread when the printed percentages are at most that many points apart.
+    A wording or a spread that misses is said as not met."""
+    shown: list[tuple[str, float]] = []
+    for lang, name in columns:
+        rate = overall.get(f"{lang}_evidence_turn")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)):
+            continue
+        shown.append((name, float(rate)))
+    if not shown:
+        return ""
+    points = [float(f"{rate * 100:.1f}") for _name, rate in shown]
+    parts = [f"{name} {_pct(rate)} is {'met' if rate >= PARALLEL_TARGET else 'not met'}"
+             for name, rate in shown]
+    spread = round(max(points) - min(points), 1)
+    within = "met" if spread <= PARALLEL_WITHIN_POINTS else "not met"
+    return (f"The plan's target is at least {_pct(PARALLEL_TARGET)} in each wording, within "
+            f"{PARALLEL_WITHIN_POINTS:.0f} points. " + ". ".join(parts) + ". "
+            f"The wordings are {spread:.1f} points apart, so within {PARALLEL_WITHIN_POINTS:.0f} points "
+            f"is {within}.")
 
 
 def _longmemeval(folder: Path) -> list[str]:
@@ -583,6 +611,10 @@ LME_REPORT_WRITTEN = "answers_report_w9.json"
 LOCOMO = ROOT / "tests" / "fixtures" / "locomo" / "answers.json"
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
+#: The memory plan's target for the parallel set: answer shown, each wording
+#: at least this, and the wordings within this many points of each other.
+PARALLEL_TARGET = 0.95
+PARALLEL_WITHIN_POINTS = 3.0
 _W9_CONDITIONS = {
     "kazma": "Kazma's recall (its memory as Kazma writes it)",
     "kazma_episodes": "Kazma's recall on the conversations alone",

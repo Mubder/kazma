@@ -326,11 +326,17 @@
   result files (`retrieval.json`, `answers.json`, `parallel.json`) hold ids
   and scores only, and the benchmarks page prints them, refusing an
   end-to-end run without its two baselines and a parallel run that does
-  not count its unanswered questions (each rate names its denominator). Measured: answer shown 91.5 %;
+  not count its unanswered questions (each rate names its denominator). A grown
+  parallel run says the plan's target (at least 95 % in each wording, the
+  wordings within 3 points) as met or not met for each wording and for the
+  spread. Measured: answer shown 91.5 %;
   answered 0.47 from the block, 0.77 read whole, 0.72 from the history cut
   to fit (440,000 characters; since 22 Nov `FULL_MAX_CHARS` is None, the
   reader's window holds the longest history, and the page names a cut run
-  "History cut to fit"), 0.94 oracle; Arabic 87.5 % against English 85.0 %. On dev (22 Nov) Kazma's
+  "History cut to fit"), 0.94 oracle; the parallel set, answer shown English
+  91.7 %, Gulf Arabic 89.5 % and MSA 85.6 % of 181 (one question left out by
+  the content filter; the plan's target, at least 95 % each and within 3
+  points, is not met). On dev (22 Nov) Kazma's
   recall shows the answer's round for 90.2 % and every answering
   conversation for 82.0 % (4.5 memories, 1,080 tokens median). The plain
   baselines are measured at its size too (`plain_scores`: whole rounds

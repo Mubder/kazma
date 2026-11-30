@@ -294,10 +294,13 @@ def _published_parallel_ids() -> list[str]:
 
 
 def test_the_parallel_set_keeps_the_published_forty_and_names_the_shortfall(lme, capsys):
-    """200, drawn as the 40 were. The published ids stay the prefix. A set
-    that cannot fill 200 says which questions were left out, and why."""
-    published = _published_parallel_ids()
+    """200, drawn as the 40 were. The published ids stay the prefix of the
+    committed run and of a later draw. A set that cannot fill 200 says which
+    questions were left out, and why."""
+    measured = _published_parallel_ids()
+    published = measured[:lme.PARALLEL_KEPT]
     assert len(published) == lme.PARALLEL_KEPT == 40 and lme.PARALLEL_SIZE == 200
+    assert len(measured) == 181 and measured[:40] == published
     oracle = {q: {"question_type": "multi-session"} for q in published}
     oracle["pref"] = {"question_type": "single-session-preference"}
     oracle["new-one"] = {"question_type": "temporal-reasoning"}
@@ -943,14 +946,17 @@ def test_the_reading_sheet_is_the_new_questions_and_labels_become_counts(lme, tm
 
 
 def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_unanswered():
-    """The measured file (40 questions, no unanswered count) still prints the
-    English and Arabic table. A later run without that count is refused. With
-    the count, every rate names how many it is out of."""
+    """A report in the published forty's shape still prints the English and
+    Arabic table, with no denominator and no target. A later run without an
+    unanswered count is refused. With the count, every rate names how many it
+    is out of, and the plan's target is met or not met for each wording."""
     page = _page()
-    published = json.loads((REPO / "tests" / "fixtures" / "longmemeval" / "parallel.json").read_text(encoding="utf-8"))
+    published = {"questions": 40, "sessions": 84, "overall": {
+        "en_evidence_turn": 0.85, "en_answer_session": 0.975,
+        "ar_evidence_turn": 0.875, "ar_answer_session": 0.975}}
     text = "\n".join(page._parallel_lines(published))
     assert "85.0 %" in text and "87.5 %" in text and "| | English | Arabic |" in text
-    assert "(of " not in text and "sample's questions" in text
+    assert "(of " not in text and "sample's questions" in text and "not met" not in text
     grown = {**published, "questions": 182}
     with pytest.raises(SystemExit, match="unanswered"):
         page._parallel_lines(grown)
@@ -976,6 +982,19 @@ def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_una
     assert "2 rounds' deep pass failed." in shown
     assert "Checked by reading (Grok): 2 ok, 1 wrong, of 3 new questions." in shown
     assert "Across several conversations (3)" in shown
+    assert "English 100.0 % is met" in shown and "Gulf Arabic 100.0 % is met" in shown
+    assert "MSA 50.0 % is not met" in shown and "within 3 points is not met" in shown
+    # Control: every wording at the target, and within 3 points, is met.
+    met = {**report, "overall": {**report["overall"], "en_evidence_turn": 0.96, "ar_evidence_turn": 0.97,
+                                 "msa_evidence_turn": 0.95}}
+    met_text = "\n".join(page._parallel_lines(met))
+    assert "not met" not in met_text and "within 3 points is met" in met_text
+    # One wording short of the target, the others inside 3 points: only that wording is not met.
+    one = {**report, "overall": {**report["overall"], "en_evidence_turn": 0.96, "ar_evidence_turn": 0.96,
+                                 "msa_evidence_turn": 0.94}}
+    one_text = "\n".join(page._parallel_lines(one))
+    assert "MSA 94.0 % is not met" in one_text and "within 3 points is met." in one_text
+    assert "within 3 points is not met" not in one_text
     quiet = {**report, "unanswered": {"en": 0, "ar": 0, "msa": 0}, "deep_failed": 0}
     quiet_text = "\n".join(page._parallel_lines(quiet))
     assert "Every question was scored in every wording." in quiet_text and "deep pass" not in quiet_text
@@ -984,6 +1003,28 @@ def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_una
     no_msa = {**report, "overall": {k: v for k, v in report["overall"].items() if not k.startswith("msa_")}}
     no_msa_text = "\n".join(page._parallel_lines(no_msa))
     assert "| | English | Gulf Arabic |" in no_msa_text and "| MSA |" not in no_msa_text
+
+
+def test_the_committed_parallel_run_names_its_count_its_exclusion_and_the_missed_target():
+    """The published parallel file is the dev run: 181 measured, one left out
+    by the content filter, each wording out of 181, and the plan's target
+    not met where the rate or the spread misses it."""
+    page = _page()
+    published = json.loads((REPO / "tests" / "fixtures" / "longmemeval" / "parallel.json").read_text(encoding="utf-8"))
+    assert published["questions"] == 181 and len(published["results"]) == 181
+    assert published["left_out"]["n"] == 1
+    assert published["left_out"]["ids"] == ["561fabcd"]
+    assert published["left_out"]["ids"][0] not in {row["id"] for row in published["results"]}
+    text = "\n".join(page._parallel_lines(published))
+    assert "181 of dev's answerable questions" in text
+    assert "91.7 % (of 181)" in text and "89.5 % (of 181)" in text and "85.6 % (of 181)" in text
+    assert ("1 question was left out: the provider's content filter refused to translate one of its "
+            "conversations (561fabcd).") in text
+    assert "English 91.7 % is not met" in text
+    assert "Gulf Arabic 89.5 % is not met" in text
+    assert "MSA 85.6 % is not met" in text
+    assert "within 3 points is not met" in text
+    assert "18 short of 200" in text and "6 with no answer" in text and "12 preferences" in text
 
 
 # ── The instrument checked (the memory plan's W0) ───────────────────────────

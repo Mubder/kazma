@@ -122,12 +122,24 @@ Recall took 26.0 ms (median) on these stores.
 
 The reader was sent about 1,017 tokens a question from Kazma's recall, 2,214 with its conversations read whole, 96,356 for the history cut to 440,000 characters (its oldest conversations left out) and 6,306 for the oracle. Scores from different readers are not comparable: compare the columns with each other.
 
-**The same memories in English and Arabic**: 40 of the sample's questions and the 84 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by a model, kept outside the repository). Each question is asked in its language.
+**The same memories in English and Arabic**: 181 of dev's answerable questions and the 358 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by deepseek-flash, qwen3.7-plus, kept outside the repository). Each question is asked in English, in Gulf Arabic and in Modern Standard Arabic. Dev has 182 such questions, 18 short of 200 (6 with no answer, 12 preferences); the first 40 stay the published set. Recall uses BAAI/bge-m3; there is no reading model. The wordings are each other's baselines.
 
-| | English | Arabic |
-|---|---|---|
-| Answer shown | 85.0 % | 87.5 % |
-| From the right conversation | 97.5 % | 97.5 % |
+| | English | Gulf Arabic | MSA |
+|---|---|---|---|
+| Answer shown | 91.7 % (of 181) | 89.5 % (of 181) | 85.6 % (of 181) |
+| From the right conversation | 92.3 % (of 181) | 88.9 % (of 181) | 86.2 % (of 181) |
+
+| Question | English shown | Gulf Arabic shown | MSA shown |
+|---|---|---|---|
+| Something the user said (27) | 96.3 % (of 27) | 96.3 % (of 27) | 85.2 % (of 27) |
+| Something Kazma said (22) | 81.8 % (of 22) | 77.3 % (of 22) | 68.2 % (of 22) |
+| A fact that changed (30) | 96.7 % (of 30) | 96.7 % (of 30) | 100.0 % (of 30) |
+| When something happened (52) | 88.5 % (of 52) | 82.7 % (of 52) | 80.8 % (of 52) |
+| Across several conversations (50) | 94.0 % (of 50) | 94.0 % (of 50) | 90.0 % (of 50) |
+
+Every question was scored in every wording.
+1 question was left out: the provider's content filter refused to translate one of its conversations (561fabcd).
+The plan's target is at least 95.0 % in each wording, within 3 points. English 91.7 % is not met. Gulf Arabic 89.5 % is not met. MSA 85.6 % is not met. The wordings are 6.1 points apart, so within 3 points is not met.
 
 ### The dev split {#longmemeval-dev}
 

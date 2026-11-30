@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## The English and Arabic parallel set, measured (2026-12-01)
+
+- Dev's answerable questions, translated by qwen3.7-plus with thinking off
+  (the first 40 stay the set translated by deepseek-flash). 181 questions
+  measured; one (561fabcd) left out because the provider's content filter
+  refused to translate one of its conversations. Answer shown: English
+  91.7 % (of 181), Gulf Arabic 89.5 % (of 181), MSA 85.6 % (of 181). The
+  plan's target, at least 95 % in each wording and within 3 points, is not
+  met. Dev is 18 short of 200 (6 with no answer, 12 preferences). The
+  translation was 6,273 calls, about 5.6 million prompt tokens and 6.0
+  million completion tokens. The reading check is not yet done. The
+  benchmarks page says the count, the question left out, each wording's
+  denominator, and that the target is not met.
+
 ## A conversation the translator's filter refuses is left out of the parallel measure (2026-12-01)
 
 - `translate` records a session the provider's content filter refused on
