@@ -32,6 +32,7 @@
     .\setup.cmd -Mode full
     .\setup.cmd -Mode express -Yes
     .\setup.cmd -Port 9191      # Kazma's page on another port (9090 by default)
+    .\setup.cmd -WorkspaceFolder D:\Projects   # where Kazma creates and clones your projects
     .\setup.cmd -Mode express -Yes -InstallOptions "--without meaning_search"
     .\setup.cmd -Debug
 #>
@@ -47,6 +48,11 @@ param(
     # Kazma's page port. Unset: a first install asks (Enter keeps 9090), and an
     # install made before keeps its port. `kazma setup port N` changes it later.
     [int]$Port = 0,
+    # Kazma's projects folder: where it creates and clones your projects,
+    # outside Kazma's own install. Unset: a first install asks (Enter keeps
+    # %USERPROFILE%\kazma-workspace), and one chosen before is kept.
+    # `kazma setup workspace FOLDER` changes it later.
+    [string]$WorkspaceFolder = "",
     # Passed to `kazma setup install` as it is, split at spaces (a -File call
     # hands every argument over as one string).
     [string]$InstallOptions = "",
@@ -275,6 +281,13 @@ Write-Kazma "  tell it, and works in English and Arabic. Open source (MIT), buil
 Write-Host ""
 Write-Kazma "  This installs uv and a Python when they are missing, Kazma's packages, then" dim
 Write-Kazma "  asks how to install Kazma: Express, Full or Custom." dim
+Write-Host ""
+# The projects folder (kazma_core.workspace.projects_folder.EXPLANATION, both
+# languages): `kazma setup install` asks for it below, once.
+Write-Kazma "  Kazma's workspace is the folder where it creates and clones your projects."
+Write-Kazma "  It must be outside Kazma's own install (default: %USERPROFILE%\kazma-workspace)."
+Write-Kazma "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
+Write-Kazma "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
 
 if ($Port -and ($Port -lt 1024 -or $Port -gt 65535)) {
     Write-Kazma "  -Port is a port from 1024 to 65535 (not '$Port')" fail
@@ -303,6 +316,7 @@ if ($Interactive -and -not $IsAdmin -and -not $NoElevate -and $env:OS -eq "Windo
     if ($Mode) { $forward += "-Mode $Mode" }
     if ($Yes) { $forward += "-Yes" }
     if ($Port) { $forward += "-Port $Port" }
+    if ($WorkspaceFolder) { $forward += "-WorkspaceFolder '$($WorkspaceFolder -replace "'", "''")'" }
     if ($Debug) { $forward += "-Debug" }
     # Every parameter goes to the administrator window (2026-11-19: the
     # options were left behind, and a Full install with --without installed
@@ -643,6 +657,7 @@ Log-Header "4. Install (Express, Full or Custom)"
 $installArgs = @("-m", "kazma_cli", "setup", "install")
 if ($Mode) { $installArgs += @("--mode", $Mode.ToLower()) }
 if ($Port) { $installArgs += @("--port", "$Port") }
+if ($WorkspaceFolder) { $installArgs += @("--workspace-folder", $WorkspaceFolder) }
 if ($Yes) { $installArgs += "-y" }
 elseif (-not $Interactive) { $installArgs += "--packages-only" }
 if ($InstallOptions) { $installArgs += @($InstallOptions -split '\s+' | Where-Object { $_ }) }

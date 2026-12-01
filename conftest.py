@@ -121,6 +121,10 @@ os.environ["KAZMA_SKILLS_HOME"] = _test_temp("skills-home")
 # relative file_write landed in the repository (and, in a live install, would
 # land in the install). A test that needs its own workspace still sets one.
 os.environ["KAZMA_WORKSPACE"] = _test_temp("workspace")
+# And the projects folder's default (2026-12-01): ~/kazma-workspace, the
+# real home's. A clone or a new project with no setting lands there, and the
+# workspace store seeds from it when KAZMA_WORKSPACE is cleared.
+os.environ["KAZMA_WORKSPACE_HOME"] = _test_temp("projects")
 # And the port of Kazma's page (2026-11-13). The terminal app's tests mount
 # the real app, whose polling asked KAZMA_PORT -- 9090 by default, the live
 # install's port on this machine: dozens of unauthenticated requests a run,

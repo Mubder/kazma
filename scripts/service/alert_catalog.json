@@ -162,6 +162,7 @@
   {"key": "watch.recovered", "sender": "watch", "severity": "success", "title": "Kazma is back", "title_ar": "عاد كاظمه", "page": "/dashboard", "closed_by": "", "condition": "", "owner": true},
   {"key": "watch.tunnel_down", "sender": "watch", "severity": "error", "title": "The tunnel is down; Kazma itself is running", "title_ar": "النفق متوقف؛ كاظمه نفسه يعمل", "page": "/dashboard", "closed_by": "watch.recovered", "condition": "tunnel_down", "owner": true},
   {"key": "watch.unreachable", "sender": "watch", "severity": "error", "title": "Kazma is not reachable", "title_ar": "كاظمه غير متاح", "page": "/dashboard", "closed_by": "watch.recovered", "condition": "", "owner": true},
-  {"key": "windows.feature_waits", "sender": "ops", "severity": "warn", "title": "Kazma could not keep a feature working on this PC", "title_ar": "لم يتمكن كاظمه من إبقاء ميزة تعمل على هذا الجهاز", "page": "/settings?tab=system", "closed_by": "", "condition": "", "owner": true}
+  {"key": "windows.feature_waits", "sender": "ops", "severity": "warn", "title": "Kazma could not keep a feature working on this PC", "title_ar": "لم يتمكن كاظمه من إبقاء ميزة تعمل على هذا الجهاز", "page": "/settings?tab=system", "closed_by": "", "condition": "", "owner": true},
+  {"key": "workspace.inside_install", "sender": "ops", "severity": "warn", "title": "Kazma's workspace is inside its own install", "title_ar": "مساحة عمل كاظمه داخل مجلد تثبيته", "page": "/workspace", "closed_by": "", "condition": "", "owner": true}
  ]
 }

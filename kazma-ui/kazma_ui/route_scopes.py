@@ -289,6 +289,10 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # The project folder of a host space: files, git, the IDE (plan 4.11).
     ("/workspace$", SPACE),
     ("/api/workspace", SPACE),
+    # Choosing the projects folder, and the move into it: the install's
+    # setting (workspace.home) and the machine's workspace. Reading it is a
+    # space's (a space other than the owner's sees its own folder).
+    (("POST", "/api/workspaces/projects-folder"), INSTALL),
     ("/api/workspaces", SPACE),
     ("/api/git", SPACE),
     ("/api/bookmarks", SPACE),

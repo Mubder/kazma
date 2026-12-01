@@ -7,6 +7,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "setup.steps_label": {"en": "Setup steps", "ar": "خطوات الإعداد"},
     "setup.step_welcome": {"en": "Welcome", "ar": "الترحيب"},
     "setup.step_model": {"en": "Model", "ar": "النموذج"},
+    "setup.step_workspace": {"en": "Projects folder", "ar": "مجلد المشاريع"},
+    "setup.workspace_title": {"en": "Where Kazma keeps your projects", "ar": "أين يحفظ كاظمه مشاريعك"},
     "setup.step_extras": {"en": "Extras", "ar": "الإضافات"},
     "setup.step_done": {"en": "Done", "ar": "تم"},
     "setup.loading": {"en": "Reading Kazma's setup…", "ar": "جارٍ قراءة إعداد كاظمه…"},

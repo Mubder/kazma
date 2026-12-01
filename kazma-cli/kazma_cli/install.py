@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kazma_cli.port_setup import PortChoice, PortRefused, choose_for_install, keep, still_pointing_at
+from kazma_cli.workspace_setup import WorkspaceFolderChoice, WorkspaceFolderRefused
 from kazma_cli.setup import (
     _SYSTEM_ATTEMPTS,
     _SYSTEM_RETRY_WAIT_S,
@@ -145,6 +146,9 @@ def add_install_parser(sub) -> None:
     install.add_argument("--no-browser", action="store_true", help="do not open the browser at the end")
     install.add_argument("--port", type=int, metavar="N",
                          help="the port Kazma's page listens on (a first install asks; Enter keeps the default)")
+    install.add_argument("--workspace-folder", metavar="FOLDER",
+                         help="Kazma's projects folder, where it creates and clones your projects; outside "
+                              "Kazma's install (asked once; Enter keeps ~/kazma-workspace)")
     install.add_argument("--docker", choices=("kazma", "desktop"), default="kazma",
                          help="Windows, when a container part is chosen: kazma (default: Kazma's own engine, "
                               "starts with Windows, no sign-in needed) or desktop (Docker Desktop, waits for a "
@@ -260,6 +264,8 @@ class Machine:
     env_path: Path | None = None
     #: Windows' file check (``kazma_core.windows_trust.check``).
     file_check: Callable[[], object] | None = None
+    #: The projects folder's module (``kazma_core.workspace.projects_folder``).
+    projects: object | None = None
 
 
 def _docker_argv(machine: Machine, args: list[str]) -> list[str] | None:
@@ -1239,6 +1245,11 @@ def install(options, machine: Machine | None = None) -> int:
     except PortRefused as exc:
         say(f"Port {options.port} cannot be Kazma's: {exc}.", "warn")
         return 2
+    try:
+        projects_folder = _choose_workspace_folder(options, machine, say)
+    except WorkspaceFolderRefused as exc:
+        say(f"{options.workspace_folder} cannot be Kazma's projects folder: {exc}.", "warn")
+        return 2
     # --check and --dry-run are for reading: every part's state, what each
     # part left out lacks, every step's command. An install shows a summary
     # and keeps all of that in its log.
@@ -1276,6 +1287,7 @@ def install(options, machine: Machine | None = None) -> int:
     if not plan:
         if not options.dry_run:
             _keep_port(port, env_path, found, machine, say, reload_now=True)
+            _keep_workspace_folder(projects_folder, machine, say)
         return _nothing_to_do(mode, parts, found, pre, machine, options, say, without)
     show("The plan:")
     for number, item in enumerate(plan, 1):
@@ -1298,6 +1310,7 @@ def install(options, machine: Machine | None = None) -> int:
 
         data_folder.record_choice(folder, machine.record_path)
         say(f"-> {folder} recorded as Kazma's data folder")
+    _keep_workspace_folder(projects_folder, machine, say)
     if options.packages_only:
         plan = [item for item in plan if item.step.title.startswith("install Kazma's packages")]
     elif _keep_port(port, env_path, found, machine, say, reload_now=False) and not any(
@@ -1330,6 +1343,35 @@ def _choose_port(options, recorded: dict, machine: Machine, env_path: Path, say)
         interactive=not (options.yes or reading or options.packages_only) and machine.interactive(),
         ask=lambda question: _ask(machine.ask, question), say=say,
         problem=machine.port_problem or port_problem)
+
+
+def _choose_workspace_folder(options, machine: Machine, say) -> WorkspaceFolderChoice:
+    """The projects folder for this run (``workspace_setup.choose_for_install``):
+    asked once with what it is for, in English and Arabic, after the port; a
+    folder chosen before is kept and never asked about again. Nothing is
+    asked by a run that only reads, ``-y`` or ``--packages-only``; a
+    packages-only run keeps a ``--workspace-folder`` it was given and
+    chooses no default (the next run that asks does)."""
+    from kazma_cli.workspace_setup import choose_for_install as choose_folder
+
+    reading = options.check or options.dry_run
+    told = getattr(options, "workspace_folder", None)
+    if reading or (options.packages_only and not told):
+        return WorkspaceFolderChoice("", False)
+    return choose_folder(
+        getattr(options, "workspace_folder", None),
+        interactive=not (options.yes or options.packages_only) and machine.interactive(),
+        ask=lambda question: _ask(machine.ask, question), say=say, projects=machine.projects)
+
+
+def _keep_workspace_folder(choice: WorkspaceFolderChoice, machine: Machine, say) -> None:
+    """Keep the chosen projects folder (the setting ``workspace.home``, made
+    on disk) after the go-ahead; never fatal to the install. A packages-only
+    run chose one only when it was told it (:func:`_choose_workspace_folder`),
+    and keeps it: what it says kept is kept (the 538b42073 review, L6)."""
+    from kazma_cli.workspace_setup import keep as keep_folder
+
+    keep_folder(choice, say, projects=machine.projects)
 
 
 def _reload_step(machine: Machine) -> PlannedStep:

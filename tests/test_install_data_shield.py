@@ -178,6 +178,27 @@ def test_the_active_workspace_is_not_the_checkout():
     assert not Path(resolve_active_root()).resolve().is_relative_to(REPO)
 
 
+def test_the_projects_folder_is_under_the_test_temp_folders():
+    """The projects folder's default is ``~/kazma-workspace``, the real home's
+    (2026-12-01): a clone or a new project with no setting lands there. The
+    suite pins ``KAZMA_WORKSPACE_HOME``."""
+    from kazma_core.workspace.projects_folder import default_folder
+
+    assert _under_temp(default_folder())
+
+
+def test_without_the_pin_the_projects_folder_is_the_real_home():
+    """Negative control: with KAZMA_WORKSPACE_HOME removed, a fresh
+    interpreter puts the projects folder in the user's real home."""
+    env = {k: v for k, v in os.environ.items() if k != "KAZMA_WORKSPACE_HOME"}
+    out = subprocess.run(
+        [sys.executable, "-c",
+         "from kazma_core.workspace.projects_folder import default_folder; print(default_folder())"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60, check=True,
+    ).stdout.strip()
+    assert Path(out) == Path.home() / "kazma-workspace"
+
+
 def test_an_explicit_workspace_seeds_the_first_row(tmp_path, monkeypatch):
     from kazma_core.stores.workspaces import WorkspaceStore
 
@@ -250,15 +271,27 @@ def test_the_allowlist_check_finds_a_child_without_the_workspace():
     assert _data_dir_without_workspace(fixed) == []
 
 
-def test_without_an_explicit_workspace_the_seed_is_the_working_folder(tmp_path, monkeypatch):
-    """Negative control: the same store with no ``KAZMA_WORKSPACE`` seeds the
-    folder it runs in -- the checkout, had the pin not been there."""
+def test_without_an_explicit_workspace_the_seed_is_the_projects_folder(tmp_path, monkeypatch):
+    """Control: the same store with no ``KAZMA_WORKSPACE`` seeds the projects
+    folder's default. It seeded the folder it ran in -- the checkout -- until
+    2026-12-01, when the live install's first row turned out to be its own
+    install folder (tests/test_projects_folder.py). The default is the home's
+    ``kazma-workspace`` without ``KAZMA_WORKSPACE_HOME``
+    (test_without_the_pin_the_projects_folder_is_the_real_home), so both pins
+    stay."""
+    from kazma_core.config_store import reset_config_store
     from kazma_core.stores.workspaces import WorkspaceStore
+    from kazma_core.workspace.projects_folder import default_folder
 
     monkeypatch.delenv("KAZMA_WORKSPACE", raising=False)
+    monkeypatch.setattr("kazma_core.config_store._DEFAULT_DB", str(tmp_path / "ws.db"))
+    reset_config_store()
     monkeypatch.chdir(REPO)
     store = WorkspaceStore(db_path=str(tmp_path / "ws.db"))
     try:
-        assert Path(store.get_active_workspace()["root_path"]).resolve() == REPO
+        seeded = Path(store.get_active_workspace()["root_path"]).resolve()
+        assert seeded == default_folder().resolve()
+        assert seeded != REPO and _under_temp(seeded)
     finally:
         store.close()
+        reset_config_store()
