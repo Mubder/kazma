@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory benchmarks: BEAM's 100K tier (2026-11-30)
+
+- BEAM's 100K tier (400 questions, CC BY-SA 4.0) is on the benchmarks
+  page. Kazma's block scores 38.8 % of 399 on the first judge; bge-m3's
+  ten rounds score 44.6 % and BM25's ten rounds 41.8 %. One question has
+  no score. 34 of 2,866 rounds' deep pass failed. The result file holds
+  ids and scores. Spend on Qwen: $11.52. The 1M tier is still running.
+
 ## Recall's speed at one and ten times the store (2026-11-29)
 
 - The scale bench was timed, below normal, with no paid model. At 1,723

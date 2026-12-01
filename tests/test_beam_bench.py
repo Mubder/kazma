@@ -15,8 +15,12 @@ dataset text, no model call, no embedder.
 * A rubric point scores 0, 0.5 or 1. A point that does not parse leaves the
   question with no score (it is not the mean of the points that did).
 * The result file holds ids, abilities and scores. It names BEAM's prompts
-  and does not carry their text. The page prints a tier's file and refuses
+  and does not carry their text. The committed 100K file is that shape
+  (``FORBIDDEN_RESULT_KEYS`` and ``compact`` are the allowed set; a planted
+  question is the control). The page prints a tier's file and refuses
   one that does not count unanswered questions or deep-pass failures.
+  While the 100K file is present and the 1M file is not, the page says
+  the 1M tier is still running (a landed 1M file is the control).
 """
 
 from __future__ import annotations
@@ -472,3 +476,122 @@ def test_the_page_prints_a_beam_result_and_refuses_one_without_its_counts(tmp_pa
     monkeypatch.setattr(page, "BEAM_1M", tmp_path / "missing.json")
     rendered = "\n".join(page._w9(tmp_path))
     assert "**BEAM 100K**" in rendered and "extra_measure=17" in rendered
+    assert "BEAM's 1M tier is still running" in rendered
+
+
+def _nested_keys(value):
+    """Every dict key under *value*, from the real object."""
+    if isinstance(value, dict):
+        found = set(value)
+        for item in value.values():
+            found |= _nested_keys(item)
+        return found
+    if isinstance(value, list):
+        found: set = set()
+        for item in value:
+            found |= _nested_keys(item)
+        return found
+    return set()
+
+
+def _keys_compact_writes(beam, data: dict) -> set[str]:
+    """The keys ``compact`` writes for this file's conditions."""
+    probe = {
+        "id": "i", "conv": "c", "ability": "abstention", "points": 1,
+        "kazma_shown": {"turns": 0, "facts": 0}, "block_tokens": 1,
+    }
+    conditions = tuple(data["conditions"])
+    for condition in conditions:
+        probe[condition] = 0.0
+        probe[f"{condition}_judge2"] = 0.0
+        probe[f"{condition}_cut"] = True
+    return set(beam.compact(probe, conditions, judge2=bool(data.get("judge2"))))
+
+
+def test_the_100k_result_holds_ids_and_scores_only(beam):
+    """The committed 100K file names each question by id and holds no dataset
+    text. Allowed keys are the writer's: ``FORBIDDEN_RESULT_KEYS`` for the
+    whole file, ``compact`` for each row. Control: a planted question, and a
+    row key ``compact`` does not write."""
+    path = REPO / "tests" / "fixtures" / "beam" / "answers_100K.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["tier"] == "100K" and data["questions"] == 400 and len(data["results"]) == 400
+    assert data["overall"]["n"] == 400 and data["overall"]["kazma_n"] == 399
+    assert data["overall"]["kazma"] == 0.3875
+    assert data["overall"]["bge_top10"] == 0.4459 and data["overall"]["bm25_top10"] == 0.4177
+    assert "CC BY-SA 4.0" in data["attribution"]
+    assert not beam.FORBIDDEN_RESULT_KEYS & _nested_keys(data)
+    allowed = _keys_compact_writes(beam, data)
+    for row in data["results"]:
+        assert set(row) <= allowed, sorted(set(row) - allowed)
+        assert row["id"].startswith("beam_100K_") and len(row["id"]) <= 80
+        assert isinstance(row["conv"], str) and len(row["conv"]) <= 64 and " " not in row["conv"]
+        assert isinstance(row["ability"], str) and len(row["ability"]) <= 64
+        for condition in data["conditions"]:
+            scores = row[condition]
+            assert isinstance(scores, list) and len(scores) == 2
+            assert all(score is None or isinstance(score, (int, float)) and not isinstance(score, bool)
+                       for score in scores)
+    assert path.stat().st_size < 200_000
+    planted = json.loads(path.read_text(encoding="utf-8"))
+    planted["results"][0]["question"] = "Where do I live?"
+    assert "question" in beam.FORBIDDEN_RESULT_KEYS & _nested_keys(planted)
+    with pytest.raises(SystemExit, match="question"):
+        beam.public_result(planted)
+    extra = dict(data["results"][0])
+    extra["hypothesis"] = "Lisbon"
+    assert set(extra) - allowed == {"hypothesis"}
+
+
+_STILL_RUNNING = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
+
+
+def _outside_beam(text: str) -> str:
+    """The page's BEAM block, from its first tier to the next heading."""
+    start = text.index("**BEAM ")
+    return text[start:text.index("\n## ", start)]
+
+
+def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_is_still_running(tmp_path, monkeypatch):
+    """The benchmarks page's BEAM section is the committed 100K file: the
+    tier, each ability's rate with its denominator, unanswered questions,
+    deep-pass failures, the CC BY-SA 4.0 attribution, and — while
+    ``answers_1M.json`` is absent — that the 1M tier is still running.
+    Control: a landed 1M file drops that sentence; with neither tier file
+    the sentence is absent."""
+    page = _page()
+    tiers = (page.BEAM_100K, page.BEAM_1M)
+    assert [path.name for path in tiers] == ["answers_100K.json", "answers_1M.json"]
+    data = json.loads(page.BEAM_100K.read_text(encoding="utf-8"))
+    body = "\n".join(page._beam(data))
+    uneven = [name for name, row in data["abilities"].items() if row["kazma_n"] != row["n"]]
+    assert uneven, "the 100K file's first judge left an ability short: the denominator has nothing to show"
+    for name, row in data["abilities"].items():
+        assert f"| {name.replace('_', ' ')} ({row['n']}) |" in body
+        cell = page._beam_cell(row, "kazma", second=True)
+        assert cell in body
+        if name in uneven:
+            assert f"(of {row['kazma_n']})" in cell
+        else:
+            assert "(of " not in cell.split(" / ", 1)[0]
+    assert "38.8 % (of 399)" in body and "44.6 %" in body and "41.8 %" in body
+    assert "CC BY-SA 4.0" in body
+    assert f"{data['written']['deep_failed']} rounds' deep pass failed four times" in body
+    assert "Questions with no score" in body and "Kazma's recall 1" in body
+    section = _outside_beam((REPO / "docs" / "docs" / "reference" / "benchmarks.md").read_text(encoding="utf-8"))
+    assert body.strip() in section
+    if page.BEAM_100K.is_file() and not page.BEAM_1M.is_file():
+        assert _STILL_RUNNING in section and section.index("**BEAM 100K**") < section.index(_STILL_RUNNING)
+    else:
+        assert _STILL_RUNNING not in section
+    landed = tmp_path / "answers_1M.json"
+    held = _beam_file()
+    held["tier"] = "1M"
+    landed.write_text(json.dumps(held), encoding="utf-8")
+    monkeypatch.setattr(page, "BEAM_1M", landed)
+    present = "\n".join(page._w9(tmp_path))
+    assert "**BEAM 100K**" in present and "**BEAM 1M**" in present and _STILL_RUNNING not in present
+    monkeypatch.setattr(page, "BEAM_100K", tmp_path / "no-100k.json")
+    monkeypatch.setattr(page, "BEAM_1M", tmp_path / "no-1m.json")
+    quiet = "\n".join(page._w9(page.LONGMEMEVAL))
+    assert _STILL_RUNNING not in quiet and "**BEAM " not in quiet

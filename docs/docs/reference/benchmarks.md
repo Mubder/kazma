@@ -228,6 +228,36 @@ Reader qwen3.7-plus (reasoning: default) with LoCoMo's published answer prompt; 
 Said plainly: Kazma answers 36.4 % from its block, below BM25's ten messages (43.8 %) and far below the oracle (76.2 %). Two faults the run found are in the memory plan (findings 23 and 24): a member's turn that has no reply from Kazma is shown without its author, and a question naming a person ranks the turns that address them above the turns they wrote.
 Not asked in this run: the whole conversation (left out for its cost).
 
+**BEAM 100K** (Tavakoli et al., Beyond a Million Tokens). BEAM: Tavakoli, Salemi, Ye, Abdalla, Zamani and Mitchell, "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs", arXiv 2510.27246 (dataset Mohammadta/BEAM at 3205395e897e, CC BY-SA 4.0; code mohammadtavakoli78/BEAM at b2da22eac88b, MIT). Each conversation is one personal space; the user is the operator (2,866 rounds, 5,131 facts; 34 rounds' deep pass failed four times; 90 sessions dated from a time anchor, 0 by the day rule). 400 questions. Recall keeps 5 memories. facts written; weekly summaries and the nightly merge not written
+
+| Ability | Kazma's recall (judge / second judge) | bge-m3's 10 nearest rounds (judge / second judge) | BM25's 10 best rounds (judge / second judge) |
+|---|---|---|---|
+| abstention (40) | 70.0 % / 85.0 % | 62.5 % / 80.0 % | 57.5 % / 75.0 % |
+| contradiction resolution (40) | 10.9 % / 10.6 % | 10.6 % / 9.4 % | 7.5 % / 6.9 % |
+| event ordering (40) | 26.4 % (of 39) / 28.0 % | 39.2 % / 39.3 % | 39.2 % / 39.1 % |
+| information extraction (40) | 50.9 % / 48.1 % | 69.1 % / 69.3 % | 64.7 % / 66.4 % |
+| instruction following (40) | 31.2 % / 33.1 % | 34.4 % / 38.8 % | 28.7 % / 31.9 % |
+| knowledge update (40) | 57.5 % / 57.5 % | 52.5 % / 52.5 % | 57.5 % / 57.5 % |
+| multi session reasoning (40) | 31.6 % / 33.7 % | 37.8 % / 36.2 % | 40.6 % / 41.4 % |
+| preference following (40) | 56.5 % / 58.8 % | 66.5 % / 65.0 % | 55.8 % / 55.2 % |
+| summarization (40) | 22.1 % / 15.8 % | 35.1 % / 25.1 % | 32.3 % / 23.3 % |
+| temporal reasoning (40) | 30.0 % / 32.5 % | 38.1 % / 38.8 % | 33.8 % / 33.8 % |
+| **All (400)** | **38.8 % (of 399) / 40.3 %** | **44.6 % / 45.4 %** | **41.8 % / 43.0 %** |
+
+Reader qwen3.7-plus (reasoning: default), judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 77.6 %). Reader prompt answer_generation_for_rag; judge prompt unified_llm_judge_base_prompt.
+Tokens sent a question: Kazma's recall 1,489; bge-m3's 10 nearest rounds 11,057; BM25's 10 best rounds 10,581.
+Kazma's block: 1,474 tokens median, 1,497 at the 95th.
+The answers cost 7,503 calls, 15,471,546 prompt and 2,615,479 completion tokens.
+Questions with no score (left out of that column's rate): Kazma's recall 1, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Reader errors: Kazma's recall 0, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Judge errors: Kazma's recall 1, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Each question's score is the mean of its rubric points, each judged 0, 0.5 or 1 by unified_llm_judge_base_prompt (BEAM's llm_judge_score). An ability's rate is the mean of those scores. BEAM's report_results.py publishes event_ordering as Kendall tau_norm instead of this judge mean; this file uses the judge mean for every ability.
+A session starts at its first time_anchor (Month-DD-YYYY, midnight UTC) on a chat message, otherwise at user_questions for that session. A session with neither starts a day after the previous session, or at 2024-01-01 UTC when the conversation has none. Rounds are a minute apart, the first a minute after the session start. Questions are asked a day after the last round.
+Not asked in this run: the whole history (the 1M tier does not fit a reader).
+Said plainly: from its block Kazma scores 38.8 %, below bge-m3's ten rounds (44.6 %) and below BM25's ten rounds (41.8 %).
+
+BEAM's 1M tier is still running. Its result lands later, in its own commit.
+
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
 ## Knowledge Library: does search find the right page? {#knowledge}

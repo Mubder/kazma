@@ -594,4 +594,8 @@
   apart). Scored by BEAM's rubric judge, the mean of the points judged met,
   for every ability; there is no whole-history column (the 1M tier does not
   fit). `tests/test_beam_bench.py`. The page prints a tier's result when its
-  file exists and refuses one that does not count unanswered questions.
+  file exists (the tier, each ability's rate with its denominator,
+  unanswered questions, deep-pass failures, the CC BY-SA 4.0 attribution)
+  and refuses one that does not count unanswered questions or deep-pass
+  failures. While the 100K file is present and the 1M file is not, the
+  page says the 1M tier is still running.

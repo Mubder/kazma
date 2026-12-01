@@ -594,6 +594,9 @@ def _w9(folder: Path) -> list[str]:
     for path in beam_files:
         if path.is_file():
             lines += _beam(json.loads(path.read_text(encoding="utf-8")))
+    # 100K can land before 1M. Say the 1M tier is still running until its file is committed.
+    if BEAM_100K.is_file() and not BEAM_1M.is_file():
+        lines += ["BEAM's 1M tier is still running. Its result lands later, in its own commit.", ""]
     return lines
 
 
