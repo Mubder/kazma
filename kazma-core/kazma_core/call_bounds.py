@@ -1,0 +1,155 @@
+"""How long a background model call may take, and how hard it thinks.
+
+One table, keyed by the work a call is for (the recall fixes plan's B1 and
+B1b, ``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``).
+
+Every client the model registry builds bounded every call at 60 seconds
+(``LLMConfig.timeout``): httpx's read bound, the longest wait for the next
+bytes. A turn's answer is streamed, so there it limits a silence between
+chunks. Memory's own calls (the deep pass, the weekly summaries and
+roll-ups, the lesson refiner, the V1 backfill) are not streamed, so for
+them 60 seconds covered all of a thinking model's thinking: W9 lost 250 of
+MemoryAgentBench's 1,461 chunks' deep passes and GroupMemBench crawled at
+about 230 messages an hour on 2,814 timeouts. The turns that were cut were
+the ones with the most in them.
+
+Nobody waits on background work, so its bound covers a call that reaches
+its output limit (16,384 tokens, ``LLMConfig.max_tokens``) at a slow but
+healthy provider speed: :data:`BACKGROUND_S` is that many tokens at 55 a
+second, about two-fifths of the speed W9's provider reached on its longest
+answered call. A call a person waits on keeps the client's own 60 seconds.
+
+How a bound reaches the wire: ``llm_ledger.ledgered_chat`` (the one door
+memory's calls go through) opens :func:`bound_call` for its ``work``, and
+every client style the registry builds applies the call's bound to each
+request it sends (:func:`bound_request`, an httpx request hook; Bedrock
+builds an SDK client per bound, with the bound as its read timeout). The bound travels in the call's context rather
+than as a ``chat()`` argument, so a failover chain, a reply cache or a
+person's own-key twin between the caller and the transport carries it
+without knowing of it. A ``work`` the table does not hold is refused
+(:class:`UnknownWork`): no caller can forget its bound.
+
+The reasoning level (B1b) rides with the bound: ``default`` is the model's
+own thinking (nothing is sent); anything else is a level ``chat(reasoning=)``
+takes, sent where the endpoint has a switch (:func:`call_reasoning`). A
+caller's own level always wins.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "BACKGROUND_S", "BOUNDS", "CEILING_S", "CONNECT_S", "LEVELS", "PERSON_WAITS_S",
+    "CallBound", "UnknownWork", "bound_call", "bound_for", "bound_request", "call_reasoning",
+    "current_bound", "request_timeout",
+]
+
+#: A call a person waits on: the client's own bound (``LLMConfig.timeout``).
+#: A turn's stream keeps it, and so does every call made outside a bound.
+PERSON_WAITS_S = 60.0
+#: Background work: 16,384 output tokens at 55 tokens a second.
+BACKGROUND_S = 300.0
+#: No work is bounded past this without the main session's word (B1 item 4).
+CEILING_S = 600.0
+#: How long the connection itself may take, as every client style has it.
+CONNECT_S = 10.0
+#: ``default`` sends nothing (the model's own thinking); the rest are the
+#: levels ``LLMProvider.chat(reasoning=...)`` takes.
+LEVELS = ("default", "off", "low", "high", "max")
+
+
+@dataclass(frozen=True)
+class CallBound:
+    """The bound one kind of work's model calls get."""
+
+    work: str
+    timeout_s: float
+    reasoning: str = "default"
+
+
+#: The work each ``ledgered_chat`` caller names, and its bound. A new kind of
+#: background call is one line here (``tests/test_background_call_bounds.py``
+#: reads every ``ledgered_chat(`` from the source and refuses a ``work`` this
+#: table does not hold).
+BOUNDS: dict[str, CallBound] = {
+    # The deep pass (``belief_extractor._llm_extract``).
+    "deep_pass": CallBound("deep_pass", BACKGROUND_S),
+    # The weekly summaries and their roll-ups (``topic_summaries``).
+    "summaries": CallBound("summaries", BACKGROUND_S),
+    # The lesson refiner (``skills/self_improvement``).
+    "lessons": CallBound("lessons", BACKGROUND_S),
+    # The V1 backfill (``memory/backfill_v2``).
+    "backfill": CallBound("backfill", BACKGROUND_S),
+}
+
+
+class UnknownWork(LookupError):
+    """A model call named a ``work`` the bound table does not hold."""
+
+
+def bound_for(work: str) -> CallBound:
+    """*work*'s bound; :class:`UnknownWork` when the table holds none."""
+    found = BOUNDS.get(str(work or ""))
+    if found is None:
+        raise UnknownWork(f"no call bound for work {work!r}: add it to kazma_core.call_bounds.BOUNDS")
+    return found
+
+
+_CURRENT: contextvars.ContextVar[CallBound | None] = contextvars.ContextVar("kazma_call_bound", default=None)
+
+
+@contextlib.contextmanager
+def bound_call(work: str) -> Iterator[CallBound]:
+    """The model call made inside this block is *work*'s: every request its
+    client sends carries *work*'s bound and reasoning level."""
+    bound = bound_for(work)
+    token = _CURRENT.set(bound)
+    try:
+        yield bound
+    finally:
+        _CURRENT.reset(token)
+
+
+def current_bound() -> CallBound | None:
+    """The bound of the call being made here, or None (a person's call)."""
+    return _CURRENT.get()
+
+
+def request_timeout() -> dict[str, float | None] | None:
+    """httpx's per-request timeout for the call being made, as a request's
+    ``extensions["timeout"]`` holds it; None outside a bound."""
+    bound = _CURRENT.get()
+    if bound is None:
+        return None
+    import httpx
+
+    return httpx.Timeout(bound.timeout_s, connect=CONNECT_S).as_dict()
+
+
+async def bound_request(request: Any) -> None:
+    """httpx request hook: give *request* the call's bound. Every client
+    style builds its ``httpx.AsyncClient`` with it
+    (``event_hooks={"request": [bound_request]}``); a request sent outside a
+    bound keeps the client's own timeout."""
+    timeout = request_timeout()
+    if timeout is not None:
+        request.extensions["timeout"] = timeout
+
+
+def call_reasoning(asked: str | None) -> str | None:
+    """The reasoning level a call sends: the caller's own when it named one,
+    else its work's when that is not the model's default, else None."""
+    if asked is not None:
+        return asked
+    bound = _CURRENT.get()
+    if bound is None or bound.reasoning == "default":
+        return None
+    return bound.reasoning

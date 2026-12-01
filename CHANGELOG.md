@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## Memory's background model calls are not cut at a person's 60 seconds (2026-12-02)
+
+- Every client bounded every call at 60 s. Memory's own calls (the deep
+  pass, the weekly summaries and roll-ups, the lesson refiner, the V1
+  backfill) are not streamed, so on a thinking model 60 s covered all of the
+  thinking, and the turns with the most in them lost their facts: W9 lost
+  250 of MemoryAgentBench's 1,461 chunks' deep passes, and GroupMemBench
+  crawled at about 230 messages an hour on timeouts. One table
+  (`kazma_core/call_bounds.py`) now gives each kind of background work its
+  bound, 300 s (16,384 tokens at 55 a second), and every client style
+  applies it to the request it sends. A call a person waits on keeps 60 s.
+- The same table carries the deep pass's reasoning level, and Google's
+  endpoint gets its own thinking setting. It stays at the model's own
+  default until the recall fixes plan's B1b measures a lower one.
+
 ## Gemini's thinking is counted and billed (2026-12-02)
 
 - Google's endpoint reports a thinking model's reasoning beside its

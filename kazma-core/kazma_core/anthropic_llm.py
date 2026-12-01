@@ -38,6 +38,7 @@ from kazma_core.llm_provider import (
 )
 from kazma_core.llm_stream import StreamDelta
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,10 @@ _MODEL_COSTS: dict[str, tuple[float, float]] = {
 class AnthropicProvider(LLMProvider):
     """Native Anthropic Messages API client."""
 
+    #: No reasoning switch: Anthropic's extended thinking is not sent, so a
+    #: call's level (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
+
     def __init__(self, config: LLMConfig | None = None) -> None:
         super().__init__(config)
         self.config.base_url = _API_BASE
@@ -105,6 +110,8 @@ class AnthropicProvider(LLMProvider):
                 },
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=shared_ssl_context(),
+                # A background call's own bound (call_bounds, B1).
+                event_hooks={"request": [bound_request]},
             )
         return self._http
 
