@@ -230,7 +230,12 @@ a started receipt, timeout or result-commit failure stops the turn with an
 honest assistant warning and no synthesis. Never reset an unknown receipt
 or enable whole-agent retries on this basis. An unknown receipt of an
 idempotent act whose state can be read (GitHub follow and unfollow) is
-settled only by reading the target's state, never by sending again blind.
+settled only by reading the target's state, never by sending again blind,
+and only by a read sent after the receipt was read: a GET answered before
+another process's PUT landed is not evidence about it (2026-12-01,
+`safety/github_follow.py`). The in-flight bound is built from the timeout
+the write passes, and one login takes one call at a time in a process,
+follow and unfollow together, on any loop (a thread lock).
 Reads are not cached. Legacy
 states without thread/turn scope have no graph receipt. Direct IDE tool calls
 and in-process swarm tool loops now use the same receipt engine. The IDE HTTP

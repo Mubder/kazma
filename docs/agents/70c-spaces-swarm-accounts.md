@@ -300,7 +300,8 @@
     the `.env` one). What Disconnect cannot remove is the token Kazma
     started with (its `.env` or the system) or an App that still mints.
     `GET /api/github/oauth/status` names the source still in use (`source`,
-    from `github_token_source` — the only order `get_github_token` walks).
+    from `github_token_source`, half of `_token_and_source`: the only
+    order, which `get_github_token` takes the other half of).
     `POST /api/github/oauth/revoke` answers `remaining_source` and
     `has_token` true when one remains, so the page does not say disconnected
     over a token it still sends (2026-11-30: the Workspace card showed
@@ -320,5 +321,6 @@
     one reader's and the owner's binding -- and on the sign-in's keys --
     each key constant handed to `github_key` -- each with planted shapes),
     `tests/test_github_token_source.py` (the one order, status never returns
-    the token, revoke names an environment token that remains; the old
-    walker is the control).
+    the token, revoke names an environment token that remains, a store
+    that fails after the first read still falls through; the old walker
+    and the two-read version are the controls).

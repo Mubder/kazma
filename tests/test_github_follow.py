@@ -965,15 +965,55 @@ async def test_a_receipt_is_filed_under_the_bound_space(monkeypatch):
     assert _effect_id("follow", "spaceuser") not in _effects()
 
 
-def test_the_in_flight_bound_is_the_pinned_timeout_plus_the_journal_connect_timeout():
-    import inspect
+@pytest.mark.asyncio
+async def test_the_in_flight_bound_is_built_from_the_timeout_the_write_passes(monkeypatch):
+    """The bound reads the number the PUT is given, not ``pinned_request``'s default.
 
+    The write's timeout is raised to 40 s here. A receipt 30 s old is past the
+    old 25 s bound but still inside this write's: it is in flight, so nothing
+    is read, sent or settled.
+    """
+    import time as clock
+
+    import kazma_core.safety.github_follow as follow
     from kazma_core.agent.effect_journal import _CONNECT_TIMEOUT_S
-    from kazma_core.security.pinned_request import pinned_request
+    from kazma_core.paths import tool_effects_db
 
-    timeout = inspect.signature(pinned_request).parameters["timeout"].default
-    assert _write_bound_s() == float(timeout) + float(_CONNECT_TIMEOUT_S)
-    assert _write_bound_s() > float(timeout)
+    monkeypatch.setattr(follow, "REQUEST_TIMEOUT_S", 40.0, raising=False)
+    given: list[tuple[str, str, Any]] = []
+    github = _GitHub()
+    github.write["slowpipe"] = TimeoutError("dropped")
+
+    async def recording(method, url, *, headers=None, **kwargs):
+        given.append((method.upper(), urlsplit(url).path, kwargs.get("timeout")))
+        return await github(method, url, headers=headers, **kwargs)
+
+    _patch(monkeypatch, recording, OWN)
+    first = await tools.github_follow(["slowpipe"])
+    assert "- slowpipe: unknown" in first
+    assert [timeout for verb, _path, timeout in given if verb == "PUT"] == [40.0]
+    assert {timeout for _verb, _path, timeout in given} == {40.0}
+    assert _write_bound_s() == follow.WRITE_GAP_S + 40.0 + float(_CONNECT_TIMEOUT_S)
+
+    with sqlite3.connect(tool_effects_db()) as conn:
+        conn.execute(
+            "UPDATE tool_effects SET started_at = ? WHERE effect_id = ?",
+            (clock.time() - 30.0, _effect_id("follow", "slowpipe")),
+        )
+    given.clear()
+    github.calls.clear()
+    github.following["slowpipe"] = 404
+    second = await tools.github_follow(["slowpipe"])
+    assert "- slowpipe: blocked" in second
+    assert github.writes() == []
+    assert [path for verb, path, _t in given if path.endswith("/slowpipe")] == []
+    assert _effects()[_effect_id("follow", "slowpipe")][0] == "started"
+
+
+@asynccontextmanager
+async def _always_owned(*_args: Any):
+    """The login guard taken out: two processes do not share it."""
+    yield True
 
 
 async def _overlapped_follow(monkeypatch, login: str) -> tuple[_GitHub, str, str]:
@@ -1006,11 +1046,7 @@ async def test_without_the_lock_and_the_age_check_the_same_race_sends_twice(monk
     """The control: both guards removed, the reviewer's race sends two PUTs."""
     import kazma_core.safety.github_follow as follow
 
-    @asynccontextmanager
-    async def _always(_space: str, _action: str, _login: str):
-        yield True
-
-    monkeypatch.setattr(follow, "_login_section", _always)
+    monkeypatch.setattr(follow, "_login_section", _always_owned)
     monkeypatch.setattr(follow, "_started_in_flight", lambda *_args, **_kwargs: False)
     with caplog.at_level(logging.WARNING):
         github, first, second = await _overlapped_follow(monkeypatch, "racectrl")
@@ -1025,6 +1061,420 @@ async def test_without_the_lock_and_the_age_check_the_same_race_sends_twice(monk
     assert any("racectrl" in message and "action=follow" in message for message in warnings)
     assert OWN not in "\n".join(warnings)
     assert "ghp_" not in "\n".join(warnings)
+
+
+# ── two callers on two event loops (another process, or another loop) ───
+
+
+class _Wire:
+    """GitHub for callers on separate event loops, each on its own thread.
+
+    Each follow read is answered from what GitHub holds when it arrives.
+    ``hold_put``: the first PUT waits for ``land_put``, then lands, and with
+    ``drop_put`` its answer is lost (the caller's receipt stays started).
+    ``hold_get_of``: that thread's first follow read is answered at once from
+    GitHub's state, then held until ``release_get`` (a slow answer).
+    """
+
+    def __init__(self) -> None:
+        self.following: set[str] = set()
+        self.calls: list[tuple[str, str, str]] = []
+        self.hold_put = False
+        self.drop_put = False
+        self.put_held = threading.Event()
+        self.land_put = threading.Event()
+        self.hold_get_of = ""
+        self.get_held = threading.Event()
+        self.release_get = threading.Event()
+        self._lock = threading.Lock()
+        self._puts = 0
+
+    async def __call__(self, method, url, *, headers=None, **kwargs):
+        verb, path = method.upper(), urlsplit(url).path
+        who = threading.current_thread().name
+        with self._lock:
+            self.calls.append((who, verb, path))
+        if (headers or {}).get("Authorization") != "Bearer " + OWN:
+            raise AssertionError("unexpected token")
+        if path == "/user":
+            return _allow()
+        login = path.rsplit("/", 1)[-1]
+        if verb == "GET" and path.startswith("/user/following/"):
+            status = 204 if login in self.following else 404
+            if who == self.hold_get_of and not self.get_held.is_set():
+                self.get_held.set()
+                await asyncio.to_thread(self.release_get.wait, 10)
+            return httpx.Response(status)
+        if verb == "GET" and path.startswith("/users/"):
+            return httpx.Response(200)
+        if verb == "PUT":
+            with self._lock:
+                self._puts += 1
+                first = self._puts == 1
+            if self.hold_put and first:
+                self.put_held.set()
+                await asyncio.to_thread(self.land_put.wait, 10)
+                self.following.add(login)
+                if self.drop_put:
+                    raise TimeoutError("the answer was lost")
+                return httpx.Response(204)
+            self.following.add(login)
+            return httpx.Response(204)
+        if verb == "DELETE":
+            self.following.discard(login)
+            return httpx.Response(204)
+        return httpx.Response(500)
+
+    def sent(self, verb: str, login: str) -> list[str]:
+        return [who for who, v, path in self.calls if v == verb and path == "/user/following/" + login]
+
+
+class _Caller(threading.Thread):
+    """One tool call on its own event loop, as another process or loop runs it."""
+
+    def __init__(self, name: str, make: Any) -> None:
+        super().__init__(name=name, daemon=True)
+        self._make = make
+        self.result: str | None = None
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self.result = asyncio.run(self._make())
+        except BaseException as exc:  # noqa: BLE001 -- reported by the test
+            self.error = exc
+
+
+def _until(caller: _Caller, event: threading.Event) -> None:
+    """Wait until *caller* reaches *event* or ends, whichever comes first."""
+    for _ in range(1000):
+        if event.is_set() or not caller.is_alive():
+            return
+        event.wait(0.01)
+    raise AssertionError("the caller neither reached the point nor ended")
+
+
+def _ended(*callers: _Caller) -> None:
+    for caller in callers:
+        caller.join(10)
+        assert not caller.is_alive(), caller.name + " did not end"
+        assert caller.error is None, repr(caller.error)
+
+
+def test_a_slow_read_from_before_another_processs_put_is_not_evidence(monkeypatch):
+    """The reviewer's race, on two event loops with the login guard out of reach.
+
+    A's PUT is in flight. B's read of GitHub is answered (not following)
+    before that PUT lands, and arrives late. A's PUT lands and its answer is
+    lost, so A's receipt stays started; then the row passes the write's bound.
+    Read after the GET, the receipt looked settled-by-read: B wrote it
+    ``not done`` and sent a second PUT. Read before the GET, B finds a write
+    in flight and stops without reading or sending.
+    """
+    import kazma_core.safety.github_follow as follow
+
+    github = _Wire()
+    github.hold_put = True
+    github.drop_put = True
+    github.hold_get_of = "caller-b"
+    _patch(monkeypatch, github, OWN)
+    monkeypatch.setattr(follow, "_login_section", _always_owned)
+
+    a = _Caller("caller-a", lambda: tools.github_follow(["latereader"]))
+    a.start()
+    assert github.put_held.wait(10)
+    b = _Caller("caller-b", lambda: tools.github_follow(["latereader"]))
+    b.start()
+    _until(b, github.get_held)
+    github.land_put.set()
+    a.join(10)
+    _age_started("follow", "latereader")
+    github.release_get.set()
+    _ended(a, b)
+
+    assert github.sent("PUT", "latereader") == ["caller-a"]
+    assert "- latereader: unknown" in str(a.result)
+    assert "- latereader: blocked" in str(b.result)
+    assert github.sent("GET", "latereader") == ["caller-a"]
+    state, body = _effects()[_effect_id("follow", "latereader")]
+    assert state == "started"
+    assert '"not done"' not in body
+
+    # A later call reads the receipt, then GitHub: the lost PUT had landed.
+    third = asyncio.run(tools.github_follow(["latereader"]))
+    assert "- latereader: already" in third
+    assert github.sent("PUT", "latereader") == ["caller-a"]
+    state, body = _effects()[_effect_id("follow", "latereader")]
+    assert state == "completed"
+    assert '"status": "followed"' in body and '"status": 204' in body
+
+
+def test_a_read_from_before_another_processs_whole_follow_sends_nothing(monkeypatch):
+    """The sibling with no unknown receipt: B reads the receipt (none) and
+    GitHub (not following); A then begins, sends and finishes its follow;
+    B's late answer is older than A's receipt, so B does not send."""
+    import kazma_core.safety.github_follow as follow
+
+    github = _Wire()
+    github.hold_get_of = "caller-b"
+    _patch(monkeypatch, github, OWN)
+    monkeypatch.setattr(follow, "_login_section", _always_owned)
+
+    b = _Caller("caller-b", lambda: tools.github_follow(["stalefresh"]))
+    b.start()
+    assert github.get_held.wait(10)
+    a = _Caller("caller-a", lambda: tools.github_follow(["stalefresh"]))
+    a.start()
+    a.join(10)
+    github.release_get.set()
+    _ended(a, b)
+
+    assert "- stalefresh: followed" in str(a.result)
+    assert github.sent("PUT", "stalefresh") == ["caller-a"]
+    assert "- stalefresh: followed" not in str(b.result)
+    state, body = _effects()[_effect_id("follow", "stalefresh")]
+    assert state == "completed" and '"status": "followed"' in body
+
+
+class _CheckHeldOpen(set):
+    """The first membership check stays open half a second, so a caller on
+    another loop reaches the guard while the first is still inside it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inside = threading.Event()
+        self._first = True
+
+    def __contains__(self, key: object) -> bool:
+        if self._first:
+            self._first = False
+            self.inside.set()
+            import time as clock
+
+            clock.sleep(0.5)
+        return super().__contains__(key)
+
+
+def test_two_event_loops_in_one_process_take_one_login_in_turn(monkeypatch):
+    """The guard is a thread lock: a call on a second loop waits for the
+    check-and-add and then sees the login held. The asyncio lock it was left
+    the second loop waiting on a wake-up sent from the first loop's thread,
+    which never reached it."""
+    import kazma_core.safety.github_follow as follow
+
+    held = _CheckHeldOpen()
+    monkeypatch.setattr(follow, "_HELD_KEYS", held)
+    github = _Wire()
+    github.hold_put = True
+    _patch(monkeypatch, github, OWN)
+
+    a = _Caller("caller-a", lambda: tools.github_follow(["twoloops"]))
+    a.start()
+    assert held.inside.wait(10)
+    b = _Caller("caller-b", lambda: tools.github_follow(["twoloops"]))
+    b.start()
+    b.join(10)
+    assert not b.is_alive(), "the second loop never got past the guard"
+    github.land_put.set()
+    _ended(a, b)
+
+    assert "- twoloops: followed" in str(a.result)
+    assert "- twoloops: blocked" in str(b.result)
+    assert github.sent("PUT", "twoloops") == ["caller-a"]
+    assert [who for who, verb, path in github.calls if path.endswith("/twoloops")] == [
+        "caller-a", "caller-a",
+    ]
+    assert len(held) == 0
+
+
+def test_a_follow_in_flight_holds_an_unfollow_of_the_same_login(monkeypatch):
+    """Follow and unfollow of one login share one key: both change the same
+    edge and decide from the same read. With a key per action the unfollow
+    read GitHub while the follow's PUT was still out and answered from it."""
+    github = _Wire()
+    github.hold_put = True
+    _patch(monkeypatch, github, OWN)
+
+    a = _Caller("caller-a", lambda: tools.github_follow(["oneedge"]))
+    a.start()
+    assert github.put_held.wait(10)
+    b = _Caller("caller-b", lambda: tools.github_unfollow(["OneEdge"]))
+    b.start()
+    b.join(10)
+    github.land_put.set()
+    _ended(a, b)
+
+    assert "- oneedge: followed" in str(a.result)
+    assert "- OneEdge: blocked" in str(b.result)
+    assert [who for who, _verb, path in github.calls if path.lower().endswith("/oneedge")] == [
+        "caller-a", "caller-a",
+    ]
+    assert "oneedge" in github.following
+
+
+def test_the_guard_is_one_key_per_login_whatever_the_action():
+    from kazma_core.safety.github_follow import _section_key
+
+    assert _section_key("default", "OctoCat") == _section_key("default", "octocat")
+    assert _section_key("default", "octocat") != _section_key("space-b", "octocat")
+
+
+# ── the receipt read sees committed rows ────────────────────────────────
+
+
+def test_a_receipt_committed_after_the_log_check_is_seen(tmp_path, monkeypatch):
+    """A send begins its receipt between the ``-wal`` check and the open.
+
+    With no ``-wal`` at the check, ``immutable=1`` read the main file only and
+    missed the row the writer had just committed into a new log. The read
+    is always ``mode=ro`` now and sees it.
+    """
+    import time as clock
+
+    from kazma_core.agent.effect_journal import _EffectJournal
+    from kazma_core.safety.github_follow import _peek
+
+    path = tmp_path / "tool_effects.db"
+    _EffectJournal(path).prune_completed(days=1)
+    assert path.is_file()
+    assert not Path(str(path) + "-wal").exists()
+    effect_id = "github-follow:default:follow:lateseen"
+    real_connect = sqlite3.connect
+    writers: list[sqlite3.Connection] = []
+
+    def a_writer_first(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        if kwargs.get("uri") and not writers:
+            writer = real_connect(path)
+            writers.append(writer)
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute(
+                "INSERT INTO tool_effects (effect_id, request_hash, thread_id, tool, state, started_at) "
+                "VALUES (?, ?, 'github-follow', 'github_follow', 'started', ?)",
+                (effect_id, "c" * 64, clock.time()),
+            )
+            writer.commit()
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", a_writer_first)
+    try:
+        row = _peek(str(path), effect_id)
+    finally:
+        monkeypatch.setattr(sqlite3, "connect", real_connect)
+        for writer in writers:
+            writer.close()
+    assert writers, "the writer did not run"
+    assert row is not None
+    assert row[0] == "started"
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_the_read_cannot_see_is_never_sent_twice(monkeypatch):
+    """Why a missed row cannot send twice: a row whose transaction has not
+    committed is invisible to every reader, so the read is not the arbiter.
+    The send's receipt is one ``INSERT OR IGNORE`` under the write lock; it
+    finds the started row and refuses. Here every receipt read misses."""
+    import kazma_core.safety.github_follow as follow
+
+    github = _GitHub()
+    github.write["unseenrow"] = TimeoutError("dropped")
+    _patch(monkeypatch, github, OWN)
+    first = await tools.github_follow(["unseenrow"])
+    assert "- unseenrow: unknown" in first
+    github.calls.clear()
+    github.write.clear()
+    monkeypatch.setattr(follow, "_peek", lambda *_args, **_kwargs: None)
+    second = await tools.github_follow(["unseenrow"])
+    assert github.writes() == []
+    assert "- unseenrow: followed" not in second
+    assert _effects()[_effect_id("follow", "unseenrow")][0] == "started"
+
+
+# ── a single card holds the whole list; only a batch card clips it ──────
+
+
+def _longest_users() -> list[str]:
+    """The longest list one call can carry: 39-character logins, as many as allowed."""
+    from kazma_core.safety.github_follow import FOLLOW_LIST_MAX
+
+    return [f"{index:03d}" + "x" * 36 for index in range(FOLLOW_LIST_MAX)]
+
+
+class _Sent:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def send(self, message: Any) -> None:
+        self.texts.append(str(getattr(message, "text", "")))
+
+
+async def _chat_refuses(pending: dict[str, Any]) -> tuple[bool, list[str]]:
+    from types import SimpleNamespace
+
+    from kazma_gateway.agent_handler.hitl import _chat_approval_stopped
+
+    manager = _Sent()
+    stopped = await _chat_approval_stopped(
+        SimpleNamespace(platform="telegram"), manager, {"chat_id": "1"}, "th-chat", pending,
+        approved=True, is_task_grant=False,
+    )
+    return stopped, manager.texts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["github_follow", "github_unfollow"])
+async def test_a_single_follow_card_never_clips_only_a_batch_card_does(tool):
+    from kazma_core.safety.github_follow import FOLLOW_ACT_CAP, FOLLOW_LIST_MAX
+    from kazma_gateway.agent_handler import hitl
+
+    users = _longest_users()
+    lines = approval_text(tool, {"users": users})
+    assert lines is not None
+    extra = FOLLOW_LIST_MAX - FOLLOW_ACT_CAP
+    assert f"and {extra} more, not included" in lines
+    assert len(lines) < hitl._ARGS_BUDGET
+    single = {"tool": tool, "args": {"users": users}, "login_lines": lines,
+              "tools": [{"name": tool, "args": {"users": users}, "login_lines": lines}]}
+    prompt = hitl._build_approval_prompt(single, "th-longest")
+    assert "MORE CHARACTERS ARE NOT SHOWN" not in prompt["text"]
+    assert "Reply: hitl approve" in prompt["text"]
+    for login in users[:FOLLOW_ACT_CAP]:
+        assert "- " + login in prompt["text"]
+    assert not hitl._payload_follow_clipped(single)
+    assert not hitl._payload_follow_clipped({"tool": tool, "args": {"users": users}})
+    assert await _chat_refuses(single) == (False, [])
+
+    batch = {"tool": tool, "tools": [
+        {"name": tool, "args": {"users": users}, "login_lines": lines},
+        {"name": "file_read", "args": {"path": "notes.txt"}},
+    ]}
+    batch_prompt = hitl._build_approval_prompt(batch, "th-batch")
+    assert "MORE CHARACTERS ARE NOT SHOWN" in batch_prompt["text"]
+    assert "Reply: hitl approve" not in batch_prompt["text"]
+    assert hitl._payload_follow_clipped(batch)
+    stopped, texts = await _chat_refuses(batch)
+    assert stopped is True
+    assert texts and "the login list is cut" in texts[0]
+
+
+@pytest.mark.asyncio
+async def test_control_a_larger_cap_clips_a_single_card_and_chat_refuses_it(monkeypatch):
+    """The negative control: past the budget a single card does clip, the
+    fit above fails, and the single-card check still refuses it from chat."""
+    import kazma_core.safety.github_follow as follow
+    from kazma_gateway.agent_handler import hitl
+
+    monkeypatch.setattr(follow, "FOLLOW_ACT_CAP", 100)
+    users = _longest_users()
+    lines = approval_text("github_follow", {"users": users})
+    assert lines is not None
+    assert len(lines) > hitl._ARGS_BUDGET
+    single = {"tool": "github_follow", "args": {"users": users}, "login_lines": lines,
+              "tools": [{"name": "github_follow", "args": {"users": users}, "login_lines": lines}]}
+    prompt = hitl._build_approval_prompt(single, "th-cap100")
+    assert "MORE CHARACTERS ARE NOT SHOWN" in prompt["text"]
+    assert "Reply: hitl approve" not in prompt["text"]
+    assert hitl._payload_follow_clipped(single)
+    assert (await _chat_refuses(single))[0] is True
 
 
 @pytest.mark.asyncio

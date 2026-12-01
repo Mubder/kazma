@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## GitHub follow and unfollow: the review's leftovers (2026-12-01)
+
+- A call reads the login's receipt before it reads GitHub. A slow read
+  answered before another process's follow landed could settle that
+  follow's receipt as not done and send a second one. A read from before
+  another call's whole follow no longer sends either.
+- The in-flight bound is built from the timeout the follow request is
+  given (20 s), plus the write gap and the journal's wait: 25.8 s.
+- One login takes one call at a time in a process, follow and unfollow
+  together, on any event loop: a thread lock guards the check.
+- The receipt read sees a row committed into a log a writer opened after
+  the read began. A row not yet committed is refused by the send's own
+  receipt, never sent twice.
+- A single follow card holds the whole list (50 logins); only a batch
+  card cuts one and is refused from chat. A test holds that.
+- The GitHub token and its source come from one read. A settings store
+  that failed between two reads raised instead of falling through.
+
 ## Memory benchmarks: W9 closed, two runs not measured (2026-12-01)
 
 - GroupMemBench (Healthcare) is not yet measured. The harness wrote 5,015
