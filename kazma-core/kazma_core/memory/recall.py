@@ -326,6 +326,9 @@ def recall(
     # Another member's turn is shown under their name wherever a line is
     # made (finding 23): the block's lines, room by rank, follow-ups joined.
     authors = _SHOWN_AUTHOR.set((lambda said_by: people.shown_author(said_by, asker)) if people.shared else None)
+    named = people.named_in(query) if people.shared else set()
+    plain = " ".join(query.split())
+    meaning = _TURN_MEANING.set((plain, people.without_names(plain, named)) if named else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
@@ -342,6 +345,7 @@ def recall(
         _ASK.reset(asked)
         _ASKER_ENTRY.reset(entry)
         _BELIEF_KEEP.reset(keeps)
+        _TURN_MEANING.reset(meaning)
         _SHOWN_AUTHOR.reset(authors)
         _ENTRY_NAMES.reset(names)
         _QUERY_MEMO.reset(token)
@@ -870,6 +874,53 @@ def _entry_names() -> Mapping[str, str]:
     return _NO_ENTRY_NAMES if names is None else names
 
 
+def _episode_ranking_text(user_text: Any, assistant_text: Any, summary_text: Any, metadata: Any) -> str:
+    """What recall weighs an episode's words by: its question, answer and
+    summary, and in a shared space its author's name (finding 24, step C2 of
+    ``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``) -- as a member's fact is
+    weighed by the member's name (:func:`_format_belief_text`), from the same
+    names (:func:`_entry_names`). "What did Noura say about the trip?" then
+    finds Noura's own turn about the trip (her name and "trip") above
+    "Thanks, Noura!" (her name alone): a member rarely says their own name.
+    The weighting only: the name is never shown, and no turn is kept for
+    its author alone. A personal space keeps no author, so its text is as
+    it always was. Every episode candidate's text is made here
+    (``tests/test_memory_member_authorship_rank.py``)."""
+    text = " ".join(str(t) for t in (user_text, assistant_text, summary_text) if t)
+    names = _entry_names()
+    if not names or not text:
+        return text
+    from kazma_core.memory.episode_text import read_metadata
+    from kazma_core.memory.speakers import entry_id
+
+    said_by = str(read_metadata(metadata).get("said_by") or "")
+    name = names.get(entry_id(said_by)) if said_by else None
+    return f"{text} {name}" if name else text
+
+
+#: A question that names a member, and the same question without the
+#: members' names, for this recall only (finding 24): ``(question, without)``.
+_TURN_MEANING: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
+    "kazma_recall_turn_meaning", default=None)
+
+
+def _turn_meaning(query: str) -> str:
+    """The text a turn's meaning is judged against for *query* (finding 24,
+    step C2): in a shared space, a question that names a member without the
+    names it says (``speakers.Room.without_names``). A member's name is in
+    the meaning of every turn that says it -- "Thanks, Layla!" sat nearer to
+    "What did Layla say about the concert?" than Layla's own turn about the
+    concert, which does not say her name (bge-m3, the speakers set v2) --
+    so for turns the name is weighed by words alone: the name a turn says,
+    and its author's (:func:`_episode_ranking_text`). Facts keep the whole
+    question (``_whose_facts`` chooses whose they are). Any other question,
+    and a personal space's, is judged as it is."""
+    held = _TURN_MEANING.get()
+    if held is not None and " ".join(str(query or "").split()) == held[0]:
+        return held[1]
+    return query
+
+
 #: A shared space's turn author (``said_by``, an account) -> the name the
 #: asker reads it under (``speakers.Room.shown_author``: None for their own),
 #: for this recall only; None outside a shared space's recall.
@@ -1370,7 +1421,7 @@ def _pg_primary_episodes(
     """
     from kazma_core.memory.state_backend import search_state_episodes
 
-    qvec = _encode_query(query)
+    qvec = _encode_query(_turn_meaning(query))
     backend = _available_vector_backend() if qvec else None
     dense_pairs = (
         _backend_search(
@@ -1427,9 +1478,8 @@ def _pg_primary_episodes(
         row = rows.get(eid)
         if row is None or is_small_talk(row.get("user_text"), row.get("assistant_text")):
             continue
-        text = " ".join(
-            str(row.get(k)) for k in ("user_text", "assistant_text", "summary_text") if row.get(k)
-        )
+        text = _episode_ranking_text(row.get("user_text"), row.get("assistant_text"), row.get("summary_text"),
+                                     row.get("metadata_json"))
         if not text:
             continue
         candidates.append(
@@ -1825,10 +1875,8 @@ def _merge_remote_state_hits(
                 continue
             if is_small_talk(row.get("user_text"), row.get("assistant_text")):
                 continue
-            full = " ".join(
-                str(row.get(k)) for k in ("user_text", "assistant_text", "summary_text")
-                if row.get(k)
-            )
+            full = _episode_ranking_text(row.get("user_text"), row.get("assistant_text"),
+                                         row.get("summary_text"), row.get("metadata_json"))
             if coverage(terms, full) < 0.5:
                 continue
             meta: dict[str, Any] = {
@@ -3479,13 +3527,13 @@ def _rank_episodes_by_evidence(
     sims = {h.id: h.score for h in dense}
     missing = [i for i in ids if i not in sims]
     if missing:
-        qvec = _encode_query(query)
+        qvec = _encode_query(_turn_meaning(query))
         if qvec:
             sims.update(_similarities(conn, missing, qvec))
     rows = {
         str(r[0]): r
         for r in conn.execute(
-            "SELECT id, user_text, assistant_text, summary_text, created_at "
+            "SELECT id, user_text, assistant_text, summary_text, created_at, metadata_json "
             f"FROM episodes WHERE id IN ({','.join('?' * len(ids))})",
             ids,
         )
@@ -3495,7 +3543,7 @@ def _rank_episodes_by_evidence(
     candidates = [
         _Candidate(
             id=eid,
-            text=" ".join(t for t in (row[1], row[2], row[3]) if t),
+            text=_episode_ranking_text(row[1], row[2], row[3], row[5]),
             created_at=float(row[4] or 0.0),
             similarity=sims.get(eid),
             by_meaning=eid in by_meaning,
@@ -3532,7 +3580,7 @@ def _episode_passages(conn: sqlite3.Connection, query: str, tenant_id: str | Non
 
     if not passages.in_use():
         return {}
-    qvec = _encode_query(query)
+    qvec = _encode_query(_turn_meaning(query))
     if not qvec:
         return {}
     from kazma_core.memory.vector_engine import VectorEngine
@@ -4113,7 +4161,7 @@ def _episode_dense(
                 return []
     if not getattr(backend, "available", False):
         return []
-    qvec = _encode_query(query)
+    qvec = _encode_query(_turn_meaning(query))
     if not qvec:
         return []
     # Every recallable tier: fresh turns, the active buffer, and archived.

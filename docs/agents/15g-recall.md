@@ -483,3 +483,28 @@ four injected were noise.
   writer's input, the V1 parser), every renderer passes `who` (recall's
   builders `metadata`), every episode writer's source is declared; each
   with its negative control.
+- **A question about a member finds the turns she wrote** (2026-12-02,
+  finding 24, step C2 of the recall-fixes plan). "What did Layla say about
+  the concert?" ranked "Thanks Layla, you're the best!" and two more
+  greetings by others above Layla's own turn about the concert (in Arabic
+  hers was not shown): ranking read a turn's text and meaning only, every
+  greeting says her name, and she rarely does. Two halves, both needed:
+  `recall._episode_ranking_text` adds a shared space's turn author's name to
+  its ranking text (the one helper every episode candidate's text comes
+  from, the local lane, the Postgres-primary lane and the mirror top-up's
+  words test; the name from `_entry_names`, the map facts are ranked by);
+  and `recall._turn_meaning` judges a turn's meaning against the question
+  without the members it names (`speakers.Room.without_names`), in every
+  place the episode lane encodes the question -- so the name is weighed by
+  words alone. Measured on the speakers set v2 (bge-m3's recorded vectors):
+  the name alone moved nothing (the greetings' lift 0.17-0.21 against her
+  turn's 0.07); with the meaning half her turn ranks first in both
+  languages, and over the set hit rate 0.973 -> 1.0, MRR 0.917 -> 0.951,
+  precision 0.572 -> 0.608, nothing lost. Every name a member is called by
+  in the map was measured too, and lost precision (q28). Facts keep the
+  whole question (`_whose_facts` chooses whose they are). A personal space
+  holds no author and names no member: it reads as before (dataset v5's
+  locked scores). Gates: `tests/test_memory_member_authorship_rank.py` (every
+  episode candidate's text by the helper, every episode-lane encode through
+  `_turn_meaning`, facts and turns from one name map; each with its negative
+  control), the pair `member_name_left_out_of_turn_meaning`.

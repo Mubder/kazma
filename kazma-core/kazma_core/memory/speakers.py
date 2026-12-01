@@ -115,6 +115,8 @@ _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 #: Prefixes an Arabic word carries in front of a name ("وعمر", "لسارة"): one
 #: is taken off, so "and Omar" names Omar.
 _AR_JOINED = ("و", "ف", "ب", "ل")
+#: A space a word left before a mark: "Did Sara see ?" -> "Did Sara see?".
+_BEFORE_MARK_RE = re.compile(r"\s+([?؟.!,،;:])")
 
 
 def _words(text: str) -> list[str]:
@@ -361,6 +363,22 @@ class Room:
             account for account, member in self.members.items()
             if any(_words(name) and set(_words(name)) <= held for name in member.names)
         }
+
+    def without_names(self, question: str, accounts: Iterable[str]) -> str:
+        """*question* without the words that name the members *accounts*
+        (their name or one they are called by, an Arabic word with or
+        without one joined prefix, an English possessive): "What did Layla
+        say about the concert?" -> "What did say about the concert?". The
+        question itself when nothing is left of it but punctuation."""
+        wanted = {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
+        if not self.shared or not wanted:
+            return question
+
+        def kept(match: re.Match[str]) -> str:
+            return "" if _forms(_fold(match.group(0))) & wanted else match.group(0)
+
+        out = _BEFORE_MARK_RE.sub(r"\1", " ".join(_WORD_RE.sub(kept, str(question or "")).split()))
+        return out if _WORD_RE.search(out) else question
 
     def all_names(self) -> list[str]:
         return [name for member in self.members.values() for name in member.names]

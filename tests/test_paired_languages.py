@@ -403,6 +403,20 @@ def _outside_filed(case: tuple[str, str, str]) -> bool:
     return users_words_hold(value, model_text(said, AttachedText(name="note.txt", text=outside)))
 
 
+def _member_name_left_out(text: str) -> bool:
+    """Whether a question about what a member said is judged for turns
+    without her name (finding 24, ``speakers.Room.without_names``): the
+    name gone, the rest of the question kept."""
+    from kazma_core.memory import benchmark
+    from kazma_core.memory.speakers import _words
+
+    people = benchmark.speakers_room(benchmark.load_speakers())
+    named = people.named_in(text)
+    left = people.without_names(text, named)
+    names = {w for a in named for n in people.members[a].names for w in _words(n)}
+    return bool(named) and not (set(_words(left)) & names) and len(_words(left)) >= 3
+
+
 def _outside_tag_in_its_language(text: str) -> bool:
     """Whether a recalled turn that read outside text is tagged in its own
     language."""
@@ -1042,6 +1056,10 @@ PAIRS: list[Pair] = [
     Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py",),
          ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
          ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    # A question about what a member said is judged for turns without her
+    # name (finding 24): every greeting that says it is not near it.
+    Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
+         "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
     # A name never holds its own tail (the poisoning fix's review, a Low):
     # "Karim" holds no "Reem" in English, "كريم" none in Arabic.
     Pair("outside_name_tail_refused", (M + "memory/outside_source.py",),
