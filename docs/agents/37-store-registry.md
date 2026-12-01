@@ -107,20 +107,38 @@ location rule, migration exporter, importer) — the bundle silently left
   `run_unit_tests`, the package installers, the downloads and the research
   saves. **A program is judged by what it reaches by walking up**
   (`store_registry.REACHED_BY_WALKING_UP`: git its repository, uv its project
-  and environment, pytest its root, ruff its configuration, npm its package;
-  `git init` makes its own): from the default workspace
-  (`kazma-data/workspace`, inside the checkout) git found the install's
-  repository and `uv lock` wrote the install's `uv.lock`. Git children also
-  get `GIT_CEILING_DIRECTORIES` at the data dir (`with_git_ceiling`, in
-  `post_hitl.restricted_child_env` and `git_auth.git_command_env`), and
-  pytest runs held to the workspace (`pytest_isolation_args`: no cache,
-  `--rootdir` and `--confcutdir` there; `run_unit_tests` and the patch set's
-  test run, which also keep pytest's temporary folders out of every
-  project); ruff runs in the workspace with `--no-cache`. `python_exec` in its
-  container or on E2B is left to that boundary (the workspace mounted
-  read-only); on the host a snippet that writes and names a path in the
-  install (absolute, `\\?\`, `~`, or relative to the workspace, read from
-  its string literals) is refused, and a path built at runtime is not seen.
+  and environment, pytest its root, ruff and mypy their configuration, npm
+  its package or, finding none, the folder it makes one in; `git init` makes
+  its own), read by each program's own rules: pytest, ruff and mypy pass a
+  `pyproject.toml` without their table (`_SECTION_NEEDED`), pytest then takes
+  the nearest one, mypy stops at a repository's root. From the default
+  workspace (`kazma-data/workspace`, inside the checkout) git found the
+  install's repository and `uv lock` wrote the install's `uv.lock`; from a
+  workspace that is the install's folder npm made `node_modules` and
+  `package.json` at its root (code entries now). Every allowlisted shell
+  program that writes is in that table or in
+  `shell_paths.REACHES_NOTHING_ABOVE` (gate: mypy was in neither). Git
+  children also get `GIT_CEILING_DIRECTORIES` at the data dir
+  (`with_git_ceiling`, in `post_hitl.restricted_child_env` and
+  `git_auth.git_command_env`). **Every pytest run Kazma starts reads none of
+  the install's configuration or `conftest.py`** (`pytest_isolation_args`:
+  no cache, `--rootdir` in the workspace, an empty `-c` configuration when
+  the one pytest would find walking up from the tests is the install's,
+  `--confcutdir` below an install `conftest.py`): `run_unit_tests`, the
+  patch set's test run and the skill certifier (gate: every product function
+  that starts pytest uses it); `run_unit_tests` refuses a test folder that
+  holds the install's code (`collected_install_refusal`). Before this, the
+  install's `addopts` applied from both workspaces and, from the install's
+  folder, its `conftest.py` ran. ruff runs in the workspace with
+  `--no-cache`. `python_exec` in its container or on E2B is left to that
+  boundary (the workspace mounted read-only); on the host a snippet that
+  WRITES a path in the install is refused (`safety/python_writes`: `open` in
+  a writing mode, a path's own writers, `os`/`shutil`, the libraries' savers
+  such as `to_csv`, `savefig`, `np.save`; the path followed through
+  assignments, `Path`, `/`, `os.path.join`; absolute, `\\?\`, a local UNC
+  share such as `\\localhost\C$\...`, `~`, or relative to the workspace). A
+  path it only reads or mentions is not (reading `tests/data.csv` and
+  writing `out.txt` was refused), and a path built at runtime is not seen.
   Reads stay open. The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's
   language from the catalog. A workspace that is the install's folder (live's,
@@ -142,8 +160,10 @@ location rule, migration exporter, importer) — the bundle silently left
   sandbox's, or in `NOT_INSTALL_DOORS` with why; every tracked top-level
   entry in `INSTALL_CODE_ENTRIES`; the graph's `user_text`; each with a
   planted negative control, and the check turned off as the control that the
-  live edit goes through). Not covered: a path a program builds at runtime on
-  the host; an MCP tool whose path or write the MCP gate does not read as one
+  live edit goes through; the walk-up, pytest-run and python-writer gates
+  likewise). Not covered: a path a program builds at runtime on the host; a
+  share of this machine other than a drive's administrative one; an MCP tool
+  whose path or write the MCP gate does not read as one
   (`mcp/manager._path_arguments`, `_mcp_path_mode`).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and

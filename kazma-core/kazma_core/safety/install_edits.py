@@ -18,10 +18,13 @@ IDE's saves, MCP file tools), ``shell_exec`` (``safety/shell_paths``),
 ``python_exec`` on the host, the git tools, the test runner, the package
 installers, the downloads and the research saves. A program that walks up
 from where it starts (git to its repository, uv to its project and
-environment, pytest to its root, ruff to its configuration, npm to its
-package: ``store_registry.REACHED_BY_WALKING_UP``) is judged by what it
-reaches, so the default workspace inside the checkout
-(``kazma-data/workspace``) does not lead into the install. Reading stays open.
+environment, pytest to its root, ruff and mypy to their configuration, npm
+to its package, or the folder it makes one in: ``store_registry.
+REACHED_BY_WALKING_UP``, read by each program's own rules) is judged by what
+it reaches, so the default workspace inside the checkout
+(``kazma-data/workspace``) does not lead into the install. Every pytest run
+Kazma starts reads none of the install's configuration or ``conftest.py``
+(:func:`pytest_isolation_args`). Reading stays open.
 
 **What is not refused, by decision** (review 2026-12-01): the checkout folder
 itself and what else the owner keeps there (notes, research, downloads), the
@@ -48,11 +51,13 @@ approval: it lets nothing skip a card (``tests/test_digest_ran_without_asking.py
 
 ``python_exec`` in its container or on E2B is left to that boundary (the
 workspace is mounted read-only; nothing else of the machine is there). On the
-host, where no such boundary exists, a snippet that writes (``open`` in a
-writing mode, or a module that writes files) and names a path in the install
--- absolute, the ``\\\\?\\`` form, ``~`` or relative to the workspace it runs
-in -- is refused; a path the code builds at runtime is not seen, which is why
-a production install never runs it on the host.
+host, where no such boundary exists, a snippet that writes a path in the
+install (``safety/python_writes``: ``open`` in a writing mode, a path's own
+writers, ``os`` and ``shutil``, the libraries' savers such as ``to_csv`` and
+``savefig``) -- absolute, a device or local UNC spelling, ``~`` or relative
+to the workspace it runs in -- is refused; a path it only reads or mentions
+is not. A path the code builds at runtime is not seen, which is why a
+production install never runs it on the host.
 
 ``tests/test_install_edits_refused.py`` holds the doors, with the gate over
 every writing tool and its negative controls.
@@ -63,6 +68,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -71,6 +77,7 @@ __all__ = [
     "INSTALL_DOORS",
     "INSTALL_EDITS_KEY",
     "NOT_INSTALL_DOORS",
+    "collected_install_refusal",
     "install_edits_allowed",
     "install_refusal",
     "preflight_install_refusal",
@@ -105,10 +112,11 @@ INSTALL_DOORS: dict[str, str] = {
     "format_code": "the path policy's write mode; ruff runs in the workspace, with no cache",
     "shell_exec": "safety/shell_paths: a program other than a plain reader may not name a value "
                   "in the install, create a file there, move a folder holding it, run in it, "
-                  "or reach it by walking up (git, uv, pytest, ruff, npm)",
-    "python_exec": "on the host: a snippet that writes and names a path in the install; in its "
-                   "container or on E2B the read-only workspace is the boundary",
-    "run_unit_tests": "its test path in the install; pytest is held to the workspace "
+                  "or reach it by walking up (git, uv, pytest, ruff, mypy, npm)",
+    "python_exec": "on the host: a path a snippet writes (safety/python_writes) in the install; "
+                   "in its container or on E2B the read-only workspace is the boundary",
+    "run_unit_tests": "its test path in the install or holding it (collected_install_refusal); "
+                      "pytest reads none of the install's configuration or conftest "
                       "(pytest_isolation_args)",
     "git_commit": "the repository git reaches from the workspace is the install's",
     "git_push": "the repository git reaches from the workspace is the install's",
@@ -414,67 +422,202 @@ def with_git_ceiling(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def pytest_isolation_args(cwd: str | Path) -> list[str]:
-    """The options that keep a pytest run to the folder it runs in: no cache
-    written, its root there, and no ``conftest.py`` above it loaded. From the
-    default workspace (``kazma-data/workspace``) pytest otherwise takes the
-    install's ``pyproject.toml`` as its root, writes ``.pytest_cache`` beside
-    it and loads the install's ``conftest.py``."""
-    folder = str(Path(cwd))
-    return ["-p", "no:cacheprovider", f"--rootdir={folder}", f"--confcutdir={folder}"]
+def pytest_isolation_args(
+    cwd: str | Path, tests: Iterable[str | Path] = (), *, scratch: str | Path,
+) -> list[str]:
+    """The options that keep a pytest run, started in *cwd* on *tests*, out
+    of Kazma's install: no cache written, its root in *cwd*, none of the
+    install's configuration read and none of its ``conftest.py`` loaded.
+
+    pytest finds its configuration by walking up from the tests (the
+    install's ``pyproject.toml`` from the default workspace, or from a
+    workspace that is the install's folder): when what it would take is the
+    install's (``store_registry.install_reached_from``), an empty one written
+    into *scratch* (a folder of the caller's, outside every project) is
+    given instead, so the install's ``addopts`` and plugins never apply. A
+    project's own configuration is kept. ``--confcutdir`` sits below every
+    install ``conftest.py`` above the tests (:func:`_conftest_args`).
+    Blocking: it looks at the folders and may write into *scratch*."""
+    from kazma_core.store_registry import install_reached_from
+
+    folder = Path(cwd)
+    anchor = _tests_anchor(folder, tests)
+    args = ["-p", "no:cacheprovider", f"--rootdir={folder}", *_conftest_args(folder, anchor)]
+    if install_reached_from("pytest", anchor) is not None:
+        ini = Path(scratch) / "pytest.ini"
+        ini.write_text("[pytest]\n", encoding="utf-8")
+        args += ["-c", str(ini)]
+    return args
+
+
+def _tests_anchor(folder: Path, tests: Iterable[str | Path]) -> Path:
+    """The folder pytest looks for its configuration from: the common folder
+    of *tests* (a file's own folder), relative ones read in *folder*; else
+    *folder*. Resolved. Blocking."""
+    try:
+        base = folder.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return folder
+    places: list[str] = []
+    for test in tests:
+        path = Path(test)
+        try:
+            path = (path if path.is_absolute() else base / path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        places.append(str(path if path.is_dir() else path.parent))
+    if not places:
+        return base
+    try:
+        return Path(os.path.commonpath(places))
+    except ValueError:  # different drives
+        return base
+
+
+def _conftest_args(folder: Path, anchor: Path) -> list[str]:
+    """``--confcutdir`` for a run in *folder* on tests under *anchor*: pytest
+    loads the ``conftest.py`` of the anchor and of every folder above it that
+    is not above the cut. The cut is *folder*, or, when a folder between it
+    and the anchor holds an install ``conftest.py`` (a workspace that is the
+    install's folder), the folder just below the deepest such one. When the
+    anchor itself holds one and is not install code (tests at the install's
+    folder), no conftest is loaded at all. Blocking."""
+    from kazma_core.store_registry import _under, is_kazma_install_path
+
+    try:
+        base = folder.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return [f"--confcutdir={folder}"]
+
+    def installs(place: Path) -> bool:
+        conftest = place / "conftest.py"
+        return conftest.is_file() and is_kazma_install_path(conftest)
+
+    loaded = [place for place in (anchor, *anchor.parents)
+              if place == base or not _under(base, place)]
+    cut: Path | str = folder
+    above = [place for place in loaded[1:] if installs(place)]
+    if above:
+        deepest = above[0]
+        cut = deepest / anchor.relative_to(deepest).parts[0]
+    args = [f"--confcutdir={cut}"]
+    if installs(anchor) and not is_kazma_install_path(anchor):
+        args.append("--noconftest")
+    return args
+
+
+def collected_install_refusal(
+    folder: str | Path, *, door: str, before_card: bool = False, chat: bool = True,
+    tool: str | None = None,
+) -> str | None:
+    """Why a test run may not collect *folder*: it holds install code, whose
+    tests and ``conftest.py`` it would import and run (``run_unit_tests`` on
+    ``.`` in a workspace that is the install's folder). None otherwise.
+    Blocking."""
+    from kazma_core.store_registry import install_under
+
+    try:
+        place = Path(folder).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not place.is_dir():
+        return None
+    inner = install_under(place)
+    if inner is None:
+        return None
+    return install_refusal(inner, door=door, runs=True, before_card=before_card, chat=chat,
+                           tool=tool)
 
 
 # ── python_exec on the host ──────────────────────────────────────────────
 
-#: A snippet that writes a file: ``open`` with a writing mode, a method that
-#: writes, or a module the host sandbox leaves importable that writes files
-#: itself (``os``, ``pathlib``, ``shutil``, ``io`` and ``tempfile`` are
-#: blocked there).
+#: Only for a snippet that does not parse (it cannot run, but the check does
+#: not lean on that): one that writes a file -- ``open`` with a writing mode,
+#: a method that writes, or a module that writes files -- has every quoted
+#: path read as written.
 _WRITES = re.compile(
     r"""\bopen\s*\([^)]{0,400}?['"][rbt]{0,2}[wax+]"""
-    r"""|\b(?:codecs|zipfile|tarfile|gzip|bz2|lzma|logging|dbm|wave|aifc|sunau)\b"""
-    r"""|\.(?:write_text|write_bytes|touch|unlink|mkdir|rmdir|rename|symlink_to|chmod)\s*\(""",
+    r"""|\b(?:codecs|zipfile|tarfile|gzip|bz2|lzma|logging|dbm|wave|aifc|sunau|shelve)\b"""
+    r"""|\.(?:write_text|write_bytes|touch|unlink|mkdir|rmdir|rename|symlink_to|chmod|to_\w+"""
+    r"""|save\w*|imsave|imwrite|tofile)\s*\(""",
 )
 _QUOTED = re.compile(r"""['"]([^'"\n]{1,400})['"]""")
-_LONG_PREFIXES = ("\\\\?\\", "//?/")
+_UNC_HOST_DRIVE = re.compile(r"[A-Za-z]\$")
 
 
-def _string_literals(code: str) -> list[str]:
-    """The strings *code* spells, as Python reads them (escapes undone); a
-    snippet that does not parse is read by its quotes."""
-    import ast
+def _local_host_names() -> set[str]:
+    """The names a UNC path may give this machine by: loopback and its own
+    host name (no lookup is made)."""
+    import socket
 
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError):
-        return _QUOTED.findall(code)
-    return [node.value for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value]
+    names = {"localhost", "::1", "[::1]", "0:0:0:0:0:0:0:1"}
+    for name in (socket.gethostname(), os.environ.get("COMPUTERNAME", "")):
+        if name:
+            names.add(name.lower())
+    return names
+
+
+def _local_form(text: str) -> str | None:
+    """The local path a device or UNC spelling names, or None for one that
+    is neither: ``\\\\?\\C:\\x``, ``\\\\.\\C:\\x`` and ``\\??\\C:\\x`` are
+    ``C:\\x``; an administrative share of this machine
+    (``\\\\localhost\\C$\\x``, ``\\\\<its name>\\C$\\x``,
+    ``\\\\127.0.0.1\\C$\\x``, the ``\\\\?\\UNC\\`` form too) is ``C:\\x``.
+    A share on another machine stays a share."""
+    flat = text.replace("/", "\\")
+    upper = flat.upper()
+    for prefix in ("\\\\?\\UNC\\", "\\\\.\\UNC\\"):
+        if upper.startswith(prefix):
+            flat = "\\\\" + flat[len(prefix):]
+            break
+    else:
+        for prefix in ("\\\\?\\", "\\\\.\\", "\\??\\"):
+            if flat.startswith(prefix):
+                return flat[len(prefix):]
+    if not flat.startswith("\\\\"):
+        return None
+    parts = flat[2:].split("\\")
+    host = parts[0].lower()
+    local = host in _local_host_names() or host.startswith("127.")
+    if len(parts) >= 2 and local and _UNC_HOST_DRIVE.fullmatch(parts[1]):
+        return parts[1][0].upper() + ":\\" + "\\".join(parts[2:])
+    return None
+
+
+def _as_local_path(token: str, workspace: Path | None) -> Path | None:
+    """The path on this machine *token* names (a relative one in
+    *workspace*, where the snippet runs), or None: a share on another
+    machine is never resolved."""
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    text = token.strip()
+    local = _local_form(text)
+    if local is not None:
+        text = local
+    elif remote_path_reason(text):
+        return None
+    if not text:
+        return None
+    if text.startswith(("/", "\\", "~")) or text[1:2] == ":":
+        return Path(text).expanduser()
+    return workspace / text if workspace is not None else None
 
 
 def _code_names_install_path(code: str, workspace: Path | None) -> Path | None:
-    """The first path quoted in *code* that is install code, or None: an
-    absolute path, the ``\\\\?\\`` and ``~`` forms included, and a relative
-    one resolved against *workspace* (where the snippet runs). A network
-    path is never resolved."""
+    """The first path *code* writes that is install code, or None
+    (``safety/python_writes``: what a call writes, never a path the snippet
+    only reads or mentions). An absolute path, its device and local UNC
+    spellings and ``~`` included, and a relative one read in *workspace*. A
+    snippet that does not parse and writes has every quoted path read."""
+    from kazma_core.safety.python_writes import written_paths
     from kazma_core.store_registry import is_kazma_install_path
-    from kazma_core.workspace.remote_paths import remote_path_reason
 
-    for token in _string_literals(code or ""):
-        text = token.strip()
-        for prefix in _LONG_PREFIXES:
-            if text.startswith(prefix):
-                text = text[len(prefix):]
-        if not text or remote_path_reason(text):
-            continue
-        absolute = text.startswith(("/", "\\", "~")) or (len(text) > 2 and text[1] == ":")
-        if absolute:
-            candidate = Path(text).expanduser()
-        elif workspace is not None and ("/" in text or "\\" in text or "." in text):
-            candidate = workspace / text
-        else:
-            continue
-        if is_kazma_install_path(candidate):
+    written = written_paths(code or "")
+    if written is None:
+        written = _QUOTED.findall(code or "") if _WRITES.search(code or "") else []
+    for token in written:
+        candidate = _as_local_path(token, workspace)
+        if candidate is not None and is_kazma_install_path(candidate):
             return candidate
     return None
 
@@ -482,13 +625,10 @@ def _code_names_install_path(code: str, workspace: Path | None) -> Path | None:
 def python_exec_install_refusal(
     code: str, *, before_card: bool = False, chat: bool = True,
 ) -> str | None:
-    """Why ``python_exec`` may not run *code* on the host: the snippet
-    writes (:data:`_WRITES`) and names a path in the install
-    (:func:`_code_names_install_path`). None otherwise, a snippet that only
-    reads included. Asked only where it runs on the host; a container or E2B
-    is its own boundary. Blocking."""
-    if not _WRITES.search(code or ""):
-        return None
+    """Why ``python_exec`` may not run *code* on the host: a path the
+    snippet writes is in the install (:func:`_code_names_install_path`).
+    None otherwise, a snippet that only reads included. Asked only where it
+    runs on the host; a container or E2B is its own boundary. Blocking."""
     from kazma_core.safety.deployment_policy import policy_read_failures
 
     try:
@@ -565,6 +705,12 @@ def preflight_install_refusal(name: str, arguments: object, *, chat: bool = True
                     targets.append((resolve_tool_path(value), False))
                 except (OSError, ValueError):
                     continue  # the tool says why the path is wrong
+        if name == "run_unit_tests":
+            for path, _works in list(targets):
+                refused = collected_install_refusal(path, door=name, before_card=True, chat=chat,
+                                                    tool=name)
+                if refused:
+                    return refused
     except policy_read_failures():
         logger.debug("[install_edits] no targets before the card for %s", name, exc_info=True)
         return None  # the tool asks again where it runs

@@ -1880,6 +1880,9 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     # Git, the environment, and what a test or lint run leaves behind.
     ".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
     ".mypy_cache",
+    # What npm makes in the folder it starts in when it finds no package
+    # above it (a workspace that is the install's folder, live's).
+    "node_modules", "package.json", "package-lock.json",
 })
 
 
@@ -2003,21 +2006,89 @@ def is_in_install_tree(path: str | Path) -> bool:
 #: default workspace (``kazma-data/workspace``, inside the checkout) git finds
 #: the install's repository, uv its project and environment, pytest its root
 #: and configuration, ruff its configuration (and writes its cache beside
-#: it), npm its package. One group per thing found; the nearest hit of a
-#: group is what the program uses.
+#: it), mypy its configuration (whose plugins it imports), npm its package.
+#: One group per thing found; the nearest hit of a group is what the program
+#: uses. Each program that ``shell_exec`` may run and that writes is here or in
+#: ``safety/shell_paths.REACHES_NOTHING_ABOVE`` (the gate in
+#: ``tests/test_install_edits_refused.py``).
 REACHED_BY_WALKING_UP: dict[str, tuple[tuple[str, ...], ...]] = {
     "git": ((".git",),),
     "uv": (("pyproject.toml",), (".venv",)),
-    "pytest": (("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"),),
-    "ruff": (("pyproject.toml", "ruff.toml", ".ruff.toml"),),
+    "pytest": (("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml",
+                "tox.ini", "setup.cfg"),),
+    "ruff": ((".ruff.toml", "ruff.toml", "pyproject.toml"),),
+    "mypy": (("mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg"),),
     "npm": (("package.json", "node_modules"),),
 }
+
+#: A marker a program takes only when the file holds the program's own
+#: section (the openings a line of it starts with): pytest, ruff and mypy
+#: pass a ``pyproject.toml`` without their table and walk on, so a project of
+#: the owner's with a plain one does not stop them reaching the install's.
+_SECTION_NEEDED: dict[str, dict[str, tuple[str, ...]]] = {
+    "pytest": {"pyproject.toml": ("[tool.pytest]", "[tool.pytest."),
+               "tox.ini": ("[pytest]",), "setup.cfg": ("[tool:pytest]",)},
+    "ruff": {"pyproject.toml": ("[tool.ruff]", "[tool.ruff.")},
+    "mypy": {"pyproject.toml": ("[tool.mypy]",), "setup.cfg": ("[mypy]",)},
+}
+
+#: When no marker of its group holds the program's section, the nearest file
+#: of this name still counts (pytest then takes the nearest ``pyproject.toml``
+#: as its root and writes its cache beside it).
+_TAKEN_WHEN_NONE_FITS: dict[str, str] = {"pytest": "pyproject.toml"}
+
+#: Where a program's walk stops, after looking in that folder: mypy looks no
+#: higher than a repository's root.
+_WALK_STOPS_AT: dict[str, tuple[str, ...]] = {"mypy": (".git", ".hg")}
+
+#: What a program makes in the folder it starts in when its walk finds
+#: nothing: npm its package (``node_modules``, ``package.json``).
+_MADE_WHERE_IT_STARTS: dict[str, tuple[str, ...]] = {
+    "npm": ("node_modules", "package.json", "package-lock.json"),
+}
+
+
+def _holds_section(path: Path, openings: tuple[str, ...]) -> bool:
+    """Whether a line of the file at *path* opens one of *openings* (a
+    section name, or a prefix ending in ``.`` for its sub-tables). A file
+    that cannot be read is taken as holding it: the program may."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read(1_000_000)
+    except OSError:
+        return True
+    for line in text.splitlines():
+        line = line.strip()
+        for opening in openings:
+            if line == opening or (opening.endswith(".") and line.startswith(opening)):
+                return True
+    return False
+
+
+def _nearest_marker(program: str, group: tuple[str, ...], folders: list[Path]) -> Path | None:
+    """The marker of *group* the program takes, nearest first
+    (:data:`_SECTION_NEEDED`, :data:`_TAKEN_WHEN_NONE_FITS`), or None."""
+    needed = _SECTION_NEEDED.get(program, {})
+    fallback_name = _TAKEN_WHEN_NONE_FITS.get(program)
+    fallback: Path | None = None
+    for folder in folders:
+        for name in group:
+            marker = folder / name
+            if not marker.is_file() and not marker.is_dir():
+                continue
+            if name not in needed or _holds_section(marker, needed[name]):
+                return marker
+            if fallback is None and name == fallback_name:
+                fallback = marker
+    return fallback
 
 
 def install_reached_from(program: str, start: str | Path) -> Path | None:
     """The part of Kazma's install *program* reaches by walking up from
-    *start* (:data:`REACHED_BY_WALKING_UP`): the nearest marker of a group
-    when it is install code, else None. Blocking: it looks at the folders."""
+    *start* (:data:`REACHED_BY_WALKING_UP`): the marker of a group it takes,
+    when that is install code, or what it makes in *start* when it finds
+    none (:data:`_MADE_WHERE_IT_STARTS`), when that is; else None. Blocking:
+    it looks at the folders and reads a configuration file's sections."""
     groups = REACHED_BY_WALKING_UP.get(program, ())
     if not groups:
         return None
@@ -2025,14 +2096,23 @@ def install_reached_from(program: str, start: str | Path) -> Path | None:
         here = Path(start).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    folders = [here, *here.parents]
+    folders: list[Path] = []
+    for folder in (here, *here.parents):
+        folders.append(folder)
+        if any((folder / stop).exists() for stop in _WALK_STOPS_AT.get(program, ())):
+            break
+    found_any = False
     for group in groups:
-        for folder in folders:
-            hit = next((folder / name for name in group if (folder / name).exists()), None)
-            if hit is not None:
-                if is_kazma_install_path(hit):
-                    return hit
-                break  # the nearest one is the program's own
+        hit = _nearest_marker(program, group, folders)
+        if hit is None:
+            continue
+        found_any = True
+        if is_kazma_install_path(hit):
+            return hit
+    if not found_any:
+        for name in _MADE_WHERE_IT_STARTS.get(program, ()):
+            if is_kazma_install_path(here / name):
+                return here / name
     return None
 
 

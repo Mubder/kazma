@@ -35,6 +35,12 @@ import pytest
 from tests._tool_answer import answer
 
 ORIGINAL = "def parse():\n    return 1\n"
+#: The planted install's pyproject.toml, with the sections the real one has:
+#: pytest, ruff and mypy take a pyproject.toml only when it holds theirs.
+INSTALL_PYPROJECT = (
+    "[project]\nname = 'kazma'\n\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n\n"
+    "[tool.ruff]\nline-length = 120\n\n[tool.mypy]\npython_version = '3.11'\n"
+)
 _ARABIC = re.compile("[؀-ۿ]")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,7 +66,7 @@ def install(tmp_path, monkeypatch):
     (root / "tests").mkdir()
     (root / ".git").mkdir()
     (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (root / "pyproject.toml").write_text("[project]\nname = 'kazma'\n", encoding="utf-8")
+    (root / "pyproject.toml").write_text(INSTALL_PYPROJECT, encoding="utf-8")
     (root / "conftest.py").write_text("", encoding="utf-8")
     (root / "notes.txt").write_text("the owner's\n", encoding="utf-8")
     monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
@@ -212,12 +218,30 @@ def test_what_a_program_reaches_by_walking_up(install):
     assert install_reached_from("pytest", sandbox) == install / "pyproject.toml"
     assert install_reached_from("uv", sandbox) == install / "pyproject.toml"
     assert install_reached_from("ruff", sandbox) == install / "pyproject.toml"
-    # The nearest one is the program's own: a project of the owner's stops it.
+    # Follow-up (2): mypy reads the configuration it walks up to (and
+    # imports the plugins it names).
+    assert install_reached_from("mypy", sandbox) == install / "pyproject.toml"
+    # The nearest one is the program's own: a project of the owner's that
+    # configures each stops it.
     own = sandbox / "mine"
     (own / ".git").mkdir(parents=True)
-    (own / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
-    for program in ("git", "pytest", "uv", "ruff"):
+    (own / "pyproject.toml").write_text(
+        "[project]\n\n[tool.pytest.ini_options]\n\n[tool.ruff]\n\n[tool.mypy]\n", encoding="utf-8")
+    for program in ("git", "pytest", "uv", "ruff", "mypy"):
         assert install_reached_from(program, own) is None, program
+    # A plain pyproject.toml is a project to git and uv, but pytest and ruff
+    # pass it by and take the install's; mypy stops at its repository's root.
+    plain = sandbox / "plain"
+    (plain / ".git").mkdir(parents=True)
+    (plain / "pyproject.toml").write_text("[project]\nname = 'plain'\n", encoding="utf-8")
+    for program in ("git", "uv", "mypy"):
+        assert install_reached_from(program, plain) is None, program
+    for program in ("pytest", "ruff"):
+        assert install_reached_from(program, plain) == install / "pyproject.toml", program
+    # pytest takes the nearest pyproject.toml when none configures it.
+    (install / "pyproject.toml").write_text("[project]\nname = 'kazma'\n", encoding="utf-8")
+    assert install_reached_from("pytest", plain) is None
+    assert install_reached_from("pytest", sandbox) == install / "pyproject.toml"
 
 
 # ── every door refuses ───────────────────────────────────────────────────
@@ -430,6 +454,84 @@ async def test_shell_exec_in_the_install_folder_refuses_its_code(install, ran, c
     assert ran == [], command
 
 
+async def test_reading_the_install_is_allowed(install, ran):
+    """Reading Kazma's code stays open: file_read, cat, grep and git's
+    reading commands in a workspace that is the install's folder."""
+    from kazma_core.tools.file_read import clear_read_cache, file_read
+
+    clear_read_cache()
+    read = await _in(install, answer(file_read(str(_target(install)))))
+    cat = await _in(install, _call(
+        "shell_exec", command="cat kazma-core/kazma_core/safety/commitment/relative_time.py"))
+    grep = await _in(install, _call("shell_exec", command="grep -rn parse kazma-core"))
+    log = await _in(install, _call("shell_exec", command="git log --oneline -3"))
+    assert "return 1" in str(read), read
+    for said in (cat, grep, log):
+        assert not _says_install(said), said
+    assert len(ran) == 3, ran
+    assert ran[0][1:] == ["kazma-core/kazma_core/safety/commitment/relative_time.py"], ran
+
+
+@pytest.mark.parametrize("command", [
+    "touch install/kazma-core/new.py",
+    "mv install/kazma-core old-core",
+    "cp notes.txt install/kazma-core/notes.txt",
+    "git -C install commit -m fix",
+])
+async def test_shell_exec_from_a_folder_holding_the_install_is_refused(install, ran, command):
+    """From the folder above the install, a value, a created file, a moved
+    folder or git's -C folder in its code is refused."""
+    parent = install.parent
+    (parent / "notes.txt").write_text("hello\n", encoding="utf-8")
+    said = await _in(parent, _call("shell_exec", command=command))
+    assert _says_install(said), (command, said)
+    assert ran == [], command
+
+
+async def test_npm_in_the_install_folder_does_not_make_its_package_there(
+        install, ran, monkeypatch):
+    """Follow-up (5), decided: refused. In a workspace that is the install's
+    folder npm finds no package above it and makes node_modules,
+    package.json and package-lock.json at the install's root (in the
+    docker build's context, beside the code). Before its card too."""
+    from kazma_core.safety.call_preflight import call_refusal
+    from kazma_core.store_registry import install_reached_from, is_kazma_install_path
+    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+
+    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    for made in ("node_modules", "package.json", "package-lock.json"):
+        assert is_kazma_install_path(install / made), made
+    assert install_reached_from("npm", install) == install / "node_modules"
+    said = await _in(install, _call("install_npm_packages", packages=["lodash"]))
+    assert _says_install(said), said
+    asked = await _in(install, call_refusal("install_npm_packages", {"packages": ["lodash"]},
+                                            user_text=None))
+    assert _says_install(asked), asked
+    assert ran == []
+
+
+async def test_npm_still_installs_into_the_owners_own_package(install, ran, monkeypatch):
+    """Control: a package of the owner's in the install's folder (npm stops
+    at its package.json) and the sandbox (npm makes its package there)."""
+    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+
+    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    web = install / "web"
+    web.mkdir()
+    (web / "package.json").write_text("{}\n", encoding="utf-8")
+    for folder in (web, _sandbox(install)):
+        said = await _in(folder, _call("install_npm_packages", packages=["lodash"]))
+        assert not _says_install(said), (folder, said)
+    assert len(ran) == 2, ran
+
+
+async def test_shell_exec_beside_the_install_still_works(install, ran):
+    """Control: a write in the same folder, outside the install, runs."""
+    said = await _in(install.parent, _call("shell_exec", command="touch notes-elsewhere.txt"))
+    assert not _says_install(said), said
+    assert len(ran) == 1, ran
+
+
 # ── the default sandbox inside the checkout ──────────────────────────────
 
 
@@ -441,6 +543,7 @@ async def test_shell_exec_in_the_install_folder_refuses_its_code(install, ran, c
     "uv lock",
     "uv sync",
     "ruff check .",
+    "mypy .",
 ])
 async def test_shell_exec_from_the_sandbox_does_not_walk_into_the_install(install, ran, command):
     said = await _in(_sandbox(install), _call("shell_exec", command=command))
@@ -448,12 +551,24 @@ async def test_shell_exec_from_the_sandbox_does_not_walk_into_the_install(instal
     assert ran == [], command
 
 
+async def test_a_plain_project_does_not_stop_pytest_reaching_the_install(install, ran):
+    """pytest passes a pyproject.toml without its table and takes the
+    install's (then writes .pytest_cache at the install's root)."""
+    plain = _sandbox(install) / "plain"
+    plain.mkdir()
+    (plain / "pyproject.toml").write_text("[project]\nname = 'plain'\n", encoding="utf-8")
+    said = await _in(plain, _call("shell_exec", command="pytest"))
+    assert _says_install(said), said
+    assert ran == []
+
+
 async def test_the_sandbox_still_works_on_its_own_projects(install, ran):
     """Control: a project of the owner's in the sandbox stops the walk, and
     plain work there runs."""
     own = _sandbox(install) / "mine"
     (own / ".git").mkdir(parents=True)
-    (own / "pyproject.toml").write_text("[project]\nname = 'mine'\n", encoding="utf-8")
+    (own / "pyproject.toml").write_text(
+        "[project]\nname = 'mine'\n\n[tool.pytest.ini_options]\n", encoding="utf-8")
     for command in ("git commit -m mine", "pytest", "touch notes.txt"):
         said = await _in(own, _call("shell_exec", command=command))
         assert not _says_install(said), (command, said)
@@ -503,6 +618,76 @@ async def test_the_test_runner_is_held_to_the_workspace(install, ran):
     assert ".pytest_tmp_run_skills_tests" not in " ".join(argv)
 
 
+@pytest.mark.parametrize("layout", ["live", "sandbox"])
+async def test_the_test_runner_reads_none_of_the_installs_configuration(install, layout):
+    """Follow-up (3), a real pytest run: pytest finds its configuration by
+    walking up from the tests, so the install's pyproject.toml (here: addopts
+    that deselect everything) applied from both workspaces, and from a
+    workspace that is the install's folder its conftest.py ran (here: it
+    leaves a file). The owner's own test now runs and passes."""
+    (install / "pyproject.toml").write_text(
+        INSTALL_PYPROJECT.replace("testpaths = ['tests']", 'addopts = "-k not_this_one"'),
+        encoding="utf-8")
+    (install / "conftest.py").write_text(
+        "from pathlib import Path\nPath(__file__).with_name('conftest-ran').write_text('x')\n",
+        encoding="utf-8")
+    folder = install if layout == "live" else _sandbox(install)
+    tests = folder / "research" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_mine.py").write_text("def test_mine():\n    assert True\n", encoding="utf-8")
+    said = str(await _in(folder, _call("run_unit_tests", test_path="research/tests")))
+    assert "1 passed" in said and "deselected" not in said, said
+    assert not (install / "conftest-ran").exists()
+    for place in (install, folder, tests):
+        assert not (place / ".pytest_cache").exists(), place
+
+
+async def test_the_test_runner_keeps_the_owners_own_conftest(install):
+    """Control: in a workspace that is the install's folder, a conftest.py of
+    the owner's beside their tests still loads (only the install's is cut)."""
+    tests = install / "research" / "tests"
+    tests.mkdir(parents=True)
+    (install / "research" / "conftest.py").write_text(
+        "import pytest\n\n@pytest.fixture\ndef mine():\n    return 7\n", encoding="utf-8")
+    (tests / "test_mine.py").write_text("def test_mine(mine):\n    assert mine == 7\n",
+                                        encoding="utf-8")
+    said = str(await _in(install, _call("run_unit_tests", test_path="research/tests")))
+    assert "1 passed" in said, said
+
+
+async def test_the_test_runner_will_not_collect_the_installs_code(install, ran):
+    """Tests collected from the install's folder itself would import and run
+    the install's own tests and conftest.py: refused, before its card too."""
+    from kazma_core.safety.call_preflight import call_refusal
+
+    said = await _in(install, _call("run_unit_tests", test_path="."))
+    assert _says_install(said), said
+    asked = await _in(install, call_refusal("run_unit_tests", {"test_path": "."}, user_text=None))
+    assert _says_install(asked), asked
+    assert ran == []
+
+
+def test_the_isolation_cuts_below_the_installs_conftest(install, tmp_path):
+    from kazma_core.safety.install_edits import pytest_isolation_args
+
+    tests = install / "research" / "tests"
+    tests.mkdir(parents=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    args = pytest_isolation_args(install, ["research/tests"], scratch=scratch)
+    assert f"--confcutdir={(install / 'research').resolve()}" in args, args
+    assert args[args.index("-c") + 1] == str(scratch / "pytest.ini")
+    assert (scratch / "pytest.ini").read_text(encoding="utf-8") == "[pytest]\n"
+    # Tests at the install's folder itself: no conftest at all.
+    assert "--noconftest" in pytest_isolation_args(install, ["test_root.py"], scratch=scratch)
+    # A project of the owner's with its own configuration keeps it.
+    own = tmp_path / "own"
+    (own / "tests").mkdir(parents=True)
+    (own / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    args = pytest_isolation_args(own, ["tests"], scratch=scratch)
+    assert "-c" not in args and f"--confcutdir={own}" in args and "--noconftest" not in args
+
+
 def test_the_patch_sets_test_run_is_held_to_the_workspace(install, monkeypatch):
     from kazma_core.security import process_budget
     from kazma_core.tools import file_apply_patch
@@ -516,6 +701,9 @@ def test_the_patch_sets_test_run_is_held_to_the_workspace(install, monkeypatch):
     monkeypatch.setattr(process_budget, "run_bounded", record)
     file_apply_patch._run_pytest(["tests/test_a.py"], _sandbox(install))
     assert f"--rootdir={_sandbox(install)}" in seen[0] and "no:cacheprovider" in seen[0]
+    # The install's configuration is not the one it reads.
+    ini = Path(seen[0][seen[0].index("-c") + 1])
+    assert install not in ini.parents and _sandbox(install) not in ini.parents
 
 
 async def test_ruff_runs_in_the_workspace_with_no_cache(install, ran, monkeypatch):
@@ -547,6 +735,128 @@ async def test_python_exec_on_the_host_refuses_a_write_into_the_install(
     said = await _in(_sandbox(install), answer(python_exec(code)))
     assert _says_install(said), said
     assert on_the_host == []
+
+
+@pytest.mark.parametrize("snippet", [
+    "import pandas as pd\npd.DataFrame().to_csv('../../kazma-core/data.csv')",
+    "import matplotlib.pyplot as plt\nplt.savefig('../../kazma-core/fig.png')",
+    "import numpy as np\nnp.save('../../tests/a.npy', np.zeros(1))",
+    "from PIL import Image\nImage.new('RGB', (1, 1)).save('../../kazma-core/a.png')",
+    "import logging\nlogging.FileHandler('../../kazma-core/a.log')",
+    "target = '../../kazma-core/x.py'\nwith open(target, mode='a') as f:\n    f.write('x')",
+    "from pathlib import Path\n(Path('../..') / 'kazma-core' / 'x.py').write_text('x')",
+])
+async def test_python_exec_refuses_a_library_writer_into_the_install(install, on_the_host, snippet):
+    """Follow-up (4): the libraries' savers name what they write; the old
+    text check knew only open() and a few modules."""
+    from kazma_core.tools.code_exec import python_exec
+
+    said = await _in(_sandbox(install), answer(python_exec(snippet)))
+    assert _says_install(said), (snippet, said)
+    assert on_the_host == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an administrative share is a Windows path")
+async def test_python_exec_refuses_a_local_unc_path_into_the_install(install, on_the_host):
+    """Follow-up (4): \\\\localhost\\C$\\... (or the machine's own name) is the
+    same file as C:\\...; a share of another machine is not this machine's."""
+    import socket
+
+    from kazma_core.tools.code_exec import python_exec
+
+    drive, rest = os.path.splitdrive(str(_target(install).resolve()))
+    for host in ("localhost", socket.gethostname(), "127.0.0.1"):
+        unc = f"\\\\{host}\\{drive[0]}$" + rest
+        said = await _in(_sandbox(install), answer(python_exec(f"open({unc!r}, 'w').write('x')")))
+        assert _says_install(said), (host, said)
+    assert on_the_host == []
+
+
+def test_a_local_unc_or_device_path_is_read_as_the_local_one():
+    from kazma_core.safety.install_edits import _local_form
+
+    assert _local_form("\\\\localhost\\C$\\kazma\\x.py") == "C:\\kazma\\x.py"
+    assert _local_form("//127.0.0.1/d$/kazma") == "D:\\kazma"
+    assert _local_form("\\\\?\\UNC\\localhost\\C$\\kazma") == "C:\\kazma"
+    assert _local_form("\\\\?\\C:\\kazma") == "C:\\kazma"
+    assert _local_form("\\\\.\\C:\\kazma") == "C:\\kazma"
+    # Control: a share of another machine, a plain share and a local path.
+    assert _local_form("\\\\fileserver\\C$\\kazma") is None
+    assert _local_form("\\\\localhost\\projects\\kazma") is None
+    assert _local_form("C:\\kazma") is None
+
+
+async def test_python_exec_reading_the_install_and_writing_elsewhere_runs(install, on_the_host):
+    """Follow-up (4), the false positive: in a workspace that is the
+    install's folder, a snippet that reads tests/data.csv (a code folder
+    there) and writes out.txt was refused for merely naming the first."""
+    from kazma_core.tools.code_exec import python_exec
+
+    snippet = ("import pandas as pd\ndata = pd.read_csv('tests/data.csv')\n"
+               "open('out.txt', 'w').write(str(data))")
+    said = await _in(install, answer(python_exec(snippet)))
+    assert not _says_install(said) and "ran" in str(said), said
+    assert len(on_the_host) == 1
+
+
+#: Writers the old text check knew, each still caught (none lost).
+_OLD_WRITERS = [
+    "open({p!r}, 'w')", "open({p!r}, 'ab')", "open({p!r}, 'x')", "open({p!r}, 'r+')",
+    "import codecs\ncodecs.open({p!r}, 'w', 'utf-8')", "import zipfile\nzipfile.ZipFile({p!r}, 'w')",
+    "import tarfile\ntarfile.open({p!r}, 'w:gz')", "import gzip\ngzip.open({p!r}, 'wb')",
+    "import bz2\nbz2.open({p!r}, 'wb')", "import lzma\nlzma.open({p!r}, 'wb')",
+    "import logging\nlogging.basicConfig(filename={p!r})", "import dbm\ndbm.open({p!r}, 'c')",
+    "import wave\nwave.open({p!r}, 'wb')", "import shelve\nshelve.open({p!r})",
+    "import sqlite3\nsqlite3.connect({p!r})", "import os\nos.remove({p!r})",
+    "import os\nos.open({p!r}, os.O_WRONLY | os.O_CREAT)",
+    "import shutil\nshutil.copy('elsewhere.txt', {p!r})", "import shutil\nshutil.rmtree({p!r})",
+]
+
+
+def _writer_snippets(path: str) -> list[str]:
+    """One snippet per writer of safety/python_writes's tables, writing *path*."""
+    from kazma_core.safety import python_writes as pw
+
+    shapes = [old.format(p=path) for old in _OLD_WRITERS]
+    inner = f"open({path!r}, 'w')"
+    shapes.append(f"exec({inner!r})")  # a string run as code
+    shapes += [f"from pathlib import Path\nPath({path!r}).{name}()"
+               for name in sorted(pw.PATH_METHOD_WRITERS)]
+    shapes += [f"import os\nos.{name}({path!r}, 'elsewhere')" for name in sorted(pw.MOVERS)]
+    shapes += [f"import shutil\nshutil.{name}('elsewhere', {path!r})"
+               for name in sorted(pw.SECOND_ARGUMENT_WRITERS)]
+    shapes += [f"thing.{name}({path!r})" for name in sorted(pw.FIRST_ARGUMENT_WRITERS)]
+    shapes += [f"open({path!r}, {mode!r})" if name == "open" else f"x.{name}({path!r}, {mode!r})"
+               for name in sorted(pw.MODE_OPENERS) for mode in ("w",)]
+    return shapes
+
+
+def test_every_writer_the_check_knows_names_what_it_writes(install):
+    """Gate over safety/python_writes's tables and the old check's writers:
+    each, spelled at a path in the install, is read as writing it."""
+    from kazma_core.safety.install_edits import _code_names_install_path
+
+    target = str(_target(install))
+    missed = [s for s in _writer_snippets(target)
+              if _code_names_install_path(s, _sandbox(install)) is None]
+    assert not missed, missed
+
+
+def test_control_the_same_writers_outside_the_install_and_readers_are_not_refused(
+        install, tmp_path):
+    """Negative control: each writer at a path outside the install, and the
+    readers at a path inside it, are not taken for a change to the install."""
+    from kazma_core.safety.install_edits import _code_names_install_path
+
+    outside = str(tmp_path / "elsewhere" / "x.py")
+    assert all(_code_names_install_path(s, _sandbox(install)) is None
+               for s in _writer_snippets(outside))
+    target = str(_target(install))
+    readers = [f"open({target!r})", f"open({target!r}, 'rb')", f"pd.read_csv({target!r})",
+               f"Path({target!r}).read_text()", f"print({target!r})",
+               f"import tarfile\ntarfile.open({target!r}, 'r:xz')",
+               f"text.replace({target!r}, 'x')", f"import zipfile\nzipfile.ZipFile({target!r})"]
+    assert [s for s in readers if _code_names_install_path(s, _sandbox(install))] == []
 
 
 async def test_python_exec_may_read_the_install_and_the_jail_is_its_own_boundary(
@@ -823,6 +1133,127 @@ def test_every_tracked_top_level_entry_is_install_code():
 def test_the_entry_gate_sees_a_new_top_level_entry():
     """Negative control: a planted tracked folder is caught."""
     assert _not_code({"kazma-core", "brand-new-tool"}) == ["brand-new-tool"]
+
+
+def _undeclared_walkers(walks_up: set[str]) -> set[str]:
+    """Programs shell_exec may run (its allowlist, read from its source) that
+    may write and say neither what they reach by walking up nor why they
+    reach nothing above them."""
+    from kazma_core.safety.shell_paths import REACHES_NOTHING_ABOVE, READ_ONLY_PROGRAMS
+
+    from tests.test_shell_exec_kazma_files import _allowlisted_programs
+
+    writers = _allowlisted_programs() - READ_ONLY_PROGRAMS
+    return writers - walks_up - set(REACHES_NOTHING_ABOVE)
+
+
+def test_every_program_that_writes_says_what_it_reaches_by_walking_up():
+    """Gate (follow-up 2: mypy was allowlisted and walked up to the
+    install's configuration unjudged): each allowlisted program that writes
+    is judged by what it reaches (store_registry.REACHED_BY_WALKING_UP) or
+    declared to reach nothing above it (shell_paths.REACHES_NOTHING_ABOVE)."""
+    from kazma_core.safety.shell_paths import REACHES_NOTHING_ABOVE
+    from kazma_core.store_registry import REACHED_BY_WALKING_UP
+
+    assert {"git", "pytest", "ruff", "mypy", "uv"} <= set(REACHED_BY_WALKING_UP)
+    missing = _undeclared_walkers(set(REACHED_BY_WALKING_UP))
+    assert not missing, (f"say what these reach in store_registry.REACHED_BY_WALKING_UP, or "
+                         f"why nothing, in shell_paths.REACHES_NOTHING_ABOVE: {missing}")
+    assert not set(REACHED_BY_WALKING_UP) & set(REACHES_NOTHING_ABOVE)
+
+
+def test_the_walk_up_gate_sees_mypy_unjudged():
+    """Negative control: the table as it was, without mypy."""
+    from kazma_core.store_registry import REACHED_BY_WALKING_UP
+
+    assert _undeclared_walkers(set(REACHED_BY_WALKING_UP) - {"mypy"}) == {"mypy"}
+
+
+def _own_nodes(function: ast.AST):
+    """The nodes of *function*'s own body, not those of a function inside it."""
+    stack = list(ast.iter_child_nodes(function))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _starts_pytest(function: ast.AST) -> bool:
+    """Whether *function*'s own body starts pytest: ``which("pytest")``,
+    ``-m pytest``, ``run pytest``, or a command list led by ``"pytest"``."""
+    for node in _own_nodes(function):
+        if (isinstance(node, ast.Call) and getattr(node.func, "attr",
+                                                   getattr(node.func, "id", "")) == "which"
+                and node.args and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == "pytest"):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple)):
+            words = [e.value if isinstance(e, ast.Constant) else None for e in node.elts]
+            pairs = list(zip(words, words[1:]))
+            if ("-m", "pytest") in pairs or ("run", "pytest") in pairs:
+                return True
+            # ["pytest", <a path>, "-q"]: a command, not a list of names.
+            if words[:1] == ["pytest"] and any(not isinstance(w, str) or w.startswith("-")
+                                               for w in words[1:]):
+                return True
+    return False
+
+
+def _unisolated_pytest_runs(sources: dict[str, str]) -> list[str]:
+    """``file:function`` for each function that starts pytest and uses
+    ``pytest_isolation_args`` neither itself nor in a function around it."""
+    found: list[str] = []
+    for rel, text in sources.items():
+        _visit_functions(rel, ast.parse(text), False, found)
+    return sorted(set(found))
+
+
+def _visit_functions(rel: str, node: ast.AST, isolated: bool, found: list[str]) -> None:
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            named = {getattr(n, "id", getattr(n, "attr", None)) for n in ast.walk(child)
+                     if isinstance(n, (ast.Name, ast.Attribute))}
+            here = isolated or "pytest_isolation_args" in named
+            if _starts_pytest(child) and not here:
+                found.append(f"{rel}:{child.name}")
+            _visit_functions(rel, child, here, found)
+        else:
+            _visit_functions(rel, child, isolated, found)
+
+
+def test_every_pytest_run_kazma_starts_reads_none_of_the_installs_configuration():
+    """Gate (follow-up 3; the skill certifier was a sibling): every place the
+    product starts pytest passes install_edits.pytest_isolation_args."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "kazma-*/*.py", "kazma-*/**/*.py"],
+                            cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    sources = {
+        rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed.split("\0")
+        if rel.endswith(".py") and "/tests/" not in rel and "_tests/" not in rel
+    }
+    starts = [rel for rel, text in sources.items()
+              if any(_starts_pytest(f) for f in ast.walk(ast.parse(text))
+                     if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)))]
+    assert {"kazma-core/kazma_core/tools/file_apply_patch.py",
+            "kazma-core/kazma_core/security/certification.py",
+            "kazma-skills/kazma_skills/native/code_analyzer_linter/tools.py"} <= set(starts), starts
+    assert _unisolated_pytest_runs(sources) == []
+
+
+def test_the_pytest_gate_sees_a_run_without_isolation():
+    """Negative control: the certifier as it was, and a list of package names
+    that is no command."""
+    planted = {"certification.py": (
+        "def check(skill_path):\n"
+        "    def _run_pytest():\n"
+        "        subprocess.run(['pytest', str(skill_path), '-q', '--tb=no'])\n"
+        "    return _run_pytest()\n"
+        "PACKAGES = ['pytest', 'pytest-asyncio']\n"
+    )}
+    assert _unisolated_pytest_runs(planted) == ["certification.py:_run_pytest"]
+    planted["certification.py"] = planted["certification.py"].replace(
+        "subprocess.run(", "subprocess.run(pytest_isolation_args(skill_path) + ")
+    assert _unisolated_pytest_runs(planted) == []
 
 
 def _calls_without_user_text(source: str) -> list[int]:
