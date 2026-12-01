@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Gemini's thinking is counted and billed (2026-12-02)
+
+- Google's endpoint reports a thinking model's reasoning beside its
+  completion, and bills it as output. Kazma counted the completion alone,
+  so every Gemini call's cost, ledger row and token budget left the
+  thinking out (gemini-3.8-flash thinks on every call). The one reading of
+  a call's tokens now counts it, and every place that summed the
+  completion itself asks that reading.
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last

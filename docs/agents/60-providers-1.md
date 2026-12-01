@@ -138,3 +138,17 @@ provider list as data with per-type forms, per-model details with
   **Use** switches to it (Load filled fields nothing showed). Gate:
   `tests/test_dead_model_settings.py`.
 
+- **Gemini's thinking is output, counted by the one reading** (2026-12-02,
+  the recall fixes plan's G0). Google's OpenAI-compatible endpoints (Agent
+  Platform, AI Studio) report a thinking model's reasoning BESIDE
+  `completion_tokens` (`total_tokens` = prompt + completion + reasoning,
+  measured on gemini-3.8-flash: 31 + 13 + 129 = 173) and bill it as output;
+  DeepSeek, Qwen and OpenAI count it inside. `token_usage.token_counts` adds
+  it when the total says it is beside, so every cost (`cost_from_usage`),
+  ledger row and benchmark bill counts it. No product code reads a usage's
+  `completion_tokens` itself (the swarm worker and task model, the OTel span,
+  X's model selection and the turn budget's fallback ask `token_counts`);
+  `LLMResponse.output_detail` prints the provider's raw counts side by side,
+  said as such. Gate: `tests/test_gemini_thinking_tokens_billed.py` (the
+  measured shape, DeepSeek's and OpenAI's as the controls; a planted raw
+  read as the gate's control).

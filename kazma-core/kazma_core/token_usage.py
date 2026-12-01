@@ -46,13 +46,24 @@ def token_counts(usage: Any) -> _TokenCounts:
       cache, ``cache_read_input_tokens`` (and ``cache_creation_input_tokens``)
       beside it, so the prompt is their sum;
     * an OpenAI-shaped answer naming ``cache_read_input_tokens`` too (a proxy
-      in front of Anthropic): its ``prompt_tokens`` includes them.
+      in front of Anthropic): its ``prompt_tokens`` includes them;
+    * Google's compatible endpoints (Agent Platform, AI Studio) count a
+      thinking model's reasoning BESIDE ``completion_tokens``
+      (``total_tokens`` = prompt + completion + reasoning, measured
+      2026-12-02), and bill it as output: the completion here includes it,
+      as every other provider's does. A total that does not add up so is not
+      read.
 
     The cached share is never more than the prompt.
     """
     if not isinstance(usage, Mapping):
         return _TokenCounts(0, 0, 0)
     completion = _count(usage.get("completion_tokens")) or _count(usage.get("output_tokens"))
+    beside = usage.get("completion_tokens_details")
+    reasoning = _count(beside.get("reasoning_tokens")) if isinstance(beside, Mapping) else 0
+    if reasoning and usage.get("prompt_tokens") is not None and (
+            _count(usage.get("total_tokens")) == _count(usage.get("prompt_tokens")) + completion + reasoning):
+        completion += reasoning
     details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
     cached = 0
     if isinstance(details, Mapping):

@@ -602,8 +602,12 @@ class InProcessWorker(SwarmWorker):
                 # Sum ONLY prompt_tokens + completion_tokens — NOT
                 # total_tokens (which equals their sum, causing ~2x
                 # over-counting if summed alongside them).
-                usage = getattr(response, "usage", {}) or {}
-                total_tokens += int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
+                # The one reading (token_counts): Gemini's thinking is beside
+                # its completion and billed as output.
+                from kazma_core.token_usage import token_counts
+
+                counts = token_counts(getattr(response, "usage", {}) or {})
+                total_tokens += counts.prompt + counts.completion
                 total_cost += getattr(response, "cost_usd", 0.0) or 0.0
 
                 # No tool calls → final response
@@ -833,7 +837,10 @@ class InProcessWorker(SwarmWorker):
                     )
                     final_output = _final_resp.content or last_content or "Max tool-use iterations reached without a final answer."
                     _final_usage = getattr(_final_resp, "usage", {}) or {}
-                    total_tokens += int(_final_usage.get("prompt_tokens", 0)) + int(_final_usage.get("completion_tokens", 0))
+                    from kazma_core.token_usage import token_counts
+
+                    _final_counts = token_counts(_final_usage)
+                    total_tokens += _final_counts.prompt + _final_counts.completion
                     total_cost += getattr(_final_resp, "cost_usd", 0.0) or 0.0
                 except Exception as exc:
                     logger.warning(
