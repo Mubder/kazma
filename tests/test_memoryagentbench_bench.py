@@ -90,3 +90,39 @@ def test_the_result_file_holds_ids_and_scores_only():
     for row in data["results"]:
         assert set(row) <= {"id", "set", *data["conditions"]}
     assert "MIT" in data["attribution"] and set(data["unanswered"]) == set(data["conditions"])
+
+
+def _plan_pct(value: float) -> str:
+    """A rate as the plan prints it: a whole percent when the figure is whole."""
+    points = float(value) * 100
+    whole = round(points)
+    if abs(points - whole) < 1e-6:
+        return f"{int(whole)} %"
+    return f"{points:.1f} %"
+
+
+def test_the_plan_names_each_multihop_set_from_the_result_file():
+    """The plan's MemoryAgentBench item prints each multi-hop consolidation
+    set's three rates from the result file (Kazma / BM25 / bge-m3).
+
+    Control: one of those BM25 rates is 16 %, so "under 16 %" is false, and
+    a single-hop set sits above 16 %, so that claim is not about every set.
+    """
+    path = REPO / "tests" / "fixtures" / "memoryagentbench" / "answers.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    plan = (REPO / "docs" / "plans" / "MEMORY_TOP_SCORES_PLAN.md").read_text(encoding="utf-8")
+    folded = " ".join(plan.split())
+    conditions = ("kazma", "bm25_top10", "bge_top10")
+    names = [name for name in data["sets"] if name.startswith("factconsolidation_mh_")]
+    assert names, "the result file has no multi-hop consolidation set"
+    for name in names:
+        row = data["sets"][name]
+        shown = " / ".join(_plan_pct(row[c]) for c in conditions)
+        assert f"`{name}` {shown}" in folded, shown
+        assert all(row[c] <= 0.16 for c in conditions)
+    assert any(abs(data["sets"][name]["bm25_top10"] - 0.16) < 1e-9 for name in names)
+    assert "under 16 %" not in plan
+    assert data["sets"]["factconsolidation_sh_6k"]["kazma"] > 0.16
+    six = data["sets"]["factconsolidation_mh_6k"]
+    assert six["kazma"] > six["bm25_top10"]
+    assert f"ahead at 6k ({_plan_pct(six['kazma'])} against {_plan_pct(six['bm25_top10'])})" in folded

@@ -109,7 +109,7 @@
   "prompt_cache_hit_tokens": 954752,
   "prompt_cache_miss_tokens": 326323,
   "calls": 6273,
-  "error": 12000
+  "errors": 30
  },
  "overall": {
   "n": 181,

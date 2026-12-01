@@ -122,7 +122,7 @@ Recall took 26.0 ms (median) on these stores.
 
 The reader was sent about 1,017 tokens a question from Kazma's recall, 2,214 with its conversations read whole, 96,356 for the history cut to 440,000 characters (its oldest conversations left out) and 6,306 for the oracle. Scores from different readers are not comparable: compare the columns with each other.
 
-**The same memories in English and Arabic**: 181 of dev's answerable questions and the 358 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by deepseek-flash, qwen3.7-plus, kept outside the repository). Each question is asked in English, in Gulf Arabic and in Modern Standard Arabic. Dev has 182 such questions, 18 short of 200 (6 with no answer, 12 preferences); the first 40 stay the published set. Recall uses BAAI/bge-m3; there is no reading model. The wordings are each other's baselines.
+**The same memories in English and Arabic**: 181 of dev's answerable questions and the 358 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic). The Arabic translations are model translations (qwen3.7-plus; the first 40 deepseek-flash), not yet read by a person, kept outside the repository. The questions come from dev, the split used to choose settings, not a held-out one. Each question is asked in English, in Gulf Arabic and in Modern Standard Arabic. Dev has 182 such questions, 18 short of 200 (6 with no answer, 12 preferences); the first 40 stay the published set. Recall uses BAAI/bge-m3; there is no reading model. The wordings are each other's baselines.
 
 | | English | Gulf Arabic | MSA |
 |---|---|---|---|
@@ -259,21 +259,21 @@ Not asked in this run: the whole conversation (left out for its cost).
 Reader qwen3.7-plus (reasoning: default). Kazma's memory held: facts written; weekly summaries and the nightly merge not written. The answers cost 4,189 calls. Questions the reader never answered (left out of that column's rate): Kazma's recall 2, BM25's 10 best chunks 7, bge-m3's 10 nearest chunks 2.
 Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.
 
-**BEAM 100K** (Tavakoli et al., Beyond a Million Tokens). BEAM: Tavakoli, Salemi, Ye, Abdalla, Zamani and Mitchell, "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs", arXiv 2510.27246 (dataset Mohammadta/BEAM at 3205395e897e, CC BY-SA 4.0; code mohammadtavakoli78/BEAM at b2da22eac88b, MIT). Each conversation is one personal space; the user is the operator (2,866 rounds, 5,131 facts; 34 rounds' deep pass failed four times; 90 sessions dated from a time anchor, 0 by the day rule). 400 questions. Recall keeps 5 memories. facts written; weekly summaries and the nightly merge not written
+**BEAM 100K** (Tavakoli et al., Beyond a Million Tokens). BEAM: Tavakoli, Salemi, Ye, Abdalla, Zamani and Mitchell, "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs", arXiv 2510.27246 (dataset Mohammadta/BEAM at 3205395e897e, CC BY-SA 4.0; code mohammadtavakoli78/BEAM at b2da22eac88b, MIT). Each conversation is one personal space; the user is the operator (2,866 rounds, 5,131 facts; 34 rounds' deep pass failed four times; 90 sessions dated from a time anchor, 0 by the day rule). 400 questions. Recall keeps 5 memories. Kazma's memory held: facts written; weekly summaries and the nightly merge not written
 
 | Ability | Kazma's recall (judge / second judge) | bge-m3's 10 nearest rounds (judge / second judge) | BM25's 10 best rounds (judge / second judge) |
 |---|---|---|---|
-| abstention (40) | 70.0 % / 85.0 % | 62.5 % / 80.0 % | 57.5 % / 75.0 % |
-| contradiction resolution (40) | 10.9 % / 10.6 % | 10.6 % / 9.4 % | 7.5 % / 6.9 % |
-| event ordering (40) | 26.4 % (of 39) / 28.0 % | 39.2 % / 39.3 % | 39.2 % / 39.1 % |
-| information extraction (40) | 50.9 % / 48.1 % | 69.1 % / 69.3 % | 64.7 % / 66.4 % |
-| instruction following (40) | 31.2 % / 33.1 % | 34.4 % / 38.8 % | 28.7 % / 31.9 % |
-| knowledge update (40) | 57.5 % / 57.5 % | 52.5 % / 52.5 % | 57.5 % / 57.5 % |
-| multi session reasoning (40) | 31.6 % / 33.7 % | 37.8 % / 36.2 % | 40.6 % / 41.4 % |
-| preference following (40) | 56.5 % / 58.8 % | 66.5 % / 65.0 % | 55.8 % / 55.2 % |
-| summarization (40) | 22.1 % / 15.8 % | 35.1 % / 25.1 % | 32.3 % / 23.3 % |
-| temporal reasoning (40) | 30.0 % / 32.5 % | 38.1 % / 38.8 % | 33.8 % / 33.8 % |
-| **All (400)** | **38.8 % (of 399) / 40.3 %** | **44.6 % / 45.4 %** | **41.8 % / 43.0 %** |
+| abstention (40) | 70.0 % (of 40) / 85.0 % (of 40) | 62.5 % (of 40) / 80.0 % (of 40) | 57.5 % (of 40) / 75.0 % (of 40) |
+| contradiction resolution (40) | 10.9 % (of 40) / 10.6 % (of 40) | 10.6 % (of 40) / 9.4 % (of 40) | 7.5 % (of 40) / 6.9 % (of 40) |
+| event ordering (40) | 26.4 % (of 39) / 28.0 % (of 40) | 39.2 % (of 40) / 39.3 % (of 40) | 39.2 % (of 40) / 39.1 % (of 40) |
+| information extraction (40) | 50.9 % (of 40) / 48.1 % (of 40) | 69.1 % (of 40) / 69.3 % (of 40) | 64.7 % (of 40) / 66.4 % (of 40) |
+| instruction following (40) | 31.2 % (of 40) / 33.1 % (of 40) | 34.4 % (of 40) / 38.8 % (of 40) | 28.7 % (of 40) / 31.9 % (of 40) |
+| knowledge update (40) | 57.5 % (of 40) / 57.5 % (of 40) | 52.5 % (of 40) / 52.5 % (of 40) | 57.5 % (of 40) / 57.5 % (of 40) |
+| multi session reasoning (40) | 31.6 % (of 40) / 33.7 % (of 40) | 37.8 % (of 40) / 36.2 % (of 40) | 40.6 % (of 40) / 41.4 % (of 40) |
+| preference following (40) | 56.5 % (of 40) / 58.8 % (of 40) | 66.5 % (of 40) / 65.0 % (of 40) | 55.8 % (of 40) / 55.2 % (of 40) |
+| summarization (40) | 22.1 % (of 40) / 15.8 % (of 40) | 35.1 % (of 40) / 25.1 % (of 40) | 32.3 % (of 40) / 23.3 % (of 40) |
+| temporal reasoning (40) | 30.0 % (of 40) / 32.5 % (of 40) | 38.1 % (of 40) / 38.8 % (of 40) | 33.8 % (of 40) / 33.8 % (of 40) |
+| **All (400)** | **38.8 % (of 399) / 40.3 % (of 400)** | **44.6 % (of 400) / 45.4 % (of 400)** | **41.8 % (of 400) / 43.0 % (of 400)** |
 
 Reader qwen3.7-plus (reasoning: default), judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 77.6 %). Reader prompt answer_generation_for_rag; judge prompt unified_llm_judge_base_prompt.
 Tokens sent a question: Kazma's recall 1,489; bge-m3's 10 nearest rounds 11,057; BM25's 10 best rounds 10,581.

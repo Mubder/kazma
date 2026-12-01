@@ -12,6 +12,7 @@ shape: no dataset text is in the repository.
 
 from __future__ import annotations
 
+import ast
 import json
 import sys
 from pathlib import Path
@@ -414,6 +415,7 @@ def test_a_cached_translation_is_not_asked_again(lme):
     usage: dict = {}
     lme._add_usage(usage, {"error": "transport", "prompt_tokens": 2, "ok": True})
     assert usage["usage"]["calls"] == 1 and usage["usage"]["prompt_tokens"] == 2
+    assert usage["usage"]["errors"] == 1
     assert "error" not in usage["usage"] and "ok" not in usage["usage"]
 
 
@@ -957,6 +959,7 @@ def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_una
     text = "\n".join(page._parallel_lines(published))
     assert "85.0 %" in text and "87.5 %" in text and "| | English | Arabic |" in text
     assert "(of " not in text and "sample's questions" in text and "not met" not in text
+    assert "not yet read" not in text and "held-out" not in text
     grown = {**published, "questions": 182}
     with pytest.raises(SystemExit, match="unanswered"):
         page._parallel_lines(grown)
@@ -977,6 +980,10 @@ def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_una
     }
     shown = "\n".join(page._parallel_lines(report))
     assert "| | English | Gulf Arabic | MSA |" in shown
+    # A reading record is present, so the page does not say the translation is unread.
+    assert "model translations (qwen3.7-plus; the first 40 deepseek-flash)" in shown
+    assert "not yet read by a person" not in shown
+    assert "the split used to choose settings, not a held-out one" in shown
     assert "100.0 % (of 3)" in shown and "50.0 % (of 2)" in shown
     assert "18 short of 200" in shown and "Gulf Arabic 1" in shown and "MSA 1" in shown
     assert "2 rounds' deep pass failed." in shown
@@ -1025,6 +1032,103 @@ def test_the_committed_parallel_run_names_its_count_its_exclusion_and_the_missed
     assert "MSA 85.6 % is not met" in text
     assert "within 3 points is not met" in text
     assert "18 short of 200" in text and "6 with no answer" in text and "12 preferences" in text
+    assert "reading" not in published
+    assert ("The Arabic translations are model translations "
+            "(qwen3.7-plus; the first 40 deepseek-flash), not yet read by a person") in text
+    assert "The questions come from dev, the split used to choose settings, not a held-out one." in text
+    usage = published["translation_usage"]
+    assert usage["errors"] == 30 and "error" not in usage
+    assert usage["calls"] == 6273 and usage["prompt_tokens"] == 5646970
+
+
+def test_a_refused_call_counts_once_and_its_status_is_not_summed(lme):
+    """A translation call that came back with an error counts as one. Its
+    HTTP status is not a token count: two 400s are 2, not 800.
+
+    Control: a call with no error still adds today's token counts, and does
+    not increment ``errors``.
+    """
+    held: dict = {}
+    lme._add_usage(held, {"error": 400, "prompt_tokens": 10, "completion_tokens": 0})
+    lme._add_usage(held, {"error": 400})
+    usage = held["usage"]
+    assert usage["errors"] == 2 and usage["calls"] == 2
+    assert usage["prompt_tokens"] == 10 and usage["completion_tokens"] == 0
+    assert "error" not in usage
+    ok: dict = {}
+    lme._add_usage(ok, {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7})
+    assert ok["usage"] == {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7, "calls": 1}
+
+
+_OLD_SUM = """
+def _add_usage(held, usage):
+    bucket = held.setdefault("usage", {})
+    for key, value in usage.items():
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        bucket[key] = int(bucket.get(key, 0)) + int(value)
+    bucket["calls"] = int(bucket.get("calls", 0)) + 1
+"""
+
+
+def _usage_adder_kind(fn: ast.AST) -> str:
+    """How a ``_add_usage`` treats a call that came back with an error.
+
+    ``counts-errors`` skips the status and counts the call. ``named-fields``
+    adds only the token fields it names, so a status has nowhere to land.
+    Anything else is the old summer.
+    """
+    skips_at: int | None = None
+    counts_errors = False
+    walks_items = False
+    adds_by_key_at: int | None = None
+    named: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "key":
+            for op, comp in zip(node.ops, node.comparators):
+                if isinstance(op, ast.Eq) and isinstance(comp, ast.Constant) and comp.value == "error":
+                    skips_at = node.lineno if skips_at is None else min(skips_at, node.lineno)
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if not isinstance(target, ast.Subscript):
+                    continue
+                if isinstance(target.slice, ast.Constant) and target.slice.value == "errors":
+                    counts_errors = True
+                if isinstance(target.slice, ast.Name) and target.slice.id == "key":
+                    adds_by_key_at = node.lineno
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "items":
+                walks_items = True
+            elif node.func.attr == "get" and node.args and isinstance(node.args[0], ast.Constant):
+                if isinstance(node.args[0].value, str):
+                    named.add(node.args[0].value)
+    if skips_at is not None and counts_errors and (adds_by_key_at is None or skips_at <= adds_by_key_at):
+        return "counts-errors"
+    if not walks_items and "prompt_tokens" in named:
+        return "named-fields"
+    return "unsafe"
+
+
+def test_every_usage_adder_counts_an_error_or_names_its_fields():
+    """Every ``_add_usage`` in ``scripts/`` either counts a failed call and
+    does not add its status, or adds named token fields only.
+
+    Control: the old summer, which adds every integer including an HTTP
+    status, is refused. ``beam_bench._add_usage`` is the named-field case.
+    """
+    found: dict[str, str] = {}
+    for path in sorted((REPO / "scripts").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "_add_usage":
+                found[f"{path.name}:{node.lineno}"] = _usage_adder_kind(node)
+    assert any(key.startswith("longmemeval_bench.py:") and kind == "counts-errors" for key, kind in found.items())
+    assert any(key.startswith("beam_bench.py:") and kind == "named-fields" for key, kind in found.items())
+    assert found, "no _add_usage was found: the gate is not looking"
+    assert set(found.values()) <= {"counts-errors", "named-fields"}, found
+    old = ast.parse(_OLD_SUM).body[0]
+    assert _usage_adder_kind(old) == "unsafe"
 
 
 # ── The instrument checked (the memory plan's W0) ───────────────────────────

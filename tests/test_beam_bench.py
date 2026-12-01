@@ -265,6 +265,15 @@ def test_the_prompts_are_beams_and_a_slot_is_not_scanned_again(beam):
     assert hashlib.sha256(beam.READER_PROMPT.encode("utf-8")).hexdigest() == READER_SHA256
     assert "RESPONSIVENESS REQUIREMENT" in beam.JUDGE_PROMPT
     assert "MUST answer questions using ONLY" in beam.READER_PROMPT
+    # The MIT notice sits beside the copy. It is not part of the hashed text.
+    source = Path(beam.__file__).read_text(encoding="utf-8")
+    notice, _, _prompts = source.partition("JUDGE_PROMPT = (")
+    assert "Copyright (c) 2025 Mohammad Tavakoli" in notice
+    assert "Permission is hereby granted, free of charge" in notice
+    assert "this permission notice shall be included" in notice
+    assert "Copyright" not in beam.JUDGE_PROMPT and "Copyright" not in beam.READER_PROMPT
+    assert "Permission is hereby granted" not in beam.JUDGE_PROMPT
+    assert "Permission is hereby granted" not in beam.READER_PROMPT
     filled = beam.fill_slots("CTX <context> Q <question>",
                              {"<context>": "see <question> below", "<question>": "Where?"})
     assert filled == "CTX see <question> below Q Where?"
@@ -453,7 +462,12 @@ def test_the_page_prints_a_beam_result_and_refuses_one_without_its_counts(tmp_pa
     page = _page()
     held = _beam_file()
     text = "\n".join(page._beam(held))
-    assert "50.0 % (of 1) / 25.0 %" in text
+    # Each judge names its own count, including when that count is the row's n.
+    # The ability's second judge scored 1 of 1; the overall second judge scored 2 of 2.
+    assert "50.0 % (of 1) / 25.0 % (of 1)" in text
+    assert "50.0 % (of 1) / 25.0 % (of 2)" in text
+    assert "Kazma's memory held: facts written; weekly summaries and the nightly merge not written" in text
+    assert "memories. facts written" not in text
     assert "made up ability" in text and "extra_measure=17" in text
     assert "1 rounds' deep pass failed" in text
     assert "qwen3.7-plus" in text and "qwen3.8-flash" in text
@@ -566,15 +580,19 @@ def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_is_still_running(tmp
     body = "\n".join(page._beam(data))
     uneven = [name for name, row in data["abilities"].items() if row["kazma_n"] != row["n"]]
     assert uneven, "the 100K file's first judge left an ability short: the denominator has nothing to show"
+    level = [name for name, row in data["abilities"].items() if row.get("kazma_judge2_n") == row["n"]]
+    assert level, "a second judge counted every question of an ability: that denominator must still print"
     for name, row in data["abilities"].items():
         assert f"| {name.replace('_', ' ')} ({row['n']}) |" in body
         cell = page._beam_cell(row, "kazma", second=True)
         assert cell in body
-        if name in uneven:
-            assert f"(of {row['kazma_n']})" in cell
-        else:
-            assert "(of " not in cell.split(" / ", 1)[0]
-    assert "38.8 % (of 399)" in body and "44.6 %" in body and "41.8 %" in body
+        first, second = cell.split(" / ", 1)
+        assert f"(of {int(row['kazma_n'])})" in first
+        assert f"(of {int(row['kazma_judge2_n'])})" in second
+    assert "38.8 % (of 399)" in body and "40.3 % (of 400)" in body
+    assert "44.6 %" in body and "41.8 %" in body
+    assert f"Kazma's memory held: {data['written_with']}" in body
+    assert "memories. facts written" not in body
     assert "CC BY-SA 4.0" in body
     assert f"{data['written']['deep_failed']} rounds' deep pass failed four times" in body
     assert "Questions with no score" in body and "Kazma's recall 1" in body

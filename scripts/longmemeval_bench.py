@@ -1940,12 +1940,17 @@ def translation_work(ids: list[str], session_ids: list[str], held: dict[str, Any
 
 
 def _add_usage(held: dict[str, Any], usage: dict[str, Any]) -> None:
+    """Add one call's token counts. A call that came back with an error counts
+    as one (``errors``). Its status code is not added: HTTP 400 thirty times
+    is 30, not 12,000."""
     bucket = held.setdefault("usage", {})
     for key, value in usage.items():
-        if isinstance(value, bool) or not isinstance(value, int):
+        if key == "error" or isinstance(value, bool) or not isinstance(value, int):
             continue
         bucket[key] = int(bucket.get(key, 0)) + int(value)
     bucket["calls"] = int(bucket.get("calls", 0)) + 1
+    if "error" in usage:
+        bucket["errors"] = int(bucket.get("errors", 0)) + 1
 
 
 def note_translator(held: dict[str, Any], model: str, *, had_questions: bool) -> None:

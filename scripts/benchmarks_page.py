@@ -435,13 +435,22 @@ def _parallel_lines(report: dict) -> list[str]:
         gap = (f" Dev has {short['eligible']} such questions, {short['short']} short of {short['wanted']} "
                f"({short.get('abstention', 0)} with no answer, {short.get('preference', 0)} preferences); "
                f"the first {short.get('kept_prefix', 40)} stay the published set.")
-    translators = report.get("translators") or [report.get("translator") or "a model"]
+    translators = [str(m) for m in (report.get("translators") or []) if str(m)]
+    main = str(report.get("translator") or (translators[-1] if translators else "a model"))
+    earlier = translators[0] if translators else ""
+    prefix_n = (report.get("shortfall") or {}).get("kept_prefix", 40)
+    by_whom = f"{main}; the first {prefix_n} {earlier}" if earlier and earlier != main else (
+        ", ".join(translators) if translators else main)
+    reading = report.get("reading") or {}
+    unread = "" if reading else ", not yet read by a person"
     lines = [
         f"**The same memories in English and Arabic**: {report['questions']} of dev's answerable questions and the "
         f"{report['sessions']} conversations holding their answers, in one memory, in English and translated into "
-        f"Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by "
-        f"{', '.join(str(m) for m in translators)}, kept outside the repository). Each question is asked in "
-        f"English, in Gulf Arabic and in Modern Standard Arabic.{gap} Recall uses {report.get('embedding_model')}; "
+        f"Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic). "
+        f"The Arabic translations are model translations ({by_whom}){unread}, kept outside the repository. "
+        f"The questions come from dev, the split used to choose settings, not a held-out one. "
+        f"Each question is asked in English, in Gulf Arabic and in Modern Standard Arabic.{gap} "
+        f"Recall uses {report.get('embedding_model')}; "
         "there is no reading model. The wordings are each other's baselines.",
         "",
         "| | " + " | ".join(name for _lang, name in columns) + " |",
@@ -481,7 +490,6 @@ def _parallel_lines(report: dict) -> list[str]:
         lines.append(f"{_count(left_n, 'question')} {verb} left out{detail}.")
     if report.get("deep_failed"):
         lines.append(f"{report['deep_failed']} rounds' deep pass failed.")
-    reading = report.get("reading") or {}
     if reading:
         lines.append(f"Checked by reading ({reading.get('read_by')}): {reading.get('ok')} ok, "
                      f"{reading.get('wrong')} wrong, of {reading.get('n')} new questions.")
@@ -855,16 +863,18 @@ def _beam_second(a: dict, conditions: list[str]) -> bool:
 
 
 def _beam_cell(row: dict, c: str, *, second: bool) -> str:
-    """One ability's score, and the second judge's, each out of its own count
-    when that count is not the row's."""
-    total = row.get("n")
+    """One ability's score, and the second judge's, each out of its own count.
+
+    A judge whose file records ``<condition>_n`` (or ``<condition>_judge2_n``)
+    names that count, including when it is the row's own ``n``. The second
+    judge's 400 is then printed beside the first judge's 399."""
 
     def one(key: str) -> str:
         cell = _pct(row.get(key))
         n = row.get(f"{key}_n")
-        if n is not None and total is not None and n != total:
-            return f"{cell} (of {n})"
-        return cell
+        if isinstance(n, bool) or not isinstance(n, (int, float)):
+            return cell
+        return f"{cell} (of {int(n)})"
 
     if second and f"{c}_judge2" in row:
         return f"{one(c)} / {one(c + '_judge2')}"
@@ -895,7 +905,7 @@ def _beam(a: dict) -> list[str]:
         f"{written.get('sessions_from_anchor', 0):,} sessions dated from a time anchor, "
         f"{written.get('sessions_by_day', 0):,} by the day rule). "
         f"{a.get('questions', 0):,} questions. Recall keeps {a.get('limit', '–')} memories. "
-        f"{a.get('written_with', '')}",
+        f"Kazma's memory held: {a.get('written_with', '')}",
         "",
         "| Ability | " + " | ".join(f"{name} ({kind})" for name in names) + " |",
         "|---|" + "---|" * len(conditions),

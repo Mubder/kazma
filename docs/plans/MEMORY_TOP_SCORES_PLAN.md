@@ -1157,8 +1157,12 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    thinking); scored by its substring exact match, no judge. Kazma's block
    48.3 % (of 1,398), BM25's ten chunks 51.8 % (of 1,393), bge-m3's 50.9 %
    (of 1,398). Kazma leads on the single-hop fact-consolidation sets at 6k,
-   64k and 262k and trails on `ruler_qa1` (47 % against 85 % for BM25) and
-   the multi-hop consolidation sets (all three conditions under 16 %).
+   64k and 262k and trails on `ruler_qa1` (47 % against 85 % for BM25).
+   The multi-hop consolidation sets, Kazma / BM25 / bge-m3:
+   `factconsolidation_mh_6k` 3 % / 0 % / 0 %, `factconsolidation_mh_32k`
+   2 % / 16 % / 11 %, `factconsolidation_mh_64k` 3 % / 5 % / 8 %,
+   `factconsolidation_mh_262k` 3 % / 3 % / 4 %. All are at 16 % or below;
+   Kazma is ahead at 6k (3 % against 0 %).
    Spend: writing $3.01 (three instances written again after the crashes),
    answers about $13.6. Result: `tests/fixtures/memoryagentbench/answers.json`.
 5. **The English and Arabic parallel set** (30 Nov; translation
