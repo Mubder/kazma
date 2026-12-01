@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## Memory poisoning (2026-12-02)
+
+- **Security: memory poisoning fixed.** Text Kazma read from outside (web
+  pages, files, mail, forwarded messages) could be saved as the user's own
+  words and acted on later. Memory now keeps where each memory came from,
+  shows outside text as quoted, and asks before acting whenever
+  outside-sourced memory is in play, YOLO included.
+
+## A lighter memory model for smaller PCs (2026-12-02)
+
+- Settings -> Memory -> Model size offers two local embedding models by
+  name: **Standard** (`BAAI/bge-m3`, the model every install has used, and
+  the better one) and **Light**
+  (`ibm-granite/granite-embedding-97m-multilingual-r2`, about half the memory
+  and a 0.22 GB download against 4.6). Light finds fewer memories, most of all
+  in Arabic; the measured numbers in both languages are in
+  `docs/plans/EMBEDDER_LIGHT_2026-12.md`.
+- The page suggests a size from the machine and says why; it never switches by
+  itself. A switch applies after a restart, and every memory is then
+  re-embedded (Rebuild embeddings, or a few at a time by the maintenance
+  pass). The thresholds that compare meanings read each model's own scale.
+  Setup's own question for it comes next.
+
 ## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
 
 - Kazma's workspace is the folder where it creates and clones your
@@ -28,14 +51,6 @@
   so); a repository name like `.github` or `con` gets a folder; an upgrade
   never replaces the folder chosen before; the container keeps the folder on
   a volume of its own (`kazma_projects`).
-
-## Memory poisoning (2026-12-02)
-
-- **Security: memory poisoning fixed.** Text Kazma read from outside (web
-  pages, files, mail, forwarded messages) could be saved as the user's own
-  words and acted on later. Memory now keeps where each memory came from,
-  shows outside text as quoted, and asks before acting whenever
-  outside-sourced memory is in play, YOLO included.
 
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
