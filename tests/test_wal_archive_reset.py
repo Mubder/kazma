@@ -117,11 +117,21 @@ def _sweep(monkeypatch, record, status, pages, *, data_folder=None, seen=None) -
     file binds that name at import time (``postgres_upgrade`` binds
     ``read_record``).
     """
+    import importlib.util
+    import sys
+    import types
+
     from kazma_core import data_folder as data_folder_mod
     from kazma_core import postgres_service
     from kazma_core.db import backend
     from kazma_core.observability import ops_alerts
 
+    if importlib.util.find_spec("psycopg") is None:
+        # The sweep imports psycopg for its error class only; the reader that
+        # would use it is stood in for. CI's Linux image has no psycopg
+        # (prepush, 1 Dec): a stand-in keeps these tests running there
+        # instead of skipping the regression they lock.
+        monkeypatch.setitem(sys.modules, "psycopg", types.SimpleNamespace(Error=type("Error", (Exception,), {})))
     monkeypatch.setattr(postgres_service, "read_record", lambda path=None: {"postgres": record})
     monkeypatch.setattr(backend, "get_database_url", lambda: "postgresql://kazma@127.0.0.1/kazma")
     monkeypatch.setattr(wal_archive, "archiver_status", lambda dsn: status)
