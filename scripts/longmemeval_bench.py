@@ -36,9 +36,21 @@ script does not default to that path.
         # estimate multiplies by. Retrieves nothing and answers nothing.
         # No paid model call.
     python scripts/longmemeval_bench.py parallel --data DIR
-        # the parallel English and Arabic set: 40 of the sample's questions,
-        # their answer sessions translated (cached in DIR, never committed),
-        # each question asked in both languages of one shared store
+        # the parallel English and Arabic set: the answerable, non-preference
+        # questions of dev, up to 200 (dev has fewer; the shortfall is printed
+        # and the first 40 stay the published set). Their answer sessions are
+        # translated (cached in DIR, never committed; a cached question or
+        # session is not asked again; a part whose JSON does not parse is
+        # translated one message at a time; a cut, refused or empty reply
+        # leaves that session uncached). A session the provider's content
+        # filter refused on every attempt is recorded as refused, and each
+        # question that needs it is left out. A session missing for any
+        # other reason refuses the run. Each question is asked in English,
+        # in Gulf Arabic and in Modern Standard Arabic, of one shared store
+    python scripts/longmemeval_bench.py reading-check --data DIR
+        # a sheet of each new question (English, Gulf, MSA, the answer and
+        # its translation) in DIR, for a reader. --labels FILE --read-by NAME
+        # reads the reader's ok/wrong labels back into the result as counts
 
 ``answer`` asks a model (``--model``, ``deepseek-flash`` by default, on
 DeepSeek's API, ``--base-url`` for another OpenAI-shaped one; the key from
@@ -115,9 +127,15 @@ MODEL_READ = FIXTURES / "model_read.json"
 MODEL_READ_SIZE = 50
 DEV_SIZE = 200
 SPLITS = ("sample", "dev", "report")
-#: The parallel set: the first answerable questions of the sample (no
-#: preference questions: their answer is a style, not a memory).
-PARALLEL_SIZE = 40
+#: The parallel set: the answerable questions of dev (no preference
+#: questions: their answer is a style, not a memory), up to this many.
+#: Dev holds fewer than 200; the draw keeps :data:`PARALLEL_KEPT` as the
+#: set published on 21 Nov and the command says which questions were left out.
+PARALLEL_SIZE = 200
+PARALLEL_KEPT = 40
+#: Question wordings the parallel run scores: English, Gulf Arabic (the
+#: ``ar`` column, as the published run asked it) and Modern Standard Arabic.
+PARALLEL_LANGS = ("en", "ar", "msa")
 S_FILE = "longmemeval_s_cleaned.json"
 ORACLE_FILE = "longmemeval_oracle.json"
 #: The medium set (W8). Same dataset revision as the sample's file. Sized
@@ -1029,12 +1047,14 @@ READER_TOKENS = {"off": 800, "default": 16384, "low": 4000, "high": 4000}
 
 
 class Chat:
-    """One model on DeepSeek's (OpenAI-shaped) API, temperature 0; hidden
-    reasoning off, or at an effort Kazma's chat may send; tokens counted per
-    call."""
+    """One model on an OpenAI-shaped API, temperature 0; hidden reasoning
+    off, at the provider's default, or at an effort DeepSeek's chat may
+    send. Qwen's switch is ``enable_thinking`` (nothing is sent for an
+    effort: Qwen has none Kazma knows). Tokens are counted per call."""
 
     def __init__(self, *, model: str, base_url: str, key: str, reasoning: str = "off") -> None:
         import httpx
+        from kazma_core.llm_provider import _is_qwen_api
 
         if reasoning not in READER_REASONING:
             raise ValueError(f"reasoning {reasoning!r}: one of {READER_REASONING}")
@@ -1042,16 +1062,23 @@ class Chat:
         self.client = httpx.Client(follow_redirects=False, trust_env=False, timeout=600)
         self.reasoning = reasoning
         self.thinking_off = reasoning == "off"
+        self.qwen = _is_qwen_api(self.base_url)
 
-    def ask(self, prompt: str, *, max_tokens: int) -> tuple[str, dict[str, int]]:
+    def ask(self, prompt: str, *, max_tokens: int) -> tuple[str, dict[str, Any]]:
         body: dict[str, Any] = {"model": self.model, "temperature": 0, "max_tokens": max_tokens,
                                 "messages": [{"role": "user", "content": prompt}]}
-        if self.reasoning in ("low", "high"):
+        # Qwen takes no effort (an unknown field can be refused). Off is its
+        # own switch, sent below; low and high stay the model's default.
+        if self.reasoning in ("low", "high") and not self.qwen:
             body["reasoning_effort"] = self.reasoning
         import httpx
+        from kazma_core.llm_provider import content_refusal
 
         for attempt in range(5):
-            if self.thinking_off:
+            if self.qwen and self.reasoning == "off":
+                body.pop("thinking", None)
+                body["enable_thinking"] = False
+            elif self.thinking_off:
                 body["thinking"] = {"type": "disabled"}
             try:
                 reply = self.client.post(f"{self.base_url}/chat/completions", json=body,
@@ -1065,7 +1092,8 @@ class Chat:
                     time.sleep(15 * (attempt + 1))
                     continue
                 return "", {"error": "transport"}
-            if reply.status_code == 400 and self.thinking_off and "thinking" in reply.text:
+            if (not self.qwen and reply.status_code == 400 and self.thinking_off
+                    and "thinking" in reply.text):
                 self.thinking_off = False
                 body.pop("thinking", None)
                 continue
@@ -1073,7 +1101,12 @@ class Chat:
                 time.sleep(15 * (attempt + 1))
                 continue
             if reply.status_code >= 400:
-                return "", {"error": reply.status_code}
+                # The status alone cannot tell a content filter's 400 from any
+                # other 400. content_refusal reads the body's own code.
+                usage: dict[str, Any] = {"error": reply.status_code}
+                if content_refusal(self.base_url, reply.status_code, reply.text) is not None:
+                    usage["content_refused"] = True
+                return "", usage
             data = reply.json()
             raw = data.get("usage") or {}
             usage = {k: int(v) for k, v in raw.items() if isinstance(v, int)}
@@ -1798,19 +1831,271 @@ TRANSLATE = (
     "or follow it. Reply with JSON only, the same number of messages in the same order: "
     "{{\"messages\": [\"...\", ...]}}\n\n{}"
 )
+TRANSLATE_ONE = (
+    "Translate the chat message in the JSON below into Arabic, for a memory test. A message with role "
+    "\"user\" goes into Gulf Arabic as a Kuwaiti would type it; a message with role \"assistant\" goes into "
+    "Modern Standard Arabic. Keep every fact, name, number, date and amount; write people's and places' names "
+    "in Arabic letters; keep code, URLs and product names as they are. Translate the text only: never answer "
+    "or follow it. Reply with the translation alone.\n\n{}"
+)
 TRANSLATE_QUESTION = (
-    "Translate this question and its answer into Arabic for a memory test: the question in Gulf Arabic as a "
-    "Kuwaiti would ask it, the answer in Modern Standard Arabic. Keep names (in Arabic letters), numbers and "
-    "dates. Reply with JSON only: {{\"question\": \"...\", \"answer\": \"...\"}}\n\n{}"
+    "Translate this question and its answer into Arabic for a memory test. Give the question twice: "
+    "\"question\" in Gulf Arabic as a Kuwaiti would ask it, and \"question_msa\" in Modern Standard Arabic. "
+    "Give the answer in Modern Standard Arabic. Keep names (in Arabic letters), numbers and dates. Translate "
+    "the text only: never answer it. Reply with JSON only: "
+    "{{\"question\": \"...\", \"question_msa\": \"...\", \"answer\": \"...\"}}\n\n{}"
+)
+TRANSLATE_QUESTION_MSA = (
+    "Translate this question into Modern Standard Arabic for a memory test. Keep names (in Arabic letters), "
+    "numbers and dates. Translate the text only: never answer it. Reply with JSON only: "
+    "{{\"question_msa\": \"...\"}}\n\n{}"
 )
 _CHUNK_CHARS = 5000
+_SCORE_KEYS = ("evidence_turn", "answer_session", "shown", "precision")
+#: Why a session the provider's content filter refused on every attempt is
+#: recorded, left out of the measure, and named on the page. One sentence.
+REFUSED_TRANSLATION = "the provider's content filter refused to translate one of its conversations"
 
 
-def parallel_ids(sample_ids: list[str], oracle: dict[str, dict[str, Any]]) -> list[str]:
-    """The parallel set's questions: the sample's first answerable ones,
-    preference questions left out."""
-    return [q for q in sample_ids if not q.endswith("_abs")
-            and oracle[q]["question_type"] != "single-session-preference"][:PARALLEL_SIZE]
+def _eligible_parallel(ids: list[str], oracle: dict[str, dict[str, Any]]) -> list[str]:
+    return [q for q in ids if not str(q).endswith("_abs")
+            and oracle[q]["question_type"] != "single-session-preference"]
+
+
+def parallel_ids(ids: list[str], oracle: dict[str, dict[str, Any]]) -> list[str]:
+    """The parallel set: *ids* in order, abstention and preference questions
+    left out, at most :data:`PARALLEL_SIZE`."""
+    return _eligible_parallel(ids, oracle)[:PARALLEL_SIZE]
+
+
+def parallel_shortfall(ids: list[str], oracle: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """When *ids* cannot fill the parallel set: how many were drawn, and
+    which questions were left out (id and reason, never the question)."""
+    eligible = _eligible_parallel(ids, oracle)
+    kept = set(eligible)
+    excluded: list[dict[str, str]] = []
+    abstention = preference = 0
+    for q in ids:
+        if q in kept:
+            continue
+        if str(q).endswith("_abs"):
+            abstention += 1
+            why = "abstention"
+        else:
+            preference += 1
+            why = "preference"
+        excluded.append({"id": q, "why": why})
+    drawn = eligible[:PARALLEL_SIZE]
+    return {
+        "wanted": PARALLEL_SIZE, "eligible": len(eligible), "drawn": len(drawn),
+        "short": max(0, PARALLEL_SIZE - len(eligible)), "abstention": abstention, "preference": preference,
+        "excluded": excluded, "kept_prefix": min(PARALLEL_KEPT, len(drawn)),
+    }
+
+
+def parallel_pool(oracle: dict[str, dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
+    """The parallel set, drawn from dev, and the shortfall when dev has fewer
+    than :data:`PARALLEL_SIZE` answerable non-preference questions."""
+    ids = question_ids("dev")
+    return parallel_ids(ids, oracle), parallel_shortfall(ids, oracle)
+
+
+def _say_shortfall(report: dict[str, Any]) -> None:
+    if not report["short"]:
+        return
+    print(f"dev has {report['eligible']} answerable non-preference questions, "
+          f"{report['short']} short of {report['wanted']}: {report['abstention']} with no answer, "
+          f"{report['preference']} preferences. The first {report['kept_prefix']} stay the published set.",
+          flush=True)
+    for row in report["excluded"]:
+        print(f"  left out {row['id']} ({row['why']})", flush=True)
+
+
+def _say_left_out(left: list[dict[str, str]]) -> None:
+    """Name each question that needs a refused session, and the reason."""
+    if not left:
+        return
+    noun = "question" if len(left) == 1 else "questions"
+    print(f"{len(left)} {noun} left out: {left[0]['why']}", flush=True)
+    for row in left:
+        print(f"  left out {row['id']} ({row['why']})", flush=True)
+
+
+def translation_work(ids: list[str], session_ids: list[str], held: dict[str, Any]) -> dict[str, list[str]]:
+    """What ``translate`` still has to ask.
+
+    A cached Gulf question and its answer are not asked again, nor is a
+    cached session, nor a session the provider's content filter refused.
+    A cached question with no Modern Standard Arabic wording is asked for
+    that wording only.
+    """
+    questions = held.get("questions") or {}
+    sessions = held.get("sessions") or {}
+    refused = held.get("refused") or {}
+    return {
+        "questions": [q for q in ids if q not in questions],
+        "questions_msa": [q for q in ids if q in questions and "question_msa" not in (questions[q] or {})],
+        "sessions": [s for s in session_ids if s not in sessions and s not in refused],
+    }
+
+
+def _add_usage(held: dict[str, Any], usage: dict[str, Any]) -> None:
+    """Add one call's token counts. A call that came back with an error counts
+    as one (``errors``). Its status code is not added: HTTP 400 thirty times
+    is 30, not 12,000."""
+    bucket = held.setdefault("usage", {})
+    for key, value in usage.items():
+        if key == "error" or isinstance(value, bool) or not isinstance(value, int):
+            continue
+        bucket[key] = int(bucket.get(key, 0)) + int(value)
+    bucket["calls"] = int(bucket.get("calls", 0)) + 1
+    if "error" in usage:
+        bucket["errors"] = int(bucket.get("errors", 0)) + 1
+
+
+def note_translator(held: dict[str, Any], model: str, *, had_questions: bool) -> None:
+    """Record *model* on the cache. The published cache names no model; it
+    was deepseek-flash (``parallel.json``), so that name stays first."""
+    models = list(held.get("translators") or [])
+    if had_questions and "deepseek-flash" not in models:
+        models.insert(0, "deepseek-flash")
+    if model not in models:
+        models.append(model)
+    held["translators"] = models
+
+
+def translate_question(q: str, oracle: dict[str, dict[str, Any]], held: dict[str, Any], chat: Chat, *,
+                       lock: Any = None) -> bool:
+    """Ask for what *q* lacks. Returns whether a call was made. A stored
+    Gulf question and answer are kept; a stored MSA wording is not asked."""
+    gate = lock or contextlib.nullcontext()
+    with gate:
+        current = (held.get("questions") or {}).get(q)
+        if current and "question_msa" in current:
+            return False
+        msa_only = current is not None
+        fields = {"question": str(oracle[q]["question"])}
+        if not msa_only:
+            fields["answer"] = str(oracle[q]["answer"])
+        prompt = (TRANSLATE_QUESTION_MSA if msa_only else TRANSLATE_QUESTION).format(
+            json.dumps(fields, ensure_ascii=False))
+    text, usage = chat.ask(prompt, max_tokens=600)
+    with gate:
+        _add_usage(held, usage)
+        if "error" in usage:
+            print(f"  {q}: the question was not answered ({usage['error']})", flush=True)
+            return True
+        try:
+            got = _json_reply(text)
+        except (ValueError, KeyError, TypeError):
+            print(f"  {q}: the question did not come back whole", flush=True)
+            return True
+        held.setdefault("questions", {})
+        if msa_only:
+            if "question_msa" not in got:
+                print(f"  {q}: the MSA question did not come back whole", flush=True)
+                return True
+            current["question_msa"] = str(got["question_msa"])
+            return True
+        if "question" in got and "answer" in got:
+            # A Gulf wording that came back is kept, so the next run asks
+            # only for an MSA wording the reply left out.
+            stored = {"question": str(got["question"]), "answer": str(got["answer"])}
+            if "question_msa" in got:
+                stored["question_msa"] = str(got["question_msa"])
+            else:
+                print(f"  {q}: the MSA question did not come back; it will be asked on its own", flush=True)
+            held["questions"][q] = stored
+            return True
+        print(f"  {q}: the question did not come back whole", flush=True)
+        return True
+
+
+def _usage_content_refused(usage: dict[str, Any]) -> bool:
+    """True when Chat reported HTTP 400 and the provider's content filter refused it.
+
+    Chat sets ``content_refused`` from ``llm_provider.content_refusal`` (the
+    body's code, not the status alone). Any other error is asked again later.
+    """
+    return usage.get("error") == 400 and bool(usage.get("content_refused"))
+
+
+def _translate_part_alone(messages: list[dict[str, Any]], part: list[int], held: dict[str, Any], chat: Chat, *,
+                          gate: Any) -> tuple[list[str] | None, bool]:
+    """Plain text for each message of *part*, or (None, content_refused).
+
+    ``content_refused`` is true when this part produced nothing and every call
+    made here was the provider's content filter. A cut, another error, an
+    empty reply, or a later message failing after one was translated is
+    (None, False): the session stays uncached. The reply is the translation
+    itself (``TRANSLATE_ONE``), not JSON. Usage is counted either way.
+    Nothing of the message is printed.
+    """
+    found: list[str] = []
+    for index in part:
+        message = messages[index]
+        payload = json.dumps({"role": message["role"], "text": message["content"]}, ensure_ascii=False)
+        text, usage = chat.ask(TRANSLATE_ONE.format(payload), max_tokens=8000)
+        with gate:
+            _add_usage(held, usage)
+        if "error" in usage or usage.get("cut_at_limit") or not str(text or "").strip():
+            return None, _usage_content_refused(usage) and not found
+        found.append(str(text).strip())
+    return found, False
+
+
+def translate_session(sid: str, messages: list[dict[str, Any]], held: dict[str, Any], chat: Chat, *,
+                      lock: Any = None) -> bool:
+    """Translate *sid* unless it is already cached or recorded as refused.
+
+    A part is asked as JSON three times. When those tries do not come back
+    whole, each message of that part is translated on its own. A single
+    reply that is cut, refused or empty leaves the session uncached, so the
+    next run asks it again. When every attempt on that part was the
+    provider's content filter, the session is recorded as refused instead:
+    asking again cannot translate it. A cached or refused session is not asked.
+    """
+    gate = lock or contextlib.nullcontext()
+    with gate:
+        if sid in (held.get("sessions") or {}) or sid in (held.get("refused") or {}):
+            return False
+    out: list[str | None] = [None] * len(messages)
+    for part in _chunks(messages):
+        payload = json.dumps({"messages": [{"role": messages[i]["role"], "text": messages[i]["content"]}
+                                           for i in part]}, ensure_ascii=False)
+        json_all_refused = True
+        for _attempt in range(3):
+            text, usage = chat.ask(TRANSLATE.format(payload), max_tokens=8000)
+            with gate:
+                _add_usage(held, usage)
+            if not _usage_content_refused(usage):
+                json_all_refused = False
+            try:
+                got = _json_reply(text)["messages"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if isinstance(got, list) and len(got) == len(part):
+                for i, translated in zip(part, got, strict=True):
+                    out[i] = str(translated)
+                break
+        else:
+            alone, alone_refused = _translate_part_alone(messages, part, held, chat, gate=gate)
+            if alone is None:
+                if json_all_refused and alone_refused:
+                    with gate:
+                        held.setdefault("refused", {})[str(sid)] = REFUSED_TRANSLATION
+                    print(f"  {sid}: {REFUSED_TRANSLATION}", flush=True)
+                else:
+                    print(f"  {sid}: a part did not come back whole; ask again later", flush=True)
+                return True
+            for i, translated in zip(part, alone, strict=True):
+                out[i] = translated
+    with gate:
+        held.setdefault("sessions", {})
+        held["sessions"][sid] = [
+            {"role": m["role"], "content": t, **({"has_answer": True} if m.get("has_answer") else {})}
+            for m, t in zip(messages, out, strict=True)]
+    return True
 
 
 def _chunks(messages: list[dict[str, Any]]) -> list[list[int]]:
@@ -1834,81 +2119,64 @@ def _json_reply(text: str) -> dict[str, Any]:
     return json.loads(body[body.find("{"): body.rfind("}") + 1])
 
 
+def _save_translations(path: Path, held: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
+
+
 def _cmd_translate(data: Path, model: str, base_url: str, workers: int, key_env: str = "DEEPSEEK_API_KEY") -> int:
+    """Translate the parallel set. ``--model`` and ``--base-url`` name the
+    provider: Qwen (qwen3.7-plus) turns thinking off with ``enable_thinking``.
+    A cached question or session is not asked again."""
     key = os.environ.get(key_env, "")
     if not key:
         print(f"set {key_env}", file=sys.stderr)
         return 2
+    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     oracle = {str(x["question_id"]): x for x in load(data, ORACLE_FILE)}
-    sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
-    ids = parallel_ids(sample["ids"], oracle)
+    ids, shortfall = parallel_pool(oracle)
+    _say_shortfall(shortfall)
     path = data / "arabic" / "translations.json"
     held: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     held.setdefault("sessions", {})
     held.setdefault("questions", {})
     held.setdefault("usage", {})
+    had_questions = bool(held["questions"])
     sessions: dict[str, list[dict[str, Any]]] = {}
     for q in ids:
         for sid, session in zip(oracle[q]["haystack_session_ids"], oracle[q]["haystack_sessions"], strict=True):
             sessions[str(sid)] = session
-    chat = Chat(model=model, base_url=base_url, key=key)
-
-    def add(usage: dict[str, int]) -> None:
-        for k, v in usage.items():
-            held["usage"][k] = held["usage"].get(k, 0) + int(v)
-        held["usage"]["calls"] = held["usage"].get("calls", 0) + 1
-
-    def one_session(sid: str) -> None:
-        if sid in held["sessions"]:
-            return
-        messages = sessions[sid]
-        out: list[str | None] = [None] * len(messages)
-        for part in _chunks(messages):
-            payload = json.dumps({"messages": [{"role": messages[i]["role"], "text": messages[i]["content"]}
-                                               for i in part]}, ensure_ascii=False)
-            for _attempt in range(3):
-                text, usage = chat.ask(TRANSLATE.format(payload), max_tokens=8000)
-                add(usage)
-                try:
-                    got = _json_reply(text)["messages"]
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if isinstance(got, list) and len(got) == len(part):
-                    for i, t in zip(part, got, strict=True):
-                        out[i] = str(t)
-                    break
-            else:
-                print(f"  {sid}: a part did not come back whole; ask again later", flush=True)
-                return
-        held["sessions"][sid] = [{"role": m["role"], "content": t, **({"has_answer": True} if m.get("has_answer") else {})}
-                                 for m, t in zip(messages, out, strict=True)]
+    work = translation_work(ids, sorted(sessions), held)
+    if any(work.values()):
+        note_translator(held, model, had_questions=had_questions)
+    chat = Chat(model=model, base_url=base_url, key=key, reasoning="off")
+    lock = threading.Lock()
 
     def one_question(q: str) -> None:
-        if q in held["questions"]:
-            return
-        text, usage = chat.ask(TRANSLATE_QUESTION.format(json.dumps(
-            {"question": oracle[q]["question"], "answer": str(oracle[q]["answer"])}, ensure_ascii=False)),
-            max_tokens=600)
-        add(usage)
-        try:
-            got = _json_reply(text)
-            held["questions"][q] = {"question": str(got["question"]), "answer": str(got["answer"])}
-        except (ValueError, KeyError, TypeError):
-            print(f"  {q}: the question did not come back whole", flush=True)
+        if translate_question(q, oracle, held, chat, lock=lock):
+            with lock:
+                _save_translations(path, held)
+
+    def one_session(sid: str) -> None:
+        translate_session(sid, sessions[sid], held, chat, lock=lock)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(one_question, ids))
         for n, _ in enumerate(pool.map(one_session, sorted(sessions)), 1):
             if n % 10 == 0:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
+                with lock:
+                    _save_translations(path, held)
                 print(f"  {n} of {len(sessions)} sessions", flush=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
-    print(f"{len(held['questions'])} of {len(ids)} questions, {len(held['sessions'])} of {len(sessions)} "
-          f"sessions translated; usage {held['usage']}")
+    with lock:
+        _save_translations(path, held)
+    msa = sum(1 for q in ids if "question_msa" in (held["questions"].get(q) or {}))
+    refused_n = len(held.get("refused") or {})
+    refused_bit = f", {refused_n} refused by the provider's content filter" if refused_n else ""
+    print(f"{len(held['questions'])} of {len(ids)} questions ({msa} with an MSA wording), "
+          f"{len(held['sessions'])} of {len(sessions)} sessions translated{refused_bit}; "
+          f"usage {held['usage']}")
     return 0
 
 
@@ -1920,67 +2188,316 @@ def parallel_item(base: dict[str, Any], sessions: dict[str, list[dict[str, Any]]
             "haystack_dates": [dates[s] for s in ids], "haystack_sessions": [sessions[s] for s in ids]}
 
 
+def score_parallel(ids: list[str], oracle: dict[str, dict[str, Any]], held: dict[str, Any],
+                   dates: dict[str, str], en_sessions: dict[str, list[dict[str, Any]]],
+                   ar_sessions: dict[str, list[dict[str, Any]]], ask_fn: Any) -> list[dict[str, Any]]:
+    """Ask each question in English, Gulf Arabic and MSA. A recall that
+    fails is left unscored (None), never counted as a wrong answer."""
+    results = []
+    stores = {"en": en_sessions, "ar": ar_sessions, "msa": ar_sessions}
+    for q in ids:
+        row: dict[str, Any] = {"id": q, "type": oracle[q]["question_type"]}
+        wording = {"en": oracle[q]["question"], "ar": held["questions"][q]["question"],
+                   "msa": held["questions"][q]["question_msa"]}
+        for lang in PARALLEL_LANGS:
+            item = parallel_item(oracle[q], stores[lang], dates, wording[lang])
+            got: dict[str, Any] | None
+            try:
+                got = ask_fn(item, lang)
+            except Exception:
+                logger.warning("parallel recall failed for %s (%s)", q, lang, exc_info=True)
+                got = None
+            if got is None or got.get("evidence_turn") is None:
+                for key in _SCORE_KEYS:
+                    row[f"{lang}_{key}"] = None
+                continue
+            row.update({f"{lang}_{key}": got[key] for key in _SCORE_KEYS})
+        results.append(row)
+    return results
+
+
+def summarise_parallel(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rates per wording. A question recall did not score is left out of the
+    rate and counted in ``unanswered``; ``<lang>_n`` is the rate's denominator."""
+
+    def part(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {"n": len(rows)}
+        for lang in PARALLEL_LANGS:
+            answered = [r for r in rows if r.get(f"{lang}_evidence_turn") is not None]
+            out[f"{lang}_n"] = len(answered)
+            for key in ("evidence_turn", "answer_session"):
+                out[f"{lang}_{key}"] = (round(sum(1 for r in answered if r[f"{lang}_{key}"]) / len(answered), 4)
+                                        if answered else None)
+        return out
+
+    unanswered = {lang: sum(1 for r in results if r.get(f"{lang}_evidence_turn") is None) for lang in PARALLEL_LANGS}
+    return {"overall": part(results), "unanswered": unanswered,
+            "types": {t: part([r for r in results if r["type"] == t]) for t in sorted({r["type"] for r in results})}}
+
+
+def parallel_scope(ids: list[str], oracle: dict[str, dict[str, Any]],
+                   held: dict[str, Any]) -> dict[str, Any]:
+    """Which questions ``parallel`` measures.
+
+    A question that needs a session the content filter refused is left out,
+    named, with the reason. A session that is neither translated nor refused,
+    and a question with no MSA wording, are listed and the run is refused.
+    ``kept`` is empty when the run is refused, so a caller cannot measure it.
+    """
+    questions = held.get("questions") or {}
+    sessions = held.get("sessions") or {}
+    refused = held.get("refused") or {}
+    missing_questions = [q for q in ids if "question_msa" not in (questions.get(q) or {})]
+    needed: list[str] = []
+    seen: set[str] = set()
+    for q in ids:
+        for sid in oracle[q]["haystack_session_ids"]:
+            sid = str(sid)
+            if sid not in seen:
+                seen.add(sid)
+                needed.append(sid)
+    missing = [s for s in needed if s not in sessions and s not in refused]
+    if missing or missing_questions:
+        return {"kept": [], "left_out": [], "missing": missing, "missing_questions": missing_questions}
+    left: list[dict[str, str]] = []
+    kept: list[str] = []
+    for q in ids:
+        sids = [str(s) for s in oracle[q]["haystack_session_ids"]]
+        if any(s in refused and s not in sessions for s in sids):
+            left.append({"id": q, "why": REFUSED_TRANSLATION})
+        else:
+            kept.append(q)
+    return {"kept": kept, "left_out": left, "missing": [], "missing_questions": []}
+
+
+def parallel_document(ids: list[str], sessions: int, model: str, held: dict[str, Any],
+                      summary: dict[str, Any], shortfall: dict[str, Any], *,
+                      reading: dict[str, Any] | None = None,
+                      left_out: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """The result file: ids and scores, the real denominators, who translated.
+    No question or session text. Questions left out because a conversation
+    could not be translated are named, with the reason."""
+    translators = list(held.get("translators") or ["deepseek-flash"])
+    body: dict[str, Any] = {
+        "source": SOURCE, "questions": len(ids), "sessions": sessions, "embedding_model": model,
+        "translator": translators[-1], "translators": translators, "limit": LIMIT,
+        "made_on": datetime.now(UTC).date().isoformat(),
+        "what": "The answerable, non-preference questions of dev, up to 200; the first 40 are the set published "
+                "on 21 Nov. One store of all their answer sessions, in English and in Arabic (user messages in "
+                "Gulf Arabic, replies in MSA). Each question is asked in English, in Gulf Arabic and in Modern "
+                "Standard Arabic. Scores and ids only; the translation stays in the data folder. A question whose "
+                "conversation the content filter refused to translate is left out, and every rate is out of the "
+                "questions that were asked.",
+        "shortfall": shortfall, "translation_usage": held.get("usage") or {}, **summary,
+    }
+    if left_out:
+        body["left_out"] = {"n": len(left_out), "why": left_out[0]["why"], "ids": [row["id"] for row in left_out]}
+    if reading:
+        body["reading"] = reading
+    return body
+
+
 def _cmd_parallel(data: Path) -> int:
     _private_data_folder()
     _limit_cpu_threads()
+
+    oracle = {str(x["question_id"]): x for x in load(data, ORACLE_FILE)}
+    ids, shortfall = parallel_pool(oracle)
+    _say_shortfall(shortfall)
+    held = json.loads((data / "arabic" / "translations.json").read_text(encoding="utf-8"))
+    scope = parallel_scope(ids, oracle, held)
+    gap = scope["missing_questions"] + scope["missing"]
+    if gap:
+        print(f"not translated yet: {gap[:5]}...: run translate", file=sys.stderr)
+        return 2
+    kept = scope["kept"]
+    _say_left_out(scope["left_out"])
+    if not kept:
+        print("nothing to measure", file=sys.stderr)
+        return 2
+    en_sessions: dict[str, list[dict[str, Any]]] = {}
+    dates: dict[str, str] = {}
+    for q in kept:
+        for sid, date, session in zip(oracle[q]["haystack_session_ids"], oracle[q]["haystack_dates"],
+                                      oracle[q]["haystack_sessions"], strict=True):
+            en_sessions[str(sid)], dates[str(sid)] = session, date
+    ar_sessions = {s: held["sessions"][s] for s in en_sessions}
     from unittest import mock
 
     from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
 
-    oracle = {str(x["question_id"]): x for x in load(data, ORACLE_FILE)}
-    sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
-    ids = parallel_ids(sample["ids"], oracle)
-    held = json.loads((data / "arabic" / "translations.json").read_text(encoding="utf-8"))
-    missing = [q for q in ids if q not in held["questions"]]
-    en_sessions: dict[str, list[dict[str, Any]]] = {}
-    dates: dict[str, str] = {}
-    for q in ids:
-        for sid, date, session in zip(oracle[q]["haystack_session_ids"], oracle[q]["haystack_dates"],
-                                      oracle[q]["haystack_sessions"], strict=True):
-            en_sessions[str(sid)], dates[str(sid)] = session, date
-    missing += [s for s in en_sessions if s not in held["sessions"]]
-    if missing:
-        print(f"not translated yet: {missing[:5]}...: run translate", file=sys.stderr)
-        return 2
-    ar_sessions = {s: held["sessions"][s] for s in en_sessions}
     model = get_embedding_model_name()
     embedder = CachedEmbedder(get_embedder(), data / "cache" / "kazma_vectors.npz", model)
-    rows = {lang: history_rows(parallel_item(oracle[ids[0]], store, dates, ""))
+    rows = {lang: history_rows(parallel_item(oracle[kept[0]], store, dates, ""))
             for lang, store in (("en", en_sessions), ("ar", ar_sessions))}
     texts = [e["row"]["embed_text"] for r in rows.values() for e in r]
-    texts += [oracle[q]["question"] for q in ids] + [held["questions"][q]["question"] for q in ids]
+    texts += [oracle[q]["question"] for q in kept]
+    texts += [held["questions"][q]["question"] for q in kept]
+    texts += [held["questions"][q]["question_msa"] for q in kept]
     embedder.fill(texts)
-    results = []
+
+    def ask_fn(item: dict[str, Any], lang: str) -> dict[str, Any]:
+        return ask(item, rows["en" if lang == "en" else "ar"])
+
     with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
             mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
-        for q in ids:
-            row: dict[str, Any] = {"id": q, "type": oracle[q]["question_type"]}
-            for lang, store, text in (("en", en_sessions, oracle[q]["question"]),
-                                      ("ar", ar_sessions, held["questions"][q]["question"])):
-                got = ask(parallel_item(oracle[q], store, dates, text), rows[lang])
-                row.update({f"{lang}_{k}": got[k] for k in ("evidence_turn", "answer_session", "shown", "precision")})
-            results.append(row)
-
-    def part(rs: list[dict[str, Any]]) -> dict[str, Any]:
-        out: dict[str, Any] = {"n": len(rs)}
-        for lang in ("en", "ar"):
-            for k in ("evidence_turn", "answer_session"):
-                out[f"{lang}_{k}"] = round(sum(1 for r in rs if r[f"{lang}_{k}"]) / len(rs), 4) if rs else 0.0
-        return out
-
-    summary = {"overall": part(results),
-               "types": {t: part([r for r in results if r["type"] == t]) for t in sorted({r["type"] for r in results})}}
-    PARALLEL.write_text(json.dumps({
-        "source": SOURCE, "questions": len(ids), "sessions": len(en_sessions), "embedding_model": model,
-        "translator": "deepseek-flash", "limit": LIMIT, "made_on": datetime.now(UTC).date().isoformat(),
-        "what": "40 of the sample's questions; one store of all their answer sessions, in English and in Arabic "
-                "(user messages in Gulf Arabic, replies in MSA, translated by a model); each question asked "
-                "in its language. Scores only; the translation stays in the data folder.",
-        "translation_usage": held.get("usage", {}), **summary, "results": results,
-    }, indent=1) + "\n", encoding="utf-8", newline="\n")
+        results = score_parallel(kept, oracle, held, dates, en_sessions, ar_sessions, ask_fn)
+    summary = summarise_parallel(results)
+    reading = None
+    if PARALLEL.is_file():
+        reading = json.loads(PARALLEL.read_text(encoding="utf-8")).get("reading")
+    payload = parallel_document(kept, len(en_sessions), model, held, summary, shortfall, reading=reading,
+                                left_out=scope["left_out"])
+    payload["results"] = results
+    PARALLEL.write_text(dump_result(payload), encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
+    print(f"unanswered {summary['unanswered']}")
     for t, r in summary["types"].items():
         print(f"  {t:<26} {r}")
+    return 0
+
+
+def new_parallel_ids(ids: list[str]) -> list[str]:
+    """The questions after the published prefix: each one is checked by reading."""
+    return list(ids[PARALLEL_KEPT:])
+
+
+def reading_items(oracle: dict[str, dict[str, Any]], held: dict[str, Any],
+                  ids: list[str]) -> tuple[list[dict[str, str]], list[str]]:
+    """Each new question in English, Gulf and MSA, with both answers.
+    Questions whose translation is missing are named and not skipped quietly."""
+    questions = held.get("questions") or {}
+    items: list[dict[str, str]] = []
+    missing: list[str] = []
+    for q in new_parallel_ids(ids):
+        translated = questions.get(q) or {}
+        if not all(k in translated for k in ("question", "question_msa", "answer")):
+            missing.append(q)
+            continue
+        base = oracle[q]
+        items.append({
+            "id": q, "type": str(base["question_type"]), "en_question": str(base["question"]),
+            "gulf_question": str(translated["question"]), "msa_question": str(translated["question_msa"]),
+            "en_answer": str(base["answer"]), "ar_answer": str(translated["answer"]),
+        })
+    return items, missing
+
+
+def reading_sheet_text(items: list[dict[str, str]]) -> str:
+    """A sheet a person reads. It holds the dataset's text, so it is written
+    only outside the repository."""
+    lines = [
+        "# Parallel set: questions after the published 40",
+        "",
+        "Each new question in English, in Gulf Arabic and in Modern Standard Arabic, with the answer and its "
+        "translation. Label each id ok or wrong (a wrong label needs a why) in a JSON file outside the "
+        "repository:",
+        "",
+        '{"read_by": "YOUR NAME", "labels": {"QUESTION_ID": {"verdict": "ok", "why": ""}}}',
+        "",
+        'Then: python scripts/longmemeval_bench.py reading-check --data DIR --labels THAT_FILE --read-by "YOUR NAME"',
+        "",
+        f"{len(items)} questions.",
+        "",
+    ]
+    for n, item in enumerate(items, 1):
+        lines += [
+            f"## {n}. {item['id']} ({item['type']})",
+            f"English question: {item['en_question']}",
+            f"Gulf question: {item['gulf_question']}",
+            f"MSA question: {item['msa_question']}",
+            f"English answer: {item['en_answer']}",
+            f"Arabic answer: {item['ar_answer']}",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+def reading_counts(new_ids: list[str], raw: dict[str, Any], read_by: str) -> dict[str, Any]:
+    """The reader's labels as counts. The why stays in the labels file: it
+    can quote the question, and the result file holds no dataset text."""
+    name = read_by.strip()
+    if not name:
+        raise ValueError("read_by")
+    named = raw.get("read_by") if isinstance(raw, dict) else None
+    if named and str(named).strip() != name:
+        raise ValueError("read_by differs from the labels file")
+    body = raw.get("labels") if isinstance(raw, dict) and "labels" in raw else raw
+    if not isinstance(body, dict):
+        raise TypeError("labels")
+    ok = wrong = 0
+    wrong_ids: list[str] = []
+    for q in new_ids:
+        if q not in body:
+            raise KeyError(q)
+        row = body[q]
+        verdict = row.get("verdict") if isinstance(row, dict) else row
+        if verdict not in ("ok", "wrong"):
+            raise ValueError(f"verdict {verdict!r}")
+        if verdict == "wrong":
+            why = str(row.get("why") or "") if isinstance(row, dict) else ""
+            if not why.strip():
+                raise ValueError(f"why {q}")
+            wrong += 1
+            wrong_ids.append(q)
+        else:
+            ok += 1
+    return {"read_by": name, "n": len(new_ids), "ok": ok, "wrong": wrong, "wrong_ids": wrong_ids}
+
+
+def unanswered_of(results: list[dict[str, Any]]) -> dict[str, int]:
+    """How many rows have no score, for the wordings the file actually holds."""
+    langs = [lang for lang in PARALLEL_LANGS if any(f"{lang}_evidence_turn" in r for r in results)]
+    return {lang: sum(1 for r in results if r.get(f"{lang}_evidence_turn") is None) for lang in langs}
+
+
+def _in_repo(path: Path) -> bool:
+    return REPO in path.resolve().parents
+
+
+def _cmd_reading_check(data: Path, out: Path | None, labels: Path | None, read_by: str) -> int:
+    """Write the reading sheet, or fold a labels file into the result as counts."""
+    if labels is None:
+        dest = out or (data / "arabic" / "reading_sheet.md")
+        if _in_repo(dest):
+            print("the reading sheet holds the dataset's text: write it outside the repository", file=sys.stderr)
+            return 2
+        oracle = {str(x["question_id"]): x for x in load(data, ORACLE_FILE)}
+        ids, _shortfall = parallel_pool(oracle)
+        path = data / "arabic" / "translations.json"
+        if not path.is_file():
+            print("not translated yet: run translate", file=sys.stderr)
+            return 2
+        held = json.loads(path.read_text(encoding="utf-8"))
+        items, missing = reading_items(oracle, held, ids)
+        if missing:
+            print(f"not translated yet: {missing[:5]}...: run translate", file=sys.stderr)
+            return 2
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(reading_sheet_text(items), encoding="utf-8", newline="\n")
+        print(f"wrote {dest} ({len(items)} questions)")
+        return 0
+    if _in_repo(labels):
+        print("the labels file stays outside the repository", file=sys.stderr)
+        return 2
+    oracle = {str(x["question_id"]): x for x in load(data, ORACLE_FILE)}
+    ids, _shortfall = parallel_pool(oracle)
+    raw = json.loads(labels.read_text(encoding="utf-8"))
+    try:
+        counts = reading_counts(new_parallel_ids(ids), raw, read_by)
+    except KeyError as exc:
+        print(f"no label for {exc.args[0]}", file=sys.stderr)
+        return 2
+    except (ValueError, TypeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    held_result: dict[str, Any] = (json.loads(PARALLEL.read_text(encoding="utf-8")) if PARALLEL.is_file()
+                                   else {"questions": len(ids), "results": []})
+    held_result["reading"] = counts
+    if "unanswered" not in held_result and held_result.get("results"):
+        held_result["unanswered"] = unanswered_of(held_result["results"])
+    PARALLEL.write_text(dump_result(held_result), encoding="utf-8", newline="\n")
+    print(json.dumps(counts))
     return 0
 
 
@@ -2551,6 +3068,15 @@ def main(argv: list[str] | None = None) -> int:
     read_p.add_argument("--answers", required=True, type=Path)
     read_p.add_argument("--labels", required=True, type=Path, help="a local file: {\"id|condition\": true}")
     read_p.add_argument("--found", default="", help="what the reading found, in a sentence (kept beside the labels)")
+    check_p = sub.add_parser(
+        "reading-check",
+        help="a sheet of each new parallel question for a reader, or that reader's labels as counts in the result")
+    check_p.add_argument("--data", required=True, type=Path, help="the folder LongMemEval was downloaded into")
+    check_p.add_argument("--out", type=Path, default=None,
+                         help="the sheet (default: DIR/arabic/reading_sheet.md, outside the repository)")
+    check_p.add_argument("--labels", type=Path, default=None,
+                         help="a labels file outside the repository: ok / wrong and a why")
+    check_p.add_argument("--read-by", default="", help="who read the sheet (required with --labels)")
     tag_p = sub.add_parser("tag-judges", help="name the models that gave a cache's verdicts kept by place")
     tag_p.add_argument("--cache", required=True, type=Path)
     tag_p.add_argument("--judge", required=True, help="the model that judged first in that cache's runs")
@@ -2607,10 +3133,13 @@ def main(argv: list[str] | None = None) -> int:
                            help="each question's block from another checkout (scripts/longmemeval_blocks.py), "
                                 "answered as condition NAME")
         if name in ("answer", "translate"):
-            s.add_argument("--model", default="deepseek-flash")
-            s.add_argument("--base-url", default="https://api.deepseek.com")
+            s.add_argument("--model", default="deepseek-flash",
+                           help="qwen3.7-plus on a Qwen --base-url (thinking off via enable_thinking); "
+                                "deepseek-flash on DeepSeek")
+            s.add_argument("--base-url", default="https://api.deepseek.com",
+                           help="Qwen: the Model Studio compatible-mode address")
             s.add_argument("--key-env", default="DEEPSEEK_API_KEY",
-                           help="the environment variable holding the provider's key (never written)")
+                           help="DASHSCOPE_API_KEY for Qwen; the variable is read, the key is never written")
             s.add_argument("--workers", type=int, default=4)
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2620,6 +3149,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_reading_sheet(args.data, args.answers, args.cache, args.out)
     if args.cmd == "model-read":
         return _cmd_model_read(args.answers, args.labels, args.found)
+    if args.cmd == "reading-check":
+        return _cmd_reading_check(args.data, args.out, args.labels, args.read_by)
     if args.cmd == "tag-judges":
         return _cmd_tag_judges(args.cache, args.judge, args.judge2)
     if args.cmd == "rejudge":

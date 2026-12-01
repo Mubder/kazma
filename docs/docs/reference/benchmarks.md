@@ -122,12 +122,24 @@ Recall took 26.0 ms (median) on these stores.
 
 The reader was sent about 1,017 tokens a question from Kazma's recall, 2,214 with its conversations read whole, 96,356 for the history cut to 440,000 characters (its oldest conversations left out) and 6,306 for the oracle. Scores from different readers are not comparable: compare the columns with each other.
 
-**The same memories in English and Arabic**: 40 of the sample's questions and the 84 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by a model, kept outside the repository). Each question is asked in its language.
+**The same memories in English and Arabic**: 181 of dev's answerable questions and the 358 conversations holding their answers, in one memory, in English and translated into Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic). The Arabic translations are model translations (qwen3.7-plus; the first 40 deepseek-flash), not yet read by a person, kept outside the repository. The questions come from dev, the split used to choose settings, not a held-out one. Each question is asked in English, in Gulf Arabic and in Modern Standard Arabic. Dev has 182 such questions, 18 short of 200 (6 with no answer, 12 preferences); the first 40 stay the published set. Recall uses BAAI/bge-m3; there is no reading model. The wordings are each other's baselines.
 
-| | English | Arabic |
-|---|---|---|
-| Answer shown | 85.0 % | 87.5 % |
-| From the right conversation | 97.5 % | 97.5 % |
+| | English | Gulf Arabic | MSA |
+|---|---|---|---|
+| Answer shown | 91.7 % (of 181) | 89.5 % (of 181) | 85.6 % (of 181) |
+| From the right conversation | 92.3 % (of 181) | 88.9 % (of 181) | 86.2 % (of 181) |
+
+| Question | English shown | Gulf Arabic shown | MSA shown |
+|---|---|---|---|
+| Something the user said (27) | 96.3 % (of 27) | 96.3 % (of 27) | 85.2 % (of 27) |
+| Something Kazma said (22) | 81.8 % (of 22) | 77.3 % (of 22) | 68.2 % (of 22) |
+| A fact that changed (30) | 96.7 % (of 30) | 96.7 % (of 30) | 100.0 % (of 30) |
+| When something happened (52) | 88.5 % (of 52) | 82.7 % (of 52) | 80.8 % (of 52) |
+| Across several conversations (50) | 94.0 % (of 50) | 94.0 % (of 50) | 90.0 % (of 50) |
+
+Every question was scored in every wording.
+1 question was left out: the provider's content filter refused to translate one of its conversations (561fabcd).
+The plan's target is at least 95.0 % in each wording, within 3 points. English 91.7 % is not met. Gulf Arabic 89.5 % is not met. MSA 85.6 % is not met. The wordings are 6.1 points apart, so within 3 points is not met.
 
 ### The dev split {#longmemeval-dev}
 
@@ -227,6 +239,55 @@ Not asked in this run: The whole history (left out for its cost; dev's on the sa
 Reader qwen3.7-plus (reasoning: default) with LoCoMo's published answer prompt; LongMemEval's judge prompt, judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 93.9 %). Kazma's block: 729 tokens median. Kazma's memory held: facts written; weekly summaries and the nightly merge not written. The answers cost 19,263 calls. Questions the reader never answered (left out of that column's rate): Only the evidence sessions (oracle) 3.
 Said plainly: Kazma answers 36.4 % from its block, below BM25's ten messages (43.8 %) and far below the oracle (76.2 %). Two faults the run found are in the memory plan (findings 23 and 24): a member's turn that has no reply from Kazma is shown without its author, and a question naming a person ranks the turns that address them above the turns they wrote.
 Not asked in this run: the whole conversation (left out for its cost).
+
+**MemoryAgentBench**, its Accurate Retrieval and Conflict Resolution sets named below. MemoryAgentBench: Hu, Wang and McAuley, "Evaluating Memory in LLM Agents via Incremental Multi-Turn Interactions", 2025 (ai-hyz/MemoryAgentBench, MIT). Each of 14 long texts is written as a user's turns a chunk at a time (1,461 chunks, 5,941 facts written; 250 chunks' deep pass failed four times), and its questions asked after; scored by the benchmark's substring exact match, no judge.
+
+| Set | Kazma's recall | BM25's 10 best chunks | bge-m3's 10 nearest chunks |
+|---|---|---|---|
+| eventqa_65536 (500) | 92.8 % (of 498) | 98.6 % (of 493) | 98.0 % (of 498) |
+| factconsolidation_mh_262k (100) | 3.0 % | 3.0 % | 4.0 % |
+| factconsolidation_mh_32k (100) | 2.0 % | 16.0 % | 11.0 % |
+| factconsolidation_mh_64k (100) | 3.0 % | 5.0 % | 8.0 % |
+| factconsolidation_mh_6k (100) | 3.0 % | 0.0 % | 0.0 % |
+| factconsolidation_sh_262k (100) | 35.0 % | 26.0 % | 29.0 % |
+| factconsolidation_sh_32k (100) | 27.0 % | 38.0 % | 50.0 % |
+| factconsolidation_sh_64k (100) | 50.0 % | 36.0 % | 40.0 % |
+| factconsolidation_sh_6k (100) | 43.0 % | 26.0 % | 26.0 % |
+| ruler_qa1_197K (100) | 47.0 % | 85.0 % | 55.0 % |
+| **All (1400)** | **48.3 % (of 1398)** | **51.8 % (of 1393)** | **50.9 % (of 1398)** |
+
+Reader qwen3.7-plus (reasoning: default). Kazma's memory held: facts written; weekly summaries and the nightly merge not written. The answers cost 4,189 calls. Questions the reader never answered (left out of that column's rate): Kazma's recall 2, BM25's 10 best chunks 7, bge-m3's 10 nearest chunks 2.
+Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.
+
+**BEAM 100K** (Tavakoli et al., Beyond a Million Tokens). BEAM: Tavakoli, Salemi, Ye, Abdalla, Zamani and Mitchell, "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs", arXiv 2510.27246 (dataset Mohammadta/BEAM at 3205395e897e, CC BY-SA 4.0; code mohammadtavakoli78/BEAM at b2da22eac88b, MIT). Each conversation is one personal space; the user is the operator (2,866 rounds, 5,131 facts; 34 rounds' deep pass failed four times; 90 sessions dated from a time anchor, 0 by the day rule). 400 questions. Recall keeps 5 memories. Kazma's memory held: facts written; weekly summaries and the nightly merge not written
+
+| Ability | Kazma's recall (judge / second judge) | bge-m3's 10 nearest rounds (judge / second judge) | BM25's 10 best rounds (judge / second judge) |
+|---|---|---|---|
+| abstention (40) | 70.0 % (of 40) / 85.0 % (of 40) | 62.5 % (of 40) / 80.0 % (of 40) | 57.5 % (of 40) / 75.0 % (of 40) |
+| contradiction resolution (40) | 10.9 % (of 40) / 10.6 % (of 40) | 10.6 % (of 40) / 9.4 % (of 40) | 7.5 % (of 40) / 6.9 % (of 40) |
+| event ordering (40) | 26.4 % (of 39) / 28.0 % (of 40) | 39.2 % (of 40) / 39.3 % (of 40) | 39.2 % (of 40) / 39.1 % (of 40) |
+| information extraction (40) | 50.9 % (of 40) / 48.1 % (of 40) | 69.1 % (of 40) / 69.3 % (of 40) | 64.7 % (of 40) / 66.4 % (of 40) |
+| instruction following (40) | 31.2 % (of 40) / 33.1 % (of 40) | 34.4 % (of 40) / 38.8 % (of 40) | 28.7 % (of 40) / 31.9 % (of 40) |
+| knowledge update (40) | 57.5 % (of 40) / 57.5 % (of 40) | 52.5 % (of 40) / 52.5 % (of 40) | 57.5 % (of 40) / 57.5 % (of 40) |
+| multi session reasoning (40) | 31.6 % (of 40) / 33.7 % (of 40) | 37.8 % (of 40) / 36.2 % (of 40) | 40.6 % (of 40) / 41.4 % (of 40) |
+| preference following (40) | 56.5 % (of 40) / 58.8 % (of 40) | 66.5 % (of 40) / 65.0 % (of 40) | 55.8 % (of 40) / 55.2 % (of 40) |
+| summarization (40) | 22.1 % (of 40) / 15.8 % (of 40) | 35.1 % (of 40) / 25.1 % (of 40) | 32.3 % (of 40) / 23.3 % (of 40) |
+| temporal reasoning (40) | 30.0 % (of 40) / 32.5 % (of 40) | 38.1 % (of 40) / 38.8 % (of 40) | 33.8 % (of 40) / 33.8 % (of 40) |
+| **All (400)** | **38.8 % (of 399) / 40.3 % (of 400)** | **44.6 % (of 400) / 45.4 % (of 400)** | **41.8 % (of 400) / 43.0 % (of 400)** |
+
+Reader qwen3.7-plus (reasoning: default), judge qwen3.8-flash, second judge qwen3.7-plus (they agree on 77.6 %). Reader prompt answer_generation_for_rag; judge prompt unified_llm_judge_base_prompt.
+Tokens sent a question: Kazma's recall 1,489; bge-m3's 10 nearest rounds 11,057; BM25's 10 best rounds 10,581.
+Kazma's block: 1,474 tokens median, 1,497 at the 95th.
+The answers cost 7,503 calls, 15,471,546 prompt and 2,615,479 completion tokens.
+Questions with no score (left out of that column's rate): Kazma's recall 1, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Reader errors: Kazma's recall 0, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Judge errors: Kazma's recall 1, bge-m3's 10 nearest rounds 0, BM25's 10 best rounds 0.
+Each question's score is the mean of its rubric points, each judged 0, 0.5 or 1 by unified_llm_judge_base_prompt (BEAM's llm_judge_score). An ability's rate is the mean of those scores. BEAM's report_results.py publishes event_ordering as Kendall tau_norm instead of this judge mean; this file uses the judge mean for every ability.
+A session starts at its first time_anchor (Month-DD-YYYY, midnight UTC) on a chat message, otherwise at user_questions for that session. A session with neither starts a day after the previous session, or at 2024-01-01 UTC when the conversation has none. Rounds are a minute apart, the first a minute after the session start. Questions are asked a day after the last round.
+Not asked in this run: the whole history (the 1M tier does not fit a reader).
+Said plainly: from its block Kazma scores 38.8 %, below bge-m3's ten rounds (44.6 %) and below BM25's ten rounds (41.8 %).
+
+BEAM's 1M tier is still running. Its result lands later, in its own commit.
 
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 

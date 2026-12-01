@@ -305,17 +305,38 @@
   time), `noise` (two runs of one build: the answers that
   flip, `noise_dev.json`), `reading-sheet` and `model-read` (the answers
   read beside the judges, their disagreements first, labelled model-read:
-  `model_read.json`), `translate` and `parallel` (40 questions' 84 answer
-  conversations in Gulf Arabic and MSA, one store, each question asked in
-  its language). The data lives in a folder outside the repository (`--data`,
+  `model_read.json`), `translate` and `parallel` (the answerable,
+  non-preference questions of dev, 200 where dev has them; dev has fewer,
+  the shortfall is printed with each question left out, and the first 40
+  stay the set published on 21 Nov. Their answer conversations in Gulf
+  Arabic and MSA, one store; each question asked in English, in Gulf Arabic
+  and in MSA. A cached translation is not asked again. A part whose JSON does
+  not parse is translated one message at a time; a cut, refused or empty reply
+  leaves that session uncached, unless every attempt was the provider's content
+  filter (HTTP 400, read with `content_refusal`): that session is recorded as
+  refused, with the reason, and `parallel` leaves out each question that needs
+  it (the ids and the reason are printed and stored; the rest are measured on
+  real denominators; the page prints how many were left out and why). A session
+  missing for any other reason still refuses the run. `reading-check`
+  writes a sheet of each new question, English and both Arabic wordings,
+  outside the repository, and reads a reader's ok/wrong labels back into
+  `parallel.json` as counts named with who read them). The data lives
+  in a folder outside the repository (`--data`,
   checked by its SHA-256), read as untrusted and never committed; the
   result files (`retrieval.json`, `answers.json`, `parallel.json`) hold ids
   and scores only, and the benchmarks page prints them, refusing an
-  end-to-end run without its two baselines. Measured: answer shown 91.5 %;
+  end-to-end run without its two baselines and a parallel run that does
+  not count its unanswered questions (each rate names its denominator). A grown
+  parallel run says the plan's target (at least 95 % in each wording, the
+  wordings within 3 points) as met or not met for each wording and for the
+  spread. Measured: answer shown 91.5 %;
   answered 0.47 from the block, 0.77 read whole, 0.72 from the history cut
   to fit (440,000 characters; since 22 Nov `FULL_MAX_CHARS` is None, the
   reader's window holds the longest history, and the page names a cut run
-  "History cut to fit"), 0.94 oracle; Arabic 87.5 % against English 85.0 %. On dev (22 Nov) Kazma's
+  "History cut to fit"), 0.94 oracle; the parallel set, answer shown English
+  91.7 %, Gulf Arabic 89.5 % and MSA 85.6 % of 181 (one question left out by
+  the content filter; the plan's target, at least 95 % each and within 3
+  points, is not met). On dev (22 Nov) Kazma's
   recall shows the answer's round for 90.2 % and every answering
   conversation for 82.0 % (4.5 memories, 1,080 tokens median). The plain
   baselines are measured at its size too (`plain_scores`: whole rounds
@@ -587,3 +608,15 @@
   what a run did not ask. Known harness flaw: a resumed LoCoMo conversation
   is written again from its first message and rarely matches its kept
   replies (fact ids differ), so a crash re-asks most of a conversation.
+  BEAM (`scripts/beam_bench.py`): each conversation is one personal space and
+  the user is the operator; each user message and the assistant reply after
+  it are one round, dated from the data's time anchors (midnight UTC; a
+  session with none starts a day after the previous one, rounds a minute
+  apart). Scored by BEAM's rubric judge, the mean of the points judged met,
+  for every ability; there is no whole-history column (the 1M tier does not
+  fit). `tests/test_beam_bench.py`. The page prints a tier's result when its
+  file exists (the tier, each ability's rate with its denominator,
+  unanswered questions, deep-pass failures, the CC BY-SA 4.0 attribution)
+  and refuses one that does not count unanswered questions or deep-pass
+  failures. While the 100K file is present and the 1M file is not, the
+  page says the 1M tier is still running.

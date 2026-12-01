@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## The English and Arabic parallel set, measured (2026-12-01)
+
+- Dev's answerable questions, translated by qwen3.7-plus with thinking off
+  (the first 40 stay the set translated by deepseek-flash). 181 questions
+  measured; one (561fabcd) left out because the provider's content filter
+  refused to translate one of its conversations. Answer shown: English
+  91.7 % (of 181), Gulf Arabic 89.5 % (of 181), MSA 85.6 % (of 181). The
+  plan's target, at least 95 % in each wording and within 3 points, is not
+  met. Dev is 18 short of 200 (6 with no answer, 12 preferences). The
+  translation was 6,273 calls, about 5.6 million prompt tokens and 6.0
+  million completion tokens. The reading check is not yet done. The
+  benchmarks page says the count, the question left out, each wording's
+  denominator, and that the target is not met.
+
+## A conversation the translator's filter refuses is left out of the parallel measure (2026-12-01)
+
+- `translate` records a session the provider's content filter refused on
+  every attempt (HTTP 400, the same reading as a chat turn). `parallel`
+  leaves out each question that needs that session, names it, and measures
+  the rest. The benchmarks page says how many were left out and why. A
+  session missing for any other reason still refuses the run.
+
+## Memory benchmarks: MemoryAgentBench's retrieval and conflict sets (2026-12-01)
+
+- 1,400 questions of MemoryAgentBench (every Conflict Resolution set, two
+  Accurate Retrieval sets) asked of long texts written into Kazma's memory
+  a chunk at a time, the product's way. Kazma's block 48.3 %, BM25's ten
+  chunks 51.8 %, bge-m3's 50.9 %, scored by the benchmark's own substring
+  match. Spend: $16.6 on Qwen.
+
+## Memory benchmarks: BEAM's 100K tier (2026-11-30)
+
+- BEAM's 100K tier (400 questions, CC BY-SA 4.0) is on the benchmarks
+  page. Kazma's block scores 38.8 % of 399 on the first judge; bge-m3's
+  ten rounds score 44.6 % and BM25's ten rounds 41.8 %. One question has
+  no score. 34 of 2,866 rounds' deep pass failed. The result file holds
+  ids and scores. Spend on Qwen: $11.52. The 1M tier is still running.
+
 ## The Workspace GitHub card names an environment token (2026-11-30)
 
 - Disconnect cleared a saved token and said disconnected. The next poll
