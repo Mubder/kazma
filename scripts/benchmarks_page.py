@@ -1680,9 +1680,10 @@ def _recall_fixes() -> list[str]:
         return []
     lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
              "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
-             "two judges its line names (a cheaper reader than W9's, the owner's budget). Scores from this reader "
-             "are not comparable to W9's Qwen numbers above: the comparison is before the fixes against after, on "
-             "the same reader and judges. Every rate says the questions it is out of; spend is at list prices from "
+             "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
+             "read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this "
+             "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
+             "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
              "third-party price lists, not the billed amount.", ""]
     for title, path, groups, suffix in present:
         lines += _fixes_run(title, json.loads(path.read_text(encoding="utf-8")), groups, suffix,

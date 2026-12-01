@@ -1081,8 +1081,10 @@ These replace the spend line of item 5 and the models of item 1 above.
 3. **Scope.** A0 and B1 (built); G0 (run: $2.49); A1's "before" and D1's
    "after", on LongMemEval (dev, and the report split's one look at D1),
    LoCoMo, MemoryAgentBench, BEAM 100K and the English and Arabic parallel
-   set. A1 and D1 read the stores W9 wrote (2.2 item 3), so they make no
-   writer call. Cuts: LoCoMo's whole conversation is not asked, the
+   set. A1 and D1 read the same stores: the ones W9 wrote, their deep pass on
+   Qwen (qwen3.8-flash; 2.2 item 3). They make no writer call and are priced
+   as the reader and the two judges only, and the page says the before and
+   the after share one set of stores. Cuts: LoCoMo's whole conversation is not asked, the
    equal-size columns are at Kazma's median size only, and Kazma's own turn
    is asked on 150 questions a set.
 4. **Not run now, each needing a budget of its own:** D2 (BEAM 1M and
