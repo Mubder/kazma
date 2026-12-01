@@ -285,18 +285,39 @@ class _Reader:
             if found is None:
                 return None
         matched, snippet = found
+        session, thread = str(row.get("session_id") or ""), str(row.get("thread_id") or "")
         return {
-            "session_id": str(row.get("session_id") or ""),
-            "thread_id": str(row.get("thread_id") or ""),
+            "session_id": session,
+            "thread_id": thread,
             "title": title or "(untitled session)",
             "created_at": str(row.get("created_at") or ""),
             "score": int(row.get("score") or 0),
             "matched": matched,
             "snippet": snippet,
-            # The chat quotes outside text (a page, a file, a forward): its
-            # excerpt is tagged as such (memory.outside_source).
-            **({"outside": True} if "<kazma:data" in kept else {}),
+            # The chat read outside text (a page, a file, a forward, a mail):
+            # its excerpt is tagged as such (memory.outside_source).
+            **({"outside": True} if self._read_outside(kept, session, thread) else {}),
         }
+
+    def _read_outside(self, kept: str, session_id: str, thread_id: str) -> bool:
+        """Whether the chat read outside text, by the routes its turns'
+        stamps record (``outside_source``; the poisoning fix's review): a
+        fence in a stored message, a tool call a stored web reply names,
+        or an episode of the chat stamped when it was written (a chat app's
+        stored chat keeps no tool rows; its live-written episodes do carry
+        the stamp). A chat that cannot be read is taken to have read some."""
+        import json
+
+        from kazma_core.memory.outside_source import chat_sources
+
+        try:
+            messages = json.loads(kept) if kept else []
+        except (TypeError, ValueError):
+            return "<kazma:data" in kept
+        if not isinstance(messages, list):
+            return "<kazma:data" in kept
+        return bool(chat_sources([m for m in messages if isinstance(m, dict)])) or _stamped_in_memory(
+            self.tenant_id, [i for i in (session_id, thread_id) if i])
 
     def _read(self, title: str, messages: str) -> tuple[list[str], str] | None:
         """(the terms it holds, a snippet), or None when it holds too few."""
@@ -332,6 +353,40 @@ class _Reader:
 
             self._copied = copied_threads()
         return self._copied
+
+
+def _stamped_in_memory(tenant_id: str, sessions: list[str]) -> bool:
+    """Whether an episode of the chat (*sessions*: its session and thread
+    ids, which its turns' episodes are kept under) was stamped as having
+    read outside text when it was written (``outside_source.STAMPED_SQL``).
+    A memory database that cannot be read is said, and the chat is taken to
+    have read some: the tag costs a card, its absence would hide a page."""
+    if not sessions:
+        return False
+    import sqlite3
+
+    from kazma_core.db.sqlite_session import connect_read_only
+    from kazma_core.memory.outside_source import STAMPED_SQL
+    from kazma_core.paths import primary_memory_db
+
+    path = Path(primary_memory_db())
+    if not path.is_file():
+        return False
+    try:
+        conn = connect_read_only(path)
+        try:
+            row = conn.execute(
+                f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))}) "  # nosec B608 - '?' placeholders and a constant only
+                f"AND {STAMPED_SQL} LIMIT 1",
+                (tenant_id, *sessions),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        logger.warning("[transcript-recall] could not read whether a past chat read outside text: "
+                       "its excerpt is tagged as from outside", exc_info=True)
+        return True
+    return row is not None
 
 
 def _without_system(messages: str) -> str:

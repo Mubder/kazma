@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from kazma_core.memory import outside_source
 from kazma_core.memory.episode_text import (
     display_at,
     display_parts,
@@ -356,9 +357,7 @@ def recall(
 #: An episode stamped with outside sources, or whose question holds a data
 #: fence (``outside_source.episode_sources``), decided in the statement: the
 #: question is never read out of the database for it.
-_STAMPED_SQL = ("(COALESCE(json_array_length(CASE WHEN json_valid(metadata_json) THEN "
-                "json_extract(metadata_json, '$.outside') END), 0) > 0 "
-                "OR instr(COALESCE(user_text, ''), '<kazma:data source=\"') > 0)")
+_STAMPED_SQL = outside_source.STAMPED_SQL
 
 
 def _mark_outside(
@@ -1628,7 +1627,8 @@ def _primary_beliefs_as_local(query: str, ranked: list[RecallHit], rows: dict[st
 def _add_local_methods(hits: list[RecallHit], *, tenant_id: str) -> None:
     """Who stated each fact the shared store found (``extraction_method``):
     the mirror does not hold it, this install's copy does. A fact this
-    install does not hold keeps none, and is shown untagged."""
+    install does not hold keeps none, and is shown "(source unknown)". Why
+    the mirror has no such column, and what adding it takes: §15 K."""
     want = [h.id for h in hits if not (h.metadata or {}).get("extraction_method")]
     if not want:
         return

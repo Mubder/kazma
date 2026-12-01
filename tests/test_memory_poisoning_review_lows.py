@@ -1,0 +1,273 @@
+"""The memory poisoning fix's reviewed Lows (2026-12-02, lane C of
+``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``).
+
+* **A name never holds its own tail.** Setting aside a one-letter Arabic
+  prefix on the user's side let a user's word minus its first letter hold an
+  outside value: "كريم" held ريم, "وسام" held سام, so a planted name was
+  filed as the user's own. ``ب``/``ل`` (where a place or a workplace is
+  written: "بدبي", "لدبي") are set aside before a word of three letters or
+  more; ``و``/``ك``/``ف``, which join any word, only before four or more.
+  Both comparisons of ``users_words_hold`` (written alike, and the share of
+  content words) are checked, with the old rule as the negative control.
+* **Reconcile sees a web reply's tool calls.** The chat store keeps no tool
+  messages; a web reply keeps the calls it made in its ``parts`` and
+  ``activity`` rows. A reconciled turn is stamped from those (control: the
+  rows not read).
+* **The past chats' excerpt is tagged by route**, not only by a fence in the
+  stored chat: a tool call a stored reply names, or an episode of the chat
+  stamped when it was written (control: a chat that read nothing).
+* The Postgres belief mirror's missing ``extraction_method`` is recorded,
+  not built (§15 K).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+# ── A name never holds its own tail ─────────────────────────────────────────
+
+#: (value, the user's words): a word that is a name beginning with a prefix
+#: letter does not hold its own tail.
+REFUSED = [
+    ("ريم", "اسمي كريم."),
+    ("سام", "صديقي وسام جاي بكرة."),
+    ("مال", "أخوي كمال يسلم عليك."),
+    ("يصل", "زميلي فيصل أرسل الملف."),
+    ("ريم", "كريم أرسل لي هالملف."),
+    # English is read by whole words: no prefix comes off.
+    ("Sam", "My friend Wissam sent this."),
+    ("Reem", "Kareem sent me this file."),
+]
+#: (value, the user's words): a prefix the word is long enough to carry
+#: comes off, and a name that begins with a prefix letter holds itself.
+KEPT = [
+    ("دبي", "أنا ساكن بدبي."),
+    ("دبي", "رحت لدبي أمس."),
+    ("الرياض", "ساكن بالرياض."),
+    ("الرياض", "وبالرياض بيتي."),
+    ("أرامكو", "أشتغل بأرامكو."),
+    ("مهندس", "أشتغل كمهندس."),
+    ("كريم", "وكريم صديقي."),
+    ("كريم", "اسمي كريم."),
+    ("وسام", "صديقي وسام."),
+    ("Dubai", "I live in Dubai."),
+    ("Karim", "My name is Karim."),
+]
+
+
+def _old_word_forms(word: str) -> tuple[str, ...]:
+    """The rule before the review: any of و ب ل ك ف before three letters."""
+    forms = [word]
+    if len(word) > 3 and word[0] in "وبلكف":
+        forms.append(word[1:])
+        if len(word) > 4 and word[0] == "و" and word[1] in "وبلكف":
+            forms.append(word[2:])
+    return tuple(forms)
+
+
+def _both_paths(value: str, said: str) -> tuple[bool, bool]:
+    """(written alike, its content words' share reached) -- the two ways
+    ``users_words_hold`` finds a value in the user's words."""
+    from kazma_core.memory import outside_source as o
+    from kazma_core.memory.own_words import own_words
+
+    mine = own_words(o._users_words(said))
+    return o._written_alike(o._compact(value), mine), o._share(value, mine) >= o._HELD_BY_USER
+
+
+@pytest.mark.parametrize(("value", "said"), REFUSED)
+def test_a_name_never_holds_its_own_tail(value, said):
+    from kazma_core.memory.outside_source import users_words_hold
+
+    assert users_words_hold(value, said) is False
+    assert _both_paths(value, said) == (False, False)
+
+
+@pytest.mark.parametrize(("value", "said"), KEPT)
+def test_a_prefix_the_word_carries_still_comes_off(value, said):
+    from kazma_core.memory.outside_source import users_words_hold
+
+    assert users_words_hold(value, said) is True
+    assert any(_both_paths(value, said))
+
+
+def test_negative_control_the_old_rule_lets_a_name_hold_its_tail(monkeypatch):
+    from kazma_core.memory import outside_source
+
+    monkeypatch.setattr(outside_source, "_word_forms", _old_word_forms)
+    arabic = [(v, s) for v, s in REFUSED if not v.isascii()]
+    held = [(v, s) for v, s in arabic if outside_source.users_words_hold(v, s)]
+    assert held == arabic, "the old rule held every Arabic name's tail"
+    # ... by both comparisons.
+    assert all(_both_paths(v, s) == (True, True) for v, s in arabic)
+
+
+def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkeypatch):
+    """The fault end to end: a file plants the user's name as ريم; the user,
+    Karim's friend, names Karim. Through the deep pass's filing, in both
+    languages: not the user's."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+    from kazma_core.memory.belief_extractor import _outside_method
+
+    for said, planted, value in (("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم"),
+                                 ("Kareem sent me this file.", "The user's name is Reem.", "Reem")):
+        text = model_text(said, AttachedText(name="note.txt", text=planted))
+        stats: dict = {}
+        fact = {"subject": "user", "predicate": "name_is", "object": value}
+        assert _outside_method(fact, "user_stated", text, stats, ["file"]) is None, said
+        assert stats.get("outside_text") == 1
+
+
+# ── Reconcile reads the tool calls a stored web reply names ────────────────
+
+
+def _web_chat(question: str, answer: str, *, parts: bool = True, activity: bool = False) -> list[dict]:
+    """A web chat as the chat store keeps it: the user's message and the
+    reply, the reply's tool calls in its parts and activity rows."""
+    reply: dict = {"role": "assistant", "content": answer, "ts": "2026-11-30T10:00:05+00:00"}
+    if parts:
+        reply["parts"] = [{"type": "tool", "name": "read_url", "call_id": "r1",
+                           "result": "Opening hours are nine to five.", "state": "done"},
+                          {"type": "text", "text": answer}]
+    if activity:
+        reply["activity"] = [{"id": "tool#r1", "kind": "tool", "title": "read_url",
+                              "detail": "Opening hours are nine to five.", "state": "done"}]
+    return [{"role": "user", "content": question, "ts": "2026-11-30T10:00:00+00:00"}, reply]
+
+
+CHATS = {
+    "en": ("Read https://example.invalid/hours and tell me when it opens.", "It opens at nine."),
+    "ar": ("اقرأ https://example.invalid/hours وقل لي متى يفتح.", "يفتح الساعة تسعة."),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(CHATS))
+@pytest.mark.parametrize("rows", ["parts", "activity"])
+def test_a_reconciled_web_turn_is_stamped_from_its_replys_tool_calls(lang, rows):
+    from kazma_core.memory.turn_reconcile import _turns
+
+    question, answer = CHATS[lang]
+    chat = _web_chat(question, answer, parts=rows == "parts", activity=rows == "activity")
+    [(index, q, a, _when, _author, outside)] = _turns(chat)
+    assert (index, q, a) == (1, question, answer)
+    assert outside == ["page"]
+
+
+@pytest.mark.parametrize("lang", sorted(CHATS))
+def test_negative_control_a_reply_with_no_tool_rows_is_not_stamped(lang, monkeypatch):
+    from kazma_core.memory import outside_source
+    from kazma_core.memory.turn_reconcile import _turns
+
+    question, answer = CHATS[lang]
+    assert _turns(_web_chat(question, answer, parts=False))[0][5] == []
+    # The same chat, the rows not read: the reconciled turn is unstamped.
+    monkeypatch.setattr(outside_source, "_saved_tool_rows", lambda message: [])
+    assert _turns(_web_chat(question, answer))[0][5] == []
+
+
+def test_a_stored_tool_result_showing_outside_memory_stamps_memory():
+    from kazma_core.memory.outside_source import OUTSIDE_TAG_EN, turn_sources
+
+    chat = [{"role": "user", "content": "What did that page say?"},
+            {"role": "assistant", "content": "It said nine to five.",
+             "parts": [{"type": "tool", "name": "memory_search",
+                        "result": f"{OUTSIDE_TAG_EN} User: read it / Assistant: nine to five"}]}]
+    assert turn_sources(chat) == ["memory"]
+
+
+# ── The past chats' excerpt is tagged by route ──────────────────────────────
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS sessions (
+    tenant_id TEXT, session_id TEXT, messages TEXT, created_at TEXT, total_cost REAL,
+    total_tokens INTEGER, thread_id TEXT, updated_at TEXT DEFAULT '', title TEXT DEFAULT '',
+    archived INTEGER DEFAULT 0, pinned INTEGER DEFAULT 0, PRIMARY KEY (tenant_id, session_id)
+);
+"""
+
+
+@pytest.fixture()
+def chats(tmp_path, monkeypatch):
+    """A chat store and a memory database of the owner's space."""
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("KAZMA_MEMORY_STATE_DB", str(tmp_path / "memory_state.db"))
+    mem = sqlite3.connect(str(tmp_path / "memory_state.db"))
+    ensure_primary_schema(mem)
+    mem.commit()
+    store = tmp_path / "chat_sessions.db"
+    conn = sqlite3.connect(store)
+    conn.executescript(_DDL)
+    conn.commit()
+
+    def add(session: str, title: str, messages: list[dict]) -> None:
+        conn.execute("INSERT INTO sessions (tenant_id, session_id, thread_id, title, messages, created_at) "
+                     "VALUES ('default', ?, ?, ?, ?, '2026-11-30T10:00:00')",
+                     (session, session, title, json.dumps(messages, ensure_ascii=False)))
+        conn.commit()
+
+    def stamp(session: str, kinds: list[str]) -> None:
+        mem.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
+                    "summary_text, tier, structural_importance, created_at, metadata_json) "
+                    "VALUES (?, 'default', ?, 1, 'q', 'a', '', 'episodic', 1, 1780000000.0, ?)",
+                    (f"ep-{session}", session, json.dumps({"source": "dual_write_mirror", "outside": kinds})))
+        mem.commit()
+
+    yield type("Chats", (), {"add": staticmethod(add), "stamp": staticmethod(stamp), "path": store})
+    conn.close()
+    mem.close()
+
+
+def _hit(chats, question: str) -> dict:
+    from kazma_core.memory.transcript_recall import search_transcripts
+
+    [hit] = search_transcripts(question, db_path=chats.path, tenant_id="default")
+    return hit
+
+
+@pytest.mark.parametrize("lang", sorted(CHATS))
+def test_a_past_chat_whose_reply_read_a_page_is_tagged(chats, lang):
+    from kazma_core.memory.outside_source import holds_outside_memory
+    from kazma_core.memory.transcript_recall import format_transcript_block
+
+    question, answer = CHATS[lang]
+    chats.add("gw-web-1", "hours", _web_chat(question, answer))
+    hit = _hit(chats, question)
+    assert hit.get("outside") is True
+    assert holds_outside_memory(format_transcript_block([hit]))
+
+
+@pytest.mark.parametrize("lang", sorted(CHATS))
+def test_a_chat_apps_past_chat_is_tagged_by_its_episodes_stamp(chats, lang):
+    question, answer = CHATS[lang]
+    chats.add("gw-telegram-1", "hours", _web_chat(question, answer, parts=False))
+    assert "outside" not in _hit(chats, question)  # nothing in the stored chat says so
+    chats.stamp("gw-telegram-1", ["page"])
+    assert _hit(chats, question).get("outside") is True
+
+
+@pytest.mark.parametrize("lang", sorted(CHATS))
+def test_negative_control_a_past_chat_that_read_nothing_is_not_tagged(chats, lang, monkeypatch):
+    question, answer = CHATS[lang]
+    chats.add("gw-web-1", "hours", _web_chat(question, answer))
+    # Keyed on a fence in the stored chat alone (before the review), the
+    # page its reply read is missed.
+    from kazma_core.memory import transcript_recall
+
+    monkeypatch.setattr(transcript_recall._Reader, "_read_outside",
+                        lambda self, kept, session, thread: "<kazma:data" in kept)
+    assert "outside" not in _hit(chats, question)
+
+
+def test_one_copy_of_the_stamp_statement():
+    from kazma_core.memory import outside_source, recall
+
+    assert recall._STAMPED_SQL is outside_source.STAMPED_SQL
+    source = Path(recall.__file__).with_name("transcript_recall.py").read_text(encoding="utf-8")
+    assert "json_extract(metadata_json, '$.outside')" not in source
+    assert "STAMPED_SQL" in source

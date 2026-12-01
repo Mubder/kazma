@@ -790,14 +790,22 @@ keeps the kinds in `metadata_json["outside"]`. A steer note
 at its last user message that is not one, and the stored question is the
 original with the steer's own words after it (`consolidator.extract_turn_texts`)
 (`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
-paths, and on a `memory_store` note. The deep pass, shown the turn before as
+paths, and on a `memory_store` note. Reconcile reads the stored chat: a
+fence, and the tool calls a web reply's `parts` / `activity` rows name
+(`outside_source._saved_tool_rows`); a chat app's stored chat keeps no tool
+rows, so a turn there the live write lost is written unstamped (the limit is
+in `turn_reconcile`'s docstring). The deep pass, shown the turn before as
 context, files by that turn's stamp too (one turn back, filing only).
 Every fact of the turn's passes goes
 through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
 the user's own words hold its value (`users_words_hold`: own_words, whole
-words with spaces and marks dropped, a one-letter Arabic prefix و/ب/ل/ك/ف
-set aside -- "ساكن بدبي" holds دبي -- or 60 % of its content words); a fact about the user or a
+words with spaces and marks dropped, a one-letter Arabic prefix set aside on
+the user's side -- "ساكن بدبي" holds دبي; ب/ل before a word of three letters
+or more, و/ك/ف only before four or more, so a name never holds its own tail:
+"كريم" does not hold ريم, "وسام" not سام (`_after_prefix`; the review's Low,
+2026-12-02; still not told apart: بسام/سام, لميس/ميس, ودبي/دبي) -- or 60 %
+of its content words); a fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running

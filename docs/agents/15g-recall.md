@@ -451,7 +451,10 @@ four injected were noise.
   of memory for a model asks one tag decision, `outside_source.memory_tag` /
   `tagged`: the block's `_line`, `memory_search`, `memory_list`,
   `memory_read` (every page), `recall.search` (compaction, the Soul's
-  lessons), the past chats' excerpt. A stamped turn or summary carries
+  lessons), the past chats' excerpt (tagged by route, not by a fence in the
+  stored chat alone: `outside_source.chat_sources` over its stored turns, and
+  its episodes' stamps, `STAMPED_SQL`, the one copy recall's lines ask too;
+  2026-12-02). A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
   shown as a labelled quotation (`quote_outside`, in the display builders).

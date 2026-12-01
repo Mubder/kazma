@@ -1042,6 +1042,11 @@ PAIRS: list[Pair] = [
     Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py",),
          ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
          ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    # A name never holds its own tail (the poisoning fix's review, a Low):
+    # "Karim" holds no "Reem" in English, "كريم" none in Arabic.
+    Pair("outside_name_tail_refused", (M + "memory/outside_source.py",),
+         ("Karim sent me this file.", "The user's name is Reem.", "Reem"),
+         ("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم"), _outside_filed, False),
     Pair("outside_tag_language", (M + "memory/outside_source.py",),
          "User: read this page / Assistant: it says the meeting moved",
          "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
