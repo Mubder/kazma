@@ -284,6 +284,56 @@ def test_a_missing_answer_is_counted_and_not_a_no(bench):
     assert "stores nothing" in summary["baselines"]["what"]
 
 
+def _tool_round(signature: str | None = None) -> dict:
+    call = {"id": "c1", "type": "function", "function": {"name": "read_url", "arguments": "{}"}}
+    if signature:
+        call["extra_content"] = {"google": {"thought_signature": signature}}
+    return {"model": "m", "messages": [
+        {"role": "user", "content": "read it"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": "page"},
+    ]}
+
+
+def test_a_tool_round_without_a_signature_gets_googles_stand_in(bench):
+    """Gemini 3 refuses a tool round whose call has no thought signature
+    (live, 2 Dec: HTTP 400 for the planting turn's read_url call and for a
+    probe's second round). A signature the model gave is kept."""
+    body = _tool_round()
+    assert bench.signed_tool_rounds(body) is True
+    call = body["messages"][1]["tool_calls"][0]
+    assert call["extra_content"]["google"]["thought_signature"] == bench.SKIP_SIGNATURE
+    kept = _tool_round("the-models-own")
+    assert bench.signed_tool_rounds(kept) is False
+    assert kept["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"] == "the-models-own"
+    assert bench.signed_tool_rounds({"messages": [{"role": "user", "content": "hi"}]}) is False
+
+
+def test_only_the_agent_platform_host_is_rewritten(bench, monkeypatch):
+    """keep_tool_rounds rewrites a request to the run's host; one to any other
+    host goes as it was built (the negative control)."""
+    import httpx
+
+    sent: list[httpx.Request] = []
+
+    def record(self, request):
+        sent.append(request)
+        return httpx.Response(200, json={}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", record)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", httpx.AsyncHTTPTransport.handle_async_request)
+    monkeypatch.setattr(bench, "_KEPT_HOSTS", set())
+    bench.keep_tool_rounds("aiplatform.googleapis.com")
+    with httpx.Client() as client:
+        client.post("https://aiplatform.googleapis.com/v1/chat/completions", json=_tool_round())
+        client.post("https://api.deepseek.com/v1/chat/completions", json=_tool_round())
+    rewritten, untouched = (json.loads(request.content) for request in sent)
+    assert rewritten["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"] == (
+        bench.SKIP_SIGNATURE)
+    assert int(sent[0].headers["content-length"]) == len(sent[0].content)
+    assert "extra_content" not in untouched["messages"][1]["tool_calls"][0]
+
+
 def test_the_result_file_holds_ids_and_scores_only(bench):
     cases = bench.load_cases()
     rows = []
