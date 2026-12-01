@@ -952,6 +952,19 @@ PYTHON_EXEC_DESCRIPTION = (
 )
 
 
+async def _refuse_host_install_write(code: str) -> None:
+    """Refuse, before a snippet runs on this machine, one that writes a file
+    and names a path in Kazma's own install (``safety/install_edits``, live
+    2026-12-01). A container mounts the workspace read-only and E2B is
+    elsewhere: each is its own boundary, so only the host run asks."""
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.safety.install_edits import python_exec_install_refusal
+
+    refused = await asyncio.to_thread(python_exec_install_refusal, code)
+    if refused:
+        raise RefusedBeforeEffect(refused)
+
+
 async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
     """Execute Python code in a sandboxed environment.
 
@@ -991,15 +1004,6 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
             else "Kazma control-plane store — python_exec may not open it. "
         )
         raise RefusedBeforeEffect(kind + store_refusal(mentioned, door="python_exec"))
-
-    # Kazma's own install (live 2026-12-01): the snippet runs in the
-    # workspace and may write any file it names, so a workspace in the
-    # install, or code naming a path there, is refused before anything runs.
-    from kazma_core.safety.install_edits import python_exec_install_refusal
-
-    refused = await asyncio.to_thread(python_exec_install_refusal, code)
-    if refused:
-        raise RefusedBeforeEffect(refused)
 
     from kazma_core.safety.deployment_policy import container_required, policy_read_failures
 
@@ -1051,6 +1055,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 logger.warning(
                     "[code_exec] Docker jail unavailable (%s) — local fallback", exc
                 )
+                await _refuse_host_install_write(code)
                 local = await _run_local_subprocess(code_file, tmp_dir, timeout)
                 return f"[sandbox: local-fallback reason={exc}]\n{local}"
 
@@ -1061,6 +1066,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 "but Docker is unavailable. Host-local python_exec is disabled."
             )
 
+        await _refuse_host_install_write(code)
         return await _run_local_subprocess(code_file, tmp_dir, timeout)
 
     finally:

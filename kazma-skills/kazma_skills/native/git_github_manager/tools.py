@@ -324,12 +324,14 @@ def _kazma_file_to_stage(cwd: Any, files: list[str] | None) -> str | None:
 
 async def _refuse_in_install(cwd: Any, door: str) -> None:
     """Refuse, before anything runs, a git tool whose repository is Kazma's
-    own install (``safety/install_edits``; live 2026-12-01). A commit, a
-    pull, a merge or a checkout there changes the install's tree or history,
-    and a push publishes what was changed there."""
-    from kazma_core.safety.install_edits import refuse_install_path
+    own install (``safety/install_edits``; live 2026-12-01): the one git
+    reaches by walking up from the workspace, so the default workspace
+    inside the checkout (``kazma-data/workspace``) does not lead there. A
+    commit, a pull, a merge or a checkout there changes the install's tree
+    or history, and a push publishes what was changed there."""
+    from kazma_core.safety.install_edits import refuse_reached_install
 
-    await asyncio.to_thread(refuse_install_path, cwd, door=door, runs=True)
+    await asyncio.to_thread(refuse_reached_install, "git", cwd, door=door, tool=door)
 
 
 async def git_commit(message: str, files: list[str] | None = None) -> str:

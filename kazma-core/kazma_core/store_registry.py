@@ -60,9 +60,11 @@ __all__ = [
     "CONTEXT_FEEDERS",
     "DATA_DIR_ENTRIES",
     "DYNAMIC_NAME_SITES",
+    "INSTALL_CODE_ENTRIES",
     "KAZMA_PACKAGES",
     "MIGRATION_DISPOSITIONS",
     "NOT_BACKED_UP",
+    "REACHED_BY_WALKING_UP",
     "SPACE_RULES",
     "SPACE_RULE_KINDS",
     "SPACE_TODAY_STATES",
@@ -78,9 +80,12 @@ __all__ = [
     "carried_in_bundle",
     "content_columns",
     "distinctive_store_names",
+    "install_checkout_root",
+    "install_reached_from",
     "install_root_of",
     "install_under",
     "is_config_file_name",
+    "is_in_install_tree",
     "is_kazma_config_file",
     "is_kazma_install_path",
     "is_kazma_secret_file",
@@ -1844,6 +1849,39 @@ KAZMA_PACKAGES: tuple[str, ...] = (
     "kazma_core", "kazma_gateway", "kazma_ui", "kazma_tui", "kazma_cli", "kazma_skills",
 )
 
+#: The install's code: the top-level entries of the checkout the server runs
+#: from that are Kazma's own. Every entry the repository tracks at its top
+#: level (a deploy refuses a tree where any tracked file changed), git's own
+#: folder, the virtual environment, and the folders a test or lint run leaves
+#: (the 2026-12-01 deploy break). ``tests/test_install_edits_refused.py``
+#: reads the repository's index and fails on a tracked top-level entry
+#: missing here. Not here, by decision: the data dir (``kazma-data``: Kazma's
+#: work, its stores under their own rule), Kazma's home (``.kazma``: its
+#: state; an installed agent skill is changed by the skill tools), and
+#: anything else the owner keeps in the folder (notes, research, downloads),
+#: which the workspace rules govern.
+INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
+    # Kazma's packages and its own programs.
+    "kazma-core", "kazma-gateway", "kazma-ui", "kazma-tui", "kazma-cli", "kazma-skills",
+    "scripts", "deploy", "serve.py", "run.sh", "setup.ps1", "setup.sh", "setup.cmd",
+    # Its tests and what they load.
+    "tests", "fuzz", "loadtests", "conftest.py", "examples",
+    # How it is built, locked, packaged and checked.
+    "pyproject.toml", "uv.lock", "Dockerfile", "Dockerfile.demo", "docker-compose.yml",
+    "docker-compose.ha.yml", "docker-compose.postgres.yml", "fly.toml", ".dockerignore",
+    ".gitattributes", ".gitignore", ".pre-commit-config.yaml", ".github", ".sonarcloud.properties",
+    "codecov.yml", "osv-scanner.toml", ".well-known",
+    # Its shipped configuration and templates (the live values are protected too).
+    "kazma.yaml", "kazma-permissions.yaml", "kazma.local.yaml.example", ".env.example",
+    "swarm_templates.json",
+    # Its documents (tracked: a change stops a deploy like any other).
+    "docs", "README.md", "README.ar.md", "SECURITY.md", "SECURITY.ar.md", "CHANGELOG.md",
+    "CONTRIBUTING.md", "LICENSE", "METRICS.md", "AGENTS.md", "architecture.md",
+    # Git, the environment, and what a test or lint run leaves behind.
+    ".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
+    ".mypy_cache",
+})
+
 
 def _package_roots() -> list[Path]:
     """The folder each of :data:`KAZMA_PACKAGES` is imported from, resolved,
@@ -1872,80 +1910,160 @@ def _package_roots() -> list[Path]:
     return found
 
 
-def _kazma_install_roots() -> list[Path]:
-    """The folders that hold Kazma's own running install, resolved: the
-    checkout the packages run from (``paths.installed_project_root``: its
-    code, scripts, tests, ``.git`` and ``.venv``), each Kazma package's own
-    folder (a release or site-packages install has no checkout), and the
-    virtual environment the server runs on. Never the working directory."""
-    roots: list[Path] = []
+def install_checkout_root() -> Path | None:
+    """The checkout the server's packages run from (``paths.installed_project_root``),
+    resolved; None for an install without one (a release tree, site-packages).
+    Never the working directory."""
     try:
         from kazma_core import paths as _paths
 
         checkout = _paths.installed_project_root()
     except (ImportError, OSError, RuntimeError, ValueError):
-        checkout = None
+        return None
+    if checkout is None:
+        return None
+    try:
+        return Path(checkout).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _install_code_roots() -> list[Path]:
+    """Every folder that is the install's code throughout: each code entry of
+    the checkout (:data:`INSTALL_CODE_ENTRIES`), each package's own folder and
+    the server's virtual environment."""
+    roots: list[Path] = []
+    checkout = install_checkout_root()
     if checkout is not None:
         try:
-            roots.append(Path(checkout).expanduser().resolve())
-        except (OSError, RuntimeError, ValueError):
-            pass  # the packages' own folders still count
+            names = {entry.name for entry in os.scandir(checkout)}
+        except OSError:
+            names = set()
+        wanted = {name.lower() for name in INSTALL_CODE_ENTRIES}
+        roots.extend(checkout / name for name in sorted(names) if name.lower() in wanted)
+        # An entry not there yet is the install's too (a cache a run would make).
+        present = {name.lower() for name in names}
+        roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES)
+                     if name.lower() not in present)
     for found in _package_roots():
-        if not any(_under(found, root) for root in roots):
+        if not any(found == root or _under(found, root) for root in roots):
             roots.append(found)
     return roots
 
 
 def is_kazma_install_path(path: str | Path) -> bool:
-    """True if *path* is inside Kazma's own install (:func:`_kazma_install_roots`):
-    the code the server runs, its scripts and tests, its ``.git`` and its
-    virtual environment. The one answer every door that writes, deletes,
-    moves or runs asks (``safety/install_edits``); reading stays open
-    (Kazma explaining its own code is useful).
+    """True if *path* is part of Kazma's own install's code: inside one of
+    the checkout's code entries (:data:`INSTALL_CODE_ENTRIES`), a Kazma
+    package's own folder, or the virtual environment the server runs on.
+    The one answer every door that writes, deletes, moves or runs asks
+    (``safety/install_edits``); reading stays open (Kazma explaining its own
+    code is useful). The checkout folder itself and what else the owner keeps
+    in it are not code: the workspace rules and :func:`is_in_install_tree`
+    govern them.
 
-    The data dir is not the install's code: its stores have their own rule
-    (:func:`is_kazma_store`) and the rest is work Kazma keeps (the default
-    coding sandbox ``data_dir()/workspace``, research, exports), so a path
-    under it answers False even when the data dir sits in the install
-    folder. The path is resolved first, as :func:`is_kazma_store` does: a
-    short name, a link or a junction names the file it opens.
+    The path is resolved first, as :func:`is_kazma_store` does: a short name,
+    a link or a junction names the file it opens, and names compare without
+    case where the file system does.
     """
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return False
-    roots = _kazma_install_roots()
-    if not any(resolved == root or _under(resolved, root) for root in roots):
+    checkout = install_checkout_root()
+    if checkout is not None and _under(resolved, checkout) and resolved != checkout:
+        first = resolved.relative_to(checkout).parts[0]
+        if os.path.normcase(first) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+            return True
+    return any(resolved == root or _under(resolved, root) for root in _package_roots())
+
+
+def is_in_install_tree(path: str | Path) -> bool:
+    """True if *path* is inside Kazma's install at all: the checkout folder or
+    anything under it other than the data dir, or install code
+    (:func:`is_kazma_install_path`). The one answer for the workspace's own
+    rules (no workspace inside the install; the notice that one should
+    move). The tools refuse only install code; this wider answer is not
+    theirs."""
+    if is_kazma_install_path(path):
+        return True
+    checkout = install_checkout_root()
+    if checkout is None:
+        return False
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if resolved != checkout and not _under(resolved, checkout):
         return False
     try:
         from kazma_core.paths import data_dir
 
         data = data_dir(create=False).resolve()
     except (ImportError, OSError, RuntimeError, ValueError):
-        return True  # no data dir to set apart: the install's rule holds
-    return not (resolved == data or _under(resolved, data))
+        return True
+    inside_data = (resolved == data or _under(resolved, data)) and data != checkout
+    return not (inside_data and _under(data, checkout))
+
+
+#: What a program looks for in the folder it starts in and every folder above
+#: it, so that started outside the install it still reaches it: from the
+#: default workspace (``kazma-data/workspace``, inside the checkout) git finds
+#: the install's repository, uv its project and environment, pytest its root
+#: and configuration, ruff its configuration (and writes its cache beside
+#: it), npm its package. One group per thing found; the nearest hit of a
+#: group is what the program uses.
+REACHED_BY_WALKING_UP: dict[str, tuple[tuple[str, ...], ...]] = {
+    "git": ((".git",),),
+    "uv": (("pyproject.toml",), (".venv",)),
+    "pytest": (("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"),),
+    "ruff": (("pyproject.toml", "ruff.toml", ".ruff.toml"),),
+    "npm": (("package.json", "node_modules"),),
+}
+
+
+def install_reached_from(program: str, start: str | Path) -> Path | None:
+    """The part of Kazma's install *program* reaches by walking up from
+    *start* (:data:`REACHED_BY_WALKING_UP`): the nearest marker of a group
+    when it is install code, else None. Blocking: it looks at the folders."""
+    groups = REACHED_BY_WALKING_UP.get(program, ())
+    if not groups:
+        return None
+    try:
+        here = Path(start).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    folders = [here, *here.parents]
+    for group in groups:
+        for folder in folders:
+            hit = next((folder / name for name in group if (folder / name).exists()), None)
+            if hit is not None:
+                if is_kazma_install_path(hit):
+                    return hit
+                break  # the nearest one is the program's own
+    return None
 
 
 def install_root_of(path: str | Path) -> Path | None:
-    """The install root (:func:`_kazma_install_roots`) *path* is under, or None."""
+    """The install code root (:func:`_install_code_roots`) *path* is under, or None."""
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    for root in _kazma_install_roots():
+    for root in _install_code_roots():
         if resolved == root or _under(resolved, root):
             return root
     return None
 
 
 def install_under(folder: str | Path) -> Path | None:
-    """An install root that lies inside *folder* (a walk of the folder that
-    moves or rewrites what it finds would reach it), or None."""
+    """Install code (:func:`_install_code_roots`) that lies inside *folder*:
+    a walk of the folder that moves or rewrites what it finds would reach
+    it. None when there is none."""
     try:
         base = Path(folder).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    for root in _kazma_install_roots():
+    for root in _install_code_roots():
         if root != base and _under(root, base):
             return root
     return None

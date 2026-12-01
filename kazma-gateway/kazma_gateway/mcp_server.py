@@ -236,7 +236,8 @@ def _resolve(root: Path, p: str, *, write: bool = False) -> Path:
         # write tool it hands the file to refuses it too.
         from kazma_core.safety.install_edits import install_refusal
 
-        refused = install_refusal(target, door="the IDE server", before_card=True, tool="file_write")
+        refused = install_refusal(target, door="the IDE server", before_card=True, chat=False,
+                                  tool="file_write")
         if refused:
             raise PermissionError(refused)
     return target

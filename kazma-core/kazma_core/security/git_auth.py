@@ -182,11 +182,15 @@ def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[st
     Blocking (the identity store, ``git config``): call it in a thread.
     Raises ``RefusedBeforeEffect`` when such a person's repository names a
     program (:func:`_member_git_refusal`). An install that does not enforce
-    Spaces gets *env* back unchanged.
+    Spaces gets *env* back with only the git ceiling added
+    (``install_edits.with_git_ceiling``).
     """
+    from kazma_core.safety.install_edits import with_git_ceiling
     from kazma_core.spaces.scope import spaces_enforced
 
-    env = dict(env)
+    # From the default workspace inside the checkout, git never climbs into
+    # Kazma's own repository (safety/install_edits).
+    env = with_git_ceiling(dict(env))
     if not spaces_enforced():
         return env
     if not machine_credentials_kept():

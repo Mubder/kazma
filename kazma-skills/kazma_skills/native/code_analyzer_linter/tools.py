@@ -48,9 +48,12 @@ async def lint_code(path: str) -> str:
                 return f"[py_compile Fallback] Syntax error in file: {e}"
         return "Error: ruff linter command not found. Run 'pip install ruff' to enable complete static checks."
 
-    cmd = [ruff_path, "check", str(p)]
+    # In the workspace, with no cache: run from the server's folder, ruff
+    # left .ruff_cache in Kazma's install (safety/install_edits).
+    cmd = [ruff_path, "check", "--no-cache", str(p)]
     try:
-        res = await run_off_loop(cmd, capture_output=True, text=True, timeout=30)
+        workspace = await asyncio.to_thread(_get_workspace)
+        res = await run_off_loop(cmd, cwd=str(workspace), capture_output=True, text=True, timeout=30)
         # ruff check returns exit code 1 if errors found, which is normal behavior
         output = res.stdout.strip() or res.stderr.strip()
         if res.returncode == 0:
@@ -81,9 +84,11 @@ async def format_code(path: str) -> str:
     if not ruff_path:
         raise RefusedBeforeEffect("Error: ruff formatter command not found. Run 'pip install ruff' to enable code formatting.")
 
-    cmd = [ruff_path, "format", str(p)]
+    # In the workspace, with no cache (see lint_code).
+    cmd = [ruff_path, "format", "--no-cache", str(p)]
     try:
-        res = await run_off_loop(cmd, capture_output=True, text=True, timeout=30)
+        workspace = await asyncio.to_thread(_get_workspace)
+        res = await run_off_loop(cmd, cwd=str(workspace), capture_output=True, text=True, timeout=30)
         output = res.stdout.strip() or res.stderr.strip()
         if res.returncode == 0:
             return f"Formatting successfully completed on: {path}\n{output}"
@@ -109,14 +114,16 @@ async def run_unit_tests(test_path: str) -> str:
     if not p.exists():
         raise RefusedBeforeEffect(f"Error: Test path not found: {test_path}")
 
-    # Never in Kazma's own install (live 2026-12-01: a test run there left
+    # Never Kazma's own install (live 2026-12-01: a test run there left
     # folders that broke the deploy): neither the folder pytest runs in nor
-    # the tests it imports (safety/install_edits).
-    from kazma_core.safety.install_edits import refuse_install_path
+    # the tests it imports (safety/install_edits). What pytest would reach
+    # above the workspace is cut off below (pytest_isolation_args).
+    from kazma_core.safety.install_edits import pytest_isolation_args, refuse_install_path
 
     workspace = await asyncio.to_thread(_get_workspace)
-    await asyncio.to_thread(refuse_install_path, workspace, door="run_unit_tests", runs=True)
-    await asyncio.to_thread(refuse_install_path, p, door="run_unit_tests", runs=True)
+    for place in (workspace, p):
+        await asyncio.to_thread(refuse_install_path, place, door="run_unit_tests", runs=True,
+                                tool="run_unit_tests")
 
     pytest_path = shutil.which("pytest")
     if not pytest_path:
@@ -132,7 +139,10 @@ async def run_unit_tests(test_path: str) -> str:
     # in the folder it ran in; on live 2026-12-01 that folder, readable only
     # by the sandbox, broke the deploy's image build.
     basetemp = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_tests_")
-    cmd.extend(["--basetemp", basetemp, "-p", "no:cacheprovider"])
+    # Held to the workspace: from the default one inside Kazma's checkout,
+    # pytest would take the install's pyproject.toml as its root, write its
+    # cache beside it and load the install's conftest.py.
+    cmd.extend(["--basetemp", basetemp, *pytest_isolation_args(workspace)])
 
     try:
         # Limit test suite execution to 60 seconds to prevent hanging
