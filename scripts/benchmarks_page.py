@@ -387,6 +387,136 @@ _LME_TYPES = {
 }
 
 
+_PARALLEL_COLUMNS = (("en", "English"), ("ar", "Gulf Arabic"), ("msa", "MSA"))
+
+
+def _parallel_grown(report: dict) -> bool:
+    """A run of the set drawn from dev (the published file is the 40)."""
+    overall = report.get("overall") or {}
+    return bool("unanswered" in report or "shortfall" in report or "reading" in report
+                or report.get("questions", 0) > 40 or "msa_evidence_turn" in overall)
+
+
+def _parallel_of(row: dict, lang: str, key: str) -> str:
+    """A rate and the number it is out of. The denominator is always shown."""
+    n = row.get(f"{lang}_n")
+    cell = _pct(row.get(f"{lang}_{key}"))
+    return cell if n is None else f"{cell} (of {n})"
+
+
+def _parallel_lines(report: dict) -> list[str]:
+    """The parallel English and Arabic set. The published 40 print as they
+    do today. A later run names its real denominators, the questions recall
+    did not score, the questions left out because a conversation could not
+    be translated, and the reading check; a run of that shape with no
+    unanswered count is refused."""
+    overall = report["overall"]
+    if not _parallel_grown(report):
+        return [
+            f"**The same memories in English and Arabic**: {report['questions']} of the sample's questions and the "
+            f"{report['sessions']} conversations holding their answers, in one memory, in English and translated into "
+            "Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by a "
+            "model, kept outside the repository). Each question is asked in its language.",
+            "",
+            "| | English | Arabic |",
+            "|---|---|---|",
+            f"| Answer shown | {_pct(overall['en_evidence_turn'])} | {_pct(overall['ar_evidence_turn'])} |",
+            "| From the right conversation | "
+            f"{_pct(overall['en_answer_session'])} | {_pct(overall['ar_answer_session'])} |",
+            "",
+        ]
+    if "unanswered" not in report:
+        raise SystemExit("the parallel result does not count its unanswered questions: run longmemeval_bench.py "
+                         "parallel again (it says how many a rate is out of)")
+    columns = [pair for pair in _PARALLEL_COLUMNS if f"{pair[0]}_evidence_turn" in overall]
+    short = report.get("shortfall") or {}
+    gap = ""
+    if short.get("short"):
+        gap = (f" Dev has {short['eligible']} such questions, {short['short']} short of {short['wanted']} "
+               f"({short.get('abstention', 0)} with no answer, {short.get('preference', 0)} preferences); "
+               f"the first {short.get('kept_prefix', 40)} stay the published set.")
+    translators = report.get("translators") or [report.get("translator") or "a model"]
+    lines = [
+        f"**The same memories in English and Arabic**: {report['questions']} of dev's answerable questions and the "
+        f"{report['sessions']} conversations holding their answers, in one memory, in English and translated into "
+        f"Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by "
+        f"{', '.join(str(m) for m in translators)}, kept outside the repository). Each question is asked in "
+        f"English, in Gulf Arabic and in Modern Standard Arabic.{gap} Recall uses {report.get('embedding_model')}; "
+        "there is no reading model. The wordings are each other's baselines.",
+        "",
+        "| | " + " | ".join(name for _lang, name in columns) + " |",
+        "|---|" + "---|" * len(columns),
+        "| Answer shown | " + " | ".join(_parallel_of(overall, lang, "evidence_turn") for lang, _name in columns) + " |",
+        "| From the right conversation | " + " | ".join(
+            _parallel_of(overall, lang, "answer_session") for lang, _name in columns) + " |",
+        "",
+        "| Question | " + " | ".join(f"{name} shown" for _lang, name in columns) + " |",
+        "|---|" + "---|" * len(columns),
+    ]
+    for key, name in _LME_TYPES.items():
+        row = (report.get("types") or {}).get(key)
+        if not row:
+            continue
+        lines.append(f"| {name} ({row['n']}) | " + " | ".join(
+            _parallel_of(row, lang, "evidence_turn") for lang, _name in columns) + " |")
+    lines.append("")
+    missing = {lang: n for lang, n in report["unanswered"].items() if n}
+    names = dict(_PARALLEL_COLUMNS)
+    if missing:
+        lines.append("Questions recall did not score (left out of that column's rate): " + ", ".join(
+            f"{names.get(lang, lang)} {n}" for lang, n in missing.items()) + ".")
+    else:
+        lines.append("Every question was scored in every wording.")
+    left = report.get("left_out") or {}
+    left_ids = [str(i) for i in (left.get("ids") or []) if str(i)]
+    try:
+        left_n = int(left["n"]) if left.get("n") is not None else len(left_ids)
+    except (TypeError, ValueError):
+        left_n = len(left_ids)
+    if left_n:
+        verb = "was" if left_n == 1 else "were"
+        why = str(left.get("why") or "").strip()
+        named = f" ({', '.join(left_ids)})" if left_ids else ""
+        detail = f": {why}{named}" if why else ""
+        lines.append(f"{_count(left_n, 'question')} {verb} left out{detail}.")
+    if report.get("deep_failed"):
+        lines.append(f"{report['deep_failed']} rounds' deep pass failed.")
+    reading = report.get("reading") or {}
+    if reading:
+        lines.append(f"Checked by reading ({reading.get('read_by')}): {reading.get('ok')} ok, "
+                     f"{reading.get('wrong')} wrong, of {reading.get('n')} new questions.")
+    target = _parallel_target_line(overall, columns)
+    if target:
+        lines.append(target)
+    lines.append("")
+    return lines
+
+
+def _parallel_target_line(overall: dict, columns: list[tuple[str, str]]) -> str:
+    """The plan's target for answer shown: each wording, and how far apart.
+
+    A wording at or above the target is met. The wordings are within the
+    spread when the printed percentages are at most that many points apart.
+    A wording or a spread that misses is said as not met."""
+    shown: list[tuple[str, float]] = []
+    for lang, name in columns:
+        rate = overall.get(f"{lang}_evidence_turn")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)):
+            continue
+        shown.append((name, float(rate)))
+    if not shown:
+        return ""
+    points = [float(f"{rate * 100:.1f}") for _name, rate in shown]
+    parts = [f"{name} {_pct(rate)} is {'met' if rate >= PARALLEL_TARGET else 'not met'}"
+             for name, rate in shown]
+    spread = round(max(points) - min(points), 1)
+    within = "met" if spread <= PARALLEL_WITHIN_POINTS else "not met"
+    return (f"The plan's target is at least {_pct(PARALLEL_TARGET)} in each wording, within "
+            f"{PARALLEL_WITHIN_POINTS:.0f} points. " + ". ".join(parts) + ". "
+            f"The wordings are {spread:.1f} points apart, so within {PARALLEL_WITHIN_POINTS:.0f} points "
+            f"is {within}.")
+
+
 def _longmemeval(folder: Path) -> list[str]:
     """LongMemEval (the memory framework audit's part E): retrieval, end to
     end with its two baselines, and the parallel English and Arabic set.
@@ -466,20 +596,7 @@ def _longmemeval(folder: Path) -> list[str]:
             "",
         ]
     if parallel.is_file():
-        p = json.loads(parallel.read_text(encoding="utf-8"))
-        o = p["overall"]
-        lines += [
-            f"**The same memories in English and Arabic**: {p['questions']} of the sample's questions and the "
-            f"{p['sessions']} conversations holding their answers, in one memory, in English and translated into "
-            "Arabic (the user's messages in Gulf Arabic, the replies in Modern Standard Arabic; translated by a "
-            "model, kept outside the repository). Each question is asked in its language.",
-            "",
-            "| | English | Arabic |",
-            "|---|---|---|",
-            f"| Answer shown | {_pct(o['en_evidence_turn'])} | {_pct(o['ar_evidence_turn'])} |",
-            f"| From the right conversation | {_pct(o['en_answer_session'])} | {_pct(o['ar_answer_session'])} |",
-            "",
-        ]
+        lines += _parallel_lines(json.loads(parallel.read_text(encoding="utf-8")))
     lines += _longmemeval_dev(folder)
     lines += _w9(folder)
     lines += ["Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py "
@@ -497,6 +614,10 @@ _MAB_CONDITIONS = {"kazma": "Kazma's recall", "bm25_top10": "BM25's 10 best chun
                    "bge_top10": "bge-m3's 10 nearest chunks"}
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
+#: The memory plan's target for the parallel set: answer shown, each wording
+#: at least this, and the wordings within this many points of each other.
+PARALLEL_TARGET = 0.95
+PARALLEL_WITHIN_POINTS = 3.0
 _W9_CONDITIONS = {
     "kazma": "Kazma's recall (its memory as Kazma writes it)",
     "kazma_episodes": "Kazma's recall on the conversations alone",

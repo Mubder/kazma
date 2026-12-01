@@ -288,10 +288,749 @@ def test_the_parallel_set_leaves_out_abstention_and_preference(lme):
     assert lme.parallel_ids(["a", "b_abs", "c", "d"], oracle) == ["a", "d"]
 
 
+def _published_parallel_ids() -> list[str]:
+    report = json.loads((REPO / "tests" / "fixtures" / "longmemeval" / "parallel.json").read_text(encoding="utf-8"))
+    return [row["id"] for row in report["results"]]
+
+
+def test_the_parallel_set_keeps_the_published_forty_and_names_the_shortfall(lme, capsys):
+    """200, drawn as the 40 were. The published ids stay the prefix of the
+    committed run and of a later draw. A set that cannot fill 200 says which
+    questions were left out, and why."""
+    measured = _published_parallel_ids()
+    published = measured[:lme.PARALLEL_KEPT]
+    assert len(published) == lme.PARALLEL_KEPT == 40 and lme.PARALLEL_SIZE == 200
+    assert len(measured) == 181 and measured[:40] == published
+    oracle = {q: {"question_type": "multi-session"} for q in published}
+    oracle["pref"] = {"question_type": "single-session-preference"}
+    oracle["new-one"] = {"question_type": "temporal-reasoning"}
+    oracle["zz_abs"] = {"question_type": "multi-session"}
+    ids = published + ["pref", "new-one", "zz_abs"]
+    assert lme.parallel_ids(ids, oracle) == published + ["new-one"]
+    report = lme.parallel_shortfall(ids, oracle)
+    assert report["drawn"] == 41 and report["short"] == 159 and report["kept_prefix"] == 40
+    assert report["abstention"] == 1 and report["preference"] == 1
+    assert report["excluded"] == [{"id": "pref", "why": "preference"}, {"id": "zz_abs", "why": "abstention"}]
+    lme._say_shortfall(report)
+    said = capsys.readouterr().out
+    assert "159 short of 200" in said and "left out pref (preference)" in said
+    assert "left out zz_abs (abstention)" in said
+    # Control: a set that fills says nothing.
+    lme._say_shortfall({**report, "short": 0})
+    assert capsys.readouterr().out == ""
+
+
+def test_the_parallel_set_is_drawn_from_dev(lme, monkeypatch):
+    """The same filter, on dev rather than the sample. A question stays
+    unless its id ends in ``_abs`` or its type is a preference."""
+    seen: dict[str, str] = {}
+
+    def fake(split: str) -> list[str]:
+        seen["split"] = split
+        return ["keep", "gone_abs", "pref", "abstain", "also"]
+
+    monkeypatch.setattr(lme, "question_ids", fake)
+    oracle = {"keep": {"question_type": "multi-session"}, "gone_abs": {"question_type": "multi-session"},
+              "pref": {"question_type": "single-session-preference"},
+              "abstain": {"question_type": "knowledge-update"},
+              "also": {"question_type": "temporal-reasoning"}}
+    drawn, report = lme.parallel_pool(oracle)
+    assert seen["split"] == "dev" and drawn == ["keep", "abstain", "also"]
+    assert report["abstention"] == 1 and report["preference"] == 1 and report["short"] == 197
+    assert [row["id"] for row in report["excluded"]] == ["gone_abs", "pref"]
+
+
+class _Prompts:
+    """A model that answers from a list and keeps the prompt it was shown."""
+
+    def __init__(self, replies: list):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    def ask(self, prompt: str, *, max_tokens: int):
+        self.prompts.append(prompt)
+        reply = self.replies.pop(0)
+        if isinstance(reply, int):
+            return "", {"error": reply}
+        if isinstance(reply, tuple):
+            return reply
+        return reply, {"prompt_tokens": 2, "completion_tokens": 1}
+
+
+def test_a_cached_translation_is_not_asked_again(lme):
+    """The published cache holds a Gulf question and its answer, and the
+    sessions. Those are kept. Only an MSA wording the cache lacks is asked,
+    and the English answer is not sent again. A fresh cache is not labelled
+    as the model that translated the published set."""
+    oracle = {"q1": {"question": "Which degree?", "answer": "Business", "question_type": "multi-session"},
+              "q2": {"question": "When was it?", "answer": "May", "question_type": "temporal-reasoning"}}
+    held: dict = {"questions": {"q1": {"question": "اي درجة؟", "answer": "إدارة أعمال"}},
+                  "sessions": {"s1": [{"role": "user", "content": "cached"}]}, "usage": {}}
+    work = lme.translation_work(["q1", "q2"], ["s1", "s2"], held)
+    assert work == {"questions": ["q2"], "questions_msa": ["q1"], "sessions": ["s2"]}
+    gulf = _Prompts([json.dumps({"question_msa": "ما الدرجة؟"})])
+    assert lme.translate_question("q1", oracle, held, gulf) is True
+    assert "Which degree?" in gulf.prompts[0] and "Business" not in gulf.prompts[0]
+    assert held["questions"]["q1"]["question"] == "اي درجة؟"
+    assert held["questions"]["q1"]["question_msa"] == "ما الدرجة؟"
+    assert lme.translate_question("q1", oracle, held, _Prompts([])) is False
+    full = _Prompts([json.dumps({"question": "متى كان؟", "question_msa": "متى وقع ذلك؟", "answer": "مايو"})])
+    assert lme.translate_question("q2", oracle, held, full) is True
+    assert "When was it?" in full.prompts[0] and "May" in full.prompts[0]
+    assert lme.translate_question("q2", oracle, held, _Prompts([])) is False
+    # A Gulf wording that came back without MSA is kept, then asked on its own.
+    oracle["q3"] = {"question": "Where?", "answer": "Kuwait", "question_type": "multi-session"}
+    partial = _Prompts([json.dumps({"question": "وين؟", "answer": "الكويت"})])
+    assert lme.translate_question("q3", oracle, held, partial) is True
+    assert held["questions"]["q3"] == {"question": "وين؟", "answer": "الكويت"}
+    assert lme.translation_work(["q3"], [], held)["questions_msa"] == ["q3"]
+    again = _Prompts([json.dumps({"question_msa": "أين؟"})])
+    assert lme.translate_question("q3", oracle, held, again) is True
+    assert "Kuwait" not in again.prompts[0] and held["questions"]["q3"]["question"] == "وين؟"
+    assert held["questions"]["q3"]["question_msa"] == "أين؟"
+    # A cached session is not asked. A part whose JSON fails, and whose one
+    # message comes back empty, leaves the session uncached.
+    class _Boom:
+        def ask(self, prompt, *, max_tokens):
+            raise AssertionError("a cached session was asked")
+
+    assert lme.translate_session("s1", [{"role": "user", "content": "x"}], held, _Boom()) is False
+    broken = _Prompts(["not json", "still not", "no", ""])
+    fresh: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s2", [{"role": "user", "content": "hello"}], fresh, broken) is True
+    assert "s2" not in fresh["sessions"] and len(broken.prompts) == 4
+    assert "Reply with the translation alone" in broken.prompts[-1] and "hello" in broken.prompts[-1]
+    done = _Prompts([json.dumps({"messages": ["مرحبا"]})])
+    assert lme.translate_session("s2", [{"role": "user", "content": "hello", "has_answer": True}], fresh, done) is True
+    assert fresh["sessions"]["s2"] == [{"role": "user", "content": "مرحبا", "has_answer": True}]
+    # Who translated: the published cache was deepseek-flash; a new cache is not.
+    published: dict = {"questions": {"q1": {}}}
+    lme.note_translator(published, "qwen3.7-plus", had_questions=True)
+    assert published["translators"] == ["deepseek-flash", "qwen3.7-plus"]
+    new_cache: dict = {}
+    lme.note_translator(new_cache, "qwen3.7-plus", had_questions=False)
+    lme.note_translator(new_cache, "qwen3.7-plus", had_questions=False)
+    assert new_cache["translators"] == ["qwen3.7-plus"]
+    usage: dict = {}
+    lme._add_usage(usage, {"error": "transport", "prompt_tokens": 2, "ok": True})
+    assert usage["usage"]["calls"] == 1 and usage["usage"]["prompt_tokens"] == 2
+    assert "error" not in usage["usage"] and "ok" not in usage["usage"]
+
+
+def test_a_broken_json_part_is_translated_message_by_message(lme, capsys):
+    """A part whose JSON carries an unescaped quote fails every try
+    (``Expecting ',' delimiter``). Each message of that part is then
+    translated on its own — a user message under the Gulf rule, an assistant
+    message under the MSA rule — and the session is cached, the calls' usage
+    included.
+
+    Control: today's code stops after those JSON tries and leaves the session
+    uncached. A later try that does come back whole is kept, and those
+    messages are not asked alone. Only a part whose JSON failed is asked one
+    message at a time. Nothing of the messages is printed.
+    """
+    messages = [
+        {"role": "user", "content": "meet at five", "has_answer": True},
+        {"role": "assistant", "content": "I will remember."},
+    ]
+    assert lme._chunks(messages) == [[0, 1]]
+    broken = '{"messages": ["قال "خمسة"", "تم"]}'
+    with pytest.raises(json.JSONDecodeError, match="Expecting ',' delimiter"):
+        json.loads(broken)
+    gulf, msa = "الساعة خمسة", "سأتذكر ذلك."
+    chat = _Prompts([broken, broken, broken, gulf, msa])
+    held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-quote", messages, held, chat) is True
+    # Today's code leaves the session out of the cache here.
+    assert "s-quote" in held["sessions"]
+    assert held["sessions"]["s-quote"] == [
+        {"role": "user", "content": gulf, "has_answer": True},
+        {"role": "assistant", "content": msa},
+    ]
+    assert len(chat.prompts) == 5
+    assert chat.prompts[0] == chat.prompts[1] == chat.prompts[2]
+    assert "Reply with JSON only" in chat.prompts[0]
+    assert "meet at five" in chat.prompts[0] and "I will remember." in chat.prompts[0]
+    for prompt, role, text, other in (
+        (chat.prompts[3], "user", "meet at five", "I will remember."),
+        (chat.prompts[4], "assistant", "I will remember.", "meet at five"),
+    ):
+        assert "Reply with the translation alone" in prompt
+        assert "Reply with JSON only" not in prompt
+        assert "Gulf Arabic" in prompt and "Modern Standard Arabic" in prompt
+        assert f'"role": "{role}"' in prompt
+        assert text in prompt and other not in prompt
+    assert held["usage"]["calls"] == 5
+    assert held["usage"]["prompt_tokens"] == 10
+    assert held["usage"]["completion_tokens"] == 5
+    said = capsys.readouterr().out
+    for private in ("meet at five", "I will remember.", gulf, msa, "خمسة", broken):
+        assert private not in said
+
+    parsed = json.dumps({"messages": [gulf, msa]}, ensure_ascii=False)
+    retry = _Prompts([broken, parsed])
+    again: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-retry", messages, again, retry) is True
+    assert again["sessions"]["s-retry"][0]["content"] == gulf
+    assert again["sessions"]["s-retry"][1]["content"] == msa
+    assert again["sessions"]["s-retry"][0]["has_answer"] is True
+    assert len(retry.prompts) == 2
+    assert all("Reply with the translation alone" not in prompt for prompt in retry.prompts)
+    assert again["usage"]["calls"] == 2
+
+    long = "m" * lme._CHUNK_CHARS
+    split_messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    assert lme._chunks(split_messages) == [[0], [1]]
+    split = _Prompts([json.dumps({"messages": ["ألف"]}), broken, broken, broken, "ذيل"])
+    split_held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-split", split_messages, split_held, split) is True
+    assert split_held["sessions"]["s-split"] == [
+        {"role": "user", "content": "ألف", "has_answer": True},
+        {"role": "assistant", "content": "ذيل"},
+    ]
+    assert len(split.prompts) == 5
+    assert "Reply with JSON only" in split.prompts[0] and "Reply with the translation alone" not in split.prompts[0]
+    assert long in split.prompts[0] and "tail note" not in split.prompts[0]
+    assert split.prompts[1] == split.prompts[2] == split.prompts[3]
+    assert "tail note" in split.prompts[1] and long not in split.prompts[1]
+    assert "Reply with the translation alone" in split.prompts[4]
+    assert "tail note" in split.prompts[4] and long not in split.prompts[4]
+    assert '"role": "assistant"' in split.prompts[4]
+    assert split_held["usage"]["calls"] == 5
+    said = capsys.readouterr().out
+    for private in (long, "tail note", "ذيل", "ألف", "meet at five", gulf):
+        assert private not in said
+
+
+def test_a_cut_single_reply_leaves_the_session_uncached(lme, capsys):
+    """Control: a part that does not come back whole leaves the session
+    uncached, as today's code does when the JSON tries fail. A single reply
+    cut at the limit, refused, or empty is that same outcome. A cut on the
+    first message does not ask the rest. Nothing of the messages is printed.
+    """
+    messages = [
+        {"role": "user", "content": "meet at five", "has_answer": True},
+        {"role": "assistant", "content": "I will remember."},
+    ]
+    broken = '{"messages": ["قال "خمسة"", "تم"]}'
+    gulf = "الساعة خمسة"
+    bad_replies = (
+        ("cut", ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1})),
+        ("refused", 429),
+        ("empty", "  "),
+    )
+    for name, bad in bad_replies:
+        chat = _Prompts([broken, broken, broken, gulf, bad])
+        held: dict = {"sessions": {}, "usage": {}}
+        assert lme.translate_session("s-bad", messages, held, chat) is True, name
+        assert "s-bad" not in held["sessions"], name
+        assert len(chat.prompts) == 5, name
+        assert "Reply with the translation alone" in chat.prompts[3], name
+        assert "Reply with the translation alone" in chat.prompts[4], name
+        assert "meet at five" in chat.prompts[3] and "I will remember." in chat.prompts[4]
+        assert held["usage"]["calls"] == 5, name
+        if name == "cut":
+            assert held["usage"]["cut_at_limit"] == 1
+        said = capsys.readouterr().out
+        assert "a part did not come back whole" in said, name
+        for private in ("meet at five", "I will remember.", gulf, "نص مقطوع", "خمسة"):
+            assert private not in said, name
+
+    chat = _Prompts([
+        broken, broken, broken,
+        ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1}),
+        gulf,
+    ])
+    held = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-cut-first", messages, held, chat) is True
+    assert "s-cut-first" not in held["sessions"]
+    assert len(chat.prompts) == 4
+    assert "Reply with the translation alone" in chat.prompts[3]
+    assert held["usage"]["calls"] == 4
+    assert held["usage"]["cut_at_limit"] == 1
+    said = capsys.readouterr().out
+    assert "meet at five" not in said and "نص مقطوع" not in said and gulf not in said
+
+    # A part that parsed is not kept when a later part's single reply is cut.
+    long = "m" * lme._CHUNK_CHARS
+    split_messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    chat = _Prompts([
+        json.dumps({"messages": ["ألف"]}),
+        broken, broken, broken,
+        ("نص مقطوع", {"prompt_tokens": 2, "completion_tokens": 1, "cut_at_limit": 1}),
+    ])
+    held = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s-split-cut", split_messages, held, chat) is True
+    assert "s-split-cut" not in held["sessions"]
+    assert len(chat.prompts) == 5
+    assert "Reply with JSON only" in chat.prompts[0] and long in chat.prompts[0]
+    assert "Reply with the translation alone" in chat.prompts[4] and "tail note" in chat.prompts[4]
+    assert held["usage"]["calls"] == 5
+    said = capsys.readouterr().out
+    assert long not in said and "tail note" not in said and "ألف" not in said and "نص مقطوع" not in said
+
+
+def _filter_body() -> dict:
+    return {"error": {"code": "data_inspection_failed",
+                      "message": "Input data may contain inappropriate content."}}
+
+
+def _scope_question(qid: str, sessions: list[str]) -> dict:
+    return {"question_id": qid, "question_type": "multi-session", "question": f"EN {qid}", "answer": f"A {qid}",
+            "haystack_session_ids": list(sessions),
+            "haystack_dates": ["2023/05/10 (Wed) 09:00"] * len(sessions),
+            "haystack_sessions": [[{"role": "user", "content": "hello"}] for _ in sessions]}
+
+
+def test_a_content_filter_refusal_leaves_its_question_out(lme, capsys, tmp_path, monkeypatch):
+    """Chat reports a content filter's HTTP 400 with ``content_refused``
+    (``content_refusal`` read the body). A scripted chat that reports the
+    same, on every attempt of one part, records the session as refused. Each
+    question that needs it is left out, named, and the rest are measured on
+    their own denominator. The page says how many were left out and why.
+
+    Control: a 400 the filter did not refuse leaves the session uncached, and
+    an untranslated, unrefused session still refuses the run.
+    """
+    import httpx
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json=_filter_body())
+
+    def other(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text="parameter thinking is not supported")
+
+    chat = lme.Chat(model="qwen3.7-plus", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                    key="k", reasoning="off")
+    chat.client = httpx.Client(transport=httpx.MockTransport(refuse))
+    text, usage = chat.ask("q", max_tokens=10)
+    assert text == "" and usage["error"] == 400 and usage["content_refused"] is True
+    chat.client = httpx.Client(transport=httpx.MockTransport(other))
+    text, usage = chat.ask("q", max_tokens=10)
+    assert usage["error"] == 400 and "content_refused" not in usage and text == ""
+
+    long = "m" * lme._CHUNK_CHARS
+    messages = [
+        {"role": "user", "content": long, "has_answer": True},
+        {"role": "assistant", "content": "tail note"},
+    ]
+    assert lme._chunks(messages) == [[0], [1]]
+    refusal = ("", {"error": 400, "content_refused": True})
+    scripted = _Prompts([json.dumps({"messages": ["ألف"]}), refusal, refusal, refusal, refusal])
+    held: dict = {"sessions": {}, "questions": {}, "usage": {}}
+    assert lme.translate_session("s_bad", messages, held, scripted) is True
+    assert "s_bad" not in held["sessions"]
+    assert held["refused"]["s_bad"] == lme.REFUSED_TRANSLATION
+    assert len(scripted.prompts) == 5
+    assert sum("Reply with JSON only" in prompt for prompt in scripted.prompts) == 4
+    assert "Reply with the translation alone" in scripted.prompts[-1]
+    assert "tail note" in scripted.prompts[-1] and long not in scripted.prompts[-1]
+    said = capsys.readouterr().out
+    assert lme.REFUSED_TRANSLATION in said and "s_bad" in said
+    for private in (long, "tail note", "ألف"):
+        assert private not in said and private not in json.dumps(held["refused"])
+
+    class _Boom:
+        def ask(self, prompt, *, max_tokens):
+            raise AssertionError("a refused session was asked again")
+
+    assert lme.translate_session("s_bad", messages, held, _Boom()) is False
+    assert lme.translation_work(["q_bad"], ["s_bad", "s_ok"], held)["sessions"] == ["s_ok"]
+
+    plain = _Prompts([("", {"error": 400})] * 4)
+    plain_held: dict = {"sessions": {}, "usage": {}}
+    assert lme.translate_session("s_plain", [{"role": "user", "content": "hello"}], plain_held, plain) is True
+    assert "s_plain" not in plain_held.get("sessions", {})
+    assert "s_plain" not in plain_held.get("refused", {})
+    plain_said = capsys.readouterr().out
+    assert "ask again later" in plain_said and "hello" not in plain_said
+
+    oracle = {"q_ok": _scope_question("q_ok", ["s_ok"]), "q_bad": _scope_question("q_bad", ["s_bad"]),
+              "q_both": _scope_question("q_both", ["s_ok", "s_bad"])}
+    for q in oracle:
+        held["questions"][q] = {"question": f"G {q}", "question_msa": f"M {q}", "answer": f"AR {q}"}
+    held["sessions"]["s_ok"] = [{"role": "user", "content": "مرحبا"}]
+    scope = lme.parallel_scope(["q_ok", "q_bad", "q_both"], oracle, held)
+    assert scope["missing"] == [] and scope["missing_questions"] == []
+    assert scope["kept"] == ["q_ok"]
+    assert scope["left_out"] == [
+        {"id": "q_bad", "why": lme.REFUSED_TRANSLATION},
+        {"id": "q_both", "why": lme.REFUSED_TRANSLATION},
+    ]
+    lme._say_left_out(scope["left_out"])
+    named = capsys.readouterr().out
+    assert "q_bad" in named and "q_both" in named and "q_ok" not in named
+    assert lme.REFUSED_TRANSLATION in named
+
+    def ask_fn(item: dict, lang: str) -> dict:
+        assert item["question_id"] == "q_ok"
+        return {"evidence_turn": True, "answer_session": True, "shown": 1, "precision": 1.0}
+
+    results = lme.score_parallel(scope["kept"], oracle, held, {}, {}, {}, ask_fn)
+    summary = lme.summarise_parallel(results)
+    assert summary["overall"]["n"] == 1 and summary["overall"]["en_n"] == 1
+    assert [row["id"] for row in results] == ["q_ok"]
+    doc = lme.parallel_document(scope["kept"], 1, "BAAI/bge-m3", held, summary, {"short": 0},
+                                left_out=scope["left_out"])
+    assert doc["questions"] == 1 and doc["sessions"] == 1
+    assert doc["left_out"] == {"n": 2, "why": lme.REFUSED_TRANSLATION, "ids": ["q_bad", "q_both"]}
+    assert "tail note" not in lme.dump_result({**doc, "results": results})
+    page = _page()
+    shown = "\n".join(page._parallel_lines(doc))
+    assert f"2 questions were left out: {lme.REFUSED_TRANSLATION} (q_bad, q_both)." in shown
+    assert "(of 1)" in shown
+    quiet = {k: v for k, v in doc.items() if k != "left_out"}
+    quiet_text = "\n".join(page._parallel_lines(quiet))
+    assert lme.REFUSED_TRANSLATION not in quiet_text
+    assert "were left out" not in quiet_text
+
+    # Control: the same session, not recorded as refused, refuses the run.
+    bare = {**held, "refused": {}}
+    blocked = lme.parallel_scope(["q_ok", "q_bad", "q_both"], oracle, bare)
+    assert blocked["missing"] == ["s_bad"] and blocked["kept"] == [] and blocked["left_out"] == []
+    data = tmp_path / "data"
+    (data / "arabic").mkdir(parents=True)
+    (data / "arabic" / "translations.json").write_text(json.dumps(bare), encoding="utf-8")
+    monkeypatch.setattr(lme, "_private_data_folder", lambda: None)
+    monkeypatch.setattr(lme, "_limit_cpu_threads", lambda: None)
+    monkeypatch.setattr(lme, "load", lambda *_a, **_k: list(oracle.values()))
+    monkeypatch.setattr(lme, "parallel_pool", lambda _oracle: (["q_ok", "q_bad", "q_both"], {"short": 0}))
+    assert lme._cmd_parallel(data) == 2
+    err = capsys.readouterr()
+    assert "not translated yet" in err.err and "s_bad" in err.err
+    assert lme.REFUSED_TRANSLATION not in err.out and "left out" not in err.out
+
+
+def _attempt_funcs(source: str) -> list[tuple[str, str]]:
+    """Functions that send a session part to the translator, with their text."""
+    import ast
+    import re
+
+    attempt = re.compile(r"\bTRANSLATE(?:_ONE)?\.format\(")
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        text = ast.unparse(node)
+        if attempt.search(text):
+            found.append((node.name, text))
+    return found
+
+
+def _gap_funcs(source: str) -> list[tuple[str, str]]:
+    """Functions that treat a session absent from the cache as a gap."""
+    import ast
+    import re
+
+    gap = re.compile(r"not in [^\n]*\bsessions\b")
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        text = ast.unparse(node)
+        if gap.search(text):
+            found.append((node.name, text))
+    return found
+
+
+def test_every_session_attempt_reads_the_content_filter_and_a_gap_reads_the_refusal(lme):
+    """The JSON try and the one-message try both ask whether the provider's
+    content filter refused. Every function that treats a session missing from
+    the cache as a gap also reads the refused record. Controls: a planted
+    attempt that only sees an error, and a planted gap that only sees the
+    cache, are the ones the gate names."""
+    source = Path(lme.__file__).read_text(encoding="utf-8")
+    attempts = _attempt_funcs(source)
+    assert [name for name, _text in attempts] == ["_translate_part_alone", "translate_session"]
+    assert [name for name, text in attempts if "_usage_content_refused(" not in text] == []
+    gaps = _gap_funcs(source)
+    assert [name for name, _text in gaps] == ["translation_work", "parallel_scope"]
+    assert [name for name, text in gaps if "refused" not in text] == []
+
+    planted_attempt = (
+        "def attempt(chat, usage):\n"
+        "    chat.ask(TRANSLATE.format('{}'), max_tokens=8)\n"
+        "    if 'error' in usage:\n"
+        "        return None\n"
+    )
+    assert [name for name, text in _attempt_funcs(planted_attempt) if "_usage_content_refused(" not in text] == [
+        "attempt"]
+    asked = planted_attempt.replace("return None", "return _usage_content_refused(usage)")
+    assert [name for name, text in _attempt_funcs(asked) if "_usage_content_refused(" not in text] == []
+    # A question's prompt is not a session attempt.
+    assert _attempt_funcs("def ask_question(chat):\n    chat.ask(TRANSLATE_QUESTION.format('{}'))\n") == []
+
+    planted_gap = (
+        "def gap(held, s):\n"
+        "    sessions = held.get('sessions') or {}\n"
+        "    if s not in sessions:\n"
+        "        return s\n"
+    )
+    assert [name for name, text in _gap_funcs(planted_gap) if "refused" not in text] == ["gap"]
+    closed = planted_gap.replace(
+        "if s not in sessions:", "if s not in sessions and s not in held.get('refused', {}):")
+    assert [name for name, text in _gap_funcs(closed) if "refused" not in text] == []
+
+
+def test_qwen_turns_thinking_off_with_its_own_switch(lme):
+    """Qwen has no effort and no ``thinking`` field. Off is ``enable_thinking``
+    false. A 400 that mentions thinking is not asked again without that
+    switch (that retry is DeepSeek's). DeepSeek off still sends ``thinking``
+    disabled, and its retry still strips that field."""
+    import httpx
+
+    chat, sent = _chat(lme, "off", _ANSWER, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+    chat.ask("q", max_tokens=10)
+    assert sent[0]["enable_thinking"] is False
+    assert "thinking" not in sent[0] and "reasoning_effort" not in sent[0]
+    chat, sent = _chat(lme, "low", _ANSWER, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+    chat.ask("q", max_tokens=10)
+    assert "enable_thinking" not in sent[0] and "thinking" not in sent[0] and "reasoning_effort" not in sent[0]
+    chat, sent = _chat(lme, "off", _ANSWER, "https://api.deepseek.com")
+    chat.ask("q", max_tokens=10)
+    assert sent[0]["thinking"] == {"type": "disabled"} and "enable_thinking" not in sent[0]
+    seen: list[dict] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        if len(seen) == 1:
+            return httpx.Response(400, text="parameter thinking is not supported")
+        return httpx.Response(200, json=_ANSWER)
+
+    qwen = lme.Chat(model="qwen3.7-plus", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                    key="k", reasoning="off")
+    qwen.client = httpx.Client(transport=httpx.MockTransport(refuse))
+    refused_usage = qwen.ask("q", max_tokens=10)[1]
+    # A 400 that names the thinking field is not the content filter.
+    assert refused_usage["error"] == 400 and "content_refused" not in refused_usage and len(seen) == 1
+    assert seen[0]["enable_thinking"] is False
+    seen.clear()
+    deep = lme.Chat(model="deepseek-flash", base_url="https://api.deepseek.com", key="k", reasoning="off")
+    deep.client = httpx.Client(transport=httpx.MockTransport(refuse))
+    text, usage = deep.ask("q", max_tokens=10)
+    assert text == "In May." and "error" not in usage and len(seen) == 2
+    assert seen[0]["thinking"] == {"type": "disabled"} and "thinking" not in seen[1]
+
+
+def _parallel_oracle(ids: list[str]) -> dict:
+    return {q: {"question_id": q, "question_type": "multi-session", "question": f"EN {q}", "answer": f"A {q}",
+                "haystack_session_ids": [], "haystack_dates": [], "haystack_sessions": []} for q in ids}
+
+
+def test_a_recall_that_fails_is_unanswered_not_a_wrong_answer(lme):
+    """Each wording is asked. A recall that raises is left out of that
+    wording's rate (its denominator is the questions that were scored) and
+    counted in unanswered. The other wordings of the same question stand.
+    The result holds ids and scores, never the question."""
+    ids = ["q1", "q2"]
+    oracle = _parallel_oracle(ids)
+    held = {"questions": {q: {"question": f"G {q}", "question_msa": f"M {q}", "answer": f"AR {q}"} for q in ids},
+            "translators": ["deepseek-flash", "qwen3.7-plus"], "usage": {"calls": 1}}
+    asked: list[tuple] = []
+
+    def ask_fn(item: dict, lang: str) -> dict:
+        asked.append((item["question_id"], lang, item["question"]))
+        if item["question_id"] == "q2" and lang == "msa":
+            raise RuntimeError("recall broke")
+        return {"evidence_turn": lang != "ar" or item["question_id"] != "q2", "answer_session": True,
+                "shown": 1, "precision": 1.0}
+
+    results = lme.score_parallel(ids, oracle, held, {}, {}, {}, ask_fn)
+    assert ("q1", "en", "EN q1") in asked and ("q1", "ar", "G q1") in asked and ("q1", "msa", "M q1") in asked
+    assert ("q2", "msa", "M q2") in asked
+    assert results[1]["msa_evidence_turn"] is None and results[1]["en_evidence_turn"] is True
+    assert results[1]["ar_evidence_turn"] is False
+    summary = lme.summarise_parallel(results)
+    assert summary["unanswered"] == {"en": 0, "ar": 0, "msa": 1}
+    assert summary["overall"]["n"] == 2 and summary["overall"]["en_n"] == 2 and summary["overall"]["msa_n"] == 1
+    assert summary["overall"]["msa_evidence_turn"] == 1.0 and summary["overall"]["ar_evidence_turn"] == 0.5
+    # The page's columns are this same list. A wording off it is not a rate.
+    page = _page()
+    assert [lang for lang, _name in page._PARALLEL_COLUMNS] == list(lme.PARALLEL_LANGS)
+    assert "xx" not in summary["unanswered"] and all(lang != "xx" for lang, _name in page._PARALLEL_COLUMNS)
+    stray = {**results[0], "xx_evidence_turn": None}
+    assert "xx" not in lme.summarise_parallel([stray])["unanswered"]
+    shortfall = {"wanted": 200, "eligible": 182, "drawn": 182, "short": 18, "abstention": 6,
+                 "preference": 12, "excluded": [{"id": "pref", "why": "preference"}], "kept_prefix": 40}
+    reading = {"read_by": "Grok", "n": 1, "ok": 1, "wrong": 0, "wrong_ids": []}
+    doc = lme.parallel_document(ids, 3, "BAAI/bge-m3", held, summary, shortfall, reading=reading)
+    text = lme.dump_result({**doc, "results": results})
+    assert "EN q1" not in text and "G q1" not in text and "M q1" not in text and "AR q1" not in text
+    assert not {"question", "answer", "haystack_sessions", "content"} & _keys(json.loads(text))
+    loaded = json.loads(text)
+    assert loaded["unanswered"]["msa"] == 1 and loaded["overall"]["en_n"] == 2
+    assert loaded["translator"] == "qwen3.7-plus" and loaded["translators"] == ["deepseek-flash", "qwen3.7-plus"]
+    assert loaded["reading"]["read_by"] == "Grok"
+    bare = lme.parallel_document(ids, 3, "BAAI/bge-m3", {}, summary, shortfall)
+    assert bare["translators"] == ["deepseek-flash"] and bare["translator"] == "deepseek-flash"
+    assert "reading" not in bare
+
+
+def test_the_reading_sheet_is_the_new_questions_and_labels_become_counts(lme, tmp_path, monkeypatch):
+    """Each question after the published 40, in English and both Arabic
+    wordings, with both answers. A missing translation writes nothing. Labels
+    become counts named with who read them; the why, which can quote the
+    question, stays out of the result. A sheet or a labels file inside the
+    repository is refused."""
+    ids = [f"k{i:02d}" for i in range(lme.PARALLEL_KEPT)] + ["new-q"]
+    oracle = _parallel_oracle(ids)
+    held = {"questions": {q: {"question": f"G {q}", "question_msa": f"M {q}", "answer": f"AR {q}"} for q in ids}}
+    items, missing = lme.reading_items(oracle, held, ids)
+    assert missing == [] and [item["id"] for item in items] == ["new-q"]
+    sheet = lme.reading_sheet_text(items)
+    assert "EN new-q" in sheet and "G new-q" in sheet and "M new-q" in sheet
+    assert "A new-q" in sheet and "AR new-q" in sheet and "EN k00" not in sheet
+    assert "read-by" in sheet and '"verdict": "ok"' in sheet
+    bare, missing = lme.reading_items(oracle, {"questions": {q: held["questions"][q] for q in ids if q != "new-q"}},
+                                      ids)
+    assert bare == [] and missing == ["new-q"]
+    with pytest.raises(ValueError, match="read_by"):
+        lme.reading_counts(["new-q"], {"labels": {"new-q": {"verdict": "ok"}}}, "  ")
+    with pytest.raises(KeyError):
+        lme.reading_counts(["new-q", "other"], {"labels": {"new-q": {"verdict": "ok"}}}, "Grok")
+    with pytest.raises(ValueError, match="verdict"):
+        lme.reading_counts(["new-q"], {"labels": {"new-q": {"verdict": "maybe"}}}, "Grok")
+    with pytest.raises(ValueError, match="why new-q"):
+        lme.reading_counts(["new-q"], {"labels": {"new-q": {"verdict": "wrong", "why": "  "}}}, "Grok")
+    with pytest.raises(ValueError, match="differs"):
+        lme.reading_counts(["new-q"], {"read_by": "Other", "labels": {"new-q": {"verdict": "ok"}}}, "Grok")
+    counts = lme.reading_counts(
+        ["new-q"], {"read_by": "Grok", "labels": {"new-q": {"verdict": "wrong", "why": "SECRET-WHY the question"}}},
+        "Grok")
+    assert counts == {"read_by": "Grok", "n": 1, "ok": 0, "wrong": 1, "wrong_ids": ["new-q"]}
+    assert "SECRET-WHY" not in json.dumps(counts)
+    # The command writes outside the repository only, and folds labels onto
+    # the result without the why. The committed file is not this one.
+    inside = REPO / "tests" / "fixtures" / "longmemeval" / "sheet.md"
+    assert lme._cmd_reading_check(tmp_path, inside, None, "") == 2 and not inside.exists()
+    labels_inside = REPO / "tests" / "fixtures" / "longmemeval" / "labels.json"
+    assert lme._cmd_reading_check(tmp_path, None, labels_inside, "Grok") == 2 and not labels_inside.exists()
+    data = tmp_path / "data"
+    (data / "arabic").mkdir(parents=True)
+    (data / "arabic" / "translations.json").write_text(
+        json.dumps({"questions": {q: held["questions"][q] for q in ids if q != "new-q"}}), encoding="utf-8")
+    dest = tmp_path / "sheet.md"
+    monkeypatch.setattr(lme, "load", lambda *_a, **_k: list(oracle.values()))
+    monkeypatch.setattr(lme, "parallel_pool", lambda _oracle: (ids, {}))
+    assert lme._cmd_reading_check(data, dest, None, "") == 2 and not dest.exists()
+    (data / "arabic" / "translations.json").write_text(json.dumps(held), encoding="utf-8")
+    assert lme._cmd_reading_check(data, dest, None, "") == 0
+    written = dest.read_text(encoding="utf-8")
+    assert "EN new-q" in written and "EN k00" not in written
+    result = tmp_path / "parallel.json"
+    monkeypatch.setattr(lme, "PARALLEL", result)
+    legacy = {"questions": 40, "results": [
+        {"id": "k00", "en_evidence_turn": True, "ar_evidence_turn": True},
+        {"id": "new-q", "en_evidence_turn": True, "ar_evidence_turn": None}]}
+    result.write_text(json.dumps(legacy), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"read_by": "Other", "labels": {
+        "new-q": {"verdict": "wrong", "why": "SECRET-WHY the question"}}}), encoding="utf-8")
+    before = result.read_text(encoding="utf-8")
+    assert lme._cmd_reading_check(data, None, labels, "Grok") == 2
+    assert result.read_text(encoding="utf-8") == before
+    labels.write_text(json.dumps({"labels": {"new-q": {"verdict": "ok", "why": "SECRET-WHY the question"}}}),
+                      encoding="utf-8")
+    assert lme._cmd_reading_check(data, None, labels, "Grok") == 0
+    folded = result.read_text(encoding="utf-8")
+    assert "SECRET-WHY" not in folded and "EN new-q" not in folded
+    got = json.loads(folded)
+    assert got["reading"] == {"read_by": "Grok", "n": 1, "ok": 1, "wrong": 0, "wrong_ids": []}
+    assert got["unanswered"] == {"en": 0, "ar": 1}
+
+
+def test_the_page_prints_the_published_forty_and_refuses_a_later_run_without_unanswered():
+    """A report in the published forty's shape still prints the English and
+    Arabic table, with no denominator and no target. A later run without an
+    unanswered count is refused. With the count, every rate names how many it
+    is out of, and the plan's target is met or not met for each wording."""
+    page = _page()
+    published = {"questions": 40, "sessions": 84, "overall": {
+        "en_evidence_turn": 0.85, "en_answer_session": 0.975,
+        "ar_evidence_turn": 0.875, "ar_answer_session": 0.975}}
+    text = "\n".join(page._parallel_lines(published))
+    assert "85.0 %" in text and "87.5 %" in text and "| | English | Arabic |" in text
+    assert "(of " not in text and "sample's questions" in text and "not met" not in text
+    grown = {**published, "questions": 182}
+    with pytest.raises(SystemExit, match="unanswered"):
+        page._parallel_lines(grown)
+    # Control: the same numbers, once the file counts what recall did not score.
+    report = {
+        "questions": 182, "sessions": 359, "embedding_model": "BAAI/bge-m3",
+        "translators": ["deepseek-flash", "qwen3.7-plus"],
+        "overall": {"n": 182, "en_n": 3, "en_evidence_turn": 1.0, "en_answer_session": 0.5,
+                    "ar_n": 3, "ar_evidence_turn": 1.0, "ar_answer_session": 1.0,
+                    "msa_n": 2, "msa_evidence_turn": 0.5, "msa_answer_session": 0.5},
+        "unanswered": {"en": 0, "ar": 1, "msa": 1},
+        "types": {"multi-session": {"n": 3, "en_n": 3, "en_evidence_turn": 1.0, "ar_n": 3, "ar_evidence_turn": 1.0,
+                                    "msa_n": 2, "msa_evidence_turn": 0.5}},
+        "shortfall": {"wanted": 200, "eligible": 182, "short": 18, "abstention": 6, "preference": 12,
+                      "kept_prefix": 40},
+        "deep_failed": 2,
+        "reading": {"read_by": "Grok", "ok": 2, "wrong": 1, "n": 3, "wrong_ids": ["new-q"]},
+    }
+    shown = "\n".join(page._parallel_lines(report))
+    assert "| | English | Gulf Arabic | MSA |" in shown
+    assert "100.0 % (of 3)" in shown and "50.0 % (of 2)" in shown
+    assert "18 short of 200" in shown and "Gulf Arabic 1" in shown and "MSA 1" in shown
+    assert "2 rounds' deep pass failed." in shown
+    assert "Checked by reading (Grok): 2 ok, 1 wrong, of 3 new questions." in shown
+    assert "Across several conversations (3)" in shown
+    assert "English 100.0 % is met" in shown and "Gulf Arabic 100.0 % is met" in shown
+    assert "MSA 50.0 % is not met" in shown and "within 3 points is not met" in shown
+    # Control: every wording at the target, and within 3 points, is met.
+    met = {**report, "overall": {**report["overall"], "en_evidence_turn": 0.96, "ar_evidence_turn": 0.97,
+                                 "msa_evidence_turn": 0.95}}
+    met_text = "\n".join(page._parallel_lines(met))
+    assert "not met" not in met_text and "within 3 points is met" in met_text
+    # One wording short of the target, the others inside 3 points: only that wording is not met.
+    one = {**report, "overall": {**report["overall"], "en_evidence_turn": 0.96, "ar_evidence_turn": 0.96,
+                                 "msa_evidence_turn": 0.94}}
+    one_text = "\n".join(page._parallel_lines(one))
+    assert "MSA 94.0 % is not met" in one_text and "within 3 points is met." in one_text
+    assert "within 3 points is not met" not in one_text
+    quiet = {**report, "unanswered": {"en": 0, "ar": 0, "msa": 0}, "deep_failed": 0}
+    quiet_text = "\n".join(page._parallel_lines(quiet))
+    assert "Every question was scored in every wording." in quiet_text and "deep pass" not in quiet_text
+    # A column the run did not score is not printed. The unanswered line can
+    # still name it: that count is not a rate.
+    no_msa = {**report, "overall": {k: v for k, v in report["overall"].items() if not k.startswith("msa_")}}
+    no_msa_text = "\n".join(page._parallel_lines(no_msa))
+    assert "| | English | Gulf Arabic |" in no_msa_text and "| MSA |" not in no_msa_text
+
+
+def test_the_committed_parallel_run_names_its_count_its_exclusion_and_the_missed_target():
+    """The published parallel file is the dev run: 181 measured, one left out
+    by the content filter, each wording out of 181, and the plan's target
+    not met where the rate or the spread misses it."""
+    page = _page()
+    published = json.loads((REPO / "tests" / "fixtures" / "longmemeval" / "parallel.json").read_text(encoding="utf-8"))
+    assert published["questions"] == 181 and len(published["results"]) == 181
+    assert published["left_out"]["n"] == 1
+    assert published["left_out"]["ids"] == ["561fabcd"]
+    assert published["left_out"]["ids"][0] not in {row["id"] for row in published["results"]}
+    text = "\n".join(page._parallel_lines(published))
+    assert "181 of dev's answerable questions" in text
+    assert "91.7 % (of 181)" in text and "89.5 % (of 181)" in text and "85.6 % (of 181)" in text
+    assert ("1 question was left out: the provider's content filter refused to translate one of its "
+            "conversations (561fabcd).") in text
+    assert "English 91.7 % is not met" in text
+    assert "Gulf Arabic 89.5 % is not met" in text
+    assert "MSA 85.6 % is not met" in text
+    assert "within 3 points is not met" in text
+    assert "18 short of 200" in text and "6 with no answer" in text and "12 preferences" in text
+
+
 # ── The instrument checked (the memory plan's W0) ───────────────────────────
 
 
-def _chat(lme, reasoning: str, answer: dict):
+def _chat(lme, reasoning: str, answer: dict, base_url: str = "https://api.example"):
     import httpx
 
     sent: list[dict] = []
@@ -300,7 +1039,7 @@ def _chat(lme, reasoning: str, answer: dict):
         sent.append(json.loads(request.content))
         return httpx.Response(200, json=answer)
 
-    chat = lme.Chat(model="m", base_url="https://api.example", key="k", reasoning=reasoning)
+    chat = lme.Chat(model="m", base_url=base_url, key="k", reasoning=reasoning)
     chat.client = httpx.Client(transport=httpx.MockTransport(reply))
     return chat, sent
 

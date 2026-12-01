@@ -1161,6 +1161,18 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    the multi-hop consolidation sets (all three conditions under 16 %).
    Spend: writing $3.01 (three instances written again after the crashes),
    answers about $13.6. Result: `tests/fixtures/memoryagentbench/answers.json`.
+5. **The English and Arabic parallel set** (30 Nov; translation
+   qwen3.7-plus, thinking off; the first 40 stay the set translated by
+   deepseek-flash). 6,273 calls, 5,646,970 prompt tokens and 5,980,633
+   completion tokens (about 5.6 million and 6.0 million). Dev has 182
+   answerable non-preference questions, 18 short of 200: 6 with no answer,
+   12 preferences. One question (561fabcd) was left out: the provider's
+   content filter refused to translate one of its conversations. Measured
+   on the other 181: answer shown English 91.7 % (of 181), Gulf Arabic
+   89.5 % (of 181), MSA 85.6 % (of 181). The plan's target (at least 95 %
+   each, within 3 points) is not met for any wording, and the wordings are
+   6.1 points apart. The reading check is not yet done. Result:
+   `tests/fixtures/longmemeval/parallel.json` (ids and scores).
 
 ### W10. Head to head, and the claim (L)
 
