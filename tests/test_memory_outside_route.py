@@ -224,11 +224,53 @@ def test_the_users_own_words_still_file_their_value(mem, said, value):
     ("علي", "اكتب عليها اسمي.", False),
     ("علي", "اسمي علي.", True),
     ("نور", "النورس طائر جميل.", False),
+    # A one-letter Arabic prefix ("ب", "و", "ل", "ك", "ف") is not part of the name.
+    ("دبي", "أنا ساكن بدبي.", True),
+    ("أرامكو", "أشتغل بأرامكو.", True),
+    ("قريحة", "ساكن بقريحة من سنة.", True),
+    ("الرياض", "ساكن بالرياض.", True),
+    ("بدر", "اسمي بدر.", True),
+    ("دبي", "أبي أسافر بكرة.", False),
+    ("Dubai", "I live in Dubai.", True),
+    ("Aramco", "I work at Aramco.", True),
 ])
 def test_a_value_is_held_by_whole_words_only(value, said, held):
     from kazma_core.memory.outside_source import users_words_hold
 
     assert users_words_hold(value, said) is held
+
+
+def test_a_gulf_arabic_statement_beside_a_file_is_the_users(mem):
+    from kazma_core.agent.attached_text import AttachedText, model_text
+
+    text = model_text("أنا ساكن بدبي، هذا عقد الإيجار.", AttachedText(name="lease.txt", text="عقد شقة في دبي."))
+    _deep_pass(mem, text, _users("دبي"), ["file"])
+    assert "دبي" in _user_values(mem.db)
+
+
+def _steered_turn() -> list[dict]:
+    from kazma_core.agent.steer import soft_steer_note
+
+    turn = page_turn("Read this page.", PAGE, answer="")
+    return [*turn[:-1], {"role": "user", "content": soft_steer_note("Also tell me the opening hours.")},
+            {"role": "assistant", "content": "It opens at nine."}]
+
+
+def test_a_steer_mid_turn_keeps_the_turns_reads_and_question():
+    from kazma_core.memory.consolidator import extract_turn_texts
+    from kazma_core.memory.outside_source import turn_sources
+
+    assert turn_sources(_steered_turn()) == ["page"]
+    question, answer = extract_turn_texts(_steered_turn())
+    assert question.startswith("Read this page.") and "Also tell me the opening hours." in question
+    assert "KAZMA STEER" not in question and answer == "It opens at nine."
+
+
+def test_negative_control_a_steer_read_as_a_new_question_hides_the_page(monkeypatch):
+    from kazma_core.memory.outside_source import turn_sources
+
+    monkeypatch.setattr("kazma_core.agent.steer.is_steer_note", lambda text: False)
+    assert turn_sources(_steered_turn()) == []
 
 
 def test_an_image_stamps_the_turn():

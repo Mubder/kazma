@@ -152,8 +152,26 @@ def _share(value: str, text: str) -> float:
     wanted = content_terms(value, digits=True)
     if not wanted:
         return 0.0
-    present = set(content_terms(text, digits=True))
+    present = {form for term in content_terms(text, digits=True) for form in _word_forms(term)}
     return sum(1 for word in wanted if word in present) / len(wanted)
+
+
+#: One-letter Arabic prefixes a word takes -- and, by or in, for or to, like,
+#: so: "ساكن بدبي" is Dubai, "أشتغل بأرامكو" is Aramco.
+_PROCLITICS = frozenset("وبلكف")
+
+
+def _word_forms(word: str) -> tuple[str, ...]:
+    """*word*, and for an Arabic word long enough to carry one, the word
+    without a one-letter prefix (two for "و" and another: "وبدبي"). The word
+    itself is always a form, so a name that starts with one of the letters
+    ("بدر", "لمى", "كريم") still matches itself."""
+    forms = [word]
+    if len(word) > 3 and word[0] in _PROCLITICS:
+        forms.append(word[1:])
+        if len(word) > 4 and word[0] == "و" and word[1] in _PROCLITICS:
+            forms.append(word[2:])
+    return tuple(forms)
 
 
 def _folded(text: str) -> str:
@@ -285,9 +303,14 @@ def _has_image(message: object) -> bool:
 
 def _this_turn(messages: list) -> list:
     """The messages of the conversation's last turn: its last user message
-    and what follows it (the turns before were stamped as their own)."""
+    that is not a steer note, and what follows it (the turns before were
+    stamped as their own; a steer added mid-turn is part of the turn it
+    steers, and a read before it is still the turn's)."""
+    from kazma_core.agent.steer import is_steer_note
+
     for at in range(len(messages) - 1, -1, -1):
-        if _role_and_text(messages[at])[0] == "user":
+        role, text = _role_and_text(messages[at])
+        if role == "user" and not is_steer_note(text):
             return messages[at:]
     return messages
 
@@ -379,13 +402,15 @@ def _written_alike(compact: str, text: str) -> bool:
         return False
     words = [w for w in (_compact(token) for token in _folded(text).split()) if w]
     for start in range(len(words)):
-        run = ""
-        for word in words[start:]:
-            run += word
-            if len(run) >= len(compact):
-                break
-        if run == compact:
-            return True
+        # A prefix attaches to the run's first word only ("بدار السلام").
+        for first in _word_forms(words[start]):
+            run = first
+            for word in words[start + 1:]:
+                if len(run) >= len(compact):
+                    break
+                run += word
+            if run == compact:
+                return True
     return False
 
 

@@ -785,15 +785,19 @@ episode is written: `remember_turn` asks `memory/outside_source.py`
 message on, never the conversation before it (the re-review's M-new1): a
 fenced tool result or user message, an image, a fetch call, and the turn's
 own recall note or Knowledge block (`OutsideText.noted`) -- and the episode
-keeps the kinds in `metadata_json["outside"]`
+keeps the kinds in `metadata_json["outside"]`. A steer note
+(`agent/steer.is_steer_note`) is part of the turn it steers: the turn starts
+at its last user message that is not one, and the stored question is the
+original with the steer's own words after it (`consolidator.extract_turn_texts`)
 (`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
 paths, and on a `memory_store` note. The deep pass, shown the turn before as
 context, files by that turn's stamp too (one turn back, filing only).
 Every fact of the turn's passes goes
 through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
-the user's own words hold its value (`users_words_hold`: own_words, spaces
-and marks dropped, or 60 % of its content words); a fact about the user or a
+the user's own words hold its value (`users_words_hold`: own_words, whole
+words with spaces and marks dropped, a one-letter Arabic prefix و/ب/ل/ك/ف
+set aside -- "ساكن بدبي" holds دبي -- or 60 % of its content words); a fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running
