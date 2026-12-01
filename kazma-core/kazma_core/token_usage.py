@@ -81,6 +81,19 @@ def token_counts(usage: Any) -> _TokenCounts:
     return _TokenCounts(prompt, completion, min(cached, prompt))
 
 
+def output_tokens(usage: Any) -> int | None:
+    """A call's output tokens as billed (:func:`token_counts`), or None when
+    the usage names no valid count of them: missing, not a whole number, or
+    negative. A caller that counts what it could not read says so (a usage
+    missing), never counts it as no output (the review of the Gemini fix)."""
+    if not isinstance(usage, Mapping):
+        return None
+    raw = usage["completion_tokens"] if "completion_tokens" in usage else usage.get("output_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return token_counts(usage).completion
+
+
 def cache_write_tokens(usage: Any) -> int:
     """The prompt tokens a call wrote to the provider's cache, billed over the
     input price: among the prompt's details (Model Studio's explicit cache)

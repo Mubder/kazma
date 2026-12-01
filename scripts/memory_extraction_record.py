@@ -87,10 +87,18 @@ class _Capped:
     async def chat(self, messages: object, **kwargs: object) -> object:
         import longmemeval_bench as bench
 
-        if bench.SPEND.reached:
+        model = str(getattr(self.config, "model", ""))
+        worst = bench.SPEND.worst(model, len(json.dumps(messages, ensure_ascii=False)),
+                                  int(kwargs.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
+        if not bench.SPEND.reserve(worst):
             raise RuntimeError(f"stopped at the spend limit: ${bench.SPEND.usd:.2f} of ${bench.SPEND.stop:.2f}")
-        response = await self.inner.chat(messages, **kwargs)
-        bench.SPEND.add(str(getattr(self.config, "model", "")), getattr(response, "usage", None) or {})
+        try:
+            response = await self.inner.chat(messages, **kwargs)
+        except Exception as exc:
+            bench.SPEND.settle(worst, model, None, billed_unknown=bool(getattr(exc, "transient", False))
+                               and getattr(exc, "kind", "") != "rate_limit_exhausted")
+            raise
+        bench.SPEND.settle(worst, model, getattr(response, "usage", None) or {})
         return response
 
 

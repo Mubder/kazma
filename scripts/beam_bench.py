@@ -945,7 +945,7 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
         "reader_errors": {c: sum(1 for r in results if r.get(f"{c}_reader_error")) for c in conditions},
         "judge_errors": {c: sum(1 for r in results if r.get(f"{c}_judge_error")) for c in conditions},
         "abilities": {name: part([r for r in results if r["ability"] == name]) for name in abilities},
-        "judges_agree": round(sum(agree) / len(agree), 4) if agree else None,
+        "judges_agree": round(sum(agree) / len(agree), 4) if agree else None, "judges_agree_n": len(agree),
         "kazma_block_tokens": {
             "p50": sizes[len(sizes) // 2] if sizes else 0,
             "p95": sizes[min(len(sizes) - 1, round(0.95 * (len(sizes) - 1)))] if sizes else 0,

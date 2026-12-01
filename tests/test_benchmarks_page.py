@@ -314,10 +314,11 @@ def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monke
 
     module = _page_module()
     assert module._recall_fixes() == []
-    run = {"reader": "gemini-3.8-flash", "reader_reasoning": "default", "judge": "gemini-3.8-flash",
-           "judge2": "gemini-2.5-flash", "judges_agree": 0.9,
+    run = {"reader": "gemini-2.5-flash-lite", "reader_reasoning": "default", "judge": "gemini-2.5-flash-lite",
+           "judge2": "gemini-3.1-flash-lite", "judges_agree": 0.9, "judges_agree_n": 3000,
            "conditions": ["kazma", "bm25_top10", "bm25_p50", "kazma_turn"],
-           "overall": {"n": 1540, "kazma_original": 0.5, "kazma_n": 1540, "bm25_top10_original": 0.6,
+           "overall": {"n": 1540, "kazma_original": 0.5, "kazma_n": 1540, "kazma_original_judge2": 0.52,
+                       "kazma_original_judge2_n": 1538, "bm25_top10_original": 0.6,
                        "bm25_top10_n": 1539, "bm25_p50_original": 0.4, "bm25_p50_n": 1540,
                        "kazma_turn_original": 0.55, "kazma_turn_n": 300},
            "categories": {"4": {"n": 841, "kazma_original": 0.6, "kazma_n": 841, "bm25_p50_original": 0.5,
@@ -338,7 +339,14 @@ def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monke
     assert "BM25 at Kazma's median size" in text and "Kazma's own chat turn (its fixed sample)" in text
     assert "**55.0 % (of 300)**" in text and "60.0 % (of 1539)" in text and "50.0 % (of 841)" in text
     assert "1,267 tokens median" in text and "70.0 % (of 1500)" in text and "55.0 % (of 900)" in text
-    del run["overall"]["kazma_turn_n"]
-    path.write_text(json.dumps(run), encoding="utf-8")
-    with pytest.raises(SystemExit, match="kazma_turn_n"):
-        module._recall_fixes()
+    # Each judge's rate with its own count (the review of A0: the second
+    # judge's was printed with the first judge's).
+    assert "**50.0 % (of 1540) / 52.0 % (of 1538)**" in text
+    assert "agree on 90.0 % of the 3,000 answers both judged" in text
+    for key, holder in (("kazma_turn_n", "overall"), ("kazma_original_judge2_n", "overall"),
+                        ("judges_agree_n", None), ("kazma_answer_in_shown_n", "proxies")):
+        broken = json.loads(json.dumps(run))
+        del (broken[holder] if holder else broken)[key]
+        path.write_text(json.dumps(broken), encoding="utf-8")
+        with pytest.raises(SystemExit, match=key.replace("_n", "")):
+            module._recall_fixes()

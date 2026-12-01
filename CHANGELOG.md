@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## The background bound's review fixes (2026-12-03)
+
+- A swarm task's lesson step runs before the task's result returns, so it
+  keeps the client's own 60 s again; only the chat's lesson refiner, which
+  nobody waits on, gets the 300 s background bound.
+- The bound only ever lengthens a wait: a longer configured timeout is
+  kept. Bedrock's bounded client makes one attempt, so a bounded call is
+  not retried five times.
+- An output count that is missing, not a number or negative is counted as
+  missing usage again in X's model selection, never as zero.
+- The benchmarks' `--stop-usd` is a hard stop: each call reserves its worst
+  case before it is sent. The page prints each judge's rate with its own
+  count, and the judges' agreement leaves out a verdict that was never given.
+
 ## The outside benchmarks say what each number rests on (2026-12-02)
 
 - LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer

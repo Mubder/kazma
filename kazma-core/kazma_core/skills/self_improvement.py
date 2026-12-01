@@ -283,7 +283,7 @@ Output ONLY the delta text (or NOTHING), no preamble."""
                 response = await ledgered_chat(provider, [
                     {"role": "system", "content": "You are a concise meta-learning expert."},
                     {"role": "user", "content": refiner_prompt},
-                ], work="lessons")
+                ], work="swarm_lessons")
                 # Prompt-injection guard (audit C1): the Meta-Refiner reads
                 # untrusted conversation/tool text, so a malicious input can
                 # ask it to emit an override directive. Reject any delta that
@@ -381,7 +381,7 @@ Output ONLY the delta text (or NOTHING), no preamble."""
                 response = await ledgered_chat(provider, [
                     {"role": "system", "content": "You are a concise meta-learning expert."},
                     {"role": "user", "content": refiner_prompt},
-                ], work="lessons")
+                ], work="swarm_lessons")
                 # Prompt-injection guard (audit C1) — see _analyze_success.
                 from kazma_core.safety.prompt_fence import is_override_delta
 

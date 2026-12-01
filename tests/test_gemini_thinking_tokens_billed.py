@@ -84,17 +84,22 @@ _RAW_SHOWN = {
 
 def raw_output_reads(file: str, source: str) -> list[str]:
     """Each place *source* reads a usage's ``completion_tokens`` itself
-    (``x.get("completion_tokens")``, ``x["completion_tokens"]``) instead of
-    asking ``token_counts``, which counts Gemini's thinking with it."""
+    instead of asking ``token_counts``, which counts Gemini's thinking with
+    it: ``x.get("completion_tokens")``, ``x["completion_tokens"]``, or the
+    name in a list of keys read one by one (``for k in (..., "completion_tokens"):
+    x.get(k)``, the review of the fix). A membership test or a dict key that
+    writes the name is no read."""
     found = []
     for node in ast.walk(ast.parse(source, filename=file)):
-        key = None
+        hit = False
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
                 and node.args and isinstance(node.args[0], ast.Constant)):
-            key = node.args[0].value
+            hit = node.args[0].value == "completion_tokens"
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and isinstance(node.slice, ast.Constant):
-            key = node.slice.value
-        if key == "completion_tokens":
+            hit = node.slice.value == "completion_tokens"
+        elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            hit = any(isinstance(e, ast.Constant) and e.value == "completion_tokens" for e in node.elts)
+        if hit:
             found.append(f"{file}:{node.lineno}")
     return found
 
@@ -115,3 +120,60 @@ def test_no_product_code_reads_completion_tokens_itself() -> None:
 def test_control_a_planted_raw_read_is_found() -> None:
     planted = "def f(usage):\n    return usage.get('completion_tokens', 0) + usage['completion_tokens']\n"
     assert raw_output_reads("planted.py", planted) == ["planted.py:2", "planted.py:2"]
+    by_name = "KEYS = ('prompt_tokens', 'completion_tokens')\ndef f(u):\n    return sum(u.get(k) for k in KEYS)\n"
+    assert raw_output_reads("planted.py", by_name) == ["planted.py:1"]
+    written = "def f(u):\n    return 'completion_tokens' in u and {'completion_tokens': 1}\n"
+    assert raw_output_reads("planted.py", written) == []
+
+
+def test_a_recording_counts_geminis_thinking_as_its_output() -> None:
+    """The extraction recorder's usage (``memory/benchmark._CapturingClient``)
+    sums the output as billed. Control: the raw completion alone."""
+    import asyncio
+
+    from kazma_core.llm_provider import LLMResponse
+    from kazma_core.memory import benchmark
+
+    class _Gemini:
+        async def chat(self, messages, **_kw):
+            return LLMResponse(content="{}", model="m", usage=dict(GEMINI))
+
+    usage = benchmark._empty_usage()
+    capture = benchmark._CapturingClient(_Gemini(), usage)
+    asyncio.run(capture.chat([{"role": "user", "content": "x"}]))
+    assert (usage["completion_tokens"], usage["reasoning_tokens"]) == (142, 129)
+    assert GEMINI["completion_tokens"] == 13  # what the old sum kept
+
+
+@pytest.mark.parametrize("bad", [None, "40", -5, True])
+def test_an_unreadable_output_count_is_missing_not_zero(bad, monkeypatch) -> None:
+    """X's model selection counts what it cannot read as a usage missing
+    (``missing_usage``), never as no output: ``usage_complete`` would say
+    true. Gemini's valid count is read with its thinking. Control: the
+    fix's first form counted these as 0."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from kazma_core.token_usage import output_tokens
+    from kazma_core.x_api.model_selection import current_x_usage, x_chat, x_model_scope
+
+    assert output_tokens({"completion_tokens": bad, "prompt_tokens": 1}) is None
+    assert output_tokens(GEMINI) == 142 and output_tokens({}) is None
+
+    def registry(usage):
+        class Client:
+            async def chat(self, messages, **kwargs):
+                return SimpleNamespace(content="draft", usage=usage)
+
+        return type("Registry", (), {"get_client": lambda self: Client()})()
+
+    async def run(usage):
+        monkeypatch.setattr("kazma_core.model_registry.get_model_registry", lambda: registry(usage))
+        async with x_model_scope():
+            await x_chat("drafting", [{"role": "user", "content": "brief"}], max_tokens=100)
+            return current_x_usage()
+
+    held = asyncio.run(run({"prompt_tokens": 1, "completion_tokens": bad}))
+    assert (held["missing_usage"], held["output_tokens"]) == (1, 0)
+    held = asyncio.run(run(dict(GEMINI)))
+    assert (held["missing_usage"], held["output_tokens"]) == (0, 142)

@@ -332,13 +332,12 @@ def genai_chat_span(
 
 
 def _output_tokens(usage: Any) -> int | None:
-    """The output tokens of a usage, or None when it names none (the span
-    leaves the attribute out). Read by ``token_counts``, the one reading."""
-    if not isinstance(usage, dict) or not ("completion_tokens" in usage or "output_tokens" in usage):
-        return None
-    from kazma_core.token_usage import token_counts
+    """The output tokens of a usage, or None when it names no valid count or
+    none (the span leaves the attribute out). Read by ``token_usage``, the
+    one reading."""
+    from kazma_core.token_usage import output_tokens
 
-    return token_counts(usage).completion or None
+    return output_tokens(usage) or None
 
 
 def record_chat_response(span: Any, response: Any) -> None:

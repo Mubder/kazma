@@ -116,6 +116,8 @@ class BedrockProvider(LLMProvider):
         from kazma_core.call_bounds import CONNECT_S, current_bound
 
         bound = current_bound()
+        if bound is not None and bound.timeout_s is None:
+            bound = None  # a caller waits: the client it always had
         if bound is None and self._client is not None:
             return self._client
         if bound is not None and bound.timeout_s in self._bounded:
@@ -131,9 +133,14 @@ class BedrockProvider(LLMProvider):
                 return self._client
             from botocore.config import Config  # type: ignore
 
+            # The bound only lengthens a wait (a configured timeout longer than
+            # it is kept), and one attempt: botocore retries a read timeout
+            # by default, which would multiply the bound (the review of B1).
             client = boto3.client(
                 _SERVICE, region_name=self._region,
-                config=Config(read_timeout=bound.timeout_s, connect_timeout=CONNECT_S), **self._credentials,
+                config=Config(read_timeout=max(float(bound.timeout_s), float(self.config.timeout)),
+                              connect_timeout=CONNECT_S, retries={"max_attempts": 1, "mode": "standard"}),
+                **self._credentials,
             )
         except Exception as exc:  # noqa: BLE001
             logger.error("[Bedrock] could not create boto3 client: %s", exc)

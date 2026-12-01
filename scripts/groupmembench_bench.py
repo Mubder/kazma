@@ -799,6 +799,8 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
             out[condition] = rate(rows, condition)
             if judge2:
                 out[f"{condition}_judge2"] = rate(rows, f"{condition}_judge2")
+                # The second judge's rate is out of its own verdicts.
+                out[f"{condition}_judge2_n"] = sum(1 for row in rows if row.get(f"{condition}_judge2") is not None)
         return out
 
     kinds = [kind for kind in QUESTION_TYPES if any(row["category"] == kind for row in results)]
@@ -809,7 +811,7 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
     unanswered = {condition: sum(1 for row in results if row.get(condition) is None) for condition in conditions}
     return {"overall": part(results), "unanswered": unanswered,
             "categories": {kind: part([row for row in results if row["category"] == kind]) for kind in kinds},
-            "judges_agree": round(sum(agree) / len(agree), 4) if agree else None,
+            "judges_agree": round(sum(agree) / len(agree), 4) if agree else None, "judges_agree_n": len(agree),
             "kazma_block_tokens": {"p50": sizes[len(sizes) // 2] if sizes else 0,
                                    "p95": sizes[min(len(sizes) - 1, round(0.95 * (len(sizes) - 1)))] if sizes else 0}}
 

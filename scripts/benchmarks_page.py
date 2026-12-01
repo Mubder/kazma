@@ -1551,11 +1551,21 @@ def _fidelity(data: dict) -> list[str]:
 #: (title, result file, the key its groups are under, the suffix of its rate
 #: keys): printed in this order when the file is committed.
 RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
-    ("LongMemEval-S, dev 200", LONGMEMEVAL / "answers_dev_a1.json", "types", ""),
-    ("LoCoMo (original answers)", ROOT / "tests" / "fixtures" / "locomo" / "answers_a1.json", "categories",
-     "_original"),
-    ("MemoryAgentBench", ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
-    ("BEAM 100K", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json", "abilities", ""),
+    ("LongMemEval-S, dev 200, before the fixes (A1)", LONGMEMEVAL / "answers_dev_a1.json", "types", ""),
+    ("LoCoMo (original answers), before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_a1.json", "categories", "_original"),
+    ("MemoryAgentBench, before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
+    ("BEAM 100K, before the fixes (A1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json",
+     "abilities", ""),
+    ("LongMemEval-S, the report split's one look, after the fixes (D1)", LONGMEMEVAL / "answers_report_d1.json",
+     "types", ""),
+    ("LoCoMo (original answers), after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_d1.json", "categories", "_original"),
+    ("MemoryAgentBench, after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_d1.json", "sets", ""),
+    ("BEAM 100K, after the fixes (D1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_d1.json",
+     "abilities", ""),
 )
 _FIXES_NAMES = {
     "kazma": "Kazma's recall",
@@ -1585,11 +1595,15 @@ def _fixes_cell(row: dict, c: str, suffix: str, where: str) -> str:
     if isinstance(n, bool) or not isinstance(n, int):
         raise SystemExit(f"{where}: {key} is printed with no count of the questions it is out of ({c}_n); "
                          "run its harness's answer again")
-    cell = _pct(row[key])
+    cell = f"{_pct(row[key])} (of {n})"
     second = row.get(f"{key}_judge2")
     if second is not None:
-        cell += f" / {_pct(second)}"
-    return f"{cell} (of {n})"
+        n2 = row.get(f"{key}_judge2_n")
+        if isinstance(n2, bool) or not isinstance(n2, int):
+            raise SystemExit(f"{where}: {key}_judge2 is printed with no count of the second judge's verdicts "
+                             f"({key}_judge2_n); run its harness's answer again")
+        cell += f" / {_pct(second)} (of {n2})"
+    return cell
 
 
 def _fixes_proxies(proxies: dict, where: str) -> list[str]:
@@ -1609,9 +1623,12 @@ def _fixes_proxies(proxies: dict, where: str) -> list[str]:
             cells.append("does not apply" if not n else f"{_pct(rate)} (of {n})")
         lines.append(f"| {_FIXES_NAMES[c]} | " + " | ".join(cells) + " |")
     if proxies.get("kazma_answer_in_shown") is not None:
+        n = proxies.get("kazma_answer_in_shown_n")
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise SystemExit(f"{where}: kazma_answer_in_shown has no count of the questions it applies to")
         lines.append("")
         lines.append(f"The answer's text in the memories Kazma's recall showed, read whole: "
-                     f"{_pct(proxies['kazma_answer_in_shown'])} (of {proxies.get('kazma_answer_in_shown_n', 0)}); "
+                     f"{_pct(proxies['kazma_answer_in_shown'])} (of {n}); "
                      "against its block above, the difference is what the block cut.")
     return lines
 
@@ -1647,9 +1664,11 @@ def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> lis
                      f"{turn.get('calls_mean', 0)} model calls and {turn.get('tool_requests_mean', 0)} tool "
                      f"requests a question, {turn.get('seconds_p50', 0)} s median.")
     agree = a.get("judges_agree")
-    agree = agree.get("overall") if isinstance(agree, dict) else agree
+    agree, agree_n = (agree.get("overall"), agree.get("n")) if isinstance(agree, dict) else (agree, a.get("judges_agree_n"))
     if agree is not None:
-        lines.append(f"The two judges agree on {_pct(agree)} of the answers.")
+        if isinstance(agree_n, bool) or not isinstance(agree_n, int):
+            raise SystemExit(f"{where}: judges_agree is printed with no count of the answers both judges judged")
+        lines.append(f"The two judges agree on {_pct(agree)} of the {agree_n:,} answers both judged.")
     lines += _fixes_proxies(a.get("proxies") or {}, where)
     return [*lines, ""]
 
@@ -1659,10 +1678,12 @@ def _recall_fixes() -> list[str]:
     present = [(title, path, groups, suffix) for title, path, groups, suffix in RECALL_FIXES_RUNS if path.is_file()]
     if not present:
         return []
-    lines = ["## The recall fixes' measures, on the Gemini reader {#recall-fixes}", "",
-             "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), on gemini-3.8-flash as "
-             "the reader with two judges two generations apart. They are not compared with the Qwen numbers "
-             "above: the reader changed. Every rate says the questions it is out of.", ""]
+    lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
+             "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
+             "two judges its line names (a cheaper reader than W9's, the owner's budget). Scores from this reader "
+             "are not comparable to W9's Qwen numbers above: the comparison is before the fixes against after, on "
+             "the same reader and judges. Every rate says the questions it is out of; spend is at list prices from "
+             "third-party price lists, not the billed amount.", ""]
     for title, path, groups, suffix in present:
         lines += _fixes_run(title, json.loads(path.read_text(encoding="utf-8")), groups, suffix,
                             str(path.relative_to(ROOT)))

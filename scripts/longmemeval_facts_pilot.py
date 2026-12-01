@@ -195,11 +195,43 @@ class SpendLimitError(RuntimeError):
 
 class Spend:
     """What a run's replies cost at *prices* (USD per million tokens: cache
-    hit, cache miss, output), and the most it may spend. With no prices it
-    counts nothing and stops nothing."""
+    hit, cache miss, output), and the most it may spend, a hard stop: a call
+    reserves its worst case before it is sent (:meth:`reserve`) and settles
+    to what was billed (:meth:`settle`), so the workers' calls in flight
+    never pass it together; a failure that may have been billed is charged
+    its reservation (the review of A0). With no prices it counts nothing and
+    stops nothing."""
+
+    #: Characters a prompt token holds, at the fewest: the worst case's.
+    CHARS_PER_TOKEN = 2.0
 
     def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
-        self.prices, self.stop, self.usd = prices, stop, 0.0
+        self.prices, self.stop, self.usd, self.reserved = prices, stop, 0.0, 0.0
+        self._lock = threading.Lock()
+
+    def worst(self, messages: Any, max_tokens: int) -> float:
+        """The most one call can cost: its prompt uncached and its whole
+        output limit."""
+        if self.prices is None:
+            return 0.0
+        _hit, miss, out = self.prices
+        chars = len(json.dumps(messages, ensure_ascii=False))
+        return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
+
+    def reserve(self, amount: float) -> bool:
+        with self._lock:
+            if self.stop is not None and self.usd + self.reserved + amount > self.stop:
+                return False
+            self.reserved += amount
+            return True
+
+    def settle(self, amount: float, usage: Any = None, *, billed_unknown: bool = False) -> None:
+        with self._lock:
+            self.reserved = max(0.0, self.reserved - amount)
+            if not usage and billed_unknown:
+                self.usd += amount
+        if usage:
+            self.add(usage)
 
     def add(self, usage: Any) -> None:
         if self.prices is None:
@@ -207,11 +239,12 @@ class Spend:
         from kazma_core.token_usage import token_counts
 
         n, (hit, miss, out) = token_counts(usage), self.prices
-        self.usd += (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
+        with self._lock:
+            self.usd += (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
 
     @property
     def reached(self) -> bool:
-        return self.stop is not None and self.usd >= self.stop
+        return self.stop is not None and self.usd + self.reserved >= self.stop
 
 
 #: The provider's content-filter refusals the running task met (an
@@ -309,12 +342,18 @@ class CachedModel:
             if entry is not None:
                 entry.update(content=self.replies[key], key=key)
             return LLMResponse(content=self.replies[key], model=self.config.model)
-        if self.spend.reached:
+        worst = self.spend.worst(messages, int(kw.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
+        if not self.spend.reserve(worst):
             raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
         started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
+            # A failure the client calls transient (a timeout, a dropped
+            # connection, a 5xx) may have been billed: charged its
+            # reservation. A rate limit was not billed.
+            self.spend.settle(worst, None, billed_unknown=bool(getattr(exc, "transient", False))
+                              and getattr(exc, "kind", "") != "rate_limit_exhausted")
             self._timed({"ok": False, "seconds": round(time.monotonic() - started, 2),
                          "kind": str(getattr(exc, "kind", "") or type(exc).__name__),
                          "transient": bool(getattr(exc, "transient", False))})
@@ -329,8 +368,8 @@ class CachedModel:
         self._timed({"ok": True, "seconds": round(time.monotonic() - started, 2), "prompt": counts.prompt,
                      "cached": counts.cached, "output": counts.completion,
                      "reasoning": int(details.get("reasoning_tokens") or 0) if isinstance(details, dict) else 0})
+        self.spend.settle(worst, usage)
         with self.lock:
-            self.spend.add(usage)
             self.usage["calls"] += 1
             self.usage["prompt"] += counts.prompt
             self.usage["cached"] += counts.cached

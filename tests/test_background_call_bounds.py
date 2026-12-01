@@ -375,7 +375,61 @@ def test_every_work_has_a_level_and_a_bound_under_the_ceiling() -> None:
     for work, bound in call_bounds.BOUNDS.items():
         assert bound.work == work
         assert bound.reasoning in call_bounds.LEVELS
-        assert call_bounds.PERSON_WAITS_S < bound.timeout_s <= call_bounds.CEILING_S
+        # None: something waits on the call, so the client's own bound.
+        assert bound.timeout_s is None or call_bounds.PERSON_WAITS_S < bound.timeout_s <= call_bounds.CEILING_S
+    assert call_bounds.BOUNDS["swarm_lessons"].timeout_s is None
+
+
+# ── The review of B1 (2 Dec) ────────────────────────────────────────────────
+
+
+def test_a_swarm_tasks_lesson_step_keeps_the_clients_own_bound(wire, monkeypatch, ledger) -> None:
+    """The swarm runs its lesson step inline, before the task's result
+    returns and inside its watchdog's budget: 300 s a worker could reap a
+    task whose workers succeeded. It keeps the client's own 60 s; the chat's
+    lesson refiner, which nobody waits on, keeps the background bound."""
+    from kazma_core.skills import self_improvement
+
+    provider = wire(_Provider("NOTHING"))
+    client = _openai_client("deepseek")
+    monkeypatch.setattr(self_improvement, "_llm_for_delta", lambda: client)
+    si = self_improvement.SelfImprovementSkill(enabled=True)
+
+    class _Stage:
+        role = worker_name = "writer"
+        status, output, error, duration_ms = "completed", "done", "", 10.0
+
+    try:
+        asyncio.run(si.analyze(worker_name="writer", task="t", stages=[_Stage()], status="completed"))
+    except Exception:  # noqa: BLE001 - only the request's bound is read here
+        pass
+    assert provider.requests, "the lesson step made no model call"
+    assert {provider.read_bound(r) for r in provider.requests} == {call_bounds.PERSON_WAITS_S}
+
+    # The chat's refiner, through the same client and transport.
+    provider.requests.clear()
+    try:
+        asyncio.run(llm_ledger.ledgered_chat(client, [{"role": "user", "content": "x"}], work="lessons"))
+    except Exception:  # noqa: BLE001 - the slow provider answers a 300 s bound only
+        pass
+    seen = [provider.read_bound(r) for r in provider.requests]
+    assert seen == [call_bounds.BACKGROUND_S]
+
+
+def test_a_configured_bound_longer_than_the_works_is_kept(wire) -> None:
+    """The bound only lengthens a wait: a client configured past it keeps its
+    own (an install's ``llm.timeout`` of 900 s), one shorter is lengthened."""
+    provider = wire(_Provider(json.dumps({"beliefs": []})))
+    _name, base_url, model = _ENDPOINTS["deepseek"]
+    long_client = LLMProvider(LLMConfig(base_url=base_url, api_key="demo-provider-key", model=model, timeout=900))
+
+    async def call(client: LLMProvider) -> None:
+        with call_bounds.bound_call("deep_pass"):
+            await client.chat([{"role": "user", "content": "x"}])
+
+    asyncio.run(call(long_client))
+    asyncio.run(call(_openai_client("deepseek")))
+    assert [provider.read_bound(r) for r in provider.requests] == [900.0, call_bounds.BACKGROUND_S]
 
 
 # Every style the registry builds, as build_client builds it: the style's
@@ -461,6 +515,9 @@ def test_bedrock_builds_its_background_client_with_the_bound(monkeypatch) -> Non
     assert built[0] is None  # a person's call: the client it always had
     assert built[1].read_timeout == call_bounds.BACKGROUND_S
     assert built[1].connect_timeout == call_bounds.CONNECT_S
+    # One attempt: botocore retries a read timeout by default, which would
+    # make one bounded call five (the review of B1).
+    assert built[1].retries == {"max_attempts": 1, "mode": "standard"}
 
 
 def test_control_a_style_that_drops_the_hook_is_found() -> None:

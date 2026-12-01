@@ -68,10 +68,12 @@ LEVELS = ("default", "off", "low", "high", "max")
 
 @dataclass(frozen=True)
 class CallBound:
-    """The bound one kind of work's model calls get."""
+    """The bound one kind of work's model calls get. ``timeout_s`` None is
+    the client's own bound: something waits on the call (a swarm task's
+    result), so it is not background work."""
 
     work: str
-    timeout_s: float
+    timeout_s: float | None
     reasoning: str = "default"
 
 
@@ -84,8 +86,14 @@ BOUNDS: dict[str, CallBound] = {
     "deep_pass": CallBound("deep_pass", BACKGROUND_S),
     # The weekly summaries and their roll-ups (``topic_summaries``).
     "summaries": CallBound("summaries", BACKGROUND_S),
-    # The lesson refiner (``skills/self_improvement``).
+    # The lesson refiner after a chat turn (``skills/self_improvement``,
+    # ``analyze_and_apply_chat_turn``): nobody waits on it.
     "lessons": CallBound("lessons", BACKGROUND_S),
+    # A swarm task's lesson step (``SelfImprovement.analyze``): the swarm
+    # runs it inline, before the task's result returns and inside its
+    # watchdog's budget, so it keeps the client's own bound, as before B1
+    # (the review of B1: 300 s a worker could reap a finished task).
+    "swarm_lessons": CallBound("swarm_lessons", None),
     # The V1 backfill (``memory/backfill_v2``).
     "backfill": CallBound("backfill", BACKGROUND_S),
 }
@@ -127,7 +135,7 @@ def request_timeout() -> dict[str, float | None] | None:
     """httpx's per-request timeout for the call being made, as a request's
     ``extensions["timeout"]`` holds it; None outside a bound."""
     bound = _CURRENT.get()
-    if bound is None:
+    if bound is None or bound.timeout_s is None:
         return None
     import httpx
 
@@ -138,10 +146,20 @@ async def bound_request(request: Any) -> None:
     """httpx request hook: give *request* the call's bound. Every client
     style builds its ``httpx.AsyncClient`` with it
     (``event_hooks={"request": [bound_request]}``); a request sent outside a
-    bound keeps the client's own timeout."""
+    bound keeps the client's own timeout. The bound only ever lengthens a
+    wait: a client configured longer than it (``llm.timeout``) keeps its own,
+    and a wait with no limit (None) keeps none (the review of B1)."""
     timeout = request_timeout()
-    if timeout is not None:
-        request.extensions["timeout"] = timeout
+    if timeout is None:
+        return
+    held = request.extensions.get("timeout") or {}
+    merged = {}
+    for key, bound in timeout.items():
+        own = held.get(key, bound) if isinstance(held, dict) else bound
+        merged[key] = None if own is None or bound is None else max(float(own), float(bound))
+    if isinstance(held, dict) and "connect" in held:
+        merged["connect"] = held["connect"]
+    request.extensions["timeout"] = merged
 
 
 def call_reasoning(asked: str | None) -> str | None:

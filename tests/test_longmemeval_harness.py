@@ -1656,3 +1656,95 @@ def test_a_verdict_is_read_under_the_name_its_judge_asked(lme):
     assert beam_bench.score_of(entry, "gemini-3.8-flash") == 1.0
     q = {"changed": False}
     assert locomo_bench.verdict({"judged": {"original": held}}, q, "original", "gemini-3.8-flash") is True
+
+
+def test_a_missing_second_verdict_is_left_out_of_the_agreement(lme):
+    """A run capped by --stop-usd can leave an answer with no second
+    verdict: it is no verdict, never a "no" counted as a disagreement.
+    Control: two given verdicts that differ are a disagreement."""
+    entry = {"hypothesis": "h", "judged": {"plus": {"verdict": "yes"}}}
+    row = lme.condition_columns(entry, "kazma", "plus", "flash")
+    assert row["kazma"] is True and row["kazma_judge2"] is None
+    agree = lme.judges_agree([{"kazma": True, **{k: v for k, v in row.items() if k != "kazma"}},
+                              {"kazma": True, "kazma_judge2": False}])
+    assert (agree["overall"], agree["n"]) == (0.0, 1)
+
+
+def test_the_spend_stop_is_hard_for_calls_in_flight(lme, monkeypatch):
+    """--stop-usd is the owner's hard cap (the review of A0). Every attempt
+    reserves its worst case before it is sent: a second call in flight past
+    the stop is never sent; a dropped connection (maybe billed) is charged its
+    reservation; a refused request is not. Control: checking the spend only
+    after a call, as before, sends both."""
+    import httpx
+
+    cap = lme.SpendCap(stop=0.01)
+    worst = cap.worst("gemini-2.5-flash-lite", 2_000, 16_384)
+    assert 0.006 < worst < 0.01
+    assert cap.reserve(worst) is True and cap.reserve(worst) is False  # the second call in flight
+    cap.settle(worst, "gemini-2.5-flash-lite", {"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010})
+    assert abs(cap.usd - (1000 * 0.10 + 10 * 0.40) / 1e6) < 1e-12 and cap.reserved == 0.0
+    assert cap.reserve(worst) is True
+    cap.settle(worst, "gemini-2.5-flash-lite", None, billed_unknown=True)
+    assert cap.usd > worst and cap.reached is False
+
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap(stop=1.0))
+    sent: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        if len(sent) == 1:
+            raise httpx.ReadTimeout("dropped", request=request)
+        return httpx.Response(400, json={"error": {"message": "bad request"}})
+
+    chat = lme.Chat(model="gemini-2.5-flash-lite", base_url="https://aiplatform.googleapis.com/v1/projects/p/"
+                    "locations/global/endpoints/openapi", key="demo-provider-key",
+                    headers={"x-goog-api-key": "demo-provider-key"})
+    chat.client = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(lme.time, "sleep", lambda _s: None)
+    text, usage = chat.ask("q" * 200, max_tokens=50)
+    one = lme.SPEND.worst("gemini-2.5-flash-lite", 200, 50)
+    assert usage == {"error": 400} and len(sent) == 2
+    assert abs(lme.SPEND.usd - one) < 1e-12 and lme.SPEND.reserved == 0.0  # the drop charged, the 400 not
+
+
+def test_a_writes_spend_stop_is_hard_for_calls_in_flight(lme, tmp_path):
+    """The writes' cap (``pilot.Spend`` through ``CachedModel``): a call
+    reserves its worst case before it is sent, so two workers' calls never
+    pass the stop together. Control: the second call is refused before the
+    provider is asked."""
+    import asyncio
+    import sys
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import longmemeval_facts_pilot as pilot
+    finally:
+        sys.path.pop(0)
+    from kazma_core.llm_provider import LLMResponse
+
+    asked: list[int] = []
+    gate = asyncio.Event()
+
+    class _Slow:
+        config = type("C", (), {"model": "m", "max_tokens": 16384})()
+
+        async def chat(self, messages, **_kw):
+            asked.append(1)
+            await gate.wait()
+            return LLMResponse(content="{}", model="m", usage={"prompt_tokens": 10, "completion_tokens": 2})
+
+    spend = pilot.Spend((0.025, 0.25, 1.50), stop=0.03)
+    model = pilot.CachedModel(_Slow(), tmp_path / "replies-m.jsonl", spend)
+
+    async def two() -> list:
+        first = asyncio.ensure_future(model.chat([{"role": "user", "content": "a"}]))
+        await asyncio.sleep(0)
+        second = asyncio.ensure_future(model.chat([{"role": "user", "content": "b"}]))
+        await asyncio.sleep(0)
+        gate.set()
+        return await asyncio.gather(first, second, return_exceptions=True)
+
+    first, second = asyncio.run(two())
+    assert isinstance(second, pilot.SpendLimitError) and len(asked) == 1
+    assert first.content == "{}" and spend.reserved == 0.0

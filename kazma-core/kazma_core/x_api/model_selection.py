@@ -378,13 +378,13 @@ async def x_chat(role: str, messages: list[dict[str, Any]], *, max_tokens: int, 
                                          timeout=min(remaining, limits["chat_timeout_seconds"]))
         completed = True
         usage = getattr(response, "usage", None)
-        # The one reading (token_counts): Gemini's thinking is beside its
-        # completion and billed as output. A usage naming no output is missing.
-        from kazma_core.token_usage import token_counts
+        # The one reading (token_usage): Gemini's thinking is beside its
+        # completion and billed as output. A usage naming no valid output
+        # count (missing, null, text, negative) is missing, never 0.
+        from kazma_core.token_usage import output_tokens
 
-        output = (token_counts(usage).completion if isinstance(usage, dict)
-                  and ("completion_tokens" in usage or "output_tokens" in usage) else None)
-        if type(output) is int and output >= 0:
+        output = output_tokens(usage)
+        if output is not None:
             session.output_tokens += output
         else:
             session.missing_usage += 1

@@ -621,6 +621,8 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
                 out[f"{c}_{gold}"] = rate(rows, f"{c}_{gold}")
                 if judge2:
                     out[f"{c}_{gold}_judge2"] = rate(rows, f"{c}_{gold}_judge2")
+                    # The second judge's rate is out of its own verdicts.
+                    out[f"{c}_{gold}_judge2_n"] = sum(1 for r in rows if r.get(f"{c}_{gold}_judge2") is not None)
         return out
 
     cats = sorted({r["category"] for r in results})
@@ -630,7 +632,7 @@ def summarise(results: list[dict[str, Any]], conditions: tuple[str, ...], judge2
     unanswered = {c: sum(1 for r in results if r.get(f"{c}_original") is None) for c in conditions}
     return {"overall": part(results), "unanswered": unanswered, "categories": {str(c): part([r for r in results if r["category"] == c])
                                                      for c in cats},
-            "judges_agree": round(sum(agree) / len(agree), 4) if agree else None,
+            "judges_agree": round(sum(agree) / len(agree), 4) if agree else None, "judges_agree_n": len(agree),
             "kazma_block_tokens": {"p50": sizes[len(sizes) // 2] if sizes else 0,
                                    "p95": sizes[min(len(sizes) - 1, round(0.95 * (len(sizes) - 1)))] if sizes else 0}}
 

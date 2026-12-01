@@ -1077,14 +1077,54 @@ PRICES: dict[str, tuple[float, float, float]] = {
 
 class SpendCap:
     """What one answer run's new calls cost at :data:`PRICES`, and the most
-    it may spend (``--stop-usd``). Past it, no call is made: the question is
-    left unasked, asked again on the next run. Thread-safe."""
+    it may spend (``--stop-usd``), a hard stop: every call reserves its worst
+    case (:meth:`worst`: its prompt and its whole output limit) before it is
+    sent and settles to what was billed after (:meth:`settle`), so calls in
+    flight on several workers never pass the stop together; an attempt that
+    may have been billed with no usage to read (a dropped connection, a
+    timeout) is charged its reservation (the review of A0). Past the stop
+    no call is made: the question is left unasked, asked again on the next
+    run. Thread-safe."""
+
+    #: Characters a prompt token holds, at the fewest (Arabic, numbers):
+    #: the worst case is priced from it.
+    CHARS_PER_TOKEN = 2.0
 
     def __init__(self, stop: float | None = None) -> None:
         import threading
 
-        self.stop, self.usd, self.calls = stop, 0.0, 0
+        self.stop, self.usd, self.calls, self.reserved = stop, 0.0, 0, 0.0
         self._lock = threading.Lock()
+
+    def worst(self, model: str, prompt_chars: int, max_tokens: int) -> float:
+        """The most one call of *model* can cost: its prompt, every token
+        uncached, and its whole output limit."""
+        price = self.price(model)
+        if price is None:
+            return 0.0
+        _hit, miss, out = price
+        return (prompt_chars / self.CHARS_PER_TOKEN * miss + max_tokens * out) / 1_000_000
+
+    def reserve(self, amount: float) -> bool:
+        """Hold *amount* for a call about to be sent; False past the stop."""
+        with self._lock:
+            if self.stop is not None and self.usd + self.reserved + amount > self.stop:
+                return False
+            self.reserved += amount
+            return True
+
+    def settle(self, amount: float, model: str, usage: dict[str, Any] | None, *,
+               billed_unknown: bool = False) -> None:
+        """Release a reservation: the call's billed cost when it answered,
+        the whole reservation when it may have been billed unseen, nothing
+        when the provider refused it."""
+        with self._lock:
+            self.reserved = max(0.0, self.reserved - amount)
+            if not usage and billed_unknown:
+                self.usd += amount
+                self.calls += 1
+        if usage:
+            self.add(model, usage)
 
     @staticmethod
     def price(model: str) -> tuple[float, float, float] | None:
@@ -1112,13 +1152,23 @@ class SpendCap:
             self.calls += int(usage.get("calls", 1))
             self.usd += ((prompt - cached) * miss + cached * hit + billed * out) / 1_000_000
 
+    def charge(self, amount: float) -> None:
+        """Count *amount* as spent: calls that may have been billed unseen."""
+        with self._lock:
+            self.usd += amount
+
     @property
     def reached(self) -> bool:
-        return self.stop is not None and self.usd >= self.stop
+        return self.stop is not None and self.usd + self.reserved >= self.stop
 
 
 #: The answer run's cap (``--stop-usd``); none unless a command sets one.
 SPEND = SpendCap()
+#: Kazma's own turn's worst case: its calls (three tool rounds and the
+#: answer) and the longest prompt one may send (the base prompt, the block,
+#: tool results), in characters.
+TURN_WORST_CALLS = 4
+TURN_WORST_PROMPT_CHARS = 120_000
 
 
 def billed_output(usage: dict[str, Any]) -> int:
@@ -1154,9 +1204,10 @@ def open_spend_cap(stop: float | None, models: list[str | None]) -> bool:
 
 def say_spend() -> dict[str, Any]:
     """The run's spend line for its result and its log."""
-    out = {"calls_priced": SPEND.calls, "usd_list_price": round(SPEND.usd, 4), "stop_usd": SPEND.stop}
-    print(f"spend this run: ${SPEND.usd:.2f} over {SPEND.calls} priced calls"
-          + (f" (stop ${SPEND.stop:.2f})" if SPEND.stop is not None else ""), flush=True)
+    out = {"calls_priced": SPEND.calls, "usd_list_price": round(SPEND.usd, 4), "stop_usd": SPEND.stop,
+           "stop": "hard: each call reserved its worst case before it was sent"}
+    print(f"spend this run: ${SPEND.usd:.2f} over {SPEND.calls} priced calls at list prices"
+          + (f" (hard stop ${SPEND.stop:.2f})" if SPEND.stop is not None else ""), flush=True)
     return out
 
 
@@ -1310,10 +1361,12 @@ class Chat:
         import httpx
         from kazma_core.llm_provider import content_refusal
 
-        if SPEND.reached:
-            # The run's cap: no call, the question asked again next run.
-            return "", {"error": "spend_limit"}
+        # Every attempt reserves its worst case first: past the run's hard
+        # stop no call is sent, the question asked again next run.
+        worst = SPEND.worst(self.model, len(prompt), max_tokens)
         for attempt in range(5):
+            if not SPEND.reserve(worst):
+                return "", {"error": "spend_limit"}
             if self.qwen and self.reasoning == "off":
                 body.pop("thinking", None)
                 body["enable_thinking"] = False
@@ -1330,11 +1383,15 @@ class Chat:
                 # A dropped connection ("Server disconnected without sending
                 # a response", 23 Nov) is tried again like a 5xx; past the
                 # tries it is a refused call, asked again on the next run --
-                # it ended a 200-question run in its judging.
+                # it ended a 200-question run in its judging. It may have
+                # been billed: charged its reservation.
+                SPEND.settle(worst, self.model, None, billed_unknown=True)
                 if attempt < 4:
                     time.sleep(15 * (attempt + 1))
                     continue
                 return "", {"error": "transport"}
+            if reply.status_code >= 400:
+                SPEND.settle(worst, self.model, None)  # refused: not billed
             if (not self.qwen and reply.status_code == 400 and self.thinking_off
                     and "thinking" in reply.text.lower()):
                 self.thinking_off = False
@@ -1367,7 +1424,7 @@ class Chat:
             # is said, never taken for the reader's whole answer.
             if choice.get("finish_reason") == "length":
                 usage["cut_at_limit"] = 1
-            SPEND.add(self.model, usage)
+            SPEND.settle(worst, self.model, usage)
             # A thinking model cut inside its thinking sends a choice with no
             # message (Gemini, 2026-12-02): an empty answer, cut.
             return str((choice.get("message") or {}).get("content") or "").strip(), usage
@@ -1502,7 +1559,10 @@ def condition_columns(entry: dict[str, Any], condition: str, judge: str, judge2:
     elif (entry.get("reader_usage") or {}).get("cut_at_limit"):
         out[f"{condition}_cut"] = True
     if judge2:
-        out[f"{condition}_judge2"] = _says_yes(verdict_of(entry, judge2))
+        # A verdict the second judge never gave is no verdict, never a "no":
+        # it is left out of the judges' agreement (the review of A0).
+        second = verdict_of(entry, judge2)
+        out[f"{condition}_judge2"] = None if second is None else _says_yes(second)
     if condition == TURN and entry.get("reader_usage"):
         out.update(turn_row(entry))
     return out
@@ -1806,7 +1866,10 @@ def ask_turns(asks: list[dict[str, Any]], cache: dict[str, Any], save: Callable[
             _fresh_entry(entry, identity)
             if "hypothesis" in entry:
                 continue
-            if SPEND.reached:
+            # A turn reserves the worst of its calls (rounds + 1, each a long
+            # prompt and the whole output limit) before it starts.
+            worst = (TURN_WORST_CALLS * SPEND.worst(model, TURN_WORST_PROMPT_CHARS, READER_TOKENS["default"]))
+            if not SPEND.reserve(worst):
                 print(f"  stopped at the spend limit: ${SPEND.usd:.2f} of ${SPEND.stop:.2f}", flush=True)
                 break
             scope = bind_scope(ask["tenant"], ask["asker"]) if ask.get("asker") else contextlib.nullcontext()
@@ -1816,7 +1879,12 @@ def ask_turns(asks: list[dict[str, Any]], cache: dict[str, Any], save: Callable[
                                          system_prompt=system_prompt, thread_id=f"turn-{ask['id']}",
                                          reasoning=reasoning)
             turn_entry(entry, identity, lambda outcome=outcome: outcome)
-            SPEND.add(model, outcome.usage)
+            # Settled to what it was billed; a call that failed inside it may
+            # have been billed unseen: charged its share of the reservation.
+            failed = int((outcome.usage or {}).get("failed_calls", 0))
+            SPEND.settle(worst, model, outcome.usage)
+            if failed:
+                SPEND.charge(failed * worst / TURN_WORST_CALLS)
             block = ask["block"]
             entry["same_block"] = outcome.block.strip() == ("" if block == NO_MEMORIES else block.strip())
             if n % 5 == 0:
@@ -2156,7 +2224,8 @@ def judges_agree(results: list[dict[str, Any]]) -> dict[str, Any]:
     same_all = 0
     judged = sorted({k[: -len("_judge2")] for r in results for k in r if k.endswith("_judge2")})
     for c in judged:
-        pairs = [(r[c], r[f"{c}_judge2"]) for r in results if f"{c}_judge2" in r]
+        pairs = [(r[c], r[f"{c}_judge2"]) for r in results
+                 if r.get(f"{c}_judge2") is not None and not r.get(f"{c}_unasked")]
         if pairs:
             same = sum(1 for a, b in pairs if a == b)
             out[c] = round(same / len(pairs), 4)
