@@ -27,9 +27,11 @@ Usage:
     python scripts/fast_test.py --shard 2/6     # CI: one of six shards (scripts/ci_shards.py)
     python scripts/fast_test.py --files-from F  # only the test files F names, one a line
 
-A schedule of quiet hours can be kept beside the checkout, in
+A schedule of quiet hours can be kept in the MAIN checkout's
 ``.kazma/fast_test.json`` (git ignores ``.kazma/``), so it applies to that
-machine only; see :func:`scheduled_cores`.
+machine only, and to every worktree of the checkout and every
+``scripts/prepush.py`` run alike; see :func:`scheduled_cores` and
+:func:`machine_schedule_path`.
 
 Output: per-chunk summaries, aggregated totals, all FAILED test ids, and a
 POISON list. Exit code: 0 only if zero failures and zero poison files.
@@ -228,19 +230,75 @@ _THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 #
 # 2026-11-17, the owner: "My pc is whining because of the test suite". A run
 # at lowered priority still takes every core, and the fans answer. The run
-# can be held to fewer cores (``--cores``, or a schedule kept beside the
-# checkout); the cap is the runner's own CPU affinity, which every process it
-# starts inherits (pytest, a test's subprocesses, their children). Fewer
-# cores take longer, so the chunks' time budget grows with it.
+# can be held to fewer cores (``--cores``, or the machine's schedule); the
+# cap is the runner's own CPU affinity, which every process it starts
+# inherits (pytest, a test's subprocesses, their children). Fewer cores take
+# longer, so the chunks' time budget grows with it.
+#
+# 2026-12-02, the owner: "any pre-push and tests should be performed with less
+# pc resources". The schedule is the MACHINE's, not a checkout's: a worktree
+# under ``.claude/worktrees/`` reads the main checkout's file, and
+# ``scripts/prepush.py`` reads it through these functions.
+
+
+def machine_schedule_path(repo: Path = REPO) -> Path:
+    """The machine's one schedule: ``.kazma/fast_test.json`` in the MAIN
+    checkout (the folder above ``git rev-parse --git-common-dir``), so every
+    worktree of it obeys the same file; *repo*'s own when that cannot be
+    told (not a checkout, a submodule, a ``.git`` that cannot be read).
+
+    Found from the files git keeps, as git finds it, not by asking git: this
+    runner starts no process but pytest (``_start``, and its gate in
+    ``tests/test_fast_test_runner.py``). A checkout's ``.git`` is the common
+    folder; a worktree's ``.git`` file names its own folder under the main
+    checkout's ``.git/worktrees/``, whose ``commondir`` names the common one."""
+    own = repo / ".kazma" / "fast_test.json"
+    dot_git = repo / ".git"
+    try:
+        if dot_git.is_dir():
+            common = dot_git
+        else:
+            text = dot_git.read_text(encoding="utf-8").strip()
+            if not text.startswith("gitdir:"):
+                return own
+            gitdir = Path(text.removeprefix("gitdir:").strip())
+            gitdir = gitdir if gitdir.is_absolute() else repo / gitdir
+            common = Path((gitdir / "commondir").read_text(encoding="utf-8").strip())  # none: a submodule's
+            common = common if common.is_absolute() else gitdir / common
+        common = common.resolve()
+    except (OSError, ValueError):
+        return own
+    return common.parent / ".kazma" / "fast_test.json" if common.name == ".git" else own
+
 
 #: The machine's own schedule (git ignores ``.kazma/``), for example
 #: ``{"time_zone": "Asia/Kuwait", "quiet": {"from": "01:00", "to": "13:00", "cores": 8}}``:
-#: at most 8 cores from 01:00 to 13:00 Kuwait time, all cores the rest of the day.
-LOCAL_SCHEDULE = REPO / ".kazma" / "fast_test.json"
+#: at most 8 cores from 01:00 to 13:00 Kuwait time, all cores the rest of the
+#: day (``from`` equal to ``to`` is the whole day).
+LOCAL_SCHEDULE = machine_schedule_path()
 
 #: How much longer a chunk may take than its default budget (``main`` sets it
 #: when the run is held to fewer cores than the machine has).
 BUDGET_FACTOR = 1.0
+
+
+def budget_factor(cores: int, cpus: int) -> float:
+    """How much longer than its default budget work held to *cores* of
+    *cpus* may take: the square root of how many times fewer cores, at most
+    2; 1 when nothing holds it. ``scripts/prepush.py`` grows its own budgets
+    by the same answer."""
+    if cores <= 0 or cores >= cpus:
+        return 1.0
+    return min(4.0, cpus / cores) ** 0.5
+
+
+def schedule_label() -> str:
+    """The schedule's path as a run says it: from inside the checkout that
+    holds it, ``.kazma/fast_test.json``; from a worktree, the whole path."""
+    try:
+        return LOCAL_SCHEDULE.relative_to(REPO).as_posix()
+    except ValueError:
+        return LOCAL_SCHEDULE.as_posix()
 
 
 def _minutes(text: str) -> int:
@@ -276,7 +334,7 @@ def scheduled_cores(schedule: dict | None, cpus: int, now=None) -> tuple[int, st
     if not inside or cores <= 0 or cores >= cpus:
         return cpus, ""
     return cores, (f"quiet hours {quiet['from']}-{quiet['to']} {zone.key} "
-                   f"({LOCAL_SCHEDULE.relative_to(REPO).as_posix()}; --cores 0 for every core)")
+                   f"({schedule_label()}; --cores 0 for every core)")
 
 
 def read_schedule() -> dict | None:
@@ -953,7 +1011,7 @@ def main() -> int:
                          % DEFAULT_MAX_CHUNKS)
     ap.add_argument("--cores", type=int, default=None,
                     help="use at most this many CPU cores, 0 for all (default: the machine's "
-                         "schedule in .kazma/fast_test.json, else all)")
+                         "schedule in the main checkout's .kazma/fast_test.json, else all)")
     ap.add_argument("--chunk-timeout", type=float, default=None,
                     help="seconds per pytest process (default: %.0f s per file, at least %.0f s)"
                          % (_SECONDS_PER_FILE, _MIN_CHUNK_TIMEOUT))
@@ -1005,7 +1063,7 @@ def main() -> int:
         cores, why = scheduled_cores(read_schedule(), cpus)
     if cores < cpus:
         if limit_to_cores(cores):
-            BUDGET_FACTOR = min(4.0, cpus / cores) ** 0.5
+            BUDGET_FACTOR = budget_factor(cores, cpus)
             print(f"[fast-test] using {cores} of {cpus} cores: {why}")
         else:
             print(f"[fast-test] could not hold the run to {cores} cores; using all {cpus}")

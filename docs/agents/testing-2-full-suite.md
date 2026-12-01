@@ -20,8 +20,37 @@
   `--only` / `--skip` a part, `--whole` the whole suite on Linux, `--gates-here`
   the gates on Windows too, `--list` the plan. It refuses to start over another
   full suite or prepush, and when Python would import another checkout's code;
-  runs below normal priority; takes fewer processes when less memory is free;
-  asks no Docker, WSL or live install to change. Gate: `tests/test_prepush.py`.
+  runs below normal priority (the CPU class, never the disk's); takes fewer
+  processes when less memory is free; obeys the machine's quiet setting
+  (next); asks no Docker, WSL or live install to change. Gate:
+  `tests/test_prepush.py`.
+- **One quiet setting for the machine** (2026-12-02, the owner: "any
+  pre-push and tests should be performed with less pc resources, I want my pc
+  a little quiet so I can sleep"). The MAIN checkout's `.kazma/fast_test.json`
+  is the one setting (`fast_test.machine_schedule_path`: the folder above
+  `git rev-parse --git-common-dir`, read from the files git keeps, since the
+  runner starts no process but pytest; the checkout's own when that cannot be
+  told): every worktree under `.claude/worktrees/` and `prepush.py` obey
+  it, read through fast_test's own `read_schedule` and `scheduled_cores` (one
+  reader, §35). Under a cap of C cores, or `--cores C`, prepush holds itself,
+  and so every pytest, server and Chromium it starts, to `max(2, C // 2)`
+  cores (`limit_to_cores`, its CPU affinity); the Linux container gets the
+  rest as its `--cpus` (at least one; `LINUX_CPUS`, 18, when nothing holds
+  the run), and a run with no Linux part keeps all C here. A part runs no
+  more processes than its cores (tests and browser files the host's, Linux
+  the container's, never below one; the memory rule still on top).
+  fast_test.py is told `--cores` (the host's, or 0) so it never widens the
+  hold to the schedule's, and the container's fast_test.py is held to its
+  CPUs (its threads and chunk budgets follow). The budgets that assume the
+  whole machine (a browser test and process, the tests part, preparing the
+  container, the Linux run and the container's life, CI's quick commands)
+  grow by `fast_test.budget_factor`, the chunk budget's own; `--near-minutes`
+  is a choice of files measured on CI, not a time, and stays. One line says
+  it: `[prepush] quiet: 8 of 32 cores (host 4, container 4) --
+  .kazma/fast_test.json; --cores 0 for every core`. `prepush.py --cores 0` is
+  every core, whatever the setting says. No setting, or outside its hours:
+  nothing changes. Gates: `tests/test_prepush.py`,
+  `tests/test_fast_test_runner.py` (a real `git worktree add`).
 - **How long a change takes now.** A small change: prepush, push, CI (about 25
   minutes), deploy. A whole stage: the same, and the full suite here once
   (below; `prepush.py --whole` is the suite on CI's platform, the Windows run
@@ -123,11 +152,12 @@
   it silently drop ~half the suite. The serial monolithic run intermittently
   segfaults and takes 20+ min.
   **Quiet hours** (2026-11-17, the owner: "My pc is whining because of the
-  test suite"): `--cores N` holds a run to N cores (0: all), and a schedule
-  kept beside the checkout, `.kazma/fast_test.json` (git ignores it), holds
-  every run to its cores at the hours it names, in its own time zone
-  (`scheduled_cores`); the owner's: 8 cores from 01:00 to 13:00 Kuwait time,
-  all cores the rest of the day. The cap is the runner's CPU affinity, which
-  every process it starts inherits; a held run's chunk budget grows with it.
+  test suite"): `--cores N` holds a run to N cores (0: all), and the
+  machine's schedule, the main checkout's `.kazma/fast_test.json` (git
+  ignores it; above), holds every run to its cores at the hours it names, in
+  its own time zone (`scheduled_cores`); the owner's, as of 2 Dec 2026: 8
+  cores all day (`from` equal to `to` is the whole day). The cap is the
+  runner's CPU affinity, which every process it starts inherits; a held
+  run's chunk budget grows with it (`budget_factor`).
   Gates in `tests/test_fast_test_runner.py` (a real grandchild's cores, the
   uncapped run as the control).
