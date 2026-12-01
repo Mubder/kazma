@@ -36,7 +36,8 @@ the changed files stopped the next update. So Kazma refuses:
 
 - a folder inside its install (the folder you installed or cloned Kazma into);
 - a folder that holds its install (your whole home folder, when Kazma is in it);
-- Kazma's data folder, or a folder that holds it (its databases and secrets).
+- Kazma's data folder, a folder inside it, or a folder that holds it (its
+  databases and secrets; on Windows it sits in the install folder).
 
 Each refusal says why, in English and Arabic.
 
@@ -61,10 +62,17 @@ kazma setup workspace ~/Projects      # keep another folder
 kazma setup workspace --check D:\Work # can this folder be one?
 ```
 
-The choice is the setting `workspace.home`. The variable
-`KAZMA_WORKSPACE_HOME` moves only the default (a container image keeps it on
-its data volume). With Spaces on, a space other than the owner's keeps its
-own folder.
+The choice is the setting `workspace.home`. Running setup again, or an
+upgrade with the Windows installer, keeps the folder you chose: it is never
+asked again or replaced (`kazma setup workspace` changes it). The variable
+`KAZMA_WORKSPACE_HOME` moves only the default. The container image uses
+`/home/kazma/kazma-workspace`, which the compose files keep on a volume of
+its own (`kazma_projects`).
+
+With Spaces on, a space other than the owner's keeps its own folder: a
+sandboxed space its own files folder, and a shared space the project folder
+its admin chose when it was made. A shared space with no project folder
+yet cannot clone or create a project until its admin chooses one.
 
 ## If your workspace is inside the install
 
@@ -78,3 +86,9 @@ listing the workspaces that were inside the install. **It never moves or
 deletes a file**: what you had there stays where it was, and you can copy a
 project into the projects folder yourself. `kazma setup workspace FOLDER`
 does the same in a terminal.
+
+Until you move it, Kazma keeps working there: your own files in that folder
+are worked on as before, and only Kazma's own code (its packages, scripts,
+tests, `.git` and `.venv`) is refused, as it is from every workspace (see
+[Security and safety](./security-and-safety)). The alert asks you to move it
+at every start.

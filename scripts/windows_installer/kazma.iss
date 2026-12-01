@@ -168,11 +168,22 @@ begin
   end;
 end;
 
+// An upgrade (Kazma's environment is already there) keeps the projects
+// folder chosen before (the setting workspace.home): the page is not shown,
+// and setup is not told a folder that would replace it.
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = WorkspacePage.ID) and KazmaEnvironmentExists();
+end;
+
 // setup.cmd's -WorkspaceFolder: the folder chosen on the page, quoted, with
-// no trailing backslash (before the closing quote it would escape it).
+// no trailing backslash (before the closing quote it would escape it). Only
+// on a first install: an upgrade passes none (ShouldSkipPage).
 function WorkspaceArgument(): String;
 begin
-  Result := ' -WorkspaceFolder "' + RemoveBackslashUnlessRoot(WorkspacePage.Values[0]) + '"';
+  Result := '';
+  if not KazmaEnvironmentExists() then
+    Result := ' -WorkspaceFolder "' + RemoveBackslashUnlessRoot(WorkspacePage.Values[0]) + '"';
 end;
 
 function SetupMode(): String;
@@ -192,7 +203,7 @@ begin
   // setup.cmd in a window of its own, so its progress shows: uv, Python,
   // Kazma's packages, then `kazma setup install`. -NoElevate: this installer
   // already runs as administrator. -WorkspaceFolder: the projects folder the
-  // page chose (kept as the setting workspace.home).
+  // page chose (kept as the setting workspace.home), on a first install only.
   Params := '/c ""' + App + '\setup.cmd" -Mode ' + SetupMode() + ' -Yes -NoElevate' + WorkspaceArgument() + '"';
   WizardForm.StatusLabel.Caption := 'Setting Kazma up (a window shows each step)...';
   if not Exec(ExpandConstant('{cmd}'), Params, App, SW_SHOW, ewWaitUntilTerminated, ResultCode) then

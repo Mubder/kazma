@@ -58,7 +58,6 @@ __all__ = [
     "path_problem",
     "problem_words",
     "projects_folder",
-    "project_dir_name",
     "report_at_boot",
     "save",
 ]
@@ -120,9 +119,23 @@ PROBLEMS: dict[str, dict[str, str]] = {
         "en": "it is, or holds, Kazma's data folder (its databases and secrets)",
         "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناته وأسراره)",
     },
+    "inside_data": {
+        "en": "it is inside Kazma's data folder (its databases and secrets)",
+        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناته وأسراره)",
+    },
     "own_space": {
         "en": "this space keeps its own folder; the install's projects folder is the owner's to choose",
         "ar": "لهذه المساحة مجلدها الخاص؛ واختيار مجلد مشاريع التثبيت للمالك",
+    },
+    "no_space_folder": {
+        "en": "this space has no project folder of its own yet: ask its admin to choose one",
+        "ar": "ليس لهذه المساحة مجلد مشروع خاص بها بعد: اطلب من مديرها اختيار واحد",
+    },
+    "space_folder_refused": {
+        "en": "this space's project folder cannot be used now (it is gone, or leads into a folder "
+              "Kazma keeps apart): ask its admin to choose it again",
+        "ar": "لا يمكن استخدام مجلد مشروع هذه المساحة الآن (لم يعد موجودًا، أو يقود إلى مجلد "
+              "يُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد",
     },
 }
 
@@ -134,13 +147,14 @@ _WINDOWS_RESERVED = frozenset(
 
 class ProjectsFolderRefused(ValueError):
     """The folder cannot be the projects folder; ``code`` is a key of
-    :data:`PROBLEMS`."""
+    :data:`PROBLEMS`, ``message`` the sentence a route answers
+    (``errors.refusal_message``, section 26 F)."""
 
     def __init__(self, code: str, folder: str = "") -> None:
         self.code = code
         self.folder = folder
-        super().__init__(f"{folder or 'The folder'} cannot be Kazma's projects folder: "
-                         f"{problem_words(code)}")
+        self.message = f"{folder or 'The folder'} cannot be Kazma's projects folder: {problem_words(code)}"
+        super().__init__(self.message)
 
 
 def problem_words(code: str, lang: str = "en") -> str:
@@ -171,12 +185,60 @@ def configured() -> str:
     return str(get_config_store().get(SETTING_KEY) or "").strip()
 
 
-def _space_folder() -> Path | None:
-    """The bound space's own folder when it is not the owner's (Spaces S1-19
-    for a sandboxed space, S1-34 for a host one), else None."""
+def _host_space_project_folder(space_id: str) -> Path | None:
+    """The project folder of a host space other than the owner's: its first
+    workspace (the folder its admin chose when it was made, Spaces S2-12),
+    checked by the space's own rule (``spaces.project_folder.problem``), or
+    None when it has none. Raises :class:`ProjectsFolderRefused` when the rule
+    refuses it now. Never the space's ``files`` folder under Kazma's data:
+    a workspace there is refused at every use (``check_at_use``)."""
+    from kazma_core.spaces import project_folder as space_rule
+    from kazma_core.stores import get_workspace_store
+
+    rows = get_workspace_store().list_workspaces()  # this space's, oldest first
+    text = str(rows[0].get("root_path") or "").strip() if rows else ""
+    if not text:
+        return None
+    if space_rule.problem(text, space_id=space_id) is not None:
+        raise ProjectsFolderRefused("space_folder_refused", text)
+    return Path(text).expanduser().resolve()
+
+
+def _bound_space_folder() -> tuple[bool, Path | None]:
+    """``(own, folder)`` for the bound space: whether it keeps a folder of its
+    own (a sandboxed space, Spaces S1-19; a host space other than the owner's,
+    S1-34 and S2-12), and that folder -- a sandboxed space's ``files`` folder,
+    a host space's project folder (None when it has none yet). ``(False,
+    None)`` for the owner's space and an install without Spaces."""
     from kazma_core.spaces.files import host_space_root, sandboxed_files_root
 
-    return sandboxed_files_root() or host_space_root()
+    sandboxed = sandboxed_files_root()
+    if sandboxed is not None:
+        return True, sandboxed
+    if host_space_root() is None:
+        return False, None
+    from kazma_core.spaces.scope import require_space_id
+
+    return True, _host_space_project_folder(require_space_id())
+
+
+def _keeps_its_own_folder() -> bool:
+    """Whether the bound space keeps a folder of its own (whatever it is)."""
+    from kazma_core.spaces.files import host_space_root, sandboxed_files_root
+
+    return sandboxed_files_root() is not None or host_space_root() is not None
+
+
+def _space_folder() -> Path | None:
+    """The bound space's own folder when it keeps one (:func:`_bound_space_folder`),
+    else None. Raises :class:`ProjectsFolderRefused` for a host space with no
+    usable project folder."""
+    own, folder = _bound_space_folder()
+    if not own:
+        return None
+    if folder is None:
+        raise ProjectsFolderRefused("no_space_folder")
+    return folder
 
 
 def projects_folder(*, create: bool = False, space: bool = True) -> Path:
@@ -184,7 +246,8 @@ def projects_folder(*, create: bool = False, space: bool = True) -> Path:
     not with ``space=False``, the install's own), else the setting, else
     :func:`default_folder`. With *create*, the folder is made, and a folder
     the rule refuses raises :class:`ProjectsFolderRefused` (a setting from
-    before the rule, an install that moved under it). Blocking."""
+    before the rule, an install that moved under it). A host space with no
+    usable project folder raises it too. Blocking."""
     own = _space_folder() if space else None
     if own is not None:
         return own
@@ -223,7 +286,12 @@ def path_problem(path: str | os.PathLike[str] | None) -> str | None:
     :data:`PROBLEMS`. Reads the text first (no network or device path is
     ever resolved), then the folder as it resolves: inside Kazma's install
     (``store_registry.is_kazma_install_path``), holding it
-    (``store_registry.install_under``), being or holding the data folder."""
+    (``store_registry.install_under``), being, holding or inside the data
+    folder. Inside the data folder is refused too (the 538b42073 review, L4):
+    on a Windows install and on live the data folder sits in the install
+    folder, and the words everywhere say "outside Kazma's own install". A
+    space's own folder under the data folder is never asked here (it is the
+    space's, :func:`_bound_space_folder`)."""
     from kazma_core.workspace.remote_paths import drive_relative_reason, remote_path_reason
 
     text = str(path or "").strip()
@@ -251,6 +319,8 @@ def path_problem(path: str | os.PathLike[str] | None) -> str | None:
     data = _data_dir()
     if data is not None and (resolved == data or _under(data, resolved)):
         return "holds_data"
+    if data is not None and _under(resolved, data):
+        return "inside_data"
     return None
 
 
@@ -259,7 +329,7 @@ def save(folder: str | os.PathLike[str]) -> Path:
     validation every settings write passes) and make it. Raises
     :class:`ProjectsFolderRefused`. Blocking."""
     text = str(folder or "").strip()
-    if _space_folder() is not None:
+    if _keeps_its_own_folder():
         raise ProjectsFolderRefused("own_space", text)
     code = path_problem(text)
     if code is not None:
@@ -278,7 +348,7 @@ def save(folder: str | os.PathLike[str]) -> Path:
 # ── What is in it ───────────────────────────────────────────────────────
 
 
-def project_dir_name(name: str) -> str | None:
+def _project_dir_name(name: str) -> str | None:
     """A folder name for a project called *name*, or None when nothing of it
     can be one: letters and digits of any language, ``.``, ``-`` and ``_``;
     every other run of characters is one ``-``; never ``.``/``..``, a name
@@ -289,15 +359,20 @@ def project_dir_name(name: str) -> str | None:
     return cleaned
 
 
-def new_project_dir(dir_name: str) -> Path:
-    """A folder for a new project under the projects folder (made): *dir_name*
-    (already a safe single folder name), or ``<dir_name>-1``, ``-2`` ... when
-    that is taken, so nothing there is ever written over. Raises
-    :class:`ProjectsFolderRefused` for a projects folder the rule refuses,
-    and ``ValueError`` for a name that is not one folder. Blocking."""
-    if (not dir_name or dir_name in (".", "..") or "/" in dir_name or "\\" in dir_name
-            or project_dir_name(dir_name) != dir_name):
-        raise ValueError(f"'{dir_name}' is not a folder name a project can have")
+def new_project_dir(name: str, *, fallback: str = "") -> Path:
+    """The path for a new project's folder in the projects folder (the
+    projects folder is made, the project's folder is not): *name* as a
+    folder name (:func:`_project_dir_name`: ``.github`` is ``github``,
+    ``x-`` is ``x``), else *fallback* as one (a clone passes
+    ``<owner>-<repo>``, so a repository called ``con`` lands in
+    ``octo-con``); ``<name>-1``, ``-2`` ... when that is taken, so nothing
+    there is ever written over. Raises :class:`ProjectsFolderRefused` for a
+    projects folder the rule refuses, and ``ValueError`` when neither name
+    can be a folder name (a name a person typed: they choose another).
+    Blocking."""
+    dir_name = _project_dir_name(name) or (_project_dir_name(fallback) if fallback else None)
+    if dir_name is None:
+        raise ValueError(f"'{name}' cannot be a folder name")
     base = projects_folder(create=True)
     target = base / dir_name
     number = 0
@@ -328,11 +403,16 @@ def _rows() -> list[dict[str, Any]]:
 def _repos_in(folder: Path | None = None) -> list[dict[str, Any]]:
     """The folders of the projects folder (at most :data:`MAX_LISTED`, no
     dot folders), each with whether git keeps it and the workspace row that
-    names it: ``{"name", "path", "git", "workspace_id", "active"}``.
-    Blocking."""
+    names it: ``{"name", "path", "git", "workspace_id", "active"}``. One
+    level, and a linked folder (a junction, a symbolic link) is skipped:
+    never entered or named, so a link in a space's folder cannot show where
+    it leads (``workspace.real_paths``). Blocking."""
+    from kazma_core.workspace.real_paths import is_linked
+
     base = folder if folder is not None else projects_folder()
     try:
-        entries = sorted((p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        entries = sorted((p for p in base.iterdir()
+                          if not p.name.startswith(".") and not is_linked(p) and p.is_dir()),
                          key=lambda p: p.name.lower())[:MAX_LISTED]
     except OSError:
         return []
@@ -428,15 +508,37 @@ def report_at_boot() -> InsideInstall | None:
     """Say once at boot when the workspace is inside the install: a WARNING
     and the one alert (:data:`ALERT_KEY`), in English and Arabic. Blocking:
     run in a worker thread."""
+    _say_retired_clone_dir()
     finding = inside_install()
     if finding is None:
         return None
     logger.warning("[projects_folder] %s", finding.words("en").replace("\n", " "))
     from kazma_core.observability.ops_alerts import alert
 
-    alert("workspace.inside_install", "Kazma's workspace is inside its own install",
-          finding.words("en") + "\n\n" + finding.words("ar"), severity="warn")
+    sent = alert("workspace.inside_install", "Kazma's workspace is inside its own install",
+                 finding.words("en") + "\n\n" + finding.words("ar"), severity="warn")
+    if not sent:  # alerts off or held: the WARNING above is the record (section 53)
+        logger.warning("[projects_folder] the alert %s was not sent (alerts are off or held); "
+                       "the workspace is still inside the install", ALERT_KEY)
     return finding
+
+
+def _say_retired_clone_dir() -> None:
+    """A WARNING at boot while ``KAZMA_CLONE_DIR`` is set: retired on
+    2026-12-01 (clones land in the projects folder), so a setup that still
+    names it hears where new clones go; clones already under it stay listed
+    and may still be deleted from the Workspace page."""
+    retired = (os.environ.get("KAZMA_CLONE_DIR") or "").strip()
+    if not retired:
+        return
+    try:
+        where = str(projects_folder(space=False))
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        where = "the projects folder"
+    logger.warning("[projects_folder] KAZMA_CLONE_DIR (%s) is retired: new clones land in %s "
+                   "(the setting workspace.home). Clones already there stay listed. Remove the "
+                   'variable, or make it the projects folder: kazma setup workspace "%s"',
+                   retired, where, retired)
 
 
 @dataclass
@@ -486,10 +588,20 @@ def describe() -> dict[str, Any]:
     Blocking."""
     from kazma_core import store_registry
 
-    text = configured() if _space_folder() is None else ""
-    folder = projects_folder()
-    problem = path_problem(str(folder)) if _space_folder() is None else None
-    repos = _repos_in(folder) if folder.is_dir() else []
+    own = _keeps_its_own_folder()
+    text, problem = "", None
+    folder: Path | None
+    if own:
+        try:
+            folder = _space_folder()
+        except ProjectsFolderRefused as exc:  # a host space with no usable folder
+            folder, problem = None, exc.code
+    else:
+        text = configured()
+        folder = projects_folder(space=False)
+        problem = path_problem(str(folder))
+    exists = folder is not None and folder.is_dir()
+    repos = _repos_in(folder) if exists and folder is not None else []
     inside = {r["path"] for r in repos}
     elsewhere = []
     for row in _rows():
@@ -503,14 +615,14 @@ def describe() -> dict[str, Any]:
             "active": bool(row.get("is_active")),
             "inside_install": store_registry.is_kazma_install_path(path),
         })
-    finding = inside_install() if _space_folder() is None else None
+    finding = None if own else inside_install()
     return {
-        "folder": str(folder),
+        "folder": "" if folder is None else str(folder),
         "default": str(default_folder()),
         "configured": bool(text),
-        "exists": folder.is_dir(),
+        "exists": exists,
         "problem": problem,
-        "own_space": _space_folder() is not None,
+        "own_space": own,
         "repos": repos,
         "elsewhere": elsewhere,
         "inside_install": None if finding is None else {"root": finding.root},

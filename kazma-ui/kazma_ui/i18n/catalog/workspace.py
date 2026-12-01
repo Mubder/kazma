@@ -1014,9 +1014,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناته وأسراره).",
         "en": "It is, or holds, Kazma's data folder (its databases and secrets).",
     },
+    "workspace.home.problem.inside_data": {
+        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناته وأسراره).",
+        "en": "It is inside Kazma's data folder (its databases and secrets).",
+    },
     "workspace.home.problem.own_space": {
         "ar": "لهذه المساحة مجلدها الخاص؛ واختيار مجلد مشاريع التثبيت للمالك.",
         "en": "This space keeps its own folder; the install's projects folder is the owner's to choose.",
+    },
+    "workspace.home.problem.no_space_folder": {
+        "ar": "ليس لهذه المساحة مجلد مشروع خاص بها بعد: اطلب من مديرها اختيار واحد.",
+        "en": "This space has no project folder of its own yet: ask its admin to choose one.",
+    },
+    "workspace.home.problem.space_folder_refused": {
+        "ar": "لا يمكن استخدام مجلد مشروع هذه المساحة الآن (لم يعد موجودًا، أو يقود إلى مجلد يُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد.",
+        "en": "This space's project folder cannot be used now (it is gone, or leads into a folder Kazma keeps apart): ask its admin to choose it again.",
     },
     "workspace.new_project_hint": {
         "ar": "اترك المسار فارغًا: يحصل المشروع على مجلد خاص به داخل مجلد المشاريع.",

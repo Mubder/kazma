@@ -7,9 +7,10 @@ decides a folder (``kazma_core.workspace.projects_folder.path_problem``:
 never inside Kazma's install, never holding it, never its data folder) and
 both paths keep the choice in the setting ``workspace.home``.
 
-* The install (:func:`choose_for_install`): ``--workspace-folder FOLDER`` is
-  checked and kept; a folder already chosen is kept and never asked about
-  again; otherwise the install says what the folder is for, in English and
+* The install (:func:`choose_for_install`): a folder already chosen is kept,
+  never asked about again and never replaced (``--workspace-folder`` then
+  says how to change it); otherwise ``--workspace-folder FOLDER`` is checked
+  and kept, or the install says what the folder is for, in English and
   Arabic, and asks once (Enter keeps ``~/kazma-workspace``); with ``-y`` it
   takes the default and says where it is and how to change it.
 * ``kazma setup workspace [FOLDER]`` (:func:`run`): with no folder, which one
@@ -80,14 +81,21 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
         code = projects.path_problem(requested)
         if code is not None:
             raise WorkspaceFolderRefused(_reason(projects, code))
-        return WorkspaceFolderChoice(str(Path(requested).expanduser()), True)
     try:
         current = projects.configured()
     except (OSError, RuntimeError) as exc:  # the settings store may be away
         say(f"Kazma's projects folder could not be read ({type(exc).__name__}); setup leaves it as it is.", "warn")
         return WorkspaceFolderChoice("", False)
     if current:
-        return WorkspaceFolderChoice(current, False)  # chosen before: never asked again
+        # Chosen before: never asked again, and never replaced by an install
+        # run (an upgrade's installer passed its page's default; the
+        # 538b42073 review, M3). `kazma setup workspace` changes it.
+        if requested and not _same_folder(requested, current):
+            say(f"Kazma's projects folder stays {current} (chosen before); {requested} was not "
+                f'applied. To change it: kazma setup workspace "{requested}"', "warn")
+        return WorkspaceFolderChoice(current, False)
+    if requested:
+        return WorkspaceFolderChoice(str(Path(requested).expanduser()), True)
     default = str(projects.default_folder())
     if not interactive:
         say(f"Kazma's projects folder: {default}. Change it with: kazma setup workspace <folder>, "
@@ -103,6 +111,13 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
             return WorkspaceFolderChoice(chosen, True)
         say(f"  {chosen} cannot be used: {_reason(projects, code)}. Type another folder, "
             f"or press Enter for {default}.", "warn")
+
+
+def _same_folder(one: str, other: str) -> bool:
+    try:
+        return Path(one).expanduser().resolve() == Path(other).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return one.strip() == other.strip()
 
 
 def keep(choice: WorkspaceFolderChoice, say: Callable[..., None],

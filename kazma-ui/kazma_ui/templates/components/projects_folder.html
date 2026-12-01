@@ -85,7 +85,7 @@
                 @click="open(r)">{{ t('workspace.home.open') }}</button>
       </div>
     </template>
-    <div x-show="!info.repos || info.repos.length === 0" class="pf-empty">{{ t('workspace.home.repos_empty') }}</div>
+    <div x-show="loaded && (!info.repos || info.repos.length === 0)" class="pf-empty">{{ t('workspace.home.repos_empty') }}</div>
   </div>
 
   <template x-if="info.elsewhere && info.elsewhere.length">

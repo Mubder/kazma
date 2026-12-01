@@ -209,7 +209,9 @@ def _env(box) -> str:
 
 def test_the_first_install_asks_once_and_keeps_the_answer(box):
     box.busy_ports = {9191}
-    code, machine = _install(box, answers=["", "9191", "80", "9292", ""])
+    # The answers: the mode, the port three times, the projects folder (Enter
+    # keeps the default, workspace_setup), the go-ahead.
+    code, machine = _install(box, answers=["", "9191", "80", "9292", "", ""])
     assert code == 0, machine.asked
     assert machine.asked.count("Port for Kazma's page [9090]: ") == 3
     assert "KAZMA_PORT=9292" in _env(box)
@@ -256,7 +258,7 @@ def test_an_install_from_before_the_record_keeps_9090(box, capsys, shape):
     else:
         box.kazma_up = True
     box.busy_ports = {9090}
-    code, machine = _install(box, answers=["", ""])
+    code, machine = _install(box, answers=["", "", ""])  # mode, projects folder, go-ahead
     assert "Port for Kazma's page [9090]: " not in machine.asked
     assert "KAZMA_PORT" not in _env(box)
     said = capsys.readouterr().out
@@ -279,7 +281,7 @@ def test_negative_control_without_the_port_step_the_choice_is_lost(box, monkeypa
     from kazma_cli import install as inst
 
     monkeypatch.setattr(inst, "_keep_port", lambda *a, **k: False)
-    _install(box, answers=["", "9191", ""])
+    _install(box, answers=["", "9191", "", ""])  # mode, port, projects folder, go-ahead
     assert "KAZMA_PORT" not in _env(box)
 
 

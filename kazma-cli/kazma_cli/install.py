@@ -1310,7 +1310,7 @@ def install(options, machine: Machine | None = None) -> int:
 
         data_folder.record_choice(folder, machine.record_path)
         say(f"-> {folder} recorded as Kazma's data folder")
-    _keep_workspace_folder(projects_folder, machine, say, packages_only=options.packages_only)
+    _keep_workspace_folder(projects_folder, machine, say)
     if options.packages_only:
         plan = [item for item in plan if item.step.title.startswith("install Kazma's packages")]
     elif _keep_port(port, env_path, found, machine, say, reload_now=False) and not any(
@@ -1349,11 +1349,14 @@ def _choose_workspace_folder(options, machine: Machine, say) -> WorkspaceFolderC
     """The projects folder for this run (``workspace_setup.choose_for_install``):
     asked once with what it is for, in English and Arabic, after the port; a
     folder chosen before is kept and never asked about again. Nothing is
-    asked by a run that only reads, ``-y`` or ``--packages-only``."""
+    asked by a run that only reads, ``-y`` or ``--packages-only``; a
+    packages-only run keeps a ``--workspace-folder`` it was given and
+    chooses no default (the next run that asks does)."""
     from kazma_cli.workspace_setup import choose_for_install as choose_folder
 
     reading = options.check or options.dry_run
-    if reading:
+    told = getattr(options, "workspace_folder", None)
+    if reading or (options.packages_only and not told):
         return WorkspaceFolderChoice("", False)
     return choose_folder(
         getattr(options, "workspace_folder", None),
@@ -1361,15 +1364,14 @@ def _choose_workspace_folder(options, machine: Machine, say) -> WorkspaceFolderC
         ask=lambda question: _ask(machine.ask, question), say=say, projects=machine.projects)
 
 
-def _keep_workspace_folder(choice: WorkspaceFolderChoice, machine: Machine, say, *,
-                           packages_only: bool = False) -> None:
+def _keep_workspace_folder(choice: WorkspaceFolderChoice, machine: Machine, say) -> None:
     """Keep the chosen projects folder (the setting ``workspace.home``, made
     on disk) after the go-ahead; never fatal to the install. A packages-only
-    run keeps nothing (it asked nothing)."""
+    run chose one only when it was told it (:func:`_choose_workspace_folder`),
+    and keeps it: what it says kept is kept (the 538b42073 review, L6)."""
     from kazma_cli.workspace_setup import keep as keep_folder
 
-    if not packages_only:
-        keep_folder(choice, say, projects=machine.projects)
+    keep_folder(choice, say, projects=machine.projects)
 
 
 def _reload_step(machine: Machine) -> PlannedStep:

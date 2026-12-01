@@ -775,7 +775,7 @@ async def _try_ide_command(
                 return True
             import subprocess
 
-            from kazma_core.errors import described_error, validation_error
+            from kazma_core.errors import described_error, refusal_message, validation_error
             from kazma_core.stores import get_workspace_store
 
             # Reuse an existing workspace if one already matches.
@@ -803,9 +803,15 @@ async def _try_ide_command(
             # when the name is taken): off the loop, a settings read and a mkdir.
             from kazma_core.workspace import projects_folder
 
+            # A name GitHub allows but a folder cannot carry (".github",
+            # "con") maps to one, else to "<owner>-<repo>" (review M2).
             try:
-                repo_dir = await asyncio.to_thread(projects_folder.new_project_dir, dir_name)
+                repo_dir = await asyncio.to_thread(projects_folder.new_project_dir, dir_name,
+                                                   fallback=slug.replace("/", "-"))
             except projects_folder.ProjectsFolderRefused as exc:
+                await _send_model_reply(msg, store, manager, thread_id, f"⚠️ {refusal_message(exc)}")
+                return True
+            except ValueError as exc:
                 await _send_model_reply(msg, store, manager, thread_id, f"⚠️ {validation_error(exc)}")
                 return True
             except OSError as exc:

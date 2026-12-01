@@ -28,6 +28,8 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import logging
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -148,6 +150,59 @@ def test_control_without_the_install_predicate_the_inside_folder_passes(planted,
     assert pf.path_problem(str(planted.install / "projects")) is None
 
 
+def test_a_folder_inside_the_data_folder_is_refused(planted, monkeypatch):
+    """The rule and its words agree (the 538b42073 review, L4): a folder in
+    Kazma's data folder is refused, as the docs and the Windows installer say.
+    On Windows and on live the data folder is in the install folder, where the
+    tools' own predicate sets it apart (it is not the install's code)."""
+    from kazma_core import store_registry
+    from kazma_core.paths import data_dir
+    from kazma_core.workspace import projects_folder as pf
+
+    assert pf.path_problem(str(data_dir(create=False) / "projects")) == "inside_data"
+    data = planted.install / "kazma-data"
+    data.mkdir()
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
+    assert not store_registry.is_kazma_install_path(data / "projects")  # the tools' carve-out
+    assert pf.path_problem(str(data / "projects")) == "inside_data"
+    assert pf.path_problem(str(planted.home / "projects")) is None  # control: elsewhere is fine
+
+
+def _junction(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (no privilege needed)."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("how", ["dotdot", "junction", "junction-child", "case", "unc", "device"])
+def test_the_rule_sees_through_another_name_of_the_install(planted, how):
+    """A second name for a folder in the install is the install (the review,
+    L8): ``..``, a junction (its text names no install), a name in other
+    letter case (Windows), a network share and a device path."""
+    from kazma_core.workspace import projects_folder as pf
+
+    if how == "case" and os.name != "nt":
+        pytest.skip("only Windows folder names ignore letter case")
+    link = planted.tmp / "elsewhere"
+    if how.startswith("junction"):
+        _junction(link, planted.install / "kazma-core")
+        assert not str(link).startswith(str(planted.install))  # the text alone would pass
+    path = {
+        "dotdot": str(planted.install / "kazma-core" / ".." / "projects"),
+        "junction": str(link),
+        "junction-child": str(link / "projects"),
+        "case": str(planted.install).upper() + "\\PROJECTS",
+        "unc": "\\\\server\\share\\projects",
+        "device": "\\\\?\\" + str(planted.home / "projects"),
+    }[how]
+    expected = "remote" if how in ("unc", "device") else "inside_install"
+    assert pf.path_problem(path) == expected
+
+
 def test_every_door_that_chooses_a_workspace_refuses_the_install(planted, stores):
     from kazma_core.settings_validation import SettingRejected, validate_setting
     from kazma_core.workspace import projects_folder as pf
@@ -194,12 +249,21 @@ def test_a_new_project_gets_a_folder_of_its_own(planted, stores):
     second = pf.new_project_dir("shipx")
     assert first == planted.default.resolve() / "shipx"
     assert second == planted.default.resolve() / "shipx-1"
-    for bad in ("..", "a/b", "a\\b", "", "con"):
+    # A name that cannot be a folder name, with no other to fall back on:
+    # refused (a person typed it and chooses another).
+    for bad in ("..", "", "con", "LPT1.txt"):
         with pytest.raises(ValueError):
             pf.new_project_dir(bad)
-    assert pf.project_dir_name("My App!") == "My-App"
-    assert pf.project_dir_name("مشروعي") == "مشروعي"
-    assert pf.project_dir_name("../..") is None
+    # Every other name maps to one folder in the projects folder, never a
+    # subfolder or a way out of it (the 538b42073 review, M2).
+    base = planted.default.resolve()
+    for name, folder in ((".github", "github"), ("x-", "x"), ("-x", "x"), ("name.", "name"),
+                         ("a/b", "a-b"), ("a\\b", "a-b"), ("../../up", "up")):
+        assert pf.new_project_dir(name) == base / folder, name
+    assert pf.new_project_dir("con", fallback="octo-con") == base / "octo-con"
+    assert pf._project_dir_name("My App!") == "My-App"
+    assert pf._project_dir_name("مشروعي") == "مشروعي"
+    assert pf._project_dir_name("../..") is None
 
 
 def test_a_projects_folder_inside_the_install_makes_nothing(planted, stores):
@@ -259,6 +323,70 @@ def test_a_clone_is_refused_when_the_projects_folder_is_inside_the_install(plant
                        json={"full_name": "octo/shipx", "clone_url": "https://github.com/octo/shipx.git"})
     assert resp.status_code == 409 and resp.json()["problem"] == "inside_install"
     assert not cloned
+
+
+#: Repository names GitHub allows that are no folder name as they stand
+#: (the 538b42073 review, M2: each crashed the clone with a 500), and the
+#: folder each lands in.
+ODD_NAMES = [("octo/.github", "github"), ("octo/x-", "x"), ("octo/-x", "x"),
+             ("octo/con", "octo-con"), ("octo/name.", "name")]
+
+
+@pytest.mark.parametrize("full_name, folder", ODD_NAMES)
+def test_a_clone_of_an_odd_name_lands_in_a_folder_of_its_own(planted, stores, monkeypatch,
+                                                             full_name, folder):
+    cloned: list[list[str]] = []
+    client = _github_app(monkeypatch, cloned)
+    resp = client.post("/api/github/repos/clone",
+                       json={"full_name": full_name, "clone_url": f"https://github.com/{full_name}.git"})
+    assert resp.status_code == 201, resp.text
+    assert Path(resp.json()["path"]) == planted.default.resolve() / folder
+    assert cloned and Path(cloned[0][-1]) == planted.default.resolve() / folder
+
+
+@pytest.mark.parametrize("full_name, folder", ODD_NAMES)
+def test_the_chat_clone_of_an_odd_name_lands_in_a_folder_of_its_own(planted, stores, monkeypatch,
+                                                                   full_name, folder):
+    said, cloned = _chat_clone(monkeypatch, full_name)
+    assert cloned and Path(cloned[0][-1]) == planted.default.resolve() / folder, said
+
+
+def test_control_the_old_folder_check_refused_every_odd_name():
+    """Negative control: the old ``new_project_dir`` raised ValueError unless
+    ``_project_dir_name`` left the name as it was. Every odd name above is
+    changed by it, so each one crashed (a 500 on the web, a throw in chat),
+    and each passes the clone's own name checks first."""
+    from kazma_core.workspace import projects_folder as pf
+    from kazma_gateway.agent_handler.commands import safe_repo_dir_name
+    from kazma_gateway.routers.github import github_names_ok
+
+    for full_name, _folder in ODD_NAMES:
+        owner, repo = full_name.split("/", 1)
+        assert github_names_ok(owner, repo) and safe_repo_dir_name(full_name) == repo
+        assert pf._project_dir_name(repo) != repo, repo
+
+
+def _chat_clone(monkeypatch, full_name: str) -> tuple[list[str], list[list[str]]]:
+    from kazma_gateway.agent_handler import commands
+
+    cloned: list[list[str]] = []
+    said: list[str] = []
+
+    def fake_run(argv, *args, **kwargs):
+        cloned.append(list(argv))
+        Path(argv[-1]).mkdir(parents=True)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    async def reply(_msg, _store, _manager, _thread, text):
+        said.append(text)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(commands, "_send_model_reply", reply)
+    monkeypatch.setattr("kazma_gateway.routers.github_client.get_github_token", lambda: "")
+    monkeypatch.setattr(commands, "_activate_workspace", lambda _id: True)
+    msg = SimpleNamespace(text=f"/ide repo clone {full_name}")
+    assert asyncio.run(commands._try_ide_command(msg, None, None, "t-1")) is True
+    return said, cloned
 
 
 def test_the_chat_clone_lands_in_the_projects_folder(planted, stores, monkeypatch):
@@ -417,6 +545,45 @@ def test_the_notice_is_quiet_for_a_workspace_outside_the_install(planted, stores
     assert raised == []
 
 
+@pytest.mark.parametrize("sent", [False, True])
+def test_the_notice_says_when_its_alert_was_not_sent(planted, stores, monkeypatch, caplog, sent):
+    """alert() says whether delivery was asked for; a False is read and said
+    (section 53, the review's L8). True is the control: nothing more is said."""
+    from kazma_core.observability import ops_alerts
+    from kazma_core.workspace import projects_folder as pf
+
+    _inside_install_workspace(stores, planted)
+    monkeypatch.setattr(ops_alerts, "alert", lambda *a, **kw: sent)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.workspace.projects_folder"):
+        assert pf.report_at_boot() is not None
+    said = any("was not sent" in record.getMessage() for record in caplog.records)
+    assert said is (not sent)
+
+
+def test_a_retired_clone_dir_is_said_at_boot_and_its_clones_stay_deletable(planted, stores, monkeypatch,
+                                                                          caplog):
+    """KAZMA_CLONE_DIR is retired (clones land in the projects folder): a
+    setup that still sets it hears so at boot, and the clones under it may
+    still be deleted from the Workspace page (the review, L7). Unset is the
+    control."""
+    from kazma_core.workspace import projects_folder as pf
+    from kazma_gateway.routers.workspaces import _clone_base_dirs
+
+    old = planted.home / "old-clones"
+    old.mkdir()
+    monkeypatch.setenv("KAZMA_CLONE_DIR", str(old))
+    with caplog.at_level(logging.WARNING, logger="kazma_core.workspace.projects_folder"):
+        pf.report_at_boot()
+    assert any("KAZMA_CLONE_DIR" in r.getMessage() and "retired" in r.getMessage() for r in caplog.records)
+    assert old.resolve() in _clone_base_dirs()
+    monkeypatch.delenv("KAZMA_CLONE_DIR")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="kazma_core.workspace.projects_folder"):
+        pf.report_at_boot()
+    assert not any("KAZMA_CLONE_DIR" in r.getMessage() for r in caplog.records)
+    assert old.resolve() not in _clone_base_dirs()
+
+
 def test_the_move_keeps_every_file(planted, stores):
     from kazma_core.workspace import projects_folder as pf
 
@@ -561,6 +728,63 @@ def test_a_folder_chosen_before_is_never_asked_again(planted, stores):
     assert keep(first, lambda *_: None)
     again, said, asked = _choose(["never asked"], interactive=True)
     assert asked == [] and not again.needs_writing and again.folder == str(planted.default.resolve())
+
+
+def test_an_install_told_a_folder_never_replaces_one_chosen_before(planted, stores):
+    """An upgrade's installer passed its page's default on every run, and the
+    install kept it over the owner's choice (the 538b42073 review, M3): a
+    folder chosen before stays, and the run says how to change it."""
+    from kazma_cli.workspace_setup import keep
+
+    chosen = planted.home / "G-kazma-workspace"
+    first, _, _ = _choose([], requested=str(chosen), interactive=False)
+    assert first.needs_writing and keep(first, lambda *_: None)
+    again, said, asked = _choose([], requested=str(planted.default), interactive=False)
+    assert asked == [] and not again.needs_writing
+    assert again.folder == str(chosen.resolve())
+    assert any("stays" in line and f'kazma setup workspace "{planted.default}"' in line for line in said)
+    # The same folder told again: kept, nothing said.
+    same, said, _ = _choose([], requested=str(chosen), interactive=False)
+    assert not same.needs_writing and said == []
+
+
+def test_control_with_nothing_chosen_before_the_told_folder_is_kept(planted, stores):
+    """Negative control: on a first install the told folder is the one kept."""
+    told, _, _ = _choose([], requested=str(planted.home / "Projects"), interactive=False)
+    assert told.needs_writing and told.folder == str(planted.home / "Projects")
+
+
+def test_the_windows_installer_asks_only_on_a_first_install():
+    """M3: an upgrade (Kazma's environment there) skips the page and passes
+    no folder; a first install shows the page and passes its folder."""
+    text = _text("scripts/windows_installer/kazma.iss")
+    skip = re.search(r"function ShouldSkipPage\(PageID: Integer\): Boolean;\s*begin(.*?)end;", text, re.S)
+    assert skip and "WorkspacePage.ID" in skip.group(1) and "KazmaEnvironmentExists()" in skip.group(1)
+    argument = re.search(r"function WorkspaceArgument\(\): String;\s*begin(.*?)end;", text, re.S)
+    assert argument and "if not KazmaEnvironmentExists() then" in argument.group(1)
+    assert "Result := '';" in argument.group(1)
+
+
+def test_a_packages_only_run_keeps_the_folder_it_was_told_and_chooses_no_default(planted, stores):
+    """L6: setup.ps1 passes --workspace-folder with --packages-only; the run
+    said it was kept and kept nothing. Now a told folder is kept, and an
+    untold one is neither chosen nor said."""
+    from kazma_cli import install
+    from kazma_core.workspace import projects_folder as pf
+
+    said: list[str] = []
+    machine = SimpleNamespace(interactive=lambda: False, ask=None, projects=None)
+    told = SimpleNamespace(check=False, dry_run=False, yes=False, packages_only=True,
+                           workspace_folder=str(planted.home / "Projects"))
+    choice = install._choose_workspace_folder(told, machine, lambda text, *_: said.append(text))
+    install._keep_workspace_folder(choice, machine, lambda text, *_: said.append(text))
+    assert pf.configured() == str((planted.home / "Projects").resolve())
+    assert any("projects folder" in line for line in said)
+    untold = SimpleNamespace(check=False, dry_run=False, yes=False, packages_only=True,
+                             workspace_folder=None)
+    said.clear()
+    choice = install._choose_workspace_folder(untold, machine, lambda text, *_: said.append(text))
+    assert choice.folder == "" and not choice.needs_writing and said == []
 
 
 def test_an_install_told_a_folder_inside_the_install_stops(planted, stores):

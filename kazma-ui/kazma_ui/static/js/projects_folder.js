@@ -8,7 +8,8 @@
   'use strict';
 
   const PROBLEMS = ['empty', 'relative', 'remote', 'drive_root', 'not_folder',
-                    'inside_install', 'holds_install', 'holds_data', 'own_space'];
+                    'inside_install', 'holds_install', 'holds_data', 'inside_data', 'own_space',
+                    'no_space_folder', 'space_folder_refused'];
 
   function say(key, vars) {
     return (typeof window.t === 'function') ? window.t(key, vars) : key;
@@ -39,6 +40,8 @@
     return {
       info: { folder: '', default: '', repos: [], elsewhere: [], problem: null, inside_install: null },
       failed: false,
+      // True once the folder was read: the empty list shows only then.
+      loaded: false,
       development: false,
       busy: false,
       editing: false,
@@ -68,6 +71,7 @@
           if (!resp.ok) { this.failed = true; return; }
           this.info = await resp.json();
           this.failed = false;
+          this.loaded = true;
         } catch (_e) {
           this.failed = true;
         }

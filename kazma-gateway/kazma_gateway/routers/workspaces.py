@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from kazma_core.errors import described_error, validation_error
+from kazma_core.errors import described_error, refusal_message, validation_error
 
 logger = logging.getLogger(__name__)
 
@@ -73,16 +73,20 @@ class WorkspaceDeleteRequest(BaseModel):
 
 def _clone_base_dirs() -> list[Path]:
     """Directories where cloned/user workspaces are allowed to be wiped: the
-    projects folder (where clones and new projects land), and
-    ``~/kazma-repos``, where clones landed before it."""
+    projects folder (where clones and new projects land), and where clones
+    landed before it: ``~/kazma-repos`` and the folder the retired
+    ``KAZMA_CLONE_DIR`` names (the 538b42073 review, L7)."""
     bases: list[Path] = []
-    from kazma_core.workspace.projects_folder import projects_folder
+    from kazma_core.workspace.projects_folder import ProjectsFolderRefused, projects_folder
 
     try:
         bases.append(projects_folder())
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ProjectsFolderRefused) as exc:
         logger.warning("[workspaces] the projects folder could not be read: %s", type(exc).__name__)
     bases.append((Path.home() / "kazma-repos").resolve())
+    retired = os.environ.get("KAZMA_CLONE_DIR", "").strip()
+    if retired:
+        bases.append(Path(retired).expanduser().resolve())
     # Optional extra allow-root for custom layouts
     allow = os.environ.get("KAZMA_WORKSPACE_ROOT", "").strip()
     if allow:
@@ -200,13 +204,12 @@ def create_workspaces_router() -> APIRouter:
             # A new project: a folder of its own in the projects folder.
             from kazma_core.workspace import projects_folder as pf
 
-            dir_name = pf.project_dir_name(raw_name)
-            if dir_name is None:
-                raise HTTPException(status_code=422, detail="That name cannot be a folder name.")
             try:
-                raw_path = str(pf.new_project_dir(dir_name))
+                raw_path = str(pf.new_project_dir(raw_name))
             except pf.ProjectsFolderRefused as exc:
-                raise HTTPException(status_code=409, detail=validation_error(exc)) from None
+                raise HTTPException(status_code=409, detail=refusal_message(exc)) from None
+            except ValueError:
+                raise HTTPException(status_code=422, detail="That name cannot be a folder name.") from None
             except OSError as exc:
                 raise HTTPException(status_code=500, detail=described_error(
                     "The projects folder could not be made", exc)) from None
@@ -469,7 +472,7 @@ def create_workspaces_router() -> APIRouter:
             folder = pf.save(body.path.strip() or str(pf.default_folder()))
         except pf.ProjectsFolderRefused as exc:
             return JSONResponse({"status": "refused", "problem": exc.code,
-                                 "error": validation_error(exc)}, status_code=422)
+                                 "error": refusal_message(exc)}, status_code=422)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=described_error(
                 "The projects folder could not be made", exc)) from None
@@ -486,7 +489,7 @@ def create_workspaces_router() -> APIRouter:
             moved = pf.move_to(body.path.strip() or None)
         except pf.ProjectsFolderRefused as exc:
             return JSONResponse({"status": "refused", "problem": exc.code,
-                                 "error": validation_error(exc)}, status_code=422)
+                                 "error": refusal_message(exc)}, status_code=422)
         except (OSError, RuntimeError) as exc:
             raise HTTPException(status_code=500, detail=described_error(
                 "The workspace could not be moved", exc)) from None
