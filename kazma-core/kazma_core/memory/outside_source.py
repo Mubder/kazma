@@ -422,9 +422,29 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
                     kinds.update(part.kind for part in parts(shown))
                 if holds_outside_memory(shown):
                     kinds.add("memory")
+            # Its "Memory used" part says what recall showed the turn, as the
+            # live turn's state does (``OutsideText.noted``).
+            if any(holds_outside_memory(line) for line in _saved_memory_lines(message)):
+                kinds.add("memory")
     if OutsideText.from_state(state).noted:
         kinds.add("memory")
     return sorted(kinds)
+
+
+def _saved_memory_lines(message: object) -> list[str]:
+    """The memory lines a stored web reply's "Memory used" part keeps (its
+    ``parts`` of ``type`` memory, its ``activity`` rows of ``kind`` memory):
+    each recalled line's first 120 to 220 characters, with no tag. So a
+    line that quotes outside text in that stretch is seen; a turn stamped by
+    route whose line quotes nothing there is not (``turn_reconcile``'s
+    limit), and a reply stored with the record off keeps none."""
+    if not isinstance(message, dict):
+        return []
+    lines: list[str] = []
+    for part in [*(message.get("parts") or ()), *(message.get("activity") or ())]:
+        if isinstance(part, dict) and (part.get("type") == "memory" or part.get("kind") == "memory"):
+            lines.extend(str(hit.get("text") or "") for hit in part.get("hits") or () if isinstance(hit, dict))
+    return lines
 
 
 def chat_sources(messages: object) -> list[str]:

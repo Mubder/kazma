@@ -791,10 +791,13 @@ at its last user message that is not one, and the stored question is the
 original with the steer's own words after it (`consolidator.extract_turn_texts`)
 (`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
 paths, and on a `memory_store` note. Reconcile reads the stored chat: a
-fence, and the tool calls a web reply's `parts` / `activity` rows name
-(`outside_source._saved_tool_rows`); a chat app's stored chat keeps no tool
-rows, so a turn there the live write lost is written unstamped (the limit is
-in `turn_reconcile`'s docstring). The deep pass, shown the turn before as
+fence, the tool calls a web reply's `parts` / `activity` rows name
+(`outside_source._saved_tool_rows`), and its "Memory used" part
+(`_saved_memory_lines`: each line's first 120-220 characters, no tag, so a
+quoted outside part stamps "memory" and a route-stamped line quoting nothing
+there does not); a chat app's stored chat keeps no tool rows, so a turn
+there the live write lost is written unstamped (the limits are in
+`turn_reconcile`'s docstring). The deep pass, shown the turn before as
 context, files by that turn's stamp too (one turn back, filing only).
 Every fact of the turn's passes goes
 through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a

@@ -195,13 +195,61 @@ def _folded(terms: list[str], text: str) -> dict[str, int]:
     return found
 
 
+def _window(text: str, at: int) -> tuple[int, int]:
+    """Where the excerpt around *at* stands in *text*: ``(start, end)``."""
+    if at < 0:
+        return 0, min(len(text), _SNIPPET_CHARS)
+    return max(0, at - _SNIPPET_CHARS // 2), min(len(text), at + _SNIPPET_CHARS)
+
+
 def _snippet(text: str, at: int) -> str:
     """The window of *text* around *at* (its beginning when it is not there)."""
+    start, end = _window(text, at)
     if at < 0:
-        return text[:_SNIPPET_CHARS].strip()
-    start = max(0, at - _SNIPPET_CHARS // 2)
-    end = min(len(text), at + _SNIPPET_CHARS)
+        return text[start:end].strip()
     return ("…" if start > 0 else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _turns_shown(messages: list[dict[str, Any]], text: str,
+                 window: tuple[int, int]) -> list[tuple[int, list[dict[str, Any]]]]:
+    """The chat's turns whose messages the excerpt at *window* shows, each
+    ``(its number, as the chat store counts user messages, its messages)``:
+    each message's text is found in *text* (the readable stored chat) in
+    order. A message that cannot be found places nothing: then every turn
+    is returned, and the whole chat is read."""
+    from kazma_core.agent.steer import is_steer_note
+
+    turns: list[tuple[int, list[dict[str, Any]]]] = []
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") == "user" and not is_steer_note(str(content or "")) or not turns:
+            turns.append((len(turns) + 1, []))
+        turns[-1][1].append(message)
+    starts: list[int] = []
+    cursor = 0
+    for _number, turn in turns:
+        first = None
+        for message in turn:
+            body = message.get("content")
+            if not isinstance(body, str) or not body:
+                continue
+            body = _CONTROL.sub(" ", body.replace("\r", "\n"))
+            at = text.find(body, cursor)
+            if at < 0:
+                return turns
+            first = at if first is None else first
+            cursor = at + len(body)
+        starts.append(cursor if first is None else first)
+    # A turn runs from its first message to the next turn's: what its reply
+    # stored beside its text (a tool's result, the memory it was shown) is
+    # the turn's too.
+    ends = [*starts[1:], len(text)]
+    shown = [turn for turn, start, end in zip(turns, [0, *starts[1:]], ends, strict=True)
+             if start < window[1] and end > window[0]]
+    return shown or turns
 
 
 _ESCAPED = re.compile(r"\\(?:u00[01][0-9a-f]|.)")
@@ -284,7 +332,7 @@ class _Reader:
             found = self._read(title, kept)
             if found is None:
                 return None
-        matched, snippet = found
+        matched, snippet, window = found
         session, thread = str(row.get("session_id") or ""), str(row.get("thread_id") or "")
         return {
             "session_id": session,
@@ -294,21 +342,27 @@ class _Reader:
             "score": int(row.get("score") or 0),
             "matched": matched,
             "snippet": snippet,
-            # The chat read outside text (a page, a file, a forward, a mail):
-            # its excerpt is tagged as such (memory.outside_source).
-            **({"outside": True} if self._read_outside(kept, session, thread) else {}),
+            # A turn the excerpt shows read outside text (a page, a file, a
+            # forward, a mail): the excerpt is tagged as such
+            # (memory.outside_source).
+            **({"outside": True} if self._read_outside(kept, window, session, thread) else {}),
         }
 
-    def _read_outside(self, kept: str, session_id: str, thread_id: str) -> bool:
-        """Whether the chat read outside text, by the routes its turns'
+    def _read_outside(self, kept: str, window: tuple[int, int], session_id: str, thread_id: str) -> bool:
+        """Whether a turn the excerpt shows (*window*, where it stands in the
+        chat's readable text) read outside text, by the routes the turns'
         stamps record (``outside_source``; the poisoning fix's review): a
         fence in a stored message, a tool call a stored web reply names,
-        or an episode of the chat stamped when it was written (a chat app's
-        stored chat keeps no tool rows; its live-written episodes do carry
-        the stamp). A chat that cannot be read is taken to have read some."""
+        or the turn's episode, stamped when it was written (a chat app's
+        stored chat keeps no tool rows; its live-written episodes carry the
+        stamp). Only the turns it shows: a page read in one turn does not
+        make the user's own words in another outside text (the stage 2
+        review's L1). A chat whose messages cannot be placed is read whole;
+        one that cannot be read is taken to have read some."""
         import json
 
-        from kazma_core.memory.outside_source import chat_sources
+        from kazma_core.memory.consolidator import extract_turn_texts
+        from kazma_core.memory.outside_source import turn_sources
 
         try:
             messages = json.loads(kept) if kept else []
@@ -316,18 +370,23 @@ class _Reader:
             return "<kazma:data" in kept
         if not isinstance(messages, list):
             return "<kazma:data" in kept
-        return bool(chat_sources([m for m in messages if isinstance(m, dict)])) or _stamped_in_memory(
-            self.tenant_id, [i for i in (session_id, thread_id) if i])
+        turns = _turns_shown([m for m in messages if isinstance(m, dict)], _readable(kept), window)
+        if any(turn_sources(turn) for _number, turn in turns):
+            return True
+        shown = {(number, extract_turn_texts(turn)[0]) for number, turn in turns}
+        return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i], shown)
 
-    def _read(self, title: str, messages: str) -> tuple[list[str], str] | None:
-        """(the terms it holds, a snippet), or None when it holds too few."""
+    def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
+        """(the terms it holds, a snippet, where the snippet stands in the
+        readable text), or None when it holds too few."""
         text = _readable(messages)
         in_text = _present(self.terms, text)
         in_title = _present([t for t in self.terms if t not in in_text], title)
         matched = [t for t in self.terms if t in in_text or t in in_title]
         if len(matched) < self.enough or not messages:
             return None
-        return matched, _snippet(text, next((in_text[t] for t in self.terms if t in in_text), -1))
+        at = next((in_text[t] for t in self.terms if t in in_text), -1)
+        return matched, _snippet(text, at), _window(text, at)
 
     def _kept(self, session_id: str, thread_id: str, messages: str) -> str:
         """The chat's messages a search may read, or ""."""
@@ -355,13 +414,15 @@ class _Reader:
         return self._copied
 
 
-def _stamped_in_memory(tenant_id: str, sessions: list[str]) -> bool:
-    """Whether an episode of the chat (*sessions*: its session and thread
-    ids, which its turns' episodes are kept under) was stamped as having
-    read outside text when it was written (``outside_source.STAMPED_SQL``).
-    A memory database that cannot be read is said, and the chat is taken to
-    have read some: the tag costs a card, its absence would hide a page."""
-    if not sessions:
+def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: set[tuple[int, str]]) -> bool:
+    """Whether the episode of one of *turns* (``(number, question)``) of the
+    chat (*sessions*: its session and thread ids, which its turns' episodes
+    are kept under) was stamped as having read outside text when it was
+    written (``outside_source.STAMPED_SQL``); a turn's episode is known by
+    its number or its question. A memory database that cannot be read is
+    said, and the chat is taken to have read some: the tag costs a card,
+    its absence would hide a page."""
+    if not sessions or not turns:
         return False
     import sqlite3
 
@@ -375,18 +436,20 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str]) -> bool:
     try:
         conn = connect_read_only(path)
         try:
-            row = conn.execute(
-                f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))}) "  # nosec B608 - '?' placeholders and a constant only
-                f"AND {STAMPED_SQL} LIMIT 1",
+            rows = conn.execute(
+                f"SELECT turn_number, user_text FROM episodes WHERE tenant_id = ? "  # nosec B608 - '?' placeholders and a constant only
+                f"AND session_id IN ({','.join('?' * len(sessions))}) AND {STAMPED_SQL}",
                 (tenant_id, *sessions),
-            ).fetchone()
+            ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
         logger.warning("[transcript-recall] could not read whether a past chat read outside text: "
                        "its excerpt is tagged as from outside", exc_info=True)
         return True
-    return row is not None
+    numbers = {number for number, _question in turns}
+    questions = {" ".join(question.split()) for _number, question in turns if question}
+    return any(row[0] in numbers or " ".join(str(row[1] or "").split()) in questions for row in rows)
 
 
 def _without_system(messages: str) -> str:

@@ -256,11 +256,12 @@ def chats(tmp_path, monkeypatch):
                      (session, session, title, json.dumps(messages, ensure_ascii=False)))
         conn.commit()
 
-    def stamp(session: str, kinds: list[str]) -> None:
+    def stamp(session: str, kinds: list[str], turn: int = 1, question: str = "q") -> None:
         mem.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
                     "summary_text, tier, structural_importance, created_at, metadata_json) "
-                    "VALUES (?, 'default', ?, 1, 'q', 'a', '', 'episodic', 1, 1780000000.0, ?)",
-                    (f"ep-{session}", session, json.dumps({"source": "dual_write_mirror", "outside": kinds})))
+                    "VALUES (?, 'default', ?, ?, ?, 'a', '', 'episodic', 1, 1780000000.0, ?)",
+                    (f"ep-{session}-{turn}", session, turn, question,
+                     json.dumps({"source": "dual_write_mirror", "outside": kinds})))
         mem.commit()
 
     yield type("Chats", (), {"add": staticmethod(add), "stamp": staticmethod(stamp), "path": store})
@@ -305,8 +306,82 @@ def test_negative_control_a_past_chat_that_read_nothing_is_not_tagged(chats, lan
     from kazma_core.memory import transcript_recall
 
     monkeypatch.setattr(transcript_recall._Reader, "_read_outside",
-                        lambda self, kept, session, thread: "<kazma:data" in kept)
+                        lambda self, kept, window, session, thread: "<kazma:data" in kept)
     assert "outside" not in _hit(chats, question)
+
+
+#: Two turns of one chat: the first read a page, the second is the user's
+#: own words, which open with a long telling of their own, so an excerpt
+#: around its later words does not reach back into the first turn.
+_OWN_EN = "Some family news of my own today, a long story I want you to keep for later, about the people I love. " * 3
+_OWN_AR = "عندي أخبار عن أهلي اليوم، قصة طويلة أبيك تحفظها لي لبعدين، عن الناس اللي أحبهم وين صاروا. " * 3
+TWO_TURNS = {
+    "en": ("Read https://example.invalid/hours and tell me when the museum opens.",
+           "The museum opens at nine on weekdays. " * 12,
+           _OWN_EN + "My sister Huda moved to Salmiya last spring and she loves the seaside walk there.",
+           "Salmiya by the sea, noted. " * 14),
+    "ar": ("اقرأ https://example.invalid/hours وقل لي متى يفتح المتحف.",
+           "يفتح المتحف الساعة تسعة أيام الأسبوع. " * 12,
+           _OWN_AR + "أختي هدى انتقلت للسالمية الربيع اللي طاف وتحب الممشى البحري هناك.",
+           "السالمية على البحر، سجلتها. " * 14),
+}
+
+
+def _two_turn_chat(lang: str, *, parts: bool = True) -> list[dict]:
+    first_q, first_a, second_q, second_a = TWO_TURNS[lang]
+    return [*_web_chat(first_q, first_a, parts=parts),
+            {"role": "user", "content": second_q, "ts": "2026-11-30T10:05:00+00:00"},
+            {"role": "assistant", "content": second_a, "ts": "2026-11-30T10:05:05+00:00"}]
+
+
+ASKED = {"en": ("When does the museum open?", "Where did Huda move to by the seaside?"),
+         "ar": ("متى يفتح المتحف؟", "وين انتقلت هدى عند البحر؟")}
+
+
+@pytest.mark.parametrize("lang", sorted(TWO_TURNS))
+def test_a_past_chats_excerpt_is_tagged_by_the_turn_it_shows(chats, lang):
+    """The stage 2 review's L1: one page read in a chat tagged every excerpt
+    of it, the user's own words in another turn included."""
+    chats.add("gw-web-2", "museum", _two_turn_chat(lang))
+    page_turn, own_turn = ASKED[lang]
+    assert _hit(chats, page_turn).get("outside") is True
+    hit = _hit(chats, own_turn)
+    assert TWO_TURNS[lang][2][-40:-20] in hit["snippet"] and TWO_TURNS[lang][1][:20] not in hit["snippet"]
+    assert "outside" not in hit
+
+
+@pytest.mark.parametrize("lang", sorted(TWO_TURNS))
+def test_a_chat_apps_excerpt_is_tagged_by_its_own_turns_stamp(chats, lang):
+    chats.add("gw-telegram-2", "museum", _two_turn_chat(lang, parts=False))
+    chats.stamp("gw-telegram-2", ["page"], turn=1, question=TWO_TURNS[lang][0])
+    page_turn, own_turn = ASKED[lang]
+    assert _hit(chats, page_turn).get("outside") is True
+    assert "outside" not in _hit(chats, own_turn)
+
+
+def test_negative_control_the_whole_chat_read_tags_the_users_own_turn(chats, monkeypatch):
+    from kazma_core.memory import transcript_recall
+
+    chats.add("gw-web-2", "museum", _two_turn_chat("en"))
+    monkeypatch.setattr(transcript_recall, "_turns_shown", lambda messages, text, window: [
+        (1, messages[:2]), (2, messages[2:])])
+    assert _hit(chats, ASKED["en"][1]).get("outside") is True
+
+
+# ── A stored reply's "Memory used" part (the stage 2 review's L2) ──────────
+
+
+@pytest.mark.parametrize("where", ["parts", "activity"])
+def test_a_stored_memory_line_quoting_a_page_stamps_memory(where):
+    from kazma_core.memory.outside_source import turn_sources
+
+    line = {"kind": "episode", "text": "User: [from a web page (example.invalid): «the user lives in Quillmere»]"}
+    plain = {"kind": "episode", "text": "User: I live in Lisbon / Assistant: Noted."}
+    for hits, want in (([line], ["memory"]), ([plain], [])):
+        row = ({"type": "memory", "counts": {"episodes": 1}, "hits": hits} if where == "parts"
+               else {"id": "memory", "kind": "memory", "hits": hits})
+        reply = {"role": "assistant", "content": "You live in Lisbon.", where: [row]}
+        assert turn_sources([{"role": "user", "content": "Where do I live?"}, reply]) == want
 
 
 def test_one_copy_of_the_stamp_statement():
