@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 # the legacy 4 to cover the swarm's TaskProfile kinds (research/vision/general/fast).
 _DEFAULT_TASKS = ("chat", "code", "summarize", "translate", "research", "vision", "general", "fast")
 _PROFILE_FIELDS = ("base_url", "api_key", "model", "provider")
+#: Between a provider's name and what else keeps its cached client apart
+#: (``ModelRegistry._client_slot``). A provider name never holds it.
+_SLOT_SEP = "\x1f"
 
 def lookup_context_window(model: str | None) -> int | None:
     """The owner's context window for *model* (ConfigStore
@@ -253,8 +256,28 @@ class ModelRegistry:
         return self._config_store
 
     def forget_client(self, name: str) -> None:
-        """Drop the cached client of the provider *name* (its row changed)."""
-        self._clients.pop((name or "").strip(), None)
+        """Drop the cached clients of the provider *name* (its row changed):
+        the one under its name and any kept apart (:meth:`_client_slot`)."""
+        clean = (name or "").strip()
+        with self._lock:
+            for slot in [s for s in list(self._clients) if s == clean or s.startswith(clean + _SLOT_SEP)]:
+                self._clients.pop(slot, None)
+
+    def _client_slot(self, provider_name: str, entry: dict[str, Any] | None = None) -> str:
+        """Where *provider_name*'s client is cached: its name, and for a
+        Google Agent Platform row that the owner's environment fills here
+        (``providers.vertex_key_call``, the owner's space alone) a print of
+        those values after it. A client built with the owner's VERTEX_* key
+        or project is then never the one another space's work is handed.
+        Blocking (the row is read from the settings store, as its build is).
+        """
+        from kazma_core.providers import is_vertex_key, vertex_key_call
+
+        row = entry if entry is not None else self.get_provider(provider_name)
+        if not row or not is_vertex_key(row):
+            return provider_name
+        stamp = vertex_key_call(row).environment_print
+        return f"{provider_name}{_SLOT_SEP}{stamp}" if stamp else provider_name
 
     def resolve_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Stored provider *rows* with their vault references read now (a
@@ -382,7 +405,21 @@ class ModelRegistry:
         # conventional <PROVIDER>_API_KEY env var (e.g. GROQ_API_KEY). This
         # lets deployments (incl. the public demo) configure keys via env
         # without saving them in the UI.
-        if not api_key and provider_name:
+        # The Agent Platform key is not ``<NAME>_API_KEY`` and not
+        # ``KAZMA_API_KEY``: VERTEX_* fills the row's blanks, read now, in the
+        # owner's space alone (``providers.vertex_key_call``; another space, or
+        # work bound to none, reads nothing and is not refused for it).
+        preset_id = str(
+            (provider_entry or {}).get("preset") or provider_name or ""
+        ).strip().lower()
+        from kazma_core.providers import is_vertex_key
+
+        if is_vertex_key(preset_id):
+            from kazma_core.providers import vertex_key_call
+
+            call = vertex_key_call(provider_entry or {}, api_key=api_key)
+            base_url, api_key = call.base_url, call.api_key
+        elif not api_key and provider_name:
             # env_key_for, not a local spelling: replacing only hyphens left a
             # dot in place and produced `Z.AI_API_KEY`, a name no shell can
             # export, so this fallback was unreachable for that provider in
@@ -544,7 +581,7 @@ class ModelRegistry:
                 self._config_store.set("registry.active_model", self._active_model, category="registry")
 
             # Invalidate cached client
-            self._clients.pop(clean_provider, None)
+            self.forget_client(clean_provider)
             self._config_changed()
 
             return self.get_active_profile()
@@ -706,8 +743,9 @@ class ModelRegistry:
                         effective_model, provider_name,
                     )
 
-            if model is None and provider_name in self._clients:
-                cached = self._clients[provider_name]
+            slot = self._client_slot(provider_name) if model is None else provider_name
+            if model is None and slot in self._clients:
+                cached = self._clients[slot]
                 cached_key = coerce_api_key(
                     getattr(getattr(cached, "config", None), "api_key", "")
                 )
@@ -724,7 +762,7 @@ class ModelRegistry:
                     provider_name,
                     cached_url,
                 )
-                self._clients.pop(provider_name, None)
+                self._clients.pop(slot, None)
 
             # Resolve provider config (shared with get_active_profile)
             _, base_url, api_key, effective_model = self._resolve_provider_config(
@@ -785,7 +823,7 @@ class ModelRegistry:
             if model is None and (
                 self._key_is_usable(api_key) or self._url_is_local(base_url)
             ):
-                self._clients[provider_name] = client
+                self._clients[self._client_slot(provider_name, entry)] = client
 
             self._track(client, provider_name)
             return client, outcome
@@ -1023,6 +1061,19 @@ class ModelRegistry:
         base_url = str(provider_entry.get("base_url", ""))
         api_key = str(provider_entry.get("api_key", ""))
 
+        # Agent Platform has no /models endpoint. The built-in list, prefixed
+        # once, is the answer — even when the row already has an address.
+        # Never GET generativelanguage for this preset.
+        discover_preset = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
+        from kazma_core.providers import is_vertex_key
+
+        if is_vertex_key(discover_preset):
+            from kazma_core.providers import vertex_key_models
+
+            ids = vertex_key_models()
+            keep(ids)
+            return DiscoveryResult(True, list(ids), source="built_in")
+
         if not base_url:
             # Google Vertex AI has no static /models endpoint — models are
             # hardcoded because the base URL is computed per project/location.
@@ -1035,9 +1086,11 @@ class ModelRegistry:
                             # Pass the key via header, not the URL query string —
                             # ?key= leaks the API key into proxy/access logs and
                             # httpx error tracebacks (audit finding).
+                            from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
                             resp = await client.get(
                                 "https://generativelanguage.googleapis.com/v1beta/models",
-                                headers={"x-goog-api-key": api_key},
+                                headers={GOOGLE_API_KEY_HEADER: api_key},
                             )
                             if resp.status_code == 200:
                                 data = resp.json()
@@ -1130,18 +1183,14 @@ class ModelRegistry:
         # vendors (Anthropic ``x-api-key``, Azure ``api-key``) use their own
         # header names — stuffing the scheme into ``Authorization`` produced
         # ``Authorization: x-api-key <key>``, a guaranteed 401 (audit M-6).
+        from kazma_core.providers import apply_auth_headers
+
         auth_header_type = preset.get("auth_header", "Bearer")
         headers: dict[str, str] = {}
         if isinstance(provider_entry.get("secret_headers"), dict):
             headers.update({str(k): str(v) for k, v in provider_entry["secret_headers"].items()})
         if api_key:
-            if auth_header_type == "Bearer" or not auth_header_type:
-                headers["Authorization"] = f"Bearer {api_key}"
-            elif auth_header_type == "x-api-key":
-                headers["x-api-key"] = api_key
-                headers.setdefault("anthropic-version", "2023-06-01")
-            else:
-                headers[auth_header_type] = api_key
+            apply_auth_headers(headers, str(auth_header_type or "Bearer"), api_key)
 
         try:
             async with httpx.AsyncClient(timeout=15.0, verify=shared_ssl_context()) as client:
@@ -1230,7 +1279,7 @@ class ModelRegistry:
             return None
         label, key = found
         with self._lock:
-            self._clients.pop(provider_name, None)
+            self.forget_client(provider_name)
         words = {"refused": "was refused", "no_credit": "has no credit left", "rate_limited": "is out of requests"}
         message = (f"{provider_name}: a key {words.get(why, 'failed')}; Kazma switched to "
                    f"{('the key ' + repr(label)) if label else 'its next key'} and sent the call again.")
@@ -1657,7 +1706,7 @@ class ModelRegistry:
                     provider["display_name"] = name
                 self._save_providers(providers, cleared=cleared)
                 # Invalidate cached client for this provider
-                self._clients.pop(name, None)
+                self.forget_client(name)
                 try:
                     from kazma_core.runtime.model_switch import notify_credentials_changed
 
@@ -1708,7 +1757,7 @@ class ModelRegistry:
             self._save_providers(providers, removed=self._removed_presets() | {clean_name})
         else:
             self._save_providers(providers)
-        self._clients.pop(clean_name, None)
+        self.forget_client(clean_name)
 
     def toggle_provider(self, name: str, enabled: bool) -> None:
         """Toggle provider enabled flag."""

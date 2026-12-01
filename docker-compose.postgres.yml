@@ -54,6 +54,9 @@ services:
     volumes:
       - kazma_data:/app/kazma-data
       - kazma_vectors:/home/kazma/.kazma/vector_memory
+      # The projects folder (where Kazma creates and clones projects): its
+      # own volume, never in the install (/app) or its data folder.
+      - kazma_projects:/home/kazma/kazma-workspace
     env_file:
       - .env
     environment:
@@ -78,3 +81,4 @@ volumes:
   kazma_pgdata18:
   kazma_data:
   kazma_vectors:
+  kazma_projects:

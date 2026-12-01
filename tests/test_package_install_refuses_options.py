@@ -38,6 +38,21 @@ def ran(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
     return calls
 
 
+@pytest.fixture()
+def owner_allows_it(monkeypatch: pytest.MonkeyPatch):
+    """Since 2026-12-01 a package goes into the environment Kazma runs on --
+    its own install -- only with the owner's switch on and the call approved
+    on its own card (safety/install_edits; tests/test_install_edits_refused.py
+    holds the refusal)."""
+    from kazma_core.safety import install_edits
+    from kazma_core.safety.call_authority import CallAuthority, _hitl_approved_ctx
+
+    monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
+    token = _hitl_approved_ctx.set(CallAuthority("install_python_packages", consumed=True))
+    yield
+    _hitl_approved_ctx.reset(token)
+
+
 @pytest.mark.parametrize("args", [
     ["requests", "--index-url", "https://evil.example/simple"],
     ["-e", "https://example.com/repo.zip"],
@@ -57,7 +72,8 @@ def test_an_option_is_refused_before_anything_runs(ran: list, args: list[str]) -
     assert ran == []
 
 
-def test_uv_installs_into_kazmas_own_interpreter(monkeypatch: pytest.MonkeyPatch, ran: list) -> None:
+def test_uv_installs_into_kazmas_own_interpreter(monkeypatch: pytest.MonkeyPatch, ran: list,
+                                                owner_allows_it: None) -> None:
     import importlib
 
     mod = importlib.import_module(TOOLS)
@@ -71,7 +87,8 @@ def test_uv_installs_into_kazmas_own_interpreter(monkeypatch: pytest.MonkeyPatch
     assert cmd[5:] == ["requests"]
 
 
-def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.MonkeyPatch,
+                                          owner_allows_it: None) -> None:
     import importlib
 
     mod = importlib.import_module(TOOLS)

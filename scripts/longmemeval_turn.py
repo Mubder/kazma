@@ -194,15 +194,26 @@ def preset_for(base_url: str) -> str:
     return "custom"
 
 
-def reader_client(*, model: str, base_url: str, key: str, preset: str | None = None) -> Any:
+def reader_client(*, model: str, base_url: str, key: str, preset: str | None = None,
+                  auth_header: str = "", project_id: str = "", location: str = "") -> Any:
     """The reader as Kazma builds a provider's client (``build_client``, the
-    address's preset): the key is passed in, never stored."""
+    address's preset): the key is passed in, never stored. *auth_header* is
+    the bench endpoint's sign-in: Google's API-key header makes it a Google
+    Agent Platform row of *project_id* and *location*, which ``build_client``
+    signs with that header alone (never ``Authorization: Bearer``)."""
     from kazma_core.llm_provider import LLMConfig
     from kazma_core.provider_adapters import build_client
+    from kazma_core.providers import GOOGLE_API_KEY_HEADER
 
-    preset = preset or preset_for(base_url)
+    entry: dict[str, Any]
+    if auth_header == GOOGLE_API_KEY_HEADER:
+        preset = "vertex_key"
+        entry = {"preset": preset, "api_key": key, "project_id": project_id, "location": location}
+    else:
+        preset = preset or preset_for(base_url)
+        entry = {"preset": preset}
     config = LLMConfig.from_dict({"base_url": base_url, "api_key": key, "model": model})
-    return build_client(preset, config, {"preset": preset})
+    return build_client(preset, config, entry)
 
 
 @contextlib.contextmanager

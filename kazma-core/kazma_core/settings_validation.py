@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 __all__ = ["SettingRejected", "base_key", "validate_setting"]
@@ -464,6 +465,23 @@ def _folder_path(value: Any) -> str:
     raise SettingRejected(f"{PATH_KEY} {reasons.get(problem, f'cannot be used ({problem})')}")
 
 
+def _projects_folder(value: Any) -> str:
+    """``workspace.home``: empty (the default, ``~/kazma-workspace``), or a
+    folder ``projects_folder.path_problem`` finds nothing wrong with: never
+    inside Kazma's own install, never holding it, never its data folder
+    (2026-12-01: the live workspace was the install folder, and Kazma edited
+    its own running code). The refusal is said with its reason."""
+    from kazma_core.workspace.projects_folder import SETTING_KEY, path_problem, problem_words
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    problem = path_problem(text)
+    if problem is None:
+        return str(Path(text).expanduser().resolve())
+    raise SettingRejected(f"{SETTING_KEY} cannot be {text}: {problem_words(problem)}")
+
+
 def shipped_values() -> dict[str, Any]:
     """Every setting ``kazma.yaml`` ships, dotted key -> value (blocking: a
     parse cached by the files' version)."""
@@ -555,8 +573,10 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     )
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY, validate_runbooks
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
     from kazma_core.a2a_protocol import ENABLED_KEY as A2A_ENABLED_KEY
     from kazma_core.support.problem_report import REPORT_URL_KEY
+    from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
 
     return {
@@ -566,6 +586,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         # The scheduler's bounds (Scheduled audit SCH-E06, E14, S05).
         **{key: (_cron_bound(key), None) for key in SETTING_BOUNDS},
         FIRE_WITHOUT_HITL_KEY: (_strict_bool, None),
+        INSTALL_EDITS_KEY: (_strict_bool, "safety"),
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
@@ -600,6 +621,8 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         FOLDER_KEEP_KEY: (_folder_keep, "backups"),
         REPORT_URL_KEY: (_report_url, "support"),
         A2A_ENABLED_KEY: (_strict_bool, "a2a"),
+        # Kazma's projects folder (workspace.projects_folder).
+        PROJECTS_FOLDER_KEY: (_projects_folder, "workspace"),
     }
 
 

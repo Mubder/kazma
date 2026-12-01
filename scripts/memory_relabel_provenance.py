@@ -7,6 +7,10 @@ kept and why nothing is guessed.
 Usage:
     python scripts/memory_relabel_provenance.py size [--db PATH] [--ops-db PATH]
     python scripts/memory_relabel_provenance.py apply --db PATH --yes [--ops-db PATH]
+    python scripts/memory_relabel_provenance.py size|apply --outside ...
+
+``--outside`` relabels instead the facts filed from outside text before the
+memory poisoning fix (``kazma_core/memory/outside_relabel.py``).
 
 ``size`` only reads, and names facts by id, never by value. ``apply`` needs
 the database named and ``--yes``; it first copies the file to
@@ -46,6 +50,8 @@ def main(argv: list[str] | None = None, *, keys_of=None) -> int:
     parser.add_argument("--db", default=None, help="memory_state.db (default: this install's)")
     parser.add_argument("--ops-db", default=None, help="memory_ops.db (default: beside --db)")
     parser.add_argument("--yes", action="store_true", help="apply: confirm the change")
+    parser.add_argument("--outside", action="store_true",
+                        help="the facts filed from outside text before the poisoning fix")
     args = parser.parse_args(argv)
 
     from kazma_core.env_files import load_env_files
@@ -64,6 +70,8 @@ def main(argv: list[str] | None = None, *, keys_of=None) -> int:
         if not os.path.exists(name):
             print(f"no database at {name}", file=sys.stderr)
             return 2
+    if args.outside:
+        return _outside(args.action, path, ops_path)
     if args.action == "size":
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn, \
                 closing(sqlite3.connect(f"file:{ops_path}?mode=ro", uri=True)) as ops:
@@ -74,6 +82,24 @@ def main(argv: list[str] | None = None, *, keys_of=None) -> int:
         ensure_ops_schema(ops)
         print(json.dumps(size_relabel(conn, ops, keys_of=keys_of), indent=1, ensure_ascii=True))
         out = apply_relabel(conn, ops, keys_of=keys_of)
+    print(json.dumps({**out, "copy_before": backup}, indent=1, ensure_ascii=True))
+    return 0
+
+
+def _outside(action: str, path: str, ops_path: str) -> int:
+    """``--outside``: size or relabel the facts filed from outside text."""
+    from kazma_core.memory.outside_relabel import apply_outside_relabel, size_outside_relabel
+    from kazma_core.memory.schema_v2 import ensure_ops_schema
+
+    if action == "size":
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+            print(json.dumps(size_outside_relabel(conn), indent=1, ensure_ascii=True))
+        return 0
+    backup = _copy_first(path)
+    with closing(sqlite3.connect(path, timeout=30)) as conn, closing(sqlite3.connect(ops_path, timeout=30)) as ops:
+        ensure_ops_schema(ops)
+        print(json.dumps(size_outside_relabel(conn), indent=1, ensure_ascii=True))
+        out = apply_outside_relabel(conn, ops)
     print(json.dumps({**out, "copy_before": backup}, indent=1, ensure_ascii=True))
     return 0
 

@@ -109,6 +109,12 @@ def register_research_tools(registry: Any) -> None:
     async def start_deep_research(
         topic: str = "", depth: str = "deep", max_sources: int = 8, export_docx: bool = False, resume_session_id: str = ""
     ) -> str:
+        # The run writes under the workspace's research folder: never one
+        # that is Kazma's own install (safety/install_edits).
+        from kazma_core.safety.install_edits import refuse_workspace_folder
+
+        await asyncio.to_thread(refuse_workspace_folder, "research", door="start_deep_research",
+                                tool="start_deep_research")
         try:
             from kazma_core.tools.research_session import session_to_change
             from kazma_core.tools.research_session import start_deep_research as _start

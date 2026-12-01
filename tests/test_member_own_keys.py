@@ -380,6 +380,10 @@ def test_a_server_on_this_network_takes_no_own_key(world) -> None:
     assert not own_keys._takes_own_key(ROWS["ollama"])
     assert own_keys._takes_own_key(ROWS["deepseek"]) and own_keys._takes_own_key(ROWS["anthropic"])
     assert not own_keys._takes_own_key({"name": "bedrock", "preset": "bedrock"})
+    # Google Agent Platform's key belongs to a Cloud project, which is not
+    # kept with a member's key yet: not offered (the 2026-12-01 review).
+    assert not own_keys._takes_own_key({"name": "vertex_key", "preset": "vertex_key"})
+    assert not own_keys._takes_own_key({"name": "google", "preset": "google"})
 
 
 # ── her spend on her own key does not count against her limit ───────────

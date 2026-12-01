@@ -293,6 +293,13 @@ def _load_turns(
         legacy = _LEGACY_TURN.match(question) if str(row["session_id"] or "").startswith(_LEGACY_CHAT) else None
         if legacy and not answer:
             question, answer = legacy.group(1).strip(), legacy.group(2).strip()
+        if "<kazma:data" in question:
+            # What the user handed over (a page, a file, a forward) reaches the
+            # summary's model as a labelled quotation, never as the user's
+            # words (memory.outside_source, the memory poisoning fix).
+            from kazma_core.memory.outside_source import quote_outside
+
+            question = quote_outside(question)
         if not (question or answer) or is_small_talk(question, answer):
             continue
         # By the turn key (memory/limits.py): one copy of a turn may hold

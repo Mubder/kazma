@@ -231,6 +231,15 @@ def _resolve(root: Path, p: str, *, write: bool = False) -> Path:
 
     if is_kazma_store(target, write=write):
         raise PermissionError(store_refusal(target, door="the IDE server"))
+    if write:
+        # Nor a write into Kazma's own install (safety/install_edits): the
+        # write tool it hands the file to refuses it too.
+        from kazma_core.safety.install_edits import install_refusal
+
+        refused = install_refusal(target, door="the IDE server", before_card=True, chat=False,
+                                  tool="file_write")
+        if refused:
+            raise PermissionError(refused)
     return target
 
 

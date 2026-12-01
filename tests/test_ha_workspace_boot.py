@@ -18,13 +18,17 @@ def test_boot_and_reopen_with_nonempty_container_cwd(tmp_path, monkeypatch, ha):
     sandbox = tmp_path / "state" / "workspace"
     sandbox.mkdir(parents=True)
     monkeypatch.chdir(image)
-    # The working-folder rule; an explicit KAZMA_WORKSPACE (the root conftest
-    # pins one) would be seeded first.
+    # The seed with no explicit KAZMA_WORKSPACE (the root conftest pins one,
+    # which would be seeded first): never the working folder. HA takes the
+    # paired volume's sandbox; anything else the projects folder (2026-12-01;
+    # it was the working folder before, the image directory here).
     monkeypatch.delenv("KAZMA_WORKSPACE", raising=False)
     monkeypatch.setenv("KAZMA_RUNTIME_HA", "1" if ha else "0")
+    projects = tmp_path / "projects"
+    monkeypatch.setenv("KAZMA_WORKSPACE_HOME", str(projects))
     monkeypatch.setattr(binding, "default_sandbox_root", lambda: sandbox)
     database = str(tmp_path / "state" / "settings.db")
-    expected = sandbox if ha else image
+    expected = sandbox if ha else projects.resolve()
     for _ in range(2):
         store = WorkspaceStore(database)
         try:

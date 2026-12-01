@@ -34,7 +34,9 @@ from kazma_core.url_utils import normalize_provider_url
 
 #: Presets that intentionally carry no `base_url`: the URL is constructed at
 #: runtime from a deployment, region or account, so there is nothing to declare.
-_NO_BASE_URL = {"azure", "bedrock", "google", "custom"}
+#: ``vertex_key`` (Google Agent Platform) is built from a project and a
+#: location, and lists its models from Kazma's own list: no models endpoint.
+_NO_BASE_URL = {"azure", "bedrock", "google", "vertex_key", "custom"}
 
 _WITH_BASE_URL = sorted(
     name for name, entry in PROVIDER_PRESETS.items()

@@ -2144,6 +2144,15 @@ class KazmaAppBuilder:
 
             spawn_background(_aio.to_thread(_windows_file_check), name="windows-file-check")
 
+            # ── The workspace inside Kazma's own install ─────────────
+            # Kazma's file, git and code tools work in the workspace; one
+            # inside the install works in Kazma's running code (2026-12-01).
+            # Said once at boot (WARNING + the one alert, EN and AR), with
+            # the one-click move on the Workspace page. In the background.
+            from kazma_core.workspace.projects_folder import report_at_boot as _workspace_check
+
+            spawn_background(_aio.to_thread(_workspace_check), name="workspace-inside-install")
+
             # ── Secrets stored as plaintext move into the vault ──────
             # The lazy migration moves a row only when it is read (FA-271:
             # the GitHub App key stayed plaintext in every pg_dump).

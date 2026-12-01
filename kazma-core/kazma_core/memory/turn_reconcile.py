@@ -82,25 +82,30 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, UTC).isoformat()
 
 
-def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None]]:
-    """``(turn index, question, answer, when, author)`` of every turn with a
+def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str]]]:
+    """``(turn index, question, answer, when, author, outside)`` of every turn with a
     question: the answer AFTER it (``consolidator.extract_turn_texts``), the
     index as ``consolidator.user_turn_index`` counts it, the account that
     asked as the chat store recorded it (Spaces S1-08; None for a message
     from before). Slash commands are skipped, as the live pipeline skips
-    them."""
+    them. *outside*: what the conversation up to the turn's end had read from
+    outside (``outside_source.turn_sources``), stamped on its episode as a
+    live turn's is."""
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import extract_turn_texts, message_text
+    from kazma_core.memory.outside_source import turn_sources
 
     msgs = [normalize_message(m) for m in messages or []]
-    out: list[tuple[int, str, str, float | None, str | None]] = []
+    out: list[tuple[int, str, str, float | None, str | None, list[str]]] = []
     index = 0
     last_question = ""
     when: float | None = None
     author: str | None = None
+    start = 0
     for end in range(1, len(msgs) + 1):
         msg = msgs[end - 1]
         if msg.get("role") == "user":
+            start = end - 1
             index += 1
             last_question = message_text(msg.get("content"))
             when = epoch_of(msg.get("ts"))
@@ -108,9 +113,10 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
         closes = end == len(msgs) or msgs[end].get("role") == "user"
         if not (index and closes and last_question):
             continue  # no question yet, mid-turn, or an attachment-only message
-        question, answer = extract_turn_texts(msgs[:end])
+        question, answer = extract_turn_texts(msgs[start:end])  # the turn alone: linear
         if question and not question.startswith("/"):
-            out.append((index, question, answer, when, author))
+            # Only this turn's messages (its user message on): its own stamp.
+            out.append((index, question, answer, when, author, turn_sources(msgs[start:end])))
     return out
 
 
@@ -150,9 +156,10 @@ def _reconcile_session(
     fallback = epoch_of(row["updated_at"]) or epoch_of(row["created_at"])
     copied_at = copied.get(thread)
     written = young = 0
+    from kazma_core.memory.consolidator import _stamped
     from kazma_core.memory.speakers import episode_metadata
 
-    for index, question, answer, when, author in _turns(row["messages"]):
+    for index, question, answer, when, author, outside in _turns(row["messages"]):
         if copied_at is not None and (when is None or when < copied_at):
             continue  # said in the space it was copied from
         stored = turn_key(question)
@@ -182,7 +189,7 @@ def _reconcile_session(
             # Its author, as a live turn keeps it (Spaces S1-11): the fact
             # pass below reads it back; none in a shared space files no
             # first-person fact.
-            metadata=episode_metadata(row["tenant_id"], author),
+            metadata=_stamped(episode_metadata(row["tenant_id"], author), outside),
         ):
             written += 1
     return written, young
@@ -281,21 +288,24 @@ def _extract_facts(
                               "facts_done": False, "fact_attempts": attempts, "facts_set_aside": 0}
     rows = conn.execute(
         """SELECT rowid, id, session_id, turn_number, user_text, assistant_text, tenant_id,
-                  created_at, json_extract(metadata_json, '$.said_by')
+                  created_at, json_extract(metadata_json, '$.said_by'), metadata_json
            FROM episodes
            WHERE rowid > ? AND json_extract(metadata_json, '$.source') = 'turn_reconcile'
            ORDER BY rowid LIMIT ?""",
         (after_rowid, _DEEP_PER_PASS),
     ).fetchall()
-    for rowid, episode_id, session, turn, user, answer, tenant, at, said_by in rows:
+    from kazma_core.memory.outside_source import episode_sources
+
+    for rowid, episode_id, session, turn, user, answer, tenant, at, said_by, meta in rows:
         if time.monotonic() >= deadline:
             return report
         messages = [{"role": "user", "content": user or ""}]
         if answer:
             messages.append({"role": "assistant", "content": answer})
         try:
+            # The turn's stamp, as the live quick pass gets it.
             _v2_extract_sync(messages, session_id=session, turn=turn, tenant_id=tenant, now=at,
-                             said_by=said_by)
+                             said_by=said_by, outside=episode_sources(meta, user) or None)
         except sqlite3.OperationalError:
             raise  # locked or busy: an outage, counted by the runner (Memory audit M20)
         except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:

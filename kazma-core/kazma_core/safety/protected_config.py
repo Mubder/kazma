@@ -86,6 +86,9 @@ PROTECTED_CONFIG_PREFIXES: tuple[str, ...] = (
     "proxy.",
     "documents.security.",
     "documents.storage_root",
+    # Where Kazma creates and clones projects (2026-12-01): the agent never
+    # moves its own workspace; the owner does, on the Workspace page.
+    "workspace.home",
 )
 
 #: Keys protected by shape, where a prefix cannot say it: who may message

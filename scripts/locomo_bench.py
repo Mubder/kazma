@@ -40,6 +40,7 @@ Commands::
         [--model qwen3.8-flash] [--prices HIT MISS OUT --stop-usd N]
     DASHSCOPE_API_KEY=... python scripts/locomo_bench.py answer --data DIR --base-url URL \\
         [--model qwen3.7-plus --judge qwen3.8-flash --judge2 qwen3.7-plus]
+    # --provider vertex-key reads VERTEX_API_KEY, VERTEX_PROJECT_ID and VERTEX_LOCATION.
 
 The reader is shown, in turn: Kazma's recall block (as a chat turn's model
 sees it), the whole conversation, the sessions holding the evidence (the
@@ -368,10 +369,13 @@ def private_rooms(items: list[dict[str, Any]]) -> Iterator[None]:
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
-    key = os.environ.get(args.key_env, "")
-    if not key:
-        print(f"set {args.key_env}", file=sys.stderr)
+    endpoint = bench.open_endpoint(
+        provider=getattr(args, "provider", ""), base_url=args.base_url,
+        key_env=args.key_env, model=args.model,
+    )
+    if endpoint is None:
         return 2
+    args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
     bench._limit_cpu_threads()
     import asyncio
@@ -385,8 +389,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     for sub in ("stores", "done"):
         (folder / sub).mkdir(parents=True, exist_ok=True)
     spend = pilot.Spend(tuple(args.prices) if args.prices else None, args.stop_usd)
-    model = pilot.CachedModel(LLMProvider(LLMConfig(base_url=args.base_url, api_key=key, model=args.model)),
-                              folder / f"replies-{args.model}.jsonl", spend)
+    model = pilot.CachedModel(LLMProvider(LLMConfig(
+        base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model,
+        auth_header=endpoint.auth_header)),
+                              folder / f"replies-{bench.file_part(args.model)}.jsonl", spend)
     embedder = pilot.PilotEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                    get_embedding_model_name(), folder / "vectors-extra.npz")
     texts = [e["row"]["embed_text"] for i, c in enumerate(items) for e in history_rows(c, i) if e["row"]["embed_text"]]
@@ -546,10 +552,13 @@ def usage_of(cache: dict[str, Any], ids: list[str], conditions: tuple[str, ...])
 
 
 def _cmd_answer(args: argparse.Namespace) -> int:
-    key = os.environ.get(args.key_env, "")
-    if not key:
-        print(f"set {args.key_env}", file=sys.stderr)
+    endpoint = bench.open_endpoint(
+        provider=getattr(args, "provider", ""), base_url=args.base_url,
+        key_env=args.key_env, model=args.model,
+    )
+    if endpoint is None:
         return 2
+    args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
     bench._limit_cpu_threads()
     from concurrent.futures import ThreadPoolExecutor
@@ -568,7 +577,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         return 2
     conditions = tuple(args.conditions)
     template = reader_template(args.data)
-    cache_path = args.data / "cache" / f"answers-{args.model}-{args.reasoning}-{args.label}{args.run}.json"
+    cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                     get_embedding_model_name())
@@ -583,9 +592,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                                       folder / "stores" / f"conv-{q['conv']}.db", embedder)
             if n % 100 == 0:
                 print(f"  {n} of {len(asked)} contexts built", flush=True)
-    reader = bench.Chat(model=args.model, base_url=args.base_url, key=key, reasoning=args.reasoning)
-    judges = [bench.Chat(model=args.judge, base_url=args.base_url, key=key),
-              bench.Chat(model=args.judge2, base_url=args.base_url, key=key) if args.judge2 else None]
+    reader = bench.Chat(model=endpoint.model, base_url=endpoint.base_url, key=endpoint.key,
+                        reasoning=args.reasoning, headers=endpoint.headers)
+    judges = [bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers),
+              bench.Chat(model=args.judge2, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers) if args.judge2 else None]
     by_id = {q["id"]: q for q in asked}
 
     def ask_one(qid: str, condition: str) -> None:
@@ -635,7 +645,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     out.write_text(bench.dump_result({
         "source": SOURCE, "attribution": ATTRIBUTION, "questions": len(asked), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
-        "conditions": list(conditions), "provider": args.base_url.split("//")[-1],
+        "conditions": list(conditions), "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": bench.LIMIT, "written_with": NOT_WRITTEN,
         "speakers": "a shared space of the two speakers and an asker (scripts/locomo_bench.py)",
         "left_out": f"category {LEFT_OUT_CATEGORY} (adversarial, no answer to score)",
@@ -683,8 +693,9 @@ def main(argv: list[str] | None = None) -> int:
         s.add_argument("--data", required=True, type=Path, help="the folder LoCoMo and its audit were put in")
         if name == "check":
             continue
-        s.add_argument("--base-url", required=True)
+        s.add_argument("--base-url", default="")
         s.add_argument("--key-env", default="DASHSCOPE_API_KEY")
+        bench.add_bench_provider(s)
         s.add_argument("--label", default="qwen", help="the written run's name")
         s.add_argument("--limit", type=int, default=None)
         s.add_argument("--workers", type=int, default=4)

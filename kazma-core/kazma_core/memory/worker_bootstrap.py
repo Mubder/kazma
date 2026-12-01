@@ -330,7 +330,8 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
             "SELECT user_text, assistant_text, session_id, turn_number, tenant_id, created_at, "
             "embedding, embedding_model_version, "
             "json_extract(metadata_json, '$.deep_pass.version') AS deep_pass, "
-            "json_extract(metadata_json, '$.said_by') AS said_by "
+            "json_extract(metadata_json, '$.said_by') AS said_by, "
+            "json_extract(metadata_json, '$.outside') AS outside "
             "FROM episodes WHERE id=?",
             (episode_id,),
         ).fetchone()
@@ -426,15 +427,21 @@ def _turn_context(primary: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
     before = None
     if row["session_id"] and row["turn_number"] is not None:
         before = primary.execute(
-            "SELECT user_text, assistant_text FROM episodes WHERE tenant_id = ? AND session_id = ? "
+            "SELECT user_text, assistant_text, metadata_json FROM episodes WHERE tenant_id = ? AND session_id = ? "
             "AND turn_number < ? AND tier != 'forgotten' "
             "AND (COALESCE(user_text, '') != '' OR COALESCE(assistant_text, '') != '') "
             "ORDER BY turn_number DESC, created_at DESC LIMIT 1",
             (space, row["session_id"], int(row["turn_number"])),
         ).fetchone()
     previous = (before[0] or "", before[1] or "") if before else None
+    from kazma_core.memory.outside_source import episode_sources
+
     return {"said_on": said_on_iso(row["created_at"], _turn_zone()),
             "previous": previous,
+            # The turn before is shown to the deep pass as context: when it
+            # read outside text, this turn's facts are filed by route too
+            # (the poisoning fix's re-review: one turn back, filing only).
+            "previous_outside": episode_sources(before[2], before[0]) if before else [],
             "held": held_facts(primary, tenant_id=space, text=row["user_text"] or "",
                                answer=row["assistant_text"] or "", said_by=row["said_by"],
                                vector=_stored_vector(row), previous=previous)}
@@ -483,6 +490,23 @@ async def _deep_pass_outcome(ok: bool, row: Any) -> None:
     from kazma_core.memory.quality_watch import deep_pass_outcome
 
     await asyncio.to_thread(deep_pass_outcome, ok, tenant_id=str(row["tenant_id"]))
+
+
+def _stamp(row: Any) -> list[str]:
+    """The outside sources a deep pass's episode was stamped with."""
+    import json
+
+    from kazma_core.memory.outside_source import STAMP_KEY, episode_sources
+
+    try:
+        raw = row["outside"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    try:
+        stamp = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        stamp = []
+    return episode_sources({STAMP_KEY: stamp}, row["user_text"] or "")
 
 
 async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
@@ -542,6 +566,9 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                     said_by=row.get("said_by"),
                     # The facts the model was shown, by number ("replaces").
                     held=prep.get("held"),
+                    # What the turn read from outside, stamped on its episode
+                    # (memory.outside_source): its facts are filed by route.
+                    outside=sorted(set(_stamp(row)) | set(prep.get("previous_outside") or [])),
                 )
             await asyncio.to_thread(_mark_deep_pass, primary, str(episode_id))
             logger.info(

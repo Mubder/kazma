@@ -462,7 +462,7 @@ Auth scope: **Open** = always open; **Secret** = KAZMA_SECRET / session / token 
 | `KAZMA_CODE_EXEC_IMAGE` | python:3.12-slim | No | Jail image |
 | `KAZMA_WORKSPACE` | data/workspace | No | Default workspace pin |
 | `KAZMA_WORKSPACE_ROOT` | unset | **Yes** if prod | Confine workspace paths |
-| `KAZMA_CLONE_DIR` | ~/kazma-repos | No | Clone root |
+| `KAZMA_WORKSPACE_HOME` | ~/kazma-workspace | No | The projects folder's default (the setting `workspace.home` wins); clones land there |
 | `KAZMA_DATABASE_URL` | unset | Multi-replica | Postgres shared state |
 | `KAZMA_DB_BACKEND` | auto | Optional force | `postgres` / `sqlite` |
 | `KAZMA_PG_POOL_MIN/MAX` | 1 / 10 | No | Pool sizing |

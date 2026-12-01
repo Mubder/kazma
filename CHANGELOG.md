@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
+
+- Kazma's workspace is the folder where it creates and clones your
+  projects: the setting `workspace.home`, by default `~/kazma-workspace`
+  (`%USERPROFILE%\kazma-workspace` on Windows). A clone and a new project
+  each get a folder of their own there; the active project stays one of the
+  Workspace page's workspaces. Clones no longer go to `~/kazma-repos`
+  (`KAZMA_CLONE_DIR` is retired; `KAZMA_WORKSPACE_HOME` moves the default).
+- A folder inside Kazma's install, one holding it, or Kazma's data folder (or
+  a folder in it) is refused everywhere a workspace is chosen, with the
+  reason in English and Arabic. A fresh install's first workspace is never the folder the server
+  started in. On the live install it was the install folder itself (seeded
+  on 17 Jul), and on 1 Dec Kazma's tools edited its own running code there.
+- Every install path asks for the folder once, with a one-paragraph
+  explanation in both languages: `kazma setup install` (`--workspace-folder`),
+  `setup.cmd -WorkspaceFolder`, `setup.sh --workspace-folder`, the Windows
+  installer's page and the `/setup` guide's step. Later: the Workspace page,
+  Settings -> System, or `kazma setup workspace [FOLDER]`.
+- An install whose workspace is inside the install says so once at start
+  (the alert `workspace.inside_install`, naming each workspace and where)
+  and moves with one click; nothing is moved or deleted. Until then, the
+  owner's own files there are worked on as before; only Kazma's code is
+  refused. New page: "Your workspace: where Kazma keeps your projects"
+  (English and Arabic).
+- A shared space clones into its own project folder (one with none says
+  so); a repository name like `.github` or `con` gets a folder; an upgrade
+  never replaces the folder chosen before; the container keeps the folder on
+  a volume of its own (`kazma_projects`).
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last

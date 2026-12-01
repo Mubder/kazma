@@ -552,6 +552,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.you.source_reading": {"en": "Kazma's reading of a conversation", "ar": "قراءة Kazma لمحادثة"},
     "memory.you.source_agent": {"en": "Kazma noted it", "ar": "دوّنها Kazma"},
     "memory.you.source_tool": {"en": "A tool reported it", "ar": "أفادت بها أداة"},
+    "memory.you.source_outside": {"en": "Read from a page, file or message you shared",
+                                  "ar": "مقروءة من صفحة أو ملف أو رسالة شاركتها"},
     "memory.you.source_unknown": {"en": "Source unknown", "ar": "مصدر غير معروف"},
     "memory.you.since": {"en": "Since {since}", "ar": "منذ {since}"},
     "memory.you.since_started": {"en": "Since {started} (noted {since})", "ar": "منذ {started} (دُوّنت في {since})"},

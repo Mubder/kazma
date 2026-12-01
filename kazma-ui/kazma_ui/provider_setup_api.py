@@ -87,11 +87,14 @@ def _unreadable() -> HTTPException:
 def _look(req: _SetupLook) -> dict[str, Any]:
     from kazma_core.provider_endpoints import ENDPOINTS
     from kazma_core.provider_setup import SetupRefused, endpoint_address, field_problems, rows_at
-    from kazma_core.providers import PROVIDER_PRESETS
+    from kazma_core.providers import PROVIDER_PRESETS, prepare_vertex_key_entry
 
     preset = req.preset.strip().lower()
     entry = req.model_dump(exclude={"endpoint", "values"})
     entry["preset"] = preset
+    # Agent Platform's address from what was typed alone: the owner's
+    # VERTEX_* is never shown to the page, nor posted back with a save.
+    prepare_vertex_key_entry(entry)
     if any(eid == req.endpoint for eid, _url in ENDPOINTS.get(preset, ())):
         try:
             entry["base_url"] = endpoint_address(preset, req.endpoint, req.values)
@@ -100,7 +103,7 @@ def _look(req: _SetupLook) -> dict[str, Any]:
                 {"field": exc.field or "base_url", "code": "malformed" if (req.values.get(exc.field) or "").strip() else "missing"}]}
     form = str((PROVIDER_PRESETS.get(preset) or {}).get("form") or "key")
     problems = field_problems(entry)
-    if form not in ("google", "bedrock") and not entry["base_url"].strip():
+    if form not in ("google", "bedrock", "vertex_key") and not str(entry.get("base_url") or "").strip():
         problems.append({"field": "base_url", "code": "missing"})
     if problems:
         return {"ok": False, "base_url": "", "same": [], "problems": problems}

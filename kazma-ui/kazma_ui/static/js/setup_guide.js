@@ -1,6 +1,8 @@
 /* The first-run setup guide (/setup, templates/setup.html).
  *
- * Welcome, the model, optional extras, done. The model is a cloud provider
+ * Welcome, the model, the projects folder (the Workspace page's own card,
+ * projects_folder.js: where Kazma creates and clones projects, never inside
+ * its install), optional extras, done. The model is a cloud provider
  * (its key, then the model chosen from the provider's own list) or one on
  * this computer or its network (Ollama or LM Studio, found by
  * /api/setup/local; another computer's server by its address,
@@ -31,6 +33,7 @@
     if (!m) return code;
     var status = Number(m[1]);
     if (status === 401 || status === 403) return 'key_refused';
+    if (status === 402) return 'no_credit';
     if (status === 404) return 'not_found';
     if (status === 429) return 'rate_limited';
     return status >= 500 ? 'provider_error' : 'request_refused';
@@ -161,7 +164,11 @@
       codeText(code, detail) {
         var text = String(httpCode(code) || '');
         if (CODES.indexOf(text) >= 0) return tr('setup.err.' + text, detail || text);
-        return detail || text;
+        // Every other code the provider check answers with (no_credit, a
+        // Google Agent Platform next step...) has its words in the check's
+        // own catalog keys, in the page's language; English only when the
+        // catalog has none.
+        return text ? tr('settings.provider_check.' + text, detail || text) : detail;
       },
 
       async findLocal() {

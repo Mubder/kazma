@@ -72,6 +72,12 @@ async def download_image(url: str, name: str = "") -> str:
     address = str(url or "").strip()
     if urlsplit(address).scheme.lower() not in {"http", "https"} or not urlsplit(address).hostname:
         raise RefusedBeforeEffect("Error: give the picture's http or https address; nothing was saved.")
+    # The picture is saved in the workspace's downloads folder: never one
+    # that is Kazma's own install (safety/install_edits).
+    from kazma_core.safety.install_edits import refuse_workspace_folder
+
+    await asyncio.to_thread(refuse_workspace_folder, "downloads", "images", door="download_image",
+                            tool="download_image")
     try:
         got = await fetch_public(
             address, max_bytes=MAX_DOWNLOAD_BYTES, timeout=_TIMEOUT_S,

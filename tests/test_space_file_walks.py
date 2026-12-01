@@ -554,6 +554,10 @@ REVIEWED: dict[str, frozenset[str]] = {
     "the admin's folder picker: the names of one folder": frozenset({
         "kazma-core/kazma_core/backup/folder_copy.py::browse",
     }),
+    "the projects folder's own folders, one level: a linked folder is skipped, never entered or named":
+        frozenset({
+            "kazma-core/kazma_core/workspace/projects_folder.py::_repos_in",
+        }),
     "a file move: one folder's spelling of a name, and the holding folder's own names": frozenset({
         "kazma-core/kazma_core/spaces/file_moves.py::_spelled",
         "kazma-core/kazma_core/spaces/file_moves.py::_attempts",

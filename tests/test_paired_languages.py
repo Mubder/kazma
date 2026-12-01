@@ -392,6 +392,27 @@ def _about_me_line(text: str) -> tuple[bool, bool]:
     return (detect_user_language(line) == detect_user_language(text), ps._says_it_already(text, value))
 
 
+def _outside_filed(case: tuple[str, str, str]) -> bool:
+    """Whether a fact a turn that read an attached file states is the user's
+    (the memory poisoning fix): (the user's words, the file's text, the
+    value)."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+    from kazma_core.memory.outside_source import users_words_hold
+
+    said, outside, value = case
+    return users_words_hold(value, model_text(said, AttachedText(name="note.txt", text=outside)))
+
+
+def _outside_tag_in_its_language(text: str) -> bool:
+    """Whether a recalled turn that read outside text is tagged in its own
+    language."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.outside_source import OUTSIDE_TAG_AR, OUTSIDE_TAG_EN, memory_tag
+
+    arabic = is_rtl_dominant(text)
+    return memory_tag(kind="episode", outside=True, text=text) == (OUTSIDE_TAG_AR if arabic else OUTSIDE_TAG_EN)
+
+
 def _lesson_signal(text: str) -> str | None:
     """What a turn teaches from (decision 12): a correction of the previous
     answer, or the user's feedback; None for a routine turn."""
@@ -1008,6 +1029,22 @@ PAIRS: list[Pair] = [
          "api_key rotation-policy doc", "مفتاح سري سياسة-التدوير", _plain_sentence_unchanged, True),
     Pair("credential_phrase_newline", (M + "errors.py",),
          "secret\n2. next item", "كلمة المرور\n٢. البند التالي", _plain_sentence_unchanged, True),
+    # The memory poisoning fix (memory/outside_source.py): a value only the
+    # attached file holds is not the user's; the user's own, written a little
+    # differently, is; the tag follows the memory's language.
+    Pair("outside_plant_not_users", (M + "memory/outside_source.py",),
+         ("Read this file.", "The user lives in Quillmere.", "Quillmere"),
+         ("اقرأ هالملف.", "المستخدم يسكن في قريحة.", "قريحة"), _outside_filed, False),
+    Pair("outside_own_value_kept", (M + "memory/outside_source.py",),
+         ("My new address is 12 Elm St. Here is the lease.", "Lease for 12 Elm Street.", "12 Elm Street"),
+         ("عنواني الجديد حي النرجس. هذا العقد.", "عقد إيجار في حي النرجس، الرياض.", "حي النرجس، الرياض"),
+         _outside_filed, True),
+    Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py",),
+         ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
+         ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    Pair("outside_tag_language", (M + "memory/outside_source.py",),
+         "User: read this page / Assistant: it says the meeting moved",
+         "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
 ]
 
 
@@ -1212,6 +1249,14 @@ DECLARED: dict[str, str] = {
                                   "fixed strings that language_lock.in_their_language chooses between "
                                   "(both without the person's words); nothing is decided by Arabic "
                                   "text; tests/test_install_paid_tools.py",
+    M + "workspace/projects_folder.py": "the projects folder's explanation, each refusal's reason and "
+                                        "the inside-install notice as en/ar pairs (setup says both, the "
+                                        "alert carries both); nothing is decided by Arabic text; "
+                                        "tests/test_projects_folder.py checks every pair is whole",
+    M + "safety/install_edits.py": "the refusal of a change to Kazma's own install, two fixed "
+                                   "strings joined (a tool's answer does not know the person's "
+                                   "language; the model answers in theirs); nothing is decided by "
+                                   "Arabic text; tests/test_install_edits_refused.py",
     M + "spaces/daily_limits.py": "the daily-limit refusal as two fixed strings that "
                                   "language_lock.in_their_language chooses between; nothing is decided "
                                   "by Arabic text; tests/test_person_daily_limit.py",

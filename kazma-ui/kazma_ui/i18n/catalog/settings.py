@@ -291,6 +291,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "عند التفعيل تُحفظ تحسينات الموجّه حتى تؤكدها أو ترفضها هنا. يُفعَّل تلقائياً في وضع الإنتاج / متعدد المستخدمين.",
         "en": "When on, supervisor Soul refinements wait here until you confirm or reject. Auto-on in production / multi-user.",
     },
+    "settings.install_edits_allowed": {
+        "ar": "السماح لـ Kazma بتغيير تثبيته",
+        "en": "Let Kazma change its own install",
+    },
+    "settings.install_edits_allowed_hint": {
+        "ar": "معطّل افتراضياً: لا تغيّر أدوات Kazma شيفرة التثبيت العامل ولا تشغّل عليها اختبارات أو أدوات بناء، فالتغيير مكانه نسخة المطوّر الخاصة ثم النشر. عند التفعيل لا يمرّ تغيير إلا إذا وافقت عليه ببطاقته الخاصة في المحادثة، كل مرة. لا تمرّره نافذة YOLO ولا إذن دائم ولا تعطيل الموافقات ولا بطاقة من بيئة التطوير أو لوحة السرب أو kazma mcp، وتبقى الأدوات التي لا تسأل (حفظ صفحة ويب والتنزيلات والبحث) مرفوضة فيه.",
+        "en": "Off by default: Kazma's tools do not change the running install's code or run tests or builds against it; such work belongs in the developer's own checkout, then a deploy. When on, a change goes through only when you approve it on its own card in a chat, each time. A YOLO window, a standing grant, approvals off, or a card from the IDE, the swarm board or kazma mcp never lets one through, and tools that do not ask (saving a web page, downloads, research) stay refused there.",
+    },
     "settings.soul_pending": {
         "ar": "دلتا الروح بانتظار التأكيد",
         "en": "Pending Soul deltas",
@@ -2550,6 +2558,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "رفض المزوّد هذا المفتاح.",
         "en": "The provider refused this key.",
     },
+    "settings.provider_check.no_credit": {
+        "ar": "لم يبقَ رصيد لهذا المفتاح (HTTP 402).",
+        "en": "This key has no credit left (HTTP 402).",
+    },
     "settings.provider_check.not_found": {
         "ar": "ليس لدى المزوّد هذا النموذج، أو أن العنوان خاطئ.",
         "en": "The provider has no such model, or the address is wrong.",
@@ -2561,6 +2573,38 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.provider_check.unreachable": {
         "ar": "تعذّر الوصول إلى المزوّد: تحقق من العنوان والشبكة.",
         "en": "The provider could not be reached: check the address and the network.",
+    },
+    "settings.provider_check.agent_key_refused": {
+        "ar": "لم يقبل Google هذا المفتاح. أنشئ مفتاحًا جديدًا في بيانات الاعتماد، مقيّدًا بواجهة Agent Platform API.",
+        "en": "Google did not accept this key. Make a new one in Credentials, restricted to Agent Platform API.",
+    },
+    "settings.provider_check.agent_api_off": {
+        "ar": "فعّل Agent Platform API لهذا المشروع ({project}).",
+        "en": "Turn on Agent Platform API for this project ({project}).",
+    },
+    "settings.provider_check.agent_model_location": {
+        "ar": "هذا النموذج غير متاح في هذه المنطقة؛ جرّب المنطقة global.",
+        "en": "This model is not available in this location; try location global.",
+    },
+    "settings.provider_check.agent_prepaid": {
+        "ar": "يُحتسب هذا كمفتاح AI Studio بلا رصيد مدفوع مسبقًا؛ استخدم هنا مفتاحًا من Cloud Console.",
+        "en": "This is billed as an AI Studio key with no prepaid balance; use a Cloud Console key here.",
+    },
+    "settings.provider_check.agent_quota": {
+        "ar": "يحد Google من هذا المفتاح (الحصة). انتظر ثم أعد المحاولة.",
+        "en": "Google is limiting this key (quota). Wait and try again.",
+    },
+    "settings.provider_check.agent_unreachable": {
+        "ar": "تعذّر الوصول إلى Google. تحقق من الشبكة ثم أعد المحاولة.",
+        "en": "Google could not be reached. Check the network and try again.",
+    },
+    "settings.provider_check.agent_connected": {
+        "ar": "تم الاتصال: أجاب {model}.",
+        "en": "Connected: {model} answered.",
+    },
+    "settings.provider_check.studio_use_agent": {
+        "ar": "يُحتسب هذا المفتاح كرصيد AI Studio المدفوع مسبقًا، وهذا الرصيد فارغ. يمكن استخدام المشروع نفسه عبر Google Agent Platform، ويُحتسب على حساب Cloud.",
+        "en": "This key is billed as Google AI Studio prepaid, and that balance is empty. The same project can be used through Google Agent Platform, billed to the Cloud account.",
     },
     "settings.provider_check.empty": {
         "ar": "أجاب المزوّد بلا شيء.",
@@ -5451,6 +5495,42 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.hub.adc_hint": {
         "ar": "يصادق بأمان عبر <strong>Application Default Credentials (ADC)</strong>. اترك معرّف المشروع فارغًا ليُحدَّد تلقائيًا من إعدادات gcloud المحلية.",
         "en": "Authenticates securely via <strong>Application Default Credentials (ADC)</strong>. Keep project ID empty to auto-resolve from local gcloud config.",
+    },
+    "settings.hub.vertex_key_hint": {
+        "ar": "يُحتسب على رصيد Google Cloud الخاص بك. المنطقة الافتراضية هي global. لا يستخدم كاظمه Google AI Studio لهذا المفتاح.",
+        "en": "Billed to your Google Cloud credits. Location defaults to global. Kazma does not use Google AI Studio for this key.",
+    },
+    "settings.hub.vertex_guide_1": {
+        "ar": "افتح console.cloud.google.com واختر المشروع الذي يحمل حساب الفوترة رصيده.",
+        "en": "Open console.cloud.google.com and pick the project whose billing account holds the credits.",
+    },
+    "settings.hub.vertex_guide_2": {
+        "ar": "افتح واجهات برمجة التطبيقات والخدمات، ثم المكتبة، وفعّل Agent Platform API. هذا هو الاسم الجديد لدى Google لـ Vertex AI.",
+        "en": "Open APIs & Services, then Library, and enable Agent Platform API. That is Google's new name for Vertex AI.",
+    },
+    "settings.hub.vertex_guide_3": {
+        "ar": "افتح واجهات برمجة التطبيقات والخدمات، ثم بيانات الاعتماد. اختر إنشاء بيانات اعتماد، ثم مفتاح API. في قيود واجهة برمجة التطبيقات اختر Agent Platform API.",
+        "en": "Open APIs & Services, then Credentials. Choose Create credentials, then API key. Under API restrictions, choose Agent Platform API.",
+    },
+    "settings.hub.vertex_guide_4": {
+        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global.",
+        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global.",
+    },
+    "settings.hub.vertex_guide_header": {
+        "ar": "يرسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",
+        "en": "Kazma sends the key in Google's own header for you.",
+    },
+    "settings.hub.vertex_guide_studio": {
+        "ar": "مفتاح AI Studio من aistudio.google.com يُحتسب كرصيد مدفوع مسبقًا. مكانه هو إعداد Google Gemini الآخر.",
+        "en": "An AI Studio key from aistudio.google.com is billed as prepaid. It belongs in the Google Gemini preset.",
+    },
+    "settings.hub.vertex_guide_docs": {
+        "ar": "استخدم رصيد Google Cloud (Agent Platform)",
+        "en": "Use your Google Cloud credits (Agent Platform)",
+    },
+    "settings.hub.open_agent_platform": {
+        "ar": "افتح Google Agent Platform",
+        "en": "Open Google Agent Platform",
     },
     "settings.hub.token_ph": {
         "ar": "رمز / مفتاح",
