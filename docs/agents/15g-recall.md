@@ -445,7 +445,7 @@ four injected were noise.
   `tests/test_memory_predicate_names.py`.
 
 - **Recall keeps the fence** (2026-12-01, the memory poisoning fix and its
-  review). `recall.mark_outside` reads each recalled episode's stamp (and its
+  review). `recall._mark_outside` reads each recalled episode's stamp (and its
   joined follow-ups'), and each summary's or roll-up's through
   `memory_summary_sources`; a read that fails marks them all. Every renderer
   of memory for a model asks one tag decision, `outside_source.memory_tag` /
