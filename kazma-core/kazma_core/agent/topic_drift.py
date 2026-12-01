@@ -183,11 +183,17 @@ def semantic_topic_drift(
         return False
 
     try:
-        from kazma_core.memory.embedder import get_embedder
+        from kazma_core.memory.embedder import get_embedder, scaled_cosine_distance
 
         emb = get_embedder()
         if emb is None:
             return False
+        # The threshold is on bge-m3's scale (0.55 was set on it); a model
+        # whose unrelated texts sit closer together reads it on its own
+        # (2026-12: the Light model at 0.55 never found a shift on the
+        # benchmark's messages; at 0.55 on its scale it finds them about as
+        # often as bge-m3 does). Inside the fail-open block, as every error.
+        threshold = scaled_cosine_distance(threshold)
         # Prefer batch when available (one round-trip for remote providers)
         if hasattr(emb, "encode_batch"):
             try:

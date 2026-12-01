@@ -28,10 +28,6 @@ ON_THE_LOOP: dict[str, str] = {
     "kazma-ui/kazma_ui/health.py:liveness": (
         "the liveness probe: an answer from the loop proves the loop is alive"
     ),
-    "kazma-ui/kazma_ui/routes_direct/settings.py:_settings_memory_rebuild": (
-        "starts the rebuild with spawn_background, which needs the running loop; "
-        "the rebuild itself runs in a thread"
-    ),
     "kazma-ui/kazma_ui/telemetry_route.py:telemetry_stream": (
         "returns the telemetry stream, whose generator runs on the loop"
     ),

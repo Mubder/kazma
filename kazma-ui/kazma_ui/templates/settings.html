@@ -1975,6 +1975,50 @@
             </div>
         </div>
 
+        <!-- Standard or Light: the two named local models (embedding_profiles), the
+             same embedding.* keys as the form below. Nothing switches until the
+             operator picks a size and confirms what the switch re-embeds. -->
+        <div class="settings-group mb-6" id="embedder-profile-section" x-show="embedderProfiles.length" x-cloak>
+            <h3 id="embedder-profile-title">{{ t('settings.embedder_profile_title') }}</h3>
+            <p class="form-hint" style="margin-bottom:12px">{{ t('settings.embedder_profile_hint') }}</p>
+            <div role="radiogroup" aria-labelledby="embedder-profile-title" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:12px">
+                <template x-for="p in embedderProfiles" :key="p.name">
+                    <label class="metric-card" style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;cursor:pointer;text-align:start"
+                           :style="embedderProfileChoice === p.name ? { outline: '2px solid var(--accent)' } : {}">
+                        <input type="radio" name="embedder-profile" :value="p.name" x-model="embedderProfileChoice"
+                               :aria-describedby="'embedder-profile-what-' + p.name" style="accent-color:var(--accent);margin-top:4px">
+                        <span style="display:flex;flex-direction:column;gap:4px">
+                            <strong x-text="embedderProfileName(p.name)"></strong>
+                            <span class="badge badge-accent" x-show="p.current" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_current') }}</span>
+                            <span class="badge badge-warning" x-show="p.saved" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_saved') }}</span>
+                            <span :id="'embedder-profile-what-' + p.name" style="font-size:0.85rem" x-text="embedderProfileWhat(p)"></span>
+                            <span style="font-size:0.8rem;color:var(--text-muted)" x-text="embedderProfileCost(p)"></span>
+                            <bdi translate="no" style="font-size:0.75rem;color:var(--text-muted);word-break:break-all" x-text="p.model"></bdi>
+                        </span>
+                    </label>
+                </template>
+            </div>
+            <div class="notice tone-info" style="margin-bottom:12px" x-show="embedderSuggestion" x-cloak>
+                <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('info')"></span>
+                <span x-text="embedderSuggestionText()"></span>
+            </div>
+            <div class="notice tone-info" style="margin-bottom:12px" x-show="!embedderCurrentProfile()" x-cloak>
+                <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('info')"></span>
+                <span>{{ t('settings.embedder_profile_custom_in_use') }}</span>
+            </div>
+            <div class="notice tone-warning" style="margin-bottom:12px" x-show="embedderProfileChoice && embedderProfileChoice !== embedderNextProfile()" x-cloak>
+                <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
+                <ul style="margin:0;padding-inline-start:18px;display:flex;flex-direction:column;gap:4px">
+                    <template x-for="(line, i) in embedderSwitchWarning()" :key="i">
+                        <li x-text="line"></li>
+                    </template>
+                </ul>
+            </div>
+            <button class="btn btn-primary" @click="switchEmbedderProfile()"
+                    :disabled="embedderProfileSaving || !embedderProfileChoice || embedderProfileChoice === embedderNextProfile()"
+                    x-text="embedderProfileSaving ? '…' : t('settings.embedder_switch_btn')"></button>
+        </div>
+
         <div x-show="embedderRestartNeeded()" x-cloak class="notice tone-warning" style="margin-bottom:24px;">
             <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
             <div>
