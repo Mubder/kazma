@@ -815,12 +815,13 @@
         _embedderGb(n) {
             const value = Number(n) || 0;
             const fmt = window.KazmaFormat;
-            return fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(n);
+            const size = fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(n);
+            return _k('settings.embedder_gb', '{size} GB', { size: size });
         },
 
         /** "About 2.5 GB of memory, 2.3 GB to download": measured, not a card's figure. */
         embedderProfileCost(p) {
-            return _k('settings.embedder_profile_cost', 'About {ram} GB of memory, {disk} GB to download.',
+            return _k('settings.embedder_profile_cost', 'About {ram} of memory, {disk} to download.',
                 { ram: this._embedderGb(p.ram_gb), disk: this._embedderGb(p.disk_gb) });
         },
 
@@ -838,25 +839,26 @@
             const vars = { name: name, ram: this._embedderGb(s.ram_gb), need: this._embedderGb(s.standard_ram_gb),
                            cores: window.KazmaFormat ? window.KazmaFormat.number(s.cpu_count || 0) : String(s.cpu_count || 0) };
             if (s.reason === 'low_ram') {
-                return _k('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} GB of memory, and the standard model needs about {need} GB of it.', vars);
+                return _k('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.', vars);
             }
             if (s.reason === 'no_gpu_few_cores') {
-                return _k('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use and {cores} processor cores, so the standard model would be slow here.', vars);
+                return _k('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.', vars);
             }
             if (s.reason === 'enough') {
-                return _k('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} GB of memory, enough for the standard model.', vars);
+                return _k('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.', vars);
             }
             return _k('settings.embedder_suggest_unknown', "This PC's memory could not be read, so nothing is suggested: Standard is the default.", vars);
         },
 
+        /** A duration in the page's language: Intl's own unit words, never an English one glued on. */
         _embedderDuration(seconds) {
-            const fmt = window.KazmaFormat;
             const s = Math.max(1, Math.round(Number(seconds) || 0));
             const minutes = Math.round(s / 60);
-            if (!fmt) return minutes >= 1 ? minutes + ' min' : s + ' s';
-            return minutes >= 1
-                ? fmt.number(minutes, { style: 'unit', unit: 'minute', unitDisplay: 'long' })
-                : fmt.number(s, { style: 'unit', unit: 'second', unitDisplay: 'long' });
+            const value = minutes >= 1 ? minutes : s;
+            const opts = { style: 'unit', unit: minutes >= 1 ? 'minute' : 'second', unitDisplay: 'long' };
+            const fmt = window.KazmaFormat;
+            if (fmt) return fmt.number(value, opts);
+            return new Intl.NumberFormat(window.KAZMA_LANG || 'en', opts).format(value);
         },
 
         /** What switching to the picked size does, said before the switch: one line a consequence. */
@@ -871,14 +873,16 @@
                 lines.push(_k('settings.embedder_switch_rows_unknown', 'Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.'));
             } else {
                 lines.push(_k('settings.embedder_switch_warning',
-                    'Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
-                    { rows: fmt ? fmt.number(p.rebuild_rows) : String(p.rebuild_rows), time: this._embedderDuration(p.rebuild_s) }));
+                    'Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
+                    { rows: window.kazmaCount('settings.embedder_rows_here', p.rebuild_rows,
+                                             { n: fmt ? fmt.number(p.rebuild_rows) : String(p.rebuild_rows) }),
+                      time: this._embedderDuration(p.rebuild_s) }));
             }
             lines.push(_k('settings.embedder_switch_restart',
                 'The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.'));
             if (p.downloaded === false) {
                 lines.push(_k('settings.embedder_switch_download',
-                    'The new model is not on this PC yet: the first start after the switch downloads it ({disk} GB), and meaning search waits until it has.',
+                    'The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.',
                     { disk: this._embedderGb(p.disk_gb) }));
             }
             lines.push(_k('settings.embedder_switch_knowledge',

@@ -86,7 +86,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_E2B_API_KEY` | (none) | `kazma_core.sandbox.e2b` | yes |
 | `KAZMA_EMBEDDER_PREWARM` | `""` | `kazma_ui.app` | yes |
 | `KAZMA_EMBED_ALLOW_DOWNLOAD` | `""` | `kazma_core.memory.embedder` | yes |
-| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.health`, `kazma_core.settings_manager` | yes |
+| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` +1 | yes |
 | `KAZMA_EMBED_BASE_URL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.health` | yes |
 | `KAZMA_EMBED_DIM` | `""` | `kazma_core.memory.embedder` | yes |
 | `KAZMA_EMBED_FLEET` | `""` | `kazma_core.memory.embedder` | yes |

@@ -1988,7 +1988,7 @@
                         <input type="radio" name="embedder-profile" :value="p.name" x-model="embedderProfileChoice"
                                :aria-describedby="'embedder-profile-what-' + p.name" style="accent-color:var(--accent);margin-top:4px">
                         <span style="display:flex;flex-direction:column;gap:4px">
-                            <strong x-text="embedderProfileName(p.name)"></strong>
+                            <strong translate="no" x-text="embedderProfileName(p.name)"></strong>
                             <span class="badge badge-accent" x-show="p.current" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_current') }}</span>
                             <span class="badge badge-warning" x-show="p.saved" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_saved') }}</span>
                             <span :id="'embedder-profile-what-' + p.name" style="font-size:0.85rem" x-text="embedderProfileWhat(p)"></span>
