@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory benchmarks: MemoryAgentBench's retrieval and conflict sets (2026-12-01)
+
+- 1,400 questions of MemoryAgentBench (every Conflict Resolution set, two
+  Accurate Retrieval sets) asked of long texts written into Kazma's memory
+  a chunk at a time, the product's way. Kazma's block 48.3 %, BM25's ten
+  chunks 51.8 %, bge-m3's 50.9 %, scored by the benchmark's own substring
+  match. Spend: $16.6 on Qwen.
+
 ## The Workspace GitHub card names an environment token (2026-11-30)
 
 - Disconnect cleared a saved token and said disconnected. The next poll
