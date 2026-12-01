@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -340,11 +341,132 @@ _STATUS_CODES = {
     401: "key_refused", 402: "no_credit", 403: "forbidden", 404: "not_found", 429: "rate_limited",
 }
 
+#: Google's reason names, as whole words in an HTTP body. The sentence never
+#: copies the body: a body can repeat the key.
+_VERTEX_REASON = re.compile(r"\b(?:PERMISSION_DENIED|SERVICE_DISABLED)\b")
+_PREPAY = re.compile(r"prepaid|prepayment", re.IGNORECASE)
 
-def _check_error(exc: BaseException) -> tuple[str, str]:
-    """``(code, English sentence)`` for a check that raised *exc*."""
+
+def _status_body(exc: BaseException) -> str:
+    """The HTTP body behind *exc*, read from the response itself.
+
+    Not ``str(exc)``: the call's error text copies part of the body and
+    can carry a key. "" when the failure was not an HTTP answer.
+    """
+    import httpx
+
+    seen: BaseException | None = exc
+    for _ in range(8):
+        if seen is None:
+            return ""
+        if isinstance(seen, httpx.HTTPStatusError) and seen.response is not None:
+            try:
+                return str(seen.response.text or "")
+            except Exception:  # noqa: BLE001 - a body that cannot be read is not a sentence
+                return ""
+        seen = seen.__cause__ or seen.__context__
+    return ""
+
+
+def _named_project(entry: dict[str, Any] | None) -> str:
+    """The project a next step names, or a plain stand-in when it is blank."""
+    project = str((entry or {}).get("project_id") or "").strip()
+    return project or "this project"
+
+
+def _is_ai_studio(entry: dict[str, Any] | None) -> bool:
+    """The Google Gemini preset on AI Studio, not Agent Platform and not ADC."""
+    from kazma_core.providers import is_vertex_key
+
+    if not entry or is_vertex_key(entry):
+        return False
+    mode = str(entry.get("google_mode") or "").strip().lower()
+    if mode == "vertex_ai":
+        return False
+    preset = str(entry.get("preset") or entry.get("name") or "").strip().lower()
+    return preset == "google" or mode == "ai_studio"
+
+
+def _vertex_check_error(exc: BaseException, entry: dict[str, Any]) -> tuple[str, str] | None:
+    """A Google Agent Platform check's next step, or None for the generic words.
+
+    The sentence is Kazma's, in the catalog's English. It does not quote
+    Google and it does not contain the key.
+    """
     from kazma_core.retry import _extract_http_status_code
 
+    if _connection_failed(exc):
+        return (
+            "agent_unreachable",
+            "Google could not be reached. Check the network and try again.",
+        )
+    body = _status_body(exc)
+    status = _extract_http_status_code(exc if isinstance(exc, Exception) else Exception(str(exc)))
+    kind = str(getattr(exc, "kind", "") or "")
+    project = _named_project(entry)
+    if status == 402 or _PREPAY.search(body):
+        return (
+            "agent_prepaid",
+            "This is billed as an AI Studio key with no prepaid balance; use a Cloud Console key here.",
+        )
+    if status == 403 or _VERTEX_REASON.search(body):
+        return (
+            "agent_api_off",
+            f"Turn on Agent Platform API for this project ({project}).",
+        )
+    if status == 401:
+        return (
+            "agent_key_refused",
+            "Google did not accept this key. Make a new one in Credentials, restricted to Agent Platform API.",
+        )
+    if status == 404:
+        return (
+            "agent_model_location",
+            "This model is not available in this location; try location global.",
+        )
+    if status == 429 or kind == "rate_limit_exhausted":
+        return (
+            "agent_quota",
+            "Google is limiting this key (quota). Wait and try again.",
+        )
+    return None
+
+
+def _studio_check_error(exc: BaseException) -> tuple[str, str] | None:
+    """An AI Studio check whose balance is the prepaid one: point at Agent Platform."""
+    from kazma_core.retry import _extract_http_status_code
+
+    if _connection_failed(exc):
+        return None
+    body = _status_body(exc)
+    status = _extract_http_status_code(exc if isinstance(exc, Exception) else Exception(str(exc)))
+    if status == 402 or _PREPAY.search(body):
+        return (
+            "studio_use_agent",
+            "This key is billed as Google AI Studio prepaid, and that balance is empty. "
+            "The same project can be used through Google Agent Platform, billed to the Cloud account.",
+        )
+    return None
+
+
+def _check_error(exc: BaseException, entry: dict[str, Any] | None = None) -> tuple[str, str]:
+    """``(code, English sentence)`` for a check that raised *exc*.
+
+    Google Agent Platform and AI Studio have their own next steps. Every
+    other provider keeps the generic sentence. *entry* is the row that
+    was checked.
+    """
+    from kazma_core.providers import is_vertex_key
+    from kazma_core.retry import _extract_http_status_code
+
+    if entry and is_vertex_key(entry):
+        special = _vertex_check_error(exc, entry)
+        if special is not None:
+            return special
+    elif _is_ai_studio(entry):
+        special = _studio_check_error(exc)
+        if special is not None:
+            return special
     if _connection_failed(exc):
         return "unreachable", "The provider could not be reached."
     kind = str(getattr(exc, "kind", "") or "")
@@ -393,9 +515,11 @@ async def check_model(
     from kazma_core.bounded_cancel import wait_for_bounded
     from kazma_core.llm_provider import LLMConfig, LLMError
     from kazma_core.provider_adapters import build_client
-    from kazma_core.providers import prepare_vertex_key_entry
+    from kazma_core.providers import google_model_id, is_vertex_key, prepare_vertex_key_entry
 
-    prepare_vertex_key_entry(entry)
+    # A person's own key is already on *entry*. Blanks are not filled from
+    # the owner's environment: that key is the install's, not theirs.
+    prepare_vertex_key_entry(entry, environment=own_key_of is None)
     config = LLMConfig.from_dict({
         "base_url": str(entry.get("base_url") or ""),
         "api_key": str(entry.get("api_key") or ""),
@@ -411,7 +535,12 @@ async def check_model(
     direct_url = str(config.base_url or "")
     typed_key = str(config.api_key or "")
     # A Google client may read Application Default Credentials: off the loop.
-    client = await asyncio.to_thread(build_client, str(entry["name"]), config, entry)
+    # The own-key flag is on a copy, so the stored row never keeps it.
+    call_entry = entry
+    if own_key_of is not None:
+        call_entry = dict(entry)
+        call_entry["_vertex_environment"] = False
+    client = await asyncio.to_thread(build_client, str(entry["name"]), config, call_entry)
     # The key checked is the one typed: never a person's kept key in its
     # place (Spaces S2-04, ``LLMProvider._person_call``).
     client._key_is_given = True
@@ -431,10 +560,15 @@ async def check_model(
         return {"ok": False, "model": model, "reachable": True, "error_code": "timeout",
                 "error": f"The model did not answer within {int(timeout)} seconds."}
     except (LLMError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
-        code, sentence = _check_error(exc)
+        code, sentence = _check_error(exc, entry)
         await _ledger_own_key_check(own_key_of, entry, model, None, started, code)
-        return {"ok": False, "model": model, "reachable": code != "unreachable",
-                "error_code": code, "error": sentence}
+        failed: dict[str, Any] = {
+            "ok": False, "model": model, "reachable": code not in ("unreachable", "agent_unreachable"),
+            "error_code": code, "error": sentence,
+        }
+        if is_vertex_key(entry):
+            failed["project"] = _named_project(entry)
+        return failed
     finally:
         closer = getattr(client, "close", None)
         if callable(closer):
@@ -448,11 +582,20 @@ async def check_model(
     if empty and not thinking:
         return {"ok": False, "model": model, "reachable": True, "error_code": "empty",
                 "error": "The provider returned an empty completion."}
-    return {"ok": True, "ms": int((time.monotonic() - started) * 1000), "model": model, "reachable": True,
-            # A model cut at the check's own limit while it was thinking works.
-            "thinking": thinking,
-            "answer": str(getattr(resp, "content", "") or "").strip()[:ANSWER_MAX], "price": price,
-            "cost_usd": float(resp.cost_usd) if getattr(resp, "cost_known", False) else None}
+    answered: dict[str, Any] = {
+        "ok": True, "ms": int((time.monotonic() - started) * 1000), "model": model, "reachable": True,
+        # A model cut at the check's own limit while it was thinking works.
+        "thinking": thinking,
+        "answer": str(getattr(resp, "content", "") or "").strip()[:ANSWER_MAX], "price": price,
+        "cost_usd": float(resp.cost_usd) if getattr(resp, "cost_known", False) else None,
+    }
+    if is_vertex_key(entry):
+        shown = google_model_id(str(model or ""))
+        answered["model"] = shown
+        answered["message_code"] = "agent_connected"
+        answered["message"] = f"Connected: {shown} answered."
+        answered["project"] = _named_project(entry)
+    return answered
 
 
 def known_price(entry: dict[str, Any], model: str, listed: dict[str, Any] | None = None) -> dict[str, Any] | None:

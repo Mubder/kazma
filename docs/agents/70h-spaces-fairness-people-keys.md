@@ -423,8 +423,11 @@
     of that space reach it. Read through `SecretVault.for_space`, only for
     the person bound now (`own_keys.key_for_call`): their work in a shared
     space uses it too, nobody else's. Only a provider signed in with a plain
-    key (`own_keys._takes_own_key`: a Bearer, `x-api-key` or `api-key`
-    header; not a server on this network, AWS or Google's sign-in).
+    key (`own_keys._takes_own_key`: a Bearer, `x-api-key`, `api-key` or
+    Google Agent Platform's API-key header; not a server on this network,
+    AWS, or Google's Application Default Credentials). A member's Agent
+    Platform key is sent as that header. The owner's `VERTEX_*` environment
+    is not read for it (`prepare_vertex_key_entry(..., environment=False)`).
   - **Used at the call**: every `chat` and `chat_stream` of every provider
     class asks `LLMProvider._person_call` first -- S2-03's model check
     (`_refuse_a_model_not_allowed`), then the person's own key -- and hands

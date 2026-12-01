@@ -118,10 +118,16 @@ def build_client(
     # built: ``LLMProvider.__init__`` resolves the key and the egress.
     if is_vertex_key(preset) or is_vertex_key(entry or {}):
         row = dict(entry or {})
+        # A member's own key sets this on a copy of the row. False: do not
+        # fill blanks from the owner's VERTEX_* environment. The flag is
+        # not a stored field and is not written back onto *entry*.
+        use_environment = row.pop("_vertex_environment", True)
+        if not isinstance(use_environment, bool):
+            use_environment = True
         row.setdefault("preset", "vertex_key")
         if not str(row.get("api_key") or "").strip():
             row["api_key"] = str(config.api_key or "")
-        prepare_vertex_key_entry(row)
+        prepare_vertex_key_entry(row, environment=use_environment)
         config.auth_header = GOOGLE_API_KEY_HEADER
         config.base_url = str(row.get("base_url") or "")
         if str(row.get("api_key") or "").strip():

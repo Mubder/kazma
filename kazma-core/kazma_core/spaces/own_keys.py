@@ -26,8 +26,10 @@ and never for the admin (the install's keys are the admin's).
   from a provider's name), and neither their daily limit
   (``llm_ledger.usage_of``) nor the install's (``usage_since``) counts it.
 * **Only a provider signed in with a plain key** (:func:`_takes_own_key`):
-  a Bearer, ``x-api-key`` or ``api-key`` header, not a server on this
-  network (no key), not AWS or Google's own sign-in.
+  a Bearer, ``x-api-key``, ``api-key`` or Google Agent Platform's API-key
+  header, not a server on this network (no key), not AWS, and not Google's
+  Application Default Credentials. A member's Agent Platform key is sent
+  as that header. The owner's ``VERTEX_*`` environment is not read for it.
 
 Blocking functions read the identity store and the vault: off the event
 loop.
@@ -58,8 +60,21 @@ __all__ = [
 #: The part of a vault name after the space that marks a model key.
 _KEY_NAME = "model_key."
 #: The sign-ins a member may bring their own key for (``providers._p``'s
-#: ``auth``): a key in a header.
+#: ``auth``): a key in a header. Google Agent Platform's header is added
+#: in :func:`_keyed_auth` from the one declared constant.
 _KEYED_AUTH = frozenset({"bearer", "x-api-key", "api-key"})
+
+
+def _keyed_auth() -> frozenset[str]:
+    """Header sign-ins a member may bring their own key for.
+
+    Google Agent Platform's API-key header is one. Application Default
+    Credentials (the ``google`` preset) is not: that sign-in is the
+    computer's, not a key a member can paste.
+    """
+    from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
+    return _KEYED_AUTH | {GOOGLE_API_KEY_HEADER}
 #: How long a person's key, or the knowledge that they have none, is kept in
 #: memory. A change made in this process is seen at once (:func:`_forget`);
 #: one made by another process within this many seconds.
@@ -133,7 +148,7 @@ def _takes_own_key(entry: dict[str, Any] | None) -> bool:
     if is_local_preset(preset) or url_is_local(str(entry.get("base_url") or "")):
         return False
     auth = str((PROVIDER_PRESETS.get(preset) or {}).get("auth") or "bearer")
-    return auth in _KEYED_AUTH
+    return auth in _keyed_auth()
 
 
 # ── the cache ───────────────────────────────────────────────────────────

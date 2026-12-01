@@ -332,18 +332,22 @@ def vertex_key_from_environment() -> tuple[str, str, str]:
     )
 
 
-def prepare_vertex_key_entry(entry: dict[str, Any]) -> bool:
+def prepare_vertex_key_entry(entry: dict[str, Any], *, environment: bool = True) -> bool:
     """Fill a Google Agent Platform row and set its address. False for any
     other row (left untouched).
 
-    Blanks come from the owner's environment. The location defaults to
-    ``global``. The address is always the one :func:`vertex_key_base_url`
-    builds: a stored address is not kept, so this preset cannot be pointed
-    at AI Studio.
+    Blanks come from the owner's environment when *environment* is true.
+    A member's own key passes false: a blank is left blank, never filled
+    from ``VERTEX_*``, even if this thread has lost the space it is bound
+    to. The location defaults to ``global``. The address is always the one
+    :func:`vertex_key_base_url` builds: a stored address is not kept, so
+    this preset cannot be pointed at AI Studio.
     """
     if not is_vertex_key(entry):
         return False
-    env_key, env_project, env_location = vertex_key_from_environment()
+    env_key, env_project, env_location = ("", "", "")
+    if environment:
+        env_key, env_project, env_location = vertex_key_from_environment()
     if not str(entry.get("api_key") or "").strip() and env_key:
         entry["api_key"] = env_key
     if not str(entry.get("project_id") or "").strip() and env_project:

@@ -1218,12 +1218,28 @@ class LLMProvider:
         # egress proxy IN PLACE (``_sync_gateway``), and a comparison with
         # that same object then saw no change (the review of S2-04: her key
         # went to the install's LiteLLM proxy).
+        from kazma_core.providers import is_vertex_key
+
         direct = str(getattr(self, "_direct_base_url", "") or self.config.base_url or "")
         config = replace(self.config, api_key=key, key_switch=None, base_url=direct, extra_headers={})
-        twin = build_client(str(getattr(self, "provider_name", "") or ""), config, entry)
+        # The install's row still holds the install's key. For Agent
+        # Platform that row's key would replace hers, and a blank project
+        # would be filled from the owner's VERTEX_* environment. Her key
+        # goes on a copy, and that copy does not read the environment.
+        built_from: dict[str, Any] = entry
+        if is_vertex_key(entry):
+            built_from = dict(entry)
+            built_from["api_key"] = key
+            built_from["_vertex_environment"] = False
+        twin = build_client(str(getattr(self, "provider_name", "") or ""), config, built_from)
         twin._egress_frozen = True
         twin._via_gateway = False
-        if str(twin.config.base_url or "") != direct or str(twin.config.api_key or "") != key:
+        if is_vertex_key(entry):
+            # Her address is the row's project, not the install client's
+            # (that one may have been filled from the owner's environment).
+            if str(twin.config.api_key or "") != key:
+                twin.reconfigure(api_key=key)
+        elif str(twin.config.base_url or "") != direct or str(twin.config.api_key or "") != key:
             # Its constructor routed it through the egress proxy: back to the
             # provider's own address, with her key.
             twin.reconfigure(base_url=direct, api_key=key)

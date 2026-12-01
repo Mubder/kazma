@@ -14,6 +14,19 @@ The rest of the plan in §60, done the same day.
   Platform, an API key) was added 2026-12-01: OpenAI wire, the key only
   in `x-goog-api-key`, the address built from the project and the
   location (default `global`). It does not call Google AI Studio.
+  The Settings form and the guide
+  (`docs/docs/guide/google-cloud-credits.md`, both languages, the same
+  catalog sentences) say the steps: the Cloud project whose billing
+  holds the credits, Agent Platform API enabled (Google's new name for
+  Vertex AI), an API key restricted to that API, then the key, the
+  project id from the project picker, and the location. The check turns
+  a failure into a next step (`agent_key_refused`, `agent_api_off`,
+  `agent_model_location`, `agent_prepaid`, `agent_quota`,
+  `agent_unreachable`) and a success says the model answered
+  (`agent_connected`). An AI Studio 402 (`studio_use_agent`) points at
+  this form. A member's own key is that same header and does not read
+  the owner's `VERTEX_*` environment (`prepare_vertex_key_entry(...,
+  environment=False)`).
 - **Seeding.** Only the presets an install had before are seeded as rows
   (`model_registry_store.SEEDED_PRESETS`). The new ones are offered by the
   dialog and the guide.

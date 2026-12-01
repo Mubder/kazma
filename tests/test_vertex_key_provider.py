@@ -198,54 +198,25 @@ def test_another_space_never_reads_the_owners_environment(monkeypatch) -> None:
     assert vertex_key_from_environment() == (PLANTED, PROJECT, "europe-west1")
 
 
-def test_the_provider_check_says_401_402_and_403_in_both_languages() -> None:
+def test_another_provider_keeps_the_generic_check_words() -> None:
+    """The Agent Platform sentences are not every provider's. A 402 elsewhere
+    stays no_credit: that row is the control."""
     from kazma_core.provider_check import _check_error
     from kazma_ui.i18n import t
 
-    expected = {
-        401: ("key_refused", "The provider refused the key (HTTP 401)."),
-        402: ("no_credit", "This key has no credit left. Kazma does not try Google AI Studio instead (HTTP 402)."),
-        403: ("forbidden", "The provider refused permission for this key (HTTP 403)."),
-    }
-    for status, (code, english) in expected.items():
-        request = httpx.Request("POST", _global() + "/chat/completions")
-        response = httpx.Response(status, request=request, json={"error": {"message": "no"}})
-        try:
-            raise LLMError(f"LLM call failed (HTTP {status})") from httpx.HTTPStatusError(
-                "refused", request=request, response=response,
-            )
-        except LLMError as exc:
-            got_code, sentence = _check_error(exc)
-        assert got_code == code
-        assert sentence == english
-        assert t(f"settings.provider_check.{code}", "en") == english
-        arabic = t(f"settings.provider_check.{code}", "ar")
-        assert arabic and arabic != english
-        assert f"HTTP {status}" in arabic
-        assert not _holds(english + arabic, PLANTED)
-
-
-@pytest.mark.asyncio
-async def test_the_check_reports_no_credit_from_a_stubbed_402(monkeypatch) -> None:
-    from kazma_core.provider_check import check_model
-    from kazma_ui.i18n import t
-
-    seen: list[httpx.Request] = []
-    _stub_async(monkeypatch, 402, {"error": {"message": "empty prepaid balance"}}, seen)
-    monkeypatch.setattr("kazma_core.provider_check.known_price", lambda *_a, **_k: None)
-    result = await check_model({
-        "name": "vertex_key", "preset": "vertex_key", "project_id": PROJECT,
-        "location": "global", "api_key": PLANTED,
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
-    }, "gemini-3.1-flash-lite")
-    assert result["ok"] is False
-    assert result["error_code"] == "no_credit"
-    assert result["error"] == t("settings.provider_check.no_credit", "en")
-    assert t("settings.provider_check.no_credit", "ar") != result["error"]
-    assert "generativelanguage" not in str(seen[0].url)
-    assert seen[0].headers[GOOGLE_API_KEY_HEADER] == PLANTED
-    assert "authorization" not in {name.lower() for name in seen[0].headers}
-    assert not _holds(result["error"], PLANTED)
+    body = {"error": {"message": "prepayment credits depleted " + PLANTED}}
+    request = httpx.Request("POST", "https://api.example/v1/chat/completions")
+    response = httpx.Response(402, request=request, json=body)
+    try:
+        raise LLMError("LLM call failed (HTTP 402): " + json.dumps(body)) from httpx.HTTPStatusError(
+            "refused", request=request, response=response,
+        )
+    except LLMError as exc:
+        code, sentence = _check_error(exc, {"name": "deepseek", "preset": "deepseek"})
+    assert code == "no_credit"
+    assert sentence == t("settings.provider_check.no_credit", "en")
+    assert not _holds(sentence, PLANTED)
+    assert _holds(json.dumps(body), PLANTED)
 
 
 @pytest.mark.asyncio
@@ -392,3 +363,258 @@ def test_the_settings_form_asks_for_the_key_the_project_and_the_location() -> No
     assert "form === 'vertex_key' ? 'global'" in hub
     assert "form !== 'vertex_key'" in hub
     assert "preset.form === 'vertex_key'" in guide
+    guide_html = (
+        ROOT / "kazma-ui" / "kazma_ui" / "templates" / "components" / "vertex_key_guide.html"
+    ).read_text(encoding="utf-8")
+    assert '{% include "components/vertex_key_guide.html" %}' in page
+    assert '{% include "components/vertex_key_guide.html" %}' in setup
+    assert "google-cloud-credits" in guide_html
+    assert "console.cloud.google.com/apis/library/aiplatform.googleapis.com" in guide_html
+    assert "console.cloud.google.com/apis/credentials" in guide_html
+    assert "openAgentPlatformForm" in guide
+    assert "studio_use_agent" in page and "studio_use_agent" in setup
+    assert "settings.hub.open_agent_platform" in page and "settings.hub.open_agent_platform" in setup
+
+
+_GUIDE_KEYS = (
+    "settings.hub.vertex_guide_1",
+    "settings.hub.vertex_guide_2",
+    "settings.hub.vertex_guide_3",
+    "settings.hub.vertex_guide_4",
+    "settings.hub.vertex_guide_header",
+    "settings.hub.vertex_guide_studio",
+    "settings.hub.vertex_guide_docs",
+)
+MEMBER = "AQ." + "membr" + "Zz9q" * 6
+INSTALL_KEY = "AQ." + "instl" + "Qq1w" * 6
+SPACE_PROJECT = "space-proj-1"
+STUDIO = "AIza" + "Plant" + "Studio9"
+
+
+def _quiet_retries(monkeypatch) -> None:
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("kazma_core.llm_provider.asyncio.sleep", _no_sleep)
+    monkeypatch.setattr("kazma_core.llm_provider.retry_after_seconds", lambda *_a, **_k: 0.0)
+
+
+def _stub_status(monkeypatch, status: int, body: dict, seen: list) -> None:
+    """HTTP stub for the check. Status 0 raises before an answer."""
+    real = httpx.AsyncClient
+
+    def factory(**kwargs):
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if status == 0:
+                raise httpx.ConnectError(PLANTED)
+            return httpx.Response(status, json=body)
+
+        kwargs = dict(kwargs)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(**kwargs)
+
+    monkeypatch.setattr("kazma_core.llm_provider.httpx.AsyncClient", factory)
+    monkeypatch.setattr("kazma_core.google_llm.httpx.AsyncClient", factory)
+
+
+def _failure_body(status: int, reason: str) -> dict:
+    message = "prepayment credits depleted " + PLANTED if status == 402 else PLANTED
+    error: dict[str, str] = {"message": message}
+    if reason:
+        error["status"] = reason
+    return {"error": error}
+
+
+_CHECK_CASES = [
+    (401, "", "agent_key_refused", False),
+    (402, "", "agent_prepaid", False),
+    (403, "PERMISSION_DENIED", "agent_api_off", True),
+    (400, "SERVICE_DISABLED", "agent_api_off", True),
+    (404, "", "agent_model_location", False),
+    (429, "", "agent_quota", False),
+    (0, "", "agent_unreachable", False),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "reason", "code", "names_project"), _CHECK_CASES)
+async def test_the_agent_platform_check_says_the_next_step(monkeypatch, status, reason, code, names_project) -> None:
+    from kazma_core.provider_check import check_model
+    from kazma_ui.i18n import t
+
+    body = _failure_body(status, reason)
+    seen: list[httpx.Request] = []
+    _stub_status(monkeypatch, status, body, seen)
+    _quiet_retries(monkeypatch)
+    monkeypatch.setattr("kazma_core.provider_check.known_price", lambda *_a, **_k: None)
+    result = await check_model({
+        "name": "vertex_key", "preset": "vertex_key", "project_id": PROJECT,
+        "location": "global", "api_key": PLANTED,
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    }, "gemini-3.1-flash-lite")
+    assert result["ok"] is False
+    assert result["error_code"] == code
+    filled = {"project": result.get("project") or ""}
+    english = t(f"settings.provider_check.{code}", "en", **filled)
+    arabic = t(f"settings.provider_check.{code}", "ar", **filled)
+    assert result["error"] == english
+    assert arabic and arabic != english
+    if names_project:
+        assert result["project"] == PROJECT
+        assert PROJECT in english and PROJECT in arabic
+    if code == "agent_unreachable":
+        assert result["reachable"] is False
+    blob = english + arabic + str(result.get("message") or "")
+    assert not _holds(blob, PLANTED)
+    assert _holds(json.dumps(body) + PLANTED, PLANTED)
+    assert seen, "the check made no call"
+    assert "generativelanguage" not in str(seen[0].url)
+    assert seen[0].headers[GOOGLE_API_KEY_HEADER] == PLANTED
+    assert "authorization" not in {name.lower() for name in seen[0].headers}
+
+
+@pytest.mark.asyncio
+async def test_a_successful_check_says_the_model_answered(monkeypatch) -> None:
+    from kazma_core.provider_check import check_model
+    from kazma_ui.i18n import t
+
+    seen: list[httpx.Request] = []
+    _stub_async(monkeypatch, 200, _OK, seen)
+    monkeypatch.setattr("kazma_core.provider_check.known_price", lambda *_a, **_k: None)
+    result = await check_model({
+        "name": "vertex_key", "preset": "vertex_key", "project_id": PROJECT,
+        "location": "global", "api_key": PLANTED,
+    }, "gemini-3.1-flash-lite")
+    shown = "google/gemini-3.1-flash-lite"
+    assert result["ok"] is True
+    assert result["message_code"] == "agent_connected"
+    assert result["model"] == shown
+    assert result["message"] == t("settings.provider_check.agent_connected", "en", model=shown)
+    arabic = t("settings.provider_check.agent_connected", "ar", model=shown)
+    assert arabic != result["message"] and shown in arabic
+    assert not _holds(result["message"] + arabic, PLANTED)
+    assert _holds("control " + PLANTED, PLANTED)
+
+
+@pytest.mark.asyncio
+async def test_an_ai_studio_402_points_at_the_agent_platform_form(monkeypatch) -> None:
+    from kazma_core.provider_check import check_model
+    from kazma_ui.i18n import t
+
+    body = {"error": {"message": "prepayment credits depleted " + STUDIO}}
+    seen: list[httpx.Request] = []
+    _stub_status(monkeypatch, 402, body, seen)
+    _quiet_retries(monkeypatch)
+    monkeypatch.setattr("kazma_core.provider_check.known_price", lambda *_a, **_k: None)
+    result = await check_model({
+        "name": "google", "preset": "google", "google_mode": "ai_studio",
+        "api_key": STUDIO,
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    }, "gemini-2.5-flash")
+    assert result["error_code"] == "studio_use_agent"
+    assert result["error"] == t("settings.provider_check.studio_use_agent", "en")
+    arabic = t("settings.provider_check.studio_use_agent", "ar")
+    assert arabic != result["error"]
+    assert "Agent Platform" in result["error"] and "Agent Platform" in arabic
+    assert "Cloud" in result["error"]
+    assert not _holds(result["error"] + arabic, STUDIO)
+    assert _holds(json.dumps(body), STUDIO)
+    assert "generativelanguage" in str(seen[0].url)
+    page = (ROOT / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
+    setup_js = (ROOT / "kazma-ui" / "kazma_ui" / "static" / "js" / "settings_provider_setup.js").read_text(encoding="utf-8")
+    assert "openAgentPlatformForm()" in page
+    assert "chooseSetupProvider('vertex_key')" in setup_js
+
+
+def test_a_members_row_does_not_fill_from_the_owners_environment() -> None:
+    from kazma_core.providers import prepare_vertex_key_entry, vertex_key_from_environment
+    from kazma_core.spaces.scope import OWNER_SPACE_ID, as_if_enforced, bind_scope
+
+    blank = {"preset": "vertex_key", "api_key": "", "project_id": "", "location": ""}
+    with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
+        assert vertex_key_from_environment() == (PLANTED, PROJECT, "global")
+        prepare_vertex_key_entry(blank, environment=False)
+    assert blank["api_key"] == ""
+    assert blank["project_id"] == ""
+    assert blank["base_url"] == ""
+    assert blank["location"] == "global"
+    filled = {"preset": "vertex_key", "api_key": "", "project_id": "", "location": ""}
+    with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
+        prepare_vertex_key_entry(filled, environment=True)
+    assert filled["api_key"] == PLANTED
+    assert filled["project_id"] == PROJECT
+    assert PROJECT in filled["base_url"]
+    assert not _holds(blank["base_url"] + blank["api_key"], PLANTED)
+    assert _holds(filled["api_key"], PLANTED)
+
+
+@pytest.mark.asyncio
+async def test_a_space_uses_its_own_key_and_not_the_owners_environment(monkeypatch) -> None:
+    from kazma_core.spaces.scope import as_if_enforced, bind_scope
+
+    seen: list[httpx.Request] = []
+    _stub_async(monkeypatch, 200, _OK, seen)
+    monkeypatch.setattr("kazma_core.spaces.person_models.call_refusal", lambda *_a, **_k: None)
+    row = {
+        "name": "vertex_key", "preset": "vertex_key", "project_id": SPACE_PROJECT,
+        "location": "global", "api_key": INSTALL_KEY, "base_url": _global(),
+    }
+
+    def _read(account: str, provider: str) -> str:
+        return MEMBER if account == "member01" and provider == "vertex_key" else ""
+
+    class _Reg:
+        def get_provider(self, name: str) -> dict | None:
+            return dict(row) if name == "vertex_key" else None
+
+    monkeypatch.setattr("kazma_core.spaces.own_keys._read_key", _read)
+    monkeypatch.setattr("kazma_core.model_registry.peek_model_registry", lambda: _Reg())
+    client = build_client(
+        "vertex_key",
+        LLMConfig(model="google/gemini-3.1-flash-lite", api_key=INSTALL_KEY),
+        dict(row),
+    )
+    with as_if_enforced(), bind_scope("other-space", "member01"):
+        answer = await client.chat([{"role": "user", "content": "hi"}])
+    request = seen[0]
+    sent = request.headers[GOOGLE_API_KEY_HEADER]
+    assert sent == MEMBER
+    assert sent != INSTALL_KEY and sent != PLANTED
+    assert "authorization" not in {name.lower() for name in request.headers}
+    assert SPACE_PROJECT in str(request.url)
+    assert PROJECT not in str(request.url)
+    blob = answer.content + str(request.url)
+    assert not _holds(blob, MEMBER)
+    assert not _holds(blob, INSTALL_KEY)
+    assert not _holds(blob, PLANTED)
+    assert _holds(MEMBER + INSTALL_KEY + PLANTED, PLANTED)
+
+
+def test_the_guide_matches_the_docs_in_both_languages() -> None:
+    import json
+
+    from kazma_ui.i18n import t
+
+    english_page = (ROOT / "docs" / "docs" / "guide" / "google-cloud-credits.md").read_text(encoding="utf-8")
+    arabic_page = (ROOT / "docs" / "docs" / "guide" / "google-cloud-credits-ar.md").read_text(encoding="utf-8")
+    guide_html = (
+        ROOT / "kazma-ui" / "kazma_ui" / "templates" / "components" / "vertex_key_guide.html"
+    ).read_text(encoding="utf-8")
+    for key in _GUIDE_KEYS:
+        english = t(key, "en")
+        arabic = t(key, "ar")
+        assert english and arabic and english != arabic
+        assert english in english_page
+        assert arabic in arabic_page
+        assert key in guide_html
+    pages = json.loads((ROOT / "docs" / "website-pages.json").read_text(encoding="utf-8"))
+    by_source = {item["source"]: item for item in pages["pages"]}
+    assert by_source["docs/docs/guide/google-cloud-credits.md"]["site"] == "google-cloud-credits"
+    arabic_entry = by_source["docs/docs/guide/google-cloud-credits-ar.md"]
+    assert arabic_entry["site"] is None and arabic_entry["why"]
+    sidebars = (ROOT / "docs" / "sidebars.js").read_text(encoding="utf-8")
+    assert "guide/google-cloud-credits" in sidebars
+    assert "guide/google-cloud-credits-ar" in sidebars
+    assert not _holds(english_page + arabic_page + guide_html, PLANTED)
+    assert _holds("control " + PLANTED, PLANTED)

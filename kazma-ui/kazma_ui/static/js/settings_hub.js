@@ -1308,7 +1308,8 @@
                 }
                 if (speech) p.kind = 'speech';
                 if (success) {
-                    showToast(_k('settings.hub.connection_test_succeeded', 'Connection test succeeded'), 'success');
+                    const connected = this.providerCheckSuccess(result);
+                    showToast(connected || _k('settings.hub.connection_test_succeeded', 'Connection test succeeded'), 'success');
                 } else if (speech) {
                     showToast(errorMsg, 'info');
                 } else {
@@ -1322,12 +1323,28 @@
             this.hubTestingProvider = null;
         },
 
+        /** {project} and {model} for a check sentence. */
+        providerCheckVars(result) {
+            return {
+                project: (result && result.project) || '',
+                model: (result && (result.chat_model || result.model)) || '',
+            };
+        },
+
         /** A failed check's words: its code in the page's language
          *  (kazma_core.provider_check), else what the server said. */
         providerCheckError(result, resp) {
             const code = String((result && result.error_code) || '');
             const said = (result && (result.error || result.detail)) || (resp ? 'HTTP ' + resp.status : '');
-            return code ? _k('settings.provider_check.' + code, said || code) : said;
+            return code ? _k('settings.provider_check.' + code, said || code, this.providerCheckVars(result)) : said;
+        },
+
+        /** A success that names what answered (Agent Platform), else "". */
+        providerCheckSuccess(result) {
+            const code = String((result && result.message_code) || '');
+            if (!code) return '';
+            const said = (result && result.message) || '';
+            return _k('settings.provider_check.' + code, said, this.providerCheckVars(result));
         },
 
         /** Save a provider whose test failed (a provider down for now, a key

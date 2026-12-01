@@ -532,7 +532,16 @@
                 const code = String(data.error_code || data.code || detail.code || '');
                 if (code === 'unreachable_kazma') return _k('settings.setup.err_kazma', 'Kazma did not answer. Try again.');
                 const said = data.error || detail.message || (typeof data.detail === 'string' ? data.detail : '') || ('HTTP ' + answer.status);
-                return code ? _k('settings.provider_check.' + code, said) : said;
+                const vars = { project: data.project || '', model: data.chat_model || data.model || '' };
+                return code ? _k('settings.provider_check.' + code, said, vars) : said;
+            },
+
+            /** AI Studio's prepaid balance is empty: open Agent Platform instead.
+             *  The key typed for AI Studio is not carried over. */
+            async openAgentPlatformForm() {
+                await this.openProviderSetup();
+                this.chooseSetupProvider('vertex_key');
+                this.setup.apiKey = '';
             },
 
             // ── step by step ────────────────────────────────────────
@@ -677,6 +686,11 @@
                     ok: !!data.success, speech: data.error_code === 'speech_provider',
                     ms: data.chat_ms, answer: data.answer || '', thinking: !!data.thinking, price: data.price || this.setupListedPrice(),
                     error: data.success ? '' : this.setupError(answer),
+                    errorCode: data.error_code || '',
+                    messageCode: data.message_code || '',
+                    message: data.message || '',
+                    project: data.project || '',
+                    model: data.chat_model || s.model || '',
                 };
                 if (s.test.speech) s.kind = 'speech';
             },
@@ -684,6 +698,13 @@
             setupAnsweredLabel() {
                 const t = this.setup.test || {};
                 return _k('settings.setup.answered_in', 'Answered in {time}', { time: (t.ms || 0) + ' ms' });
+            },
+
+            /** "Connected: <model> answered", in the page's language. */
+            setupConnectedLabel() {
+                const t = this.setup.test || {};
+                if (t.messageCode !== 'agent_connected') return '';
+                return _k('settings.provider_check.agent_connected', t.message || 'Connected: {model} answered.', { model: t.model || '' });
             },
 
             /** What the test found, and what stopped a step: worded here, in
