@@ -2225,6 +2225,7 @@ def run_speaker_benchmark(cases: dict[str, Any] | None = None, *, questions: lis
     line that shows another member's fact or turn as the asker's (``user ``
     / ``User:``) counts as ``misattributed``."""
     from kazma_core.memory import speakers
+    from kazma_core.memory.episode_text import users_line
     from kazma_core.memory.recall import recall
     from kazma_core.memory.schema_v2 import ensure_primary_schema
 
@@ -2257,7 +2258,7 @@ def run_speaker_benchmark(cases: dict[str, Any] | None = None, *, questions: lis
                             if owner_of.get(h.id, asker) != asker and h.content.startswith("user "))
                 wrong += sum(1 for h in episodes
                              if author_of.get(h.id, asker) != asker
-                             and str((h.metadata or {}).get("display") or "").startswith("User: "))
+                             and users_line(str((h.metadata or {}).get("display") or "")))
                 out: dict[str, Any] = {"id": q["id"], "lang": q.get("lang"), "category": q.get("category"),
                                        "by": asker, "misattributed": wrong}
                 for key in ("first_person", "dialect"):

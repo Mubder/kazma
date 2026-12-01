@@ -323,6 +323,9 @@ def recall(
     shown = max(limit, LIST_LIMIT) if listing else limit
     token = _QUERY_MEMO.set(memo)
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
+    # Another member's turn is shown under their name wherever a line is
+    # made (finding 23): the block's lines, room by rank, follow-ups joined.
+    authors = _SHOWN_AUTHOR.set((lambda said_by: people.shown_author(said_by, asker)) if people.shared else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
@@ -332,13 +335,14 @@ def recall(
         result = _recall(query, conn=conn, vector_engine=vector_engine, tenant_id=tenant_id, limit=shown,
                          session_id=session_id, explain=explain, local_only=local_only)
         if people.shared and not result.failed:
-            result = _for_asker(result, people, asker, query, shown, conn)
+            result = _for_asker(result, people, asker, query, shown)
     finally:
         _IN_CONTEXT.reset(seen)
         _LISTING.reset(lists)
         _ASK.reset(asked)
         _ASKER_ENTRY.reset(entry)
         _BELIEF_KEEP.reset(keeps)
+        _SHOWN_AUTHOR.reset(authors)
         _ENTRY_NAMES.reset(names)
         _QUERY_MEMO.reset(token)
     if memo["degraded"] and not result.failed:
@@ -427,13 +431,24 @@ def _roomy(hit: RecallHit) -> bool:
     (``strength`` weak) keeps the fixed bounds, so the block grows only where
     recall is fairly sure it holds the answer and an ordinary turn whose
     memories are loosely related stays as small as before (the W1a review).
-    Follow-ups joined to their turn and another member's turn under their
-    name keep the line recall made."""
+    Follow-ups joined to their turn and another member's turn of both sides
+    keep the line recall made. One side alone -- the asker's, another
+    member's under their name (finding 23), Kazma's, or a bare one -- gets
+    room by rank, labelled as recall labelled it (:func:`_kept_who`)."""
+    from kazma_core.memory.episode_text import is_two_sided, users_line
+
     meta = hit.metadata or {}
     if meta.get("joined") or meta.get("strength") == "weak":
         return False
     shown = str(meta.get("display") or "")
-    return shown.startswith("User: ") or " / Assistant: " not in shown
+    return users_line(shown) or not is_two_sided(shown)
+
+
+def _kept_who(hit: RecallHit) -> tuple[str, str] | None:
+    """Who *hit*'s sides were shown as when recall made its line (``who``,
+    from :func:`_shown`): room by rank labels the line as recall did."""
+    who = (hit.metadata or {}).get("who")
+    return (str(who[0]), str(who[1])) if isinstance(who, (list, tuple)) and len(who) == 2 else None
 
 
 def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | None, tenant_id: str) -> None:
@@ -515,7 +530,8 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
 
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
         return {h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
-                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"))
+                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
+                                 who=_kept_who(h))
                 for i, h in enumerate(roomy)}
 
     widest = at(*steps[0])
@@ -854,37 +870,31 @@ def _entry_names() -> Mapping[str, str]:
     return _NO_ENTRY_NAMES if names is None else names
 
 
-def _authors(conn: sqlite3.Connection | None, ids: list[str], tenant_id: str) -> dict[str, str]:
-    """``episode id -> said_by`` for *tenant_id*'s turns among *ids* that
-    name an author (the local copy holds them on every path)."""
-    if not ids:
-        return {}
-    own = conn is None
-    if own:
-        from kazma_core.paths import primary_memory_db
-
-        conn = _connect_existing(primary_memory_db())
-        if conn is None:
-            return {}
-    try:
-        marks = ",".join("?" for _ in ids)
-        rows = conn.execute(
-            f"SELECT id, json_extract(metadata_json, '$.said_by') FROM episodes "
-            f"WHERE tenant_id = ? AND id IN ({marks})",
-            [tenant_id, *ids],
-        ).fetchall()
-        return {str(r[0]): str(r[1]) for r in rows if r[1]}
-    finally:
-        if own:
-            conn.close()
+#: A shared space's turn author (``said_by``, an account) -> the name the
+#: asker reads it under (``speakers.Room.shown_author``: None for their own),
+#: for this recall only; None outside a shared space's recall.
+_SHOWN_AUTHOR: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_shown_author", default=None)
 
 
-def _for_asker(result: RecallResult, people: Any, asker: str | None, query: str, limit: int,
-               conn: sqlite3.Connection | None) -> RecallResult:
+def _who(metadata: Any) -> tuple[str, str] | None:
+    """Who an episode's sides are shown as, for this recall's asker
+    (``episode_text.speakers``; finding 23): by the episode's source, and in
+    a shared space another member's turn under their name. *metadata* is the
+    episode's own (a dict or its JSON)."""
+    from kazma_core.memory.episode_text import read_metadata, speakers
+
+    meta = read_metadata(metadata)
+    name_of = _SHOWN_AUTHOR.get()
+    said_by = str(meta.get("said_by") or "") or None
+    return speakers(meta, name_of(said_by) if name_of is not None and said_by else None)
+
+
+def _for_asker(result: RecallResult, people: Any, asker: str | None, query: str, limit: int) -> RecallResult:
     """A shared space's recall, as *asker* reads it (Spaces S1-11, the R3
     study's section 2.4): every line shown under its owner, and the note the
     block puts outside its fence. Whose facts were chosen before ranking
     (``_whose_facts``)."""
+    from kazma_core.memory.episode_text import USER as USER_LINE
     from kazma_core.memory.speakers import USER
 
     beliefs = list(result.beliefs)
@@ -895,16 +905,10 @@ def _for_asker(result: RecallResult, people: Any, asker: str | None, query: str,
         pred = str(meta.get("predicate") or "").replace("_", " ")
         hit.content = f"{sub.replace('_', ' ')} {pred} {obj}".strip()
     result.beliefs = beliefs[:limit]
-    episodes = list(result.episodes[:limit])
-    said = _authors(conn, [h.id for h in episodes], people.space)
-    for hit in episodes:
-        name = people.shown_author(said.get(hit.id), asker)
-        shown = str((hit.metadata or {}).get("display") or "")
-        if name and shown.startswith("User: "):
-            # Another member's turn: their name, never "User:" (which the
-            # model reads as the asker).
-            hit.metadata["display"] = f"{name}: {shown[len('User: '):]}"
-    result.episodes = episodes
+    # Each turn's line was made under its author (``_who``, finding 23):
+    # another member's under their name, never "User:" (which the model
+    # reads as the asker), whether it has an answer or not.
+    result.episodes = list(result.episodes[:limit])
     others = people.others(asker)
     if others:
         me = people.display_name(asker) if asker in people.members else ""
@@ -912,7 +916,7 @@ def _for_asker(result: RecallResult, people: Any, asker: str | None, query: str,
         result.speakers_note = (
             "## Who is speaking\n"
             + (f"- You are talking with {me}. Facts shown as \"{USER}\" and turns shown as "
-               f"\"User:\" are theirs.\n" if me else "")
+               f"\"{USER_LINE}:\" are theirs.\n" if me else "")
             + f"- This is a shared space. Facts and turns under another name ({names}) are "
             "about or by that member, never the person you are talking with.\n\n"
         )
@@ -1266,18 +1270,25 @@ def _backend_search(
         return []
 
 
-def _shown(user_text: Any, assistant_text: Any, summary_text: Any, *, compact: bool = False) -> dict[str, Any]:
+def _shown(user_text: Any, assistant_text: Any, summary_text: Any, *, metadata: Any = None,
+           compact: bool = False) -> dict[str, Any]:
     """An episode's display (``episode_text.display_parts``) and, when the
     display leaves some of it out, how many characters (``more``): the recall
     block says so after it, with how to read the rest (``memory_read``).
-    *compact*: a question asking for every memory of a kind shows more of
-    them, each in a shorter line (``limits.LIST_SHOW_*``, part F)."""
+    Labelled by who said it (:func:`_who`, from the episode's *metadata*;
+    every product caller passes it, ``tests/test_memory_one_sided_turn_author.py``;
+    None, a hit made by hand, reads as before C1), kept as ``who`` for the
+    block's room by rank. *compact*: a question
+    asking for every memory of a kind shows more of them, each in a shorter
+    line (``limits.LIST_SHOW_*``, part F)."""
+    who = _who(metadata)
     if compact:
         text, more = display_parts(user_text, assistant_text, summary_text, question_max=LIST_SHOW_QUESTION,
-                                   answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE)
+                                   answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE, who=who)
     else:
-        text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, **({"more": more} if more else {}), **_outside_flag(user_text)}
+        text, more = display_parts(user_text, assistant_text, summary_text, who=who)
+    return {"display": text, **({"more": more} if more else {}), **({"who": who} if who else {}),
+            **_outside_flag(user_text)}
 
 
 def _outside_flag(user_text: Any) -> dict[str, Any]:
@@ -1289,16 +1300,18 @@ def _outside_flag(user_text: Any) -> dict[str, Any]:
     return {"outside": True} if holds_outside(user_text) else {}
 
 
-def _candidate_shown(user_text: Any, assistant_text: Any, summary_text: Any) -> dict[str, Any]:
+def _candidate_shown(user_text: Any, assistant_text: Any, summary_text: Any, *, metadata: Any = None
+                     ) -> dict[str, Any]:
     """:func:`_shown` as a :class:`_Candidate`'s fields."""
-    text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, "more": more, "outside": bool(_outside_flag(user_text))}
+    who = _who(metadata)
+    text, more = display_parts(user_text, assistant_text, summary_text, who=who)
+    return {"display": text, "more": more, "who": who, "outside": bool(_outside_flag(user_text))}
 
 
 def _state_episode_texts(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """(match text, display fields) of a mirrored episode, as :func:`_episode_texts` locally."""
     sides = (row.get("user_text"), row.get("assistant_text"), row.get("summary_text"))
-    return match_text(*sides), _shown(*sides)
+    return match_text(*sides), _shown(*sides, metadata=row.get("metadata_json"))
 
 
 def _locally_forgotten(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> set[str]:
@@ -1429,9 +1442,12 @@ def _pg_primary_episodes(
                 content=match_text(row.get("user_text"), row.get("assistant_text"),
                                    row.get("summary_text")),
                 **_candidate_shown(row.get("user_text"), row.get("assistant_text"),
-                                   row.get("summary_text")),
-                # The reranker reads what the local path gives it (W3).
-                read=display_text(row.get("user_text"), row.get("assistant_text"), row.get("summary_text"))
+                                   row.get("summary_text"), metadata=row.get("metadata_json")),
+                # The reranker reads what the local path gives it (W3), as it
+                # read it before lines were labelled by source (C1: a label
+                # moves no line).
+                read=display_text(row.get("user_text"), row.get("assistant_text"), row.get("summary_text"),
+                                  who=None)
                 if reading else "",
                 **_stretch_of(row.get("user_text"), row.get("assistant_text"), brought.get(eid)),
             )
@@ -1489,7 +1505,8 @@ def _primary_episodes_as_local(ranked: list[RecallHit], rows: dict[str, dict[str
         for hit in ranked:
             row = rows.get(hit.id) or {}
             hit.metadata.update(_shown(row.get("user_text"), row.get("assistant_text"),
-                                       row.get("summary_text"), compact=True))
+                                       row.get("summary_text"), metadata=row.get("metadata_json"),
+                                       compact=True))
     hits = _dedup_gate(ranked)[:limit]
     return _with_neighbours(local, hits, tenant_id, compact=listing) if local is not None else hits
 
@@ -2807,7 +2824,10 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
     names the turns joined; the ids they are read by are on the line.
 
     Not in a shared space (Spaces S1-11): a joined turn may be another
-    member's, and the line would show it as "User:" (the asker's)."""
+    member's, and the line showed it as "User:" (the asker's). Each joined
+    part is now made under its own author (``_who``, finding 23), so that
+    reason is gone; joining there changes which lines a group's block holds,
+    and waits for its own measure."""
     if not hits or _ENTRY_NAMES.get():
         return hits
     from kazma_core.memory.question_shape import is_follow_up
@@ -2833,7 +2853,7 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
                 continue
             session, turn, user_text = lead
             rows = conn.execute(
-                f"SELECT id, turn_number, user_text, assistant_text, summary_text FROM episodes "  # nosec B608 - '?' placeholders only
+                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json FROM episodes "  # nosec B608 - '?' placeholders only
                 f"WHERE session_id = ? AND turn_number BETWEEN ? AND ? AND tier IN ({tiers}) "
                 "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
                 (session, turn - 1, turn + _FOLLOWERS_PER_TURN, *RECALLABLE_TIERS, only, only),
@@ -2853,8 +2873,11 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             meta = hit.metadata
             text = str(meta.get("display") or hit.content or "")
             for row in joined:
+                # Each follow-up under its own author (finding 23): in a
+                # group the next turn is often another member's.
                 part, _more = display_parts(row[2], row[3], row[4], question_max=LIST_SHOW_QUESTION,
-                                            answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE)
+                                            answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE,
+                                            who=_who(row[5]))
                 text = (f"(before that: {part}) {text}" if row is before
                         else f"{text} -> then: {part}")
                 shown.add(str(row[0]))
@@ -2967,6 +2990,7 @@ class _Candidate:
     stretch: str = ""  # a passage that brought it (W3): the reranker reads it too
     stretch_at: tuple[str, int, int] | None = None  # (side, start, stop) of that passage
     outside: bool = False  # an episode whose question quotes outside text (memory.outside_source)
+    who: tuple[str, str] | None = None  # who its sides are shown as (episode_text.speakers, C1)
 
 
 def _question_background(dense_scores: Iterable[float], *, kind: str = "episode") -> float:
@@ -3231,6 +3255,7 @@ def _evidence_hits(
                 "at": cand.created_at,
                 **({"display": cand.display} if cand.display else {}),
                 **({"more": cand.more} if cand.more else {}),
+                **({"who": cand.who} if cand.who else {}),
                 **({"outside": True} if cand.outside else {}),
                 **({"relevance": round(relevance[cand.id], 4)} if cand.id in relevance else {}),
                 # The passage the reranker read it by: the stretch the block
@@ -3474,7 +3499,7 @@ def _rank_episodes_by_evidence(
             created_at=float(row[4] or 0.0),
             similarity=sims.get(eid),
             by_meaning=eid in by_meaning,
-            read=display_text(row[1], row[2], row[3]) if reading else "",
+            read=display_text(row[1], row[2], row[3], who=None) if reading else "",  # as before C1
             **_stretch_of(row[1], row[2], brought.get(eid)),
         )
         for eid in ids
@@ -3933,7 +3958,7 @@ def _episode_fts(
     try:
         rows = conn.execute(
             f"""
-            SELECT e.id, e.tier, e.user_text, e.assistant_text, e.summary_text,
+            SELECT e.id, e.tier, e.user_text, e.assistant_text, e.summary_text, e.metadata_json,
                    bm25(episodes_fts) AS rank
             FROM episodes_fts
             JOIN episodes e ON e.rowid = episodes_fts.rowid
@@ -3964,7 +3989,8 @@ def _episode_fts(
                 score=score if score > 0 else 0.01,
                 source="fts5",
                 metadata={"tier": r["tier"], "bm25": bm,
-                          **_shown(r["user_text"], r["assistant_text"], r["summary_text"])},
+                          **_shown(r["user_text"], r["assistant_text"], r["summary_text"],
+                                   metadata=r["metadata_json"])},
             )
         )
     return hits
@@ -3991,7 +4017,7 @@ def _episode_word_fallback(
     try:
         rows = conn.execute(
             f"""
-            SELECT e.id, e.tier, e.user_text, e.assistant_text, e.summary_text
+            SELECT e.id, e.tier, e.user_text, e.assistant_text, e.summary_text, e.metadata_json
             FROM episodes e
             WHERE e.tenant_id = ?
               AND e.tier IN {_TIER_SQL}
@@ -4016,7 +4042,8 @@ def _episode_word_fallback(
                 score=1.0 / (len(hits) + 1),
                 source="fts_like",
                 metadata={"tier": r["tier"],
-                          **_shown(r["user_text"], r["assistant_text"], r["summary_text"])},
+                          **_shown(r["user_text"], r["assistant_text"], r["summary_text"],
+                                   metadata=r["metadata_json"])},
             )
         )
         if len(hits) >= limit:
@@ -4562,7 +4589,7 @@ def _episode_texts(conn: sqlite3.Connection, episode_id: str, *, compact: bool =
     """
     try:
         row = conn.execute(
-            "SELECT user_text, assistant_text, summary_text FROM episodes WHERE id = ?",
+            "SELECT user_text, assistant_text, summary_text, metadata_json FROM episodes WHERE id = ?",
             (episode_id,),
         ).fetchone()
     except Exception:
@@ -4570,7 +4597,7 @@ def _episode_texts(conn: sqlite3.Connection, episode_id: str, *, compact: bool =
     if not row:
         return "", {}
     sides = (row["user_text"], row["assistant_text"], row["summary_text"])
-    return match_text(*sides), _shown(*sides, compact=compact)
+    return match_text(*sides), _shown(*sides, metadata=row["metadata_json"], compact=compact)
 
 
 # ── Formatting ────────────────────────────────────────────────────────────

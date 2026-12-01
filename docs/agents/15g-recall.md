@@ -460,3 +460,26 @@ four injected were noise.
   shown as a labelled quotation (`quote_outside`, in the display builders).
   Gates: `tests/test_memory_outside_route.py` (`RENDERERS_DECLARED`: a new
   renderer is tagged or declared), `tests/test_memory_outside_source.py`.
+- **A line says who said it, by where its turn came from** (2026-12-02,
+  finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
+  one-sided turn was shown bare, so a member's message Kazma did not answer
+  reached the model with no author, and a personal space's lost its
+  "User:". `episode_text.speakers(metadata, author)` decides by the
+  episode's source: a chat turn (`CHAT_SOURCES`) shows one side alone as
+  "User: ..." or "Assistant: ..."; a swarm result, a lesson, the model's own
+  note and a V1 memory (`BARE_SOURCES`), and any source not declared, stay
+  bare; both sides are labelled as always. `episode_text.labelled` is the one
+  place a line is labelled. In a shared space the author's name is put on
+  the line when it is made (`recall._who`, from `_SHOWN_AUTHOR`, set by
+  `recall()`), so room by rank (`_kept_who`), a joined follow-up, the
+  block, `memory_list`, and -- the sibling the fix found -- `memory_search`'s
+  preview and `memory_read` (`episode_read`, `asker=`), which read a memory
+  again by its id and showed another member's turn, answered or not, as
+  "User:". `_for_asker` no longer renames lines. The reranker reads what it
+  read before (`who=None`: a label moves no line). Gates:
+  `tests/test_memory_one_sided_turn_author.py` -- no "User:"/"Assistant:"
+  label written in `memory/` or the memory tools outside the helper (four
+  declared: the deep pass's message, an old recording's form, the summary
+  writer's input, the V1 parser), every renderer passes `who` (recall's
+  builders `metadata`), every episode writer's source is declared; each
+  with its negative control.
