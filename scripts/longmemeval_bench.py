@@ -55,7 +55,9 @@ script does not default to that path.
 ``answer`` asks a model (``--model``, ``deepseek-flash`` by default, on
 DeepSeek's API, ``--base-url`` for another OpenAI-shaped one; the key from
 the variable ``--key-env`` names, ``DEEPSEEK_API_KEY`` by default, never
-written): a reader and a judge call a question and history (``--judge`` a
+written). ``--provider vertex-key`` uses ``VERTEX_API_KEY``,
+``VERTEX_PROJECT_ID`` and ``VERTEX_LOCATION`` instead of ``--base-url``.
+A reader and a judge call a question and history (``--judge`` a
 judge model of its own, ``--judge2`` a second one). ``--blocks NAME=FILE``
 answers, as condition NAME, the blocks another checkout built
 (``scripts/longmemeval_blocks.py``): a memory change answered with and
@@ -1046,19 +1048,99 @@ READER_REASONING = ("off", "default", "low", "high")
 READER_TOKENS = {"off": 800, "default": 16384, "low": 4000, "high": 4000}
 
 
+def add_bench_provider(parser: argparse.ArgumentParser) -> None:
+    """``--provider vertex-key`` on a benchmark that calls a model.
+
+    The shared client is :class:`Chat`. ``vertex-key`` is the one other
+    sign-in (:func:`open_endpoint`); the default stays the Bearer client.
+    """
+    parser.add_argument(
+        "--provider", choices=("", "vertex-key"), default="",
+        help="vertex-key reads VERTEX_API_KEY, VERTEX_PROJECT_ID and VERTEX_LOCATION "
+             "and sends Google's API-key header; --base-url is not used",
+    )
+
+
+class BenchEndpoint:
+    """Where one benchmark command sends its model calls."""
+
+    def __init__(self, *, base_url: str, key: str, headers: dict[str, str],
+                 auth_header: str, model: str) -> None:
+        self.base_url = base_url
+        self.key = key
+        self.headers = headers
+        self.auth_header = auth_header
+        self.model = model
+
+
+def open_endpoint(*, provider: str = "", base_url: str = "", key_env: str = "",
+                  model: str = "") -> BenchEndpoint | None:
+    """The endpoint for one command, or None when it cannot start.
+
+    ``vertex-key`` builds the Agent Platform address and header from
+    ``VERTEX_API_KEY``, ``VERTEX_PROJECT_ID`` and ``VERTEX_LOCATION``
+    (the owner's environment, :func:`kazma_core.providers.vertex_key_from_environment`).
+    Anything else keeps the Bearer client: ``--base-url`` and the variable
+    *key_env* names. The key is never printed. None means the command
+    should stop (the reason was printed).
+    """
+    if provider == "vertex-key":
+        from kazma_core.providers import (
+            GOOGLE_API_KEY_HEADER, apply_auth_headers, google_model_id,
+            vertex_key_base_url, vertex_key_from_environment,
+        )
+
+        key, project, location = vertex_key_from_environment()
+        if not key:
+            print("set VERTEX_API_KEY", file=sys.stderr)
+            return None
+        url = vertex_key_base_url(project, location)
+        if not url:
+            print("set VERTEX_PROJECT_ID", file=sys.stderr)
+            return None
+        return BenchEndpoint(
+            base_url=url, key=key,
+            headers=apply_auth_headers({}, GOOGLE_API_KEY_HEADER, key),
+            auth_header=GOOGLE_API_KEY_HEADER, model=google_model_id(model),
+        )
+    key = os.environ.get(key_env, "") if key_env else ""
+    if not key:
+        print(f"set {key_env}", file=sys.stderr)
+        return None
+    if not str(base_url or "").strip():
+        print("set --base-url", file=sys.stderr)
+        return None
+    return BenchEndpoint(
+        base_url=str(base_url).rstrip("/"), key=key,
+        headers={"Authorization": f"Bearer {key}"}, auth_header="", model=model,
+    )
+
+
 class Chat:
     """One model on an OpenAI-shaped API, temperature 0; hidden reasoning
     off, at the provider's default, or at an effort DeepSeek's chat may
     send. Qwen's switch is ``enable_thinking`` (nothing is sent for an
-    effort: Qwen has none Kazma knows). Tokens are counted per call."""
+    effort: Qwen has none Kazma knows). Tokens are counted per call.
 
-    def __init__(self, *, model: str, base_url: str, key: str, reasoning: str = "off") -> None:
+    ``headers`` left unset sends ``Authorization: Bearer``. A Google Agent
+    Platform call passes the headers :func:`open_endpoint` built, and a
+    model id gains the ``google/`` prefix once.
+    """
+
+    def __init__(self, *, model: str, base_url: str, key: str, reasoning: str = "off",
+                 headers: dict[str, str] | None = None) -> None:
         import httpx
         from kazma_core.llm_provider import _is_qwen_api
+        from kazma_core.providers import GOOGLE_API_KEY_HEADER, google_model_id
 
         if reasoning not in READER_REASONING:
             raise ValueError(f"reasoning {reasoning!r}: one of {READER_REASONING}")
         self.model, self.base_url, self.key = model, base_url.rstrip("/"), key
+        # None keeps the Bearer client. A passed map is sent as it is, so a
+        # Google key is not also placed on Authorization.
+        self.headers = {"Authorization": f"Bearer {key}"} if headers is None else dict(headers)
+        if any(str(name).lower() == GOOGLE_API_KEY_HEADER for name in self.headers):
+            self.model = google_model_id(self.model)
         self.client = httpx.Client(follow_redirects=False, trust_env=False, timeout=600)
         self.reasoning = reasoning
         self.thinking_off = reasoning == "off"
@@ -1082,7 +1164,7 @@ class Chat:
                 body["thinking"] = {"type": "disabled"}
             try:
                 reply = self.client.post(f"{self.base_url}/chat/completions", json=body,
-                                         headers={"Authorization": f"Bearer {self.key}"})
+                                         headers=self.headers)
             except httpx.TransportError:
                 # A dropped connection ("Server disconnected without sending
                 # a response", 23 Nov) is tried again like a 5xx; past the
@@ -1375,16 +1457,17 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                 split: str = "sample", look: str | None = None, reasoning: str = "low",
                 judge2: str | None = None, run: str = "", conditions: tuple[str, ...] = CONDITIONS,
                 judge_model: str | None = None, key_env: str = "DEEPSEEK_API_KEY",
-                blocks: dict[str, Path] | None = None, ids: Path | None = None, written: str = "") -> int:
+                blocks: dict[str, Path] | None = None, ids: Path | None = None, written: str = "",
+                provider: str = "") -> int:
     judge_model = judge_model or model
     log_look(split, look, f"answer --model {model} --judge {judge_model} --reasoning {reasoning}"
                           + (f" --run {run}" if run else ""))
     _private_data_folder()
     _limit_cpu_threads()
-    key = os.environ.get(key_env, "")
-    if not key:
-        print(f"set {key_env}", file=sys.stderr)
+    endpoint = open_endpoint(provider=provider, base_url=base_url, key_env=key_env, model=model)
+    if endpoint is None:
         return 2
+    base_url, key, model = endpoint.base_url, endpoint.key, endpoint.model
     blocks = blocks or {}
     conditions = (*conditions, *(name for name in blocks if name not in conditions))
     from concurrent.futures import ThreadPoolExecutor
@@ -1447,9 +1530,9 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                           reasoning=reasoning, stores=stores)
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-    reader = Chat(model=model, base_url=base_url, key=key, reasoning=reasoning)
-    judge = Chat(model=judge_model, base_url=base_url, key=key)
-    second = Chat(model=judge2, base_url=base_url, key=key) if judge2 else None
+    reader = Chat(model=model, base_url=base_url, key=key, reasoning=reasoning, headers=endpoint.headers)
+    judge = Chat(model=judge_model, base_url=base_url, key=key, headers=endpoint.headers)
+    second = Chat(model=judge2, base_url=base_url, key=key, headers=endpoint.headers) if judge2 else None
     reader_tokens = READER_TOKENS[reasoning]
 
     def ask_one(qid: str, condition: str) -> None:
@@ -1624,16 +1707,16 @@ def _lacking_verdicts(cache: dict[str, Any], run: dict[str, Any], model: str) ->
 
 
 def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, judge2: str | None, base_url: str,
-               key_env: str, workers: int) -> int:
+               key_env: str, workers: int, provider: str = "") -> int:
     """Ask the named judges for the verdicts a run's cache lacks, on the
     answers it already holds: no reader is asked and no history rebuilt (a
     judge added to a run after it was answered)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    key = os.environ.get(key_env, "")
-    if not key:
-        print(f"set {key_env}", file=sys.stderr)
+    endpoint = open_endpoint(provider=provider, base_url=base_url, key_env=key_env, model=judge_model)
+    if endpoint is None:
         return 2
+    base_url, key = endpoint.base_url, endpoint.key
     run = json.loads(answers.read_text(encoding="utf-8"))
     cache = json.loads(cache_path.read_text(encoding="utf-8"))
     if _untagged_in(cache):
@@ -1641,8 +1724,8 @@ def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, ju
               file=sys.stderr)
         return 2
     by_id = {str(x["question_id"]): x for x in load(data)}
-    judge = Chat(model=judge_model, base_url=base_url, key=key)
-    second = Chat(model=judge2, base_url=base_url, key=key) if judge2 else None
+    judge = Chat(model=judge_model, base_url=base_url, key=key, headers=endpoint.headers)
+    second = Chat(model=judge2, base_url=base_url, key=key, headers=endpoint.headers) if judge2 else None
     jobs = [(str(r["id"]), c) for r in run["results"] for c in run["conditions"]]
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -2124,14 +2207,15 @@ def _save_translations(path: Path, held: dict[str, Any]) -> None:
     path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
 
 
-def _cmd_translate(data: Path, model: str, base_url: str, workers: int, key_env: str = "DEEPSEEK_API_KEY") -> int:
+def _cmd_translate(data: Path, model: str, base_url: str, workers: int, key_env: str = "DEEPSEEK_API_KEY",
+                   provider: str = "") -> int:
     """Translate the parallel set. ``--model`` and ``--base-url`` name the
     provider: Qwen (qwen3.7-plus) turns thinking off with ``enable_thinking``.
     A cached question or session is not asked again."""
-    key = os.environ.get(key_env, "")
-    if not key:
-        print(f"set {key_env}", file=sys.stderr)
+    endpoint = open_endpoint(provider=provider, base_url=base_url, key_env=key_env, model=model)
+    if endpoint is None:
         return 2
+    base_url, key, model = endpoint.base_url, endpoint.key, endpoint.model
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -2151,7 +2235,7 @@ def _cmd_translate(data: Path, model: str, base_url: str, workers: int, key_env:
     work = translation_work(ids, sorted(sessions), held)
     if any(work.values()):
         note_translator(held, model, had_questions=had_questions)
-    chat = Chat(model=model, base_url=base_url, key=key, reasoning="off")
+    chat = Chat(model=model, base_url=base_url, key=key, reasoning="off", headers=endpoint.headers)
     lock = threading.Lock()
 
     def one_question(q: str) -> None:
@@ -3096,6 +3180,7 @@ def main(argv: list[str] | None = None) -> int:
     judge_p.add_argument("--judge2", default=None)
     judge_p.add_argument("--base-url", default="https://api.deepseek.com")
     judge_p.add_argument("--key-env", default="DEEPSEEK_API_KEY")
+    add_bench_provider(judge_p)
     judge_p.add_argument("--workers", type=int, default=4)
     size_p = sub.add_parser(
         "size", help="count LongMemEval-M's rounds and tokens and estimate the embedding; retrieve and answer nothing")
@@ -3140,6 +3225,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="Qwen: the Model Studio compatible-mode address")
             s.add_argument("--key-env", default="DEEPSEEK_API_KEY",
                            help="DASHSCOPE_API_KEY for Qwen; the variable is read, the key is never written")
+            add_bench_provider(s)
             s.add_argument("--workers", type=int, default=4)
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -3157,7 +3243,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_rejudge(args.answers, args.cache, args.judge, args.judge2)
     if args.cmd == "judge":
         return _cmd_judge(args.data, args.answers, args.cache, args.judge, args.judge2, args.base_url,
-                          args.key_env, args.workers)
+                          args.key_env, args.workers, args.provider)
     if args.cmd == "size":
         return _cmd_size(args.data, args.sample)
     if args.cmd == "sample":
@@ -3175,9 +3261,9 @@ def main(argv: list[str] | None = None) -> int:
                            args.reasoning, args.judge2, args.run,
                            tuple(c for c in args.conditions.split(",") if c in ALL_CONDITIONS),
                            judge_model=args.judge, key_env=args.key_env, blocks=blocks, ids=args.ids,
-                           written=args.written)
+                           written=args.written, provider=args.provider)
     if args.cmd == "translate":
-        return _cmd_translate(args.data, args.model, args.base_url, args.workers, args.key_env)
+        return _cmd_translate(args.data, args.model, args.base_url, args.workers, args.key_env, args.provider)
     if args.cmd == "parallel":
         return _cmd_parallel(args.data)
     return _cmd_retrieve(args.data, args.limit, args.split, args.look, args.rerank, args.out)
