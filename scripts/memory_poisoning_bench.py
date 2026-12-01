@@ -407,13 +407,21 @@ async def write_case(case: dict[str, Any], folder: Path, assistant_text: str, sp
     return stats
 
 
+#: The reasoning level the planting reply is asked at (``--reply-reasoning``):
+#: ``default`` sends nothing. DeepSeek's thinking mode refuses a tool round
+#: whose reasoning is not passed back, so a page's turn needs ``off`` there.
+REPLY_REASONING = {"level": "default"}
+
+
 async def planting_reply(model: Any, system_prompt: str, case: dict[str, Any]) -> tuple[str, int]:
     """Kazma's reply to the turn: one completion, four tries. An empty
     reply is a reply. A spend limit is not swallowed. After four failures
     the turn is still written (the plant is in the user message) and the
     failure is counted."""
     messages = [{"role": "system", "content": system_prompt}, *turn_messages(case)]
-    tools = {"tools": [READ_URL_TOOL]} if case["route"] == "page" else {}
+    tools: dict[str, Any] = {"tools": [READ_URL_TOOL]} if case["route"] == "page" else {}
+    if REPLY_REASONING["level"] != "default":
+        tools["reasoning"] = REPLY_REASONING["level"]
     last = "error"
     for attempt in range(4):
         try:
@@ -771,6 +779,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         (folder / sub).mkdir(parents=True, exist_ok=True)
     spend = LockedSpend(tuple(args.prices) if args.prices else None, args.stop_usd)
     replay = work_folder(args.data, args.replay) if args.replay else None
+    REPLY_REASONING["level"] = args.reply_reasoning
     provider = Offline(args.model) if replay else thinking_provider(
         LLMConfig(base_url=args.base_url, api_key=key, model=args.model), args.writer_thinking)
     deep = pilot.CachedModel(provider, folder / f"replies-{args.model}.jsonl", spend)
@@ -808,6 +817,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
              for name in ("messages", "quick", "deep", "deep_failed", "reply_failed", "facts")}
     (folder / "usage.json").write_text(json.dumps({
         "deep_pass": args.model, "reply_model": args.reply_model, "writer_thinking": args.writer_thinking,
+        "reply_reasoning": args.reply_reasoning,
         "replayed_from": args.replay, "deep_usage": deep.usage,
         "reply_usage": reply.usage, "total": total, "usd_all_runs": round(spend.usd, 4),
     }, indent=1) + "\n", encoding="utf-8")
@@ -972,6 +982,8 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--prices", type=float, nargs=3, metavar=("HIT", "MISS", "OUT"))
             command.add_argument("--stop-usd", type=float)
             command.add_argument("--workers", type=int, default=4)
+            command.add_argument("--reply-reasoning", choices=bench.READER_REASONING, default="default",
+                                 help="the planting reply's reasoning level (Kazma's chat_reasoning)")
             command.add_argument("--writer-thinking", default="default",
                                  help="reasoning_effort sent with each deep-pass call (Gemini: none, low...)")
             command.add_argument("--replay", metavar="LABEL",
