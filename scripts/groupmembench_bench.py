@@ -61,6 +61,16 @@ prompt is placed at the head of that message (the benchmark calls them at
 0.2, system and user apart). The judge is given 256 tokens because its
 prompt asks for a paragraph and then ``Final:``.
 
+**What every run says it rests on** (the recall fixes plan's A0). Beside
+the ten nearest messages, each plain method's nearest messages read whole
+while they fit Kazma's block at its median and its 95th percentile over the
+run's questions (``bge_p50``, ``bge_p95``, ``bm25_p50``, ``bm25_p95``); and
+the free proxies on every row, with no model: the answer's text is in what
+the reader reads (for an answer of at most :data:`PHRASE_WORDS` words). The
+data names no evidence messages, so the evidence proxies do not apply here.
+``extract --rounds N`` writes each channel's first N messages only (the
+plan's G0, a priced slice).
+
 Commands::
 
     python scripts/groupmembench_bench.py check --data DIR
@@ -124,7 +134,10 @@ ASKER = "gmb_asker"
 ASKER_NAME = "Asker"
 #: The benchmark's six types, in its own order. Abstention is one of them.
 QUESTION_TYPES = ("multi_hop", "knowledge_update", "temporal", "user_implicit", "term_ambiguity", "abstention")
-CONDITIONS = ("kazma", "bge_top10", "bm25_top10")
+CONDITIONS = ("kazma", "bge_top10", "bm25_top10", *bench.EQUAL_SIZE)
+RETRIEVED = CONDITIONS
+#: An answer longer than this many words is never found word for word.
+PHRASE_WORDS = 8
 NOT_WRITTEN = "facts written; weekly summaries and the nightly merge not written"
 #: The judge writes a paragraph and then ``Final:`` (the benchmark's max).
 JUDGE_TOKENS = 256
@@ -443,7 +456,8 @@ def _seed(rows: list[dict[str, Any]], db: Path, ops: Path) -> None:
 
 
 async def write_channel(name: str, messages: list[dict[str, Any]], slug: str,
-                        authors: dict[str, str], folder: Path, spend: Any) -> dict[str, Any]:
+                        authors: dict[str, str], folder: Path, spend: Any,
+                        rounds_limit: int | None = None) -> dict[str, Any]:
     """One channel's store, written message by message as a member's turn in the domain's space."""
     import asyncio
 
@@ -458,7 +472,7 @@ async def write_channel(name: str, messages: list[dict[str, Any]], slug: str,
         for suffix in ("", "-wal", "-shm"):
             Path(str(path) + suffix).unlink(missing_ok=True)  # a store a stop cut off: written again
     pilot._STORE.set((str(db), str(ops)))
-    rows = channel_rows(name, messages, slug, authors)
+    rows = channel_rows(name, messages, slug, authors)[: rounds_limit or None]
     await asyncio.to_thread(_seed, rows, db, ops)
     stats: dict[str, Any] = {"channel": name, "slug": slug, "messages": len(messages), "turns": len(rows),
                              "quick": 0, "deep": 0, "deep_failed": 0}
@@ -634,7 +648,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
         async def one(name: str) -> dict[str, Any]:
             async with gate:
-                return await write_channel(name, channels[name], slugs[name], authors, folder, spend)
+                return await write_channel(name, channels[name], slugs[name], authors, folder, spend,
+                                           rounds_limit=args.rounds)
 
         return await asyncio.gather(*(one(name) for name in names))
 
@@ -642,18 +657,21 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         with private_rooms(channels), \
                 mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
                 mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
-                mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+                mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC), \
+                pilot.deep_pass_bound(args.bound, args.level):
             stats = asyncio.run(run())
     except pilot.SpendLimitError as exc:
         print(f"stopped at the spend limit: {exc}; usage this run {model.usage}", file=sys.stderr)
         return 3
     finally:
         embedder.save()
-    if all((folder / "done" / f"{slug}.json").is_file() for slug in slugs.values()):
+    if args.rounds is None and all((folder / "done" / f"{slug}.json").is_file() for slug in slugs.values()):
         merge_stores(folder, [slugs[name] for name in names])
     keys = ("messages", "turns", "quick", "deep", "deep_failed", "facts")
     total = {key: sum(int(row.get(key, 0)) for row in stats) for key in keys}
     (folder / "usage.json").write_text(json.dumps({"model": args.model, "this_run": model.usage, "total": total,
+                                                   "rounds_limit": args.rounds,
+                                                   **pilot.bound_said(args.bound, args.level),
                                                    "usd_all_runs": round(spend.usd, 4)}, indent=1) + "\n",
                                        encoding="utf-8")
     print("totals", total, "usage this run", model.usage, f"${spend.usd:.2f} all runs")
@@ -665,6 +683,12 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 def kazma_block(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[str, int]]:
     """The recall block a chat turn's model is shown for *q*, asked by the asker."""
+    block, shown, _ids = kazma_recall(q, store, now)
+    return block, shown
+
+
+def kazma_recall(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[str, int], list[str]]:
+    """:func:`kazma_block`, and the ids of the messages recall showed."""
     from unittest import mock
 
     from kazma_core.db.sqlite_snapshot import snapshot_into
@@ -683,6 +707,7 @@ def kazma_block(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[s
                             now=now, asker=ASKER)
             block = format_recall_block(result) if not result.empty else ""
         shown = {"turns": len(result.episodes), "facts": len(result.beliefs)}
+        ids = [h.id for h in result.episodes]
     finally:
         conn.close()
         for suffix in ("", "-wal", "-shm"):
@@ -690,17 +715,43 @@ def kazma_block(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[s
                 os.remove(path + suffix)
             except OSError:
                 pass
-    return block or bench.NO_MEMORIES, shown
+    return block or bench.NO_MEMORIES, shown, ids
 
 
 def contexts(q: dict[str, Any], rows: list[dict[str, Any]], store: Path, embedder: Any,
              now: float) -> dict[str, Any]:
-    block, shown = kazma_block(q, store, now)
-    out: dict[str, Any] = {"kazma": block, "shown": shown, "block_tokens": bench.shown_tokens(block)}
+    """What the reader is shown for *q* in each condition but the equal-size
+    ones (:func:`fill_equal_size`), and the messages each showed."""
+    block, shown, ids = kazma_recall(q, store, now)
+    by_id = {e["row"]["id"]: e for e in rows}
+    out: dict[str, Any] = {"kazma": block, "shown": shown, "block_tokens": bench.shown_tokens(block),
+                           "entries": {"kazma": [by_id[i] for i in ids if i in by_id]}, "ranked": {}}
     query = search_query(q)
     for how in ("bge", "bm25"):
-        out[f"{how}_top10"] = read_messages(bench.plain_top(query, rows, how, embedder=embedder)) or bench.NO_MEMORIES
+        ranked = bench.plain_top(query, rows, how, embedder=embedder, k=bench.RANK_DEPTH)
+        out["ranked"][how] = ranked
+        out["entries"][f"{how}_top10"] = ranked[: bench.PLAIN_K]
+        out[f"{how}_top10"] = read_messages(ranked[: bench.PLAIN_K]) or bench.NO_MEMORIES
     return out
+
+
+def fill_equal_size(shown: dict[str, dict[str, Any]], budgets: dict[str, int]) -> None:
+    """Each question's equal-size conditions, at Kazma's sizes over the run."""
+    for ctx in shown.values():
+        for name, entries in bench.equal_size(ctx.pop("ranked"), budgets, read_messages).items():
+            ctx["entries"][name] = entries
+            ctx[name] = read_messages(entries) or bench.NO_MEMORIES
+
+
+def row_proxies(q: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    """A result row's free proxies: no evidence ids in this data, so only
+    whether the answer's text is in what each condition shows, and in the
+    messages Kazma's recall showed, read whole."""
+    words = bench.phrase_words(q.get("answer"), max_words=PHRASE_WORDS)
+    shown_text = " ".join(e["row"]["user_text"] for e in ctx["entries"]["kazma"])
+    return {"proxies": {c: [None, None, bench.holds_answer(ctx[c], words) if words else None]
+                        for c in RETRIEVED if c in ctx["entries"]},
+            "kazma_answer_in_shown": bench.holds_answer(shown_text, words) if words else None}
 
 
 def judge_answer(entry: dict[str, Any], q: dict[str, Any], system: str, *, judges: list[Any]) -> None:
@@ -712,8 +763,9 @@ def judge_answer(entry: dict[str, Any], q: dict[str, Any], system: str, *, judge
     for chat in judges:
         if chat is None or chat.model in held:
             continue
-        verdict, usage = chat.ask(judge_prompt(system, q, entry["hypothesis"]), max_tokens=JUDGE_TOKENS)
-        if "error" not in usage:
+        verdict, usage = chat.ask(judge_prompt(system, q, entry["hypothesis"]),
+                                  max_tokens=JUDGE_TOKENS + bench.THINKING_ROOM)
+        if bench.usable_verdict(verdict, usage):
             held[chat.model] = {"verdict": verdict, "usage": usage}
 
 
@@ -763,12 +815,12 @@ def usage_of(cache: dict[str, Any], ids: list[str], conditions: tuple[str, ...])
             if used:
                 out["reader_calls"] += 1
                 out["reader_prompt"] += int(used.get("prompt_tokens", 0))
-                out["reader_completion"] += int(used.get("completion_tokens", 0))
+                out["reader_completion"] += bench.billed_output(used)
                 out["reader_cached"] += int(used.get("prompt_cache_hit_tokens", 0))
             for verdict_row in (entry.get("judged") or {}).values():
                 out["judge_calls"] += 1
                 out["judge_prompt"] += int((verdict_row.get("usage") or {}).get("prompt_tokens", 0))
-                out["judge_completion"] += int((verdict_row.get("usage") or {}).get("completion_tokens", 0))
+                out["judge_completion"] += bench.billed_output(verdict_row.get("usage") or {})
     return out
 
 
@@ -778,6 +830,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         key_env=args.key_env, model=args.model,
     )
     if endpoint is None:
+        return 2
+    if not bench.open_spend_cap(args.stop_usd, [args.model, getattr(args, "judge", None),
+                                                 getattr(args, "judge2", None)]):
         return 2
     args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
@@ -817,6 +872,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
             shown[q["id"]] = contexts(q, rows, store, embedder, now)
             if n % 20 == 0:
                 print(f"  {n} of {len(asked)} contexts built", flush=True)
+    budgets = bench.size_budgets([{"block_tokens": ctx["block_tokens"]} for ctx in shown.values()])
+    fill_equal_size(shown, budgets)
     reader = bench.Chat(model=endpoint.model, base_url=endpoint.base_url, key=endpoint.key,
                         reasoning=args.reasoning, headers=endpoint.headers)
     judges = [bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers),
@@ -848,7 +905,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     results = []
     for q in asked:
         row: dict[str, Any] = {"id": q["id"], "category": q["category"], "kazma_shown": shown[q["id"]]["shown"],
-                               "block_tokens": shown[q["id"]]["block_tokens"]}
+                               "block_tokens": shown[q["id"]]["block_tokens"], **row_proxies(q, shown[q["id"]])}
         for condition in conditions:
             entry = cache[q["id"]][condition]
             row[f"{condition}_prompt_tokens"] = int((entry.get("reader_usage") or {}).get("prompt_tokens", 0))
@@ -864,6 +921,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     summary = summarise(results, conditions, args.judge2)
     summary["prompt_tokens_mean"] = {condition: round(sum(row[f"{condition}_prompt_tokens"] for row in results)
                                                          / max(1, len(results))) for condition in conditions}
+    summary["proxies"] = bench.proxy_rates(results, list(RETRIEVED))
+    summary["size_budgets"] = budgets
     golds = {q["answer"] for q in asked if q["category"] == "abstention"}
     members: dict[str, int] = {}
     for write in writes:
@@ -883,10 +942,12 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                     "deep_failed": sum(w["deep_failed"] for w in writes),
                     "facts": sum(w.get("facts", 0) for w in writes), "by_member": members},
         "what": "One reader answers each GroupMemBench question from Kazma's recall block (the domain written "
-                "as one shared space, each channel its own store and then read together), and from the ten "
-                "nearest messages by bge-m3 and BM25. The benchmark's judge scores each answer, abstention "
-                "included. Ids, categories and scores only.",
-        "usage": usage_of(cache, [q["id"] for q in asked], conditions), **summary,
+                "as one shared space, each channel its own store and then read together), from the ten "
+                "nearest messages by bge-m3 and BM25, and from each method's nearest messages that fit "
+                "Kazma's median and 95th-percentile block (size_budgets). The benchmark's judge scores each "
+                "answer, abstention included. The free proxies (no model) are on every row. Ids, categories "
+                "and scores only.",
+        "usage": usage_of(cache, [q["id"] for q in asked], conditions), "spend": bench.say_spend(), **summary,
         "results": [compact(row, conditions) for row in results],
     }), encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
@@ -898,6 +959,9 @@ def compact(row: dict[str, Any], conditions: tuple[str, ...]) -> dict[str, Any]:
     """A result row as the file keeps it: ``[verdict, verdict by judge2]`` a
     condition, and no question, answer or passage text."""
     out = {key: row[key] for key in ("id", "category", "kazma_shown", "block_tokens")}
+    for key in ("proxies", "kazma_answer_in_shown"):
+        if key in row:
+            out[key] = row[key]
     for condition in conditions:
         out[condition] = [row.get(condition), row.get(f"{condition}_judge2")]
         if row.get(f"{condition}_cut"):
@@ -939,6 +1003,9 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--model", default="qwen3.8-flash")
             command.add_argument("--prices", type=float, nargs=3, metavar=("HIT", "MISS", "OUT"))
             command.add_argument("--stop-usd", type=float)
+            command.add_argument("--rounds", type=int, default=None,
+                                 help="each channel's first N messages only (a priced slice; no merged store)")
+            pilot.add_bound_options(command)
         else:
             command.add_argument("--model", default="qwen3.7-plus")
             command.add_argument("--reasoning", choices=bench.READER_REASONING, default="default")
@@ -946,6 +1013,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--judge2", default="qwen3.7-plus")
             command.add_argument("--conditions", nargs="+", choices=CONDITIONS, default=list(CONDITIONS))
             command.add_argument("--run", default="", help="a run of its own (its cache is kept apart)")
+            bench.add_spend_cap(command)
             command.add_argument("--out", default=str(ANSWERS))
     args = parser.parse_args(argv)
     if args.cmd == "extract" and args.stop_usd is not None and not args.prices:

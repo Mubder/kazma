@@ -280,3 +280,66 @@ def test_the_file_keeps_the_rows_the_code_writes(locomo):
                             *conditions, *(f"{c}_cut" for c in conditions)}
         assert all(isinstance(row[c], list) and len(row[c]) == 4 for c in conditions)
     assert set(data["unanswered"]) == set(conditions)
+
+
+# ── The recall fixes plan's A0: equal size, the free proxies, the own turn ──
+
+
+class _Vec:
+    """A stand-in embedder for the plain baselines: a hash, never the model."""
+
+    def encode(self, text: str) -> list[float]:
+        import hashlib
+
+        return [byte / 255 for byte in hashlib.sha256(text.encode("utf-8")).digest()]
+
+
+def _equal_size_run(locomo, private):
+    store = _write(locomo, private, shared=True)
+    conv = _conversation()
+    rows = locomo.history_rows(conv, 0)
+    asked = locomo.questions([conv], {})
+    with locomo.private_rooms([conv]):
+        shown = {q["id"]: locomo.contexts(q, conv, rows, store, _Vec()) for q in asked}
+    budgets = locomo.bench.size_budgets([{"block_tokens": c["block_tokens"]} for c in shown.values()])
+    locomo.fill_equal_size(shown, budgets)
+    return shown, budgets, asked, rows
+
+
+def test_the_equal_size_baselines_read_no_more_than_kazmas_block(locomo, private):
+    """Each plain method at Kazma's median and 95th-percentile block, from
+    the real recall block's tokens over the run; what the reader is shown is
+    what was measured. Control: ten rounds read whole, W9's baseline, put in
+    an equal-size column overruns a size it does not fit."""
+    shown, budgets, asked, rows = _equal_size_run(locomo, private)
+    bench = locomo.bench
+    assert budgets["p50"] > 0 and budgets["p95"] >= budgets["p50"]
+    assert all(name in ctx for ctx in shown.values() for name in bench.EQUAL_SIZE)
+    assert bench.equal_size_problems(shown, budgets, locomo.read_messages) == []
+    qid = asked[0]["id"]
+    shown[qid]["entries"]["bm25_p50"] = rows
+    shown[qid]["bm25_p50"] = locomo.read_messages(rows)
+    small = {"p50": 5, "p95": budgets["p95"]}
+    assert f"{qid} bm25_p50" in bench.equal_size_problems(shown, small, locomo.read_messages)
+
+
+def test_the_free_proxies_read_locomos_evidence_ids(locomo, private):
+    """An evidence message shown, every evidence session shown, the answer's
+    text read; each per condition, with no model. A question whose evidence
+    no condition showed says so."""
+    shown, _budgets, asked, _rows = _equal_size_run(locomo, private)
+    omar = next(q for q in asked if q["evidence"] == ["D1:2"])
+    row = locomo.row_proxies(omar, shown[omar["id"]])
+    assert row["proxies"]["bm25_top10"] == [True, True, True]  # four messages: all shown, "dentist" read
+    assert set(row["proxies"]) == set(locomo.RETRIEVED)
+    nobody = {**omar, "evidence": ["D9:9"], "original": "a red bicycle"}
+    assert locomo.proxies(nobody, shown[omar["id"]]["entries"]["bm25_top10"], "no bicycle here")[:2] == [False, False]
+    assert locomo.evidence_ids(["D1:3; D2:1", "D10:4"]) == {"D1:3", "D2:1", "D10:4"}
+
+
+def test_the_own_turns_sample_is_fixed_drawn_by_category_and_holds_ids_only(locomo):
+    sample = json.loads(locomo.TURN_SAMPLE.read_text(encoding="utf-8"))
+    assert sample["size"] == len(sample["ids"]) == len(set(sample["ids"])) == 300
+    assert sum(sample["by_category"].values()) == 300 and set(sample) == {
+        "seed", "drawn_from", "size", "by_category", "ids"}
+    assert all(i.startswith("locomo_") for i in sample["ids"])

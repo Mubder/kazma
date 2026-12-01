@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -46,6 +47,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -218,14 +220,59 @@ class Spend:
 REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("pilot_refused", default=None)
 
 
+def add_bound_options(parser: Any) -> None:
+    """``--bound`` and ``--level`` on a write command: the deep pass's call
+    bound and reasoning level for this run (``kazma_core.call_bounds``, the
+    recall fixes plan's B1 and B1b measures). Unset: the product's own."""
+    from kazma_core.call_bounds import LEVELS
+
+    parser.add_argument("--bound", type=float, default=None,
+                        help="the deep pass's call bound in seconds (60 is a person's: the B1 before run)")
+    parser.add_argument("--level", choices=LEVELS, default=None,
+                        help="the deep pass's reasoning level (B1b); default: the product's table")
+
+
+@contextlib.contextmanager
+def deep_pass_bound(bound: float | None = None, level: str | None = None) -> Iterator[None]:
+    """The deep pass's bound and level for a run: the product's table with
+    the two set as named, and put back after."""
+    from dataclasses import replace
+
+    from kazma_core import call_bounds
+
+    held = call_bounds.BOUNDS["deep_pass"]
+    changed = replace(held, **{k: v for k, v in (("timeout_s", bound), ("reasoning", level)) if v is not None})
+    call_bounds.BOUNDS["deep_pass"] = changed
+    try:
+        yield
+    finally:
+        call_bounds.BOUNDS["deep_pass"] = held
+
+
+def bound_said(bound: float | None = None, level: str | None = None) -> dict[str, Any]:
+    """What a run's usage file says of the deep pass's bound and level."""
+    from kazma_core.call_bounds import BOUNDS
+
+    product = BOUNDS["deep_pass"]
+    return {"deep_pass_bound_s": product.timeout_s if bound is None else bound,
+            "deep_pass_level": product.reasoning if level is None else level}
+
+
 class CachedModel:
     """Kazma's own provider for the deep pass, its replies kept by message
     (``replies.jsonl``) and its usage counted (prompt, cache, completion,
     reasoning). *spend* holds what every kept reply cost, earlier runs' too:
-    past its stop no new message is asked."""
+    past its stop no new message is asked. Every call made is timed in
+    ``calls-<model>.jsonl`` beside the replies, answered or not: its time,
+    its tokens (output as billed, ``token_counts``) and, for a failed call,
+    the kind of failure; no text (the measures of the recall fixes plan's
+    G0 and B1). A reply asked at a reasoning level other than the model's
+    own is kept apart from the default's (its key names the level)."""
 
     def __init__(self, provider: Any, path: Path, spend: Spend | None = None) -> None:
         self.provider, self.path, self.spend = provider, path, spend or Spend()
+        self.calls_path = path.with_name(path.name.replace("replies-", "calls-", 1)) \
+            if path.name.startswith("replies-") else path.with_name("calls-" + path.name)
         self.provider_name = getattr(provider, "provider_name", "qwen")
         self.config = provider.config
         self.lock = threading.Lock()
@@ -239,8 +286,17 @@ class CachedModel:
                     self.spend.add(row.get("usage"))
 
     def key(self, messages: Any, kw: dict[str, Any]) -> str:
-        return hashlib.sha256(json.dumps({"model": self.config.model, "messages": messages, "kw": kw},
-                                         ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        from kazma_core.call_bounds import call_reasoning
+
+        held = {"model": self.config.model, "messages": messages, "kw": kw}
+        level = call_reasoning(None)
+        if level is not None:
+            held["level"] = level  # the default's keys are unchanged: replies kept before stay found
+        return hashlib.sha256(json.dumps(held, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def _timed(self, row: dict[str, Any]) -> None:
+        with self.lock, self.calls_path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row) + "\n")
 
     async def chat(self, messages: Any, **kw: Any) -> Any:
         from kazma_core.llm_provider import LLMResponse
@@ -255,9 +311,13 @@ class CachedModel:
             return LLMResponse(content=self.replies[key], model=self.config.model)
         if self.spend.reached:
             raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
+        started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
+            self._timed({"ok": False, "seconds": round(time.monotonic() - started, 2),
+                         "kind": str(getattr(exc, "kind", "") or type(exc).__name__),
+                         "transient": bool(getattr(exc, "transient", False))})
             if getattr(exc, "kind", "") == "content_refused":
                 held = REFUSED.get()
                 if held is not None:
@@ -265,6 +325,10 @@ class CachedModel:
             raise
         usage = response.usage or {}
         counts = token_counts(usage)
+        details = usage.get("completion_tokens_details") or {}
+        self._timed({"ok": True, "seconds": round(time.monotonic() - started, 2), "prompt": counts.prompt,
+                     "cached": counts.cached, "output": counts.completion,
+                     "reasoning": int(details.get("reasoning_tokens") or 0) if isinstance(details, dict) else 0})
         with self.lock:
             self.spend.add(usage)
             self.usage["calls"] += 1

@@ -343,3 +343,34 @@ def test_control_a_personal_space_files_both_people_as_one_user(gmb, private):
     held = [fact for slug in slugs.values() for fact in _current(folder / "stores" / f"{slug}.db")]
     assert {("user", "lives_in"), ("user", "current_role")} <= {(s, p) for s, p, _o in held}
     assert not any(s.startswith("member_") for s, _p, _o in held)
+
+
+# ── The recall fixes plan's A0: equal size and the answer-text proxy ──────
+
+
+def test_the_equal_size_baselines_read_no_more_than_kazmas_block(gmb, private):
+    """From the real recall block's tokens on the merged domain store; the
+    control is ten messages read whole in an equal-size column, past a size
+    they do not fit. The data names no evidence: only the answer-text proxy
+    applies."""
+    folder = _write(gmb, private / "shared", shared=True)
+    channels = _channels()
+    slugs = gmb.channel_slugs(list(channels))
+    merged = gmb.merge_stores(folder, [slugs[name] for name in channels])
+    rows = gmb.history_rows(channels)
+    asked = [{"id": "multi_hop_1", "category": "multi_hop", "question": "Where does User_1 live?",
+              "answer": "Lisbon", "asking_user_id": "User_2"},
+             {"id": "temporal_1", "category": "temporal", "question": "What is User_2's job?",
+              "answer": "a dentist at a small clinic, said in July", "asking_user_id": "User_1"}]
+    with gmb.private_rooms(channels):
+        shown = {q["id"]: gmb.contexts(q, rows, merged, _Embedder(), gmb.asked_at(rows)) for q in asked}
+    budgets = gmb.bench.size_budgets([{"block_tokens": c["block_tokens"]} for c in shown.values()])
+    gmb.fill_equal_size(shown, budgets)
+    assert gmb.bench.equal_size_problems(shown, budgets, gmb.read_messages) == []
+    row = gmb.row_proxies(asked[0], shown["multi_hop_1"])
+    assert row["proxies"]["bm25_top10"] == [None, None, True]
+    assert gmb.row_proxies(asked[1], shown["temporal_1"])["proxies"]["kazma"] == [None, None, None]
+    shown["multi_hop_1"]["entries"]["bm25_p50"] = rows
+    shown["multi_hop_1"]["bm25_p50"] = gmb.read_messages(rows)
+    assert "multi_hop_1 bm25_p50" in gmb.bench.equal_size_problems(
+        shown, {"p50": 5, "p95": budgets["p95"]}, gmb.read_messages)

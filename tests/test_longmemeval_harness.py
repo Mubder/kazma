@@ -1565,3 +1565,68 @@ def test_the_reading_s_finding_is_kept_beside_its_labels(lme, tmp_path, monkeypa
     held = json.loads(out.read_text(encoding="utf-8"))
     assert held["found"] == "The first judge refuses answers that add a detail." and held["judge"] == "plus"
     assert lme._cmd_model_read(answers, labels) == 0 and "found" not in json.loads(out.read_text(encoding="utf-8"))
+
+
+# ── The recall fixes plan's A0: judges on any provider, samples ────────────
+
+
+def test_a_judge_on_googles_endpoint_gets_its_own_switch_and_room(lme, monkeypatch):
+    """Measured 2026-12-02 on Agent Platform: a thinking judge given 10
+    tokens came back with a choice and no message, and DeepSeek's
+    ``thinking`` field is not Google's. The judge sends Google's thinking
+    budget, gets room for the thinking it cannot turn off, and an empty
+    verdict is never kept as a "no". Control: a DeepSeek judge keeps its
+    own switch."""
+    import httpx
+
+    sent: list[dict] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        if body["max_tokens"] < 100:
+            return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "length"}],
+                                             "usage": {"prompt_tokens": 9, "completion_tokens": 0,
+                                                       "total_tokens": 49,
+                                                       "completion_tokens_details": {"reasoning_tokens": 40}}})
+        return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "stop",
+                                                      "message": {"content": "yes"}}],
+                                         "usage": {"prompt_tokens": 9, "completion_tokens": 1, "total_tokens": 50,
+                                                   "completion_tokens_details": {"reasoning_tokens": 40}}})
+
+    def chat(base_url: str, headers: dict) -> object:
+        made = lme.Chat(model="gemini-3.8-flash", base_url=base_url, key="demo-provider-key", headers=headers)
+        made.client = httpx.Client(transport=httpx.MockTransport(handle))
+        return made
+
+    google = chat("https://aiplatform.googleapis.com/v1/projects/demo-project/locations/global/endpoints/openapi",
+                  {"x-goog-api-key": "demo-provider-key"})
+    text, usage = google.ask("q", max_tokens=10)
+    assert (text, usage.get("cut_at_limit")) == ("", 1) and not lme.usable_verdict(text, usage)
+    assert sent[-1]["extra_body"] == {"google": {"thinking_config": {"thinking_budget": 0}}}
+    assert "thinking" not in sent[-1]
+    entry = {"hypothesis": "Lisbon"}
+    lme.judge_entry(entry, {"question_id": "q1", "question_type": "single-session-user", "question": "Where?",
+                            "answer": "Lisbon"}, judge=google)
+    assert entry["judged"]["google/gemini-3.8-flash"]["verdict"] == "yes"
+    assert sent[-1]["max_tokens"] == lme.VERDICT_TOKENS + lme.THINKING_ROOM
+    assert lme.billed_output(usage) == 40
+    deepseek = chat("https://api.deepseek.com", None)
+    deepseek.ask("q", max_tokens=500)
+    assert sent[-1]["thinking"] == {"type": "disabled"} and "extra_body" not in sent[-1]
+
+
+def test_a_sample_is_drawn_by_category_in_proportion_and_fixed_by_its_seed(lme):
+    ids = {"a": [f"a{i}" for i in range(60)], "b": [f"b{i}" for i in range(30)], "c": [f"c{i}" for i in range(10)]}
+    drawn = lme.draw_by_category(ids, 50, "seed")
+    assert len(drawn) == len(set(drawn)) == 50
+    assert [sum(1 for i in drawn if i[0] == cat) for cat in "abc"] == [30, 15, 5]
+    assert drawn == lme.draw_by_category(ids, 50, "seed") != lme.draw_by_category(ids, 50, "another")
+    assert lme.draw_by_category({"a": ["x", "y"]}, 5, "seed") == ["x", "y"]
+
+
+def test_a_rate_is_out_of_the_questions_answered(lme):
+    rows = [{"type": "t", "kazma": True, "kazma_prompt_tokens": 1},
+            {"type": "t", "kazma": False, "kazma_unasked": True, "kazma_prompt_tokens": 1}]
+    o = lme.summarise_answers(rows, ("kazma",))["overall"]
+    assert (o["kazma"], o["kazma_n"], o["n"]) == (1.0, 1, 2)

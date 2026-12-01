@@ -11,6 +11,12 @@ has no spread), and writes the replies to ``--out``.
 Usage (with the install's own Python, in that install):
     python scripts/memory_extraction_record.py --out PATH --limit 150
 
+Or with a named model on Google Agent Platform (the recall fixes plan's G0
+and B1b: two writers side by side, and the deep pass at a reasoning level),
+reading ``VERTEX_API_KEY``, ``VERTEX_PROJECT_ID`` and ``VERTEX_LOCATION``
+from the environment, never printing them:
+    python scripts/memory_extraction_record.py --out PATH --limit 360         --provider vertex-key --model gemini-3.1-flash-lite [--level low]
+
 It makes at most ``--limit`` model calls (turns times askings for a whole
 recording; the turns of ``kazma_core/memory/benchmark_data/extraction.json``).
 Every turn's first asking comes before any turn's second. The file is
@@ -68,11 +74,58 @@ def record_to(out: Path, *, limit: int, askings: int | None = None,
     return recording
 
 
+class _Capped:
+    """The named model's client, its calls priced at ``longmemeval_bench.PRICES``:
+    past the run's ``--stop-usd`` no call is made (the turn counts as the model
+    not answering, asked again by a later run)."""
+
+    def __init__(self, inner: object) -> None:
+        self.inner = inner
+        self.config = getattr(inner, "config", None)
+        self.provider_name = getattr(inner, "provider_name", "")
+
+    async def chat(self, messages: object, **kwargs: object) -> object:
+        import longmemeval_bench as bench
+
+        if bench.SPEND.reached:
+            raise RuntimeError(f"stopped at the spend limit: ${bench.SPEND.usd:.2f} of ${bench.SPEND.stop:.2f}")
+        response = await self.inner.chat(messages, **kwargs)
+        bench.SPEND.add(str(getattr(self.config, "model", "")), getattr(response, "usage", None) or {})
+        return response
+
+
+def _named_model(provider: str, model: str) -> object:
+    """A registry whose client is *model* on *provider* (``vertex-key``),
+    built as the product builds a provider's client; the key is passed in,
+    never stored or printed. Its calls are priced and capped (``--stop-usd``)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import longmemeval_bench as bench
+    from longmemeval_turn import reader_client
+
+    endpoint = bench.open_endpoint(provider=provider, model=model)
+    if endpoint is None:
+        raise SystemExit(2)
+    client = reader_client(model=endpoint.model, base_url=endpoint.base_url, key=endpoint.key,
+                           auth_header=endpoint.auth_header, project_id=endpoint.project_id,
+                           location=endpoint.location)
+    capped = _Capped(client)
+    return type("Registry", (), {"get_client": lambda self, *_a, **_k: capped,
+                                 "active_model": endpoint.model})()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path, help="where to write the replies (JSON)")
     parser.add_argument("--limit", required=True, type=int, help="the most model calls this run may make")
     parser.add_argument("--askings", type=int, help="askings a turn (default: benchmark.ASKINGS_STANDARD)")
+    parser.add_argument("--provider", choices=("", "vertex-key"), default="",
+                        help="ask a named model there instead of the install's configured one")
+    parser.add_argument("--model", default="", help="the model --provider asks")
+    parser.add_argument("--stop-usd", type=float, default=None,
+                        help="with --provider: stop asking once the calls cost this much (list prices)")
+    parser.add_argument("--level", default=None,
+                        help="the deep pass's reasoning level (kazma_core.call_bounds.LEVELS); "
+                             "default: the product's table")
     args = parser.parse_args(argv)
     if args.limit < 0 or (args.askings is not None and args.askings < 1):
         parser.error("--limit is 0 or more, --askings 1 or more")
@@ -80,7 +133,25 @@ def main(argv: list[str] | None = None) -> int:
     from kazma_core.env_files import load_env_files
 
     load_env_files()
-    recording = record_to(args.out, limit=args.limit, askings=args.askings)
+    import contextlib
+    from unittest import mock
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from longmemeval_facts_pilot import deep_pass_bound
+
+    if args.provider:
+        import longmemeval_bench as bench
+
+        if not bench.open_spend_cap(args.stop_usd, [args.model]):
+            return 2
+    registry = _named_model(args.provider, args.model) if args.provider else None
+    named = mock.patch("kazma_core.model_registry.get_model_registry", lambda *a, **k: registry)         if args.provider else contextlib.nullcontext()
+    with named, deep_pass_bound(level=args.level):
+        recording = record_to(args.out, limit=args.limit, askings=args.askings)
+    if args.provider:
+        import longmemeval_bench as bench
+
+        bench.say_spend()
     replies = sum(len(v) if isinstance(v, list) else 1 for v in recording["replies"].values())
     print(f"{args.out}: {replies} replies from {recording['model']} for {len(recording['replies'])} turns "
           f"(extraction dataset {recording['extraction_version']}); "

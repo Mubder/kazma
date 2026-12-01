@@ -325,7 +325,7 @@ def test_a_point_that_does_not_parse_leaves_the_question_unscored(beam):
          "bm25_top10_judge_error": True, "block_tokens": 30},
         {"ability": "made_up", "kazma": None, "bge_top10": None, "bm25_top10": None, "block_tokens": 0},
     ]
-    summary = beam.summarise(rows, beam.CONDITIONS, "qwen3.7-plus")
+    summary = beam.summarise(rows, ("kazma", "bge_top10", "bm25_top10"), "qwen3.7-plus")
     assert summary["unanswered"] == {"kazma": 1, "bge_top10": 2, "bm25_top10": 2}
     assert summary["overall"]["kazma_n"] == 2 and summary["overall"]["kazma"] == 0.5
     assert summary["overall"]["bge_top10_n"] == 1
@@ -622,3 +622,52 @@ def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_was_not_measured(tmp
     for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
         monkeypatch.setattr(page, name, tmp_path / f"no-{name}.json")
     assert page._w9(tmp_path) == []
+
+
+# ── The recall fixes plan's A0: equal size, the free proxies, the own turn ──
+
+
+def test_the_equal_size_baselines_read_no_more_than_kazmas_block(beam, private):
+    """From the real recall block's tokens; the control is ten rounds read
+    whole in an equal-size column, past a size they do not fit."""
+    store, _model, _stats = _write(beam, private, _home())
+    conv = _home()
+    rows = beam.history_rows(conv, "100K")
+    asked = [{"id": "q1", "conv": "lisbon", "question": "Where do I live?", "ability": "information_extraction"},
+             {"id": "q2", "conv": "lisbon", "question": "What do I do for work?", "ability": "information_extraction"}]
+    shown = {q["id"]: beam.contexts(q, conv, rows, store, "100K", Vec()) for q in asked}
+    budgets = beam.bench.size_budgets([{"block_tokens": c["block_tokens"]} for c in shown.values()])
+    beam.fill_equal_size(shown, budgets)
+    assert beam.bench.equal_size_problems(shown, budgets, beam.bench.read_whole) == []
+    assert all(name in shown["q1"] for name in beam.bench.EQUAL_SIZE)
+    shown["q1"]["entries"]["bge_p95"] = rows * 3
+    shown["q1"]["bge_p95"] = beam.bench.read_whole(rows * 3)
+    assert "q1 bge_p95" in beam.bench.equal_size_problems(
+        shown, {"p50": budgets["p50"], "p95": 5}, beam.bench.read_whole)
+
+
+def test_the_free_proxies_read_beams_source_messages(beam):
+    """A round holding a source message id shown; every session holding one
+    shown; the answer's text read only when it is a phrase. An abstention
+    question names no source: its proxies do not apply."""
+    conv = {"conversation_id": "s", "chat": [
+        [{"id": 0, "role": "user", "content": "I moved to Lisbon.", "time_anchor": "March-15-2024"},
+         {"id": 1, "role": "assistant", "content": "Nice."}],
+        [{"id": 2, "role": "user", "content": "My job is dentistry."}, {"id": 3, "role": "assistant", "content": "Ok."}],
+    ]}
+    rows = beam.history_rows(conv, "100K")
+    assert [r["ids"] for r in rows] == [[0, 1], [2, 3]]
+    sessions = beam.sessions_by_message(rows)
+    q = {"sources": [1, 2], "gold": "Lisbon"}
+    assert beam.proxies(q, rows[:1], "I moved to Lisbon.", sessions) == [True, False, True]
+    assert beam.proxies(q, rows, "", sessions)[:2] == [True, True]
+    assert beam.proxies({"sources": [], "gold": "a whole sentence that is far too long to be a phrase here"},
+                        rows, "anything", sessions) == [None, None, None]
+    assert beam.source_ids({"first": [4], "second": [2, 4]}) == [2, 4] and beam.source_ids(None) == []
+
+
+def test_the_own_turns_sample_is_fixed_drawn_by_ability_and_holds_ids_only(beam):
+    sample = json.loads(beam.turn_sample_path("100K").read_text(encoding="utf-8"))
+    assert sample["size"] == len(set(sample["ids"])) == 300
+    assert set(sample["by_category"].values()) == {30} and len(sample["by_category"]) == 10
+    assert all(i.startswith("beam_100K_") for i in sample["ids"])

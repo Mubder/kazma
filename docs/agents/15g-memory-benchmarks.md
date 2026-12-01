@@ -624,3 +624,42 @@
   have no result file. The page prints `W9_UNMEASURED` (the generator's
   constants) for each missing file and drops that line when the file is
   committed. It does not say the 1M tier is still running.
+- **The outside benchmarks say what each number rests on** (2026-12-02, the
+  recall fixes plan's A0, `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). W9's
+  plain baselines were read at three to seven times Kazma's tokens, so no
+  gap could say how much of it was size. Each harness (`scripts/locomo_bench.py`,
+  `memoryagentbench_bench.py`, `beam_bench.py`, `groupmembench_bench.py`, and
+  `longmemeval_bench.py answer`) asks four more conditions,
+  `longmemeval_bench.EQUAL_SIZE`: each plain method's nearest memories read
+  whole while they fit Kazma's block at its median and its 95th percentile
+  over the run's questions (`fit_budget`, the rendered whole counted as the
+  block is; the first memory always; `size_budgets` in the result). Every
+  answer row carries the free proxies, with no model (`PROXY_FIELDS`, one
+  list a retrieval condition: an evidence memory shown, from LoCoMo's
+  `evidence` ids and BEAM's `source_chat_ids`, MemoryAgentBench's by its own
+  match; every evidence session shown; the answer's text read, a phrase only,
+  at most 8 words on BEAM and GroupMemBench; `kazma_answer_in_shown` beside
+  the block) and each harness's `proxies` command writes them alone.
+  `kazma_turn` (W1c's turn, `longmemeval_turn.run_turn`, through
+  `ask_turns`, bound to LoCoMo's asker) runs on LoCoMo, MemoryAgentBench and
+  BEAM 100K on a fixed sample of 300 drawn by category before any run
+  (`draw_by_category`, the harness's `sample`, the committed
+  `turn_sample*.json`, ids only); its rate is out of the sample. A judge is
+  a model name on any provider the bench reaches: Google's endpoint gets its
+  own thinking setting, every judge gets `THINKING_ROOM` beside its
+  verdict's room (gemini-3.8-flash cannot turn thinking off), and an empty
+  verdict is asked again, never kept as a "no" (`usable_verdict`). Usage
+  sums bill a thinking model's reasoning as output (`billed_output`). Every
+  rate of LongMemEval's answer summary is out of the questions answered
+  (`<condition>_n`). The page's "recall fixes" section
+  (`benchmarks_page.RECALL_FIXES_RUNS`, A1's and D1's result files) prints
+  each rate with its count and refuses one without. Writes take `--bound`
+  and `--level` (the deep pass's call bound and level for B1's and B1b's
+  measures, `pilot.deep_pass_bound`), BEAM and GroupMemBench `--rounds N`
+  (G0's priced slice), and every model call of a write is timed in
+  `calls-<model>.jsonl` beside its replies (no text). Gates: each harness's
+  own test runs the equal-size condition through the real recall block
+  (`equal_size_problems`; ten memories put in an equal-size column past a
+  size they do not fit, the control), `tests/test_benchmarks_page.py` (a
+  rate with no count refuses the page), `tests/test_longmemeval_harness.py`
+  (a judge on Google's endpoint; the DeepSeek judge as the control).

@@ -46,9 +46,25 @@ publishes event ordering as Kendall ``tau_norm`` instead of this mean; this
 harness uses the judge mean for every ability. The result names both prompts
 and does not copy their text.
 
+**What every run says it rests on** (the recall fixes plan's A0). Beside
+the ten nearest rounds, each plain method's nearest rounds read whole while
+they fit Kazma's block at its median and its 95th percentile over the run's
+questions (``bge_p50``, ``bge_p95``, ``bm25_p50``, ``bm25_p95``); the free
+proxies on every row, with no model (a round holding one of the question's
+``source_chat_ids`` is shown; every session holding one is shown; the
+answer's text is in what the reader reads, for an answer of at most
+:data:`PHRASE_WORDS` words); and ``kazma_turn``, Kazma's own chat turn on
+the 100K tier's fixed sample of 300 questions drawn by ability before any
+run (``tests/fixtures/beam/turn_sample_100K.json``, ``sample``).
+``proxies`` writes the proxies alone, with no model call. ``extract
+--rounds N`` writes each conversation's first N rounds only (the plan's
+G0, a priced slice).
+
 Commands::
 
     python scripts/beam_bench.py check --data DIR --tier 100K
+    python scripts/beam_bench.py sample --data DIR --tier 100K   # the own turn's fixed sample (once)
+    python scripts/beam_bench.py proxies --data DIR --tier 100K --label L --out FILE   # no model
     DASHSCOPE_API_KEY=... python scripts/beam_bench.py extract --data DIR --tier 100K --base-url URL \\
         [--model qwen3.8-flash] [--prices HIT MISS OUT --stop-usd N]
     DASHSCOPE_API_KEY=... python scripts/beam_bench.py answer --data DIR --tier 100K --base-url URL \\
@@ -106,7 +122,15 @@ ABILITIES = (
     "instruction_following", "knowledge_update", "multi_session_reasoning", "preference_following",
     "summarization", "temporal_reasoning",
 )
-CONDITIONS = ("kazma", "bge_top10", "bm25_top10")
+CONDITIONS = ("kazma", "bge_top10", "bm25_top10", *bench.EQUAL_SIZE)
+#: The conditions a run may name: also Kazma's own turn, on the fixed sample.
+ALL_CONDITIONS = (*CONDITIONS, bench.TURN)
+#: The conditions that show retrieved rounds: the free proxies are theirs.
+RETRIEVED = CONDITIONS
+TURN_SEED = "kazma-beam-turn-2026-12-02"
+#: An answer longer than this many words is never found word for word: its
+#: "answer's text" proxy is None (BEAM's answers are often sentences).
+PHRASE_WORDS = 8
 JUDGE_PROMPT_NAME = "unified_llm_judge_base_prompt"
 READER_PROMPT_NAME = "answer_generation_for_rag"
 NOT_WRITTEN = "facts written; weekly summaries and the nightly merge not written"
@@ -326,10 +350,14 @@ def rounds(session: list[Any]) -> list[dict[str, str]]:
         role, text = message.get("role"), str(message.get("content") or "")
         if role not in ("user", "assistant"):
             raise SystemExit(f"a chat message role {role!r} is not user or assistant")
+        mid = message.get("id")
+        ids = [mid] if isinstance(mid, int) and not isinstance(mid, bool) else []
         if role == "user" or not out or out[-1]["assistant"]:
-            out.append({"user": text if role == "user" else "", "assistant": "" if role == "user" else text})
+            out.append({"user": text if role == "user" else "", "assistant": "" if role == "user" else text,
+                        "ids": ids})
         else:
             out[-1]["assistant"] = text
+            out[-1]["ids"] = out[-1]["ids"] + ids
     return out
 
 
@@ -347,7 +375,7 @@ def history_rows(conv: dict[str, Any], tier: str, *, index: int = 0) -> list[dic
                 user_text=rnd["user"], assistant_text=rnd["assistant"], tenant_id=tenant,
                 source="benchmark", created_at=start + turn * 60,
             )
-            rows.append({"row": row, "session": number, "dated": how, "conv": cid})
+            rows.append({"row": row, "session": number, "dated": how, "conv": cid, "ids": rnd["ids"]})
     return rows
 
 
@@ -371,6 +399,9 @@ def questions(items: list[dict[str, Any]], tier: str) -> list[dict[str, Any]]:
                     "id": f"beam_{tier}_{safe_id(cid)}_{ability}_{n}",
                     "conv": cid, "ability": str(ability), "question": str(item.get("question") or "").strip(),
                     "rubric": rubric, "points": len(rubric),
+                    # For the free proxies only (never written to a result).
+                    "sources": source_ids(item.get("source_chat_ids")),
+                    "gold": str(item.get("answer") or ""),
                 })
     return out
 
@@ -384,6 +415,21 @@ def asked_at(conv: dict[str, Any], tier: str) -> float:
 
 def answers_path(tier: str) -> Path:
     return FIXTURES / f"answers_{tier}.json"
+
+
+def turn_sample_path(tier: str) -> Path:
+    return FIXTURES / f"turn_sample_{tier}.json"
+
+
+def source_ids(raw: Any) -> list[int]:
+    """BEAM's ``source_chat_ids``, a list or a map of lists, as message ids."""
+    values = raw.values() if isinstance(raw, dict) else [raw]
+    out: list[int] = []
+    for value in values:
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, int) and not isinstance(item, bool):
+                out.append(item)
+    return sorted(set(out))
 
 
 # ── Writing each conversation the product's way ────────────────────────────
@@ -411,7 +457,7 @@ def _seed(rows: list[dict[str, Any]], db: Path, ops: Path) -> None:
 
 
 async def write_conversation(conv: dict[str, Any], tier: str, folder: Path, spend: Any, *,
-                             index: int = 0) -> dict[str, Any]:
+                             index: int = 0, rounds_limit: int | None = None) -> dict[str, Any]:
     """One conversation's store, written round by round as the product writes
     the operator's turn. A done file is the store finished; without one, a
     store a stop cut off is removed and written again."""
@@ -430,7 +476,7 @@ async def write_conversation(conv: dict[str, Any], tier: str, folder: Path, spen
         for suffix in ("", "-wal", "-shm"):
             Path(str(path) + suffix).unlink(missing_ok=True)
     pilot._STORE.set((str(db), str(ops)))
-    rows = history_rows(conv, tier, index=index)
+    rows = history_rows(conv, tier, index=index)[: rounds_limit or None]
     await asyncio.to_thread(_seed, rows, db, ops)
     by_session: dict[int, str] = {}
     for entry in rows:
@@ -511,14 +557,15 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
         async def one(index: int, conv: dict[str, Any]) -> dict[str, Any]:
             async with gate:
-                return await write_conversation(conv, tier, folder, spend, index=index)
+                return await write_conversation(conv, tier, folder, spend, index=index, rounds_limit=args.rounds)
 
         return await asyncio.gather(*(one(i, c) for i, c in enumerate(items)))
 
     try:
         with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
                 mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
-                mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+                mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC), \
+                pilot.deep_pass_bound(args.bound, args.level):
             stats = asyncio.run(run())
     except pilot.SpendLimitError as exc:
         print(f"stopped at the spend limit: {exc}; usage this run {model.usage}", file=sys.stderr)
@@ -529,6 +576,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
              for k in ("rounds", "quick", "deep", "deep_failed", "facts", "sessions_from_anchor", "sessions_by_day")}
     (folder / "usage.json").write_text(
         json.dumps({"model": args.model, "tier": tier, "this_run": model.usage, "total": total,
+                    "rounds_limit": args.rounds, **pilot.bound_said(args.bound, args.level),
                     "usd_all_runs": round(spend.usd, 4)}, indent=1) + "\n", encoding="utf-8")
     print("totals", total, "usage this run", model.usage, f"${spend.usd:.2f} all runs")
     return 0
@@ -552,6 +600,13 @@ def fill_slots(template: str, slots: dict[str, str]) -> str:
 def kazma_block(q: dict[str, Any], conv: dict[str, Any], store: Path, tier: str) -> tuple[str, dict[str, int]]:
     """The recall block a chat turn's model is shown for *q*, in the conversation's
     personal space, from a copy of its store."""
+    block, shown, _ids = kazma_recall(q, conv, store, tier)
+    return block, shown
+
+
+def kazma_recall(q: dict[str, Any], conv: dict[str, Any], store: Path, tier: str
+                 ) -> tuple[str, dict[str, int], list[str]]:
+    """:func:`kazma_block`, and the ids of the rounds recall showed."""
     from unittest import mock
 
     from kazma_core.db.sqlite_snapshot import snapshot_into
@@ -570,6 +625,7 @@ def kazma_block(q: dict[str, Any], conv: dict[str, Any], store: Path, tier: str)
                             local_only=True, now=asked_at(conv, tier))
             block = format_recall_block(result) if not result.empty else ""
         shown = {"turns": len(result.episodes), "facts": len(result.beliefs)}
+        ids = [h.id for h in result.episodes]
     finally:
         conn.close()
         for suffix in ("", "-wal", "-shm"):
@@ -577,17 +633,87 @@ def kazma_block(q: dict[str, Any], conv: dict[str, Any], store: Path, tier: str)
                 os.remove(path + suffix)
             except OSError:
                 pass
-    return block or bench.NO_MEMORIES, shown
+    return block or bench.NO_MEMORIES, shown, ids
 
 
 def contexts(q: dict[str, Any], conv: dict[str, Any], rows: list[dict[str, Any]], store: Path, tier: str,
              embedder: Any) -> dict[str, Any]:
-    block, shown = kazma_block(q, conv, store, tier)
-    out: dict[str, Any] = {"kazma": block, "shown": shown, "block_tokens": bench.shown_tokens(block)}
+    """What the reader is shown for *q* in each condition but the equal-size
+    ones (:func:`fill_equal_size`), and the rounds each showed."""
+    block, shown, ids = kazma_recall(q, conv, store, tier)
+    by_id = {e["row"]["id"]: e for e in rows}
+    out: dict[str, Any] = {"kazma": block, "shown": shown, "block_tokens": bench.shown_tokens(block),
+                           "entries": {"kazma": [by_id[i] for i in ids if i in by_id]}, "ranked": {}}
     for how in ("bge", "bm25"):
-        out[f"{how}_top10"] = bench.read_whole(bench.plain_top(q["question"], rows, how, embedder=embedder)) \
-            or bench.NO_MEMORIES
+        ranked = bench.plain_top(q["question"], rows, how, embedder=embedder, k=bench.RANK_DEPTH)
+        out["ranked"][how] = ranked
+        out["entries"][f"{how}_top10"] = ranked[: bench.PLAIN_K]
+        out[f"{how}_top10"] = bench.read_whole(ranked[: bench.PLAIN_K]) or bench.NO_MEMORIES
     return out
+
+
+def fill_equal_size(shown: dict[str, dict[str, Any]], budgets: dict[str, int]) -> None:
+    """Each question's equal-size conditions, at Kazma's sizes over the run."""
+    for ctx in shown.values():
+        for name, entries in bench.equal_size(ctx.pop("ranked"), budgets, bench.read_whole).items():
+            ctx["entries"][name] = entries
+            ctx[name] = bench.read_whole(entries) or bench.NO_MEMORIES
+
+
+def proxies(q: dict[str, Any], shown: list[dict[str, Any]], context: str,
+            sessions_of: dict[int, int]) -> list[bool | None]:
+    """The free proxies of one condition for *q* (``bench.PROXY_FIELDS``):
+    a round holding a source message is among *shown*; every session holding
+    one has a round among them; the answer's text is in *context*. None where
+    the question names no source (abstention) or its answer is a sentence."""
+    wanted = set(q.get("sources") or [])
+    sessions_ = {sessions_of[i] for i in wanted if i in sessions_of}
+    words = bench.phrase_words(q.get("gold"), max_words=PHRASE_WORDS)
+    return [any(wanted & set(e.get("ids") or []) for e in shown) if wanted else None,
+            sessions_ <= {e["session"] for e in shown} if sessions_ else None,
+            bench.holds_answer(context, words) if words else None]
+
+
+def row_proxies(q: dict[str, Any], ctx: dict[str, Any], sessions_of: dict[int, int]) -> dict[str, Any]:
+    """A result row's free proxies, and whether the answer's text is in the
+    rounds Kazma's recall showed, read whole."""
+    words = bench.phrase_words(q.get("gold"), max_words=PHRASE_WORDS)
+    shown_text = " ".join(f"{e['row']['user_text']} {e['row']['assistant_text']}" for e in ctx["entries"]["kazma"])
+    return {"proxies": {c: proxies(q, ctx["entries"][c], ctx[c], sessions_of) for c in RETRIEVED
+                        if c in ctx["entries"]},
+            "kazma_answer_in_shown": bench.holds_answer(shown_text, words) if words else None}
+
+
+def sessions_by_message(rows: list[dict[str, Any]]) -> dict[int, int]:
+    """Message id -> the session its round is in."""
+    return {mid: e["session"] for e in rows for mid in e.get("ids") or []}
+
+
+def build_contexts(items: list[dict[str, Any]], asked: list[dict[str, Any]], folder: Path, data: Path, tier: str
+                   ) -> tuple[dict[str, dict[str, Any]], dict[str, int], Any, dict[str, list[dict[str, Any]]]]:
+    """Every asked question's contexts, Kazma's sizes, the embedder and each
+    conversation's rounds."""
+    from unittest import mock
+
+    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
+
+    by_conv = {conversation_id(c, i): c for i, c in enumerate(items)}
+    embedder = bench.CachedEmbedder(get_embedder(), data / "cache" / "kazma_vectors.npz",
+                                    get_embedding_model_name())
+    rows = {conversation_id(c, i): history_rows(c, tier, index=i) for i, c in enumerate(items)}
+    embedder.fill([e["row"]["embed_text"] for held in rows.values() for e in held if e["row"]["embed_text"]]
+                  + [q["question"] for q in asked])
+    shown: dict[str, dict[str, Any]] = {}
+    with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
+            mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
+        for n, q in enumerate(asked, 1):
+            shown[q["id"]] = contexts(q, by_conv[q["conv"]], rows[q["conv"]],
+                                      folder / "stores" / f"conv-{safe_id(q['conv'])}.db", tier, embedder)
+            if n % 50 == 0:
+                print(f"  {n} of {len(asked)} contexts built", flush=True)
+    budgets = bench.size_budgets([{"block_tokens": ctx["block_tokens"]} for ctx in shown.values()])
+    fill_equal_size(shown, budgets)
+    return shown, budgets, embedder, rows
 
 
 def parse_point(text: str) -> float | None:
@@ -625,7 +751,7 @@ def _ask_point(chat: Any, prompt: str) -> tuple[float | None, dict[str, Any], st
     JSON that is not a point is asked up to three times, then a miss."""
     usage: dict[str, Any] = {"error": "unparsed"}
     for _ in range(3):
-        text, usage = chat.ask(prompt, max_tokens=JUDGE_TOKENS)
+        text, usage = chat.ask(prompt, max_tokens=JUDGE_TOKENS + bench.THINKING_ROOM)
         if "error" in usage:
             return None, usage, "transport"
         score = parse_point(text)
@@ -636,7 +762,7 @@ def _ask_point(chat: Any, prompt: str) -> tuple[float | None, dict[str, Any], st
 
 def _add_usage(total: dict[str, int], usage: dict[str, Any]) -> None:
     total["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
-    total["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+    total["completion_tokens"] += bench.billed_output(usage)
     total["calls"] += 1
 
 
@@ -724,9 +850,9 @@ def usage_of(cache: dict[str, Any], ids: list[str], conditions: tuple[str, ...])
             entry = (cache.get(qid) or {}).get(c) or {}
             reader = entry.get("reader_usage") or {}
             if reader and "error" not in reader:
-                out["reader_calls"] += 1
+                out["reader_calls"] += int(reader.get("calls", 1)) if c == bench.TURN else 1
                 out["reader_prompt"] += int(reader.get("prompt_tokens") or 0)
-                out["reader_completion"] += int(reader.get("completion_tokens") or 0)
+                out["reader_completion"] += bench.billed_output(reader)
             for held in (entry.get("judged") or {}).values():
                 if not isinstance(held, dict):
                     continue
@@ -759,6 +885,9 @@ def compact(row: dict[str, Any], conditions: tuple[str, ...], *, judge2: bool) -
     """A result row as the file keeps it: ids, the ability, the point count,
     and each condition's score (and the second judge's). No question text."""
     out = {k: row[k] for k in ("id", "conv", "ability", "points", "kazma_shown", "block_tokens")}
+    for key in ("proxies", "kazma_answer_in_shown"):
+        if key in row:
+            out[key] = row[key]
     for c in conditions:
         out[c] = [row.get(c), row.get(f"{c}_judge2")] if judge2 else [row.get(c)]
         if row.get(f"{c}_cut"):
@@ -773,13 +902,14 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     )
     if endpoint is None:
         return 2
+    if not bench.open_spend_cap(args.stop_usd, [args.model, getattr(args, "judge", None),
+                                                 getattr(args, "judge2", None)]):
+        return 2
     args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
     bench._limit_cpu_threads()
     from concurrent.futures import ThreadPoolExecutor
     from unittest import mock
-
-    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
 
     tier = _require_tier(args.tier)
     items = load(args.data, tier)[: args.limit or None]
@@ -792,22 +922,22 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         print(f"conversations not written yet: {lacking} (run extract first)", file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
+    sample = bench.turn_sample(turn_sample_path(tier)) if bench.TURN in conditions else set()
     judge2 = args.judge2 or None
     cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}-{tier}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
-    embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
-                                    get_embedding_model_name())
-    rows = {conversation_id(c, i): history_rows(c, tier, index=i) for i, c in enumerate(items)}
-    embedder.fill([e["row"]["embed_text"] for held in rows.values() for e in held if e["row"]["embed_text"]]
-                  + [q["question"] for q in asked])
-    shown: dict[str, dict[str, Any]] = {}
-    with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
-            mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
-        for n, q in enumerate(asked, 1):
-            shown[q["id"]] = contexts(q, by_conv[q["conv"]], rows[q["conv"]],
-                                      folder / "stores" / f"conv-{safe_id(q['conv'])}.db", tier, embedder)
-            if n % 50 == 0:
-                print(f"  {n} of {len(asked)} contexts built", flush=True)
+    shown, budgets, embedder, rows = build_contexts(items, asked, folder, args.data, tier)
+    if bench.TURN in conditions:
+        def save() -> None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+        asks = [{"id": q["id"], "question": q["question"], "now": asked_at(by_conv[q["conv"]], tier),
+                 "tenant": tenant_of(tier, q["conv"]), "store": folder / "stores" / f"conv-{safe_id(q['conv'])}.db",
+                 "block": shown[q["id"]]["kazma"]} for q in asked if q["id"] in sample and q["question"]]
+        with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
+                mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
+            bench.ask_turns(asks, cache, save, model=endpoint.model, endpoint=endpoint, reasoning=args.reasoning)
     reader = bench.Chat(model=endpoint.model, base_url=endpoint.base_url, key=endpoint.key,
                         reasoning=args.reasoning, headers=endpoint.headers)
     judges = [bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers),
@@ -817,6 +947,13 @@ def _cmd_answer(args: argparse.Namespace) -> int:
 
     def ask_one(qid: str, condition: str) -> None:
         q = by_id[qid]
+        if condition == bench.TURN:
+            # Answered by Kazma's turn above, on the sample: judged here.
+            if qid in sample:
+                with lock:
+                    entry = cache.setdefault(qid, {}).setdefault(condition, {})
+                judge_answer(entry, q, judges=judges)
+            return
         prompt = fill_slots(READER_PROMPT, {"<context>": shown[qid][condition], "<question>": q["question"]})
         with lock:
             entry = cache.setdefault(qid, {}).setdefault(condition, {})
@@ -846,9 +983,15 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         row: dict[str, Any] = {
             "id": q["id"], "conv": q["conv"], "ability": q["ability"], "points": q["points"],
             "kazma_shown": shown[q["id"]]["shown"], "block_tokens": shown[q["id"]]["block_tokens"],
+            **row_proxies(q, shown[q["id"]], sessions_by_message(rows[q["conv"]])),
         }
         for c in conditions:
-            entry = cache[q["id"]][c]
+            entry = (cache.get(q["id"]) or {}).get(c) or {}
+            if c == bench.TURN and q["id"] not in sample:
+                row[c] = None
+                continue
+            if c == bench.TURN:
+                row.update(bench.turn_row(entry))
             row[c] = score_of(entry, args.judge)
             row[f"{c}_prompt_tokens"] = int((entry.get("reader_usage") or {}).get("prompt_tokens") or 0)
             if "hypothesis" not in entry:
@@ -867,7 +1010,14 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     summary = summarise(results, conditions, judge2)
     summary["prompt_tokens_mean"] = {
         c: round(sum(r[f"{c}_prompt_tokens"] for r in results) / max(1, len(results))) for c in conditions
+        if c != bench.TURN
     }
+    # The turn's rate is out of its sample; the questions outside it are not "unanswered".
+    if bench.TURN in conditions:
+        summary["unanswered"][bench.TURN] = sum(1 for r in results if r["id"] in sample and r.get(bench.TURN) is None)
+        summary["turn"] = bench.summarise_turns([r for r in results if r["id"] in sample])
+    summary["proxies"] = bench.proxy_rates(results, [c for c in RETRIEVED if c in conditions or c == "kazma"])
+    summary["size_budgets"] = budgets
     out = Path(args.out) if args.out else answers_path(tier)
     out.parent.mkdir(parents=True, exist_ok=True)
     payload = public_result({
@@ -886,15 +1036,70 @@ def _cmd_answer(args: argparse.Namespace) -> int:
             "sessions_from_anchor": sum(w.get("sessions_from_anchor", 0) for w in writes),
             "sessions_by_day": sum(w.get("sessions_by_day", 0) for w in writes),
         },
-        "what": "One reader answers each BEAM question from Kazma's recall block and from the ten nearest "
-                "rounds by bge-m3 and BM25. BEAM's rubric judge scores each answer as the fraction of rubric "
-                "points met. Ids, abilities and scores only.",
-        "usage": usage_of(cache, [q["id"] for q in asked], conditions), **summary,
+        "what": "One reader answers each BEAM question from Kazma's recall block, from the ten nearest "
+                "rounds by bge-m3 and BM25, and from each method's nearest rounds that fit Kazma's median and "
+                "95th-percentile block (size_budgets); kazma_turn asks Kazma's own chat turn on the fixed sample. "
+                "BEAM's rubric judge scores each answer as the fraction of rubric points met. The free proxies "
+                "(no model) are on every row. Ids, abilities and scores only.",
+        "turn_sample": len(sample) if bench.TURN in conditions else 0,
+        "usage": usage_of(cache, [q["id"] for q in asked], conditions), "spend": bench.say_spend(), **summary,
         "results": [compact(r, conditions, judge2=bool(judge2)) for r in results],
     })
     out.write_text(bench.dump_result(payload), encoding="utf-8", newline="\n")
     print(json.dumps(summary["overall"], indent=1))
     print("unanswered", summary["unanswered"])
+    return 0
+
+
+def _cmd_sample(args: argparse.Namespace) -> int:
+    """Draw the own turn's fixed sample (once, before any run) into its file."""
+    tier = _require_tier(args.tier)
+    asked = [q for q in questions(load(args.data, tier), tier) if q["question"] and q["rubric"]]
+    by_ability: dict[str, list[str]] = {}
+    for q in asked:
+        by_ability.setdefault(q["ability"], []).append(q["id"])
+    ids = bench.draw_by_category(by_ability, bench.TURN_SAMPLE_SIZE, f"{TURN_SEED}-{tier}")
+    chosen = set(ids)
+    counts = {a: sum(1 for i in held if i in chosen) for a, held in sorted(by_ability.items())}
+    path = turn_sample_path(tier)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"seed": f"{TURN_SEED}-{tier}", "drawn_from": len(asked), "size": len(ids),
+                                "by_category": counts, "ids": ids}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"size": len(ids), "by_category": counts}))
+    return 0
+
+
+def _cmd_proxies(args: argparse.Namespace) -> int:
+    """The free proxies on every question, with no model call."""
+    bench._private_data_folder()
+    bench._limit_cpu_threads()
+    tier = _require_tier(args.tier)
+    items = load(args.data, tier)[: args.limit or None]
+    asked = questions(items, tier)
+    folder = work_folder(args.data, args.label, tier)
+    lacking = sorted({q["conv"] for q in asked
+                      if not (folder / "done" / f"conv-{safe_id(q['conv'])}.json").is_file()})
+    if lacking:
+        print(f"conversations not written yet: {lacking} (run extract first)", file=sys.stderr)
+        return 2
+    shown, budgets, _embedder, rows = build_contexts(items, asked, folder, args.data, tier)
+    results = [{"id": q["id"], "ability": q["ability"], "block_tokens": shown[q["id"]]["block_tokens"],
+                **row_proxies(q, shown[q["id"]], sessions_by_message(rows[q["conv"]]))} for q in asked]
+    abilities = sorted({r["ability"] for r in results})
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(bench.dump_result(public_result({
+        "source": SOURCE, "tier": tier, "questions": len(results), "label": args.label, "limit": bench.LIMIT,
+        "made_on": datetime.now(UTC).date().isoformat(), "size_budgets": budgets,
+        "what": "The free proxies (no model): a source round shown, every source session shown, the answer's "
+                f"text in what each condition shows (answers of at most {PHRASE_WORDS} words); Kazma's recall "
+                "and the plain methods at ten rounds and at Kazma's sizes. Ids and booleans only.",
+        "overall": bench.proxy_rates(results, list(RETRIEVED)),
+        "abilities": {a: bench.proxy_rates([r for r in results if r["ability"] == a], list(RETRIEVED))
+                      for a in abilities},
+        "results": results,
+    })), encoding="utf-8", newline="\n")
+    print(json.dumps(bench.proxy_rates(results, list(RETRIEVED))["kazma"]))
     return 0
 
 
@@ -926,11 +1131,16 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "extract", "answer"):
+    for name in ("check", "sample", "proxies", "extract", "answer"):
         command = sub.add_parser(name)
         command.add_argument("--data", required=True, type=Path, help="the folder BEAM's files were put in")
         command.add_argument("--tier", required=True, choices=TIERS)
-        if name == "check":
+        if name in ("check", "sample"):
+            continue
+        if name == "proxies":
+            command.add_argument("--label", default="qwen", help="the written run's name")
+            command.add_argument("--limit", type=int, default=None, help="the first N conversations only")
+            command.add_argument("--out", required=True)
             continue
         command.add_argument("--base-url", default="")
         command.add_argument("--key-env", default="DASHSCOPE_API_KEY")
@@ -942,18 +1152,23 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--model", default="qwen3.8-flash")
             command.add_argument("--prices", type=float, nargs=3, metavar=("HIT", "MISS", "OUT"))
             command.add_argument("--stop-usd", type=float)
+            command.add_argument("--rounds", type=int, default=None,
+                                 help="each conversation's first N rounds only (a priced slice)")
+            pilot.add_bound_options(command)
         else:
             command.add_argument("--model", default="qwen3.7-plus")
             command.add_argument("--reasoning", choices=bench.READER_REASONING, default="default")
             command.add_argument("--judge", default="qwen3.8-flash")
             command.add_argument("--judge2", default="qwen3.7-plus")
-            command.add_argument("--conditions", nargs="+", choices=CONDITIONS, default=list(CONDITIONS))
+            command.add_argument("--conditions", nargs="+", choices=ALL_CONDITIONS, default=list(CONDITIONS))
             command.add_argument("--run", default="", help="a run of its own (its cache is kept apart)")
+            bench.add_spend_cap(command)
             command.add_argument("--out", default=None, help="the result file (default: tests/fixtures/beam/)")
     args = parser.parse_args(argv)
     if args.cmd == "extract" and args.stop_usd is not None and not args.prices:
         parser.error("--stop-usd needs --prices")
-    return {"check": _cmd_check, "extract": _cmd_extract, "answer": _cmd_answer}[args.cmd](args)
+    return {"check": _cmd_check, "sample": _cmd_sample, "proxies": _cmd_proxies, "extract": _cmd_extract,
+            "answer": _cmd_answer}[args.cmd](args)
 
 
 if __name__ == "__main__":

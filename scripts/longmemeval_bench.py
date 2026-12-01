@@ -105,7 +105,7 @@ import statistics
 import sys
 import tempfile
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -756,7 +756,12 @@ CONDITIONS = ("kazma", "kazma_whole", "full", "oracle", "bge_top10", "bm25_top10
 #: Kazma's own chat turn (W1c): asked only when ``--conditions`` names it
 #: (several model calls a question, one question at a time).
 TURN = "kazma_turn"
-ALL_CONDITIONS = (*CONDITIONS, TURN)
+#: The equal-size baselines (the recall fixes plan's A0): each plain method's
+#: nearest rounds read whole, as many as fit Kazma's block at its median
+#: (``p50``) and its 95th percentile (``p95``) over the run's questions.
+#: Asked only when ``--conditions`` names them.
+EQUAL_SIZE = ("bge_p50", "bge_p95", "bm25_p50", "bm25_p95")
+ALL_CONDITIONS = (*CONDITIONS, *EQUAL_SIZE, TURN)
 #: The conditions that read Kazma's memory (a written run's store, else the
 #: episodes alone), beside :data:`TURN`.
 KAZMA_WRITTEN = ("kazma", "kazma_whole")
@@ -1046,6 +1051,113 @@ READER_REASONING = ("off", "default", "low", "high")
 #: ``default`` the provider decides how long it thinks, so the reader gets
 #: Kazma's own output limit (``LLMConfig.max_tokens``).
 READER_TOKENS = {"off": 800, "default": 16384, "low": 4000, "high": 4000}
+#: Room a judge gets for hidden thinking beside its visible verdict. A
+#: thinking model's reasoning counts against ``max_tokens`` (Gemini's does,
+#: and gemini-3.8-flash cannot turn it off: measured 2026-12-02, a 10-token
+#: judge came back with no message at all), so a judge is asked for its
+#: verdict's own room plus this. A model that does not think uses none of it.
+THINKING_ROOM = 2048
+#: A yes-or-no verdict's own room (LongMemEval's judge, LoCoMo's).
+VERDICT_TOKENS = 10
+
+
+#: List prices, USD a million tokens: (cached input, input, output), for the
+#: models an answer run may name with ``--stop-usd`` (Agent Platform's global
+#: endpoint; gemini-3.8-flash's introductory price, which doubles on
+#: 2027-01-01; read 2026-12-02 from published price lists, not from the
+#: billing page). A model with no price here cannot be capped: the run is
+#: refused, never run unbounded. Output bills a thinking model's reasoning.
+PRICES: dict[str, tuple[float, float, float]] = {
+    "gemini-3.8-flash": (0.075, 0.75, 3.75),
+    "gemini-3.1-flash-lite": (0.025, 0.25, 1.50),
+    "gemini-2.5-flash-lite": (0.01, 0.10, 0.40),
+    "gemini-2.5-flash": (0.03, 0.30, 2.50),
+}
+
+
+class SpendCap:
+    """What one answer run's new calls cost at :data:`PRICES`, and the most
+    it may spend (``--stop-usd``). Past it, no call is made: the question is
+    left unasked, asked again on the next run. Thread-safe."""
+
+    def __init__(self, stop: float | None = None) -> None:
+        import threading
+
+        self.stop, self.usd, self.calls = stop, 0.0, 0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def price(model: str) -> tuple[float, float, float] | None:
+        return PRICES.get(str(model or "").removeprefix("google/"))
+
+    def check(self, models: list[str | None]) -> str:
+        """Why the run cannot be capped ("" when it can)."""
+        if self.stop is None:
+            return ""
+        unknown = [m for m in models if m and self.price(m) is None]
+        return f"--stop-usd needs a price for {', '.join(unknown)} (longmemeval_bench.PRICES)" if unknown else ""
+
+    def add(self, model: str, usage: dict[str, Any]) -> None:
+        price = self.price(model)
+        if price is None or not usage or "error" in usage:
+            return
+        hit, miss, out = price
+        prompt = int(usage.get("prompt_tokens") or 0)
+        cached = min(prompt, int(usage.get("prompt_cache_hit_tokens") or 0))
+        # A priced model is Gemini's, whose reasoning is beside its completion:
+        # with no total to read it from (a turn's summed usage), it is added.
+        billed = billed_output(usage) if usage.get("total_tokens") else (
+            int(usage.get("completion_tokens") or 0) + int(usage.get("reasoning_tokens") or 0))
+        with self._lock:
+            self.calls += int(usage.get("calls", 1))
+            self.usd += ((prompt - cached) * miss + cached * hit + billed * out) / 1_000_000
+
+    @property
+    def reached(self) -> bool:
+        return self.stop is not None and self.usd >= self.stop
+
+
+#: The answer run's cap (``--stop-usd``); none unless a command sets one.
+SPEND = SpendCap()
+
+
+def billed_output(usage: dict[str, Any]) -> int:
+    """A call's output tokens as the provider bills them: Google's endpoint
+    counts a thinking model's reasoning beside ``completion_tokens``
+    (``kazma_core.token_usage.token_counts``, the one reading)."""
+    from kazma_core.token_usage import token_counts
+
+    held = dict(usage or {})
+    if "completion_tokens_details" not in held and isinstance(held.get("reasoning_tokens"), int):
+        # Chat keeps the reasoning count flat (a cache's usage): the one
+        # reading finds it where the provider put it.
+        held["completion_tokens_details"] = {"reasoning_tokens": held["reasoning_tokens"]}
+    return token_counts(held).completion
+
+
+def add_spend_cap(parser: argparse.ArgumentParser) -> None:
+    """``--stop-usd`` on an answer command: the most its new calls may cost
+    at :data:`PRICES` (reader, judges and Kazma's own turn)."""
+    parser.add_argument("--stop-usd", type=float, default=None,
+                        help="stop asking once this run's new calls cost this much (list prices, PRICES)")
+
+
+def open_spend_cap(stop: float | None, models: list[str | None]) -> bool:
+    """Set the run's cap; False (said) when a named model has no price."""
+    SPEND.__init__(stop)
+    why = SPEND.check(models)
+    if why:
+        print(why, file=sys.stderr)
+        return False
+    return True
+
+
+def say_spend() -> dict[str, Any]:
+    """The run's spend line for its result and its log."""
+    out = {"calls_priced": SPEND.calls, "usd_list_price": round(SPEND.usd, 4), "stop_usd": SPEND.stop}
+    print(f"spend this run: ${SPEND.usd:.2f} over {SPEND.calls} priced calls"
+          + (f" (stop ${SPEND.stop:.2f})" if SPEND.stop is not None else ""), flush=True)
+    return out
 
 
 def add_bench_provider(parser: argparse.ArgumentParser) -> None:
@@ -1180,6 +1292,13 @@ class Chat:
         self.reasoning = reasoning
         self.thinking_off = reasoning == "off"
         self.qwen = _is_qwen_api(self.base_url)
+        # Google's compatible endpoint (Agent Platform, AI Studio): its own
+        # thinking setting, never DeepSeek's field (A0: a judge is a model
+        # name on any provider the bench reaches).
+        from kazma_core.llm_provider import _is_google_api
+
+        self.google = (_is_google_api(self.base_url)
+                       or any(str(name).lower() == GOOGLE_API_KEY_HEADER for name in self.headers))
 
     def ask(self, prompt: str, *, max_tokens: int) -> tuple[str, dict[str, Any]]:
         body: dict[str, Any] = {"model": self.model, "temperature": 0, "max_tokens": max_tokens,
@@ -1191,10 +1310,17 @@ class Chat:
         import httpx
         from kazma_core.llm_provider import content_refusal
 
+        if SPEND.reached:
+            # The run's cap: no call, the question asked again next run.
+            return "", {"error": "spend_limit"}
         for attempt in range(5):
             if self.qwen and self.reasoning == "off":
                 body.pop("thinking", None)
                 body["enable_thinking"] = False
+            elif self.thinking_off and self.google:
+                from kazma_core.llm_provider import _google_thinking
+
+                body.update(_google_thinking("off"))
             elif self.thinking_off:
                 body["thinking"] = {"type": "disabled"}
             try:
@@ -1210,9 +1336,10 @@ class Chat:
                     continue
                 return "", {"error": "transport"}
             if (not self.qwen and reply.status_code == 400 and self.thinking_off
-                    and "thinking" in reply.text):
+                    and "thinking" in reply.text.lower()):
                 self.thinking_off = False
                 body.pop("thinking", None)
+                body.pop("extra_body", None)
                 continue
             if reply.status_code in (429, 500, 502, 503, 504) and attempt < 4:
                 time.sleep(15 * (attempt + 1))
@@ -1240,7 +1367,10 @@ class Chat:
             # is said, never taken for the reader's whole answer.
             if choice.get("finish_reason") == "length":
                 usage["cut_at_limit"] = 1
-            return str(choice["message"].get("content") or "").strip(), usage
+            SPEND.add(self.model, usage)
+            # A thinking model cut inside its thinking sends a choice with no
+            # message (Gemini, 2026-12-02): an empty answer, cut.
+            return str((choice.get("message") or {}).get("content") or "").strip(), usage
         return "", {"error": 0}
 
 
@@ -1303,9 +1433,17 @@ def judge_entry(entry: dict[str, Any], item: dict[str, Any], *, judge: Any, seco
     for chat in (judge, second):
         if chat is None or chat.model in judged:
             continue
-        verdict, usage = chat.ask(judge_prompt(item, entry["hypothesis"]), max_tokens=10)
-        if "error" not in usage:
+        verdict, usage = chat.ask(judge_prompt(item, entry["hypothesis"]), max_tokens=VERDICT_TOKENS + THINKING_ROOM)
+        if usable_verdict(verdict, usage):
             judged[chat.model] = {"verdict": verdict, "usage": usage}
+
+
+def usable_verdict(verdict: str, usage: dict[str, Any]) -> bool:
+    """Whether a judge's reply is a verdict to keep: an answered call with
+    words in it. A refused call, or a judge cut before it said anything (its
+    thinking ran out the room), is asked again on the next run, never kept
+    as a "no"."""
+    return "error" not in usage and bool(str(verdict or "").strip())
 
 
 def tag_judges(cache: dict[str, Any], judge: str, judge2: str | None) -> int:
@@ -1493,13 +1631,199 @@ def summarise_turns(results: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# ── The outside sets: equal size, the free proxies, Kazma's own turn ───────
+#
+# The recall fixes plan's A0 (``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``): the
+# instrument every later number rests on. On LoCoMo, MemoryAgentBench, BEAM and
+# GroupMemBench the plain baselines were read at three to seven times Kazma's
+# tokens, so a gap could not say how much of it was size. Each harness now asks
+# the same reader four more conditions, each plain method's nearest memories
+# read whole while they fit Kazma's block at its median and its 95th
+# percentile over the run's questions (:data:`EQUAL_SIZE`); writes the free
+# proxies (no model) beside every answer row; and can ask a fixed sample of
+# 300 questions through Kazma's own chat turn (:func:`ask_turns`).
+
+#: How deep a plain ranking is kept for the equal-size fill: far past what a
+#: block's budget holds (ten rounds read whole pass every budget measured).
+RANK_DEPTH = 60
+#: The free proxies a condition is measured on, in a compact row's order:
+#: a memory holding the answer's evidence is shown; every conversation (a
+#: session, a channel) holding evidence is shown; the answer's text is in
+#: what the reader reads.
+PROXY_FIELDS = ("evidence", "every_session", "answer_text")
+#: Kazma's own turn's fixed sample: this many questions a set, drawn by
+#: category before any run (:func:`draw_by_category`).
+TURN_SAMPLE_SIZE = 300
+
+
+def fit_budget(ranked: list[dict[str, Any]], budget: int, render: Callable[[list[dict[str, Any]]], str]
+               ) -> list[dict[str, Any]]:
+    """The best of *ranked*, read whole as *render* shows them, while the
+    whole fits *budget* tokens (counted as the block is,
+    :func:`shown_tokens`); the first always, as a block shows at least one
+    memory. Stops at the first that does not fit."""
+    out: list[dict[str, Any]] = []
+    for entry in ranked:
+        if out and shown_tokens(render([*out, entry])) > budget:
+            break
+        out.append(entry)
+    return out
+
+
+def equal_size(ranked: dict[str, list[dict[str, Any]]], budgets: dict[str, int],
+               render: Callable[[list[dict[str, Any]]], str]) -> dict[str, list[dict[str, Any]]]:
+    """Each plain method's memories at each of Kazma's sizes:
+    ``{"bge_p50": [...], ...}`` from ``ranked["bge"]`` and ``ranked["bm25"]``."""
+    return {f"{how}_{name}": fit_budget(ranked[how], budgets[name], render)
+            for how in ("bge", "bm25") for name in ("p50", "p95") if name in budgets}
+
+
+def equal_size_problems(shown: dict[str, dict[str, Any]], budgets: dict[str, int],
+                        render: Callable[[list[dict[str, Any]]], str]) -> list[str]:
+    """Each equal-size condition that reads more than Kazma's size, or
+    something other than what it measured: ``"<question> <condition>"`` when
+    its memories, rendered, pass the condition's budget with more than one
+    memory (a block shows at least one), or its text is not those memories
+    rendered. A run's contexts give none."""
+    out = []
+    for qid, ctx in shown.items():
+        for name in EQUAL_SIZE:
+            if name not in ctx.get("entries", {}):
+                continue
+            entries = ctx["entries"][name]
+            budget = budgets[name.rsplit("_", 1)[1]]
+            text = render(entries) or NO_MEMORIES
+            if (len(entries) > 1 and shown_tokens(render(entries)) > budget) or ctx.get(name) != text:
+                out.append(f"{qid} {name}")
+    return out
+
+
+def phrase_words(answer: Any, *, max_words: int | None = None) -> str:
+    """*answer* as words for the proxy "its text is in what is read": a word
+    or a phrase with a letter in it (a bare number is in most texts and proves
+    nothing), of at most *max_words* words when given (a sentence-long answer
+    is never found word for word); "" when it is not one."""
+    words = _words(answer)
+    if not words or not re.search(r"[^\W\d_]", words):
+        return ""
+    if max_words is not None and len(words.split()) > max_words:
+        return ""
+    return words
+
+
+def proxy_rates(rows: list[dict[str, Any]], conditions: list[str]) -> dict[str, Any]:
+    """Each condition's proxies over *rows* (``row["proxies"][condition]``,
+    a :data:`PROXY_FIELDS` list), each rate with the questions it is out of
+    (a question a proxy does not apply to is None and left out, said)."""
+    out: dict[str, Any] = {}
+    for c in conditions:
+        held: dict[str, Any] = {}
+        for i, field in enumerate(PROXY_FIELDS):
+            values = [r["proxies"][c][i] for r in rows if c in (r.get("proxies") or {})
+                      and r["proxies"][c][i] is not None]
+            held[f"{field}_n"] = len(values)
+            held[field] = round(sum(1 for v in values if v) / len(values), 4) if values else None
+        out[c] = held
+    shown = [r["kazma_answer_in_shown"] for r in rows if r.get("kazma_answer_in_shown") is not None]
+    if shown:
+        out["kazma_answer_in_shown"] = round(sum(1 for v in shown if v) / len(shown), 4)
+        out["kazma_answer_in_shown_n"] = len(shown)
+    return out
+
+
+def draw_by_category(ids_by_category: dict[str, list[str]], size: int, seed: str) -> list[str]:
+    """*size* ids, each category's share in proportion to its size (largest
+    remainder), each category's ids taken in the order of ``sha256(seed +
+    id)``: fixed by the seed, before any run. Every id once; all of them when
+    there are no more than *size*."""
+    total = sum(len(v) for v in ids_by_category.values())
+    if total <= size:
+        return sorted(i for ids in ids_by_category.values() for i in ids)
+    exact = {cat: size * len(ids) / total for cat, ids in ids_by_category.items()}
+    take = {cat: int(share) for cat, share in exact.items()}
+    left = size - sum(take.values())
+    for cat in sorted(exact, key=lambda c: (-(exact[c] - take[c]), c))[:left]:
+        take[cat] += 1
+    out: list[str] = []
+    for cat, ids in sorted(ids_by_category.items()):
+        ranked = sorted(ids, key=lambda i: hashlib.sha256(f"{seed}:{i}".encode()).hexdigest())
+        out += ranked[: take[cat]]
+    return sorted(out)
+
+
+def turn_sample(path: Path) -> set[str]:
+    """The fixed sample of questions Kazma's own turn asks (a committed file
+    of ids, drawn before any run). A run that names ``kazma_turn`` without one
+    is refused."""
+    if not path.is_file():
+        raise SystemExit(f"{path}: no fixed sample for Kazma's own turn (draw it first: the harness's `sample`)")
+    return set(json.loads(path.read_text(encoding="utf-8"))["ids"])
+
+
+def turn_entry_identity(*, question: str, now: float, block: str, model: str, reasoning: str,
+                        system_prompt: str, who: str = "") -> str:
+    """What Kazma's turn for one question is asked from (the outside sets'
+    :func:`turn_identity`): a cached answer stands while this is unchanged."""
+    from longmemeval_turn import TOOL_ROUNDS, TURN_VERSION
+
+    return "\n".join((f"kazma_turn v{TURN_VERSION} rounds={TOOL_ROUNDS} model={model} reasoning={reasoning}",
+                      _prompt_digest(system_prompt), str(now), who, question, block))
+
+
+def ask_turns(asks: list[dict[str, Any]], cache: dict[str, Any], save: Callable[[], None], *, model: str,
+              endpoint: BenchEndpoint, reasoning: str, rooms: Any = None) -> None:
+    """Each of *asks* through Kazma's own chat turn, one at a time, its answer
+    kept in *cache* under ``kazma_turn`` (W1c's condition on an outside set).
+    An ask is ``{"id", "question", "now", "tenant", "store", "block", "asker"}``:
+    the turn's memory is a copy of *store*, and *asker* (a shared space's
+    member who asks) is the account the turn is bound to."""
+    import asyncio
+
+    from kazma_core.spaces.scope import bind_scope
+    from longmemeval_turn import run_turn
+
+    client, system_prompt = _turn_reader(model, endpoint)
+
+    async def all_of_them() -> None:
+        for n, ask in enumerate(asks, 1):
+            identity = turn_entry_identity(question=ask["question"], now=ask["now"], block=ask["block"],
+                                           model=model, reasoning=reasoning, system_prompt=system_prompt,
+                                           who=ask.get("asker") or "")
+            entry = cache.setdefault(ask["id"], {}).setdefault(TURN, {})
+            _fresh_entry(entry, identity)
+            if "hypothesis" in entry:
+                continue
+            if SPEND.reached:
+                print(f"  stopped at the spend limit: ${SPEND.usd:.2f} of ${SPEND.stop:.2f}", flush=True)
+                break
+            scope = bind_scope(ask["tenant"], ask["asker"]) if ask.get("asker") else contextlib.nullcontext()
+            with scope:
+                outcome = await run_turn(ask["question"], now=ask["now"], tenant=ask["tenant"],
+                                         seed=seed_from(ask["store"], []), client=client,
+                                         system_prompt=system_prompt, thread_id=f"turn-{ask['id']}",
+                                         reasoning=reasoning)
+            turn_entry(entry, identity, lambda outcome=outcome: outcome)
+            SPEND.add(model, outcome.usage)
+            block = ask["block"]
+            entry["same_block"] = outcome.block.strip() == ("" if block == NO_MEMORIES else block.strip())
+            if n % 5 == 0:
+                save()
+                print(f"  {n} of {len(asks)} asked through Kazma's turn", flush=True)
+        save()
+
+    with rooms if rooms is not None else contextlib.nullcontext():
+        asyncio.run(all_of_them())
+
+
 def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, workers: int,
                 split: str = "sample", look: str | None = None, reasoning: str = "low",
                 judge2: str | None = None, run: str = "", conditions: tuple[str, ...] = CONDITIONS,
                 judge_model: str | None = None, key_env: str = "DEEPSEEK_API_KEY",
                 blocks: dict[str, Path] | None = None, ids: Path | None = None, written: str = "",
-                provider: str = "") -> int:
+                provider: str = "", stop_usd: float | None = None) -> int:
     judge_model = judge_model or model
+    if not open_spend_cap(stop_usd, [model, judge_model, judge2]):
+        return 2
     log_look(split, look, f"answer --model {model} --judge {judge_model} --reasoning {reasoning}"
                           + (f" --run {run}" if run else ""))
     _private_data_folder()
@@ -1564,6 +1888,15 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
             histories.setdefault(qid, {}).update(
                 {"kazma": block, "kazma_whole": whole, "full": full, "oracle": oracle, **plain,
                  "dropped": dropped, **shown, **{name: held["blocks"][qid] for name, held in extra.items()}})
+        budgets = size_budgets([{"block_tokens": shown_tokens(h["kazma"])} for h in histories.values()])
+        if any(c in EQUAL_SIZE for c in conditions):
+            # Each plain method at Kazma's own sizes over this run (A0).
+            for item in items:
+                rows = history_rows(item)
+                ranked = {how: plain_top(str(item["question"]), rows, how, embedder=embedder, k=RANK_DEPTH)
+                          for how in ("bge", "bm25")}
+                for name, entries in equal_size(ranked, budgets, read_whole).items():
+                    histories[str(item["question_id"])][name] = read_whole(entries) or NO_MEMORIES
         # Kazma's own turns, one at a time, on the same embedder (W1c).
         if TURN in conditions:
             _answer_turns(items, histories, cache, cache_path, model=model, endpoint=endpoint,
@@ -1626,6 +1959,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                          for c in conditions if c in (*KAZMA_WRITTEN, TURN, EPISODES_ONLY)},
         "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": LIMIT, "full_max_chars": FULL_MAX_CHARS,
+        "size_budgets": budgets, "spend": say_spend(),
         "what": "One reader answers each question from Kazma's recall block, from the same recalled rounds read "
                 "whole, from the whole history (uncut unless full_max_chars says) and from the answer sessions "
                 "alone; kazma_turn asks it through Kazma's own chat turn (base prompt, recall block, the memory "
@@ -1675,8 +2009,10 @@ def run_usage(cache: dict[str, Any], ids: list[str], conditions: tuple[str, ...]
                 if u:
                     # Kazma's turn counts its own calls (several a question).
                     usage["calls"] += int(u.get("calls", 1))
-                    for k in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens", "reasoning_tokens"):
+                    for k in ("prompt_tokens", "prompt_cache_hit_tokens", "reasoning_tokens"):
                         usage[k] += int(u.get(k, 0))
+                    # Billed output: Google's endpoint counts thinking beside the completion.
+                    usage["completion_tokens"] += billed_output(u)
     return usage
 
 
@@ -1930,11 +2266,16 @@ def summarise_answers(results: list[dict[str, Any]],
                       conditions: tuple[str, ...] = CONDITIONS) -> dict[str, Any]:
     """Accuracy per history and question type (LongMemEval's own measure:
     the share the judge called correct), and Kazma's prompt beside the
-    whole history's (tokens the reader was sent)."""
+    whole history's (tokens the reader was sent). Each rate is out of the
+    questions answered and judged in that condition (``<condition>_n``); one
+    left unasked is counted apart (``run_summary``'s ``unanswered``), never a
+    miss unsaid (the recall fixes plan's A0)."""
     def part(rows: list[dict[str, Any]]) -> dict[str, Any]:
         out: dict[str, Any] = {"n": len(rows)}
         for c in conditions:
-            out[c] = round(sum(1 for r in rows if r[c]) / len(rows), 4) if rows else 0.0
+            held = [r for r in rows if not r.get(f"{c}_unasked")]
+            out[f"{c}_n"] = len(held)
+            out[c] = round(sum(1 for r in held if r[c]) / len(held), 4) if held else 0.0
         return out
 
     tokens = {c: round(statistics.fmean(r[f"{c}_prompt_tokens"] for r in results)) if results else 0
@@ -3254,6 +3595,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="Kazma's memory as Kazma writes it: the written run of this name "
                                 "(scripts/longmemeval_written.py) for kazma, kazma_whole and kazma_turn, "
                                 "today's episodes alone as kazma_episodes")
+            add_spend_cap(s)
             s.add_argument("--blocks", action="append", default=[], metavar="NAME=FILE",
                            help="each question's block from another checkout (scripts/longmemeval_blocks.py), "
                                 "answered as condition NAME")
@@ -3301,7 +3643,7 @@ def main(argv: list[str] | None = None) -> int:
                            args.reasoning, args.judge2, args.run,
                            tuple(c for c in args.conditions.split(",") if c in ALL_CONDITIONS),
                            judge_model=args.judge, key_env=args.key_env, blocks=blocks, ids=args.ids,
-                           written=args.written, provider=args.provider)
+                           written=args.written, provider=args.provider, stop_usd=args.stop_usd)
     if args.cmd == "translate":
         return _cmd_translate(args.data, args.model, args.base_url, args.workers, args.key_env, args.provider)
     if args.cmd == "parallel":

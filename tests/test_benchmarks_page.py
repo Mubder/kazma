@@ -300,3 +300,45 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
         monkeypatch.setattr(module, name, tmp_path / f"no-{name}.json")
     assert module._w9(tmp_path) == []
+
+
+def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monkeypatch) -> None:
+    """The recall fixes plan's A0: a run's equal-size columns, Kazma's own
+    turn on its sample and the free proxies are printed from its result
+    file, each rate with the questions it is out of. Controls: a rate whose
+    count is missing refuses the page; with no such file the section is
+    absent."""
+    import json
+
+    import pytest
+
+    module = _page_module()
+    assert module._recall_fixes() == []
+    run = {"reader": "gemini-3.8-flash", "reader_reasoning": "default", "judge": "gemini-3.8-flash",
+           "judge2": "gemini-2.5-flash", "judges_agree": 0.9,
+           "conditions": ["kazma", "bm25_top10", "bm25_p50", "kazma_turn"],
+           "overall": {"n": 1540, "kazma_original": 0.5, "kazma_n": 1540, "bm25_top10_original": 0.6,
+                       "bm25_top10_n": 1539, "bm25_p50_original": 0.4, "bm25_p50_n": 1540,
+                       "kazma_turn_original": 0.55, "kazma_turn_n": 300},
+           "categories": {"4": {"n": 841, "kazma_original": 0.6, "kazma_n": 841, "bm25_p50_original": 0.5,
+                                "bm25_p50_n": 841}},
+           "size_budgets": {"p50": 1267, "p95": 1600},
+           "turn": {"n": 300, "calls_mean": 2.1, "tool_requests_mean": 0.8, "seconds_p50": 7.5},
+           "proxies": {"kazma": {"evidence": 0.7, "evidence_n": 1500, "every_session": 0.5, "every_session_n": 1500,
+                                 "answer_text": 0.4, "answer_text_n": 900},
+                       "bm25_p50": {"evidence": 0.6, "evidence_n": 1500, "every_session": 0.4,
+                                    "every_session_n": 1500, "answer_text": 0.3, "answer_text_n": 900},
+                       "kazma_answer_in_shown": 0.55, "kazma_answer_in_shown_n": 900}}
+    path = tmp_path / "answers_a1.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("LoCoMo (original answers)", path, "categories",
+                                                       "_original"),))
+    text = "\n".join(module._recall_fixes())
+    assert "BM25 at Kazma's median size" in text and "Kazma's own chat turn (its fixed sample)" in text
+    assert "**55.0 % (of 300)**" in text and "60.0 % (of 1539)" in text and "50.0 % (of 841)" in text
+    assert "1,267 tokens median" in text and "70.0 % (of 1500)" in text and "55.0 % (of 900)" in text
+    del run["overall"]["kazma_turn_n"]
+    path.write_text(json.dumps(run), encoding="utf-8")
+    with pytest.raises(SystemExit, match="kazma_turn_n"):
+        module._recall_fixes()

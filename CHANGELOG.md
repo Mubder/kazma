@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## The outside benchmarks say what each number rests on (2026-12-02)
+
+- LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer
+  runs ask each plain retrieval method at Kazma's own size too: its
+  nearest memories read whole while they fit Kazma's block at its median
+  and its 95th percentile. W9 read the baselines at three to seven times
+  Kazma's tokens, so no gap could say how much of it was size.
+- Every answer row carries the free proxies, with no model: an evidence
+  memory shown, every answering conversation shown, the answer's text read.
+  Each harness writes them alone with `proxies`.
+- Kazma's own chat turn runs on LoCoMo, MemoryAgentBench and BEAM 100K, on a
+  fixed sample of 300 questions each, drawn by category before any run.
+- A judge works on any provider the bench reaches: Google's endpoint gets
+  its own thinking setting and room for thinking it cannot turn off, and an
+  empty verdict is asked again instead of being kept as a "no". Every answer
+  run takes `--stop-usd` at list prices.
+- The benchmarks page has a section for the recall fixes' runs that prints
+  each rate with the questions it is out of, and refuses a rate without one.
+
 ## Memory's background model calls are not cut at a person's 60 seconds (2026-12-02)
 
 - Every client bounded every call at 60 s. Memory's own calls (the deep

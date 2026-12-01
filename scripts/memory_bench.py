@@ -3521,12 +3521,15 @@ def _cmd_writes() -> int:
     return 0
 
 
-def _cmd_extraction() -> int:
+def _cmd_extraction(recording: Path | None = None) -> int:
     from kazma_core.memory.benchmark import run_extraction_benchmark
 
     # The replies are recorded by scripts/memory_extraction_record.py, which
     # loads an install's .env to reach its model; this script stays env-free.
-    replies = json.loads(LLM_REPLIES.read_text(encoding="utf-8")) if LLM_REPLIES.is_file() else None
+    # --recording scores another recording (two writers side by side, the
+    # recall fixes plan's G0 and B1b); the lock is never touched by it.
+    source = recording or LLM_REPLIES
+    replies = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else None
     print(json.dumps(run_extraction_benchmark(llm_replies=replies, pending=_locked_pending()), ensure_ascii=True,
                      indent=1))
     return 0
@@ -3729,7 +3732,9 @@ def main(argv: list[str] | None = None) -> int:
     sealed.add_argument("--look", metavar="REASON", help="why this look (required, logged)")
     sealed.add_argument("--decided", action="store_true",
                         help="a change was decided by this look: the set is spent after it")
-    sub.add_parser("extraction")
+    ext = sub.add_parser("extraction")
+    ext.add_argument("--recording", type=Path, default=None,
+                     help="score this recording instead of the locked one (nothing is locked)")
     sub.add_parser("writes")
     sub.add_parser("fact-languages-vectors",
                    help="record the vectors of the facts-across-languages gate (the real model)")
@@ -3759,7 +3764,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "sealed":
         return _cmd_sealed(args.look, args.decided)
     if args.cmd == "extraction":
-        return _cmd_extraction()
+        return _cmd_extraction(args.recording)
     if args.cmd == "writes":
         return _cmd_writes()
     if args.cmd == "fact-languages-vectors":
