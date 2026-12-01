@@ -992,6 +992,15 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
         )
         raise RefusedBeforeEffect(kind + store_refusal(mentioned, door="python_exec"))
 
+    # Kazma's own install (live 2026-12-01): the snippet runs in the
+    # workspace and may write any file it names, so a workspace in the
+    # install, or code naming a path there, is refused before anything runs.
+    from kazma_core.safety.install_edits import python_exec_install_refusal
+
+    refused = await asyncio.to_thread(python_exec_install_refusal, code)
+    if refused:
+        raise RefusedBeforeEffect(refused)
+
     from kazma_core.safety.deployment_policy import container_required, policy_read_failures
 
     try:

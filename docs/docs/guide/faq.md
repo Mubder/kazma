@@ -222,6 +222,12 @@ Three things to check (see [Troubleshooting §3](troubleshooting-and-workarounds
 2. Is the tool on the **right** danger list? (Three lists: yaml, `_EXTENDED_DANGER`, `classify_mcp_tool`.)
 3. Is `allow_headless_danger=True` set? (Should be `False` in production.)
 
+### Why does Kazma refuse to change its own code?
+
+Kazma's tools never change the install the server runs from: its code, scripts, tests, `.git` and virtual environment (the data dir is not part of it). A file write, a patch, `shell_exec` (anything but a plain reader such as `cat`, `grep` or `git log`), `python_exec`, the git tools, the test runner and the package installers all refuse such a path before they act, in English and Arabic, and say where the work belongs: the developer's own checkout, then a deploy. Reading Kazma's code is still fine. On 2026-12-01 the agent fixed a real bug by editing its running install and running pytest there; the changed files and the folders the run left stopped every deploy.
+
+If the active workspace is the install folder, switch to a project folder (Workspace → Switch). To let Kazma change its own install anyway, turn on **Settings → Safety → Let Kazma change its own install** (admin only, off by default). Each change then asks on its own approval card in the chat; a YOLO window, a standing grant or approvals turned off never let one through.
+
 ### Do I need `KAZMA_SECRET`?
 
 **Yes** for any non-localhost deployment. It protects `/api/approve`. Without it, approval endpoints are unauthenticated. `kazma serve` only binds `0.0.0.0` when it's set.

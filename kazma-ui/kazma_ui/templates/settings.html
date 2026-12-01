@@ -1538,6 +1538,16 @@
                 <p style="font-size:0.8rem;color:var(--text-muted);margin:6px 0 0 0;">{{ t('settings.soul_requires_confirm_hint') }}</p>
             </div>
             <div class="form-group" style="margin-top:12px">
+                <label style="display:flex;align-items:center;gap:8px">
+                    <span>{{ t('settings.install_edits_allowed') }}</span>
+                    <span class="toggle">
+                        <input type="checkbox" x-model="safety.install_edits_allowed" aria-label="{{ t('settings.install_edits_allowed') }}">
+                        <span class="toggle-slider"></span>
+                    </span>
+                </label>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin:6px 0 0 0;">{{ t('settings.install_edits_allowed_hint') }}</p>
+            </div>
+            <div class="form-group" style="margin-top:12px">
                 <label for="f-safety-outbound-allowed-targets-join">{{ t('settings.outbound_allowed_targets') }}</label>
                 <input id="f-safety-outbound-allowed-targets-join" type="text" class="form-input"
                     :value="(safety.outbound_allowed_targets || []).join(', ')"

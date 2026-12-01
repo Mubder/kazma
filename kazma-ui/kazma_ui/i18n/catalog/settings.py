@@ -291,6 +291,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "عند التفعيل تُحفظ تحسينات الموجّه حتى تؤكدها أو ترفضها هنا. يُفعَّل تلقائياً في وضع الإنتاج / متعدد المستخدمين.",
         "en": "When on, supervisor Soul refinements wait here until you confirm or reject. Auto-on in production / multi-user.",
     },
+    "settings.install_edits_allowed": {
+        "ar": "السماح لـ Kazma بتغيير تثبيته",
+        "en": "Let Kazma change its own install",
+    },
+    "settings.install_edits_allowed_hint": {
+        "ar": "معطّل افتراضياً: لا تغيّر أدوات Kazma شيفرة التثبيت العامل ولا تشغّل فيه اختبارات أو أوامر، فالتغيير مكانه نسخة المطوّر الخاصة ثم النشر. عند التفعيل يسأل كل تغيير عن موافقتك في المحادثة، كل مرة، ولا تتخطاه نافذة YOLO أو إذن دائم.",
+        "en": "Off by default: Kazma's tools do not change the running install's code or run tests or commands in it; such work belongs in the developer's own checkout, then a deploy. When on, every change asks for your approval in the chat, each time; a YOLO window or a standing grant never skips it.",
+    },
     "settings.soul_pending": {
         "ar": "دلتا الروح بانتظار التأكيد",
         "en": "Pending Soul deltas",

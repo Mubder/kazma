@@ -337,6 +337,7 @@ the code.
 | Hub write API | No `KAZMA_SECRET` → all writes rejected. |
 | Delegation receive | Missing/invalid signature → reject. |
 | HITL approval endpoint | Cross-user approval → 403; no `KAZMA_SECRET` → see warning below. |
+| Kazma's own install | Every tool that writes, deletes, moves or runs refuses a path inside the install the server runs from (its code, scripts, tests, `.git`, `.venv`; the data dir is not part of it), before acting and before any card. Reading the code stays open. **Settings → Safety → Let Kazma change its own install** (off by default, admin only) lets a change through only for a call approved on its own card; a YOLO window or a standing grant never skips it. |
 
 > **⚠ Production warning:** if `KAZMA_SECRET` is **unset**, `get_kazma_secret()` may return `""` and approval endpoints become **unauthenticated**. Always set `KAZMA_SECRET` for any non-localhost deployment. (`kazma serve` only binds `0.0.0.0` when `KAZMA_SECRET` is set — this is by design.)
 

@@ -81,6 +81,40 @@ location rule, migration exporter, importer) — the bundle silently left
   `with sqlite3.connect()` — it commits and never closes, which is why
   `kazma migrate import` failed on Windows at its first swap until
   2026-09-25). Behaviour: `tests/test_saved_drafts_readback.py`.
+- **Kazma's own install is changed by no tool** (live 2026-12-01: asked to
+  book a schedule, the agent fixed a real bug by editing
+  `safety/commitment/relative_time.py` and `authorize.py` in its running
+  install, added a test there and ran pytest there; the modified tree and
+  the folders the run left, readable only by its sandbox, stopped every
+  deploy). `store_registry.is_kazma_install_path` is the one answer
+  (`_kazma_install_roots`: `paths.installed_project_root`, each package's own
+  folder, the server's virtual environment; never the working directory;
+  the data dir is not the install). `safety/install_edits.install_refusal`
+  is what every door that writes, deletes, moves or runs asks, before it
+  acts and before its card (`call_preflight.INSTALL_PREFLIGHT_TOOLS`): the
+  path policy's write mode (file tools, IDE saves, MCP file tools),
+  `shell_exec` (`shell_paths._only_reads`: a plain reader or a git read may
+  read the install; any other program may not run there, name a value
+  there, create a file there or move a folder that holds it),
+  `python_exec`, the git tools, `run_unit_tests` (which now keeps pytest's
+  temporary folders and cache out of every project), the package
+  installers, the downloads and the research saves. Reads stay open. The
+  refusal is in English and Arabic and says the work belongs in the
+  developer's own checkout. **The owner's switch**
+  `safety.install_edits_allowed` (Settings → Safety; a `safety.` key, so
+  `config_save` never writes it; admin routes; strict bool) lets a change
+  through only for a call a human approved on its own card
+  (`install_edits._card_approved_call`: the graph's consumed call
+  authority); before the card, a call no card would ask about (YOLO, a
+  grant, approvals off) is refused. Gate: `tests/test_install_edits_refused.py`
+  (every tool whose effect is `write_fs`/`exec` or whose `TOOL_WRITES` land
+  in the workspace or on the host is in `INSTALL_DOORS`, each driven at a
+  planted install, or in `NOT_INSTALL_DOORS` with why; a planted writer as
+  the negative control; the check off as the control that the live edit
+  goes through). Not covered: a swarm-bus or IDE card is not a chat card,
+  so with the switch on those paths still refuse; a path a program builds
+  at runtime; an MCP tool whose path or write the MCP gate does not read
+  as one (`mcp/manager._path_arguments`, `_mcp_path_mode`).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and
   the operator's card remain the control); per-tenant isolation of a store

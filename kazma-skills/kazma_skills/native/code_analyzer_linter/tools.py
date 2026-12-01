@@ -6,6 +6,7 @@ import asyncio
 import logging
 import shutil
 import subprocess
+import tempfile
 
 from kazma_core.agent.tool_scope import resolve_in_scope
 from kazma_core.tools.file_write import _get_workspace
@@ -108,6 +109,15 @@ async def run_unit_tests(test_path: str) -> str:
     if not p.exists():
         raise RefusedBeforeEffect(f"Error: Test path not found: {test_path}")
 
+    # Never in Kazma's own install (live 2026-12-01: a test run there left
+    # folders that broke the deploy): neither the folder pytest runs in nor
+    # the tests it imports (safety/install_edits).
+    from kazma_core.safety.install_edits import refuse_install_path
+
+    workspace = await asyncio.to_thread(_get_workspace)
+    await asyncio.to_thread(refuse_install_path, workspace, door="run_unit_tests", runs=True)
+    await asyncio.to_thread(refuse_install_path, p, door="run_unit_tests", runs=True)
+
     pytest_path = shutil.which("pytest")
     if not pytest_path:
         # Fallback: run via python module if pytest is in sys.executable context
@@ -116,17 +126,21 @@ async def run_unit_tests(test_path: str) -> str:
     else:
         cmd = [pytest_path, str(p), "-v"]
 
-    # Windows-specific: avoid permission locks by adding basetemp if running inside our project
-    if "kazma" in str(p).lower() and "test" in str(p).lower():
-        cmd.extend(["--basetemp", ".pytest_tmp_run_skills_tests"])
+    # A test run leaves nothing in the project: pytest's temporary folders
+    # go to a fresh folder outside it, removed after, and no cache is
+    # written. A run named ``kazma`` used to put ``.pytest_tmp_run_skills_tests``
+    # in the folder it ran in; on live 2026-12-01 that folder, readable only
+    # by the sandbox, broke the deploy's image build.
+    basetemp = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_tests_")
+    cmd.extend(["--basetemp", basetemp, "-p", "no:cacheprovider"])
 
     try:
         # Limit test suite execution to 60 seconds to prevent hanging
         # In the workspace, like shell_exec: the server's own working
-        # directory is the Kazma install, and relative imports, fixtures and
-        # --basetemp belong to the project being tested.
+        # directory is the Kazma install, and relative imports and fixtures
+        # belong to the project being tested.
         res = await run_off_loop(
-            cmd, cwd=str((await asyncio.to_thread(_get_workspace))), capture_output=True, text=True, timeout=60
+            cmd, cwd=str(workspace), capture_output=True, text=True, timeout=60
         )
         output = res.stdout.strip()
         err = res.stderr.strip()
@@ -139,3 +153,5 @@ async def run_unit_tests(test_path: str) -> str:
     except Exception as e:
         logger.error("Error running pytest on %s: %s", test_path, e)
         return f"Error running tests: {e}"
+    finally:
+        await asyncio.to_thread(shutil.rmtree, basetemp, ignore_errors=True)

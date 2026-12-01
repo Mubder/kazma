@@ -61,6 +61,14 @@ async def install_python_packages(packages: list[str]) -> str:
     venv_python = Path(sys.prefix) / "Scripts" / "python.exe" if os.name == "nt" else Path(sys.prefix) / "bin" / "python"
     interpreter = str(venv_python) if venv_python.exists() else sys.executable
 
+    # That environment is Kazma's own install (safety/install_edits, live
+    # 2026-12-01): a package added there is a change to the install, and the
+    # next deploy's sync takes it out again.
+    from kazma_core.safety.install_edits import refuse_install_path
+
+    await asyncio.to_thread(refuse_install_path, sys.prefix, door="install_python_packages", runs=True)
+    await asyncio.to_thread(refuse_install_path, cwd, door="install_python_packages", runs=True)
+
     # Try uv first
     uv_path = shutil.which("uv")
     if uv_path:
@@ -95,6 +103,11 @@ async def install_npm_packages(packages: list[str]) -> str:
     _refuse_bad_package_args(packages)
 
     cwd = await asyncio.to_thread(_get_workspace)
+    # npm writes node_modules and the lock file where it runs: never in
+    # Kazma's own install (safety/install_edits).
+    from kazma_core.safety.install_edits import refuse_install_path
+
+    await asyncio.to_thread(refuse_install_path, cwd, door="install_npm_packages", runs=True)
     npm_path = shutil.which("npm")
     if not npm_path:
         raise RefusedBeforeEffect("Error: npm command not found on PATH.")

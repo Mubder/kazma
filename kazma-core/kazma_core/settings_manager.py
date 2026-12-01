@@ -19,6 +19,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 from kazma_core.http_tls import shared_ssl_context
+from kazma_core.safety.install_edits import INSTALL_EDITS_KEY as _INSTALL_EDITS_KEY
 from kazma_core.token_counter import DEFAULT_CONTEXT_WINDOW
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,8 @@ _LOGGING_FIELDS = ("level", "format", "retention_days")
 #: The safety and proxy fields the Settings page saves. Their writers took any
 #: key from the request and wrote ``safety.<key>`` / ``proxy.<key>``: a request
 #: could write a key nothing reads, or one the page never offers.
-_SAFETY_FIELDS = ("hitl_enabled", "require_approval_for", "approval_timeout", "auto_deny_on_timeout")
+_SAFETY_FIELDS = ("hitl_enabled", "require_approval_for", "approval_timeout", "auto_deny_on_timeout",
+                  "install_edits_allowed")
 _PROXY_FIELDS = ("provider", "network", "host", "port", "username", "password", "session_sticky",
                  "country")
 
@@ -512,6 +514,9 @@ class SettingsManager:
             "auto_deny_on_timeout": self._cs.get("safety.auto_deny_on_timeout", True),
             "soul_requires_confirm": soul_flag,
             "outbound_allowed_targets": outbound,
+            # The owner's switch for changes to Kazma's own install
+            # (safety/install_edits): off unless set to exactly True.
+            "install_edits_allowed": self._cs.get(_INSTALL_EDITS_KEY, False) is True,
         }
 
     def save_safety_settings(self, data: dict[str, Any]) -> None:
@@ -538,7 +543,10 @@ class SettingsManager:
                 category="agent",
             )
         for key, value in payload.items():
-            if key in _SAFETY_FIELDS:
+            if key == "install_edits_allowed":
+                # Only a real true turns it on (safety/install_edits).
+                self._cs.set(_INSTALL_EDITS_KEY, value is True, category="safety")
+            elif key in _SAFETY_FIELDS:
                 self._cs.set(f"safety.{key}", value, category="safety")
 
     # ══════════════════════════════════════════════════════════════════

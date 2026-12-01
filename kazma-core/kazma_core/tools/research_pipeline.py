@@ -491,6 +491,15 @@ async def run_research_pipeline(
     if resume_job_id is not None and (not isinstance(resume_job_id, str)
             or re.fullmatch(r'[0-9a-f]{32}', resume_job_id) is None):
         return 'Error: resume_job_id must be a returned 32-character research job ID.'
+    # Its reports, sources and index are written under the workspace's
+    # research folder: never one inside Kazma's own install
+    # (safety/install_edits), asked before anything is fetched or kept.
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.safety.install_edits import workspace_install_refusal
+
+    in_install = await asyncio.to_thread(workspace_install_refusal, door="run_research_pipeline")
+    if in_install:
+        raise RefusedBeforeEffect(in_install)
     log = []
     refusal = await _pipeline_preflight(progress_cb, log)
     if refusal:

@@ -7,7 +7,9 @@ host-shell policy refused (``safety/shell_preflight``), then an approved
 ``browser_navigate`` this host cannot launch (strict browser network mode on
 Windows, ``web_acquire.browser_isolation.launch_refusal``). And 2026-11-25:
 an approved ``x_post`` while publishing to X was paused
-(``x_api.policy.publishing_refusal``).
+(``x_api.policy.publishing_refusal``). And 2026-12-01: a change to Kazma's
+own install (``safety/install_edits``), which no card can approve unless the
+owner turned the switch on.
 
 ``call_refusal`` is the one question both gates ask before a card: the
 graph's (``graph_tool_worker._refuse_unrunnable_calls``) and the swarm bus's
@@ -27,6 +29,7 @@ import asyncio
 from typing import Any
 
 from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
+from kazma_core.safety.install_edits import INSTALL_DOORS
 from kazma_core.spaces.install_paid import INSTALL_PAID_TOOLS
 
 #: The tools that start the native browser on their first call
@@ -40,8 +43,13 @@ BROWSER_TOOLS = frozenset({
 #: The tools that publish to X or delete from it, and the booking of a post.
 X_PUBLISH_TOOLS = frozenset({"x_post", "x_delete_post", "x_schedule_post"})
 
-__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "PREFLIGHT_TOOLS", "X_PUBLISH_TOOLS", "call_refusal",
-           "browser_refusal"]
+__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "PREFLIGHT_TOOLS",
+           "X_PUBLISH_TOOLS", "call_refusal", "browser_refusal"]
+
+#: The doors that would change Kazma's own install, asked before their card
+#: (``safety/install_edits``): the owner is never asked to approve a change
+#: the tool refuses. ``shell_exec`` is asked through ``safety/shell_paths``.
+INSTALL_PREFLIGHT_TOOLS = frozenset(INSTALL_DOORS) - {"shell_exec"}
 
 
 async def browser_refusal() -> str | None:
@@ -57,6 +65,12 @@ async def call_refusal(name: str, arguments: Any, *, user_text: str | None = Non
     install's key in a turn that runs on the person's own key only
     (``spaces.install_paid``) is refused in their language."""
     args = arguments if isinstance(arguments, dict) else {}
+    if name in INSTALL_PREFLIGHT_TOOLS:
+        from kazma_core.safety.install_edits import preflight_install_refusal
+
+        refused = await asyncio.to_thread(preflight_install_refusal, name, args)
+        if refused:
+            return refused
     if name in INSTALL_PAID_TOOLS:
         from kazma_core.spaces.install_paid import own_key_refusal
 
@@ -159,5 +173,5 @@ ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"})
 #: Every tool ``call_refusal`` answers for.
 PREFLIGHT_TOOLS = frozenset({
     "shell_exec", *BROWSER_TOOLS, *INSTALL_PAID_TOOLS, *OUTBOUND_CHECKED, *X_PUBLISH_TOOLS,
-    "github_follow", "github_unfollow",
+    "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS,
 })

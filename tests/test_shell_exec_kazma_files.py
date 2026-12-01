@@ -81,13 +81,22 @@ def install(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def shell(monkeypatch, install):
-    """shell_exec in the install, with a runner that records instead of running."""
+    """shell_exec in the install, with a runner that records instead of running.
+
+    Each call runs with the owner's switch for changes to Kazma's own install
+    on and approved on its own card (safety/install_edits, 2026-12-01; its
+    refusals are tests/test_install_edits_refused.py): the rules held here --
+    Kazma's stores, secret files and configuration, the options that start a
+    program -- hold even then, and no switch opens them."""
     from kazma_core.agent.tool_builtins import register_builtin_tools
     from kazma_core.agent.tool_registry import LocalToolRegistry
     from kazma_core.ide.workspace_scope import workspace_path_scope
-    from kazma_core.safety import post_hitl
+    from kazma_core.safety import install_edits, post_hitl
+    from kazma_core.safety.call_authority import CallAuthority, _hitl_approved_ctx
     from kazma_core.security import process_budget
 
+    monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
+    monkeypatch.setattr(install_edits, "_will_ask", lambda _tool: True)
     real_resolve = post_hitl.resolve_shell_binary
     monkeypatch.setattr(post_hitl, "resolve_shell_binary",
                         lambda argv0, **kw: real_resolve(argv0, **kw) or argv0)
@@ -102,8 +111,12 @@ def shell(monkeypatch, install):
     register_builtin_tools(registry)
 
     async def run(command: str) -> str:
-        async with workspace_path_scope(install):
-            return await registry._tools["shell_exec"].func(command, timeout=10)
+        token = _hitl_approved_ctx.set(CallAuthority("shell_exec", consumed=True))
+        try:
+            async with workspace_path_scope(install):
+                return await registry._tools["shell_exec"].func(command, timeout=10)
+        finally:
+            _hitl_approved_ctx.reset(token)
 
     async def before_the_card(command: str) -> str | None:
         from kazma_core.safety.call_preflight import call_refusal
