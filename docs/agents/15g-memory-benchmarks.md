@@ -618,5 +618,9 @@
   file exists (the tier, each ability's rate with its denominator,
   unanswered questions, deep-pass failures, the CC BY-SA 4.0 attribution)
   and refuses one that does not count unanswered questions or deep-pass
-  failures. While the 100K file is present and the 1M file is not, the
-  page says the 1M tier is still running.
+  failures. GroupMemBench (`scripts/groupmembench_bench.py`): the Healthcare
+  domain is one shared space, a store a channel, merged for one recall
+  (`tests/test_groupmembench_bench.py`). GroupMemBench and BEAM's 1M tier
+  have no result file. The page prints `W9_UNMEASURED` (the generator's
+  constants) for each missing file and drops that line when the file is
+  committed. It does not say the 1M tier is still running.

@@ -287,7 +287,9 @@ A session starts at its first time_anchor (Month-DD-YYYY, midnight UTC) on a cha
 Not asked in this run: the whole history (the 1M tier does not fit a reader).
 Said plainly: from its block Kazma scores 38.8 %, below bge-m3's ten rounds (44.6 %) and below BM25's ten rounds (41.8 %).
 
-BEAM's 1M tier is still running. Its result lands later, in its own commit.
+GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour (Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. Its stores and replies are kept outside the repository for the re-run.
+
+BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published.
 
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
