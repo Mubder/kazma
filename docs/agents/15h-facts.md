@@ -801,11 +801,15 @@ through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
 the user's own words hold its value (`users_words_hold`: own_words, whole
 words with spaces and marks dropped, a one-letter Arabic prefix set aside on
-the user's side -- "ساكن بدبي" holds دبي; ب/ل before a word of three letters
-or more, و/ك/ف only before four or more, so a name never holds its own tail:
-"كريم" does not hold ريم, "وسام" not سام (`_after_prefix`; the review's Low,
-2026-12-02; still not told apart: بسام/سام, لميس/ميس, ودبي/دبي) -- or 60 %
-of its content words); a fact about the user or a
+the user's side -- "ساكن بدبي" holds دبي, "الكويت وقطر" قطر as "Kuwait and
+Qatar" holds Qatar (§57); ب/ل/و before a word of three letters or more, ك/ف
+only before four or more, so "كريم" does not hold ريم nor "كمال" مال; a word
+that is one of the space's people's names (`names=`, `speakers.Room
+.all_names`, passed by the deep pass's filing, the memory tools and the
+relabel) is only itself, so a member "وسام" never holds سام
+(`_after_prefix`, `name_words`; the reviews of 2026-12-02; a stranger's
+name is not known: بسام/سام, لميس/ميس, وسام/سام) -- or 60 % of its content
+words); a fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running

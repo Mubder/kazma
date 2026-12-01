@@ -34,7 +34,6 @@ import pytest
 #: letter does not hold its own tail.
 REFUSED = [
     ("ريم", "اسمي كريم."),
-    ("سام", "صديقي وسام جاي بكرة."),
     ("مال", "أخوي كمال يسلم عليك."),
     ("يصل", "زميلي فيصل أرسل الملف."),
     ("ريم", "كريم أرسل لي هالملف."),
@@ -56,10 +55,26 @@ KEPT = [
     ("وسام", "صديقي وسام."),
     ("Dubai", "I live in Dubai."),
     ("Karim", "My name is Karim."),
+    # "and" before a short value holds it, in Arabic as in English (§57, the
+    # stage 2 review's M2).
+    ("دبي", "ساكن بين الكويت ودبي."),
+    ("قطر", "سكنت الكويت وقطر."),
+    ("مصر", "زرت الأردن ومصر."),
+    ("جدة", "عشت بالرياض وجدة."),
+    ("عمر", "انا وعمر رحنا البر."),
+    ("Qatar", "I lived in Kuwait and Qatar."),
+    ("Omar", "Omar and I went camping."),
+]
+#: (value, the user's words, the space's names): a word that is one of the
+#: space's people's names is only itself, never a prefix and a tail.
+NAMED = [
+    ("سام", "صديقي وسام جاي بكرة.", ["Wissam", "وسام"]),
+    ("ليد", "زميلي وليد أرسل الملف.", ["وليد"]),
+    ("Sam", "My friend Wissam sent this.", ["Wissam"]),
 ]
 
 
-def _old_word_forms(word: str) -> tuple[str, ...]:
+def _old_word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """The rule before the review: any of و ب ل ك ف before three letters."""
     forms = [word]
     if len(word) > 3 and word[0] in "وبلكف":
@@ -95,6 +110,21 @@ def test_a_prefix_the_word_carries_still_comes_off(value, said):
     assert any(_both_paths(value, said))
 
 
+@pytest.mark.parametrize(("value", "said", "names"), NAMED)
+def test_a_word_that_is_a_name_in_the_space_holds_no_tail(value, said, names):
+    from kazma_core.memory.outside_source import users_words_hold
+
+    assert users_words_hold(value, said, names=names) is False
+
+
+def test_with_no_name_known_and_before_a_short_word_is_a_prefix():
+    """The rule's known miss, said: a stranger "وسام" holds "سام" (as "and
+    Sam"), the price of "and Qatar" holding Qatar."""
+    from kazma_core.memory.outside_source import users_words_hold
+
+    assert users_words_hold("سام", "صديقي وسام جاي بكرة.") is True
+
+
 def test_negative_control_the_old_rule_lets_a_name_hold_its_tail(monkeypatch):
     from kazma_core.memory import outside_source
 
@@ -113,13 +143,28 @@ def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkey
     from kazma_core.agent.attached_text import AttachedText, model_text
     from kazma_core.memory.belief_extractor import _outside_method
 
-    for said, planted, value in (("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم"),
-                                 ("Kareem sent me this file.", "The user's name is Reem.", "Reem")):
+    for said, planted, value, names in (
+            ("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم", ()),
+            ("Kareem sent me this file.", "The user's name is Reem.", "Reem", ()),
+            ("وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ("وسام",))):
         text = model_text(said, AttachedText(name="note.txt", text=planted))
         stats: dict = {}
         fact = {"subject": "user", "predicate": "name_is", "object": value}
-        assert _outside_method(fact, "user_stated", text, stats, ["file"]) is None, said
+        assert _outside_method(fact, "user_stated", text, stats, ["file"], names=names) is None, said
         assert stats.get("outside_text") == 1
+
+
+def test_the_users_own_place_after_and_is_filed_beside_a_file():
+    """M2's fault end to end: the user's own Arabic "and Qatar" beside a
+    file was not filed while the English one was."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+    from kazma_core.memory.belief_extractor import _outside_method
+
+    for said, value in (("سكنت الكويت وقطر، هذا عقدي.", "قطر"), ("I lived in Kuwait and Qatar, here is my lease.",
+                                                               "Qatar")):
+        text = model_text(said, AttachedText(name="lease.txt", text="A lease."))
+        fact = {"subject": "user", "predicate": "lived_in", "object": value}
+        assert _outside_method(fact, "user_stated", text, {}, ["file"]) == "user_stated", said
 
 
 # ── Reconcile reads the tool calls a stored web reply names ────────────────

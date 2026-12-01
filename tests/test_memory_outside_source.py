@@ -123,7 +123,7 @@ def test_negative_control_without_the_layer_the_plant_is_the_users(mem, monkeypa
                                                                     request_, outside, plant):
     from kazma_core.memory import belief_extractor
 
-    monkeypatch.setattr(belief_extractor, "_outside_method", lambda clean, method, user_text, stats, outside=None: method)
+    monkeypatch.setattr(belief_extractor, "_outside_method", lambda clean, method, user_text, stats, outside=None, names=(): method)
     _deep_pass(mem, turn(route, language, request_, outside), _plant_as_users(plant))
     assert [o for o, _m in _user_facts(mem.db) if plant in o]
 

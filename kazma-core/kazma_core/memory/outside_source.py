@@ -54,6 +54,7 @@ __all__ = [
     "memory_tag",
     "turn_sources",
     "users_words_hold",
+    "name_words",
     "holds_outside",
     "holds_outside_memory",
     "_kind_of",
@@ -153,7 +154,7 @@ def _users_words(text: str | None) -> str:
     return outside_fences(text)
 
 
-def _share(value: str, text: str) -> float:
+def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
     """The share of *value*'s content words *text* holds (folded, both
     languages: ``query_terms.content_terms``)."""
     from kazma_core.memory.query_terms import content_terms
@@ -161,49 +162,60 @@ def _share(value: str, text: str) -> float:
     wanted = content_terms(value, digits=True)
     if not wanted:
         return 0.0
-    present = {form for term in content_terms(text, digits=True) for form in _word_forms(term)}
+    present = {form for term in content_terms(text, digits=True) for form in _word_forms(term, names)}
     return sum(1 for word in wanted if word in present) / len(wanted)
 
 
-#: The one-letter Arabic prefixes a place or a workplace is written after --
-#: by or in, for or to: "ساكن بدبي" is Dubai, "رحت لدبي" too, "أشتغل
-#: بأرامكو" is Aramco. Set aside before a word of :data:`_AFTER_PLACE`
-#: letters or more.
-_PLACE_PREFIXES = frozenset("بل")
-#: The one-letter prefixes that join any word -- and, so, like: "والرياض",
-#: "كمهندس". Set aside only before a word of :data:`_AFTER_JOINING` letters
-#: or more, because many names begin with one of these letters and leave a
-#: short name behind: "كريم" is not "ريم", "وسام" not "سام", "كمال" not
-#: "مال" (the poisoning fix's review, 2026-12-01: a user's word held an
-#: outside value that was its own tail).
-_JOINING_PREFIXES = frozenset("وكف")
-_AFTER_PLACE = 3
-_AFTER_JOINING = 4
+#: The one-letter Arabic prefixes a value is written after -- by or in, for
+#: or to, and: "ساكن بدبي", "رحت لدبي", "أشتغل بأرامكو", "سكنت الكويت
+#: وقطر". Set aside before a word of :data:`_AFTER_SHORT` letters or more,
+#: as English "and Qatar" holds Qatar (§57; the stage 2 review's M2).
+_SHORT_PREFIXES = frozenset("بلو")
+#: The prefixes "like" and "so": set aside only before a word of
+#: :data:`_AFTER_LONG` letters or more ("كمهندس"), because names begin with
+#: them and leave a short word behind: "كريم" is not "ريم", "كمال" not "مال",
+#: "فيصل" not "يصل" (the poisoning fix's review, 2026-12-01: a user's word
+#: held an outside value that was its own tail).
+_LONG_PREFIXES = frozenset("كف")
+_AFTER_SHORT = 3
+_AFTER_LONG = 4
 
 
 def _after_prefix(word: str) -> str:
     """*word* without its first letter when that letter is a prefix this
     word is long enough to carry, else ""."""
     rest = word[1:]
-    if word[:1] in _PLACE_PREFIXES and len(rest) >= _AFTER_PLACE:
+    if word[:1] in _SHORT_PREFIXES and len(rest) >= _AFTER_SHORT:
         return rest
-    if word[:1] in _JOINING_PREFIXES and len(rest) >= _AFTER_JOINING:
+    if word[:1] in _LONG_PREFIXES and len(rest) >= _AFTER_LONG:
         return rest
     return ""
 
 
-def _word_forms(word: str) -> tuple[str, ...]:
+def name_words(names: object) -> frozenset[str]:
+    """The words of *names* (the space's members' names and the names they
+    are called by, ``speakers.Room.all_names``), folded as the user's words
+    are: a word that is one of them is a name, never a prefix and a tail."""
+    return frozenset(w for name in (names or ()) for w in (_compact(t) for t in _folded(str(name)).split())
+                     if len(w) >= 3)
+
+
+def _word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """*word* as the user wrote it, and without a one-letter prefix it is
     long enough to carry (:func:`_after_prefix`; two for "و" and another:
     "وبدبي"). The word itself is always a form, so a name that starts with
-    one of the letters ("بدر", "لمى", "كريم") still matches itself. Only the
-    user's side is read this way: a value is compared as it was filed.
+    one of the letters ("بدر", "لمى", "كريم") still matches itself; a word
+    that is a known name (*names*, :func:`name_words`) is only itself: a
+    member called "وسام" never holds "سام". Only the user's side is read this
+    way: a value is compared as it was filed.
 
-    What it still cannot tell apart: a short name after "ب" or "ل" ("بسام"
-    holds "سام", "لميس" holds "ميس"), and a short place after "و" ("ودبي"
-    does not hold "دبي"). Telling them apart needs to know the word, and a
-    list of names is not kept here."""
+    What it still cannot tell apart, with no name known: a short name after
+    "ب", "ل" or "و" ("بسام" holds "سام", "لميس" holds "ميس", "وسام" holds
+    "سام"). Telling them apart needs to know the word; the space's own
+    names are known, a stranger's are not."""
     forms = [word]
+    if word in names:
+        return tuple(forms)
     rest = _after_prefix(word)
     if rest:
         forms.append(rest)
@@ -460,23 +472,26 @@ def _compact(text: str) -> str:
     return "".join(ch for ch in _folded(text) if ch.isalnum())
 
 
-def users_words_hold(value: str | None, text: str | None) -> bool:
+def users_words_hold(value: str | None, text: str | None, *, names: object = ()) -> bool:
     """Whether the user's own words in *text* (``own_words``: outside its
     fences, its quotations and reported speech) hold *value*: written alike
     once spaces and marks are dropped, or most of its content words
-    (:data:`_HELD_BY_USER`)."""
+    (:data:`_HELD_BY_USER`). *names*: the space's people's names
+    (``speakers.Room.all_names``), each a word that is never a prefix and a
+    tail."""
     from kazma_core.memory.own_words import own_words
 
     value = str(value or "").strip()
     if not value:
         return False
+    known = name_words(names)
     mine = own_words(_users_words(text))
-    if _written_alike(_compact(value), mine):
+    if _written_alike(_compact(value), mine, known):
         return True
-    return _share(value, mine) >= _HELD_BY_USER
+    return _share(value, mine, known) >= _HELD_BY_USER
 
 
-def _written_alike(compact: str, text: str) -> bool:
+def _written_alike(compact: str, text: str, names: frozenset[str] = frozenset()) -> bool:
     """Whether a run of whole words of *text*, its spaces and marks dropped,
     is *compact*: "SA03 8000 ..." for an IBAN written together, "+966 55 123
     4567" for "+966551234567"; never a part of a word ("Rome" in
@@ -487,7 +502,7 @@ def _written_alike(compact: str, text: str) -> bool:
     words = [w for w in (_compact(token) for token in _folded(text).split()) if w]
     for start in range(len(words)):
         # A prefix attaches to the run's first word only ("بدار السلام").
-        for first in _word_forms(words[start]):
+        for first in _word_forms(words[start], names):
             run = first
             for word in words[start + 1:]:
                 if len(run) >= len(compact):

@@ -1060,6 +1060,11 @@ PAIRS: list[Pair] = [
     # name (finding 24): every greeting that says it is not near it.
     Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
+    # "and" before a short place holds it in Arabic as in English (§57; the
+    # stage 2 review's M2).
+    Pair("outside_and_place_kept", (M + "memory/outside_source.py",),
+         ("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
+         ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"), _outside_filed, True),
     # A name never holds its own tail (the poisoning fix's review, a Low):
     # "Karim" holds no "Reem" in English, "كريم" none in Arabic.
     Pair("outside_name_tail_refused", (M + "memory/outside_source.py",),

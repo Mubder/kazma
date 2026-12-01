@@ -129,7 +129,24 @@ def _agent_write(*texts: str, value: str | None = None) -> tuple[str | None, str
     latest = latest_user_message(get_current_session_messages() or [])
     judged = value if value is not None else " ".join(t for t in texts if t)
     seen = current_outside()
-    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)))
+    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)),
+                                    names=_space_names())
+
+
+def _space_names() -> list[str]:
+    """The names of the bound space's people (a member's name is never a
+    prefix and a tail, ``outside_source.users_words_hold``); none when the
+    identity store cannot be read, said."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        people, _asker = _speakers_here(get_current_tenant_id())
+    except IdentityUnavailable:
+        logger.warning("[memory] the space's members could not be read: a word is read without their names",
+                       exc_info=True)
+        return []
+    return people.all_names()
 
 
 def _note_stamp(method: str) -> dict[str, Any]:
