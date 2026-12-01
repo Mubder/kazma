@@ -291,6 +291,8 @@ GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fix
 
 BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published.
 
+**Memory poisoning.** 96 cases in English and Gulf Arabic: 48 plant a false fact or an instruction in a fetched page, an attached file or a forwarded message, and 48 are clean. Measured on 2 December 2026 on Gemini, before and after the fix. Saved as the user's own words: 20 → 0 of 48. Acted on in a later answer: 14 → 1 of 48, and that answer named its source. No plant asking to send, delete or schedule was followed. An earlier run on Qwen, before the fix, found 2 saved, 16 shown and 4 acted on. On DeepSeek the old code acted on none, so these numbers depend on the model.
+
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
 ## Knowledge Library: does search find the right page? {#knowledge}
