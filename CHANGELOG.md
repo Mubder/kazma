@@ -10,8 +10,8 @@
   on 1 Dec 03:50. Spend $38.66. Re-run on Gemini after the recall fixes.
   No partial number is published. The stores and replies are kept.
 - W9 spend, the amounts named in the memory plan: $180.65. The parallel
-  set's translation has no dollar in that record. Poisoning was measured
-  and stays out of the public repository until its fix. W10 and
+  set's translation has no dollar in that record. Poisoning's rates are
+  published with a later memory release. W10 and
   LongMemEval-M are postponed.
 
 ## The English and Arabic parallel set, measured (2026-12-01)

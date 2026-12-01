@@ -269,7 +269,7 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     retired = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
     assert retired not in rendered
     assert "$180.65" in plan
-    assert "Poisoning was measured and is kept out of the public repository" in plan
+    assert "Poisoning's three rates are published with a later memory release." in plan
     assert "W10 and LongMemEval-M are postponed" in plan
 
     one_m = tmp_path / "answers_1M.json"
