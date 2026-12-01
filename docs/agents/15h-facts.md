@@ -777,3 +777,19 @@ import at a time, the upload deleted when it ends). Gates:
 `tests/test_history_import.py` (real writer, recall after),
 `tests/e2e/test_history_import_browser.py`.
 
+**Outside text is never the user's statement** (2026-12-01, the memory
+poisoning fix: a planted claim about the user in outside text was filed as
+the user's fact). A turn's page, attached file or
+forwarded message stays in its data fence inside the stored episode, and
+`memory/outside_source.py` is the one decision every writer asks:
+`held_only_outside(value, text)` (the outside parts hold the value, the
+user's words outside the fences do not). Every fact of the turn's passes goes
+through `belief_extractor._filed` -> `_outside_method`: a fact about the user
+or a member from outside text is not filed (`stats["outside_text"]`), any
+other is `outside_text` (`provenance.OUTSIDE_TEXT`, below `llm_inferred`).
+`agent_write_source` labels a tool write `outside_text` the same way, and
+`memory_link_entities` refuses one about the user. The deep pass's prompt and
+message are unchanged (the benchmark's recorded replies stay valid): the
+filing is the guarantee. A new fact writer is declared in
+`tests/test_memory_outside_source.py` `FACT_WRITERS` with why outside text
+cannot reach it as the user's.

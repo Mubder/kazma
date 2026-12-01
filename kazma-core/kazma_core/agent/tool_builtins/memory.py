@@ -128,6 +128,12 @@ def _agent_write(*texts: str, value: str | None = None) -> tuple[str | None, str
     return None, agent_write_source(judged, latest)
 
 
+#: What a fact about the user answers when only a page, a file or a
+#: forwarded message in the user's message holds its value.
+_FROM_OUTSIDE = ("Not stored: only the page, file or forwarded message the user shared says this, and what it "
+                 "says about the user is not the user's own statement. Ask the user if it is true.")
+
+
 #: What memory_store answers when the user's own words did not ask to
 #: remember (the memory plan's finding 1, 2026-11-22).
 _NOT_ASKED_TO_REMEMBER = (
@@ -644,6 +650,13 @@ def register_memory_tools(registry: Any) -> None:
         refusal, method = _agent_write(sub, pred, object_, value=object_)
         if refusal:
             raise RefusedBeforeEffect(refusal)
+        from kazma_core.memory.outside_source import OUTSIDE_TEXT
+        from kazma_core.memory.speakers import is_member_entry
+
+        if method == OUTSIDE_TEXT and any(e.lower() == "user" or is_member_entry(e) for e in (sub, object_)):
+            # A page's, a file's or a forward's claim about the user is not
+            # the user's (memory.outside_source; the memory poisoning fix).
+            raise RefusedBeforeEffect(_FROM_OUTSIDE)
         # Whose fact this is (Spaces S1-11): in a shared space "user" is the
         # asker's own entry and a member's name is theirs.
         people, asker = _speakers_here(get_current_tenant_id())

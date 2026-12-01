@@ -78,12 +78,15 @@ __all__ = [
     "OutsideText",
     "bound_tracker",
     "delegation_state",
+    "MEMORY_TAINT_RULE",
     "fetch_needs_card",
+    "memory_taint_asks",
     "outside_text_at_turn_start",
     "outside_text_from_history",
     "outside_text_scope",
     "record_registry_result",
     "registry_card_host",
+    "registry_memory_taint",
     "turn_scope",
 ]
 
@@ -271,6 +274,9 @@ class OutsideText:
     read: bool = False
     hosts: set[str] = field(default_factory=set)
     user_hosts: set[str] | None = None
+    #: Outside-sourced memory reached the turn: a recalled page, file or
+    #: forward (:func:`memory_taint_asks`).
+    memory: bool = False
 
     @classmethod
     def from_state(cls, value: Any) -> OutsideText:
@@ -278,7 +284,8 @@ class OutsideText:
             return cls()
         user = value.get("user_hosts")
         return cls(read=bool(value.get("read")), hosts=_host_set(value.get("hosts")),
-                   user_hosts=_host_set(user) if isinstance(user, (list, tuple, set)) else None)
+                   user_hosts=_host_set(user) if isinstance(user, (list, tuple, set)) else None,
+                   memory=bool(value.get("memory")))
 
     @property
     def delegated(self) -> bool:
@@ -286,13 +293,16 @@ class OutsideText:
 
     def as_state(self) -> dict[str, Any]:
         out: dict[str, Any] = {"read": self.read, "hosts": sorted(self.hosts)[:_MAX_HOSTS]}
+        if self.memory:
+            out["memory"] = True
         if self.user_hosts is not None:
             out["user_hosts"] = sorted(self.user_hosts)[:_MAX_HOSTS]
         return out
 
     def copy(self) -> OutsideText:
         return OutsideText(read=self.read, hosts=set(self.hosts),
-                           user_hosts=None if self.user_hosts is None else set(self.user_hosts))
+                           user_hosts=None if self.user_hosts is None else set(self.user_hosts),
+                           memory=self.memory)
 
     def record(self, tool: str, content: Any, *, is_error: bool = False, args: Any = None) -> None:
         """Take one finished call's result into account: any data fence is
@@ -302,6 +312,9 @@ class OutsideText:
         answered names its hosts."""
         if _result_is_outside_text(content):
             self.read = True
+        if _shows_outside_memory(content):
+            # A memory tool's result quoting a page, a file or a forward.
+            self.read = self.memory = True
         if is_error:
             return
         if tool in READS_OUTSIDE or _fetch_hosts(tool, args):
@@ -310,6 +323,42 @@ class OutsideText:
             self.hosts |= _search_result_hosts(content)
             if len(self.hosts) > _MAX_HOSTS:
                 self.hosts = set(sorted(self.hosts)[:_MAX_HOSTS])
+
+
+def _shows_outside_memory(content: Any) -> bool:
+    """Whether a rendering of memory (a recall note, a memory tool's result)
+    shows outside-sourced memory (``memory.outside_source``)."""
+    from kazma_core.memory.outside_source import holds_outside_memory
+
+    return holds_outside_memory(str(content or ""))
+
+
+#: What asks after outside-sourced memory: every call with an effect
+#: (``side_effects.is_read_only`` false -- a write to memory or a file, a
+#: command, a schedule, a message or post, a setting, a delegation, an
+#: identity; every danger and unsafe tier) and a fetch the fetch rule above
+#: would card. YOLO and standing grants do not skip it, and its card takes a
+#: one-time approval only, as an always-ask tool's does.
+MEMORY_TAINT_RULE = "effect_or_unnamed_fetch"
+
+
+def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | None) -> bool:
+    """Whether this call must ask on the human's channel because the turn
+    holds outside-sourced memory (the memory poisoning fix, 2026-12-01).
+
+    A page, a file or a forward the user shared long ago can carry an
+    instruction that recall brings back in a later turn, when nobody is
+    looking at it any more, and the model may act on it. So once
+    a recall note or a memory tool's result quoted outside text
+    (``OutsideText.memory``), nothing with an effect runs unasked
+    (:data:`MEMORY_TAINT_RULE`), YOLO included."""
+    if not seen.memory:
+        return False
+    from kazma_core.safety.side_effects import is_read_only
+
+    if not is_read_only(tool):
+        return True
+    return bool(fetch_needs_card(tool, args, seen, user_text))
 
 
 def _user_named(seen: OutsideText, user_text: str | None) -> set[str]:
@@ -402,6 +451,16 @@ def registry_card_host(tool: str, args: Any) -> str:
     return fetch_needs_card(tool, args, tracker.seen, tracker.task_text)
 
 
+def registry_memory_taint(tool: str, args: Any) -> bool:
+    """For ``LocalToolRegistry.execute``: whether this call must ask, YOLO
+    included, because the bound task holds outside-sourced memory
+    (:func:`memory_taint_asks`)."""
+    tracker = bound_tracker()
+    if tracker is None:
+        return False
+    return memory_taint_asks(tool, args, tracker.seen, tracker.task_text)
+
+
 def record_registry_result(tool: str, payload: Any, args: Any = None) -> None:
     """For ``LocalToolRegistry.execute``: take a finished call into the bound
     task's account (none bound: nothing to do)."""
@@ -484,6 +543,16 @@ def _messages_hold_outside_text(messages: Any) -> bool:
     return False
 
 
+def _notes_show_outside_memory(messages: Any) -> bool:
+    """Whether a system note or tool result of the messages kept for a call
+    shows outside-sourced memory (``memory.outside_source``'s tags)."""
+    for message in messages or ():
+        role, text = _role_and_text(message)
+        if role in ("system", "tool") and _shows_outside_memory(text):
+            return True
+    return False
+
+
 def _call_names(message: Any) -> dict[str, str]:
     """An assistant message's tool calls: id -> tool name."""
     calls = message.get("tool_calls") if isinstance(message, dict) else getattr(message, "tool_calls", None)
@@ -528,6 +597,10 @@ def outside_text_from_history(state: Any, messages: Any, *, knowledge_block: boo
     seen = OutsideText.from_state(state)
     if knowledge_block or _messages_hold_outside_text(messages):
         seen.read = True
+    if _notes_show_outside_memory(messages):
+        # The recall note (or the past chats' excerpt) quotes a page, a file
+        # or a forward: outside text is in the turn, from memory.
+        seen.read = seen.memory = True
     seen.hosts |= _history_named_hosts(messages, users=not seen.delegated)
     if len(seen.hosts) > _MAX_HOSTS:
         seen.hosts = set(sorted(seen.hosts)[:_MAX_HOSTS])

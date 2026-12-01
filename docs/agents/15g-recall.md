@@ -443,3 +443,15 @@ four injected were noise.
   (`predicate_vocabulary`) and told to reuse them, and to skip one run's
   status and internal ids. Measured and gated in
   `tests/test_memory_predicate_names.py`.
+
+- **Recall keeps the fence** (2026-12-01, the memory poisoning fix). An
+  episode's question is shown with each outside part as a labelled quotation
+  (`outside_source.quote_outside`: `[from an attached file: «...»]`,
+  `[من ملف مرفق: «...»]`), in the display builders themselves
+  (`episode_text.display_parts` / `display_at`, so the block, `memory_search`
+  and the summaries' input agree), never the fence's preamble. Its line in the
+  block carries `OUTSIDE_TAG_EN` / `OUTSIDE_TAG_AR` before the value (the
+  hit's `outside` flag, so a clipped quotation keeps it), a fact read from
+  outside text `OUTSIDE_FACT_TAG_*`, and the past chats' excerpt is tagged the
+  same. Weekly summaries read the quoted question. Gate:
+  `tests/test_memory_outside_source.py` (EN and AR, a plain turn untagged).

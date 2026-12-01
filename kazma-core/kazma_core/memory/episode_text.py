@@ -169,6 +169,16 @@ def _flat_at(text: str, pos: int) -> int:
     return flat + 1 if flat and head[-1:].isspace() and _flat(text[pos:]) else flat
 
 
+def _quoted(user_text: str | None) -> str:
+    """The question with what it quotes from outside as a labelled
+    quotation, never a fence's preamble (``memory.outside_source``)."""
+    if not user_text or "<kazma:data" not in user_text:
+        return user_text or ""
+    from kazma_core.memory.outside_source import quote_outside
+
+    return quote_outside(user_text)
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -204,8 +214,10 @@ def display_parts(user_text: str | None, assistant_text: str | None,
 
     Labelled only when both sides are there -- a swarm result keeps its
     whole text in one field and must not read as something the user said.
+    What the question quotes from outside (a page, a file, a forward) is
+    shown as a labelled quotation (``outside_source.quote_outside``).
     """
-    question, answer = _flat(user_text), _flat(assistant_text)
+    question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     if question and answer:
         shown_q, shown_a = _clip(question, question_max), _clip(answer, answer_max)
         hidden = _hidden(question, question_max) + _hidden(answer, answer_max)
@@ -377,8 +389,12 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
     stop)`` of the passage that matched the question by meaning (W1b): that
     side shows that stretch."""
     terms = frozenset(terms)
-    question, answer = _flat(user_text), _flat(assistant_text)
+    question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     marks: dict[str, tuple[int, int] | None] = {"question": None, "answer": None}
+    if anchor is not None and anchor[0] == "question" and question != _flat(user_text):
+        # The passage's offsets are the stored text's; a quoted question's
+        # are not: its words still focus it.
+        anchor = None
     if anchor is not None and anchor[0] in marks:
         # The passage's offsets are the stored text's; the side is shown flattened.
         side = (user_text if anchor[0] == "question" else assistant_text) or ""

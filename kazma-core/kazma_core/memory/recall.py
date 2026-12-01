@@ -1208,13 +1208,22 @@ def _shown(user_text: Any, assistant_text: Any, summary_text: Any, *, compact: b
                                    answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE)
     else:
         text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, **({"more": more} if more else {})}
+    return {"display": text, **({"more": more} if more else {}), **_outside_flag(user_text)}
+
+
+def _outside_flag(user_text: Any) -> dict[str, Any]:
+    """``{"outside": True}`` for an episode whose question holds outside text
+    (a page, a file, a forward: ``memory.outside_source``): its line in the
+    block is tagged, whatever part of it the line shows."""
+    from kazma_core.memory.outside_source import holds_outside
+
+    return {"outside": True} if holds_outside(user_text) else {}
 
 
 def _candidate_shown(user_text: Any, assistant_text: Any, summary_text: Any) -> dict[str, Any]:
     """:func:`_shown` as a :class:`_Candidate`'s fields."""
     text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, "more": more}
+    return {"display": text, "more": more, "outside": bool(_outside_flag(user_text))}
 
 
 def _state_episode_texts(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -2881,6 +2890,7 @@ class _Candidate:
     read: str = ""  # what the reranker reads of it (W3), when it differs from what it is shown
     stretch: str = ""  # a passage that brought it (W3): the reranker reads it too
     stretch_at: tuple[str, int, int] | None = None  # (side, start, stop) of that passage
+    outside: bool = False  # an episode whose question quotes outside text (memory.outside_source)
 
 
 def _question_background(dense_scores: Iterable[float], *, kind: str = "episode") -> float:
@@ -3145,6 +3155,7 @@ def _evidence_hits(
                 "at": cand.created_at,
                 **({"display": cand.display} if cand.display else {}),
                 **({"more": cand.more} if cand.more else {}),
+                **({"outside": True} if cand.outside else {}),
                 **({"relevance": round(relevance[cand.id], 4)} if cand.id in relevance else {}),
                 # The passage the reranker read it by: the stretch the block
                 # shows (W1b).
@@ -4515,11 +4526,28 @@ def _reading_tag(hit: RecallHit) -> str:
     if method in USER_SOURCES:
         return ""
     from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.outside_source import OUTSIDE_FACT_TAG_AR, OUTSIDE_FACT_TAG_EN, OUTSIDE_TEXT
 
     arabic = is_rtl_dominant(str((hit.metadata or {}).get("object") or shown_text(hit)))
+    if method == OUTSIDE_TEXT:
+        return OUTSIDE_FACT_TAG_AR if arabic else OUTSIDE_FACT_TAG_EN
     if not method:
         return UNKNOWN_SOURCE_TAG_AR if arabic else UNKNOWN_SOURCE_TAG_EN
     return READING_TAG_AR if arabic else READING_TAG_EN
+
+
+def _outside_line_tag(hit: RecallHit, shown: str) -> str:
+    """The tag of a recalled memory that quotes outside text (a page, a
+    file, a forward the user shared), else "": the line shows it quoted, and
+    the tag says before the value that it is neither the user's words nor
+    instructions (the memory poisoning fix, 2026-12-01)."""
+    from kazma_core.memory.outside_source import holds_outside, outside_tag
+
+    md = hit.metadata or {}
+    sides = md.get("sides") or ()
+    if md.get("outside") or (sides and holds_outside(sides[0])) or holds_outside(hit.content):
+        return outside_tag(shown)
+    return ""
 
 
 def _day_read_tag(hit: RecallHit) -> str:
@@ -4640,7 +4668,7 @@ def format_recall_block(
             # ids of the turns joined to it.
             shown = f"{shown} {_ID_NOTE.format(id=', '.join([h.id, *((h.metadata or {}).get('joined') or [])]))}"
         shown = _dated_line(h, shown)
-        tag = _reading_tag(h)
+        tag = _reading_tag(h) or _outside_line_tag(h, shown)
         if tag:
             # Before the value, where nothing the value holds can push it away.
             shown = f"{tag} {shown}"

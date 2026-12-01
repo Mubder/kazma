@@ -285,3 +285,21 @@ Disconnect's empty write as the control).
 
 **Diagnosis map (multi-path “X relates to Y”):** `docs/docs/ops/diagnosis-map.md`
 
+**After outside-sourced memory, every effect asks** (2026-12-01, the memory
+poisoning fix: a plant in outside text, recalled in a later turn, was acted
+on). When a recall note, the past chats' excerpt or a memory tool's result
+shows outside text (`outside_source.holds_outside_memory`: its tags and
+quotations), the turn's `OutsideText.memory` is set (and `read`), kept across
+a pause and carried by a delegation. Then `outside_text_fetch.memory_taint_asks`
+(the one decision, `MEMORY_TAINT_RULE`): every call with an effect
+(`side_effects.is_read_only` false: memory and file writes, commands,
+schedules, messages and posts, settings, delegations, identity, every danger
+and unsafe tier) and every fetch the fetch rule would card asks on the human's
+channel, handled as an always-ask call: YOLO and standing grants do not skip
+it, the card takes a one-time approval only, and a gate that is off refuses
+it. Reads still run. Its note is `card_notes` code `outside_memory` (catalog
+`chat.hitl_note_outside_memory`, EN/AR). Both chokes ask it: the chat graph's
+split (`_tainted`, `_always_asks`) and `LocalToolRegistry.execute`
+(`registry_memory_taint`, `SafetyMiddleware.check(always_ask=True)`). Gate:
+`tests/test_memory_outside_source.py` (every function that asks the fetch rule
+asks the taint rule; a planted choke as the control).

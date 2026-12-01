@@ -12,6 +12,10 @@ Notes (2026-11-11):
 * ``outside_fetch`` -- the call fetches an address that came from text Kazma
   read (a page, a mail, a document), not from the user's message or a search
   result (``safety.outside_text_fetch``).
+* ``outside_memory`` -- the turn's memory quotes outside text (a page, a
+  file, a forward the user shared before), so every call with an effect asks,
+  YOLO included (``safety.outside_text_fetch.memory_taint_asks``, the memory
+  poisoning fix, 2026-12-01).
 * ``git_programs`` -- the repository configures programs git runs for this
   command: hooks, filter and diff drivers, an ssh command, a pager
   (``safety.git_repo_programs``).
@@ -28,6 +32,10 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "outside_fetch": {
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
         "ar": "هذا العنوان جاء من نص قرأه Kazma، لا منك ولا من نتيجة بحث: {host}",
+    },
+    "outside_memory": {
+        "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
+        "ar": "ذاكرة Kazma في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
     },
     "git_programs": {
         "en": "This repository sets programs git runs for this command: {items}",

@@ -1316,6 +1316,32 @@ def _tells_an_undated_event(clean: dict[str, Any], named: str, user_text: str) -
     return clean["predicate_type"] == "set" and not _SAYS_A_NAME_RE.search((user_text or "").replace("’", "'"))
 
 
+def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any]) -> str | None:
+    """The source *clean* is filed with when the turn holds outside text (a
+    page, a file, a forward: ``memory.outside_source``), or None when it is
+    not filed. A fact whose value or subject only the outside text holds is
+    never about the user -- whatever the model read, and whoever wrote it --
+    and any other fact from it is ``outside_text``, never the user's nor the
+    model's reading of the user (the memory poisoning fix, 2026-12-01: a
+    planted claim about the user in outside text was filed as theirs)."""
+    from kazma_core.memory.outside_source import OUTSIDE_TEXT, held_only_outside
+    from kazma_core.memory.speakers import is_member_entry
+
+    if not user_text or "<kazma:data" not in user_text:
+        return method
+    subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
+    from_outside = held_only_outside(value, user_text) or (
+        subject not in ("", "user") and not is_member_entry(subject)
+        and held_only_outside(subject.replace("_", " "), user_text))
+    if not from_outside:
+        return method
+    about_user = subject == "user" or is_member_entry(subject) or value == "user" or is_member_entry(value)
+    if about_user:
+        stats["outside_text"] = stats.get("outside_text", 0) + 1
+        return None
+    return OUTSIDE_TEXT
+
+
 def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_by: str | None, user_text: str,
            now: float | None, held: list[dict[str, Any]] | None, stats: dict[str, Any]) -> str | None:
     """*clean* as it is filed: with its day, under *named* (Kazma's name for
@@ -1335,6 +1361,9 @@ def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_
     from kazma_core.memory.fact_names import users_predicate
     from kazma_core.memory.speakers import is_member_entry
 
+    method = _outside_method(clean, method, user_text, stats)
+    if method is None:
+        return None
     _read_days(clean, now, user_text)
     clean["told_at"] = now
     clean["said_on"] = said_on_iso(time.time() if now is None else now, _turn_zone())

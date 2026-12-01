@@ -293,6 +293,9 @@ class _Reader:
             "score": int(row.get("score") or 0),
             "matched": matched,
             "snippet": snippet,
+            # The chat quotes outside text (a page, a file, a forward): its
+            # excerpt is tagged as such (memory.outside_source).
+            **({"outside": True} if "<kazma:data" in kept else {}),
         }
 
     def _read(self, title: str, messages: str) -> tuple[list[str], str] | None:
@@ -419,7 +422,12 @@ def format_transcript_block(hits: list[dict[str, Any]]) -> str:
             f" (saved {when or 'unknown date'}, matched: {', '.join(h.get('matched') or [])})"
         )
         snip = str(h.get("snippet") or "").strip()
-        if snip:
+        if snip and h.get("outside"):
+            from kazma_core.memory.outside_source import outside_tag, quote_outside
+
+            snip = quote_outside(snip)
+            lines.append(f"   > {outside_tag(snip)} {snip}")
+        elif snip:
             lines.append(f"   > {snip}")
     lines.append("")
     lines.append(
