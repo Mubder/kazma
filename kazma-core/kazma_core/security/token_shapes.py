@@ -48,6 +48,8 @@ TOKEN_SHAPES: tuple[tuple[str, str], ...] = (
     ("gitlab", r"\bglpat-[A-Za-z0-9_\-]{16,}+"),
     ("huggingface", r"\bhf_[A-Za-z0-9]{20,}+"),
     ("google_api_key", r"\bAIza[A-Za-z0-9_\-]{30,}+"),
+    # Google's newer Agent Platform keys ("AQ."), measured 2026-12-01.
+    ("google_agent_key", r"\bAQ\.[A-Za-z0-9_\-]{20,}+"),
     ("google_oauth", r"\bya29\.[A-Za-z0-9_\-]{16,}+"),
     ("google_refresh", r"(?<![A-Za-z0-9/])1//0[A-Za-z0-9_\-]{16,}+"),
     ("meta", r"\bEAA[A-Za-z0-9]{24,}+"),

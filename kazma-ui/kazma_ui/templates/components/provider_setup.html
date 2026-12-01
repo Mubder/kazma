@@ -127,6 +127,7 @@
                     </div>
                 </template>
                 <p class="setting-desc" x-show="setupIsVertex()" x-cloak>{{ t('settings.hub.adc_hint') | safe }}</p>
+                <p class="setting-desc" x-show="setupPreset().form === 'vertex_key'" x-cloak>{{ t('settings.hub.vertex_key_hint') }}</p>
 
                 <!-- This provider is here already -->
                 <div class="notice tone-warning ps-same" id="setup-same" x-show="setup.same.length" x-cloak>
@@ -207,7 +208,7 @@
                 </div>
                 <details class="provider-advanced" x-show="!setup.addTo" x-cloak>
                     <summary>{{ t('settings.hub.advanced') }}</summary>
-                    <div class="form-group" x-show="!['google', 'bedrock', 'azure'].includes(setupPreset().form)" x-cloak>
+                    <div class="form-group" x-show="!['google', 'bedrock', 'azure', 'vertex_key'].includes(setupPreset().form)" x-cloak>
                         <label class="ps-check"><input type="checkbox" id="setup-as-typed" x-model="setup.urlAsTyped" @change="setupKeyChanged()"> <span>{{ t('settings.hub.url_as_typed') }}</span></label>
                         <div class="setting-desc">{{ t('settings.hub.url_as_typed_hint') }}</div>
                     </div>

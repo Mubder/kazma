@@ -382,7 +382,24 @@ class ModelRegistry:
         # conventional <PROVIDER>_API_KEY env var (e.g. GROQ_API_KEY). This
         # lets deployments (incl. the public demo) configure keys via env
         # without saving them in the UI.
-        if not api_key and provider_name:
+        # The Agent Platform key is not ``<NAME>_API_KEY`` and not
+        # ``KAZMA_API_KEY``. The owner's space reads VERTEX_* through
+        # owners_environment; another space does not.
+        preset_id = str(
+            (provider_entry or {}).get("preset") or provider_name or ""
+        ).strip().lower()
+        from kazma_core.providers import is_vertex_key
+
+        if is_vertex_key(preset_id):
+            from kazma_core.providers import prepare_vertex_key_entry
+
+            row = dict(provider_entry or {})
+            row.setdefault("preset", preset_id or "vertex_key")
+            row["api_key"] = api_key
+            prepare_vertex_key_entry(row)
+            base_url = str(row.get("base_url") or "")
+            api_key = str(row.get("api_key") or "")
+        elif not api_key and provider_name:
             # env_key_for, not a local spelling: replacing only hyphens left a
             # dot in place and produced `Z.AI_API_KEY`, a name no shell can
             # export, so this fallback was unreachable for that provider in
@@ -1023,6 +1040,19 @@ class ModelRegistry:
         base_url = str(provider_entry.get("base_url", ""))
         api_key = str(provider_entry.get("api_key", ""))
 
+        # Agent Platform has no /models endpoint. The built-in list, prefixed
+        # once, is the answer — even when the row already has an address.
+        # Never GET generativelanguage for this preset.
+        discover_preset = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
+        from kazma_core.providers import is_vertex_key
+
+        if is_vertex_key(discover_preset):
+            from kazma_core.providers import vertex_key_models
+
+            ids = vertex_key_models()
+            keep(ids)
+            return DiscoveryResult(True, list(ids), source="built_in")
+
         if not base_url:
             # Google Vertex AI has no static /models endpoint — models are
             # hardcoded because the base URL is computed per project/location.
@@ -1035,9 +1065,11 @@ class ModelRegistry:
                             # Pass the key via header, not the URL query string —
                             # ?key= leaks the API key into proxy/access logs and
                             # httpx error tracebacks (audit finding).
+                            from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
                             resp = await client.get(
                                 "https://generativelanguage.googleapis.com/v1beta/models",
-                                headers={"x-goog-api-key": api_key},
+                                headers={GOOGLE_API_KEY_HEADER: api_key},
                             )
                             if resp.status_code == 200:
                                 data = resp.json()
@@ -1130,18 +1162,14 @@ class ModelRegistry:
         # vendors (Anthropic ``x-api-key``, Azure ``api-key``) use their own
         # header names — stuffing the scheme into ``Authorization`` produced
         # ``Authorization: x-api-key <key>``, a guaranteed 401 (audit M-6).
+        from kazma_core.providers import apply_auth_headers
+
         auth_header_type = preset.get("auth_header", "Bearer")
         headers: dict[str, str] = {}
         if isinstance(provider_entry.get("secret_headers"), dict):
             headers.update({str(k): str(v) for k, v in provider_entry["secret_headers"].items()})
         if api_key:
-            if auth_header_type == "Bearer" or not auth_header_type:
-                headers["Authorization"] = f"Bearer {api_key}"
-            elif auth_header_type == "x-api-key":
-                headers["x-api-key"] = api_key
-                headers.setdefault("anthropic-version", "2023-06-01")
-            else:
-                headers[auth_header_type] = api_key
+            apply_auth_headers(headers, str(auth_header_type or "Bearer"), api_key)
 
         try:
             async with httpx.AsyncClient(timeout=15.0, verify=shared_ssl_context()) as client:

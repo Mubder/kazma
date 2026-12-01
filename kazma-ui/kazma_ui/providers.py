@@ -538,6 +538,11 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
         if _is_masked_placeholder(data.get("api_key", "")) and existing.get("api_key"):
             data["api_key"] = existing["api_key"]
         data = _provider_fields(data, existing)
+        # The Agent Platform address is the project and the location. A typed
+        # URL is not kept, so a save cannot point this preset at AI Studio.
+        from kazma_core.providers import prepare_vertex_key_entry
+
+        prepare_vertex_key_entry(data)
 
         result = registry.upsert_provider(data)
         if "error" in result:

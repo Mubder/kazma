@@ -972,6 +972,7 @@
                 if (p) {
                     const stored = String(p.api_key || '');
                     const preset = ProvidersManager.getPreset(p.preset || p.name) || {};
+                    const form = p.form || preset.form || 'key';
                     this.hubEditingProvider = {
                         name: p.name,
                         display_name: p.display_name || '',
@@ -983,11 +984,11 @@
                         enabled: p.enabled !== false,
                         google_mode: p.google_mode || (p.project_id ? 'vertex_ai' : 'ai_studio'),
                         project_id: p.project_id || '',
-                        location: p.location || 'us-central1',
+                        location: p.location || (form === 'vertex_key' ? 'global' : 'us-central1'),
                         // Providers stages 2 and 4: masked secrets stay masked
                         // in the form, and a masked value posted back is kept.
                         preset: p.preset || (preset.id || ''),
-                        form: p.form || preset.form || 'key',
+                        form: form,
                         kind: p.kind === 'speech' ? 'speech' : 'chat',
                         url_as_typed: !!p.url_as_typed,
                         headerRows: Object.entries(p.headers || {}).map(([name, value]) => ({ name: name, value: value })),
@@ -1080,7 +1081,7 @@
          *  compute theirs). */
         providerNeedsAddress() {
             const form = this.hubEditingProvider.form || 'key';
-            return form !== 'google' && form !== 'bedrock';
+            return form !== 'google' && form !== 'bedrock' && form !== 'vertex_key';
         },
 
         addProviderHeader() {

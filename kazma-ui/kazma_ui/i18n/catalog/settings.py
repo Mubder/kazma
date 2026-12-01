@@ -2441,8 +2441,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The provider has no address.",
     },
     "settings.provider_check.key_refused": {
-        "ar": "رفض المزوّد هذا المفتاح.",
-        "en": "The provider refused this key.",
+        "ar": "رفض المزوّد المفتاح (HTTP 401).",
+        "en": "The provider refused the key (HTTP 401).",
+    },
+    "settings.provider_check.no_credit": {
+        "ar": "لا رصيد لهذا المفتاح. لا يجرب كاظمة Google AI Studio بدلًا منه (HTTP 402).",
+        "en": "This key has no credit left. Kazma does not try Google AI Studio instead (HTTP 402).",
+    },
+    "settings.provider_check.forbidden": {
+        "ar": "رفض المزوّد الإذن لهذا المفتاح (HTTP 403).",
+        "en": "The provider refused permission for this key (HTTP 403).",
     },
     "settings.provider_check.not_found": {
         "ar": "ليس لدى المزوّد هذا النموذج، أو أن العنوان خاطئ.",
@@ -5345,6 +5353,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.hub.adc_hint": {
         "ar": "يصادق بأمان عبر <strong>Application Default Credentials (ADC)</strong>. اترك معرّف المشروع فارغًا ليُحدَّد تلقائيًا من إعدادات gcloud المحلية.",
         "en": "Authenticates securely via <strong>Application Default Credentials (ADC)</strong>. Keep project ID empty to auto-resolve from local gcloud config.",
+    },
+    "settings.hub.vertex_key_hint": {
+        "ar": "يُحتسب على رصيد جوجل كلاود. المنطقة الافتراضية هي global. لا يستخدم كاظمة Google AI Studio لهذا المفتاح.",
+        "en": "Billed to your Google Cloud credits. Location defaults to global. Kazma does not use Google AI Studio for this key.",
     },
     "settings.hub.token_ph": {
         "ar": "رمز / مفتاح",

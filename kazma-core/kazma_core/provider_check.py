@@ -178,6 +178,26 @@ def credentials_problem(registry: Any, entry: dict[str, Any], key: str = "") -> 
         return None if (typed or chain) else "aws_credentials_required"
     if auth == "google" and str(entry.get("google_mode") or "") == "vertex_ai":
         return None if str(entry.get("project_id") or "").strip() else "project_required"
+    from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
+    if auth == GOOGLE_API_KEY_HEADER:
+        # A project and a key. The owner's environment may fill either
+        # (VERTEX_PROJECT_ID / VERTEX_API_KEY). A location that cannot be
+        # an address is the same refusal as a missing project: nothing is sent.
+        from kazma_core.providers import vertex_key_base_url, vertex_key_from_environment
+
+        env_key, env_project, env_location = vertex_key_from_environment()
+        project = str(entry.get("project_id") or "").strip() or env_project
+        location = str(entry.get("location") or "").strip() or env_location
+        if not vertex_key_base_url(project, location):
+            return "project_required"
+        if key_is_usable(coerce_api_key(key)) or key_is_usable(coerce_api_key(env_key)):
+            return None
+        if registry is not None and exact_row(registry, name) is not None:
+            _url, resolved = registry.resolve_provider_credentials(name)
+            if key_is_usable(coerce_api_key(resolved)):
+                return None
+        return "api_key_required"
     if key_is_usable(coerce_api_key(key)):
         return None
     if registry is not None and exact_row(registry, name) is not None:
@@ -256,7 +276,7 @@ def candidate_entry(
         resolved = coerce_api_key(resolved)
         key = resolved if key_is_usable(resolved) else ""
     form = str((preset or {}).get("form") or "key")
-    if not base and form not in ("google", "bedrock"):
+    if not base and form not in ("google", "bedrock", "vertex_key"):
         raise CandidateRefused("no_base_url", "The provider has no address.")
     if "ACCOUNT_ID" in base:
         raise CandidateRefused("url_placeholder", str((preset or {}).get("url_hint") or
@@ -267,9 +287,16 @@ def candidate_entry(
     if preset is not None and preset_id != pid.lower():
         entry["preset"] = preset_id
     entry.setdefault("display_name", str((preset or {}).get("name") or pid))
+    from kazma_core.providers import prepare_vertex_key_entry
+
+    # The address is computed here, so a typed AI Studio URL is not kept
+    # and the check below sees the project the owner's environment filled.
+    prepare_vertex_key_entry(entry)
     _refuse_fields(entry, stored)
     # Moved: the stored key is not this address's, so it cannot count.
-    problem = credentials_problem(None if moved else registry, entry, key)
+    problem = credentials_problem(
+        None if moved else registry, entry, str(entry.get("api_key") or key),
+    )
     if problem is not None:
         _refuse_credentials(problem, registry, pid, stored=stored is not None, moved=moved)
     if entry.get("url_as_typed") and base:
@@ -309,7 +336,9 @@ CHECK_MAX_TOKENS = 160
 #: What a failed check says, by what failed: a code the pages word in their
 #: language, and the HTTP status -- never the provider's reply text, which can
 #: carry what an internal proxy or error page holds (the Test route's rule).
-_STATUS_CODES = {401: "key_refused", 403: "key_refused", 404: "not_found", 429: "rate_limited"}
+_STATUS_CODES = {
+    401: "key_refused", 402: "no_credit", 403: "forbidden", 404: "not_found", 429: "rate_limited",
+}
 
 
 def _check_error(exc: BaseException) -> tuple[str, str]:
@@ -330,6 +359,8 @@ def _check_error(exc: BaseException) -> tuple[str, str]:
         code = _STATUS_CODES.get(status) or ("provider_error" if status >= 500 else "request_refused")
         words = {
             "key_refused": "The provider refused the key",
+            "no_credit": "This key has no credit left. Kazma does not try Google AI Studio instead",
+            "forbidden": "The provider refused permission for this key",
             "not_found": "The provider has no such model, or the address is wrong",
             "rate_limited": "The provider is limiting how often it may be called",
             "provider_error": "The provider failed to answer",
@@ -362,7 +393,9 @@ async def check_model(
     from kazma_core.bounded_cancel import wait_for_bounded
     from kazma_core.llm_provider import LLMConfig, LLMError
     from kazma_core.provider_adapters import build_client
+    from kazma_core.providers import prepare_vertex_key_entry
 
+    prepare_vertex_key_entry(entry)
     config = LLMConfig.from_dict({
         "base_url": str(entry.get("base_url") or ""),
         "api_key": str(entry.get("api_key") or ""),

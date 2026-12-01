@@ -178,6 +178,12 @@ def _identity_of(entry: dict[str, Any]) -> tuple[str, ...] | None:
             project = str(entry.get("project_id") or "").strip().lower()
             return (style, kind, project, str(entry.get("location") or "").lower()) if project else None
         return (style, kind, address_of(base)) if base else (style, kind, "ai_studio")
+    if preset == "vertex_key" or str(_preset_of(entry).get("form") or "") == "vertex_key":
+        project = str(entry.get("project_id") or "").strip().lower()
+        if not project:
+            return None
+        location = str(entry.get("location") or "").strip().lower() or "global"
+        return ("vertex_key", kind, project, location)
     if not base:
         return None
     if style == "azure":

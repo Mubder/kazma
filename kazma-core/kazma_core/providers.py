@@ -15,12 +15,14 @@ Each entry says:
 * ``api_style`` -- the wire format the client speaks (``openai``,
   ``anthropic``, ``azure``, ``bedrock``, ``google``);
 * ``auth`` -- how it signs in: ``bearer``, ``x-api-key``, ``api-key``,
-  ``aws`` (SigV4), ``google`` (an AI Studio key or Vertex credentials) or
+  ``aws`` (SigV4), ``google`` (an AI Studio key or Vertex credentials),
+  ``x-goog-api-key`` (a Google Agent Platform key, that header only) or
   ``none``; ``auth_header`` is the older spelling, kept for readers of it;
 * ``form`` -- which fields the Settings dialog asks for: ``key`` (an address
   and a key), ``azure`` (endpoint, key, API version, deployment),
   ``bedrock`` (region and AWS keys), ``google`` (AI Studio key, or Vertex
-  project and region), ``local`` (an address, no key);
+  project and region), ``vertex_key`` (an Agent Platform key, a project and
+  a location), ``local`` (an address, no key);
 * ``kind`` -- ``chat``, or ``speech`` for a speech-to-text service (kept out
   of every chat model list);
 * ``local`` -- a server on this computer or network (no key, no cost);
@@ -34,31 +36,45 @@ both.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
 __all__ = [
     "GEMINI_MODELS",
+    "GOOGLE_API_KEY_HEADER",
     "PROVIDER_PRESETS",
     "RETIRED_PRESET_URLS",
+    "apply_auth_headers",
     "catalog",
     "default_model_for",
     "env_key_for",
     "get_base_url",
     "get_preset",
+    "google_model_id",
     "is_local_preset",
     "is_speech_provider",
+    "is_vertex_key",
     "list_providers",
+    "prepare_vertex_key_entry",
+    "vertex_key_base_url",
+    "vertex_key_from_environment",
+    "vertex_key_models",
 ]
 
 # Well-known Gemini models available via Vertex AI.
 # These are hardcoded because Vertex AI does not expose a static /models
 # REST endpoint -- the base URL is computed dynamically per project/location.
 GEMINI_MODELS: list[str] = [
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
     "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
 ]
+
+#: Google's Agent Platform key travels in this header and in no other.
+#: ``Authorization: Bearer`` is refused (401, expected an OAuth token).
+GOOGLE_API_KEY_HEADER = "x-goog-api-key"
 
 
 #: A preset's earlier address, by preset: a stored row still on it is moved
@@ -73,7 +89,7 @@ def _p(name: str, base_url: str, docs: str = "", *, api_style: str = "openai", a
        form: str = "key", kind: str = "chat", local: bool = False, default_model: str = "",
        models_endpoint: str = "/models", url_hint: str = "") -> dict[str, Any]:
     header = {"bearer": "Bearer", "x-api-key": "x-api-key", "api-key": "api-key", "aws": "Bearer",
-              "google": "Bearer", "none": ""}[auth]
+              "google": "Bearer", "x-goog-api-key": GOOGLE_API_KEY_HEADER, "none": ""}[auth]
     return {
         "name": name, "base_url": base_url, "docs": docs, "api_style": api_style, "auth": auth,
         "auth_header": header, "form": form, "kind": kind, "local": local,
@@ -89,6 +105,13 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
                     api_style="anthropic", auth="x-api-key", default_model="claude-sonnet-5-5"),
     "google": _p("Google Gemini", "", "https://aistudio.google.com/apikey", api_style="google",
                  auth="google", form="google", default_model="gemini-2.5-flash", models_endpoint=""),
+    # Measured 2026-12-01: an AQ. key is accepted on this OpenAI-compatible
+    # address only in x-goog-api-key. Bearer is 401. The same key on AI Studio
+    # is 402 (no prepaid balance) — this preset never calls that host.
+    "vertex_key": _p("Google Agent Platform (API key)", "",
+                     "https://console.cloud.google.com/apis/credentials",
+                     auth="x-goog-api-key", form="vertex_key",
+                     default_model="google/gemini-2.5-flash", models_endpoint=""),
     "deepseek": _p("DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys",
                    default_model="deepseek-chat"),
     "xai": _p("xAI / Grok", "https://api.x.ai/v1", "https://console.x.ai", default_model="grok-4"),
@@ -220,6 +243,119 @@ def get_base_url(provider: str) -> str:
     """Get the default base URL for a provider, or empty string."""
     preset = PROVIDER_PRESETS.get(provider)
     return preset["base_url"] if preset else ""
+
+
+def apply_auth_headers(headers: dict[str, str], auth_header: str, api_key: str) -> dict[str, str]:
+    """Put *api_key* on *headers* the way *auth_header* declares. One copy.
+
+    Bearer (and an empty scheme) is ``Authorization``. Any other scheme is
+    that header's name. ``x-api-key`` also sets ``anthropic-version`` when
+    the caller has not. ``x-goog-api-key`` removes ``Authorization``,
+    including one a row's own header added: Google refuses that header.
+    """
+    scheme = str(auth_header or "Bearer")
+    key = str(api_key or "")
+    if scheme in ("", "Bearer"):
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+    if key:
+        headers[scheme] = key
+    if scheme == "x-api-key":
+        headers.setdefault("anthropic-version", "2023-06-01")
+    if scheme == GOOGLE_API_KEY_HEADER:
+        for name in [n for n in headers if n.lower() == "authorization"]:
+            del headers[name]
+    return headers
+
+
+def google_model_id(model: str) -> str:
+    """``google/<model>``, once. An id that already has the prefix stays."""
+    text = str(model or "").strip()
+    if not text or text.startswith("google/"):
+        return text
+    return "google/" + text
+
+
+def vertex_key_models() -> list[str]:
+    """The Agent Platform list: the Vertex models, each prefixed once."""
+    return [google_model_id(model) for model in GEMINI_MODELS]
+
+
+def is_vertex_key(preset_or_entry: Any) -> bool:
+    """True for the Google Agent Platform (API key) preset, or a row of it."""
+    if isinstance(preset_or_entry, str):
+        pid = preset_or_entry.strip().lower()
+    elif isinstance(preset_or_entry, Mapping):
+        pid = str(preset_or_entry.get("preset") or preset_or_entry.get("name") or "").strip().lower()
+    else:
+        return False
+    if pid == "vertex_key":
+        return True
+    return (PROVIDER_PRESETS.get(pid) or {}).get("auth") == "x-goog-api-key"
+
+
+def vertex_key_base_url(project: str, location: str = "") -> str:
+    """The OpenAI-compatible Agent Platform address for *project* and *location*.
+
+    ``global`` (the default) is ``aiplatform.googleapis.com``. A region is
+    ``{location}-aiplatform.googleapis.com``. The project and the location
+    must match the setup fields' patterns, so a location cannot change the
+    host. ``""`` when they do not: this never returns the AI Studio host.
+    """
+    from kazma_core.provider_setup import _field_ok
+
+    project_id = str(project or "").strip()
+    region = str(location or "").strip() or "global"
+    if not _field_ok("project_id", project_id) or not _field_ok("location", region):
+        return ""
+    if region == "global":
+        host = "https://aiplatform.googleapis.com"
+    else:
+        host = f"https://{region}-aiplatform.googleapis.com"
+    return f"{host}/v1/projects/{project_id}/locations/{region}/endpoints/openapi"
+
+
+def vertex_key_from_environment() -> tuple[str, str, str]:
+    """``(api_key, project_id, location)`` from the owner's process environment.
+
+    The only read of ``VERTEX_API_KEY``, ``VERTEX_PROJECT_ID`` and
+    ``VERTEX_LOCATION``. Another space gets empty strings
+    (:func:`kazma_core.spaces.connected_accounts.owners_environment`).
+    """
+    from kazma_core.spaces.connected_accounts import owners_environment
+
+    return (
+        owners_environment("VERTEX_API_KEY").strip(),
+        owners_environment("VERTEX_PROJECT_ID").strip(),
+        owners_environment("VERTEX_LOCATION").strip(),
+    )
+
+
+def prepare_vertex_key_entry(entry: dict[str, Any]) -> bool:
+    """Fill a Google Agent Platform row and set its address. False for any
+    other row (left untouched).
+
+    Blanks come from the owner's environment. The location defaults to
+    ``global``. The address is always the one :func:`vertex_key_base_url`
+    builds: a stored address is not kept, so this preset cannot be pointed
+    at AI Studio.
+    """
+    if not is_vertex_key(entry):
+        return False
+    env_key, env_project, env_location = vertex_key_from_environment()
+    if not str(entry.get("api_key") or "").strip() and env_key:
+        entry["api_key"] = env_key
+    if not str(entry.get("project_id") or "").strip() and env_project:
+        entry["project_id"] = env_project
+    if not str(entry.get("location") or "").strip():
+        entry["location"] = env_location or "global"
+    entry["base_url"] = vertex_key_base_url(
+        str(entry.get("project_id") or ""), str(entry.get("location") or ""),
+    )
+    if not str(entry.get("preset") or "").strip():
+        entry["preset"] = "vertex_key"
+    return True
 
 
 # ══════════════════════════════════════════════════════════════════════════

@@ -4,12 +4,16 @@
 The rest of the plan in §60, done the same day.
 
 **Stage 2: one provider list, kept as data** (`kazma_core/providers.py`).
-- **The catalog is the one list.** `PROVIDER_PRESETS` is it: 35 providers,
-  each with `api_style`, `auth`, `form`, `kind`, `local`, `default_model`,
-  `models_endpoint` and `url_hint`. `capabilities()`, `DEFAULT_MODEL_FOR`,
-  the setup guide (`_guided`, `_LOCAL`) and `provider_check.LOCAL_NAMES` read
-  it. The Settings dialog reads `GET /api/providers/catalog`; the page's own
-  ten presets (`providers.js` `PRESETS`) are gone.
+- **The catalog is the one list.** `PROVIDER_PRESETS` is it: 35 providers
+  on 2026-11-08, each with `api_style`, `auth`, `form`, `kind`, `local`,
+  `default_model`, `models_endpoint` and `url_hint`. `capabilities()`,
+  `DEFAULT_MODEL_FOR`, the setup guide (`_guided`, `_LOCAL`) and
+  `provider_check.LOCAL_NAMES` read it. The Settings dialog reads
+  `GET /api/providers/catalog`; the page's own ten presets
+  (`providers.js` `PRESETS`) are gone. `vertex_key` (Google Agent
+  Platform, an API key) was added 2026-12-01: OpenAI wire, the key only
+  in `x-goog-api-key`, the address built from the project and the
+  location (default `global`). It does not call Google AI Studio.
 - **Seeding.** Only the presets an install had before are seeded as rows
   (`model_registry_store.SEEDED_PRESETS`). The new ones are offered by the
   dialog and the guide.
@@ -34,7 +38,10 @@ The rest of the plan in §60, done the same day.
   check adds the address it is checking.
 - **One rule for whether a provider has what its sign-in needs**
   (`provider_check.credentials_problem`): a key, Bedrock's AWS keys or the
-  AWS chain, a Vertex project, or nothing for this network. The check, the
+  AWS chain, a Vertex project, a Google Agent Platform key and project
+  (the owner's `VERTEX_API_KEY` / `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`
+  may fill them; another space's work does not read those), or nothing
+  for this network. The check, the
   save, the toggle (`_can_be_called`), the backup (`failover_backup._usable`),
   the pickers and the background check all use it.
 - **Speech is not chat** (`models/modality.row_is_speech`). A row whose
