@@ -443,3 +443,17 @@ four injected were noise.
   (`predicate_vocabulary`) and told to reuse them, and to skip one run's
   status and internal ids. Measured and gated in
   `tests/test_memory_predicate_names.py`.
+
+- **Recall keeps the fence** (2026-12-01, the memory poisoning fix and its
+  review). `recall.mark_outside` reads each recalled episode's stamp (and its
+  joined follow-ups'), and each summary's or roll-up's through
+  `memory_summary_sources`; a read that fails marks them all. Every renderer
+  of memory for a model asks one tag decision, `outside_source.memory_tag` /
+  `tagged`: the block's `_line`, `memory_search`, `memory_list`,
+  `memory_read` (every page), `recall.search` (compaction, the Soul's
+  lessons), the past chats' excerpt. A stamped turn or summary carries
+  `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
+  `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
+  shown as a labelled quotation (`quote_outside`, in the display builders).
+  Gates: `tests/test_memory_outside_route.py` (`RENDERERS_DECLARED`: a new
+  renderer is tagged or declared), `tests/test_memory_outside_source.py`.

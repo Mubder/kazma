@@ -349,7 +349,71 @@ def recall(
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id)
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
+        mark_outside(result, conn=conn)
     return result
+
+
+#: An episode stamped with outside sources, or whose question holds a data
+#: fence (``outside_source.episode_sources``), decided in the statement: the
+#: question is never read out of the database for it.
+_STAMPED_SQL = ("(COALESCE(json_array_length(CASE WHEN json_valid(metadata_json) THEN "
+                "json_extract(metadata_json, '$.outside') END), 0) > 0 "
+                "OR instr(COALESCE(user_text, ''), '<kazma:data source=\"') > 0)")
+
+
+def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None) -> None:
+    """Flag each recalled episode whose turn read outside text, and each
+    summary or roll-up written from one (``metadata["outside"]``), from what
+    the episodes were stamped with when they were written
+    (``outside_source.episode_sources``; the poisoning fix's review, H1). A
+    read that fails flags every episode and summary: a recalled memory of
+    unknown provenance is treated as outside, never as the user's."""
+    episodes = [h for h in result.episodes if h.id]
+    summaries = [h for h in result.summaries if h.id]
+    if not (episodes or summaries):
+        return
+    own = conn is None
+    try:
+        if own:
+            from kazma_core.paths import primary_memory_db
+
+            conn = _connect_existing(primary_memory_db())
+            if conn is None:
+                return
+        stamped: set[str] = set()
+        # A line's own turn and the follow-ups joined to it (_with_neighbours).
+        ids = list(dict.fromkeys([h.id for h in episodes]
+                                 + [str(j) for h in episodes for j in ((h.metadata or {}).get("joined") or [])]))
+        if ids:
+            for row in conn.execute(
+                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))}) AND {_STAMPED_SQL}",  # nosec B608
+                    ids):
+                stamped.add(str(row[0]))
+        sids = [h.id for h in summaries]
+        outside_summaries: set[str] = set()
+        if sids:
+            for row in conn.execute(
+                    "SELECT DISTINCT src.summary_id FROM memory_summary_sources src "  # nosec B608 - '?' only
+                    "JOIN episodes e ON e.id = src.episode_id "
+                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))}) "
+                    f"AND {_STAMPED_SQL.replace('metadata_json', 'e.metadata_json').replace('user_text', 'e.user_text')}",
+                    sids):
+                outside_summaries.add(str(row[0]))
+    except sqlite3.Error:
+        logger.warning("[recall] could not read where the recalled memories came from: all are marked "
+                       "as from outside", exc_info=True)
+        stamped = {h.id for h in episodes}
+        outside_summaries = {h.id for h in summaries}
+    finally:
+        if own and conn is not None:
+            conn.close()
+    for hit in episodes:
+        joined = {str(j) for j in ((hit.metadata or {}).get("joined") or [])}
+        if hit.id in stamped or joined & stamped:
+            hit.metadata["outside"] = True
+    for hit in summaries:
+        if hit.id in outside_summaries:
+            hit.metadata["outside"] = True
 
 
 def _roomy(hit: RecallHit) -> bool:
@@ -1208,13 +1272,22 @@ def _shown(user_text: Any, assistant_text: Any, summary_text: Any, *, compact: b
                                    answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE)
     else:
         text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, **({"more": more} if more else {})}
+    return {"display": text, **({"more": more} if more else {}), **_outside_flag(user_text)}
+
+
+def _outside_flag(user_text: Any) -> dict[str, Any]:
+    """``{"outside": True}`` for an episode whose question holds outside text
+    (a page, a file, a forward: ``memory.outside_source``): its line in the
+    block is tagged, whatever part of it the line shows."""
+    from kazma_core.memory.outside_source import holds_outside
+
+    return {"outside": True} if holds_outside(user_text) else {}
 
 
 def _candidate_shown(user_text: Any, assistant_text: Any, summary_text: Any) -> dict[str, Any]:
     """:func:`_shown` as a :class:`_Candidate`'s fields."""
     text, more = display_parts(user_text, assistant_text, summary_text)
-    return {"display": text, "more": more}
+    return {"display": text, "more": more, "outside": bool(_outside_flag(user_text))}
 
 
 def _state_episode_texts(row: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1799,12 +1872,18 @@ def search_with_status(
     hits = list(result.beliefs) + list(result.episodes)
     if kind:
         hits = [h for h in hits if h.kind == kind]
+    from kazma_core.memory.outside_source import tagged
+
     for h in hits[:limit]:
         source_layer = f"v2:{h.kind}:{h.source}" if h.source else f"v2:{h.kind}"
+        # Where it came from, before the text: compaction and the Soul's
+        # lessons read this (memory.outside_source's one tag decision).
+        shown = tagged(shown_text(h), kind=h.kind, method=(h.metadata or {}).get("extraction_method"),
+                       outside=bool((h.metadata or {}).get("outside")))
         out.append({
             "id": h.id,
-            "content": shown_text(h),
-            "text": shown_text(h),  # alias for retrieve_memories fallback
+            "content": shown,
+            "text": shown,  # alias for retrieve_memories fallback
             "score": h.score,
             "source_layer": source_layer,
             "metadata": dict(h.metadata),
@@ -2881,6 +2960,7 @@ class _Candidate:
     read: str = ""  # what the reranker reads of it (W3), when it differs from what it is shown
     stretch: str = ""  # a passage that brought it (W3): the reranker reads it too
     stretch_at: tuple[str, int, int] | None = None  # (side, start, stop) of that passage
+    outside: bool = False  # an episode whose question quotes outside text (memory.outside_source)
 
 
 def _question_background(dense_scores: Iterable[float], *, kind: str = "episode") -> float:
@@ -3145,6 +3225,7 @@ def _evidence_hits(
                 "at": cand.created_at,
                 **({"display": cand.display} if cand.display else {}),
                 **({"more": cand.more} if cand.more else {}),
+                **({"outside": True} if cand.outside else {}),
                 **({"relevance": round(relevance[cand.id], 4)} if cand.id in relevance else {}),
                 # The passage the reranker read it by: the stretch the block
                 # shows (W1b).
@@ -4515,11 +4596,27 @@ def _reading_tag(hit: RecallHit) -> str:
     if method in USER_SOURCES:
         return ""
     from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.outside_source import OUTSIDE_FACT_TAG_AR, OUTSIDE_FACT_TAG_EN, OUTSIDE_TEXT
 
     arabic = is_rtl_dominant(str((hit.metadata or {}).get("object") or shown_text(hit)))
+    if method == OUTSIDE_TEXT:
+        return OUTSIDE_FACT_TAG_AR if arabic else OUTSIDE_FACT_TAG_EN
     if not method:
         return UNKNOWN_SOURCE_TAG_AR if arabic else UNKNOWN_SOURCE_TAG_EN
     return READING_TAG_AR if arabic else READING_TAG_EN
+
+
+def _outside_line_tag(hit: RecallHit, shown: str) -> str:
+    """The tag of a recalled turn or summary that read outside text (its
+    stamp, marked by :func:`mark_outside`, or a fence in its question), else
+    "": ``outside_source.memory_tag``, before the value, so a clipped line
+    keeps it (the memory poisoning fix, 2026-12-01)."""
+    from kazma_core.memory.outside_source import holds_outside, memory_tag
+
+    md = hit.metadata or {}
+    sides = md.get("sides") or ()
+    outside = bool(md.get("outside") or (sides and holds_outside(sides[0])) or holds_outside(hit.content))
+    return memory_tag(kind=hit.kind, outside=outside, text=shown)
 
 
 def _day_read_tag(hit: RecallHit) -> str:
@@ -4640,7 +4737,7 @@ def format_recall_block(
             # ids of the turns joined to it.
             shown = f"{shown} {_ID_NOTE.format(id=', '.join([h.id, *((h.metadata or {}).get('joined') or [])]))}"
         shown = _dated_line(h, shown)
-        tag = _reading_tag(h)
+        tag = _reading_tag(h) or _outside_line_tag(h, shown)
         if tag:
             # Before the value, where nothing the value holds can push it away.
             shown = f"{tag} {shown}"

@@ -163,7 +163,7 @@ def list_memories(
             where.append(clause)
             params.extend(likes)
         turns = conn.execute(
-            "SELECT id, user_text, assistant_text, summary_text, created_at, "
+            "SELECT id, user_text, assistant_text, summary_text, created_at, metadata_json, "
             "json_extract(metadata_json, '$.said_by') AS said_by FROM episodes "
             f"WHERE {' AND '.join(where)} ORDER BY created_at DESC",  # nosec B608 - fixed clauses, '?' placeholders
             params,
@@ -172,6 +172,7 @@ def list_memories(
         if own:
             conn.close()
     from kazma_core.memory.fact_days import today as day_now
+    from kazma_core.memory.outside_source import episode_sources, tagged
     from kazma_core.memory.recall import _event_label
 
     today = day_now(now, zone).isoformat()
@@ -182,7 +183,9 @@ def list_memories(
         held = _event_label(_event_of(f), today) or _day(f["valid_from"], zone)
         if f["valid_until"] is not None:
             held = f"{held} to {_day(f['valid_until'], zone)}"
-        lines.append({"kind": "fact", "id": str(f["id"]), "date": held, "text": " ".join(text.split())})
+        # Where it came from (memory.outside_source, the one tag decision).
+        text = tagged(" ".join(text.split()), kind="belief", method=f["extraction_method"])
+        lines.append({"kind": "fact", "id": str(f["id"]), "date": held, "text": text})
     for r in turns:
         shown, _more = display_parts(r["user_text"], r["assistant_text"], r["summary_text"],
                                      question_max=LIST_SHOW_QUESTION, answer_max=LIST_SHOW_ANSWER,
@@ -190,6 +193,7 @@ def list_memories(
         name = people.shown_author(r["said_by"], asker) if people.shared else None
         if name and shown.startswith("User: "):
             shown = f"{name}: {shown[len('User: '):]}"
+        shown = tagged(shown, kind="episode", outside=bool(episode_sources(r["metadata_json"], r["user_text"])))
         lines.append({"kind": "conversation", "id": str(r["id"]), "date": _day(r["created_at"], zone),
                       "text": shown})
     start = max(0, int(offset or 0))
@@ -237,7 +241,8 @@ def _facts(conn: sqlite3.Connection, only: str | None, asked: word_search.Asked,
         where.append(clause)
         params.extend(likes)
     rows = conn.execute(
-        "SELECT id, subject, predicate, predicate_type, object, valid_from, valid_until, metadata_json FROM beliefs "
+        "SELECT id, subject, predicate, predicate_type, object, valid_from, valid_until, metadata_json, "
+        "extraction_method FROM beliefs "
         f"WHERE {' AND '.join(where)} ORDER BY valid_from DESC",  # nosec B608 - fixed clauses, '?' placeholders
         params,
     ).fetchall()

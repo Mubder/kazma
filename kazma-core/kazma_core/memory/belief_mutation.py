@@ -367,6 +367,11 @@ _DAY_SOURCES: contextvars.ContextVar[tuple[dict[str, Any] | None, dict[str, Any]
 _DAY_SURE: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_belief_day_sure", default=False)
 
 
+#: The trust of a fact read from outside text, under ``trust_weight_llm``'s
+#: default (0.60): a constant, not a setting.
+_OUTSIDE_TRUST = 0.5
+
+
 def _trust_weight(extraction_method: str, cfg: dict[str, Any] | None) -> float:
     """The ladder of ``memory.provenance``, as a weight."""
     v2 = (cfg or {}).get("v2") or {}
@@ -378,6 +383,10 @@ def _trust_weight(extraction_method: str, cfg: dict[str, Any] | None) -> float:
         return float(v2.get("trust_weight_tool", 0.85))
     if extraction_method == "agent_asserted":
         return float(v2.get("trust_weight_agent", 0.65))
+    if extraction_method == "outside_text":
+        # Read from text the user handed over (memory.outside_source): below
+        # the model's own reading of the user's words.
+        return _OUTSIDE_TRUST
     if extraction_method == "member_stated":
         # One member's words about another (Spaces S1-11, N34): a person's
         # word, but not theirs about themself.

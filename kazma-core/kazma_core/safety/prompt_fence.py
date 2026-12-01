@@ -33,6 +33,7 @@ __all__ = [
     "filter_injection",
     "format_untrusted_block",
     "fence_untrusted",
+    "fenced_parts",
     "holds_fence",
     "observation_text",
     "outside_fences",
@@ -509,6 +510,34 @@ def observation_text(text: str) -> str:
     return _replace_fences(text, lambda body: body)
 
 
+def fenced_parts(text: str | None) -> list[tuple[int, int, str, str]]:
+    """``(start, end, source, body)`` of each data fence in *text*, left to
+    right: the fence's source label as written (``web:<url>``,
+    ``document_attachment``, ``forwarded_message``...) and what it holds,
+    without the preamble. A fence cut off at the end of *text* (a bounded
+    read) is the last part, to the end, with what it holds after its BEGIN
+    line. Memory's reader of outside text (``memory.outside_source``)."""
+    body = str(text or "")
+    if "<kazma:data" not in body:
+        return []
+    out: list[tuple[int, int, str, str]] = []
+    pos = 0
+    for start, end, body_start, body_end in _fenced_blocks(body):
+        out.append((start, end, _fence_source_at(body, start), body[body_start:body_end]))
+        pos = end
+    cut = _FENCE_OPEN_RE.search(body, pos)
+    if cut is not None:
+        begin = body.find(_FENCE_BEGIN, cut.end())
+        rest = body[begin + len(_FENCE_BEGIN):] if begin >= 0 else ""
+        out.append((cut.start(), len(body), _fence_source_at(body, cut.start()), rest))
+    return out
+
+
+def _fence_source_at(text: str, start: int) -> str:
+    match = _FENCE_SOURCE_RE.match(text, start)
+    return match.group(1) if match else "unknown"
+
+
 def holds_fence(text: str | None) -> bool:
     """Whether *text* carries outside text: a data fence, which only the fence
     helpers write (a fetched page, a mail, a document, an MCP resource)."""
@@ -528,3 +557,4 @@ def outside_fences(text: str | None) -> str:
 
 
 _FENCE_OPEN_RE: re.Pattern[str] = re.compile(r"<kazma:data source=\"[^\"]*\" untrusted=\"true\">")
+_FENCE_SOURCE_RE: re.Pattern[str] = re.compile(r"<kazma:data source=\"([^\"]*)\" untrusted=\"true\">")

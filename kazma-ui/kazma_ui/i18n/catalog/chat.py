@@ -1311,6 +1311,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذا العنوان جاء من نص قرأه Kazma، لا منك ولا من نتيجة بحث: {host}",
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
     },
+    "chat.hitl_note_outside_memory": {
+        "ar": "ذاكرة Kazma في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
+        "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
+    },
     "chat.hitl_note_git_programs": {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
         "en": "This repository sets programs git runs for this command: {items}",

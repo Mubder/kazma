@@ -373,7 +373,8 @@ def test_the_web_catalog_says_what_the_table_says():
     from kazma_core.safety.card_notes import NOTE_TEXT
     from kazma_ui.i18n import TRANSLATIONS
 
-    keys = {"outside_fetch": "chat.hitl_note_outside_fetch", "git_programs": "chat.hitl_note_git_programs"}
+    keys = {"outside_fetch": "chat.hitl_note_outside_fetch", "git_programs": "chat.hitl_note_git_programs",
+            "outside_memory": "chat.hitl_note_outside_memory"}
     assert set(keys) == set(NOTE_TEXT)
     for code, key in keys.items():
         assert TRANSLATIONS[key] == NOTE_TEXT[code], key

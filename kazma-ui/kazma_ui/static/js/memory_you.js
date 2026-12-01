@@ -41,6 +41,7 @@
     you: ['memory.you.source_you', 'You said it'],
     reading: ['memory.you.source_reading', "Kazma's reading of a conversation"],
     agent: ['memory.you.source_agent', 'Kazma noted it'],
+    outside: ['memory.you.source_outside', 'Read from a page, file or message you shared'],
     tool: ['memory.you.source_tool', 'A tool reported it'],
     unknown: ['memory.you.source_unknown', 'Source unknown'],
   };

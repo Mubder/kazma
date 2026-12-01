@@ -4319,6 +4319,9 @@
       value = String(note.host || '');
       text = tiFmt('hitl_note_outside_fetch',
         'This address came from text Kazma read, not from you or a search result: {host}', { host: mark });
+    } else if (note.code === 'outside_memory') {
+      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_outside_memory',
+        "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.", {})) + '</p>';
     } else if (note.code === 'git_programs') {
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',

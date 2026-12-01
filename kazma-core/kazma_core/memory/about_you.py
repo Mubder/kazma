@@ -47,7 +47,8 @@ def _source_of(method: str | None) -> str:
     method = str(method or "")
     if method in USER_SOURCES:
         return "you"
-    return {"llm_inferred": "reading", "agent_asserted": "agent", "system_tool": "tool"}.get(method, "unknown")
+    return {"llm_inferred": "reading", "agent_asserted": "agent", "system_tool": "tool",
+            "outside_text": "outside"}.get(method, "unknown")
 
 
 def _whose(tenant_id: str, account: str | None) -> tuple[str, str] | None:
