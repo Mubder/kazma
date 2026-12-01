@@ -222,6 +222,12 @@ Three things to check (see [Troubleshooting §3](troubleshooting-and-workarounds
 2. Is the tool on the **right** danger list? (Three lists: yaml, `_EXTENDED_DANGER`, `classify_mcp_tool`.)
 3. Is `allow_headless_danger=True` set? (Should be `False` in production.)
 
+### Why does Kazma refuse to change its own code?
+
+Kazma's tools never change the code of the install the server runs from: its packages, scripts, tests, configuration templates and documents (everything its repository tracks), `.git`, its virtual environment and the caches a test run leaves. A file write, a patch, `shell_exec` (anything but a plain reader such as `cat`, `grep` or `git log`), `python_exec` on the host, the git tools, the test runner, the package installers, downloads and research saves all refuse such a path before they act, in English and Arabic, and say where the work belongs: the developer's own checkout, then a deploy. Reading Kazma's code is still fine. Programs that look upward for their project are judged by what they find: from Kazma's default sandbox (`kazma-data/workspace`, inside the install folder) `git`, `uv`, `pytest` and `ruff` would otherwise reach the install itself. On 2026-12-01 the agent fixed a real bug by editing its running install and running pytest there; the changed files and the folders the run left stopped every deploy.
+
+Your own files in the install folder (notes, research, downloads), the data folder and Kazma's home are not its code. A workspace that is the install folder keeps working on them; a projects folder of its own outside the install is the better home for a workspace. To let Kazma change its own install anyway, turn on **Settings → Safety → Let Kazma change its own install** (admin only, off by default). A change then goes through only when you approve it on its own card in a chat, each time; a YOLO window, a standing grant, approvals turned off, or a card from the IDE, the swarm board or `kazma mcp` never lets one through.
+
 ### Do I need `KAZMA_SECRET`?
 
 **Yes** for any non-localhost deployment. It protects `/api/approve`. Without it, approval endpoints are unauthenticated. `kazma serve` only binds `0.0.0.0` when it's set.

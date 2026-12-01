@@ -298,7 +298,7 @@ class PathAccessResult:
     allowed: bool
     reason: str
     mode: AccessMode
-    via: str  # workspace | durable | session | absolute | denied | store | git
+    via: str  # workspace | durable | session | absolute | denied | store | git | install
     resolved: str
     workspace: str
     grant_path: str | None = None
@@ -333,10 +333,11 @@ def denied_message(
             f"  this space's files: {res.workspace}\n"
             "Use a path inside this space's files (a relative path means that folder)."
         )
-    if res.via in ("store", "git"):
-        # A path grant cannot open a Kazma store (rule 0 sits before the
-        # grants), so offering request_path_access here would only buy a
-        # useless approval. Say what the store is and which tool reads it.
+    if res.via in ("store", "git", "install"):
+        # A path grant cannot open a Kazma store or change Kazma's install
+        # (rules 0 and 0a sit before the grants), so offering
+        # request_path_access here would only buy a useless approval. Say
+        # what the file is and where the work belongs.
         return f"Safety: {res.reason}"
     action = "read" if mode == "read" else "write/modify"
     return (
@@ -557,6 +558,26 @@ def check_path_access(
             resolved=str(resolved),
             workspace=str(workspace),
         )
+
+    # 0a) Kazma's own install is never changed by a file tool (live
+    #     2026-12-01: the agent edited relative_time.py and authorize.py in
+    #     its running install and every deploy stopped). Before the ladder,
+    #     like the stores: no workspace, grant or escape hatch reaches it.
+    #     Reads stay open. The owner's switch lets a call approved on its
+    #     own card through (safety/install_edits).
+    if need == "write":
+        from kazma_core.safety.install_edits import install_refusal
+
+        refused = install_refusal(resolved, door="file tools")
+        if refused:
+            return PathAccessResult(
+                allowed=False,
+                reason=refused,
+                mode=need,
+                via="install",
+                resolved=str(resolved),
+                workspace=str(workspace),
+            )
 
     # 0b) A sandboxed space (Spaces S1-19): its own folder, and nothing
     #     else -- no extra folder of the machine, no path grant, no escape

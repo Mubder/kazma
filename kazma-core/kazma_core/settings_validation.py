@@ -555,6 +555,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     )
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY, validate_runbooks
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
     from kazma_core.a2a_protocol import ENABLED_KEY as A2A_ENABLED_KEY
     from kazma_core.support.problem_report import REPORT_URL_KEY
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
@@ -566,6 +567,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         # The scheduler's bounds (Scheduled audit SCH-E06, E14, S05).
         **{key: (_cron_bound(key), None) for key in SETTING_BOUNDS},
         FIRE_WITHOUT_HITL_KEY: (_strict_bool, None),
+        INSTALL_EDITS_KEY: (_strict_bool, "safety"),
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
         RETENTION_KEY: (_checkpoint_retention, "system"),

@@ -291,6 +291,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "عند التفعيل تُحفظ تحسينات الموجّه حتى تؤكدها أو ترفضها هنا. يُفعَّل تلقائياً في وضع الإنتاج / متعدد المستخدمين.",
         "en": "When on, supervisor Soul refinements wait here until you confirm or reject. Auto-on in production / multi-user.",
     },
+    "settings.install_edits_allowed": {
+        "ar": "السماح لـ Kazma بتغيير تثبيته",
+        "en": "Let Kazma change its own install",
+    },
+    "settings.install_edits_allowed_hint": {
+        "ar": "معطّل افتراضياً: لا تغيّر أدوات Kazma شيفرة التثبيت العامل ولا تشغّل عليها اختبارات أو أدوات بناء، فالتغيير مكانه نسخة المطوّر الخاصة ثم النشر. عند التفعيل لا يمرّ تغيير إلا إذا وافقت عليه ببطاقته الخاصة في المحادثة، كل مرة. لا تمرّره نافذة YOLO ولا إذن دائم ولا تعطيل الموافقات ولا بطاقة من بيئة التطوير أو لوحة السرب أو kazma mcp، وتبقى الأدوات التي لا تسأل (حفظ صفحة ويب والتنزيلات والبحث) مرفوضة فيه.",
+        "en": "Off by default: Kazma's tools do not change the running install's code or run tests or builds against it; such work belongs in the developer's own checkout, then a deploy. When on, a change goes through only when you approve it on its own card in a chat, each time. A YOLO window, a standing grant, approvals off, or a card from the IDE, the swarm board or kazma mcp never lets one through, and tools that do not ask (saving a web page, downloads, research) stay refused there.",
+    },
     "settings.soul_pending": {
         "ar": "دلتا الروح بانتظار التأكيد",
         "en": "Pending Soul deltas",

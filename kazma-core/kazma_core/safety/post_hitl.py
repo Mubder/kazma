@@ -231,6 +231,11 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
         "WINDIR": os.environ.get("WINDIR") or "",
     }
     env = {k: v for k, v in env.items() if v}
+    # git started in the default workspace inside the checkout never climbs
+    # into Kazma's own repository (safety/install_edits).
+    from kazma_core.safety.install_edits import with_git_ceiling
+
+    env = with_git_ceiling(env)
     # Outside the owner's space a shell's git signs in with none of the
     # machine's credentials (S2-12 review, finding 2): ssh reads its keys
     # from the account's own home whatever HOME says, Windows' agent needs no

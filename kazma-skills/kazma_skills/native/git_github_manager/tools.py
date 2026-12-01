@@ -322,6 +322,18 @@ def _kazma_file_to_stage(cwd: Any, files: list[str] | None) -> str | None:
     return None
 
 
+async def _refuse_in_install(cwd: Any, door: str) -> None:
+    """Refuse, before anything runs, a git tool whose repository is Kazma's
+    own install (``safety/install_edits``; live 2026-12-01): the one git
+    reaches by walking up from the workspace, so the default workspace
+    inside the checkout (``kazma-data/workspace``) does not lead there. A
+    commit, a pull, a merge or a checkout there changes the install's tree
+    or history, and a push publishes what was changed there."""
+    from kazma_core.safety.install_edits import refuse_reached_install
+
+    await asyncio.to_thread(refuse_reached_install, "git", cwd, door=door, tool=door)
+
+
 async def git_commit(message: str, files: list[str] | None = None) -> str:
     """Commit modified or untracked files with a detailed commit message.
 
@@ -333,6 +345,7 @@ async def git_commit(message: str, files: list[str] | None = None) -> str:
     from kazma_core.security import git_auth
 
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_commit")
     # Before anything is staged: git add would put one of Kazma's own files
     # (restic.pass is not in Kazma's .gitignore) into the index and the
     # commit, where git_diff / git_log print it (2026-11 review).
@@ -447,6 +460,7 @@ async def _git_sync(action: str = "pull", branch: str | None = None, remote: str
     cwd = await asyncio.to_thread(_get_workspace)
     if action not in ("push", "pull"):
         return "Invalid action. Use 'push' or 'pull'."
+    await _refuse_in_install(cwd, f"git_{action}")
     # Both reach git's argv: a branch "--receive-pack=<cmd>" ran a program,
     # and a URL as the remote pushed the repository there (2026-11-10 audit).
     branch = _checked_ref(branch, "branch", optional=True)
@@ -931,6 +945,7 @@ async def git_checkout(branch: str, create: bool = False) -> str:
     # refused; "--" ends the arguments, so the name is never taken for a path.
     branch = _checked_ref(branch, "branch")
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_checkout")
     if not create:
         # The branch's files are written, an ignored one too: never one of
         # Kazma's own (safety/git_tree_writes). A new branch writes nothing.
@@ -957,6 +972,7 @@ async def git_merge(source_branch: str) -> str:
     """Merge a branch into the currently active local branch."""
     source_branch = _checked_ref(source_branch, "branch")
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_merge")
     from kazma_core.safety.git_tree_writes import git_command_refusal
 
     refused = await asyncio.to_thread(git_command_refusal, ["merge", "--", source_branch], cwd)
