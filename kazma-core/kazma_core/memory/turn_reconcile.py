@@ -101,9 +101,11 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
     last_question = ""
     when: float | None = None
     author: str | None = None
+    start = 0
     for end in range(1, len(msgs) + 1):
         msg = msgs[end - 1]
         if msg.get("role") == "user":
+            start = end - 1
             index += 1
             last_question = message_text(msg.get("content"))
             when = epoch_of(msg.get("ts"))
@@ -111,9 +113,10 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
         closes = end == len(msgs) or msgs[end].get("role") == "user"
         if not (index and closes and last_question):
             continue  # no question yet, mid-turn, or an attachment-only message
-        question, answer = extract_turn_texts(msgs[:end])
+        question, answer = extract_turn_texts(msgs[start:end])  # the turn alone: linear
         if question and not question.startswith("/"):
-            out.append((index, question, answer, when, author, turn_sources(msgs[:end])))
+            # Only this turn's messages (its user message on): its own stamp.
+            out.append((index, question, answer, when, author, turn_sources(msgs[start:end])))
     return out
 
 
@@ -285,21 +288,24 @@ def _extract_facts(
                               "facts_done": False, "fact_attempts": attempts, "facts_set_aside": 0}
     rows = conn.execute(
         """SELECT rowid, id, session_id, turn_number, user_text, assistant_text, tenant_id,
-                  created_at, json_extract(metadata_json, '$.said_by')
+                  created_at, json_extract(metadata_json, '$.said_by'), metadata_json
            FROM episodes
            WHERE rowid > ? AND json_extract(metadata_json, '$.source') = 'turn_reconcile'
            ORDER BY rowid LIMIT ?""",
         (after_rowid, _DEEP_PER_PASS),
     ).fetchall()
-    for rowid, episode_id, session, turn, user, answer, tenant, at, said_by in rows:
+    from kazma_core.memory.outside_source import episode_sources
+
+    for rowid, episode_id, session, turn, user, answer, tenant, at, said_by, meta in rows:
         if time.monotonic() >= deadline:
             return report
         messages = [{"role": "user", "content": user or ""}]
         if answer:
             messages.append({"role": "assistant", "content": answer})
         try:
+            # The turn's stamp, as the live quick pass gets it.
             _v2_extract_sync(messages, session_id=session, turn=turn, tenant_id=tenant, now=at,
-                             said_by=said_by)
+                             said_by=said_by, outside=episode_sources(meta, user) or None)
         except sqlite3.OperationalError:
             raise  # locked or busy: an outage, counted by the runner (Memory audit M20)
         except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:

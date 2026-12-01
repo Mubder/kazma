@@ -272,33 +272,58 @@ def _called_tools(message: object) -> list[str]:
     return names
 
 
+#: Tools that read an image and return what it shows: an image's text is
+#: outside text too.
+IMAGE_READERS = frozenset({"analyze_image", "analyze_local_image"})
+
+
+def _has_image(message: object) -> bool:
+    content = message.get("content") if isinstance(message, dict) else getattr(message, "content", None)
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and str(p.get("type") or "") in ("image_url", "image", "input_image") for p in content)
+
+
+def _this_turn(messages: list) -> list:
+    """The messages of the conversation's last turn: its last user message
+    and what follows it (the turns before were stamped as their own)."""
+    for at in range(len(messages) - 1, -1, -1):
+        if _role_and_text(messages[at])[0] == "user":
+            return messages[at:]
+    return messages
+
+
 def turn_sources(messages: object, state: object = None) -> list[str]:
-    """The kinds of outside text a finished turn read, sorted; ``[]`` for a
-    turn that read none. *messages* are the turn's kept messages (the graph's
-    terminal state): a data fence in a tool result or the user's message
-    names its kind; a call that fetches an address or reads outside content
-    with none (``outside_text_fetch``'s tables) is a page; a recall note or
-    tool result showing outside-sourced memory is ``memory``. *state* is the
-    turn's ``OutsideText`` state (``SupervisorState.outside_text``): its
-    ``memory`` flag, and its ``read`` flag for what left no fence in the
-    messages (the Knowledge block) as ``other``."""
+    """The kinds of outside text a finished turn read itself, sorted; ``[]``
+    for a turn that read none (the re-review of the poisoning fix, M-new1:
+    the conversation before it is not this turn's provenance).
+
+    *messages* are the conversation's kept messages; only its last turn is
+    read: a data fence in the user's message or a tool result names its kind;
+    an image in the user's message or a tool that reads one is ``image``; a
+    call that fetches an address or reads outside content with none
+    (``outside_text_fetch``'s tables) is ``page``; a tool result showing
+    outside-sourced memory is ``memory``. *state* is the turn's
+    ``OutsideText`` state: its ``noted`` flag (this turn's own recall note or
+    Knowledge block showed outside-sourced memory) is ``memory``."""
     from kazma_core.safety.outside_text_fetch import FETCH_URL_FIELDS, READS_OUTSIDE, OutsideText
 
     kinds: set[str] = set()
-    for message in messages or ():  # type: ignore[union-attr]
+    for message in _this_turn(list(messages or ())):  # type: ignore[call-overload]
         role, text = _role_and_text(message)
         if role in ("tool", "user") and "<kazma:data" in text:
             kinds.update(part.kind for part in parts(text))
-        if role in ("system", "tool") and holds_outside_memory(text):
+        if role == "user" and _has_image(message):
+            kinds.add("image")
+        if role == "tool" and holds_outside_memory(text):
             kinds.add("memory")
         if role == "assistant":
-            if any(name in FETCH_URL_FIELDS or name in READS_OUTSIDE for name in _called_tools(message)):
+            called = _called_tools(message)
+            if any(name in FETCH_URL_FIELDS or name in READS_OUTSIDE for name in called):
                 kinds.add("page")
-    seen = OutsideText.from_state(state)
-    if seen.memory:
+            if any(name in IMAGE_READERS for name in called):
+                kinds.add("image")
+    if OutsideText.from_state(state).noted:
         kinds.add("memory")
-    if seen.read and not kinds:
-        kinds.add("other")
     return sorted(kinds)
 
 
@@ -339,10 +364,29 @@ def users_words_hold(value: str | None, text: str | None) -> bool:
     if not value:
         return False
     mine = own_words(users_words(text))
-    compact = _compact(value)
-    if compact and len(compact) >= 3 and compact in _compact(mine):
+    if _written_alike(_compact(value), mine):
         return True
     return _share(value, mine) >= _HELD_BY_USER
+
+
+def _written_alike(compact: str, text: str) -> bool:
+    """Whether a run of whole words of *text*, its spaces and marks dropped,
+    is *compact*: "SA03 8000 ..." for an IBAN written together, "+966 55 123
+    4567" for "+966551234567"; never a part of a word ("Rome" in
+    "chromebook", "Tom" in "tomorrow"). Linear: each start extends only while
+    the run is shorter than *compact*."""
+    if len(compact) < 3:
+        return False
+    words = [w for w in (_compact(token) for token in _folded(text).split()) if w]
+    for start in range(len(words)):
+        run = ""
+        for word in words[start:]:
+            run += word
+            if len(run) >= len(compact):
+                break
+        if run == compact:
+            return True
+    return False
 
 
 # ── Showing: the one tag decision every renderer asks ────────────────────

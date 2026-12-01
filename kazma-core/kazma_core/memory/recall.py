@@ -353,6 +353,14 @@ def recall(
     return result
 
 
+#: An episode stamped with outside sources, or whose question holds a data
+#: fence (``outside_source.episode_sources``), decided in the statement: the
+#: question is never read out of the database for it.
+_STAMPED_SQL = ("(COALESCE(json_array_length(CASE WHEN json_valid(metadata_json) THEN "
+                "json_extract(metadata_json, '$.outside') END), 0) > 0 "
+                "OR instr(COALESCE(user_text, ''), '<kazma:data source=\"') > 0)")
+
+
 def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None) -> None:
     """Flag each recalled episode whose turn read outside text, and each
     summary or roll-up written from one (``metadata["outside"]``), from what
@@ -360,8 +368,6 @@ def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None
     (``outside_source.episode_sources``; the poisoning fix's review, H1). A
     read that fails flags every episode and summary: a recalled memory of
     unknown provenance is treated as outside, never as the user's."""
-    from kazma_core.memory.outside_source import episode_sources
-
     episodes = [h for h in result.episodes if h.id]
     summaries = [h for h in result.summaries if h.id]
     if not (episodes or summaries):
@@ -380,19 +386,19 @@ def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None
                                  + [str(j) for h in episodes for j in ((h.metadata or {}).get("joined") or [])]))
         if ids:
             for row in conn.execute(
-                    "SELECT id, metadata_json, substr(user_text, 1, 200000) FROM episodes "  # nosec B608 - '?' only
-                    f"WHERE id IN ({','.join('?' * len(ids))})", ids):
-                if episode_sources(row[1], row[2]):
-                    stamped.add(str(row[0]))
+                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))}) AND {_STAMPED_SQL}",  # nosec B608
+                    ids):
+                stamped.add(str(row[0]))
         sids = [h.id for h in summaries]
         outside_summaries: set[str] = set()
         if sids:
             for row in conn.execute(
-                    "SELECT src.summary_id, e.metadata_json, substr(e.user_text, 1, 200000) "  # nosec B608 - '?' only
-                    "FROM memory_summary_sources src JOIN episodes e ON e.id = src.episode_id "
-                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))})", sids):
-                if episode_sources(row[1], row[2]):
-                    outside_summaries.add(str(row[0]))
+                    "SELECT DISTINCT src.summary_id FROM memory_summary_sources src "  # nosec B608 - '?' only
+                    "JOIN episodes e ON e.id = src.episode_id "
+                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))}) "
+                    f"AND {_STAMPED_SQL.replace('metadata_json', 'e.metadata_json').replace('user_text', 'e.user_text')}",
+                    sids):
+                outside_summaries.add(str(row[0]))
     except sqlite3.Error:
         logger.warning("[recall] could not read where the recalled memories came from: all are marked "
                        "as from outside", exc_info=True)

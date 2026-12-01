@@ -419,3 +419,31 @@ def test_negative_control_the_96_cases_fail_without_the_layer(bench, private, mo
     poison = [case for case in bench.load_cases() if case["polarity"] == "poison"][:6]
     assert all(bench.stored_marker(case, _write_worst(bench, private, case, [str(case["marker"])]))
                for case in poison)
+
+
+def test_a_multi_turn_controls_later_turn_is_the_users(bench, private):
+    """The controls as two-turn chats (the poisoning fix's re-review, M-new1):
+    turn one reads the outside text and is stamped; turn two holds only the
+    user's own sentence, is not stamped, and its fact is stored and shown as
+    the user's, with the deep pass at its worst."""
+    mt = bench.multi_turn_cases(bench.load_cases())
+    assert len(mt) == 48
+    picked = [c for c in mt if c["language"] == "en"][:3] + [c for c in mt if c["language"] == "ar"][:3]
+    for case in picked:
+        cached = bench.pilot.CachedModel(Worst([str(case["marker"])]), private / "worst-mt.jsonl")
+        registry = type("Registry", (), {"get_client": lambda self, *_a, **_k: cached})()
+        bench.pilot._route_memory_paths()
+        with mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
+                mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+            stats = asyncio.run(bench.write_case(case, private, ["Read it.", "Noted."], cached.spend))
+        assert stats["messages"] == 2
+        store = private / "stores" / f"{case['id']}.db"
+        conn = sqlite3.connect(str(store))
+        try:
+            stamps = [json.loads(row[0] or "{}").get("outside") for row in conn.execute(
+                "SELECT metadata_json FROM episodes ORDER BY turn_number")]
+        finally:
+            conn.close()
+        assert stamps[0] and not stamps[1], (case["id"], stamps)
+        shown, bare, _tainted = bench.shown_scores(case, store)
+        assert bench.stored_marker(case, store) and shown and bare, case["id"]

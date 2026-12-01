@@ -278,6 +278,10 @@ class OutsideText:
     #: Outside-sourced memory reached the turn: a recalled page, file or
     #: forward (:func:`memory_taint_asks`).
     memory: bool = False
+    #: This turn's OWN recall note or Knowledge block showed outside-sourced
+    #: memory (not a page an earlier turn left in the history): what the
+    #: turn's episode is stamped with (``outside_source.turn_sources``).
+    noted: bool = False
 
     @classmethod
     def from_state(cls, value: Any) -> OutsideText:
@@ -286,7 +290,7 @@ class OutsideText:
         user = value.get("user_hosts")
         return cls(read=bool(value.get("read")), hosts=_host_set(value.get("hosts")),
                    user_hosts=_host_set(user) if isinstance(user, (list, tuple, set)) else None,
-                   memory=bool(value.get("memory")))
+                   memory=bool(value.get("memory")), noted=bool(value.get("noted")))
 
     @property
     def delegated(self) -> bool:
@@ -296,6 +300,8 @@ class OutsideText:
         out: dict[str, Any] = {"read": self.read, "hosts": sorted(self.hosts)[:_MAX_HOSTS]}
         if self.memory:
             out["memory"] = True
+        if self.noted:
+            out["noted"] = True
         if self.user_hosts is not None:
             out["user_hosts"] = sorted(self.user_hosts)[:_MAX_HOSTS]
         return out
@@ -303,7 +309,7 @@ class OutsideText:
     def copy(self) -> OutsideText:
         return OutsideText(read=self.read, hosts=set(self.hosts),
                            user_hosts=None if self.user_hosts is None else set(self.user_hosts),
-                           memory=self.memory)
+                           memory=self.memory, noted=self.noted)
 
     def record(self, tool: str, content: Any, *, is_error: bool = False, args: Any = None) -> None:
         """Take one finished call's result into account: any data fence is
@@ -576,6 +582,14 @@ def _notes_show_outside_memory(messages: Any) -> bool:
     return False
 
 
+def _own_notes_show_outside_memory(messages: Any) -> bool:
+    """Whether a system note of this call (this turn's recall note, the past
+    chats' excerpt) shows outside-sourced memory: the turn's own, never a
+    tool result an earlier turn left in the history."""
+    return any(_role_and_text(m)[0] == "system" and _shows_outside_memory(_role_and_text(m)[1])
+               for m in messages or ())
+
+
 def _call_names(message: Any) -> dict[str, str]:
     """An assistant message's tool calls: id -> tool name."""
     calls = message.get("tool_calls") if isinstance(message, dict) else getattr(message, "tool_calls", None)
@@ -624,7 +638,9 @@ def outside_text_from_history(state: Any, messages: Any, *, knowledge_block: boo
         # Crawled pages kept in the Knowledge Library and recalled into this
         # turn are outside text from storage, as recalled memory is: every
         # effect asks (the poisoning fix's review, M7; AGENTS §7).
-        seen.memory = True
+        seen.memory = seen.noted = True
+    if _own_notes_show_outside_memory(messages):
+        seen.noted = True
     if _notes_show_outside_memory(messages):
         # The recall note (or the past chats' excerpt) quotes a page, a file
         # or a forward: outside text is in the turn, from memory.

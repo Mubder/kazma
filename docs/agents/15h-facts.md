@@ -781,11 +781,15 @@ import at a time, the upload deleted when it ends). Gates:
 poisoning fix and its review: a planted claim about the user in outside text
 was filed as the user's fact). Provenance is by ROUTE, stamped when the
 episode is written: `remember_turn` asks `memory/outside_source.py`
-`turn_sources(messages, state)` what the finished turn read (a fenced tool
-result or user message, a fetch call, the turn's `OutsideText` memory and
-Knowledge flags) and the episode keeps the kinds in `metadata_json["outside"]`
+`turn_sources(messages, state)` what the turn ITSELF read -- its last user
+message on, never the conversation before it (the re-review's M-new1): a
+fenced tool result or user message, an image, a fetch call, and the turn's
+own recall note or Knowledge block (`OutsideText.noted`) -- and the episode
+keeps the kinds in `metadata_json["outside"]`
 (`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
-paths, and on a `memory_store` note. Every fact of the turn's passes goes
+paths, and on a `memory_store` note. The deep pass, shown the turn before as
+context, files by that turn's stamp too (one turn back, filing only).
+Every fact of the turn's passes goes
 through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
 the user's own words hold its value (`users_words_hold`: own_words, spaces
