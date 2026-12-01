@@ -559,7 +559,17 @@ def _follow_login_lines(name: str, args: Any, supplied: Any) -> str:
 
 
 def _payload_follow_clipped(payload: dict[str, Any]) -> bool:
-    """True when this card's follow list was cut at the budget the card uses."""
+    """True when this card's follow list was cut at the budget the card uses.
+
+    Only a batch card cuts one. A single follow card holds the longest list a
+    call can carry (``FOLLOW_ACT_CAP`` logins of 39 characters and the count
+    of the rest, about 2,200 characters) under ``_ARGS_BUDGET``; a batch card
+    gives each call ``_MULTI_BUDGET``. So the chat-approval refusal
+    (``_chat_approval_stopped``) is reached by batch cards alone.
+    ``tests/test_github_follow.py`` renders the longest single card and
+    fails when it would clip. The single-card check stays, so a larger cap or
+    a smaller budget is still refused from chat rather than approved unread.
+    """
     tools = payload.get("tools")
     if isinstance(tools, list) and len(tools) > 1:
         for item in tools:
@@ -817,6 +827,8 @@ def _approval_prompt(
         plat = (platform or "telegram").lower()
         markup = semantic_markup(plat, request_id, question, options)
         return {"text": text, "markup": markup, "platform": plat}
+    # A single follow card holds its whole list at today's cap, so this stays
+    # True for it; only the batch card above clips one (_payload_follow_clipped).
     chat_approve = not _follow_card_clipped(str(tool or ""), args_str)
     text = _single_tool_card_text(
         tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],

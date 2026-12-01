@@ -29,6 +29,7 @@ __all__ = [
     "CallAuthority",
     "call_authority",
     "claim_call_authority",
+    "claimed_tool",
     "detached_context",
     "without_call_authority",
 ]
@@ -81,6 +82,20 @@ def claim_call_authority(var: ContextVar[CallAuthority | None], tool_name: str) 
         return False
     auth.consumed = True
     return True
+
+
+def claimed_tool(var: ContextVar[CallAuthority | None]) -> str | None:
+    """The tool whose authority *var* holds, once its execution claimed it
+    (:func:`claim_call_authority`), or None; it claims nothing. For a check
+    made inside that call's own work, after the registry claimed it: whether
+    the call running now is one the chat graph approved on its card
+    (``safety/install_edits``). Work the call starts detached runs with none
+    (:func:`detached_context`); a caller compares the tool it names, so
+    another tool the call awaits does not pass for it."""
+    auth = var.get()
+    if isinstance(auth, CallAuthority) and auth.consumed:
+        return auth.tool
+    return None
 
 
 @contextmanager

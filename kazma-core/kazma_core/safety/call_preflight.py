@@ -59,22 +59,33 @@ async def browser_refusal() -> str | None:
     return await asyncio.to_thread(launch_refusal)
 
 
-async def call_refusal(name: str, arguments: Any, *, user_text: str | None = None) -> str | None:
+#: ``user_text`` left out: the tool registry is asking (for the swarm bus,
+#: the IDE and ``kazma mcp``), not the chat graph, which always passes the
+#: person's latest message (``graph_tool_worker._refuse_unrunnable_calls``;
+#: ``tests/test_install_edits_refused.py`` holds that it does). A change to
+#: Kazma's own install is approved only on a chat's card (``safety/install_edits``).
+_ASKED_BY_THE_REGISTRY: Any = object()
+
+
+async def call_refusal(name: str, arguments: Any, *, user_text: Any = _ASKED_BY_THE_REGISTRY) -> str | None:
     """Why this call would be refused before it acts, or None. *user_text*:
-    the person's latest message: a call that would pay an API with the
-    install's key in a turn that runs on the person's own key only
-    (``spaces.install_paid``) is refused in their language."""
+    the person's latest message, passed by the chat graph (None when there is
+    none): a call that would pay an API with the install's key in a turn that
+    runs on the person's own key only (``spaces.install_paid``) is refused in
+    their language. Left out, the tool registry is asking."""
+    chat = user_text is not _ASKED_BY_THE_REGISTRY
+    said = user_text if chat else None
     args = arguments if isinstance(arguments, dict) else {}
     if name in INSTALL_PREFLIGHT_TOOLS:
         from kazma_core.safety.install_edits import preflight_install_refusal
 
-        refused = await asyncio.to_thread(preflight_install_refusal, name, args)
+        refused = await asyncio.to_thread(preflight_install_refusal, name, args, chat=chat)
         if refused:
             return refused
     if name in INSTALL_PAID_TOOLS:
         from kazma_core.spaces.install_paid import own_key_refusal
 
-        return own_key_refusal(name, args, user_text)
+        return own_key_refusal(name, args, said)
     if name == "shell_exec":
         from kazma_core.safety.shell_paths import shell_target_refusal
         from kazma_core.safety.shell_preflight import shell_refusal
@@ -83,7 +94,7 @@ async def call_refusal(name: str, arguments: Any, *, user_text: str | None = Non
         # The policy and the command's text, then what its values and
         # folders resolve to (Kazma's own files, the workspace boundary,
         # options that start a program): the tool refuses each of these.
-        return await shell_refusal(command) or await shell_target_refusal(command)
+        return await shell_refusal(command) or await shell_target_refusal(command, chat=chat)
     if name in BROWSER_TOOLS:
         return await browser_refusal()
     if name in OUTBOUND_CHECKED:

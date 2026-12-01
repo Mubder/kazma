@@ -43,6 +43,8 @@ const sidebars = {
         'guide/security-and-safety',
         'guide/windows-smart-app-control',
         'guide/windows-smart-app-control-ar',
+        'guide/google-cloud-credits',
+        'guide/google-cloud-credits-ar',
         'guide/commitment-layer',
         'guide/task-ledger',
         'guide/arabic-cultural-features',

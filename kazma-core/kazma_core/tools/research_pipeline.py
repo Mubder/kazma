@@ -494,12 +494,10 @@ async def run_research_pipeline(
     # Its reports, sources and index are written under the workspace's
     # research folder: never one inside Kazma's own install
     # (safety/install_edits), asked before anything is fetched or kept.
-    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
-    from kazma_core.safety.install_edits import workspace_install_refusal
+    from kazma_core.safety.install_edits import refuse_workspace_folder
 
-    in_install = await asyncio.to_thread(workspace_install_refusal, door="run_research_pipeline")
-    if in_install:
-        raise RefusedBeforeEffect(in_install)
+    await asyncio.to_thread(refuse_workspace_folder, "research", door="run_research_pipeline",
+                            tool="run_research_pipeline")
     log = []
     refusal = await _pipeline_preflight(progress_cb, log)
     if refusal:

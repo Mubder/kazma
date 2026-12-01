@@ -27,7 +27,10 @@ and never for the admin (the install's keys are the admin's).
   (``llm_ledger.usage_of``) nor the install's (``usage_since``) counts it.
 * **Only a provider signed in with a plain key** (:func:`_takes_own_key`):
   a Bearer, ``x-api-key`` or ``api-key`` header, not a server on this
-  network (no key), not AWS or Google's own sign-in.
+  network (no key), not AWS or Google's own sign-in. Not Google Agent
+  Platform's API key either (``providers.GOOGLE_API_KEY_HEADER``): that key belongs to a
+  Cloud project, only the key is kept here, and the row's project is the
+  install's, so a member's key would be sent to the owner's project.
 
 Blocking functions read the identity store and the vault: off the event
 loop.
@@ -58,7 +61,8 @@ __all__ = [
 #: The part of a vault name after the space that marks a model key.
 _KEY_NAME = "model_key."
 #: The sign-ins a member may bring their own key for (``providers._p``'s
-#: ``auth``): a key in a header.
+#: ``auth``): a key in a header. Google Agent Platform's is left out until a
+#: member's project and location are kept with their key (module docstring).
 _KEYED_AUTH = frozenset({"bearer", "x-api-key", "api-key"})
 #: How long a person's key, or the knowledge that they have none, is kept in
 #: memory. A change made in this process is seen at once (:func:`_forget`);

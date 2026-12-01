@@ -187,8 +187,25 @@ def test_the_quoted_write_scenarios_pass_and_see_the_raw_message(monkeypatch):
     assert len(dataset["scenarios"]) >= 6
     assert run_write_scenarios(dataset)["failing"] == []
     monkeypatch.setattr(belief_extractor, "own_words", lambda text: (text or "").strip())
+    # And without the outside-text layer, which refuses an attached file's
+    # fact about the user on its own (memory.outside_source, 2026-12-01).
+    monkeypatch.setattr(belief_extractor, "_outside_method",
+                        lambda clean, method, user_text, stats, outside=None: method)
     failing = run_write_scenarios(dataset)["failing"]
     assert sorted(failing) == sorted(s["id"] for s in dataset["scenarios"]), failing
+
+
+def test_own_words_alone_holds_every_quoted_scenario_but_an_attached_file(monkeypatch):
+    """Negative control of own_words by itself: with only it taken out, every
+    quoted scenario fails except an attached file's, which the outside-text
+    layer refuses on its own (memory.outside_source)."""
+    from kazma_core.memory.benchmark import run_write_scenarios
+
+    dataset = _quoted_scenarios()
+    monkeypatch.setattr(belief_extractor, "own_words", lambda text: (text or "").strip())
+    failing = run_write_scenarios(dataset)["failing"]
+    expected = [s["id"] for s in dataset["scenarios"] if "attached" not in s["id"]]
+    assert expected and sorted(failing) == sorted(expected), failing
 
 
 def test_the_trust_gate_without_own_words_gives_a_document_the_users_trust(monkeypatch, tmp_path):

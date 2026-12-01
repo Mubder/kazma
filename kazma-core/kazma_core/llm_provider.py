@@ -437,6 +437,9 @@ class LLMConfig:
     # ``secret_headers`` (providers stage 2): a gateway's own sign-in, an
     # organisation id, OpenRouter's app name. Never logged.
     extra_headers: dict[str, str] = field(default_factory=dict)
+    # Empty: ``Authorization: Bearer``, as every OpenAI-compatible provider.
+    # A preset's declared scheme (``providers.apply_auth_headers``).
+    auth_header: str = ""
     # ``(failed_key, exc) -> next key or None`` when the provider has more
     # than one key (providers stage 4, kazma_core.provider_keys). Blocking:
     # the client calls it off the loop.
@@ -485,6 +488,7 @@ class LLMConfig:
             api_version=str(d.get("api_version", cls.api_version) or ""),
             extra_headers=_header_dict(d.get("extra_headers")),
             key_switch=d.get("key_switch"),
+            auth_header=str(d.get("auth_header", "") or ""),
         )
 
 
@@ -771,6 +775,12 @@ class LLMProvider:
         the loop (audit 2026-10-26 AUD-111). None: nothing to apply."""
         if getattr(self, '_egress_frozen', False) or type(self) is not LLMProvider:
             return None
+        # A Google Agent Platform key is not a Bearer token. The generic
+        # egress proxy would send the call as one, and to its own address.
+        from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
+        if str(getattr(self.config, "auth_header", "") or "") == GOOGLE_API_KEY_HEADER:
+            return None
         from kazma_core.llm_gateway import resolve_generic_egress
 
         return resolve_generic_egress(self._direct_base_url, self._direct_api_key or "")
@@ -811,11 +821,16 @@ class LLMProvider:
         """
         from kazma_core.runtime.live_llm import coerce_api_key, url_is_local
 
+        from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
         key = coerce_api_key(self.config.api_key)
         is_generic = type(self) is LLMProvider
-        if not key and is_generic:
+        # The Agent Platform key is not an OpenAI key. OPENAI_API_KEY and
+        # KAZMA_API_KEY stay on the Bearer client (audit H-10).
+        goog = str(getattr(self.config, "auth_header", "") or "") == GOOGLE_API_KEY_HEADER
+        if not key and is_generic and not goog:
             key = coerce_api_key(os.getenv("OPENAI_API_KEY", ""))
-        if not key and is_generic:
+        if not key and is_generic and not goog:
             key = coerce_api_key(os.getenv("KAZMA_API_KEY", ""))
         # Local servers need a non-empty header; cloud empty stays empty so
         # chat() can refuse instead of sending ``Bearer not-needed``.
@@ -1021,6 +1036,16 @@ class LLMProvider:
             )
         return key
 
+    def _auth_marker(self, key: str) -> str:
+        """The auth value baked into the HTTP client, from the one header function."""
+        from kazma_core.providers import GOOGLE_API_KEY_HEADER, apply_auth_headers
+
+        scheme = str(getattr(self.config, "auth_header", "") or "") or "Bearer"
+        sent = apply_auth_headers({}, scheme, key)
+        if scheme == GOOGLE_API_KEY_HEADER:
+            return sent.get(GOOGLE_API_KEY_HEADER, "")
+        return sent.get("Authorization", "")
+
     async def _get_client(self) -> httpx.AsyncClient:
         """Lazy-init the HTTP client."""
         self._require_usable_key()
@@ -1046,23 +1071,26 @@ class LLMProvider:
                     "were stripped. If you use a cloud provider, set a valid ASCII "
                     "API key in Settings > Providers & Connectors."
                 )
+            from kazma_core.providers import add_row_headers, apply_auth_headers
+
+            scheme = str(getattr(self.config, "auth_header", "") or "") or "Bearer"
+            # The key first (the one place a key is attached), then the row's
+            # own headers, which win in any case spelling: a gateway that signs
+            # in with its own Authorization header gets it (providers stage 2).
+            # Google's API-key header alone never sends Authorization.
+            headers = {"Content-Type": "application/json", **_attribution_headers(base)}
+            apply_auth_headers(headers, scheme, safe_key)
+            add_row_headers(headers, self.config.extra_headers, scheme)
             self._http = httpx.AsyncClient(
                 base_url=base,
-                headers={
-                    "Authorization": f"Bearer {safe_key}",
-                    "Content-Type": "application/json",
-                    **_attribution_headers(base),
-                    # The row's own headers win: a gateway that signs in with
-                    # its own Authorization header gets it (providers stage 2).
-                    **self.config.extra_headers,
-                },
+                headers=headers,
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=await _shared_ssl_context(),
             )
-            self._baked_auth = f"Bearer {safe_key}"
+            self._baked_auth = self._auth_marker(safe_key)
         else:
             # Key changed on this instance without reconfigure() — rebuild.
-            expected = f"Bearer {LLMProvider._strip_non_ascii(self._require_usable_key())}"
+            expected = self._auth_marker(LLMProvider._strip_non_ascii(self._require_usable_key()))
             baked = getattr(self, "_baked_auth", None)
             if baked is not None and baked != expected:
                 old = self._http
@@ -1121,6 +1149,7 @@ class LLMProvider:
         Only where Spaces is enforced and a person is bound (in memory: an
         install with one account reads nothing); the stores off the loop."""
         await self._refuse_a_model_not_allowed(model)
+        self._refuse_the_owners_environment_elsewhere()
         if getattr(self, "_carries_own_key", "") or getattr(self, "_key_is_given", False):
             # Already the person's own client, or a client built with a key
             # someone typed (a check of a key before it is kept).
@@ -1149,6 +1178,30 @@ class LLMProvider:
             return None
         account, key, entry = found
         return await self._own_key_client(account, key, entry)
+
+    def _refuse_the_owners_environment_elsewhere(self) -> None:
+        """Refuse a call outside the owner's space on a client built with the
+        owner's environment (Google Agent Platform's ``VERTEX_*``,
+        ``provider_adapters.build_client``): a cache that is not kept per
+        space (the registry's, a failover chain's) may hand it to another
+        space's work, whose call must not carry the owner's key or bill the
+        owner's project. A ContextVar read: no I/O.
+        """
+        if not getattr(self, "_owner_environment", ""):
+            return
+        from kazma_core.spaces.connected_accounts import connected_space
+        from kazma_core.spaces.scope import OWNER_SPACE_ID, NoSpaceBound
+
+        try:
+            owner = connected_space() == OWNER_SPACE_ID
+        except NoSpaceBound:
+            owner = False
+        if not owner:
+            raise LLMError(
+                f"Not sent: {getattr(self, 'provider_name', '') or 'this provider'} is signed in with "
+                "the owner's environment, which only the owner's space uses",
+                kind="owner_environment", transient=False,
+            )
 
     async def _own_key_client(self, account: str, key: str, entry: dict[str, Any]) -> LLMProvider:
         """This client's twin for *account*'s own *key* (Spaces S2-04), kept
@@ -1886,10 +1939,15 @@ class LLMProvider:
         reasoning: str | None = None,
     ) -> dict[str, Any]:
         """Build the OpenAI-compatible request body (hoist applied)."""
+        wired = LLMProvider._strip_routing_prefix(
+            model or self.config.model, self.config.base_url
+        )
+        from kazma_core.providers import GOOGLE_API_KEY_HEADER, google_model_id
+
+        if str(getattr(self.config, "auth_header", "") or "") == GOOGLE_API_KEY_HEADER:
+            wired = google_model_id(wired)
         payload: dict[str, Any] = {
-            "model": LLMProvider._strip_routing_prefix(
-                model or self.config.model, self.config.base_url
-            ),
+            "model": wired,
             "messages": hoist_system_messages(messages),
             "max_tokens": max_tokens or self.config.max_tokens,
             "temperature": temperature if temperature is not None else self.config.temperature,

@@ -5,8 +5,9 @@ Used by the ``github`` router (``/api/github/*``) and the
 ``git_github_manager`` native skill so they share one token-resolution
 path and one set of rate-limit/error handling.
 
-Token resolution order (:func:`github_token_source`, the only copy;
-:func:`get_github_token` uses it), in the space the work is bound to:
+Token resolution order (:func:`_token_and_source`, the only copy;
+:func:`get_github_token` and :func:`github_token_source` each take one half
+of its answer), in the space the work is bound to:
     1. ``ConfigStore`` key ``connectors.github.oauth_token`` (OAuth flow)
     2. ``ConfigStore`` key ``connectors.github.token`` (legacy PAT)
     3. The GitHub App's installation token
@@ -152,61 +153,55 @@ def _environment_token() -> str:
     return owners_environment("GITHUB_TOKEN") or owners_environment("GITHUB_PAT") or ""
 
 
-def _token_of(source: str) -> str:
-    """The token of the one source :func:`github_token_source` already chose.
+def _token_and_source() -> tuple[str, str]:
+    """``(token, source)`` of the space this work is bound to. The only order.
 
-    Not an order. An unknown source is empty, and this never decides which
-    source wins.
-    """
-    if source == "oauth":
-        return _saved(github_key("connectors.github.oauth_token"))
-    if source == "pat":
-        return _saved(github_key("connectors.github.token"))
-    if source == "app":
-        return _app_token()
-    if source == "environment":
-        return _environment_token()
-    return ""
-
-
-def github_token_source() -> str:
-    """Where :func:`get_github_token` reads: ``oauth``, ``pat``, ``app``,
-    ``environment``, or ``""``. The only order. Never the token.
-
-    A settings-store failure skips both saved keys and falls through, as this
-    lookup always has. The App and the environment are the owner's space
-    only. ``NoSpaceBound`` when Spaces is enforced and none is bound (raised
-    by :func:`github_key` before any read).
+    *source* is ``oauth``, ``pat``, ``app``, ``environment``, or ``""`` (and
+    the token is then empty). Each source is read once and the token that
+    read found is the one returned: choosing a source by one read and taking
+    its token by a second let a settings store that failed in between raise
+    out of :func:`get_github_token` (the review of 2026-11-30), where the
+    lookup has always fallen through. A settings-store failure skips both
+    saved keys and falls through to the App and the environment, as it
+    always has. The App and the environment are the owner's space only.
+    ``NoSpaceBound`` when Spaces is enforced and none is bound (raised by
+    :func:`github_key` before any read).
     """
     oauth_key = github_key("connectors.github.oauth_token")
     pat_key = github_key("connectors.github.token")
     try:
-        if _saved(oauth_key):
-            return "oauth"
-        if _saved(pat_key):
-            return "pat"
+        token = _saved(oauth_key)
+        if token:
+            return token, "oauth"
+        token = _saved(pat_key)
+        if token:
+            return token, "pat"
     except Exception:
         logger.debug("[github] ConfigStore token lookup failed", exc_info=True)
     if not in_the_owners_space():
-        return ""
-    if _app_token():
-        return "app"
-    if _environment_token():
-        return "environment"
-    return ""
+        return "", ""
+    token = _app_token()
+    if token:
+        return token, "app"
+    token = _environment_token()
+    if token:
+        return token, "environment"
+    return "", ""
+
+
+def github_token_source() -> str:
+    """Where :func:`get_github_token` reads: ``oauth``, ``pat``, ``app``,
+    ``environment``, or ``""``. Never the token. The order is
+    :func:`_token_and_source` alone."""
+    return _token_and_source()[1]
 
 
 def get_github_token() -> str:
     """Return the GitHub token of the space this work is bound to.
 
-    The order is :func:`github_token_source` alone. Empty if unset. The read
-    is the one source that function named; a failure there is raised, not
-    swapped for another source.
+    The order is :func:`_token_and_source` alone. Empty if unset.
     """
-    source = github_token_source()
-    if not source:
-        return ""
-    return _token_of(source) or ""
+    return _token_and_source()[0]
 
 
 

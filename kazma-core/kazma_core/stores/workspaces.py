@@ -97,7 +97,7 @@ def _first_root() -> Path:
 
     explicit = _explicit_workspace()
     if explicit is not None:
-        if not store_registry.is_kazma_install_path(explicit):
+        if not store_registry.is_in_install_tree(explicit):
             return explicit
         logger.warning("[WorkspaceStore] KAZMA_WORKSPACE (%s) is inside Kazma's own install: "
                        "the projects folder is the first workspace instead", explicit)

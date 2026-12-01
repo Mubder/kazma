@@ -96,7 +96,6 @@ def shell(monkeypatch, install):
     from kazma_core.security import process_budget
 
     monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
-    monkeypatch.setattr(install_edits, "_will_ask", lambda _tool: True)
     real_resolve = post_hitl.resolve_shell_binary
     monkeypatch.setattr(post_hitl, "resolve_shell_binary",
                         lambda argv0, **kw: real_resolve(argv0, **kw) or argv0)

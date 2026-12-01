@@ -36,7 +36,8 @@ def _row(conn: sqlite3.Connection, episode_id: str, tenant_id: str | None) -> An
     tiers = ",".join("?" for _ in RECALLABLE_TIERS)
     return conn.execute(
         "SELECT id, tenant_id, session_id, turn_number, user_text, assistant_text, summary_text, "
-        f"tier, created_at FROM episodes WHERE id = ? AND (? IS NULL OR tenant_id = ?) AND tier IN ({tiers})",
+        f"tier, created_at, metadata_json FROM episodes WHERE id = ? AND (? IS NULL OR tenant_id = ?) "
+        f"AND tier IN ({tiers})",
         (episode_id, only, only, *RECALLABLE_TIERS),
     ).fetchone()
 
@@ -83,6 +84,8 @@ def read_episode(episode_id: str, *, tenant_id: str | None, offset: int = 0,
     memory: ``{"id", "tier", "created_at", "session_id", "total", "offset",
     "end", "next_offset" (None at the end), "text"}``. An offset past the end
     gives an empty page with ``next_offset`` None."""
+    from kazma_core.memory.outside_source import episode_sources
+
     own = conn is None
     conn = conn or _open()
     try:
@@ -113,4 +116,7 @@ def read_episode(episode_id: str, *, tenant_id: str | None, offset: int = 0,
         "end": end,
         "next_offset": end if end < total else None,
         "text": whole[start:end],
+        # The turn read outside text (memory.outside_source): every page of
+        # it says so before its text (memory_read's header).
+        "outside": episode_sources(row["metadata_json"], row["user_text"]),
     }

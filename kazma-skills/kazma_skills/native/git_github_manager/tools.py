@@ -324,12 +324,14 @@ def _kazma_file_to_stage(cwd: Any, files: list[str] | None) -> str | None:
 
 async def _refuse_in_install(cwd: Any, door: str) -> None:
     """Refuse, before anything runs, a git tool whose repository is Kazma's
-    own install (``safety/install_edits``; live 2026-12-01). A commit, a
-    pull, a merge or a checkout there changes the install's tree or history,
-    and a push publishes what was changed there."""
-    from kazma_core.safety.install_edits import refuse_install_path
+    own install (``safety/install_edits``; live 2026-12-01): the one git
+    reaches by walking up from the workspace, so the default workspace
+    inside the checkout (``kazma-data/workspace``) does not lead there. A
+    commit, a pull, a merge or a checkout there changes the install's tree
+    or history, and a push publishes what was changed there."""
+    from kazma_core.safety.install_edits import refuse_reached_install
 
-    await asyncio.to_thread(refuse_install_path, cwd, door=door, runs=True)
+    await asyncio.to_thread(refuse_reached_install, "git", cwd, door=door, tool=door)
 
 
 async def git_commit(message: str, files: list[str] | None = None) -> str:
@@ -1857,13 +1859,19 @@ def _user_url(login: str) -> str:
 
 
 async def _exchange(method: str, url: str, token: str) -> int | None:
-    """The HTTP status, or None when no response arrived."""
+    """The HTTP status, or None when no response arrived.
+
+    The timeout is ``github_follow.REQUEST_TIMEOUT_S``, the number a started
+    receipt's in-flight bound is built from: the write passes what the
+    bound assumes.
+    """
+    from kazma_core.safety import github_follow
     from kazma_core.security.pinned_request import pinned_request
     from kazma_core.web_acquire.result import AcquisitionError
 
     try:
         response = await pinned_request(
-            method, url, headers=_github_headers(token), timeout=20.0,
+            method, url, headers=_github_headers(token), timeout=github_follow.REQUEST_TIMEOUT_S,
         )
     except (AcquisitionError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
         logger.warning(
@@ -1883,15 +1891,18 @@ async def _relation(action: str, login: str, token: str) -> int | None:
 
 async def _send_one(
     action: str, login: str, token: str, last_write: float | None, *, over_unknown: bool,
+    before: dict[str, Any],
 ) -> tuple[str, float | None]:
     """Send one PUT or DELETE under a new or reused receipt. No read here.
 
-    A finish that does not land (the row was no longer started) is not
-    reported as followed. The receipt line says unknown.
+    *before* is the receipt read before this call's GET; a slot that changed
+    since then is not sent. A finish that does not land (the row was no
+    longer started) is not reported as followed. The receipt line says
+    unknown.
     """
     from kazma_core.safety.github_follow import _open_for_send, _pace_before_write, complete_known
 
-    _rec, opened = await _open_for_send(action, login)
+    _rec, opened = await _open_for_send(action, login, before)
     if not opened:
         return ("blocked" if over_unknown else "failed"), last_write
     effect_id = str(_rec.get("slot_id") or "")
@@ -1919,17 +1930,25 @@ async def _send_one(
 async def _act_held(
     action: str, login: str, token: str, last_write: float | None,
 ) -> tuple[str, float | None]:
-    """The read, the settle, the send and the finish. The caller holds the login."""
-    from kazma_core.safety.github_follow import _apply_started
+    """The receipt, then the read, the settle, the send and the finish. The caller holds the login.
 
+    The receipt is read before the GET: a GET is evidence only about writes
+    that ended before it was sent (``github_follow._apply_started``). A write
+    still in flight is ``blocked`` without a read.
+    """
+    from kazma_core.safety.github_follow import _apply_started, _read_receipt
+
+    before = await _read_receipt(action, login)
+    if before.get("in_flight"):
+        return "blocked", last_write
     relation = await _relation(action, login, token)
-    settled = await _apply_started(action, login, relation)
+    settled = await _apply_started(action, login, before, relation)
     if settled == "blocked":
         return "blocked", last_write
     if settled == "already":
         return "already", last_write
     if settled == "resend":
-        return await _send_one(action, login, token, last_write, over_unknown=True)
+        return await _send_one(action, login, token, last_write, over_unknown=True, before=before)
     if relation in (401, 403):
         return "refused", last_write
     if relation is None or relation >= 500:
@@ -1949,7 +1968,7 @@ async def _act_held(
     )
     if not writing:
         return "failed", last_write
-    return await _send_one(action, login, token, last_write, over_unknown=False)
+    return await _send_one(action, login, token, last_write, over_unknown=False, before=before)
 
 
 async def _act_one(
@@ -1957,17 +1976,18 @@ async def _act_one(
 ) -> tuple[str, float | None]:
     """One login's status, and the clock of the last write.
 
-    One call per login at a time in this process. A started receipt is
-    settled by the read when it is older than the write's bound: already,
-    one new send, or blocked. A young one is blocked and nothing is sent.
-    An unknown write leaves its receipt started and is not called failed.
+    One call per login at a time in this process, follow and unfollow
+    together. A started receipt is settled by a read sent after it was read,
+    when it was older than the write's bound: already, one new send, or
+    blocked. A young one is blocked and nothing is sent. An unknown write
+    leaves its receipt started and is not called failed.
     """
     from kazma_core.safety.github_follow import LOGIN_RE, _login_section, _space
 
     if not LOGIN_RE.fullmatch(login):
         return "failed", last_write
     space = await asyncio.to_thread(_space)
-    async with _login_section(space, action, login) as held:
+    async with _login_section(space, login) as held:
         if not held:
             return "blocked", last_write
         return await _act_held(action, login, token, last_write)

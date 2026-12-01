@@ -98,10 +98,15 @@ def _kazma_file_refusal(target: Path, *, write: bool) -> str | None:
     if not write:
         return None
     # A save, patch or delete in Kazma's own install (safety/install_edits):
-    # said before the write tool is asked, which refuses it too.
-    from kazma_core.safety.install_edits import install_refusal
+    # said before the write tool is asked, which refuses it too, in the
+    # reader's language. The IDE's card is not a chat's: with the owner's
+    # switch on, such a change is still asked for in a chat.
+    from kazma_core.safety.install_edits import install_edits_allowed, install_refusal
 
-    return install_refusal(target, door="the IDE", before_card=True, tool="file_write")
+    if install_refusal(target, door="the IDE", before_card=True, chat=False, tool="file_write") is None:
+        return None
+    key = "ide.install_change_chat_only" if install_edits_allowed() else "ide.install_change_refused"
+    return _said(key, path=str(target))
 
 
 def _said(key: str, **values: Any) -> str:

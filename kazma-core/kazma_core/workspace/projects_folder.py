@@ -13,9 +13,10 @@ One setting, ``workspace.home`` (:data:`SETTING_KEY`), names the folder; with
 none, :func:`default_folder` (``~/kazma-workspace``; ``KAZMA_WORKSPACE_HOME``
 moves that default for a container or a test run). One rule refuses a folder
 (:func:`path_problem`): it is never inside Kazma's own install
-(``store_registry.is_kazma_install_path``, the same answer the tools' install
-block asks, so a folder accepted here is one the tools may work in), never
-holds the install, never is or holds Kazma's data folder. Every setup path
+(``store_registry.is_in_install_tree``: the checkout folder or anything in
+it but the data folder, and the install's code, the wider answer the
+install block keeps for these rules), never holds the install's code, never
+is, holds or lies in Kazma's data folder. Every setup path
 asks for it with :data:`EXPLANATION`; clones and new projects land in a
 subfolder of it (:func:`new_project_dir`); the active project stays a
 WorkspaceStore row, as before. An install whose workspace is inside the
@@ -285,7 +286,7 @@ def path_problem(path: str | os.PathLike[str] | None) -> str | None:
     """Why *path* cannot be the projects folder, or None: a code of
     :data:`PROBLEMS`. Reads the text first (no network or device path is
     ever resolved), then the folder as it resolves: inside Kazma's install
-    (``store_registry.is_kazma_install_path``), holding it
+    (``store_registry.is_in_install_tree``), holding its code
     (``store_registry.install_under``), being, holding or inside the data
     folder. Inside the data folder is refused too (the 538b42073 review, L4):
     on a Windows install and on live the data folder sits in the install
@@ -312,7 +313,7 @@ def path_problem(path: str | os.PathLike[str] | None) -> str | None:
         return "not_folder"
     from kazma_core import store_registry
 
-    if store_registry.is_kazma_install_path(resolved):
+    if store_registry.is_in_install_tree(resolved):
         return "inside_install"
     if store_registry.install_under(resolved) is not None:
         return "holds_install"
@@ -492,7 +493,7 @@ def inside_install() -> InsideInstall | None:
         # A ladder that cannot answer is no finding; said, never fatal.
         logger.warning("[projects_folder] the active workspace could not be read", exc_info=True)
         return None
-    if not store_registry.is_kazma_install_path(root):
+    if not store_registry.is_in_install_tree(root):
         return None
     registered = []
     for row in _rows():
@@ -500,7 +501,7 @@ def inside_install() -> InsideInstall | None:
         if path is None:
             continue
         registered.append((str(row.get("name") or path.name), str(path),
-                           store_registry.is_kazma_install_path(path)))
+                           store_registry.is_in_install_tree(path)))
     return InsideInstall(root=str(root), default=str(default_folder()), registered=tuple(registered))
 
 
@@ -573,7 +574,7 @@ def move_to(folder: str | os.PathLike[str] | None = None) -> MoveResult:
     unregistered: list[tuple[str, str]] = []
     for other in store.list_workspaces():
         path = _resolved(str(other.get("root_path") or ""))
-        if path is not None and store_registry.is_kazma_install_path(path):
+        if path is not None and store_registry.is_in_install_tree(path):
             store.delete_workspace(other["id"])
             unregistered.append((str(other.get("name") or path.name), str(path)))
     logger.info("[projects_folder] moved the workspace to %s; unregistered (files kept): %s",
@@ -613,7 +614,7 @@ def describe() -> dict[str, Any]:
             "path": str(path),
             "workspace_id": row["id"],
             "active": bool(row.get("is_active")),
-            "inside_install": store_registry.is_kazma_install_path(path),
+            "inside_install": store_registry.is_in_install_tree(path),
         })
     finding = None if own else inside_install()
     return {

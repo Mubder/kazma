@@ -195,6 +195,24 @@ def hard_steer_note(text: str) -> str:
     )
 
 
+#: What separates a steer note's framing from the user's words.
+_PARAGRAPH = chr(10) * 2
+#: How a steer note begins (:func:`soft_steer_note`, :func:`hard_steer_note`).
+STEER_PREFIXES = ("[KAZMA STEER] ", "[KAZMA STEER!] ")
+
+
+def is_steer_note(text: object) -> bool:
+    """Whether a user message is a steer note added mid-turn, not a new
+    question: the turn it steers began at the user message before it."""
+    return str(text or "").startswith(STEER_PREFIXES)
+
+
+def steer_words(note: str) -> str:
+    """The user's own words of a steer note, without its framing."""
+    head, sep, rest = str(note or "").partition(_PARAGRAPH)
+    return rest.strip() if sep and is_steer_note(head) else str(note or "").strip()
+
+
 def _abort_marker(ts: str | None = None) -> str:
     """System marker written to the checkpoint on /abort (suppresses resume)."""
     return (

@@ -8,9 +8,9 @@
   each get a folder of their own there; the active project stays one of the
   Workspace page's workspaces. Clones no longer go to `~/kazma-repos`
   (`KAZMA_CLONE_DIR` is retired; `KAZMA_WORKSPACE_HOME` moves the default).
-- A folder inside Kazma's install, one holding it, or Kazma's data folder is
-  refused everywhere a workspace is chosen, with the reason in English and
-  Arabic. A fresh install's first workspace is never the folder the server
+- A folder inside Kazma's install, one holding it, or Kazma's data folder (or
+  a folder in it) is refused everywhere a workspace is chosen, with the
+  reason in English and Arabic. A fresh install's first workspace is never the folder the server
   started in. On the live install it was the install folder itself (seeded
   on 17 Jul), and on 1 Dec Kazma's tools edited its own running code there.
 - Every install path asks for the folder once, with a one-paragraph
@@ -20,8 +20,44 @@
   Settings -> System, or `kazma setup workspace [FOLDER]`.
 - An install whose workspace is inside the install says so once at start
   (the alert `workspace.inside_install`, naming each workspace and where)
-  and moves with one click; nothing is moved or deleted. New page: "Your
-  workspace: where Kazma keeps your projects" (English and Arabic).
+  and moves with one click; nothing is moved or deleted. Until then, the
+  owner's own files there are worked on as before; only Kazma's code is
+  refused. New page: "Your workspace: where Kazma keeps your projects"
+  (English and Arabic).
+- A shared space clones into its own project folder (one with none says
+  so); a repository name like `.github` or `con` gets a folder; an upgrade
+  never replaces the folder chosen before; the container keeps the folder on
+  a volume of its own (`kazma_projects`).
+
+## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
+
+- After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
+  archived time is empty while segments keep arriving in the archive
+  folder. The WAL sweep was paging `backup.wal_archive_stale` ("nothing
+  has been archived yet") from those empty statistics. When the statistics
+  are empty or were reset, it now judges from the newest finished segment's
+  modification time in the archive folder (the data folder's
+  `postgres-<major>/wal_archive`, otherwise the record's absolute path).
+  A failing archiver still pages. The page says whether it used the
+  server's statistics or the folder. The same alert key is kept.
+
+## GitHub follow and unfollow: the review's leftovers (2026-12-01)
+
+- A call reads the login's receipt before it reads GitHub. A slow read
+  answered before another process's follow landed could settle that
+  follow's receipt as not done and send a second one. A read from before
+  another call's whole follow no longer sends either.
+- The in-flight bound is built from the timeout the follow request is
+  given (20 s), plus the write gap and the journal's wait: 25.8 s.
+- One login takes one call at a time in a process, follow and unfollow
+  together, on any event loop: a thread lock guards the check.
+- The receipt read sees a row committed into a log a writer opened after
+  the read began. A row not yet committed is refused by the send's own
+  receipt, never sent twice.
+- A single follow card holds the whole list (50 logins); only a batch
+  card cuts one and is refused from chat. A test holds that.
+- The GitHub token and its source come from one read. A settings store
+  that failed between two reads raised instead of falling through.
 
 ## Memory benchmarks: W9 closed, two runs not measured (2026-12-01)
 

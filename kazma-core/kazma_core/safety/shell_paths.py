@@ -33,8 +33,9 @@ run. It touches the filesystem: callers on the event loop use the async
 wrapper. ``tests/test_shell_exec_kazma_files.py`` holds it.
 
 Kazma's own install (2026-12-01): a program that does not only read
-(:func:`_only_reads`) may not run in it, name a value in it, create a file
-in it or move a folder that holds it (``safety/install_edits``, the owner's
+(:func:`_only_reads`) may not run in its code or reach it by walking up
+(git, uv, pytest, ruff, npm), name a value in it, create a file in it or
+move a folder that holds it (``safety/install_edits``, the owner's
 switch; ``tests/test_install_edits_refused.py``).
 """
 
@@ -815,23 +816,26 @@ def _only_reads(binary: str, sub: str, words: list[str]) -> bool:
 
 def _install_refusal(
     binary: str, sub: str, words: list[str], candidates: list[tuple[str, str]], root: Path,
-    created: list[tuple[str, Path]], before_card: bool,
+    created: list[tuple[str, Path]], before_card: bool, chat: bool,
 ) -> str | None:
     """Why the command may not run because it would change Kazma's own install,
     or None (``safety/install_edits``: the one answer, the owner's switch).
 
     A program that only reads (:func:`_only_reads`) may read the install. Any
-    other is refused when it runs there (its working folder, git's ``-C``
-    folder or work tree), names a value there, would create a file there
-    (``cp``, ``mv``, ``unzip``), or moves or rewrites a folder that holds the
-    install. Blocking."""
+    other is refused when it runs in the install's code (its working folder,
+    git's ``-C`` folder or work tree), reaches it by walking up from there
+    (git its repository, uv its project or environment, pytest its root,
+    ruff its configuration, npm its package:
+    ``store_registry.REACHED_BY_WALKING_UP``; ``git init`` makes its own),
+    names a value there, would create a file there (``cp``, ``mv``,
+    ``unzip``), or moves or rewrites a folder that holds it. Blocking."""
     if _only_reads(binary, sub, words):
         return None
-    from kazma_core.safety.install_edits import install_refusal
+    from kazma_core.safety.install_edits import install_refusal, reached_install_refusal
     from kazma_core.store_registry import install_under
 
     door = f"shell_exec ({binary})"
-    tool = "shell_exec" if before_card else None
+    asked = {"before_card": before_card, "chat": chat, "tool": "shell_exec"}
     bases = [root]
     if binary == "git":
         try:
@@ -839,9 +843,12 @@ def _install_refusal(
         except ValueError:
             index = 0
         bases = _git_bases(words[:index], root)
+    walks_up = binary if not (binary == "git" and sub == "init") else ""
     for base in bases:
-        refused = install_refusal(_real(base), door=door, runs=True, before_card=before_card,
-                                  tool=tool)
+        if walks_up:
+            refused = reached_install_refusal(walks_up, _real(base), door=door, **asked)
+        else:
+            refused = install_refusal(_real(base), door=door, runs=True, **asked)
         if refused:
             return refused
     for word, value in candidates:
@@ -851,19 +858,17 @@ def _install_refusal(
             matches = ([Path(m) for m in _glob.glob(str(lexical), include_hidden=True)[:1024]]
                        if _GLOB_MAGIC.search(text) else [lexical])
             for target in matches:
-                refused = install_refusal(_real(target), door=door, before_card=before_card,
-                                          tool=tool)
+                refused = install_refusal(_real(target), door=door, **asked)
                 if refused:
                     return f"{refused} (argument '{word}')"
     for word, target in created:
-        refused = install_refusal(_real(target), door=door, before_card=before_card, tool=tool)
+        refused = install_refusal(_real(target), door=door, **asked)
         if refused:
             return f"{refused} ({word})"
     for word, folder, relocates, _follows in _walked_folders(binary, sub, words, root):
         inner = install_under(_real(folder)) if relocates else None
         if inner is not None:
-            refused = install_refusal(inner, door=door, runs=True, before_card=before_card,
-                                      tool=tool)
+            refused = install_refusal(inner, door=door, runs=True, **asked)
             if refused:
                 return f"{refused} ('{word}' holds it)"
     return None
@@ -871,14 +876,15 @@ def _install_refusal(
 
 def path_refusal(
     binary: str, sub: str, words: list[str], candidates: list[tuple[str, str]], cwd: str | Path,
-    *, before_card: bool = False,
+    *, before_card: bool = False, chat: bool = True,
 ) -> str | None:
     """Why the values and folders of a command are refused, or None.
 
     *words* are the command's words after the program, *candidates* its
     values (:func:`path_candidates`), *cwd* the workspace it runs in.
-    *before_card*: asked before the approval card (the owner's switch to
-    change Kazma's install then lets the card ask, ``safety/install_edits``).
+    *before_card*: asked before the approval card, by the chat graph (*chat*)
+    or the tool registry (the owner's switch to change Kazma's install then
+    lets a chat card ask, ``safety/install_edits``).
     Blocking: it resolves paths and may walk a folder.
     """
     from kazma_core.store_registry import is_kazma_store
@@ -893,14 +899,6 @@ def path_refusal(
                 return refused
     for word, folder, relocates, follows in _walked_folders(binary, sub, words, root):
         refused = _folder_refusal(binary, word, folder, relocates, follows, root, cwd_text)
-        if refused:
-            return refused
-    if binary == "git":
-        # A checkout or merge writes files it does not name: the other
-        # commit's, an ignored kazma.local.yaml included.
-        from kazma_core.safety.git_tree_writes import git_command_refusal
-
-        refused = git_command_refusal(words, root)
         if refused:
             return refused
     created: list[tuple[str, Path]] = []
@@ -925,8 +923,20 @@ def path_refusal(
             )
     # Kazma's own install (live 2026-12-01: pytest run in the install left
     # folders that broke the deploy): after the store rules, which no switch
-    # opens.
-    return _install_refusal(binary, sub, words, candidates, root, created, before_card)
+    # opens, and before git lists what a checkout would write (from the
+    # default workspace, git reaches the install's own repository).
+    refused = _install_refusal(binary, sub, words, candidates, root, created, before_card, chat)
+    if refused:
+        return refused
+    if binary == "git":
+        # A checkout or merge writes files it does not name: the other
+        # commit's, an ignored kazma.local.yaml included.
+        from kazma_core.safety.git_tree_writes import git_command_refusal
+
+        refused = git_command_refusal(words, root)
+        if refused:
+            return refused
+    return None
 
 
 def read_paths(
@@ -955,7 +965,7 @@ def read_paths(
 # ── before the approval card ─────────────────────────────────────────────
 
 
-def _shell_target_refusal_sync(command: str) -> str | None:
+def _shell_target_refusal_sync(command: str, chat: bool = True) -> str | None:
     """Why ``shell_exec`` would refuse *command*'s values, or None (blocking)."""
     try:
         words = split_command_line(command)
@@ -984,13 +994,14 @@ def _shell_target_refusal_sync(command: str) -> str | None:
     except (OSError, RuntimeError, ValueError, ImportError):
         logger.debug("[shell_paths] no workspace before the card", exc_info=True)
         return None  # the tool checks again where it runs
-    refused = path_refusal(binary, sub, rest, candidates, cwd, before_card=True)
+    refused = path_refusal(binary, sub, rest, candidates, cwd, before_card=True, chat=chat)
     if refused:
         return refused
     return argument_refusal(binary, sub, rest, rest[index + 1:])
 
 
-async def shell_target_refusal(command: str) -> str | None:
+async def shell_target_refusal(command: str, *, chat: bool = True) -> str | None:
     """:func:`_shell_target_refusal_sync` off the event loop (it reads the
-    workspace store and the filesystem)."""
-    return await asyncio.to_thread(_shell_target_refusal_sync, command)
+    workspace store and the filesystem). *chat*: asked by the chat graph,
+    whose card follows (False: the tool registry's)."""
+    return await asyncio.to_thread(_shell_target_refusal_sync, command, chat)

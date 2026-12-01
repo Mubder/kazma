@@ -24,32 +24,47 @@ workspace. Three new modules; understanding their interaction is essential.
   and left folders that blocked deploys. One setting, `workspace.home`
   (validated, `settings_restore` SETTING, `workspace.` INSTALL scope,
   protected from the agent's config tools); with none, `default_folder()`:
-  `~/kazma-workspace` (`KAZMA_WORKSPACE_HOME` moves the default: the
-  container image's data volume, the test run's temporary folder). One rule,
-  `path_problem`: never inside the install (`store_registry.
-  is_kazma_install_path`, the self-edit block's own answer, so a folder
-  accepted here is one the tools may work in: the data dir is not the
-  install's code), never holding it (`install_under`), never the data folder
-  or a folder holding it. `root_policy.validate_root` asks it for every
+  `~/kazma-workspace` (`KAZMA_WORKSPACE_HOME` moves the default: the test
+  run's temporary folder; the container uses `/home/kazma/kazma-workspace`
+  on the compose volume `kazma_projects`). One rule, `path_problem`: never
+  inside the install (`store_registry.is_in_install_tree`: the checkout
+  folder or anything in it but the data folder, and the install's code --
+  the install block's wider answer, kept for these rules; the tools
+  themselves refuse only code, `is_kazma_install_path`), never holding its
+  code (`install_under`), never the data folder, in it or holding it
+  (`inside_data`: on Windows and live the data folder is in the install
+  folder; the 538b42073 review, L4). `root_policy.validate_root` asks it for every
   create, select and switch (suggestions pass `listing=True`: a folder
   holding the install may be walked through, never into). Every clone
   (`/api/github/repos/clone`, `/ide repo clone`) and every new project with
   no path (`/api/workspaces/create`, `init_git` for a repository) is a
   folder of its own in it (`new_project_dir`: a counter, never written
-  over). With Spaces enforced, a space other than the owner's has its own
-  folder as its projects folder and may not change the install's. Every
+  over; any name maps to one folder, `.github` to `github`, and a clone
+  falls back to `<owner>-<repo>`, so `con` is `octo-con`). With Spaces
+  enforced, a space other than the owner's has its own folder as its
+  projects folder and may not change the install's: a sandboxed space its
+  files folder; a host space its project folder, its first workspace row
+  checked by `spaces/project_folder.problem` (never its files folder under
+  the data folder, which `check_at_use` refuses at every resolve: the
+  review's H1), and with none a clone or create is refused
+  (`no_space_folder`). A shared space's folder may not be in or hold the
+  owner's projects folder (L5). Every
   install path asks with `EXPLANATION` (EN and AR): `kazma setup install`
   (after the port; `--workspace-folder`; `-y` takes the default and says
   where), `setup.ps1 -WorkspaceFolder` / `setup.sh --workspace-folder`
   (passed through, the elevation window too), the Windows installer's page
-  (Browse; inside or holding `{app}` refused), the `/setup` guide's step,
+  (Browse; inside or holding `{app}` refused; skipped on an upgrade, which
+  passes no folder), the `/setup` guide's step,
   and later the Workspace page and Settings -> System (one card,
   `components/projects_folder.html`) or `kazma setup workspace`. A workspace
   inside the install is said once at boot (`report_at_boot`, the alert
   `workspace.inside_install`, EN and AR, naming every registered workspace
   and where) and moved with one click (`move_to`: the folder kept and made
   the active row, the rows inside the install unregistered; no file moved
-  or deleted). Gates: `tests/test_projects_folder.py` (a planted install
+  or deleted). A folder chosen before is never replaced by an install run
+  (`workspace_setup.choose_for_install` says how to change it). Until the
+  move, the owner's own files in that workspace are worked on as before; the
+  install block refuses only Kazma's code there. Gates: `tests/test_projects_folder.py` (a planted install
   root, never the real one; every clone site enumerated from the source,
   the old `~/kazma-repos` line as the control; the setup question in each
   install path; the words in both languages).

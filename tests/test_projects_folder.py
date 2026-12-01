@@ -59,7 +59,8 @@ def planted(tmp_path, monkeypatch):
     (install / "kazma-core" / "kazma_core").mkdir(parents=True)
     (install / "kazma-core" / "kazma_core" / "agent.py").write_text("RUNNING = True\n", encoding="utf-8")
     (install / ".git").mkdir()
-    monkeypatch.setattr(store_registry, "_kazma_install_roots", lambda: [install])
+    monkeypatch.setattr(store_registry, "install_checkout_root", lambda: install)
+    monkeypatch.setattr(store_registry, "_package_roots", lambda: [])
     home = (tmp_path / "home").resolve()
     home.mkdir()
     monkeypatch.setenv("KAZMA_WORKSPACE_HOME", str(home / "kazma-workspace"))
@@ -98,7 +99,7 @@ def test_the_default_is_outside_the_install(planted, monkeypatch):
 
     assert pf.default_folder() == planted.default
     assert pf.path_problem(str(planted.default)) is None
-    assert not store_registry.is_kazma_install_path(planted.default)
+    assert not store_registry.is_in_install_tree(planted.default)
     # With no variable: ~/kazma-workspace in the home folder.
     monkeypatch.delenv("KAZMA_WORKSPACE_HOME")
     monkeypatch.setenv("HOME", str(planted.home))
@@ -146,7 +147,7 @@ def test_control_without_the_install_predicate_the_inside_folder_passes(planted,
     from kazma_core import store_registry
     from kazma_core.workspace import projects_folder as pf
 
-    monkeypatch.setattr(store_registry, "is_kazma_install_path", lambda _p: False)
+    monkeypatch.setattr(store_registry, "is_in_install_tree", lambda _p: False)
     assert pf.path_problem(str(planted.install / "projects")) is None
 
 
@@ -163,7 +164,7 @@ def test_a_folder_inside_the_data_folder_is_refused(planted, monkeypatch):
     data = planted.install / "kazma-data"
     data.mkdir()
     monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
-    assert not store_registry.is_kazma_install_path(data / "projects")  # the tools' carve-out
+    assert not store_registry.is_in_install_tree(data / "projects")  # the install tree's carve-out
     assert pf.path_problem(str(data / "projects")) == "inside_data"
     assert pf.path_problem(str(planted.home / "projects")) is None  # control: elsewhere is fine
 

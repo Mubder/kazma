@@ -285,3 +285,24 @@ Disconnect's empty write as the control).
 
 **Diagnosis map (multi-path “X relates to Y”):** `docs/docs/ops/diagnosis-map.md`
 
+**After outside-sourced memory, every effect asks** (2026-12-01, the memory
+poisoning fix: a plant in outside text, recalled in a later turn, was acted
+on). When a recall note, the past chats' excerpt or a memory tool's result
+shows outside-sourced memory (`outside_source.holds_outside_memory`: memory's
+own tags), or the Knowledge block is injected (crawled pages from storage:
+the review's M7, decided the same way), the turn's `OutsideText.memory` is
+set (and `read`), kept across a pause, and carried by `delegation_state` to a
+sub-agent, swarm task, handoff or scheduled task. Then
+`outside_text_fetch.memory_taint_asks` (the one decision, `MEMORY_TAINT_RULE`):
+every call with an effect (`side_effects.is_read_only` false), every tool
+whose `TOOL_TIERS` tier is not `read` (a write-tier tool profiled with no
+effect still saves something), and every fetch the fetch rule would card,
+asks on the human's channel as an always-ask call: YOLO and standing grants
+do not skip it, the card takes a one-time approval only, and where no person
+can be asked (a gate that is off, a voice or child graph) it is refused with
+that reason (`_TAINTED_NO_GATE`). Reads still run. Its note is `card_notes`
+code `outside_memory` (catalog `chat.hitl_note_outside_memory`, EN/AR). Both
+chokes ask it: the chat graph's split (`_tainted`, `_always_asks`) and
+`LocalToolRegistry.execute` (`registry_memory_taint`,
+`SafetyMiddleware.check(always_ask=True)`). Gates:
+`tests/test_memory_outside_source.py`, `tests/test_memory_outside_route.py`.

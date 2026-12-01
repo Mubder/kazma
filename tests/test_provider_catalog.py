@@ -52,8 +52,8 @@ def test_every_preset_declares_its_format_sign_in_form_and_kind():
     assert len(PROVIDER_PRESETS) >= 35  # 20 before, 15 more
     for pid, meta in PROVIDER_PRESETS.items():
         assert meta["api_style"] in ADAPTER_STYLES, pid
-        assert meta["auth"] in ("bearer", "x-api-key", "api-key", "aws", "google", "none"), pid
-        assert meta["form"] in ("key", "azure", "bedrock", "google", "local"), pid
+        assert meta["auth"] in ("bearer", "x-api-key", "api-key", "aws", "google", "x-goog-api-key", "none"), pid
+        assert meta["form"] in ("key", "azure", "bedrock", "google", "vertex_key", "local"), pid
         assert meta["kind"] in ("chat", "speech"), pid
         assert meta["local"] == (meta["form"] == "local"), pid
     for new in ("cerebras", "deepinfra", "huggingface", "cloudflare", "moonshot", "minimax", "siliconflow",
@@ -251,6 +251,20 @@ def test_what_each_sign_in_needs(monkeypatch, tmp_path):
     assert credentials_problem(None, {"name": "vllm", "base_url": "http://localhost:8000/v1"}) is None
     assert credentials_problem(None, {"name": "cerebras", "base_url": "https://api.cerebras.ai/v1"}) == "api_key_required"
     assert credentials_problem(None, {"name": "cerebras"}, "csk-real-key-123") is None
+    monkeypatch.delenv("VERTEX_API_KEY", raising=False)
+    monkeypatch.delenv("VERTEX_PROJECT_ID", raising=False)
+    monkeypatch.delenv("VERTEX_LOCATION", raising=False)
+    assert credentials_problem(None, {"name": "vertex_key", "preset": "vertex_key"}) == "project_required"
+    assert credentials_problem(
+        None, {"name": "vertex_key", "preset": "vertex_key", "project_id": "my-project-123"},
+    ) == "api_key_required"
+    assert credentials_problem(
+        None, {"name": "vertex_key", "preset": "vertex_key", "project_id": "my-project-123"},
+        "AQ.planted-key-value-xxxx",
+    ) is None
+    monkeypatch.setenv("VERTEX_API_KEY", "AQ.planted-key-value-xxxx")
+    monkeypatch.setenv("VERTEX_PROJECT_ID", "my-project-123")
+    assert credentials_problem(None, {"name": "vertex_key", "preset": "vertex_key"}) is None
 
 
 def test_the_setup_guide_offers_only_what_a_key_sets_up():
@@ -259,7 +273,7 @@ def test_the_setup_guide_offers_only_what_a_key_sets_up():
 
     guided = {pid for pid, meta in PROVIDER_PRESETS.items() if _guided(pid, meta)}
     assert {"openai", "anthropic", "cerebras", "moonshot", "google"} <= guided
-    assert not guided & {"azure", "bedrock", "cloudflare", "custom", "ollama", "vllm"}
+    assert not guided & {"azure", "bedrock", "cloudflare", "custom", "ollama", "vllm", "vertex_key"}
 
 
 # ── speech ───────────────────────────────────────────────────────────────

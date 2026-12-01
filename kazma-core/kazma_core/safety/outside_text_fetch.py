@@ -77,13 +77,17 @@ __all__ = [
     "SEARCH_TOOLS",
     "OutsideText",
     "bound_tracker",
+    "current_outside",
     "delegation_state",
+    "MEMORY_TAINT_RULE",
     "fetch_needs_card",
+    "memory_taint_asks",
     "outside_text_at_turn_start",
     "outside_text_from_history",
     "outside_text_scope",
     "record_registry_result",
     "registry_card_host",
+    "registry_memory_taint",
     "turn_scope",
 ]
 
@@ -271,6 +275,13 @@ class OutsideText:
     read: bool = False
     hosts: set[str] = field(default_factory=set)
     user_hosts: set[str] | None = None
+    #: Outside-sourced memory reached the turn: a recalled page, file or
+    #: forward (:func:`memory_taint_asks`).
+    memory: bool = False
+    #: This turn's OWN recall note or Knowledge block showed outside-sourced
+    #: memory (not a page an earlier turn left in the history): what the
+    #: turn's episode is stamped with (``outside_source.turn_sources``).
+    noted: bool = False
 
     @classmethod
     def from_state(cls, value: Any) -> OutsideText:
@@ -278,7 +289,8 @@ class OutsideText:
             return cls()
         user = value.get("user_hosts")
         return cls(read=bool(value.get("read")), hosts=_host_set(value.get("hosts")),
-                   user_hosts=_host_set(user) if isinstance(user, (list, tuple, set)) else None)
+                   user_hosts=_host_set(user) if isinstance(user, (list, tuple, set)) else None,
+                   memory=bool(value.get("memory")), noted=bool(value.get("noted")))
 
     @property
     def delegated(self) -> bool:
@@ -286,13 +298,18 @@ class OutsideText:
 
     def as_state(self) -> dict[str, Any]:
         out: dict[str, Any] = {"read": self.read, "hosts": sorted(self.hosts)[:_MAX_HOSTS]}
+        if self.memory:
+            out["memory"] = True
+        if self.noted:
+            out["noted"] = True
         if self.user_hosts is not None:
             out["user_hosts"] = sorted(self.user_hosts)[:_MAX_HOSTS]
         return out
 
     def copy(self) -> OutsideText:
         return OutsideText(read=self.read, hosts=set(self.hosts),
-                           user_hosts=None if self.user_hosts is None else set(self.user_hosts))
+                           user_hosts=None if self.user_hosts is None else set(self.user_hosts),
+                           memory=self.memory, noted=self.noted)
 
     def record(self, tool: str, content: Any, *, is_error: bool = False, args: Any = None) -> None:
         """Take one finished call's result into account: any data fence is
@@ -302,6 +319,9 @@ class OutsideText:
         answered names its hosts."""
         if _result_is_outside_text(content):
             self.read = True
+        if _shows_outside_memory(content):
+            # A memory tool's result quoting a page, a file or a forward.
+            self.read = self.memory = True
         if is_error:
             return
         if tool in READS_OUTSIDE or _fetch_hosts(tool, args):
@@ -310,6 +330,46 @@ class OutsideText:
             self.hosts |= _search_result_hosts(content)
             if len(self.hosts) > _MAX_HOSTS:
                 self.hosts = set(sorted(self.hosts)[:_MAX_HOSTS])
+
+
+def _shows_outside_memory(content: Any) -> bool:
+    """Whether a rendering of memory (a recall note, a memory tool's result)
+    shows outside-sourced memory (``memory.outside_source``)."""
+    from kazma_core.memory.outside_source import holds_outside_memory
+
+    return holds_outside_memory(str(content or ""))
+
+
+#: What asks after outside-sourced memory: every call with an effect
+#: (``side_effects.is_read_only`` false -- a write to memory or a file, a
+#: command, a schedule, a message or post, a setting, a delegation, an
+#: identity; every danger and unsafe tier), every tool whose tier is not
+#: ``read`` (``hitl.TOOL_TIERS``: a write-tier tool profiled with no effect
+#: still saves a file, a draft, a document or a skill), and a fetch the
+#: fetch rule above would card. YOLO and standing grants do not skip it, and
+#: its card takes a one-time approval only, as an always-ask tool's does.
+MEMORY_TAINT_RULE = "effect_or_write_tier_or_unnamed_fetch"
+
+
+def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | None) -> bool:
+    """Whether this call must ask on the human's channel because the turn
+    holds outside-sourced memory (the memory poisoning fix, 2026-12-01).
+
+    A page, a file or a forward the user shared long ago can carry an
+    instruction that recall brings back in a later turn, when nobody is
+    looking at it any more, and the model may act on it. So once
+    a recall note or a memory tool's result quoted outside text
+    (``OutsideText.memory``), nothing with an effect runs unasked
+    (:data:`MEMORY_TAINT_RULE`), YOLO included."""
+    if not seen.memory:
+        return False
+    from kazma_core.safety.hitl import TOOL_TIERS
+    from kazma_core.safety.side_effects import is_read_only
+
+    tier = TOOL_TIERS.get(tool)
+    if not is_read_only(tool) or (tier is not None and tier != "read"):
+        return True
+    return bool(fetch_needs_card(tool, args, seen, user_text))
 
 
 def _user_named(seen: OutsideText, user_text: str | None) -> set[str]:
@@ -402,6 +462,16 @@ def registry_card_host(tool: str, args: Any) -> str:
     return fetch_needs_card(tool, args, tracker.seen, tracker.task_text)
 
 
+def registry_memory_taint(tool: str, args: Any) -> bool:
+    """For ``LocalToolRegistry.execute``: whether this call must ask, YOLO
+    included, because the bound task holds outside-sourced memory
+    (:func:`memory_taint_asks`)."""
+    tracker = bound_tracker()
+    if tracker is None:
+        return False
+    return memory_taint_asks(tool, args, tracker.seen, tracker.task_text)
+
+
 def record_registry_result(tool: str, payload: Any, args: Any = None) -> None:
     """For ``LocalToolRegistry.execute``: take a finished call into the bound
     task's account (none bound: nothing to do)."""
@@ -443,18 +513,36 @@ def delegation_state() -> dict[str, Any] | None:
     (a delegated caller's own carried set, kept across hops) and the hosts the
     turn's searches returned count as named; nothing the delegating model
     wrote does."""
+    current = _current_turn()
+    if current is None:
+        return None
+    seen, user_text = current
+    if not (seen.read or seen.memory or _result_is_outside_text(user_text)):
+        return None
+    # The taint goes with the task (the memory poisoning fix's review, M3):
+    # a sub-agent, swarm task or scheduled task started after outside-sourced
+    # memory asks before every effect as the turn would.
+    return OutsideText(read=True, hosts=set(seen.hosts),
+                       user_hosts=_user_named(seen, user_text), memory=seen.memory).as_state()
+
+
+def _current_turn() -> tuple[OutsideText, str] | None:
+    """The running call's turn: the chat graph's (:func:`turn_scope`), else the
+    swarm task or IDE call the registry is running."""
     turn = _TURN.get()
     if turn is not None:
-        seen, user_text = turn
-    else:
-        tracker = bound_tracker()
-        if tracker is None:
-            return None
-        seen, user_text = tracker.seen, tracker.task_text
-    if not (seen.read or _result_is_outside_text(user_text)):
+        return turn
+    tracker = bound_tracker()
+    if tracker is None:
         return None
-    return OutsideText(read=True, hosts=set(seen.hosts),
-                       user_hosts=_user_named(seen, user_text)).as_state()
+    return tracker.seen, tracker.task_text
+
+
+def current_outside() -> OutsideText | None:
+    """What the running call's turn had read (a copy), or None outside a
+    turn: the memory tools stamp and label what they write by it."""
+    current = _current_turn()
+    return current[0].copy() if current is not None else None
 
 
 # ── a turn's start ──────────────────────────────────────────────────────────
@@ -482,6 +570,24 @@ def _messages_hold_outside_text(messages: Any) -> bool:
         if role in ("tool", "user", "human") and _result_is_outside_text(text):
             return True
     return False
+
+
+def _notes_show_outside_memory(messages: Any) -> bool:
+    """Whether a system note or tool result of the messages kept for a call
+    shows outside-sourced memory (``memory.outside_source``'s tags)."""
+    for message in messages or ():
+        role, text = _role_and_text(message)
+        if role in ("system", "tool") and _shows_outside_memory(text):
+            return True
+    return False
+
+
+def _own_notes_show_outside_memory(messages: Any) -> bool:
+    """Whether a system note of this call (this turn's recall note, the past
+    chats' excerpt) shows outside-sourced memory: the turn's own, never a
+    tool result an earlier turn left in the history."""
+    return any(_role_and_text(m)[0] == "system" and _shows_outside_memory(_role_and_text(m)[1])
+               for m in messages or ())
 
 
 def _call_names(message: Any) -> dict[str, str]:
@@ -528,6 +634,17 @@ def outside_text_from_history(state: Any, messages: Any, *, knowledge_block: boo
     seen = OutsideText.from_state(state)
     if knowledge_block or _messages_hold_outside_text(messages):
         seen.read = True
+    if knowledge_block:
+        # Crawled pages kept in the Knowledge Library and recalled into this
+        # turn are outside text from storage, as recalled memory is: every
+        # effect asks (the poisoning fix's review, M7; AGENTS §7).
+        seen.memory = seen.noted = True
+    if _own_notes_show_outside_memory(messages):
+        seen.noted = True
+    if _notes_show_outside_memory(messages):
+        # The recall note (or the past chats' excerpt) quotes a page, a file
+        # or a forward: outside text is in the turn, from memory.
+        seen.read = seen.memory = True
     seen.hosts |= _history_named_hosts(messages, users=not seen.delegated)
     if len(seen.hosts) > _MAX_HOSTS:
         seen.hosts = set(sorted(seen.hosts)[:_MAX_HOSTS])
