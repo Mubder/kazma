@@ -478,7 +478,11 @@ four injected were noise.
   block, `memory_list`, and -- the sibling the fix found -- `memory_search`'s
   preview and `memory_read` (`episode_read`, `asker=`), which read a memory
   again by its id and showed another member's turn, answered or not, as
-  "User:". `_for_asker` no longer renames lines. The reranker reads what it
+  "User:". `_for_asker` no longer renames lines. Who a line is shown under
+  is one decision, `speakers.Room.line_author` (recall, `episode_read`,
+  `memory_list`, the weekly summary's input): in a shared space a turn with
+  no recorded author is "Unknown member" / "عضو غير معروف" in its own
+  language, never "User:" (the stage 2 review's L3). The reranker reads what it
   read before (`who=None`: a label moves no line). Gates:
   `tests/test_memory_one_sided_turn_author.py` -- no "User:"/"Assistant:"
   label written in `memory/` or the memory tools outside the helper (four

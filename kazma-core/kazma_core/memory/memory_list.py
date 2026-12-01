@@ -190,7 +190,7 @@ def list_memories(
     for r in turns:
         # Each turn under who said it (finding 23): another member's under
         # their name, a chat turn with one side labelled too.
-        name = people.shown_author(r["said_by"], asker) if people.shared else None
+        name = people.line_author(r["said_by"], asker, r["user_text"] or r["assistant_text"] or "")
         shown, _more = display_parts(r["user_text"], r["assistant_text"], r["summary_text"],
                                      question_max=LIST_SHOW_QUESTION, answer_max=LIST_SHOW_ANSWER,
                                      one_max=LIST_SHOW_ONE, who=sides_of(r["metadata_json"], name))

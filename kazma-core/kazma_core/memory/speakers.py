@@ -350,6 +350,22 @@ class Room:
             return None
         return self.display_name(said_by)
 
+    def line_author(self, said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+        """Who a memory line of a turn is shown under for *asker* -- the one
+        decision every renderer asks (recall, ``memory_search``,
+        ``memory_read``, ``memory_list``, the weekly summary's input): None
+        for the asker's own (``User:``) and in a personal space; another
+        member's name for theirs; and in a shared space a turn with no
+        recorded author (written before its author was kept, or by a speaker
+        not linked to a member) under :data:`UNKNOWN_AUTHOR_EN` /
+        ``_AR`` in *sample*'s language -- never ``User:``, which the model
+        reads as the asker (the stage 2 review's L3)."""
+        if not self.shared:
+            return None
+        if not said_by:
+            return unknown_author(sample)
+        return self.shown_author(said_by, asker)
+
     def ranking_names(self) -> dict[str, str]:
         """Every member's entry and the name recall ranks it by (lower
         case): "omar lives in lusail" holds the word "omar"."""
@@ -388,6 +404,19 @@ class Room:
 
     def others(self, asker: str | None) -> list[Member]:
         return [m for a, m in self.members.items() if a != asker]
+
+
+#: A shared space's turn whose author was not recorded, in the line's
+#: language: someone in the space, never the person asking.
+UNKNOWN_AUTHOR_EN = "Unknown member"
+UNKNOWN_AUTHOR_AR = "عضو غير معروف"
+
+
+def unknown_author(sample: str = "") -> str:
+    """:data:`UNKNOWN_AUTHOR_EN`, or ``_AR`` for a line mostly in Arabic."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+
+    return UNKNOWN_AUTHOR_AR if is_rtl_dominant(sample or "") else UNKNOWN_AUTHOR_EN
 
 
 def episode_metadata(space_id: str | None, said_by: str | None) -> dict[str, str] | None:

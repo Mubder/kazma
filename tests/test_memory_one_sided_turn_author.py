@@ -249,6 +249,34 @@ def test_a_joined_follow_up_is_labelled_by_its_turn(group):
     assert joined and f"-> then: User: {group.lang.follow[:10]}" in joined[0], shown
 
 
+@pytest.mark.parametrize("answer", ["", "Noted."])
+def test_a_turn_with_no_author_in_a_shared_space_is_never_the_askers(group, answer):
+    """The stage 2 review's L3: a shared space's turn whose author was not
+    recorded read as "User:", which the model reads as the asker. It is
+    shown under a neutral label in its own language, answered or not."""
+    from kazma_core.memory.episode_read import preview_episode, read_episode
+    from kazma_core.memory.memory_list import list_memories
+    from kazma_core.memory.speakers import unknown_author
+
+    eid = _say(None, "trip", group.lang.unanswered, answer=answer if group.lang.names[NOURA] == "Noura" else
+               ("تمام." if answer else ""))
+    label = unknown_author(group.lang.unanswered)
+    shown, block = _recall(group.lang.asked, KHALID)
+    assert any(line.startswith(f"{label}: ") for line in shown), shown
+    assert not any(line.startswith("User: ") for line in shown), shown
+    assert f"{label}: {group.lang.unanswered[:20]}" in _line_of(block, group.lang.unanswered)
+    assert preview_episode(eid, tenant_id=TEAM, asker=KHALID)[0].startswith(f"{label}: ")
+    assert read_episode(eid, tenant_id=TEAM, asker=KHALID)["text"].startswith(f"{label}: ")
+    listed = list_memories(tenant_id=TEAM, about="", asker=KHALID)
+    assert all(line["text"].startswith(f"{label}: ") for line in listed.lines if line["kind"] == "conversation")
+
+
+def test_a_personal_spaces_turn_with_no_author_is_still_user(group):
+    _say(None, "own", group.lang.own, space=OWNER_SPACE_ID)
+    shown, _block = _recall(group.lang.own_asked, OWNER_ACCOUNT_ID, space=OWNER_SPACE_ID)
+    assert any(line.startswith("User: ") for line in shown), shown
+
+
 # ── The gates ───────────────────────────────────────────────────────────────
 
 #: Where a "User:" / "Assistant:" label may be written outside
@@ -430,3 +458,26 @@ def test_an_unknown_source_is_shown_bare_and_two_sides_stay_labelled():
         "Assistant: Reminder sent.")
     assert display_parts("I'm home.", "", who=speakers('{"source": "turn_reconcile"}', "Noura"))[0] == (
         "Noura: I'm home.")
+
+
+def _authors_named(sources: dict[str, str]) -> list[str]:
+    """Where a renderer names a turn's author past ``Room.line_author``."""
+    found = []
+    for name, text in sources.items():
+        for fn in ast.walk(ast.parse(text)):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name == "line_author":
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "shown_author":
+                    found.append(f"{name}:{node.lineno}")
+    return sorted(set(found))
+
+
+def test_every_renderer_names_an_author_through_line_author():
+    sources = {**_sources(), "speakers.py": (MEMORY / "speakers.py").read_text(encoding="utf-8")}
+    assert _authors_named(sources) == []
+
+
+def test_negative_control_an_author_named_past_line_author_is_found():
+    planted = {"new_view.py": "def show(people, said_by, asker):\n    return people.shown_author(said_by, asker)\n"}
+    assert _authors_named(planted) == ["new_view.py:2"]

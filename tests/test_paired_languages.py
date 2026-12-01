@@ -403,6 +403,16 @@ def _outside_filed(case: tuple[str, str, str]) -> bool:
     return users_words_hold(value, model_text(said, AttachedText(name="note.txt", text=outside)))
 
 
+def _unknown_author_in_its_language(text: str) -> bool:
+    """Whether a shared space's turn with no author is shown under the
+    neutral label in the turn's own language (the stage 2 review's L3)."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.speakers import UNKNOWN_AUTHOR_AR, UNKNOWN_AUTHOR_EN, Room
+
+    label = Room(space="s", shared=True).line_author(None, "someone", text)
+    return label == (UNKNOWN_AUTHOR_AR if is_rtl_dominant(text) else UNKNOWN_AUTHOR_EN)
+
+
 def _member_name_left_out(text: str) -> bool:
     """Whether a question about what a member said is judged for turns
     without her name (finding 24, ``speakers.Room.without_names``): the
@@ -1058,6 +1068,8 @@ PAIRS: list[Pair] = [
          ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
     # A question about what a member said is judged for turns without her
     # name (finding 24): every greeting that says it is not near it.
+    Pair("unknown_author_label", (M + "memory/speakers.py",),
+         "The trip leaves on the ninth.", "الرحلة تطلع يوم تسعة.", _unknown_author_in_its_language, True),
     Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
     # "and" before a short place holds it in Arabic as in English (§57; the

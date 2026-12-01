@@ -61,23 +61,23 @@ def episode_full_text(user_text: str | None, assistant_text: str | None, summary
 
 def _who(row: Any, asker: str | None) -> tuple[str, str] | None:
     """Who the memory's sides are shown as for *asker*: by its source, and
-    in a shared space another member's turn under their name. The space's
-    people cannot be read: a turn with an author is shown under its account,
-    never as the reader's."""
+    in a shared space by ``speakers.Room.line_author`` (another member's
+    turn under their name, one with no author under a neutral label). The
+    space's people cannot be read: a turn with an author is shown under its
+    account, never as the reader's."""
     from kazma_core.memory.episode_text import read_metadata, speakers
     from kazma_core.memory.speakers import room
     from kazma_core.spaces.identity import IdentityUnavailable
 
     meta = read_metadata(row["metadata_json"])
     said_by = str(meta.get("said_by") or "") or None
-    if not said_by:
-        return speakers(meta)
+    sample = str(row["user_text"] or row["assistant_text"] or "")
     try:
-        name = room(row["tenant_id"]).shown_author(said_by, asker)
+        name = room(row["tenant_id"]).line_author(said_by, asker, sample)
     except IdentityUnavailable:
         logger.warning("[episode_read] the space's members could not be read: a turn is shown under its "
                        "account", exc_info=True)
-        name = said_by if said_by != asker else None
+        name = said_by if said_by and said_by != asker else None
     return speakers(meta, name)
 
 

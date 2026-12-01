@@ -325,7 +325,8 @@ def recall(
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
     # Another member's turn is shown under their name wherever a line is
     # made (finding 23): the block's lines, room by rank, follow-ups joined.
-    authors = _SHOWN_AUTHOR.set((lambda said_by: people.shown_author(said_by, asker)) if people.shared else None)
+    authors = _SHOWN_AUTHOR.set(
+        (lambda said_by, sample: people.line_author(said_by, asker, sample)) if people.shared else None)
     named = people.named_in(query) if people.shared else set()
     plain = " ".join(query.split())
     meaning = _TURN_MEANING.set((plain, people.without_names(plain, named)) if named else None)
@@ -921,23 +922,25 @@ def _turn_meaning(query: str) -> str:
     return query
 
 
-#: A shared space's turn author (``said_by``, an account) -> the name the
-#: asker reads it under (``speakers.Room.shown_author``: None for their own),
-#: for this recall only; None outside a shared space's recall.
+#: A shared space's turn author (``said_by``, an account, or None) and a
+#: sample of the line -> the name the asker reads it under
+#: (``speakers.Room.line_author``: None for their own), for this recall
+#: only; None outside a shared space's recall.
 _SHOWN_AUTHOR: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_shown_author", default=None)
 
 
-def _who(metadata: Any) -> tuple[str, str] | None:
+def _who(metadata: Any, sample: Any = "") -> tuple[str, str] | None:
     """Who an episode's sides are shown as, for this recall's asker
     (``episode_text.speakers``; finding 23): by the episode's source, and in
-    a shared space another member's turn under their name. *metadata* is the
-    episode's own (a dict or its JSON)."""
+    a shared space by ``speakers.Room.line_author`` -- another member's turn
+    under their name, one with no author under a neutral label in *sample*'s
+    language. *metadata* is the episode's own (a dict or its JSON)."""
     from kazma_core.memory.episode_text import read_metadata, speakers
 
     meta = read_metadata(metadata)
     name_of = _SHOWN_AUTHOR.get()
     said_by = str(meta.get("said_by") or "") or None
-    return speakers(meta, name_of(said_by) if name_of is not None and said_by else None)
+    return speakers(meta, name_of(said_by, str(sample or "")) if name_of is not None else None)
 
 
 def _for_asker(result: RecallResult, people: Any, asker: str | None, query: str, limit: int) -> RecallResult:
@@ -1332,7 +1335,7 @@ def _shown(user_text: Any, assistant_text: Any, summary_text: Any, *, metadata: 
     block's room by rank. *compact*: a question
     asking for every memory of a kind shows more of them, each in a shorter
     line (``limits.LIST_SHOW_*``, part F)."""
-    who = _who(metadata)
+    who = _who(metadata, user_text or assistant_text)
     if compact:
         text, more = display_parts(user_text, assistant_text, summary_text, question_max=LIST_SHOW_QUESTION,
                                    answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE, who=who)
@@ -1354,7 +1357,7 @@ def _outside_flag(user_text: Any) -> dict[str, Any]:
 def _candidate_shown(user_text: Any, assistant_text: Any, summary_text: Any, *, metadata: Any = None
                      ) -> dict[str, Any]:
     """:func:`_shown` as a :class:`_Candidate`'s fields."""
-    who = _who(metadata)
+    who = _who(metadata, user_text or assistant_text)
     text, more = display_parts(user_text, assistant_text, summary_text, who=who)
     return {"display": text, "more": more, "who": who, "outside": bool(_outside_flag(user_text))}
 
@@ -2925,7 +2928,7 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
                 # group the next turn is often another member's.
                 part, _more = display_parts(row[2], row[3], row[4], question_max=LIST_SHOW_QUESTION,
                                             answer_max=LIST_SHOW_ANSWER, one_max=LIST_SHOW_ONE,
-                                            who=_who(row[5]))
+                                            who=_who(row[5], row[2] or row[3]))
                 text = (f"(before that: {part}) {text}" if row is before
                         else f"{text} -> then: {part}")
                 shown.add(str(row[0]))

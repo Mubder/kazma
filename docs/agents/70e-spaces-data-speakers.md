@@ -177,7 +177,9 @@
   - **A line says who said it** (finding 23, §15 G (1)): another member's
     turn is named when its line is made (`recall._who`), so one with no
     answer, a follow-up joined to a turn, and what `memory_search` and
-    `memory_read` read again by id are named too.
+    `memory_read` read again by id are named too; one with no recorded
+    author is "Unknown member" / "عضو غير معروف", never the asker's
+    (`Room.line_author`).
   - **About me** is each member's own in a shared space
     (`memory_member_profile`, N31), with "Copy from my personal space".
   - **Forget** (N32, N33, N36): a shared turn is its author's and the space
