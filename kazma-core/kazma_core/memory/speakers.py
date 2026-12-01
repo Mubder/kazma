@@ -116,7 +116,10 @@ _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 #: is taken off, so "and Omar" names Omar.
 _AR_JOINED = ("و", "ف", "ب", "ل")
 #: A space a word left before a mark: "Did Sara see ?" -> "Did Sara see?".
-_BEFORE_MARK_RE = re.compile(r"\s+([?؟.!,،;:])")
+#: One space: the text it reads is already joined by single spaces, and a
+#: run of whitespace before a mark made the pattern grow faster than its
+#: input (``tests/test_regex_sweep.py``).
+_BEFORE_MARK_RE = re.compile(r" ([?؟.!,،;:])")
 
 
 def _words(text: str) -> list[str]:
