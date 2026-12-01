@@ -1630,3 +1630,29 @@ def test_a_rate_is_out_of_the_questions_answered(lme):
             {"type": "t", "kazma": False, "kazma_unasked": True, "kazma_prompt_tokens": 1}]
     o = lme.summarise_answers(rows, ("kazma",))["overall"]
     assert (o["kazma"], o["kazma_n"], o["n"]) == (1.0, 1, 2)
+
+
+def test_a_verdict_is_read_under_the_name_its_judge_asked(lme):
+    """Agent Platform's judge asks ``google/gemini-3.8-flash`` and keeps its
+    verdict under that name; a run names ``gemini-3.8-flash`` (G0's first
+    table read every rate "of 0"). Every harness reads a verdict by
+    ``judged_by``. Control: a plain lookup of the run's name finds nothing."""
+    import sys
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import beam_bench
+        import groupmembench_bench
+        import locomo_bench
+    finally:
+        sys.path.pop(0)
+    held = {"google/gemini-3.8-flash": {"verdict": "yes", "score": 1.0}}
+    entry = {"hypothesis": "Lisbon", "judged": held}
+    assert held.get("gemini-3.8-flash") is None
+    assert lme.verdict_of(entry, "gemini-3.8-flash") == "yes"
+    assert lme.verdict_of(entry, "gemini-2.5-flash") is None
+    assert groupmembench_bench.verdict({"judged": {"google/gemini-3.8-flash": {"verdict": "Final: Correct"}}},
+                                       "gemini-3.8-flash") is True
+    assert beam_bench.score_of(entry, "gemini-3.8-flash") == 1.0
+    q = {"changed": False}
+    assert locomo_bench.verdict({"judged": {"original": held}}, q, "original", "gemini-3.8-flash") is True

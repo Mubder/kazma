@@ -602,7 +602,7 @@ def verdict(entry: dict[str, Any], q: dict[str, Any], gold: str, model: str | No
     if not model:
         return None
     held = (entry.get("judged") or {}).get(gold if gold == "original" or q["changed"] else "original") or {}
-    found = held.get(model)
+    found = bench.judged_by(held, model)
     return None if found is None else bench._says_yes(found.get("verdict"))
 
 
@@ -704,6 +704,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                         reasoning=args.reasoning, headers=endpoint.headers)
     judges = [bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers),
               bench.Chat(model=args.judge2, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers) if args.judge2 else None]
+    # A verdict is kept under the model its judge asked (Agent Platform's ids
+    # gain "google/"): the rows read it under that same name.
+    args.judge, args.judge2 = judges[0].model, (judges[1].model if judges[1] else None)
     by_id = {q["id"]: q for q in asked}
 
     def ask_one(qid: str, condition: str) -> None:

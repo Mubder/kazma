@@ -799,7 +799,7 @@ def judge_answer(entry: dict[str, Any], q: dict[str, Any], *, judges: list[Any])
 def score_of(entry: dict[str, Any], model: str | None) -> float | None:
     if not model:
         return None
-    held = (entry.get("judged") or {}).get(model)
+    held = bench.judged_by(entry.get("judged"), model)
     if not isinstance(held, dict) or "score" not in held:
         return None
     return float(held["score"])
@@ -942,6 +942,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                         reasoning=args.reasoning, headers=endpoint.headers)
     judges = [bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers),
               bench.Chat(model=judge2, base_url=endpoint.base_url, key=endpoint.key, headers=endpoint.headers) if judge2 else None]
+    # A verdict is kept under the model its judge asked (Agent Platform's ids
+    # gain "google/"): the rows read it under that same name.
+    args.judge, judge2 = judges[0].model, (judges[1].model if judges[1] else None)
     by_id = {q["id"]: q for q in asked}
     lock = threading.Lock()
 

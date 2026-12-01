@@ -1414,9 +1414,22 @@ def untagged(entry: dict[str, Any]) -> bool:
     return any(key in entry for key in UNTAGGED_VERDICTS)
 
 
+def judged_by(judged: dict[str, Any] | None, model: str | None) -> Any:
+    """What *model* judged, from a ``judged`` map keyed by the model each
+    judge asked: the name as given, or as Agent Platform asks it
+    (``google/`` once). The one lookup of a verdict by its judge."""
+    from kazma_core.providers import google_model_id
+
+    held = judged or {}
+    if not model:
+        return None
+    found = held.get(model)
+    return found if found is not None else held.get(google_model_id(model))
+
+
 def verdict_of(entry: dict[str, Any], model: str | None) -> str | None:
     """The verdict *model* gave the answer *entry* holds, or None."""
-    held = (entry.get("judged") or {}).get(model or "")
+    held = judged_by(entry.get("judged"), model)
     return None if held is None else str(held.get("verdict", ""))
 
 
@@ -1906,6 +1919,9 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
     reader = Chat(model=model, base_url=base_url, key=key, reasoning=reasoning, headers=endpoint.headers)
     judge = Chat(model=judge_model, base_url=base_url, key=key, headers=endpoint.headers)
     second = Chat(model=judge2, base_url=base_url, key=key, headers=endpoint.headers) if judge2 else None
+    # A verdict is kept under the model its judge asked (Agent Platform's ids
+    # gain "google/"): the rows read it under that same name.
+    judge_model, judge2 = judge.model, (second.model if second else None)
     reader_tokens = READER_TOKENS[reasoning]
 
     def ask_one(qid: str, condition: str) -> None:
@@ -2102,6 +2118,9 @@ def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, ju
     by_id = {str(x["question_id"]): x for x in load(data)}
     judge = Chat(model=judge_model, base_url=base_url, key=key, headers=endpoint.headers)
     second = Chat(model=judge2, base_url=base_url, key=key, headers=endpoint.headers) if judge2 else None
+    # A verdict is kept under the model its judge asked (Agent Platform's ids
+    # gain "google/"): the rows read it under that same name.
+    judge_model, judge2 = judge.model, (second.model if second else None)
     jobs = [(str(r["id"]), c) for r in run["results"] for c in run["conditions"]]
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
