@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## Memory benchmarks: W9 closed, two runs not measured (2026-12-01)
+
+- GroupMemBench (Healthcare) is not yet measured. The harness wrote 5,015
+  of 29,932 messages and was stopped on 1 Dec (Qwen's 60 s model-call
+  timeout on long thinking, about 230 an hour). Spend $8.18. Re-run after
+  the recall fixes. The stores and replies are kept outside the repository.
+- BEAM's 1M tier is not measured. Qwen stopped serving the account mid-run
+  on 1 Dec 03:50. Spend $38.66. Re-run on Gemini after the recall fixes.
+  No partial number is published. The stores and replies are kept.
+- W9 spend, the amounts named in the memory plan: $180.65. The parallel
+  set's translation has no dollar in that record. Poisoning was measured
+  and stays out of the public repository until its fix. W10 and
+  LongMemEval-M are postponed.
+
 ## The English and Arabic parallel set, measured (2026-12-01)
 
 - Dev's answerable questions, translated by qwen3.7-plus with thinking off

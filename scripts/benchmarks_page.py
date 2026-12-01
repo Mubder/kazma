@@ -613,8 +613,9 @@ def _longmemeval(folder: Path) -> list[str]:
 
 
 #: The memory plan's W9 result files: dev and the report split written the
-#: product's way, LoCoMo, MemoryAgentBench, and BEAM when a tier's result
-#: file is present.
+#: product's way, LoCoMo, MemoryAgentBench, GroupMemBench and BEAM when a
+#: result file is present. GroupMemBench and BEAM's 1M tier have none: the
+#: page prints W9_UNMEASURED, and a committed file replaces its line.
 LME_DEV_WRITTEN = "answers_dev_w9-5c.json"
 LME_REPORT_WRITTEN = "answers_report_w9.json"
 LOCOMO = ROOT / "tests" / "fixtures" / "locomo" / "answers.json"
@@ -623,6 +624,25 @@ _MAB_CONDITIONS = {"kazma": "Kazma's recall", "bm25_top10": "BM25's 10 best chun
                    "bge_top10": "bge-m3's 10 nearest chunks"}
 BEAM_100K = ROOT / "tests" / "fixtures" / "beam" / "answers_100K.json"
 BEAM_1M = ROOT / "tests" / "fixtures" / "beam" / "answers_1M.json"
+#: GroupMemBench's result. None is committed: the page says so from the constant.
+GROUPMEM = ROOT / "tests" / "fixtures" / "groupmembench" / "answers.json"
+GROUPMEM_NOT_MEASURED = (
+    "GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. "
+    "The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` "
+    "at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour "
+    "(Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. "
+    "Its stores and replies are kept outside the repository for the re-run."
+)
+BEAM_1M_NOT_MEASURED = (
+    "BEAM 1M: not measured. Qwen stopped serving the account mid-run "
+    "(1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the "
+    "recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published."
+)
+#: The lines for runs with no result file, in page order. ``_W9_UNMEASURED_FILES``
+#: names the module global holding each line's file, read when the page is
+#: built: a test can point that global at a file and the line drops.
+W9_UNMEASURED = (GROUPMEM_NOT_MEASURED, BEAM_1M_NOT_MEASURED)
+_W9_UNMEASURED_FILES = ("GROUPMEM", "BEAM_1M")
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
 #: The memory plan's target for the parallel set: answer shown, each wording
@@ -650,6 +670,14 @@ _BEAM_CONDITIONS = {
     "bge_top10": "bge-m3's 10 nearest rounds",
     "bm25_top10": "BM25's 10 best rounds",
 }
+_GROUPMEM_CONDITIONS = {
+    "kazma": "Kazma's recall",
+    "bge_top10": "bge-m3's 10 nearest messages",
+    "bm25_top10": "BM25's 10 best messages",
+}
+#: GroupMemBench's question types, in the benchmark's order. A type the file
+#: adds is still printed: the file is the list.
+_GROUPMEM_TYPES = ("multi_hop", "knowledge_update", "temporal", "user_implicit", "term_ambiguity", "abstention")
 
 
 def _written_run(a: dict, title: str, absent: dict[str, str]) -> list[str]:
@@ -696,12 +724,23 @@ def _written_run(a: dict, title: str, absent: dict[str, str]) -> list[str]:
     return [*lines, ""]
 
 
+def _unmeasured_w9() -> list[str]:
+    """The W9 runs with no result file, from W9_UNMEASURED. A committed file
+    drops its line: the page then prints that file, not this sentence."""
+    lines: list[str] = []
+    for name, line in zip(_W9_UNMEASURED_FILES, W9_UNMEASURED, strict=True):
+        if not globals()[name].is_file():
+            lines += [line, ""]
+    return lines
+
+
 def _w9(folder: Path) -> list[str]:
     """The memory plan's W9: the outside benchmarks with Kazma's memory as
-    Kazma writes it, every number from its result file."""
+    Kazma writes it. Every number comes from its result file. A run with no
+    file is the matching line of W9_UNMEASURED."""
     dev, report = folder / LME_DEV_WRITTEN, folder / LME_REPORT_WRITTEN
     beam_files = (BEAM_100K, BEAM_1M)
-    if not any(p.is_file() for p in (dev, report, LOCOMO, MAB, *beam_files)):
+    if not any(p.is_file() for p in (dev, report, LOCOMO, MAB, GROUPMEM, *beam_files)):
         return []
     lines = ["## The outside benchmarks, with memory written as Kazma writes it {#outside}", "",
              "Each history is written into a private memory by the product's own code at the question's time: "
@@ -726,12 +765,12 @@ def _w9(folder: Path) -> list[str]:
         lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
     if MAB.is_file():
         lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
+    if GROUPMEM.is_file():
+        lines += _groupmembench(json.loads(GROUPMEM.read_text(encoding="utf-8")))
     for path in beam_files:
         if path.is_file():
             lines += _beam(json.loads(path.read_text(encoding="utf-8")))
-    # 100K can land before 1M. Say the 1M tier is still running until its file is committed.
-    if BEAM_100K.is_file() and not BEAM_1M.is_file():
-        lines += ["BEAM's 1M tier is still running. Its result lands later, in its own commit.", ""]
+    lines += _unmeasured_w9()
     return lines
 
 
@@ -825,6 +864,85 @@ def _mab(a: dict) -> list[str]:
               "Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; "
               "LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.", ""]
     return lines
+
+
+def _groupmem_name(condition: str) -> str:
+    """A condition's label. One the page was not written to know is its own name,
+    so a new column in the file cannot disappear."""
+    return _GROUPMEM_CONDITIONS.get(condition, condition)
+
+
+def _groupmem_cell(row: dict, condition: str) -> str:
+    """One rate, the second judge's beside it, and the real denominator."""
+    cell = _pct(row.get(condition))
+    if f"{condition}_judge2" in row:
+        cell = f"{cell} / {_pct(row.get(f'{condition}_judge2'))}"
+    n = row.get(f"{condition}_n")
+    return cell if n is None or n == row.get("n") else f"{cell} (of {n})"
+
+
+def _groupmembench(a: dict) -> list[str]:
+    """GroupMemBench from its result file: every rate, the real denominator,
+    the reader and the baselines, and the questions a call never scored."""
+    if "unanswered" not in a:
+        raise SystemExit("the GroupMemBench result file does not count its unanswered questions: "
+                         "run groupmembench_bench.py answer again (it says how many a rate is out of)")
+    asked = list(a.get("conditions") or [])
+    o = a["overall"]
+    w = a.get("written") or {}
+    cats = a.get("categories") or {}
+    order = [kind for kind in _GROUPMEM_TYPES if kind in cats]
+    order += sorted(kind for kind in cats if kind not in order)
+    lines = ["**GroupMemBench** (Healthcare): multi-party channels. " + a["attribution"] + " "
+             + a.get("speakers", "") + f" {a.get('questions', o['n']):,} questions. "
+             f"{w.get('channels', 0):,} channels, {w.get('messages', 0):,} messages, "
+             f"{w.get('turns', 0):,} turns, {w.get('deep', 0):,} deep passes, "
+             f"{w.get('facts', 0):,} facts written; {w.get('deep_failed', 0):,} messages' deep pass failed "
+             f"four times. {a.get('left_out', '')}", "",
+             "| Question type | " + " | ".join(_groupmem_name(c) for c in asked) + " |",
+             "|---|" + "---|" * len(asked)]
+    for kind in order:
+        row = cats[kind]
+        lines.append(f"| {kind} ({row['n']}) | " + " | ".join(_groupmem_cell(row, c) for c in asked) + " |")
+    lines.append(f"| **All ({o['n']})** | " + " | ".join(f"**{_groupmem_cell(o, c)}**" for c in asked) + " |")
+    u = a.get("usage") or {}
+    tokens = a.get("prompt_tokens_mean") or {}
+    missing = {c: n for c, n in a["unanswered"].items() if n}
+    block = a.get("kazma_block_tokens") or {}
+    lines += ["", f"Reader {a['reader']} (reasoning: {a['reader_reasoning']}) with GroupMemBench's answer "
+                  f"prompt; its judge prompt, judge {a['judge']}"
+              + (f", second judge {a['judge2']} (they agree on {_pct(a.get('judges_agree'))})" if a.get("judge2")
+                 else "")
+              + (f". Kazma's block: {block['p50']:,} tokens median"
+                 + (f", {block['p95']:,} at the 95th" if "p95" in block else "") if "p50" in block else "")
+              + f". Kazma's memory held: {a.get('written_with', '')}. "
+              + ("Tokens sent a question: " + "; ".join(f"{_groupmem_name(c)}: {tokens[c]:,}" for c in asked
+                                                        if c in tokens) + ". " if tokens else "")
+              + (f"The answers cost {u.get('reader_calls', 0):,} reader and {u.get('judge_calls', 0):,} judge calls"
+                 + (f" ({u.get('reader_prompt', 0):,} reader prompt, {u.get('reader_completion', 0):,} reader "
+                    f"completion, {u.get('reader_cached', 0):,} cached, {u.get('judge_prompt', 0):,} judge prompt, "
+                    f"{u.get('judge_completion', 0):,} judge completion tokens)"
+                    if any(key in u for key in ("reader_prompt", "judge_prompt")) else "")
+                 + ". ")
+              + ("Questions never answered or never judged (left out of that column's rate): "
+                 + ", ".join(f"{_groupmem_name(c)} {n}" for c, n in missing.items()) + "."
+                 if missing else "Every question was answered in every column.")]
+    if "abstention_golds" in a:
+        lines.append(f"Abstention is scored like every other type, against its gold "
+                     f"({a['abstention_golds']} distinct gold answers in this file).")
+    members = w.get("by_member") or {}
+    if members:
+        lines.append("Facts by member: " + ", ".join(
+            f"{name} {count:,}" for name, count in sorted(members.items())) + ".")
+    if all(isinstance(o.get(c), (int, float)) for c in ("kazma", "bm25_top10", "bge_top10")):
+        k, bm, bg = o["kazma"], o["bm25_top10"], o["bge_top10"]
+        lines.append(f"Said plainly: Kazma answers {_pct(k)} from its block, {_than(k, bm)} BM25's ten messages "
+                     f"({_pct(bm)}) and {_than(k, bg)} bge-m3's ten ({_pct(bg)}).")
+    absent = [c for c in _GROUPMEM_CONDITIONS if c not in asked]
+    if absent:
+        lines.append("Not asked in this run: " + ", ".join(_groupmem_name(c) for c in absent) + ".")
+    lines.append("Reproduce: `python scripts/groupmembench_bench.py check --data DIR`, then `extract` and `answer`.")
+    return [*lines, ""]
 
 
 def _plain_numbers(value, prefix: str) -> list[tuple[str, int | float]]:

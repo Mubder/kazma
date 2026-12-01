@@ -19,8 +19,9 @@ dataset text, no model call, no embedder.
   (``FORBIDDEN_RESULT_KEYS`` and ``compact`` are the allowed set; a planted
   question is the control). The page prints a tier's file and refuses
   one that does not count unanswered questions or deep-pass failures.
-  While the 100K file is present and the 1M file is not, the page says
-  the 1M tier is still running (a landed 1M file is the control).
+  While ``answers_1M.json`` is absent, the page prints
+  ``BEAM_1M_NOT_MEASURED`` (a landed 1M file is the control). The retired
+  "still running" sentence is not printed.
 """
 
 from __future__ import annotations
@@ -490,7 +491,8 @@ def test_the_page_prints_a_beam_result_and_refuses_one_without_its_counts(tmp_pa
     monkeypatch.setattr(page, "BEAM_1M", tmp_path / "missing.json")
     rendered = "\n".join(page._w9(tmp_path))
     assert "**BEAM 100K**" in rendered and "extra_measure=17" in rendered
-    assert "BEAM's 1M tier is still running" in rendered
+    assert page.BEAM_1M_NOT_MEASURED in rendered
+    assert _RETIRED_1M not in rendered
 
 
 def _nested_keys(value):
@@ -557,7 +559,7 @@ def test_the_100k_result_holds_ids_and_scores_only(beam):
     assert set(extra) - allowed == {"hypothesis"}
 
 
-_STILL_RUNNING = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
+_RETIRED_1M = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
 
 
 def _outside_beam(text: str) -> str:
@@ -566,13 +568,14 @@ def _outside_beam(text: str) -> str:
     return text[start:text.index("\n## ", start)]
 
 
-def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_is_still_running(tmp_path, monkeypatch):
+def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_was_not_measured(tmp_path, monkeypatch):
     """The benchmarks page's BEAM section is the committed 100K file: the
     tier, each ability's rate with its denominator, unanswered questions,
     deep-pass failures, the CC BY-SA 4.0 attribution, and — while
-    ``answers_1M.json`` is absent — that the 1M tier is still running.
-    Control: a landed 1M file drops that sentence; with neither tier file
-    the sentence is absent."""
+    ``answers_1M.json`` is absent — ``BEAM_1M_NOT_MEASURED``. Control: a
+    landed 1M file drops that sentence. The retired "still running"
+    sentence is absent. With neither tier file the 1M line stays, because
+    the W9 section still exists; it is absent when that section is empty."""
     page = _page()
     tiers = (page.BEAM_100K, page.BEAM_1M)
     assert [path.name for path in tiers] == ["answers_100K.json", "answers_1M.json"]
@@ -598,18 +601,24 @@ def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_is_still_running(tmp
     assert "Questions with no score" in body and "Kazma's recall 1" in body
     section = _outside_beam((REPO / "docs" / "docs" / "reference" / "benchmarks.md").read_text(encoding="utf-8"))
     assert body.strip() in section
+    note = page.BEAM_1M_NOT_MEASURED
     if page.BEAM_100K.is_file() and not page.BEAM_1M.is_file():
-        assert _STILL_RUNNING in section and section.index("**BEAM 100K**") < section.index(_STILL_RUNNING)
+        assert note in section and section.index("**BEAM 100K**") < section.index(note)
     else:
-        assert _STILL_RUNNING not in section
+        assert note not in section
+    assert _RETIRED_1M not in section
     landed = tmp_path / "answers_1M.json"
     held = _beam_file()
     held["tier"] = "1M"
     landed.write_text(json.dumps(held), encoding="utf-8")
     monkeypatch.setattr(page, "BEAM_1M", landed)
     present = "\n".join(page._w9(tmp_path))
-    assert "**BEAM 100K**" in present and "**BEAM 1M**" in present and _STILL_RUNNING not in present
+    assert "**BEAM 100K**" in present and "**BEAM 1M**" in present and note not in present
+    assert _RETIRED_1M not in present
     monkeypatch.setattr(page, "BEAM_100K", tmp_path / "no-100k.json")
     monkeypatch.setattr(page, "BEAM_1M", tmp_path / "no-1m.json")
     quiet = "\n".join(page._w9(page.LONGMEMEVAL))
-    assert _STILL_RUNNING not in quiet and "**BEAM " not in quiet
+    assert note in quiet and "**BEAM " not in quiet and _RETIRED_1M not in quiet
+    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
+        monkeypatch.setattr(page, name, tmp_path / f"no-{name}.json")
+    assert page._w9(tmp_path) == []
