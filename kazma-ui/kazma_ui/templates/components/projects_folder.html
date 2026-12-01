@@ -1,0 +1,110 @@
+{#- The projects folder: where Kazma creates and clones projects
+    (kazma_core.workspace.projects_folder, GET/POST /api/workspaces/projects-folder).
+    One card for the Workspace page and Settings -> System; its script is
+    static/js/projects_folder.js (projectsFolderCard). The move into it is one
+    click while the workspace is inside Kazma's own install; it never moves or
+    deletes a file. Every colour is a token: the surfaces are .card, .notice,
+    .badge-* and the sunken well. -#}
+<style>
+  .pf-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .pf-card > .card-header { padding-inline: 0; padding-top: 0; }
+  .pf-card .card-title { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .pf-explanation { margin: 0; font-size: 0.85rem; line-height: 1.5; color: var(--text-secondary); }
+  .pf-hint { margin: 0; font-size: 0.8rem; color: var(--text-muted); }
+  .pf-path-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pf-path { font-family: var(--font-mono); font-size: 0.8rem; background: var(--surface-sunken); color: var(--text-primary);
+             padding: 4px 10px; border-radius: 6px; overflow-wrap: anywhere; }
+  .pf-notice { display: flex; align-items: flex-start; gap: 10px; text-align: start; }
+  .pf-notice p { margin: 4px 0 8px; }
+  .pf-notice-title { font-weight: 600; }
+  .pf-edit { display: flex; flex-direction: column; gap: 6px; }
+  .pf-input { font-family: var(--font-mono); }
+  .pf-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pf-section-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); font-weight: 600; margin-top: 4px; }
+  .pf-list { background: var(--surface-sunken); border-radius: 8px; padding: 4px 10px; max-height: 260px; overflow-y: auto; }
+  .pf-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 0.82rem; color: var(--text-primary); }
+  .pf-row + .pf-row { border-top: 1px solid var(--card-hairline); }
+  .pf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pf-where { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); overflow-wrap: anywhere; }
+  .pf-empty { padding: 10px 0; text-align: center; color: var(--text-muted); font-size: 0.8rem; }
+</style>
+{#- data-development: where the space has no Development (Spaces S1-20) the
+    card asks nothing (its routes are Development's) and says so. -#}
+<div class="card pf-card" x-data="projectsFolderCard()" x-init="load()" data-projects-folder
+     data-development="{{ '1' if development_here is not defined or development_here() else '' }}"
+     @kazma-workspace-changed.window="load()">
+  <div class="card-header">
+    <h3 class="card-title"><span class="ki" data-icon="folder-open" aria-hidden="true"></span> {{ t('workspace.home.title') }}</h3>
+    <button type="button" class="btn btn-sm btn-secondary" data-pf-change
+            x-show="!info.own_space && !editing" @click="startEdit()">{{ t('workspace.home.change') }}</button>
+  </div>
+  <p class="pf-explanation">{{ t('workspace.home.explanation') }}</p>
+
+  <p x-show="failed" x-cloak class="notice tone-danger" role="alert">{{ t('workspace.home.failed') }}</p>
+
+  <div x-show="info.inside_install" x-cloak class="notice tone-warning pf-notice" role="alert" data-pf-inside>
+    <span class="ki" data-icon="alert" aria-hidden="true"></span>
+    <div>
+      <div class="pf-notice-title">{{ t('workspace.home.inside_title') }}</div>
+      <p x-text="t('workspace.home.inside_body', { root: info.inside_install ? info.inside_install.root : '' })"></p>
+      <button type="button" class="btn btn-sm btn-primary" data-pf-move :disabled="busy || !!info.problem"
+              @click="move()" x-text="t('workspace.home.move', { path: info.folder })"></button>
+    </div>
+  </div>
+
+  <p x-show="info.own_space" x-cloak class="pf-hint">{{ t('workspace.home.own_space') }}</p>
+  <div class="pf-path-row">
+    <code class="pf-path" dir="ltr" translate="no" data-pf-folder x-text="info.folder"></code>
+    <span x-show="info.folder && !info.exists" x-cloak class="pf-hint">{{ t('workspace.home.not_made_yet') }}</span>
+  </div>
+  <p x-show="info.problem" x-cloak class="notice tone-danger" role="alert" x-text="problemText(info.problem)"></p>
+  <p x-show="info.default && !info.configured && !info.own_space" x-cloak class="pf-hint"
+     x-text="t('workspace.home.default_is', { path: info.default })"></p>
+
+  <div x-show="editing" x-cloak class="pf-edit">
+    <label class="form-label" for="{{ pf_field_id | default('pf-folder-input') }}">{{ t('workspace.home.field_label') }}</label>
+    <input id="{{ pf_field_id | default('pf-folder-input') }}" type="text" class="form-input pf-input" dir="ltr" translate="no"
+           data-pf-input x-model="draft" @keydown.enter.prevent="save()">
+    <p x-show="refusal" x-cloak class="notice tone-danger" role="alert" data-pf-refusal x-text="problemText(refusal)"></p>
+    <div class="pf-edit-actions">
+      <button type="button" class="btn btn-sm btn-primary" data-pf-save :disabled="busy || !draft.trim()" @click="save()">{{ t('workspace.home.save') }}</button>
+      <button type="button" class="btn btn-sm btn-secondary" :disabled="busy" @click="useDefault()">{{ t('workspace.home.use_default') }}</button>
+      <button type="button" class="btn btn-sm btn-secondary" @click="cancelEdit()">{{ t('workspace.cancel') }}</button>
+    </div>
+  </div>
+
+  <div class="pf-section-label">{{ t('workspace.home.repos_title') }}</div>
+  <div class="pf-list" data-pf-repos>
+    <template x-for="r in (info.repos || [])" :key="r.path">
+      <div class="pf-row">
+        <span class="pf-name" translate="no" dir="auto" x-text="r.name"></span>
+        <span class="badge" :class="r.git ? 'badge-info' : 'badge-neutral'"
+              x-text="r.git ? t('workspace.home.git') : t('workspace.home.folder_only')"></span>
+        <span x-show="r.active" class="badge badge-success" x-text="t('workspace.home.active')"></span>
+        <button x-show="!r.active" type="button" class="btn btn-sm btn-secondary" :disabled="busy"
+                @click="open(r)">{{ t('workspace.home.open') }}</button>
+      </div>
+    </template>
+    <div x-show="!info.repos || info.repos.length === 0" class="pf-empty">{{ t('workspace.home.repos_empty') }}</div>
+  </div>
+
+  <template x-if="info.elsewhere && info.elsewhere.length">
+    <div>
+      <div class="pf-section-label">{{ t('workspace.home.elsewhere_title') }}</div>
+      <div class="pf-list" data-pf-elsewhere>
+        <template x-for="w in info.elsewhere" :key="w.workspace_id">
+          <div class="pf-row">
+            <span class="pf-name">
+              <span translate="no" dir="auto" x-text="w.name"></span>
+              <span class="pf-where" dir="ltr" translate="no" x-text="w.path"></span>
+            </span>
+            <span x-show="w.inside_install" class="badge badge-warning" x-text="t('workspace.home.inside_badge')"></span>
+            <span x-show="w.active" class="badge badge-success" x-text="t('workspace.home.active')"></span>
+            <button x-show="!w.active && !w.inside_install" type="button" class="btn btn-sm btn-secondary" :disabled="busy"
+                    @click="open(w)">{{ t('workspace.home.open') }}</button>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+</div>

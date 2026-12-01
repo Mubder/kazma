@@ -73,8 +73,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete files too",
     },
     "workspace.delete_files_confirm": {
-        "ar": "هل تريد أيضاً حذف كل الملفات نهائياً في:\n\n{path}\n\nمسموح فقط تحت ~/kazma-repos. لا يمكن التراجع.",
-        "en": "Also permanently delete all files at:\n\n{path}\n\nOnly allowed under ~/kazma-repos (or KAZMA_CLONE_DIR). Cannot be undone.",
+        "ar": "هل تريد أيضاً حذف كل الملفات نهائياً في:\n\n{path}\n\nمسموح فقط داخل مجلد المشاريع (أو ~/kazma-repos القديم). لا يمكن التراجع.",
+        "en": "Also permanently delete all files at:\n\n{path}\n\nOnly allowed inside the projects folder (or the older ~/kazma-repos). Cannot be undone.",
     },
     "workspace.delete_files_title": {
         "ar": "حذف الملفات من القرص؟",
@@ -885,5 +885,145 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "workspace.extra_roots_write_confirm": {
         "ar": "ستتمكن أدوات Kazma من إنشاء الملفات وتعديلها وحذفها في {path} دون استئذان. هل تريد المتابعة؟",
         "en": "Kazma's tools will be able to create, change and delete files in {path} without asking. Continue?",
+    },
+    "workspace.home.title": {
+        "ar": "مجلد المشاريع",
+        "en": "Projects folder",
+    },
+    "workspace.home.explanation": {
+        "ar": "مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه. ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه.",
+        "en": "Kazma's workspace is the folder where it creates and clones your projects. It must be outside Kazma's own install.",
+    },
+    "workspace.home.default_is": {
+        "ar": "المجلد الافتراضي هو {path}.",
+        "en": "The default is {path}.",
+    },
+    "workspace.home.not_made_yet": {
+        "ar": "يُنشأ عند وصول أول مشروع إليه.",
+        "en": "It is made when the first project lands in it.",
+    },
+    "workspace.home.change": {
+        "ar": "تغيير",
+        "en": "Change",
+    },
+    "workspace.home.field_label": {
+        "ar": "مجلد مشاريعك",
+        "en": "Folder for your projects",
+    },
+    "workspace.home.save": {
+        "ar": "احفظ هذا المجلد",
+        "en": "Keep this folder",
+    },
+    "workspace.home.use_default": {
+        "ar": "استخدم الافتراضي",
+        "en": "Use the default",
+    },
+    "workspace.home.saved": {
+        "ar": "مجلد المشاريع: {path}",
+        "en": "Projects folder: {path}",
+    },
+    "workspace.home.repos_title": {
+        "ar": "المشاريع فيه",
+        "en": "Projects in it",
+    },
+    "workspace.home.repos_empty": {
+        "ar": "لا مشاريع بعد. استنسخ مستودعًا أو أنشئ مشروعًا: يحصل كلٌّ منها على مجلد خاص به هنا.",
+        "en": "No projects yet. Clone a repository or create a project: each gets a folder of its own here.",
+    },
+    "workspace.home.open": {
+        "ar": "افتح",
+        "en": "Open",
+    },
+    "workspace.home.active": {
+        "ar": "النشطة",
+        "en": "Active",
+    },
+    "workspace.home.git": {
+        "ar": "git",
+        "en": "git",
+    },
+    "workspace.home.folder_only": {
+        "ar": "مجلد",
+        "en": "folder",
+    },
+    "workspace.home.elsewhere_title": {
+        "ar": "مساحات عمل أخرى",
+        "en": "Other workspaces",
+    },
+    "workspace.home.inside_badge": {
+        "ar": "داخل التثبيت",
+        "en": "inside the install",
+    },
+    "workspace.home.inside_title": {
+        "ar": "مساحة عمل كاظمه داخل مجلد تثبيته",
+        "en": "Kazma's workspace is inside its own install",
+    },
+    "workspace.home.inside_body": {
+        "ar": "تعمل أدوات كاظمه للملفات و git والشيفرة داخل مساحة العمل، فهي الآن تعمل داخل شيفرة كاظمه العاملة نفسها ({root}). انقل مساحة العمل إلى مجلد مشاريعك. لا يُنقل أي ملف ولا يُحذف.",
+        "en": "Kazma's file, git and code tools work in the workspace, so right now they work in Kazma's own running code ({root}). Move the workspace to your projects folder. No file is moved or deleted.",
+    },
+    "workspace.home.move": {
+        "ar": "انقل مساحة العمل إلى {path}",
+        "en": "Move the workspace to {path}",
+    },
+    "workspace.home.moved": {
+        "ar": "أصبحت مساحة العمل {path}.",
+        "en": "The workspace is now {path}.",
+    },
+    "workspace.home.unregistered": {
+        "ar": "لم تعد مُدرجة، وبقيت ملفاتها في مكانها: {list}",
+        "en": "No longer listed, files kept where they are: {list}",
+    },
+    "workspace.home.failed": {
+        "ar": "تعذّرت قراءة مجلد المشاريع.",
+        "en": "The projects folder could not be read.",
+    },
+    "workspace.home.own_space": {
+        "ar": "لهذه المساحة مجلدها الخاص: المشاريع التي تنشئها أو تستنسخها هنا تصل إليه.",
+        "en": "This space keeps its own folder: projects you create or clone here land in it.",
+    },
+    "workspace.home.problem.empty": {
+        "ar": "لم يُذكر أي مجلد.",
+        "en": "No folder was given.",
+    },
+    "workspace.home.problem.relative": {
+        "ar": "يجب أن يكون مسارًا كاملًا (قرصًا أو /)، لا مسارًا نسبيًا.",
+        "en": "It must be a full path (a drive or /), not a relative one.",
+    },
+    "workspace.home.problem.remote": {
+        "ar": "يجب أن يكون مجلدًا على هذا الجهاز، لا مسار شبكة أو جهاز.",
+        "en": "It must be a folder on this computer, not a network or device path.",
+    },
+    "workspace.home.problem.drive_root": {
+        "ar": "يجب أن يكون مجلدًا، لا جذر قرص كامل.",
+        "en": "It must be a folder, not the top of a drive.",
+    },
+    "workspace.home.problem.not_folder": {
+        "ar": "يوجد ملف بهذا الاسم.",
+        "en": "A file has that name.",
+    },
+    "workspace.home.problem.inside_install": {
+        "ar": "إنه داخل مجلد تثبيت كاظمه نفسه: ستعمل أدوات كاظمه داخل شيفرته العاملة.",
+        "en": "It is inside Kazma's own install: Kazma's tools would work in its running code.",
+    },
+    "workspace.home.problem.holds_install": {
+        "ar": "مجلد تثبيت كاظمه نفسه موجود داخله.",
+        "en": "Kazma's own install is inside it.",
+    },
+    "workspace.home.problem.holds_data": {
+        "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناته وأسراره).",
+        "en": "It is, or holds, Kazma's data folder (its databases and secrets).",
+    },
+    "workspace.home.problem.own_space": {
+        "ar": "لهذه المساحة مجلدها الخاص؛ واختيار مجلد مشاريع التثبيت للمالك.",
+        "en": "This space keeps its own folder; the install's projects folder is the owner's to choose.",
+    },
+    "workspace.new_project_hint": {
+        "ar": "اترك المسار فارغًا: يحصل المشروع على مجلد خاص به داخل مجلد المشاريع.",
+        "en": "Leave the path empty: the project gets a folder of its own in the projects folder.",
+    },
+    "workspace.init_git": {
+        "ar": "ابدأ مستودع git فيه",
+        "en": "Start a git repository in it",
     },
 }

@@ -250,7 +250,7 @@ after.
 
 | Variable | Default | Prod required? | Purpose |
 |----------|---------|----------------|---------|
-| `KAZMA_WORKSPACE` | active WorkspaceStore / data dir | Prod root policy | Agent filesystem workspace root. |
+| `KAZMA_WORKSPACE` | active WorkspaceStore / the projects folder | Prod root policy | The first workspace of a fresh install (never one inside Kazma's install); afterwards the active workspace row wins. |
 | `KAZMA_VECTOR_COLLECTION` | `agent_memory` | No | Chroma collection name. |
 | `KAZMA_VECTOR_MODEL` | `BAAI/bge-m3` | No | Legacy alias for the embedding model id (prefer `KAZMA_EMBED_MODEL`). |
 | `KAZMA_EMBED_PROVIDER` | `local` | No | Embedding provider (`local` or `openai-compatible`). |
@@ -265,7 +265,7 @@ after.
 | `KAZMA_MEMORY_STATE_ROLE` | unset (`mirror`) | Multi-replica only | `primary` makes the Postgres state backend the recall SoT (fail-closed if down — no silent SQLite). Dense search is pgvector fused with ILIKE. Do **not** enable until `python scripts/reconcile_memory_mirror.py --dry-run` reports no dead-in-mirror / only-in-mirror rows. |
 | `KAZMA_PGVECTOR` | auto when a Postgres DSN is set | No | `0` keeps sqlite-vec even if Postgres is on, without checking the server. Unset = pgvector auto-select from `KAZMA_DATABASE_URL` / `memory.backends.state.url`, used only if that Postgres ships the `vector` extension (checked at boot; `postgres:16-alpine` does not). Explicit Qdrant in Settings still wins. |
 | `KAZMA_WORKSPACE_ROOT` | unset | Multi-project hardening | When set, a workspace picked in the UI (Switch Repo, the path picker) must live under this directory. It is also a base under which cloned workspaces may be deleted. |
-| `KAZMA_CLONE_DIR` | `~/kazma-repos` | No | Where repositories cloned from the UI or `/ide clone` are put; cloned workspaces under it may be deleted from the UI. |
+| `KAZMA_WORKSPACE_HOME` | `~/kazma-workspace` | No | Where the projects folder is when the setting `workspace.home` names none: the folder where Kazma creates and clones your projects ([Your workspace](../guide/your-workspace)). The setting wins; setup asks for it. A container image sets it to a folder on its data volume, and the test suite to a folder of its own. Never inside Kazma's install. Replaces `KAZMA_CLONE_DIR` (2026-12-01): clones land in the projects folder. |
 | `KAZMA_MEMORY_STATE_REGION` | unset | Multi-region only | Region id stamped on the rows this install mirrors to the Postgres state backend. |
 | `KAZMA_MEMORY_CONFLICT_POLICY` | `last_write_wins` | Multi-region only | What a mirrored write does to a row that another region wrote first: `last_write_wins` overwrites it; `origin_wins` keeps the other region's row, quietly (memory health counts it as `kept_by_origin`); `fail_closed` refuses the same write and reports it: memory health counts `region_conflicts`, and the mirror sync logs a warning each pass and pages the operator (`memory.region_conflict`, at most every 6 hours). |
 | `KAZMA_GRAPH_PROVIDER` | `sqlite` | No | `neo4j` puts the knowledge graph on Neo4j, as does setting `KAZMA_NEO4J_URL` / `NEO4J_URI` or `KAZMA_NEO4J_DEFAULT=1`. These only fill settings that are empty: a provider already chosen in Settings wins. |
@@ -682,7 +682,7 @@ Which remotes `kazma update` trusts at all is `KAZMA_UPDATE_REMOTE_ALLOWLIST`, i
 | `KAZMA_GITHUB_APP_ID` / `KAZMA_GITHUB_APP_INSTALLATION_ID` | Commit and authenticate as a GitHub App; with both set the app identity is on (overrides `connectors.github.app_*`). |
 | `KAZMA_GITHUB_APP_PRIVATE_KEY` / `KAZMA_GITHUB_APP_PRIVATE_KEY_PATH` | The app's private key, inline or as a file path. |
 | `KAZMA_GITHUB_APP_SLUG` | The app's slug, used to find the app's own bot email (the one that carries its avatar). |
-| `KAZMA_CLONE_DIR` | See [Workspace, memory, demo](#workspace-memory-demo). `KAZMA_CLONE_HOSTS` is in the security table. |
+| `KAZMA_WORKSPACE_HOME` | Clones land in the projects folder: see [Workspace, memory, demo](#workspace-memory-demo). `KAZMA_CLONE_HOSTS` is in the security table. |
 
 ---
 

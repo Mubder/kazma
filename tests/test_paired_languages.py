@@ -1212,6 +1212,10 @@ DECLARED: dict[str, str] = {
                                   "fixed strings that language_lock.in_their_language chooses between "
                                   "(both without the person's words); nothing is decided by Arabic "
                                   "text; tests/test_install_paid_tools.py",
+    M + "workspace/projects_folder.py": "the projects folder's explanation, each refusal's reason and "
+                                        "the inside-install notice as en/ar pairs (setup says both, the "
+                                        "alert carries both); nothing is decided by Arabic text; "
+                                        "tests/test_projects_folder.py checks every pair is whole",
     M + "safety/install_edits.py": "the refusal of a change to Kazma's own install, two fixed "
                                    "strings joined (a tool's answer does not know the person's "
                                    "language; the model answers in theirs); nothing is decided by "

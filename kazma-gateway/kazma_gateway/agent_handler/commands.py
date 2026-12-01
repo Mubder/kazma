@@ -34,8 +34,8 @@ def _admin_hint() -> str:
 
 __all__: list[str] = ["safe_repo_dir_name"]
 
-# The last path segment of a repo slug becomes a directory name under
-# $KAZMA_CLONE_DIR; validate it centrally (traversal guard, audit H14/H15).
+# The last path segment of a repo slug becomes a directory name in the
+# projects folder; validate it centrally (traversal guard, audit H14/H15).
 _SAFE_REPO_DIR_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -44,8 +44,8 @@ def safe_repo_dir_name(owner_repo: str) -> str | None:
     name, else ``None``.
 
     Rejects empty segments, traversal ('..'), and any character outside
-    ``[A-Za-z0-9._-]`` so a crafted slug can never escape
-    ``$KAZMA_CLONE_DIR``. Shared by the ``/ide repo clone`` command and the
+    ``[A-Za-z0-9._-]`` so a crafted slug can never escape the projects
+    folder. Shared by the ``/ide repo clone`` command and the
     Web ``POST /api/github/repos/clone`` router.
     """
     if not owner_repo:
@@ -773,9 +773,9 @@ async def _try_ide_command(
                     "⚠️ Usage: /ide repo clone <owner/repo>",
                 )
                 return True
-            import os
             import subprocess
 
+            from kazma_core.errors import described_error, validation_error
             from kazma_core.stores import get_workspace_store
 
             # Reuse an existing workspace if one already matches.
@@ -799,16 +799,21 @@ async def _try_ide_command(
                     "⚠️ Invalid repo slug — cannot derive a safe directory name.",
                 )
                 return True
-            base_dir = os.environ.get("KAZMA_CLONE_DIR", "").strip() or str(
-                Path.home() / "kazma-repos"
-            )
-            Path(base_dir).mkdir(parents=True, exist_ok=True)
-            repo_dir = Path(base_dir) / dir_name
-            if repo_dir.exists():
-                i = 1
-                while Path(f"{repo_dir}-{i}").exists():
-                    i += 1
-                repo_dir = Path(f"{repo_dir}-{i}")
+            # A folder of its own in the projects folder (a counter added
+            # when the name is taken): off the loop, a settings read and a mkdir.
+            from kazma_core.workspace import projects_folder
+
+            try:
+                repo_dir = await asyncio.to_thread(projects_folder.new_project_dir, dir_name)
+            except projects_folder.ProjectsFolderRefused as exc:
+                await _send_model_reply(msg, store, manager, thread_id, f"⚠️ {validation_error(exc)}")
+                return True
+            except OSError as exc:
+                await _send_model_reply(
+                    msg, store, manager, thread_id,
+                    "⚠️ " + described_error("The projects folder could not be made", exc),
+                )
+                return True
             url = f"https://github.com/{slug}.git"
             # Private repos: the token rides a git config header, never argv
             # (clone_auth_env); the lookup may reach the vault or mint a

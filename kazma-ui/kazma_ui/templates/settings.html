@@ -3469,6 +3469,18 @@
          TAB 11: SYSTEM
          ═══════════════════════════════════════════════════════════════ -->
     <div x-show="tab === 'system'" x-transition x-cloak>
+        <!-- The projects folder: where Kazma creates and clones projects, and
+             the one-click move while the workspace is inside Kazma's install
+             (kazma_core.workspace.projects_folder). Made when the tab opens. -->
+        <div class="settings-group mb-6" id="settings-projects-folder">
+            <template x-if="tab === 'system'">
+                <div>
+                    {% set pf_field_id = 'settings-pf-folder-input' %}
+                    {% include "components/projects_folder.html" %}
+                </div>
+            </template>
+        </div>
+
         <!-- Diagnostics -->
         <div class="settings-group mb-6">
             <h3>{{ t('settings.system_diagnostics') }}</h3>
@@ -5967,6 +5979,7 @@
 {% block scripts %}
 <script src="/static/js/providers.js?v={{ js_version() }}"></script>
 <script src="/static/js/models.js?v={{ js_version() }}"></script>
+<script src="/static/js/projects_folder.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_core.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_hub.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_provider_setup.js?v={{ js_version() }}"></script>

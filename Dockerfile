@@ -85,6 +85,12 @@ EXPOSE 8000
 # The port the server below listens on, for every command run inside the
 # container (kazma tui, kazma ask): server_port() is the one answer.
 ENV KAZMA_PORT=8000
+# The projects folder's default (where Kazma creates and clones projects):
+# the home folder of a container is gone with it, so a folder on the data
+# volume (kazma_data, /app/kazma-data). Kazma's data folder is not its
+# install's code (store_registry.is_kazma_install_path); the setting
+# workspace.home still wins.
+ENV KAZMA_WORKSPACE_HOME=/app/kazma-data/workspace
 
 # --host 0.0.0.0 is required inside Docker so the port mapping
 # (ports: 8000:8000) actually reaches the service. Docker's network

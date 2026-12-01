@@ -31,23 +31,29 @@ def cleanup_stores():
 
 
 def test_workspace_store_boot_default_creation(tmp_path: Path, monkeypatch) -> None:
-    """If database is empty and no KAZMA_WORKSPACE is set, boot initializes the CWD."""
+    """If database is empty and no KAZMA_WORKSPACE is set, boot initializes the
+    projects folder -- never the working folder (2026-12-01: the live
+    install's first row was the folder the server started in, its own
+    install; tests/test_projects_folder.py holds the rule)."""
     monkeypatch.delenv("KAZMA_WORKSPACE", raising=False)  # the root conftest pins one
+    projects = tmp_path / "projects"
+    monkeypatch.setenv("KAZMA_WORKSPACE_HOME", str(projects))
     db_file = tmp_path / "settings.db"
-    
+    monkeypatch.setattr("kazma_core.config_store._DEFAULT_DB", str(db_file))
+    reset_config_store()
+
     # Instantiate WorkspaceStore with the temp DB file
     store = WorkspaceStore(db_path=str(db_file))
-    
+
     workspaces = store.list_workspaces()
     assert len(workspaces) == 1
     default_ws = workspaces[0]
-    
-    # Boot default: when CWD is a real project (has .git/files) the store
-    # names the workspace after the CWD directory, rooted at CWD — not the
-    # legacy "Default Workspace" sandbox name.
-    assert default_ws["name"] == Path.cwd().name
-    assert default_ws["root_path"] == str(Path.cwd().resolve())
+
+    assert default_ws["root_path"] == str(projects.resolve())
+    assert default_ws["name"] == "projects"
+    assert default_ws["root_path"] != str(Path.cwd().resolve())
     assert default_ws["is_active"] is True
+    store.close()
     
     # Active workspace should be retrieved correctly
     active = store.get_active_workspace()

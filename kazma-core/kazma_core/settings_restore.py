@@ -287,6 +287,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("tools.", SETTING, "tools switched on or off, and their settings"),
     KeyRule("voice.", SETTING, "voice input and output"),
     KeyRule("workspace.extra_roots", SETTING, "folders granted outside the workspace"),
+    KeyRule("workspace.home", SETTING, "the projects folder: where Kazma creates and clones projects"),
 )
 
 

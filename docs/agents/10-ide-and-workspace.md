@@ -12,10 +12,47 @@ workspace. Three new modules; understanding their interaction is essential.
 - **Resolution precedence:** per-task `workspace_scope` ContextVar →
   **active WorkspaceStore row** → `configure_workspace()` pin →
   `KAZMA_WORKSPACE` env → `{data_dir}/workspace` default sandbox. A fresh
-  store seeds its first active row from `KAZMA_WORKSPACE`, else the working
-  folder when it is a project, else the default sandbox: the row then
-  outranks the variable, so a guess seeded over it kept the guess (2026-11,
-  §56).
+  store seeds its first active row from `KAZMA_WORKSPACE` (unless it is
+  inside Kazma's install), else the projects folder (below): never the
+  working folder. The row outranks everything after it, so a guess seeded
+  once is kept for good (2026-11, §56; 2026-12-01, below).
+- **The projects folder** (`workspace/projects_folder.py`, 2026-12-01). The
+  owner's intent from the start: the workspace is the folder where Kazma
+  creates and clones projects. On live it was the install folder (the first
+  row, seeded 2026-07-17 from the server's working folder, rung 2), and on
+  1 Dec Kazma's tools edited its own running code twice, ran pytest there
+  and left folders that blocked deploys. One setting, `workspace.home`
+  (validated, `settings_restore` SETTING, `workspace.` INSTALL scope,
+  protected from the agent's config tools); with none, `default_folder()`:
+  `~/kazma-workspace` (`KAZMA_WORKSPACE_HOME` moves the default: the
+  container image's data volume, the test run's temporary folder). One rule,
+  `path_problem`: never inside the install (`store_registry.
+  is_kazma_install_path`, the self-edit block's own answer, so a folder
+  accepted here is one the tools may work in: the data dir is not the
+  install's code), never holding it (`install_under`), never the data folder
+  or a folder holding it. `root_policy.validate_root` asks it for every
+  create, select and switch (suggestions pass `listing=True`: a folder
+  holding the install may be walked through, never into). Every clone
+  (`/api/github/repos/clone`, `/ide repo clone`) and every new project with
+  no path (`/api/workspaces/create`, `init_git` for a repository) is a
+  folder of its own in it (`new_project_dir`: a counter, never written
+  over). With Spaces enforced, a space other than the owner's has its own
+  folder as its projects folder and may not change the install's. Every
+  install path asks with `EXPLANATION` (EN and AR): `kazma setup install`
+  (after the port; `--workspace-folder`; `-y` takes the default and says
+  where), `setup.ps1 -WorkspaceFolder` / `setup.sh --workspace-folder`
+  (passed through, the elevation window too), the Windows installer's page
+  (Browse; inside or holding `{app}` refused), the `/setup` guide's step,
+  and later the Workspace page and Settings -> System (one card,
+  `components/projects_folder.html`) or `kazma setup workspace`. A workspace
+  inside the install is said once at boot (`report_at_boot`, the alert
+  `workspace.inside_install`, EN and AR, naming every registered workspace
+  and where) and moved with one click (`move_to`: the folder kept and made
+  the active row, the rows inside the install unregistered; no file moved
+  or deleted). Gates: `tests/test_projects_folder.py` (a planted install
+  root, never the real one; every clone site enumerated from the source,
+  the old `~/kazma-repos` line as the control; the setup question in each
+  install path; the words in both languages).
 - **Binding bus:** `WorkspaceStore.set_active_workspace` →
   `notify_root_changed(root)` → pin tools + MCP rebind for
   `workspace_bound` servers (`${KAZMA_ACTIVE_WORKSPACE}` in command).

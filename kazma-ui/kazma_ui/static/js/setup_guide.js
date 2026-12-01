@@ -1,6 +1,8 @@
 /* The first-run setup guide (/setup, templates/setup.html).
  *
- * Welcome, the model, optional extras, done. The model is a cloud provider
+ * Welcome, the model, the projects folder (the Workspace page's own card,
+ * projects_folder.js: where Kazma creates and clones projects, never inside
+ * its install), optional extras, done. The model is a cloud provider
  * (its key, then the model chosen from the provider's own list) or one on
  * this computer or its network (Ollama or LM Studio, found by
  * /api/setup/local; another computer's server by its address,

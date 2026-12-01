@@ -1275,8 +1275,9 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
     """Clone a GitHub repo and activate it as the workspace.
 
     If the repo is already open locally (a workspace root with a matching
-    remote), just activates that workspace. Otherwise clones into
-    ``$KAZMA_CLONE_DIR`` (default ``~/kazma-repos``) and registers it.
+    remote), just activates that workspace. Otherwise clones into a folder of
+    its own in the projects folder (``workspace.projects_folder``) and
+    registers it.
     """
     from kazma_gateway.agent_handler.commands import safe_repo_dir_name
     from kazma_gateway.routers.github_client import GitHubClient
@@ -1340,16 +1341,19 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
     except Exception as exc:
         logger.debug("[github/repos/clone] local-check failed: %s", exc)
 
-    # Clone into the base dir.
-    base_dir = os.environ.get("KAZMA_CLONE_DIR", "").strip() or str(Path.home() / "kazma-repos")
-    Path(base_dir).mkdir(parents=True, exist_ok=True)
-    repo_dir = Path(base_dir) / repo_name
-    if repo_dir.exists():
-        # Append a counter to avoid clobbering an existing dir.
-        i = 1
-        while Path(f"{repo_dir}-{i}").exists():
-            i += 1
-        repo_dir = Path(f"{repo_dir}-{i}")
+    # Clone into a folder of its own in the projects folder (a counter
+    # added when the name is taken, never written over). Off the loop: a
+    # settings read and the folder's making.
+    from kazma_core.workspace import projects_folder
+
+    try:
+        repo_dir = await asyncio.to_thread(projects_folder.new_project_dir, repo_name)
+    except projects_folder.ProjectsFolderRefused as exc:
+        return JSONResponse({"error": validation_error(exc), "code": "projects_folder_refused",
+                             "problem": exc.code}, status_code=409)
+    except OSError as exc:
+        return JSONResponse({"error": described_error("The projects folder could not be made", exc)},
+                            status_code=500)
 
     gh_token: str | None = None
     try:

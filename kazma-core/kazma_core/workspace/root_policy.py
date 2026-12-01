@@ -5,9 +5,21 @@ import os
 from pathlib import Path
 
 
-def validate_root(path: Path) -> Path:
-    """Validate a proposed root without changing the active workspace binding."""
+def validate_root(path: Path, *, listing: bool = False) -> Path:
+    """Validate a proposed root without changing the active workspace binding.
+
+    Never a folder inside Kazma's own install, nor one that holds it
+    (2026-12-01: the live workspace was the install folder, and Kazma's tools
+    edited its running code): the projects folder's rule
+    (``projects_folder.path_problem``). *listing* is the folder-name
+    suggestions' check, which may pass through a folder holding the install
+    (a user's home) on the way to a project, never into the install."""
     root = path.resolve()
+    from kazma_core.workspace.projects_folder import path_problem, problem_words
+
+    problem = path_problem(str(root))
+    if problem == "inside_install" or (problem == "holds_install" and not listing):
+        raise PermissionError(f"Workspace path cannot be used: {problem_words(problem)}.")
     allowed = os.environ.get("KAZMA_WORKSPACE_ROOT", "").strip()
     from kazma_core.safety.deployment_policy import configured_workspace_roots, policy_read_failures
 
