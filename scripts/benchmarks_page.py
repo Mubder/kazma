@@ -605,13 +605,16 @@ def _longmemeval(folder: Path) -> list[str]:
 
 
 #: The memory plan's W9 result files: dev and the report split written the
-#: product's way, and LoCoMo.
+#: product's way, LoCoMo, MemoryAgentBench, and BEAM when a tier's result
+#: file is present.
 LME_DEV_WRITTEN = "answers_dev_w9-5c.json"
 LME_REPORT_WRITTEN = "answers_report_w9.json"
 LOCOMO = ROOT / "tests" / "fixtures" / "locomo" / "answers.json"
 MAB = ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers.json"
 _MAB_CONDITIONS = {"kazma": "Kazma's recall", "bm25_top10": "BM25's 10 best chunks",
                    "bge_top10": "bge-m3's 10 nearest chunks"}
+BEAM_100K = ROOT / "tests" / "fixtures" / "beam" / "answers_100K.json"
+BEAM_1M = ROOT / "tests" / "fixtures" / "beam" / "answers_1M.json"
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
 #: The memory plan's target for the parallel set: answer shown, each wording
@@ -633,6 +636,11 @@ _LOCOMO_CONDITIONS = {
     "oracle": "Only the evidence sessions (oracle)",
     "bge_top10": "bge-m3's 10 nearest messages",
     "bm25_top10": "BM25's 10 best messages",
+}
+_BEAM_CONDITIONS = {
+    "kazma": "Kazma's recall",
+    "bge_top10": "bge-m3's 10 nearest rounds",
+    "bm25_top10": "BM25's 10 best rounds",
 }
 
 
@@ -684,7 +692,8 @@ def _w9(folder: Path) -> list[str]:
     """The memory plan's W9: the outside benchmarks with Kazma's memory as
     Kazma writes it, every number from its result file."""
     dev, report = folder / LME_DEV_WRITTEN, folder / LME_REPORT_WRITTEN
-    if not any(p.is_file() for p in (dev, report, LOCOMO, MAB)):
+    beam_files = (BEAM_100K, BEAM_1M)
+    if not any(p.is_file() for p in (dev, report, LOCOMO, MAB, *beam_files)):
         return []
     lines = ["## The outside benchmarks, with memory written as Kazma writes it {#outside}", "",
              "Each history is written into a private memory by the product's own code at the question's time: "
@@ -709,6 +718,12 @@ def _w9(folder: Path) -> list[str]:
         lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
     if MAB.is_file():
         lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
+    for path in beam_files:
+        if path.is_file():
+            lines += _beam(json.loads(path.read_text(encoding="utf-8")))
+    # 100K can land before 1M. Say the 1M tier is still running until its file is committed.
+    if BEAM_100K.is_file() and not BEAM_1M.is_file():
+        lines += ["BEAM's 1M tier is still running. Its result lands later, in its own commit.", ""]
     return lines
 
 
@@ -802,6 +817,169 @@ def _mab(a: dict) -> list[str]:
               "Not measured: the larger event sets and the LongMemEval part of Accurate Retrieval (cost; "
               "LongMemEval has its own rows above), Test-Time Learning and Long-Range Understanding.", ""]
     return lines
+
+
+def _plain_numbers(value, prefix: str) -> list[tuple[str, int | float]]:
+    """Every number under *value*, named from *prefix*. A bool is not a count."""
+    found: list[tuple[str, int | float]] = []
+    if not isinstance(value, dict):
+        return found
+    for key, item in value.items():
+        name = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(item, bool):
+            continue
+        if isinstance(item, (int, float)):
+            found.append((name, item))
+        elif isinstance(item, dict):
+            found.extend(_plain_numbers(item, name))
+    return found
+
+
+def _beam_conditions(a: dict) -> list[str]:
+    """The columns the file asked, Kazma then the two baselines, then any other."""
+    named = [str(c) for c in (a.get("conditions") or [])]
+    if not named:
+        overall = a.get("overall") or {}
+        named = [key for key, item in overall.items()
+                 if isinstance(item, (int, float)) and not isinstance(item, bool)
+                 and key != "n" and not key.endswith("_n") and not key.endswith("_judge2")]
+    ordered = [c for c in _BEAM_CONDITIONS if c in named]
+    return ordered + [c for c in named if c not in ordered]
+
+
+def _beam_second(a: dict, conditions: list[str]) -> bool:
+    if a.get("judge2"):
+        return True
+    rows = [a.get("overall") or {}, *(a.get("abilities") or {}).values()]
+    return any(isinstance(row, dict) and f"{c}_judge2" in row for row in rows for c in conditions)
+
+
+def _beam_cell(row: dict, c: str, *, second: bool) -> str:
+    """One ability's score, and the second judge's, each out of its own count
+    when that count is not the row's."""
+    total = row.get("n")
+
+    def one(key: str) -> str:
+        cell = _pct(row.get(key))
+        n = row.get(f"{key}_n")
+        if n is not None and total is not None and n != total:
+            return f"{cell} (of {n})"
+        return cell
+
+    if second and f"{c}_judge2" in row:
+        return f"{one(c)} / {one(c + '_judge2')}"
+    return one(c)
+
+
+def _beam(a: dict) -> list[str]:
+    """One BEAM tier from its result file. Every number is printed; a file
+    that does not count unanswered questions, or deep-pass failures, is refused."""
+    if "unanswered" not in a:
+        raise SystemExit("the BEAM result file does not count its unanswered questions: run beam_bench.py "
+                         "answer again (it says how many a rate is out of)")
+    written = a.get("written")
+    if not isinstance(written, dict) or "deep_failed" not in written:
+        raise SystemExit("the BEAM result file does not count deep-pass failures: run beam_bench.py answer again")
+    conditions = _beam_conditions(a)
+    second = _beam_second(a, conditions)
+    shown: set[str] = set()
+    kind = "judge / second judge" if second else "judge"
+    names = [_BEAM_CONDITIONS.get(c, c) for c in conditions]
+    o = a.get("overall") or {}
+    abilities = a.get("abilities") or {}
+    lines = [
+        f"**BEAM {a.get('tier', '')}** (Tavakoli et al., Beyond a Million Tokens). {a.get('attribution', '')} "
+        f"Each conversation is one personal space; the user is the operator "
+        f"({written.get('rounds', 0):,} rounds, {written.get('facts', 0):,} facts; "
+        f"{int(written['deep_failed']):,} rounds' deep pass failed four times; "
+        f"{written.get('sessions_from_anchor', 0):,} sessions dated from a time anchor, "
+        f"{written.get('sessions_by_day', 0):,} by the day rule). "
+        f"{a.get('questions', 0):,} questions. Recall keeps {a.get('limit', '–')} memories. "
+        f"{a.get('written_with', '')}",
+        "",
+        "| Ability | " + " | ".join(f"{name} ({kind})" for name in names) + " |",
+        "|---|" + "---|" * len(conditions),
+    ]
+    for key in ("rounds", "facts", "deep_failed", "sessions_from_anchor", "sessions_by_day", "deep"):
+        shown.add(f"written.{key}")
+    shown.update({"questions", "limit"})
+    for ability, row in abilities.items():
+        if not isinstance(row, dict):
+            continue
+        lines.append(f"| {ability.replace('_', ' ')} ({row.get('n', 0)}) | "
+                     + " | ".join(_beam_cell(row, c, second=second) for c in conditions) + " |")
+        shown.add(f"abilities.{ability}.n")
+        for c in conditions:
+            for suffix in ("", "_n", "_judge2", "_judge2_n"):
+                shown.add(f"abilities.{ability}.{c}{suffix}")
+    lines.append(f"| **All ({o.get('n', 0)})** | "
+                 + " | ".join(f"**{_beam_cell(o, c, second=second)}**" for c in conditions) + " |")
+    shown.add("overall.n")
+    for c in conditions:
+        for suffix in ("", "_n", "_judge2", "_judge2_n"):
+            shown.add(f"overall.{c}{suffix}")
+    agree = a.get("judges_agree")
+    reader = (f"Reader {a.get('reader', '')} (reasoning: {a.get('reader_reasoning', '')}), "
+              f"judge {a.get('judge', '')}"
+              + (f", second judge {a.get('judge2')} (they agree on {_pct(agree)})" if second else "")
+              + f". Reader prompt {a.get('reader_prompt', '')}; judge prompt {a.get('judge_prompt', '')}.")
+    lines += ["", reader]
+    if "judges_agree" in a:
+        shown.add("judges_agree")
+    tokens = a.get("prompt_tokens_mean") or {}
+    if isinstance(tokens, dict) and tokens:
+        lines.append("Tokens sent a question: " + "; ".join(
+            f"{_BEAM_CONDITIONS.get(c, c)} {int(tokens[c]):,}" for c in conditions if c in tokens
+            and isinstance(tokens[c], (int, float)) and not isinstance(tokens[c], bool)) + ".")
+        for key in tokens:
+            shown.add(f"prompt_tokens_mean.{key}")
+    block = a.get("kazma_block_tokens") or {}
+    if isinstance(block, dict):
+        lines.append(f"Kazma's block: {int(block.get('p50') or 0):,} tokens median, "
+                     f"{int(block.get('p95') or 0):,} at the 95th.")
+        for key in block:
+            shown.add(f"kazma_block_tokens.{key}")
+    u = a.get("usage") or {}
+    if isinstance(u, dict):
+        lines.append(f"The answers cost {int(u.get('reader_calls') or 0) + int(u.get('judge_calls') or 0):,} calls, "
+                     f"{int(u.get('reader_prompt') or 0) + int(u.get('judge_prompt') or 0):,} prompt and "
+                     f"{int(u.get('reader_completion') or 0) + int(u.get('judge_completion') or 0):,} completion tokens.")
+        for key in u:
+            shown.add(f"usage.{key}")
+    missing = a["unanswered"]
+    lines.append("Questions with no score (left out of that column's rate): " + ", ".join(
+        f"{_BEAM_CONDITIONS.get(c, c)} {n}" for c, n in missing.items()) + ".")
+    for c in missing:
+        shown.add(f"unanswered.{c}")
+    for label, key in (("Reader errors", "reader_errors"), ("Judge errors", "judge_errors")):
+        held = a.get(key) or {}
+        if isinstance(held, dict):
+            lines.append(f"{label}: " + ", ".join(
+                f"{_BEAM_CONDITIONS.get(c, c)} {n}" for c, n in held.items()) + ".")
+            for c in held:
+                shown.add(f"{key}.{c}")
+    if a.get("scoring"):
+        lines.append(str(a["scoring"]))
+    if a.get("dates"):
+        lines.append(str(a["dates"]))
+    if a.get("not_asked"):
+        lines.append(f"Not asked in this run: {a['not_asked']}.")
+    if all(c in o and isinstance(o[c], (int, float)) for c in ("kazma", "bge_top10", "bm25_top10")):
+        lines.append(f"Said plainly: from its block Kazma scores {_pct(o['kazma'])}, "
+                     f"{_than(o['kazma'], o['bge_top10'])} bge-m3's ten rounds ({_pct(o['bge_top10'])}) and "
+                     f"{_than(o['kazma'], o['bm25_top10'])} BM25's ten rounds ({_pct(o['bm25_top10'])}).")
+    leaves: list[tuple[str, int | float]] = []
+    for key, value in a.items():
+        if key == "results":
+            continue
+        if isinstance(value, dict):
+            leaves.extend(_plain_numbers(value, key))
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            leaves.append((key, value))
+    extra = [f"{name}={value}" for name, value in leaves if name not in shown]
+    if extra:
+        lines.append("Also in the file: " + ", ".join(extra) + ".")
+    return [*lines, ""]
 
 
 def _judges_agree(results: list[dict]) -> dict[str, float]:

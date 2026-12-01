@@ -30,6 +30,14 @@
   chunks 51.8 %, bge-m3's 50.9 %, scored by the benchmark's own substring
   match. Spend: $16.6 on Qwen.
 
+## Memory benchmarks: BEAM's 100K tier (2026-11-30)
+
+- BEAM's 100K tier (400 questions, CC BY-SA 4.0) is on the benchmarks
+  page. Kazma's block scores 38.8 % of 399 on the first judge; bge-m3's
+  ten rounds score 44.6 % and BM25's ten rounds 41.8 %. One question has
+  no score. 34 of 2,866 rounds' deep pass failed. The result file holds
+  ids and scores. Spend on Qwen: $11.52. The 1M tier is still running.
+
 ## The Workspace GitHub card names an environment token (2026-11-30)
 
 - Disconnect cleared a saved token and said disconnected. The next poll

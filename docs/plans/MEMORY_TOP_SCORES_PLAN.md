@@ -1173,6 +1173,31 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    each, within 3 points) is not met for any wording, and the wordings are
    6.1 points apart. The reading check is not yet done. Result:
    `tests/fixtures/longmemeval/parallel.json` (ids and scores).
+6. **BEAM, the 100K tier** (30 Nov; licence accepted, dataset CC BY-SA 4.0
+   at Mohammadta/BEAM `3205395e897e`, code MIT at `b2da22eac88b`). Each
+   conversation is one personal space and the user is the operator; weekly
+   summaries and the nightly merge were not written; there is no
+   whole-history column (the 1M tier does not fit a reader). The deep pass
+   (qwen3.8-flash, $0.016 cached / $0.15 in / $0.47 out a million) on 2,866
+   rounds: 2,832 calls, 8,687,371 prompt tokens of which 4,845,552 cached,
+   7,237,850 completion, $4.06 (`usage.json` in
+   `G:\BenchData\beam-2026-11-30\cache\kazma\ed313074-qwen-100k\100K\`;
+   34 rounds failed four times; 5,131 facts). Answered on qwen3.7-plus
+   ($0.064 / $0.32 / $1.28), judged by qwen3.8-flash then qwen3.7-plus.
+   The answer file's usage is 1,200 reader calls (9,250,683 prompt,
+   1,976,563 completion) and 6,303 judge calls (6,220,863 prompt, 638,916
+   completion). The answer cache splits that same total. Of the reader's
+   prompt tokens, 206,080 were cache hits, so the reader is $5.44. The
+   flash judge: 3,150 calls, 3,129,436 prompt and 311,891 completion,
+   $0.62. The plus judge: 3,153 calls, 3,091,427 prompt and 327,025
+   completion, $1.41. Answers $7.46. Together $11.52. Rubric score, judge
+   1: Kazma's block **38.8 %**
+   (of 399; one question the judge never scored), bge-m3's ten rounds
+   44.6 %, BM25's 41.8 %. Judge 2: 40.3 %, 45.4 %, 43.0 %. Judges agree on
+   77.6 %. Each ability's rate, with its denominator, is on the benchmarks
+   page (event ordering is of 39). The 1M tier is still running; its result
+   lands later, in its own commit. Result:
+   `tests/fixtures/beam/answers_100K.json` (ids and scores).
 
 ### W10. Head to head, and the claim (L)
 
