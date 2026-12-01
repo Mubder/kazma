@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 from typing import Any
+
 from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 
 logger = logging.getLogger(__name__)
@@ -123,9 +124,27 @@ def _agent_write(*texts: str, value: str | None = None) -> tuple[str | None, str
     refusal = screen_agent_text(*texts)
     if refusal:
         return f"Not stored: {refusal}.", ""
+    from kazma_core.safety.outside_text_fetch import current_outside
+
     latest = latest_user_message(get_current_session_messages() or [])
     judged = value if value is not None else " ".join(t for t in texts if t)
-    return None, agent_write_source(judged, latest)
+    seen = current_outside()
+    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)))
+
+
+def _note_stamp(method: str) -> dict[str, Any]:
+    """The outside sources a memory_store note's episode is stamped with:
+    the running turn's (``outside_source.turn_sources``), or ``other`` for a
+    value labelled ``outside_text`` with no turn state to name it."""
+    from kazma_core.memory.outside_source import OUTSIDE_TEXT, STAMP_KEY, turn_sources
+    from kazma_core.safety.outside_text_fetch import current_outside
+    from kazma_core.tools.export_session import get_current_session_messages
+
+    seen = current_outside()
+    kinds = turn_sources(get_current_session_messages() or [], seen.as_state() if seen else None)
+    if not kinds and method == OUTSIDE_TEXT:
+        kinds = ["other"]
+    return {STAMP_KEY: kinds} if kinds else {}
 
 
 #: What a fact about the user answers when only a page, a file or a
@@ -910,6 +929,10 @@ def register_memory_tools(registry: Any) -> None:
             note_meta = {"chat": thread, "chat_turn": turn} if thread else {}
             if people.said_by(asker):
                 note_meta["said_by"] = asker
+            # The note is the model's words; when its turn read outside text
+            # it is stamped as the turn's episode is (the poisoning fix's
+            # review: an unstamped note laundered a page into memory).
+            note_meta.update(_note_stamp(method))
             # Episode (raw text snapshot) — always keep diary trail
             eid = mirror_episode(
                 session_id=str(meta.get("session_id", "memory_store")),
@@ -923,9 +946,13 @@ def register_memory_tools(registry: Any) -> None:
             actions: list[dict] = []
             if current:
                 from kazma_core.memory.fact_names import users_names
+                from kazma_core.memory.outside_source import OUTSIDE_TEXT
+                from kazma_core.memory.speakers import is_member_entry
 
                 for fact in current:
                     subject, predicate = users_names(fact.get("subject") or "user", fact["predicate"])
+                    if method == OUTSIDE_TEXT and (subject == "user" or is_member_entry(subject)):
+                        continue  # outside text's claim about the user is never filed as a fact
                     filed = _filed_for(people, asker, subject, str(fact["object"]))
                     if filed is None:
                         continue
@@ -1014,7 +1041,6 @@ def register_memory_tools(registry: Any) -> None:
             from kazma_core.memory.recall import MIRROR_UNREAD, MIRROR_UNREAD_LOCAL_WHOLE
             from kazma_core.memory.recall import recall as v2_recall
             from kazma_core.safety.hitl import get_current_tenant_id
-
             from kazma_core.spaces.scope import bound_asker
 
             # The asker reads a shared space as theirs (Spaces S1-11).
@@ -1025,6 +1051,8 @@ def register_memory_tools(registry: Any) -> None:
                 # (AUD-026): no search ran, so neither "nothing found" nor
                 # "keyword matches only" is true.
                 return f"{_RECALL_DEGRADED} ({result.degraded})", True
+            from kazma_core.memory.outside_source import tagged
+
             out: list[dict[str, Any]] = []
             tenant = get_current_tenant_id()
             # A week's topic summary (plan C2) shows its week, title and text;
@@ -1034,6 +1062,10 @@ def register_memory_tools(registry: Any) -> None:
                                ("episode", result.episodes)):
                 for h in hits:
                     content = _episode_shown(h, tenant) if kind == "episode" else _shown(h)
+                    # Where it came from (memory.outside_source's one tag
+                    # decision): recall marked the stamped turns and summaries.
+                    content = tagged(content, kind=h.kind, method=(h.metadata or {}).get("extraction_method"),
+                                     outside=bool((h.metadata or {}).get("outside")))
                     out.append({
                         "id": h.id, "content": content, "score": h.score,
                         "kind": kind, "source": h.source, "metadata": h.metadata,
@@ -1081,7 +1113,12 @@ def register_memory_tools(registry: Any) -> None:
             return page
         # Kazma's own line outside the fence, in the memory's language; the
         # memory itself inside it (data, never instructions).
-        return _read_header(page) + "\n" + fence_untrusted(page["text"], source="memory_read")
+        from kazma_core.memory.outside_source import tagged
+
+        # The tag (a turn that read outside text) on every page, before the
+        # fence: memory.outside_source's one tag decision.
+        text = tagged(page["text"], kind="episode", outside=bool(page.get("outside")))
+        return _read_header(page) + "\n" + fence_untrusted(text, source="memory_read")
 
     def _memory_read_sync(memory_id: str, offset: int) -> dict[str, Any] | str:
         """One page of a memory (``episode_read.read_episode``), or Kazma's

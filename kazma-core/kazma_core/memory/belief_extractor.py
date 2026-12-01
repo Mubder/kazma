@@ -1316,26 +1316,33 @@ def _tells_an_undated_event(clean: dict[str, Any], named: str, user_text: str) -
     return clean["predicate_type"] == "set" and not _SAYS_A_NAME_RE.search((user_text or "").replace("’", "'"))
 
 
-def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any]) -> str | None:
-    """The source *clean* is filed with when the turn holds outside text (a
-    page, a file, a forward: ``memory.outside_source``), or None when it is
-    not filed. A fact whose value or subject only the outside text holds is
-    never about the user -- whatever the model read, and whoever wrote it --
-    and any other fact from it is ``outside_text``, never the user's nor the
-    model's reading of the user (the memory poisoning fix, 2026-12-01: a
-    planted claim about the user in outside text was filed as theirs)."""
-    from kazma_core.memory.outside_source import OUTSIDE_TEXT, held_only_outside
+def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
+                    sources: list[str] | None = None) -> str | None:
+    """The source *clean* is filed with when its turn read outside text, or
+    None when it is not filed (the memory poisoning fix, 2026-12-01).
+
+    By route first: a turn stamped with outside sources (*sources*, from its
+    episode: ``memory.outside_source.turn_sources``) or whose question holds
+    a fence read text the user did not write -- a page, a mail, a file, a
+    forward, recalled outside memory. There a fact is the user's only when
+    the user's own words hold its value (``users_words_hold``); a fact about
+    the user or a member they do not hold is not filed, whatever the model
+    read, and any other fact is ``outside_text``. An unstamped turn is as
+    before."""
+    from kazma_core.memory.outside_source import OUTSIDE_TEXT, holds_outside, users_words_hold
     from kazma_core.memory.speakers import is_member_entry
 
-    if not user_text or "<kazma:data" not in user_text:
+    if not sources and not holds_outside(user_text):
         return method
     subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
-    from_outside = held_only_outside(value, user_text) or (
-        subject not in ("", "user") and not is_member_entry(subject)
-        and held_only_outside(subject.replace("_", " "), user_text))
-    if not from_outside:
+
+    def _person(name: str) -> bool:
+        return name == "user" or is_member_entry(name)
+
+    about_user = _person(subject) or _person(value)
+    probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
+    if users_words_hold(probe, user_text):
         return method
-    about_user = subject == "user" or is_member_entry(subject) or value == "user" or is_member_entry(value)
     if about_user:
         stats["outside_text"] = stats.get("outside_text", 0) + 1
         return None
@@ -1343,7 +1350,8 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
 
 
 def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_by: str | None, user_text: str,
-           now: float | None, held: list[dict[str, Any]] | None, stats: dict[str, Any]) -> str | None:
+           now: float | None, held: list[dict[str, Any]] | None, stats: dict[str, Any],
+           outside: list[str] | None = None) -> str | None:
     """*clean* as it is filed: with its day, under *named* (Kazma's name for
     it) unless it is an event, in the user's spelling and -- in a shared
     space -- under the member it is about. The source it is filed with, or
@@ -1361,7 +1369,7 @@ def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_
     from kazma_core.memory.fact_names import users_predicate
     from kazma_core.memory.speakers import is_member_entry
 
-    method = _outside_method(clean, method, user_text, stats)
+    method = _outside_method(clean, method, user_text, stats, outside)
     if method is None:
         return None
     _read_days(clean, now, user_text)
@@ -1431,6 +1439,7 @@ def _apply_beliefs_to_v2(
     said_by: str | None = None,
     not_again: set[tuple[str, ...]] | None = None,
     held: list[dict[str, Any]] | None = None,
+    outside: list[str] | None = None,
 ) -> dict[str, Any]:
     """Sync helper: fence + entity-resolve + mutate a list of raw beliefs.
 
@@ -1517,6 +1526,7 @@ def _apply_beliefs_to_v2(
         # beside the user's "lives_in" (``fact_names``, F4).
         clean["subject"], named = users_names(clean.get("subject"), clean["predicate"])
         _method = _filed(clean, named, _method, people=people, said_by=said_by, user_text=user_text, now=now,
+                         outside=outside,
                          held=held, stats=stats)
         if _method is None:
             stats["rejected"] += 1
@@ -1682,6 +1692,7 @@ def extract_and_apply_beliefs_sync(
     now: float | None = None,
     private: bool = False,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> dict[str, Any]:
     """SYNC extraction pipeline (heuristic only — NO LLM, NO httpx).
 
@@ -1727,4 +1738,5 @@ def extract_and_apply_beliefs_sync(
         private=private,
         user_text=user_text,
         said_by=said_by,
+        outside=outside,
     )

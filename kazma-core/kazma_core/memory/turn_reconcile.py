@@ -82,18 +82,21 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, UTC).isoformat()
 
 
-def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None]]:
-    """``(turn index, question, answer, when, author)`` of every turn with a
+def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str]]]:
+    """``(turn index, question, answer, when, author, outside)`` of every turn with a
     question: the answer AFTER it (``consolidator.extract_turn_texts``), the
     index as ``consolidator.user_turn_index`` counts it, the account that
     asked as the chat store recorded it (Spaces S1-08; None for a message
     from before). Slash commands are skipped, as the live pipeline skips
-    them."""
+    them. *outside*: what the conversation up to the turn's end had read from
+    outside (``outside_source.turn_sources``), stamped on its episode as a
+    live turn's is."""
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import extract_turn_texts, message_text
+    from kazma_core.memory.outside_source import turn_sources
 
     msgs = [normalize_message(m) for m in messages or []]
-    out: list[tuple[int, str, str, float | None, str | None]] = []
+    out: list[tuple[int, str, str, float | None, str | None, list[str]]] = []
     index = 0
     last_question = ""
     when: float | None = None
@@ -110,7 +113,7 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
             continue  # no question yet, mid-turn, or an attachment-only message
         question, answer = extract_turn_texts(msgs[:end])
         if question and not question.startswith("/"):
-            out.append((index, question, answer, when, author))
+            out.append((index, question, answer, when, author, turn_sources(msgs[:end])))
     return out
 
 
@@ -150,9 +153,10 @@ def _reconcile_session(
     fallback = epoch_of(row["updated_at"]) or epoch_of(row["created_at"])
     copied_at = copied.get(thread)
     written = young = 0
+    from kazma_core.memory.consolidator import _stamped
     from kazma_core.memory.speakers import episode_metadata
 
-    for index, question, answer, when, author in _turns(row["messages"]):
+    for index, question, answer, when, author, outside in _turns(row["messages"]):
         if copied_at is not None and (when is None or when < copied_at):
             continue  # said in the space it was copied from
         stored = turn_key(question)
@@ -182,7 +186,7 @@ def _reconcile_session(
             # Its author, as a live turn keeps it (Spaces S1-11): the fact
             # pass below reads it back; none in a shared space files no
             # first-person fact.
-            metadata=episode_metadata(row["tenant_id"], author),
+            metadata=_stamped(episode_metadata(row["tenant_id"], author), outside),
         ):
             written += 1
     return written, young

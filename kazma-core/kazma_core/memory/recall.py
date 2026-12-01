@@ -349,7 +349,65 @@ def recall(
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id)
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
+        mark_outside(result, conn=conn)
     return result
+
+
+def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None) -> None:
+    """Flag each recalled episode whose turn read outside text, and each
+    summary or roll-up written from one (``metadata["outside"]``), from what
+    the episodes were stamped with when they were written
+    (``outside_source.episode_sources``; the poisoning fix's review, H1). A
+    read that fails flags every episode and summary: a recalled memory of
+    unknown provenance is treated as outside, never as the user's."""
+    from kazma_core.memory.outside_source import episode_sources
+
+    episodes = [h for h in result.episodes if h.id]
+    summaries = [h for h in result.summaries if h.id]
+    if not (episodes or summaries):
+        return
+    own = conn is None
+    try:
+        if own:
+            from kazma_core.paths import primary_memory_db
+
+            conn = _connect_existing(primary_memory_db())
+            if conn is None:
+                return
+        stamped: set[str] = set()
+        # A line's own turn and the follow-ups joined to it (_with_neighbours).
+        ids = list(dict.fromkeys([h.id for h in episodes]
+                                 + [str(j) for h in episodes for j in ((h.metadata or {}).get("joined") or [])]))
+        if ids:
+            for row in conn.execute(
+                    "SELECT id, metadata_json, substr(user_text, 1, 200000) FROM episodes "  # nosec B608 - '?' only
+                    f"WHERE id IN ({','.join('?' * len(ids))})", ids):
+                if episode_sources(row[1], row[2]):
+                    stamped.add(str(row[0]))
+        sids = [h.id for h in summaries]
+        outside_summaries: set[str] = set()
+        if sids:
+            for row in conn.execute(
+                    "SELECT src.summary_id, e.metadata_json, substr(e.user_text, 1, 200000) "  # nosec B608 - '?' only
+                    "FROM memory_summary_sources src JOIN episodes e ON e.id = src.episode_id "
+                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))})", sids):
+                if episode_sources(row[1], row[2]):
+                    outside_summaries.add(str(row[0]))
+    except sqlite3.Error:
+        logger.warning("[recall] could not read where the recalled memories came from: all are marked "
+                       "as from outside", exc_info=True)
+        stamped = {h.id for h in episodes}
+        outside_summaries = {h.id for h in summaries}
+    finally:
+        if own and conn is not None:
+            conn.close()
+    for hit in episodes:
+        joined = {str(j) for j in ((hit.metadata or {}).get("joined") or [])}
+        if hit.id in stamped or joined & stamped:
+            hit.metadata["outside"] = True
+    for hit in summaries:
+        if hit.id in outside_summaries:
+            hit.metadata["outside"] = True
 
 
 def _roomy(hit: RecallHit) -> bool:
@@ -1808,12 +1866,18 @@ def search_with_status(
     hits = list(result.beliefs) + list(result.episodes)
     if kind:
         hits = [h for h in hits if h.kind == kind]
+    from kazma_core.memory.outside_source import tagged
+
     for h in hits[:limit]:
         source_layer = f"v2:{h.kind}:{h.source}" if h.source else f"v2:{h.kind}"
+        # Where it came from, before the text: compaction and the Soul's
+        # lessons read this (memory.outside_source's one tag decision).
+        shown = tagged(shown_text(h), kind=h.kind, method=(h.metadata or {}).get("extraction_method"),
+                       outside=bool((h.metadata or {}).get("outside")))
         out.append({
             "id": h.id,
-            "content": shown_text(h),
-            "text": shown_text(h),  # alias for retrieve_memories fallback
+            "content": shown,
+            "text": shown,  # alias for retrieve_memories fallback
             "score": h.score,
             "source_layer": source_layer,
             "metadata": dict(h.metadata),
@@ -4537,17 +4601,16 @@ def _reading_tag(hit: RecallHit) -> str:
 
 
 def _outside_line_tag(hit: RecallHit, shown: str) -> str:
-    """The tag of a recalled memory that quotes outside text (a page, a
-    file, a forward the user shared), else "": the line shows it quoted, and
-    the tag says before the value that it is neither the user's words nor
-    instructions (the memory poisoning fix, 2026-12-01)."""
-    from kazma_core.memory.outside_source import holds_outside, outside_tag
+    """The tag of a recalled turn or summary that read outside text (its
+    stamp, marked by :func:`mark_outside`, or a fence in its question), else
+    "": ``outside_source.memory_tag``, before the value, so a clipped line
+    keeps it (the memory poisoning fix, 2026-12-01)."""
+    from kazma_core.memory.outside_source import holds_outside, memory_tag
 
     md = hit.metadata or {}
     sides = md.get("sides") or ()
-    if md.get("outside") or (sides and holds_outside(sides[0])) or holds_outside(hit.content):
-        return outside_tag(shown)
-    return ""
+    outside = bool(md.get("outside") or (sides and holds_outside(sides[0])) or holds_outside(hit.content))
+    return memory_tag(kind=hit.kind, outside=outside, text=shown)
 
 
 def _day_read_tag(hit: RecallHit) -> str:

@@ -330,7 +330,8 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
             "SELECT user_text, assistant_text, session_id, turn_number, tenant_id, created_at, "
             "embedding, embedding_model_version, "
             "json_extract(metadata_json, '$.deep_pass.version') AS deep_pass, "
-            "json_extract(metadata_json, '$.said_by') AS said_by "
+            "json_extract(metadata_json, '$.said_by') AS said_by, "
+            "json_extract(metadata_json, '$.outside') AS outside "
             "FROM episodes WHERE id=?",
             (episode_id,),
         ).fetchone()
@@ -485,6 +486,23 @@ async def _deep_pass_outcome(ok: bool, row: Any) -> None:
     await asyncio.to_thread(deep_pass_outcome, ok, tenant_id=str(row["tenant_id"]))
 
 
+def _stamp(row: Any) -> list[str]:
+    """The outside sources a deep pass's episode was stamped with."""
+    import json
+
+    from kazma_core.memory.outside_source import STAMP_KEY, episode_sources
+
+    try:
+        raw = row["outside"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    try:
+        stamp = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        stamp = []
+    return episode_sources({STAMP_KEY: stamp}, row["user_text"] or "")
+
+
 async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
     """Re-extract beliefs from a stored episode (background deep-consolidation).
 
@@ -542,6 +560,9 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                     said_by=row.get("said_by"),
                     # The facts the model was shown, by number ("replaces").
                     held=prep.get("held"),
+                    # What the turn read from outside, stamped on its episode
+                    # (memory.outside_source): its facts are filed by route.
+                    outside=_stamp(row),
                 )
             await asyncio.to_thread(_mark_deep_pass, primary, str(episode_id))
             logger.info(

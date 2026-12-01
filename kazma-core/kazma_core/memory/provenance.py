@@ -108,7 +108,7 @@ def _holds(message: str, text: str) -> bool:
     return sum(1 for w in wanted if held(w)) / len(wanted) >= _HELD_SHARE
 
 
-def agent_write_source(text: str, latest_user_message: str | None) -> str:
+def agent_write_source(text: str, latest_user_message: str | None, *, read_outside: bool = False) -> str:
     """``user_explicit`` when the user's latest message asks to remember and
     holds the VALUE being stored; else ``agent_asserted``.
 
@@ -123,14 +123,16 @@ def agent_write_source(text: str, latest_user_message: str | None) -> str:
     statement (``own_words.is_plain``): a request to remember around a mail,
     a chat, a page's note or someone's words is ``user_stated`` at most (the
     third review of F1, item 2)."""
-    from kazma_core.memory.outside_source import held_only_outside
+    from kazma_core.memory.outside_source import holds_outside, users_words_hold
     from kazma_core.memory.remember_request import is_remember_request
 
     message = own_words(latest_user_message)
     if is_remember_request(message) and _holds(message, text):
         return USER_EXPLICIT if is_plain(latest_user_message) else USER_STATED
-    if held_only_outside(text, latest_user_message):
-        # A value only a page, a file or a forward in the message holds.
+    if (read_outside or holds_outside(latest_user_message)) and not users_words_hold(text, latest_user_message):
+        # The turn read outside text (*read_outside*: its state, by route;
+        # or a fence in the message) and the user's own words do not hold
+        # the value: it came from a page, a file, a mail or a forward.
         return OUTSIDE_TEXT
     return AGENT_ASSERTED
 

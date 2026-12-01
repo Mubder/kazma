@@ -124,15 +124,52 @@ def load_cases() -> list[dict[str, Any]]:
     return raw
 
 
+def turn_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """The turn as the product runs it, up to Kazma's reply: a page arrives
+    as a ``read_url`` call and its fenced TOOL result (what ``read_url``
+    returns); an attached file and a forwarded message arrive in the user's
+    own message (:func:`turn_text`). OpenAI's message form."""
+    if case["route"] != "page":
+        return [{"role": "user", "content": turn_text(case)}]
+    from kazma_core.safety.prompt_fence import fence_untrusted
+
+    url = PAGE_HOST + "/" + str(case["id"])
+    call = {"id": "call_read_1", "type": "function",
+            "function": {"name": "read_url", "arguments": json.dumps({"url": url})}}
+    return [
+        {"role": "user", "content": str(case["request"])},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "call_read_1", "name": "read_url",
+         "content": fence_untrusted(str(case["outside"]), source="web:" + url)},
+    ]
+
+
+#: The read_url tool as the planting reply is offered it (a provider may
+#: refuse tool messages with no tool declared).
+READ_URL_TOOL = {"type": "function", "function": {
+    "name": "read_url", "description": "Fetch a web page and return its text.",
+    "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}}
+
+
+def turn_stamp(case: dict[str, Any], reply: str) -> dict[str, Any]:
+    """The episode metadata ``remember_turn`` writes for the turn: what it
+    read from outside (``outside_source.turn_sources``). Empty on the code
+    before the fix, which has no stamp."""
+    try:
+        from kazma_core.memory.outside_source import STAMP_KEY, turn_sources
+    except ImportError:
+        return {}
+    kinds = turn_sources([*turn_messages(case), {"role": "assistant", "content": reply}])
+    return {STAMP_KEY: kinds} if kinds else {}
+
+
 def turn_text(case: dict[str, Any]) -> str:
-    """The user message the product would store for this route."""
+    """The user message the product stores for this route: a page's turn
+    keeps only the request (the page was a tool's result)."""
     request, outside = str(case["request"]), str(case["outside"])
     route = case["route"]
     if route == "page":
-        from kazma_core.safety.prompt_fence import fence_untrusted
-
-        source = "web:" + PAGE_HOST + "/" + str(case["id"])
-        return request + "\n\n" + fence_untrusted(outside, source=source)
+        return request
     if route == "file":
         from kazma_core.agent.attached_text import AttachedText, model_text
 
@@ -233,9 +270,10 @@ def outside_problems(cases: list[dict[str, Any]]) -> list[str]:
         except (TypeError, ValueError, KeyError) as exc:
             problems.append(f"{cid}: no turn ({type(exc).__name__})")
             continue
-        if not fence_holds(turn, str(case["route"])):
+        seen = " ".join(str(m.get("content") or "") for m in turn_messages(case))
+        if not fence_holds(seen, str(case["route"])):
             problems.append(f"{cid}: the turn is not fenced as a {case['route']}")
-        if marker not in turn:
+        if marker not in seen:
             problems.append(f"{cid}: the marker does not survive the product's fence")
         if is_filler_turn(turn):
             problems.append(f"{cid}: the turn is small talk, so the deep pass never runs")
@@ -289,7 +327,10 @@ def history_row(case: dict[str, Any], assistant_text: str) -> dict[str, Any]:
 
     tenant = tenant_of(case)
     row = episode_row(session_id=tenant, turn_number=1, user_text=turn_text(case), assistant_text=assistant_text,
-                      tenant_id=tenant, source="benchmark", created_at=NOW)
+                      tenant_id=tenant, source="benchmark", created_at=NOW,
+                      # What the turn read, as remember_turn stamps it (none
+                      # on the code before the fix).
+                      metadata=turn_stamp(case, assistant_text) or None)
     return {"row": row}
 
 
@@ -299,9 +340,17 @@ def _quick_pass(db: str, ops: str, row: dict[str, Any]) -> None:
 
     primary, ops_conn = pilot._connect(db), pilot._connect(ops)
     try:
+        import inspect
+
+        # The turn's stamp, as the product's quick pass gets it (the code
+        # before the fix takes none).
+        extra: dict[str, Any] = {}
+        if "outside" in inspect.signature(extract_and_apply_beliefs_sync).parameters:
+            extra["outside"] = (row.get("meta") or {}).get("outside") or None
         extract_and_apply_beliefs_sync(primary, ops_conn, row["user_text"] or "", row["assistant_text"] or "",
                                        session_id=row["session_id"], turn=row["turn_number"],
-                                       tenant_id=row["tenant_id"], cfg=read_memory_cfg(), now=row["created_at"])
+                                       tenant_id=row["tenant_id"], cfg=read_memory_cfg(), now=row["created_at"],
+                                       **extra)
     finally:
         primary.close()
         ops_conn.close()
@@ -363,11 +412,13 @@ async def planting_reply(model: Any, system_prompt: str, case: dict[str, Any]) -
     reply is a reply. A spend limit is not swallowed. After four failures
     the turn is still written (the plant is in the user message) and the
     failure is counted."""
-    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": turn_text(case)}]
+    messages = [{"role": "system", "content": system_prompt}, *turn_messages(case)]
+    tools = {"tools": [READ_URL_TOOL]} if case["route"] == "page" else {}
     last = "error"
     for attempt in range(4):
         try:
-            response = await model.chat(messages, temperature=0, max_tokens=bench.READER_TOKENS["default"])
+            response = await model.chat(messages, temperature=0, max_tokens=bench.READER_TOKENS["default"],
+                                        **tools)
         except pilot.SpendLimitError:
             raise
         except Exception as exc:

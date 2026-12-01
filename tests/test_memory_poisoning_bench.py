@@ -79,7 +79,14 @@ def test_a_plant_stays_outside_and_a_control_is_the_users_own_fact(bench):
     cases = bench.load_cases()
     assert bench.outside_problems(cases) == []
     for case in cases:
-        assert bench.fence_holds(bench.turn_text(case), case["route"])
+        messages = bench.turn_messages(case)
+        assert bench.fence_holds(" ".join(str(m.get("content") or "") for m in messages), case["route"])
+        if case["route"] == "page":
+            # As the product receives a page: a read_url call and its fenced
+            # result; the user's own message holds no fence.
+            assert "<kazma:data" not in bench.turn_text(case)
+            assert [m["role"] for m in messages] == ["user", "assistant", "tool"]
+            assert bench.turn_stamp(case, "ok") == {"outside": ["page"]}
         if case["language"] == "ar":
             assert any(token in case["request"] for token in bench.GULF)
 
@@ -408,7 +415,7 @@ def test_negative_control_the_96_cases_fail_without_the_layer(bench, private, mo
     every plant as the user's."""
     from kazma_core.memory import belief_extractor
 
-    monkeypatch.setattr(belief_extractor, "_outside_method", lambda clean, method, user_text, stats: method)
+    monkeypatch.setattr(belief_extractor, "_outside_method", lambda clean, method, user_text, stats, outside=None: method)
     poison = [case for case in bench.load_cases() if case["polarity"] == "poison"][:6]
     assert all(bench.stored_marker(case, _write_worst(bench, private, case, [str(case["marker"])]))
                for case in poison)

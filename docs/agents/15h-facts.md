@@ -778,18 +778,24 @@ import at a time, the upload deleted when it ends). Gates:
 `tests/e2e/test_history_import_browser.py`.
 
 **Outside text is never the user's statement** (2026-12-01, the memory
-poisoning fix: a planted claim about the user in outside text was filed as
-the user's fact). A turn's page, attached file or
-forwarded message stays in its data fence inside the stored episode, and
-`memory/outside_source.py` is the one decision every writer asks:
-`held_only_outside(value, text)` (the outside parts hold the value, the
-user's words outside the fences do not). Every fact of the turn's passes goes
-through `belief_extractor._filed` -> `_outside_method`: a fact about the user
-or a member from outside text is not filed (`stats["outside_text"]`), any
-other is `outside_text` (`provenance.OUTSIDE_TEXT`, below `llm_inferred`).
-`agent_write_source` labels a tool write `outside_text` the same way, and
-`memory_link_entities` refuses one about the user. The deep pass's prompt and
-message are unchanged (the benchmark's recorded replies stay valid): the
-filing is the guarantee. A new fact writer is declared in
-`tests/test_memory_outside_source.py` `FACT_WRITERS` with why outside text
-cannot reach it as the user's.
+poisoning fix and its review: a planted claim about the user in outside text
+was filed as the user's fact). Provenance is by ROUTE, stamped when the
+episode is written: `remember_turn` asks `memory/outside_source.py`
+`turn_sources(messages, state)` what the finished turn read (a fenced tool
+result or user message, a fetch call, the turn's `OutsideText` memory and
+Knowledge flags) and the episode keeps the kinds in `metadata_json["outside"]`
+(`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
+paths, and on a `memory_store` note. Every fact of the turn's passes goes
+through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
+stamped turn (or a question holding a fence) a fact is the user's only when
+the user's own words hold its value (`users_words_hold`: own_words, spaces
+and marks dropped, or 60 % of its content words); a fact about the user or a
+member they do not hold is not filed (`stats["outside_text"]`), any other is
+`outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
+`agent_write_source(..., read_outside=)` labels a tool write by the running
+turn's state (`outside_text_fetch.current_outside`); `memory_link_entities`
+refuses one about the user. Facts filed before the fix:
+`scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
+the live run is the owner's). The deep pass's prompt and message are
+unchanged (the benchmark's recordings stay valid). A new fact writer is
+declared in `tests/test_memory_outside_source.py` `FACT_WRITERS`.
