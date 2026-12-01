@@ -1399,8 +1399,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The model Kazma has used so far: the best at finding memories, in English and in Arabic.",
     },
     "settings.embedder_profile_light_what": {
-        "ar": "لجهاز ذاكرته قليلة. يجد ذكريات أقل قليلًا من القياسي، ولا سيما بالعربية.",
-        "en": "For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic.",
+        "ar": "لجهاز ذاكرته قليلة. يجد ذكريات أقل قليلًا من القياسي، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر.",
+        "en": "For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.",
     },
     "settings.embedder_profile_cost": {
         "ar": "نحو {ram} غيغابايت من الذاكرة، وتنزيل {disk} غيغابايت.",
@@ -1431,8 +1431,36 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
     },
     "settings.embedder_switch_warning": {
-        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد (عددها هنا {rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها. يسري التبديل بعد إعادة التشغيل؛ ثم اضغط «إعادة بناء التضمينات»، وإلا نقلت الصيانة الذكريات قليلًا قليلًا. أما مكتبة المعرفة فتعيد تضمين مستنداتها بنفسها.",
-        "en": "Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only. The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. The Knowledge Library re-embeds its documents on its own.",
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد (عددها هنا {rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_rows_unknown": {
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_restart": {
+        "ar": "يسري التبديل بعد إعادة التشغيل؛ ثم اضغط «إعادة بناء التضمينات»، وإلا نقلت الصيانة الذكريات قليلًا قليلًا. وتُرفض إعادة البناء قبل إعادة التشغيل، لأنها كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.",
+    },
+    "settings.embedder_switch_download": {
+        "ar": "النموذج الجديد ليس على هذا الجهاز بعد: أول تشغيل بعد التبديل ينزّله ({disk} غيغابايت)، وينتظر البحث بالمعنى حتى يكتمل التنزيل.",
+        "en": "The new model is not on this PC yet: the first start after the switch downloads it ({disk} GB), and meaning search waits until it has.",
+    },
+    "settings.embedder_switch_knowledge": {
+        "ar": "تبدأ مكتبة المعرفة مستنداتها من جديد في فضاء النموذج الجديد: يتوقف البحث فيها بالمعنى حتى تعيد تضمينها، وهي تفعل ذلك بنفسها.",
+        "en": "The Knowledge Library starts its documents over in the new model's space: its meaning search is off until it has re-embedded them, which it does on its own.",
+    },
+    "settings.embedder_switch_pgvector": {
+        "ar": "متجهات الذاكرة في Postgres (جدول pgvector باسم {table}) تبقى بالحجم القديم، فيتوقف البحث المتجهي البعيد (عدم تطابق الأبعاد) حتى تسمّي الإعدادات ← الذاكرة جدولًا جديدًا وتُعاد بناء الذكريات.",
+        "en": "Memory's vectors in Postgres (the pgvector table {table}) keep the old size, so remote vector search stops (dimension mismatch) until Settings → Memory names a new table and the memories are rebuilt.",
+    },
+    "settings.embedder_profile_saved": {
+        "ar": "محفوظ: يسري بعد إعادة التشغيل",
+        "en": "Saved: applies after a restart",
+    },
+    "settings.embedder_rebuild_restart_first": {
+        "ar": "النموذج {saved} محفوظ، لكن {running} ما زال يعمل. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.",
     },
     "settings.embedder_switch_nothing_stored": {
         "ar": "لا ذكرى محفوظة بنموذج آخر، فلا شيء يحتاج إلى إعادة تضمين. يُستخدم النموذج الجديد بعد إعادة التشغيل.",

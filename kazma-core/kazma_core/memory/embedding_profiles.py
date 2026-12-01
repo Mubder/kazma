@@ -50,12 +50,9 @@ __all__ = [
     "EmbeddingProfile",
     "Hardware",
     "describe_profiles",
-    "detect_hardware",
     "get_profile",
-    "profile_of",
     "profile_settings",
     "rebuild_seconds",
-    "rows_to_rebuild",
     "suggest_profile",
 ]
 
@@ -121,7 +118,7 @@ def profile_settings(name: str) -> dict[str, Any]:
     }
 
 
-def profile_of(config: Mapping[str, Any]) -> str:
+def _profile_of(config: Mapping[str, Any]) -> str:
     """Which profile an embedding config is: ``"standard"``, ``"light"``, or
     ``""`` for a remote embedder or a model of the operator's own."""
     provider = str(config.get("provider") or "local").strip().lower()
@@ -172,7 +169,7 @@ def _usable_gpu() -> bool | None:
                 return True
             mps = getattr(getattr(torch, "backends", None), "mps", None)
             return bool(mps is not None and mps.is_available())
-        except Exception:  # noqa: BLE001 -- a torch that cannot answer is "not known"
+        except (RuntimeError, AttributeError, OSError):  # a torch that cannot answer: "not known"
             logger.debug("[embedding_profiles] torch could not say whether a GPU is there", exc_info=True)
             return None
     if sys.platform == "darwin":
@@ -182,14 +179,14 @@ def _usable_gpu() -> bool | None:
     return False
 
 
-def detect_hardware() -> Hardware:
+def _detect_hardware() -> Hardware:
     """This machine's memory, cores and usable GPU (no model, no network)."""
     ram_gb = 0.0
     try:
         import psutil
 
         ram_gb = psutil.virtual_memory().total / 1024**3
-    except Exception:  # noqa: BLE001 -- an unknown size suggests nothing from memory
+    except (ImportError, OSError, AttributeError):  # an unknown size suggests nothing from memory
         logger.warning("[embedding_profiles] the machine's memory could not be read", exc_info=True)
     return Hardware(ram_gb=round(ram_gb, 1), cpu_count=int(os.cpu_count() or 0), gpu=_usable_gpu())
 
@@ -205,7 +202,7 @@ def suggest_profile(hardware: Hardware | None = None) -> dict[str, Any]:
     * ``enough`` -- neither: the standard model fits;
     * ``unknown`` -- the memory could not be read: Standard, the default.
     """
-    hw = hardware or detect_hardware()
+    hw = hardware or _detect_hardware()
     if hw.ram_gb <= 0:
         choice, reason = "standard", "unknown"
     elif hw.ram_gb < LIGHT_BELOW_RAM_GB:
@@ -218,24 +215,40 @@ def suggest_profile(hardware: Hardware | None = None) -> dict[str, Any]:
             "standard_ram_gb": PROFILES["standard"].ram_gb}
 
 
-def rows_to_rebuild(model: str, counts: Mapping[str, Mapping[str, int]]) -> int:
-    """How many memories a switch to *model* re-embeds: every episode and
-    fact whose vector another model made (*counts* is
-    ``reembed.embedding_version_counts()``: table -> model -> rows)."""
-    return sum(n for table in counts.values() for version, n in table.items() if version != model)
+def _running_config(active: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """``embedder.get_embedder_status()["active"]`` as a config :func:`_profile_of`
+    reads: the model this process runs, local or remote. None before one is built."""
+    if not active or not active.get("model"):
+        return None
+    local = str(active.get("class") or "") == "LocalSentenceTransformerEmbedder"
+    return {"provider": "local" if local else "remote", "model": active.get("model"), "dim": active.get("dim")}
 
 
-def describe_profiles(config: Mapping[str, Any],
-                      counts: Mapping[str, Mapping[str, int]] | None = None) -> list[dict[str, Any]]:
-    """Each profile for the Embedder page: its model and measured costs,
-    whether it is the configured one, how many memories moving to it
-    re-embeds and about how long that takes on the measuring desktop."""
-    current = profile_of(config)
+def describe_profiles(config: Mapping[str, Any], rows: Mapping[str, int | None] | None = None, *,
+                      active: Mapping[str, Any] | None = None,
+                      downloaded: Mapping[str, bool] | None = None) -> list[dict[str, Any]]:
+    """Each profile for the Embedder page: its model and measured costs, and
+
+    * ``current``: the one this server runs now (*active*, from
+      ``get_embedder_status``); the saved one before an embedder is built.
+      A size saved but waiting for the restart is not "in use" (2026-12
+      review: the page said it was);
+    * ``saved``: the one the settings name, when that is not the one running;
+    * ``rebuild_rows``: how many memories moving to it re-embeds (*rows*,
+      from ``reembed.rebuild_counts``; None when unknown), and
+      ``rebuild_s`` about how long on the measuring desktop;
+    * ``downloaded``: whether its model is on disk already (None: not asked).
+    """
+    running = _profile_of(_running_config(active) or config)
+    saved = _profile_of(config)
     out = []
     for profile in PROFILES.values():
         entry = asdict(profile)
-        entry["current"] = profile.name == current
-        entry["rebuild_rows"] = rows_to_rebuild(profile.model, counts or {})
-        entry["rebuild_s"] = rebuild_seconds(profile.name, entry["rebuild_rows"])
+        entry["current"] = profile.name == running
+        entry["saved"] = profile.name == saved and saved != running
+        count = (rows or {}).get(profile.name)
+        entry["rebuild_rows"] = count
+        entry["rebuild_s"] = rebuild_seconds(profile.name, count) if count is not None else None
+        entry["downloaded"] = (downloaded or {}).get(profile.name)
         out.append(entry)
     return out

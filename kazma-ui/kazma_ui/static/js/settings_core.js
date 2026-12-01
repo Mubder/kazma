@@ -194,6 +194,7 @@
         embedderSuggestion: null,
         embedderProfileChoice: '',
         embedderProfileSaving: false,
+        embedderPgvectorTable: '',
         embedderSaving: false,
         embedderRestarting: false,
         embedderRebuilding: false,

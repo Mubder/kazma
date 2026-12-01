@@ -201,7 +201,7 @@ Multi-line string. The default is Arabic-aware: "You are Kazma (كاظمه), an 
 | `memory.consolidation.skip_llm_in_demo` | bool | `true` | No LLM under `KAZMA_DEMO_MODE`. |
 | `memory.embedding.provider` | str | `local` | `local` or remote OpenAI-compatible embed API. |
 | `memory.embedding.model` | str | `BAAI/bge-m3` | Embedding model id (multilingual, 1024-dim). |
-| `memory.embedding.revision` | str | unset | Hugging Face revision of a local model you configured. Unset, the two models Kazma ships (`BAAI/bge-m3`, and the Light profile's `ibm-granite/granite-embedding-97m-multilingual-r2`) load at Kazma's pinned commits and any other model follows its main branch. |
+| `memory.embedding.revision` | str | unset | Hugging Face revision of the local model named beside it in `kazma.yaml`; it never reaches a model chosen in Settings or by `KAZMA_EMBED_MODEL`. Unset, the two models Kazma ships (`BAAI/bge-m3`, and the Light profile's `ibm-granite/granite-embedding-97m-multilingual-r2`) load at Kazma's pinned commits and any other model follows its main branch. |
 | `memory.embedding.dim` | int | `1024` | Must match the embedder. |
 | `memory.embedding.base_url` | str | unset | `/embeddings` endpoint for remote providers. |
 | `memory.embedding.api_key_env` | str | `KAZMA_EMBED_API_KEY` | Env var holding the remote API key. |

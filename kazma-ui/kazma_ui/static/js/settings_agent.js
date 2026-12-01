@@ -459,6 +459,11 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 });
                 const data = await resp.json();
+                if (data.code === 'restart_first') {
+                    this.memoryBackendsStatus = this.embedderRestartFirstText(data);
+                    showToast(this.memoryBackendsStatus, 'error');
+                    return;
+                }
                 this.memoryBackendsStatus = data.ok ? _k('settings.agentjs.rebuild_started_status', 'Rebuild started (see status on Embedder page)') : (data.error || _k('settings.agentjs.status_failed', 'Failed'));
                 showToast(data.ok
                     ? _k('settings.agentjs.rebuild_started', 'Rebuild started')
@@ -766,18 +771,38 @@
                 if (this.embedderRebuildStatus.state === 'running') this.startEmbedderRebuildPoll();
                 this.embedderProfiles = Array.isArray(data.profiles) ? data.profiles : [];
                 this.embedderSuggestion = data.suggestion || null;
-                // The size in use stays picked; a model of the operator's own
-                // picks neither (nothing switches until they choose).
-                this.embedderProfileChoice = this.embedderCurrentProfile();
+                this.embedderPgvectorTable = data.pgvector_table || '';
+                // The size saved (waiting for a restart) or in use stays
+                // picked; a model of the operator's own picks neither
+                // (nothing switches until they choose).
+                this.embedderProfileChoice = this.embedderSavedProfile() || this.embedderCurrentProfile();
             } catch (e) {
                 console.error('[Settings] Failed to load embedder status:', e);
             }
         },
 
-        /** The profile in use ('standard' / 'light'), '' for a model of the operator's own. */
+        /** A rebuild refused: the saved model runs only after a restart (reembed.RestartFirst). */
+        embedderRestartFirstText(data) {
+            return _k('settings.embedder_rebuild_restart_first',
+                '{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.',
+                { saved: (data && data.saved) || '', running: (data && data.running) || '' });
+        },
+
+        /** The profile this server runs ('standard' / 'light'), '' for a model of the operator's own. */
         embedderCurrentProfile() {
             const cur = (this.embedderProfiles || []).find(p => p.current);
             return cur ? cur.name : '';
+        },
+
+        /** The profile saved and waiting for the restart, '' when none waits. */
+        embedderSavedProfile() {
+            const saved = (this.embedderProfiles || []).find(p => p.saved);
+            return saved ? saved.name : '';
+        },
+
+        /** The size the next start runs: the one saved, else the one running. */
+        embedderNextProfile() {
+            return this.embedderSavedProfile() || this.embedderCurrentProfile();
         },
 
         embedderProfileName(name) {
@@ -786,9 +811,11 @@
                 : _k('settings.embedder_profile_standard', 'Standard (best quality)');
         },
 
+        /** Gigabytes as the report prints them: one decimal from 1 GB, two below (0.22). */
         _embedderGb(n) {
+            const value = Number(n) || 0;
             const fmt = window.KazmaFormat;
-            return fmt ? fmt.number(Number(n) || 0, { maximumFractionDigits: 1 }) : String(n);
+            return fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(n);
         },
 
         /** "About 2.5 GB of memory, 2.3 GB to download": measured, not a card's figure. */
@@ -799,7 +826,7 @@
 
         embedderProfileWhat(p) {
             return p.name === 'light'
-                ? _k('settings.embedder_profile_light_what', 'For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic.')
+                ? _k('settings.embedder_profile_light_what', 'For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.')
                 : _k('settings.embedder_profile_standard_what', 'The model Kazma has used so far: the best at finding memories, in English and in Arabic.');
         },
 
@@ -832,26 +859,45 @@
                 : fmt.number(s, { style: 'unit', unit: 'second', unitDisplay: 'long' });
         },
 
-        /** What switching to the picked size does to this store, said before the switch. */
+        /** What switching to the picked size does, said before the switch: one line a consequence. */
         embedderSwitchWarning() {
             const p = (this.embedderProfiles || []).find(x => x.name === this.embedderProfileChoice);
-            if (!p) return '';
-            if (!p.rebuild_rows) {
-                return _k('settings.embedder_switch_nothing_stored', 'No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.');
+            if (!p) return [];
+            const fmt = window.KazmaFormat;
+            const lines = [];
+            if (p.rebuild_rows === 0) {
+                lines.push(_k('settings.embedder_switch_nothing_stored', 'No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.'));
+            } else if (p.rebuild_rows == null) {
+                lines.push(_k('settings.embedder_switch_rows_unknown', 'Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.'));
+            } else {
+                lines.push(_k('settings.embedder_switch_warning',
+                    'Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
+                    { rows: fmt ? fmt.number(p.rebuild_rows) : String(p.rebuild_rows), time: this._embedderDuration(p.rebuild_s) }));
             }
-            const rows = window.KazmaFormat ? window.KazmaFormat.number(p.rebuild_rows) : String(p.rebuild_rows);
-            return _k('settings.embedder_switch_warning',
-                'Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only. The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. The Knowledge Library re-embeds its documents on its own.',
-                { rows: rows, time: this._embedderDuration(p.rebuild_s) });
+            lines.push(_k('settings.embedder_switch_restart',
+                'The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.'));
+            if (p.downloaded === false) {
+                lines.push(_k('settings.embedder_switch_download',
+                    'The new model is not on this PC yet: the first start after the switch downloads it ({disk} GB), and meaning search waits until it has.',
+                    { disk: this._embedderGb(p.disk_gb) }));
+            }
+            lines.push(_k('settings.embedder_switch_knowledge',
+                "The Knowledge Library starts its documents over in the new model's space: its meaning search is off until it has re-embedded them, which it does on its own."));
+            if (this.embedderPgvectorTable) {
+                lines.push(_k('settings.embedder_switch_pgvector',
+                    "Memory's vectors in Postgres (the pgvector table {table}) keep the old size, so remote vector search stops (dimension mismatch) until Settings → Memory names a new table and the memories are rebuilt.",
+                    { table: this.embedderPgvectorTable }));
+            }
+            return lines;
         },
 
         /** Save the picked size: its model and dimension, the same embedding.* keys. Never silent. */
         async switchEmbedderProfile() {
             const name = this.embedderProfileChoice;
-            if (!name || name === this.embedderCurrentProfile()) return;
+            if (!name || name === this.embedderNextProfile()) return;
             const ok = await window.kazmaConfirm({
                 title: _k('settings.embedder_switch_title', 'Switch to {name}?', { name: this.embedderProfileName(name) }),
-                message: this.embedderSwitchWarning(),
+                message: this.embedderSwitchWarning().join(' '),
                 confirmText: _k('settings.embedder_switch_confirm', 'Switch'),
                 danger: true,
             });
@@ -929,6 +975,8 @@
                 } else if (data.status === 'already') {
                     showToast(_k('settings.agentjs.a_rebuild_is_already_running', 'A rebuild is already running.'), 'info');
                     this.startEmbedderRebuildPoll();
+                } else if (data.status === 'restart_first') {
+                    showToast(this.embedderRestartFirstText(data), 'error');
                 } else {
                     showToast(data.detail || _k('settings.agentjs.failed_to_start_rebuild', 'Failed to start rebuild'), 'error');
                 }

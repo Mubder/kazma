@@ -1052,6 +1052,231 @@ def cmd_run(out: Path, model: str, threads: int, plain_queries: bool, calibrated
     return 0
 
 
+# ── Thresholds outside recall (2026-12 review) ────────────────────────────
+
+#: The three similarity values outside recall that were set on bge-m3's
+#: scale, in bge-m3's units: a topic shift at this cosine distance or more
+#: (``agent/topic_drift._DEFAULT_THRESHOLD``), an entity merged below this L2
+#: distance of unit vectors (``entity_resolution``'s
+#: ``entity_vector_merge_threshold``), and the roll-ups' project bar floor
+#: (``topic_rollups.PROJECT_BAR_FLOOR``).
+_DRIFT_DISTANCE = 0.55
+_MERGE_L2 = 0.12
+_ROLLUP_FLOOR = 0.65
+
+
+def _unit_rows(vectors: Any, texts: list[str]) -> tuple[list[str], Any]:
+    """The texts *vectors* holds as stored texts, and their unit vectors."""
+    import numpy as np
+
+    kept, rows = [], []
+    for text in texts:
+        try:
+            v = np.asarray(vectors.vector("passage", text), dtype=np.float64)
+        except KeyError:
+            continue
+        kept.append(text)
+        rows.append(v / (np.linalg.norm(v) or 1.0))
+    return kept, (np.stack(rows) if rows else np.zeros((0, 1)))
+
+
+def _drift(st: Any, scale: float) -> dict[str, Any]:
+    """Topic shifts as a turn asks for them (``turn_input``: the user's new
+    message against the last substantive one), on the retrieval benchmark's
+    own sessions: the previous message of the same session (one topic: a
+    shift there is a false one) and the first message of a session far
+    apart in the list (another topic: a shift there is caught), English and
+    Arabic apart, through the product's own gates (length, check-ins, a
+    content word); at bge-m3's distance and at that distance on the model's
+    scale (divided by *scale*). The messages are embedded by the model."""
+    import numpy as np
+    from kazma_core.agent import topic_drift
+    from kazma_core.memory import benchmark
+
+    def asked(text: str) -> bool:
+        return (len(text.strip()) >= topic_drift._MIN_CHARS and not topic_drift.is_interrogative_checkin(text)
+                and topic_drift._has_content_word(text))
+
+    sessions = benchmark.load_dataset()["sessions"]
+    users = [[t["user"] for t in s["turns"]] for s in sessions]
+    same = [(u[i], u[i - 1]) for u in users for i in range(1, len(u)) if asked(u[i]) and asked(u[i - 1])]
+    other = [(users[i][-1], users[(i + 97) % len(users)][0]) for i in range(len(users))
+             if asked(users[i][-1]) and asked(users[(i + 97) % len(users)][0])]
+    texts = sorted({t for pair in same + other for t in pair})
+    vecs = dict(zip(texts, _encode(st, texts, ""), strict=True))
+    out: dict[str, Any] = {}
+    for label, pairs in (("same_session", same), ("other_session", other)):
+        for way in ("en", "ar"):
+            dists = [1.0 - float(np.dot(vecs[a], vecs[b])) for a, b in pairs
+                     if bool(_ARABIC.search(a + b)) == (way == "ar")]
+            out[f"{label}/{way}"] = {
+                "pairs": len(dists),
+                "shift_at_bge": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE), len(dists)),
+                "shift_on_scale": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE / scale), len(dists)),
+                "median_distance": round(float(np.median(dists)), 4) if dists else None}
+    return out
+
+
+def _merges(st: Any, scale: float) -> dict[str, Any]:
+    """False entity merges: every pair of two different names among the
+    benchmark's short fact values (aliases Kazma's first tier already joins
+    left out), at bge-m3's L2 distance and at that distance on the model's
+    scale (L2 squared is twice the cosine distance: divided by sqrt(scale)).
+    Names are not stored texts: the model is loaded to embed them."""
+    import numpy as np
+    from kazma_core.memory import benchmark
+    from kazma_core.memory.entity_resolution import alias_hash
+
+    facts = benchmark.load_dataset()["facts"]
+    names = sorted({str(f["object"]).strip() for f in facts
+                    if 0 < len(str(f["object"]).split()) <= 4 and not str(f["object"]).strip().isdigit()})
+    vecs = _encode(st, [n.replace("_", " ") for n in names], "")
+    pairs = []
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if alias_hash(names[i].replace("_", " ")) == alias_hash(names[j].replace("_", " ")):
+                continue
+            pairs.append((float(np.linalg.norm(vecs[i] - vecs[j])), names[i], names[j]))
+    pairs.sort()
+    bar_scaled = _MERGE_L2 / scale ** 0.5
+    return {"names": len(names), "pairs": len(pairs),
+            "merged_at_bge": sum(1 for d, _a, _b in pairs if d < _MERGE_L2),
+            "merged_on_scale": sum(1 for d, _a, _b in pairs if d < bar_scaled),
+            "closest": [{"l2": round(d, 4), "a": a, "b": b} for d, a, b in pairs[:5]],
+            "bar_on_scale": round(bar_scaled, 4)}
+
+
+def _rollups(vectors: Any, scale: float) -> dict[str, Any]:
+    """Project roll-ups on the benchmark's weekly summaries (title and text,
+    as they are embedded): the bar from all of them (the 90th percentile of
+    their pairs, at least the floor), and from the first 19 (fewer than
+    twenty: the bar is the floor alone); whether the half-marathon topic's
+    weeks are one group, and how many groups span three weeks."""
+    import numpy as np
+    from kazma_core.memory import benchmark
+    from kazma_core.memory.topic_summaries import _average_linkage
+
+    summaries = sorted(benchmark.load_dataset()["summaries"], key=lambda x: (x["day"], x["id"]))
+    texts = [f"{x['title']}\n{x['text']}" for x in summaries]
+    kept, mat = _unit_rows(vectors, texts)
+    by_text = {t: x for t, x in zip(texts, summaries, strict=True)}
+    rows = [by_text[t] for t in kept]
+    training = {x["id"] for x in rows if "half marathon" in x["title"].lower()}
+    out: dict[str, Any] = {"summaries": len(rows), "training_weeks": len(training)}
+    for label, count in (("all", len(rows)), ("first_19", 19)):
+        sub, sub_rows = mat[:count], rows[:count]
+        sims = (sub @ sub.T)[np.triu_indices(len(sub_rows), 1)]
+        p90 = float(np.percentile(sims, 90))
+        for floor_label, floor in (("floor_at_bge", _ROLLUP_FLOOR), ("floor_on_scale", 1 - (1 - _ROLLUP_FLOOR) / scale)):
+            bar = max(floor, p90) if len(sub_rows) >= 20 else floor
+            groups = [[sub_rows[i] for i in idx] for idx in _average_linkage(sub, bar)]
+            projects = [g for g in groups if len({x["day"] // 7 for x in g}) >= 3]
+            mine = {x["id"] for x in sub_rows if x["id"] in training}
+            holding = [len({x["id"] for x in g} & mine) for g in groups]
+            out[f"{label}/{floor_label}"] = {
+                "bar": round(bar, 4), "p90": round(p90, 4), "groups": len(groups), "projects": len(projects),
+                "largest_project": max((len(g) for g in projects), default=0),
+                "training_in_one_group": bool(mine) and max(holding, default=0) == len(mine),
+                "training_largest_share": round(max(holding, default=0) / len(mine), 3) if mine else None}
+    return out
+
+
+def cmd_thresholds(out: Path, model: str, threads: int) -> int:
+    """The three thresholds outside recall, measured with bge-m3 (its
+    recorded vectors; messages and names embedded by loading it) and with *model*, at
+    bge-m3's values and at those values on *model*'s scale (its calibration
+    a: ``calibration``)."""
+    scale = calibration(out, model)["a"]
+    result: dict[str, Any] = {"model": model, "scale": scale}
+    for name, a in ((REFERENCE, 1.0), (model, scale)):
+        vectors = ModelVectors(out / slug(name) / "vectors.npz", RoleTracker())
+        st = load_model(name, threads)[0]
+        result[name] = {"drift": _drift(st, a), "merges": _merges(st, a), "rollups": _rollups(vectors, a)}
+        del st
+        print(json.dumps({name: result[name]}, ensure_ascii=False)[:2400], flush=True)
+    _write_result(out, f"{slug(model)}-thresholds", result)
+    return 0
+
+
+# ── Evidence (score-only, committed) ──────────────────────────────────────
+
+#: The rows the report publishes, in its order: a label and the result file.
+_EVIDENCE_RUNS = (
+    ("bge-m3", "BAAI__bge-m3"),
+    ("granite-97m-r2", "ibm-granite__granite-embedding-97m-multilingual-r2-product"),
+    ("granite-107m-r1", "ibm-granite__granite-embedding-107m-multilingual-product"),
+    ("e5-small", "intfloat__multilingual-e5-small-product"),
+    ("e5-small-query-both", "intfloat__multilingual-e5-small@query-both-product"),
+    ("minilm-l12", "sentence-transformers__paraphrase-multilingual-MiniLM-L12-v2-product"),
+)
+
+
+def _summary(r: dict[str, Any]) -> dict[str, Any]:
+    """A run's published numbers: scores and counts, no text."""
+    sets = r["sets"]
+    m, told = sets["main"], sets["fact_languages_kinds"]["now"]
+    lost30 = {w: told["lost_by_size"][f"{w}/30"][0] for w in _WAYS}
+    return {
+        "main": {"set1": m["overall"], "set2": m["second"], "en": m["by_script"]["en"], "ar": m["by_script"]["ar"],
+                 "small": m["small"], "meaning": m["meaning"]},
+        "told_found": {w: told["by_way"][w]["found"] for w in _WAYS},
+        "told_lost_store_30": lost30,
+        "other_sense_shown": told["other_shown"],
+        "fact_kinds_found": {w: sets["fact_kinds"]["by_way"][w]["found"] for w in _WAYS},
+        "lists_shown": {w: sets["fact_kinds"]["by_way"][w]["list_shown"] for w in _WAYS},
+        "fact_languages": sets["fact_languages"]["by_way"] and {
+            w: {k: v[k] for k in ("asked", "found", "other", "other_shown")}
+            for w, v in sets["fact_languages"]["by_way"].items()},
+        "held_pairs": sets["held_pairs"]["by_way"],
+        "speakers": sets["speakers"]["scores"],
+    }
+
+
+def _quietest(cost: dict[str, Any]) -> dict[str, Any]:
+    probes = cost.get("probes") or [cost]
+    return min(probes, key=lambda x: x.get("machine_busy_pct", 100.0))
+
+
+def cmd_evidence(out: Path, dest: Path) -> int:
+    """Write the score-only evidence the report publishes into *dest*
+    (``docs/audits/evidence/embedder_light_2026-12``): each run's numbers,
+    each model's cost (the quietest probe and the install's download),
+    LongMemEval's overall and per-type scores, and the thresholds measure.
+    No benchmark text, no LongMemEval data: ids are not needed either."""
+    dest.mkdir(parents=True, exist_ok=True)
+    runs = {label: _summary(json.loads((out / "results" / f"{name}.json").read_text(encoding="utf-8")))
+            for label, name in _EVIDENCE_RUNS if (out / "results" / f"{name}.json").is_file()}
+    cost = {}
+    for path in sorted(out.glob("*/cost.json")):
+        c = json.loads(path.read_text(encoding="utf-8"))
+        q = _quietest(c)
+        cost[c["model"]] = {"dim": c["dim"], "revision": c.get("revision"), "quietest_probe": q,
+                            # The figure published is the highest of the probes.
+                            "peak_ram_bytes_max": max(int(p.get("peak_ram_bytes", 0))
+                                                      for p in (c.get("probes") or [c])),
+                            "install_download": c.get("install_download"),
+                            "snapshot_bytes": c.get("disk_bytes")}
+    lme: dict[str, Any] = {}
+    lme_dir = out / "lme-results"
+    for path in sorted(lme_dir.glob("retrieval-dev-*.json")):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        lme[f"dev/{path.stem.removeprefix('retrieval-dev-')}"] = {
+            "model": d.get("embedding_model"), "split": d.get("split"), "made_on": d.get("made_on"),
+            "overall": {k: v for k, v in d["overall"].items() if not isinstance(v, dict)},
+            "types": {t: {k: v for k, v in row.items() if not isinstance(v, dict)} for t, row in d["types"].items()}}
+    for path in sorted(lme_dir.glob("parallel-*.json")):
+        d = json.loads(path.read_text(encoding="utf-8"))
+        lme[f"parallel/{path.stem.removeprefix('parallel-')}"] = {
+            k: d[k] for k in ("embedding_model", "made_on", "overall", "types") if k in d}
+    thresholds = {p.stem: json.loads(p.read_text(encoding="utf-8"))
+                  for p in sorted((out / "results").glob("*-thresholds.json"))}
+    for name, data in (("runs", runs), ("cost", cost), ("longmemeval", lme), ("thresholds", thresholds)):
+        (dest / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                           encoding="utf-8", newline="\n")
+    print(f"{dest}: {len(runs)} runs, {len(cost)} costs, {len(lme)} LongMemEval results", flush=True)
+    return 0
+
+
 # ── Report ────────────────────────────────────────────────────────────────
 
 
@@ -1167,7 +1392,9 @@ def cmd_report(out: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("texts", "embed", "cost", "download", "run", "report"))
+    parser.add_argument("command", choices=("texts", "embed", "cost", "download", "run", "thresholds", "evidence",
+                                            "report"))
+    parser.add_argument("--dest", type=Path, help="evidence: the folder to write (in the repository)")
     parser.add_argument("--out", type=Path, required=True, help="this comparison's own folder")
     parser.add_argument("--model", choices=sorted(MODELS), help="the model to embed with or to ask with")
     parser.add_argument("--threads", type=int, default=4, help="math threads (default 4)")
@@ -1187,7 +1414,7 @@ def main(argv: list[str] | None = None) -> int:
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ.setdefault(var, str(args.threads))
     lower_priority()
-    if args.command in ("embed", "cost", "download", "run") and not args.model:
+    if args.command in ("embed", "cost", "download", "run", "thresholds") and not args.model:
         parser.error(f"{args.command} needs --model")
     if args.command == "texts":
         return cmd_texts(args.out)
@@ -1197,6 +1424,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_cost(args.out, args.model, args.threads)
     if args.command == "download":
         return cmd_download(args.out, args.model)
+    if args.command == "thresholds":
+        return cmd_thresholds(args.out, args.model, args.threads)
+    if args.command == "evidence":
+        if not args.dest:
+            parser.error("evidence needs --dest")
+        return cmd_evidence(args.out, args.dest)
     if args.command == "run":
         return cmd_run(args.out, args.model, args.threads, args.plain_queries, args.calibrated, args.by_values,
                        args.product)

@@ -255,7 +255,7 @@ after.
 | `KAZMA_VECTOR_MODEL` | `BAAI/bge-m3` | No | Legacy alias for the embedding model id (prefer `KAZMA_EMBED_MODEL`). |
 | `KAZMA_EMBED_PROVIDER` | `local` | No | Embedding provider (`local` or `openai-compatible`). |
 | `KAZMA_EMBED_MODEL` | `BAAI/bge-m3` | No | Embedding model id (overrides `memory.embedding.model`). |
-| `KAZMA_EMBED_REVISION` | unset (the pin) | No | The Hugging Face revision (a commit) of a local embedding model you configured (overrides `memory.embedding.revision`). Unset, Kazma's own `BAAI/bge-m3` loads at its pinned commit and any other model follows its repository's main branch. |
+| `KAZMA_EMBED_REVISION` | unset (the pin) | No | The Hugging Face revision (a commit) of a local embedding model you configured. It goes with the model named in `KAZMA_EMBED_MODEL`, or, when no variable names one, in `kazma.yaml`; it never reaches a model chosen in Settings (Standard or Light). Unset, the two models Kazma ships (`BAAI/bge-m3` and the Light profile's) load at their pinned commits and any other model follows its repository's main branch. |
 | `KAZMA_EMBED_DIM` | `1024` | No | Embedding dimension (must match the model's output). |
 | `KAZMA_EMBED_BASE_URL` | unset | Remote only | `/embeddings` endpoint base URL for `openai-compatible`. |
 | `KAZMA_EMBED_API_KEY` | unset | Remote only | API key for the remote `/embeddings` endpoint. |

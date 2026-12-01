@@ -321,10 +321,34 @@ loses; `scripts/embedder_compare.py`). The rules:
   it, or with no graphics card the embedder can use and fewer than four
   cores) and gives a reason code each path words in English and Arabic.
 - The figures each path prints (`ram_gb`, `disk_gb`, `rebuild_s_per_1000`)
-  are the report's measured ones, read from the report by a test.
+  are the measured ones in `docs/audits/evidence/embedder_light_2026-12`
+  (score-only, `scripts/embedder_compare.py evidence`), read by a test.
+- **The model that makes a vector names it** (the 2026-12 review).
+  `embedder.get_embedding_model_name()` / `get_embedding_dim()` are the built
+  embedder's, never a saved setting waiting for a restart: between a Save and
+  the restart every new row, recall's filter and the repair pass named the
+  saved model on the running model's vectors. A rebuild while a saved model
+  waits (`embedder.pending_model_switch`) is refused (`reembed.RestartFirst`,
+  on both rebuild routes), and the rebuild re-embeds a row of another size
+  whatever its name says (`reembed._REBUILD_STALE`, which `rebuild_counts`
+  reads for the page's count).
+- **A revision goes with the model it was given for**
+  (`_read_embedding_config`): the variable's with the variable's model (or,
+  when no variable names one, kazma.yaml's), Settings' with Settings'; a save
+  from the page clears Settings' own.
+- **Values set on bge-m3's similarity scale are read on the running
+  model's** through `embedder._SIMILARITY_SCALES` (one measured number a model;
+  1 for bge-m3 and any model not measured): topic drift
+  (`scaled_cosine_distance`), the entity merge (`scaled_unit_l2`) and the
+  roll-ups' bar floor (`scaled_similarity`). Recall's own values, the
+  Knowledge index's floors and the swarm router's margin are bge-m3's still.
 Gates: `tests/test_embedding_profiles.py` (profile -> settings, the
-suggestion with given hardware, the page's answer writes nothing, old rows
-kept until rebuilt, the published figures), `tests/test_embedding_model_pinned.py`
-(the Light pin and number type; a load without `_load_kwargs` as the negative
-control), `tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR).
+suggestion with given hardware, the page's answer writes nothing, the wrong
+order refused, a row of another size rebuilt with the name-only filter as
+the control, old rows kept until rebuilt, the revision rule, the published
+figures read from the evidence), `tests/test_embedder_scale.py` (each of the
+three on both scales; a threshold read as it is as the negative control),
+`tests/test_embedding_model_pinned.py` (the Light pin and number type; a load
+without `_load_kwargs` as the negative control),
+`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR).
 

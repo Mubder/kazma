@@ -754,6 +754,10 @@ class SettingsManager:
             ("embedding.dim", int(dim), "embedding"),
             ("embedding.base_url", base_url, "embedding"),
             ("embedding.api_key_env", api_key_env, "embedding"),
+            # A revision names a commit of the model it was given for: a new
+            # model saved here loads at its own (Kazma's pin of a model it
+            # ships), never at the last model's (embedder._read_embedding_config).
+            ("embedding.revision", "", "embedding"),
         ])
 
     def get_time_travel_settings(self) -> dict[str, Any]:

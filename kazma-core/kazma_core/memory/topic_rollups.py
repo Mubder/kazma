@@ -373,7 +373,13 @@ def _project_groups(weekly: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     mat /= norms
-    bar = PROJECT_BAR_FLOOR
+    # The floor was measured on bge-m3's scale; read on the running model's
+    # (2026-12: at 0.65 the Light model put 19 weeks into one group; at 0.65
+    # on its scale, 0.865, its half-marathon weeks are one project of 11, as
+    # with bge-m3).
+    from kazma_core.memory.embedder import scaled_similarity
+
+    bar = scaled_similarity(PROJECT_BAR_FLOOR, model)
     if len(rows) >= _BAR_SAMPLE_MIN:
         bar = max(bar, float(np.percentile((mat @ mat.T)[np.triu_indices(len(rows), 1)], 90)))
     groups = []

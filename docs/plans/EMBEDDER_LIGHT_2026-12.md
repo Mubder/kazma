@@ -13,7 +13,8 @@ PC can't handle this one". Kazma now names two local models:
 
 Nothing changed for an existing install: the default stays bge-m3, and a
 model changes only when its operator picks the other size (Settings ->
-Memory -> Model size; setup asks on a new install). This report is the
+Memory -> Model size; setup will ask on a new install, once the setup paths
+are built). This report is the
 measurement behind the pick: five small candidates on Kazma's own memory
 benchmarks and on LongMemEval's dev and English/Arabic parallel sets, every
 number next to bge-m3's, with what Light loses.
@@ -34,11 +35,13 @@ number next to bge-m3's, with what Light loses.
 ## 1. The answer
 
 **Light is Granite-97M-multilingual-R2, run as it is.** Of the five small
-candidates it is the one that holds up in Arabic on real conversations
-(LongMemEval's parallel set: within about a point of bge-m3 in English, Gulf
-Arabic and MSA). Granite-107M (R1) was the close second: it finds more on
-Kazma's short sets and in English, and falls 6 and 7 points below bge-m3 in
-Gulf and MSA conversations (section 4.6). Light needs about half the RAM and
+candidates it holds up best in Arabic on real conversations: on
+LongMemEval's parallel set the answer's own round is shown within about a
+point of bge-m3 in English, Gulf Arabic and MSA, though a round of the
+answer's conversation is shown 3 to 8 points less often (section 4.6).
+Granite-107M (R1) was the close second: it finds more on Kazma's short sets
+and in English, and falls 6 and 7 points below bge-m3 on the answer's round
+in Gulf and MSA, and further than Light on the answer's conversation. Light needs about half the RAM and
 a twentieth of today's download, and embeds five to seven times as fast on
 the CPU. It finds fewer memories than bge-m3, and loses more in Arabic than
 in English:
@@ -52,7 +55,10 @@ in English:
 | ... in a store of 30 facts, lost of 92: EN / Gulf / MSA | 0 / 0 / 0 | 4 / 11 / 6 |
 | Unrelated fact shown, store of 5: EN / Gulf / MSA (of 78 / 70 / 68) | 37 / 18 / 22 | 74 / 68 / 67 |
 | LongMemEval dev (200, English): the answer's round shown | 90.2 % | 88.1 % |
-| LongMemEval parallel (181): English / Gulf / MSA | 91.7 / 89.5 / 85.6 % | 91.2 / 89.0 / 84.5 % |
+| LongMemEval parallel (181), the answer's round shown: EN / Gulf / MSA | 91.7 / 89.5 / 85.6 % | 91.2 / 89.0 / 84.5 % |
+| ... a round of the answer's conversation shown: EN / Gulf / MSA | 92.3 / 89.0 / 86.2 % | 89.0 / 81.2 / 79.6 % |
+| Unrelated facts shown to the deep pass, held pairs: EN / Gulf / MSA | 0 / 52 / 52 | 76 / 242 / 232 |
+| A wrong fact shown for an off-topic question, fact languages: EN / AR | 0 of 10 / 0 of 8 | 10 of 10 / 8 of 8 |
 | RAM at peak, a process holding only the model | 2.4 GB | 1.2 GB |
 | On disk (what the install's own download leaves) | 4.6 GB | 0.22 GB |
 | One short question / re-embedding 1,000 memories, one at a time | 45 ms / 75 s | 9 ms / 11 s |
@@ -78,16 +84,35 @@ in English:
    what grows is the noise beside it.
 4. **Lists in Arabic**: of 76 list entries it shows 66 asked in Gulf and 60
    in MSA, against 76 and 76.
+5. **The answer's conversation, in Arabic conversations.** On LongMemEval's
+   parallel set the round that holds the answer is shown about as often as
+   with bge-m3, but a round of the conversation the answer came from less
+   often: English 89.0 % against 92.3, Gulf 81.2 against 89.0, MSA 79.6
+   against 86.2. That is a gap of 3 to 8 points, the size of the one that
+   ruled out R1 on the answer's round (R1 is lower still here: 90.6 / 77.9 /
+   74.6).
+6. **More unrelated facts beside the one a turn changes.** When a turn
+   changes a fact, the deep pass is shown the facts that turn might change
+   (the held pairs): every changed fact is still shown and closed, as with
+   bge-m3, but with 76 / 242 / 232 unrelated facts beside them in English /
+   Gulf / MSA against 0 / 52 / 52. The deep pass reads more, and has more to
+   wrongly close.
+7. **A wrong fact for every off-topic question across languages.** Facts
+   told in one language and asked in the other are all found (as bge-m3),
+   but every question there that is about something else is shown a fact (10
+   of 10 English, 8 of 8 Arabic) where bge-m3 shows none.
 
-**What it keeps:** on real conversations it stays close. On LongMemEval's
-dev set it shows the answer's round for 88.1 % of questions against 90.2 %,
+**What it keeps:** the round that holds the answer in real conversations:
+on LongMemEval's dev set it is shown for 88.1 % of questions against 90.2 %,
 and on the parallel set, the same 181 questions asked in English, Gulf Arabic
-and MSA, for 91.2 / 89.0 / 84.5 % against 91.7 / 89.5 / 85.6 %. Also: the
-fact kinds asked three ways (136 / 138 / 138 of 138),
-facts told in one language and asked in the other (38 / 34 of 38 / 34, as
-bge-m3), the shared-space speakers set (hit 1.0, MRR 0.969, as bge-m3), the
-held pairs (all shown). Of the small models it is the best on Arabic
-conversations and on the retrieval benchmark's Arabic questions.
+and MSA, for 91.2 / 89.0 / 84.5 % against 91.7 / 89.5 / 85.6 % (not the rest
+of the answer's conversation: point 5). Also the fact kinds asked three ways
+(136 / 138 / 138 of 138), the asked fact across languages (38 of 38 Arabic,
+34 of 34 English, as bge-m3, with the noise of point 7), the shared-space
+speakers set (hit 1.0, MRR 0.969, as bge-m3), and every changed fact of the
+held pairs shown and closed (with the noise of point 6). Of the small models
+it is the best on Arabic conversations and on the retrieval benchmark's
+Arabic questions.
 
 **Why not the others** (sections 3 and 4): multilingual-e5-small, with its
 documented prompts or with "query: " on every text, finds far less in the
@@ -247,18 +272,19 @@ through recall, the number a user meets, Granite loses the least (4.1, 4.2).
 
 ### 4.5 The other sets
 
-Speakers (hit / MRR / precision), fact languages (found, EN / AR, of 38 /
-34), fact kinds (found of 138, EN / Gulf / MSA), a wrong fact shown for a
-question in another sense, list entries shown (of 76), held pairs (shown):
+Speakers (hit / MRR / precision), fact languages (found, Arabic / English,
+of 38 / 34; then a wrong fact shown for an off-topic question, English /
+Arabic, of 10 / 8), fact kinds (found of 138, EN / Gulf / MSA), a wrong fact shown for a
+question in another sense, list entries shown (of 76), held pairs (the changed fact shown in every pair; then the unrelated facts shown beside it, EN / Gulf / MSA):
 
-| Model | Speakers | Fact languages | Fact kinds | Wrong, other sense | Lists | Held |
+| Model | Speakers | Fact languages: found; off-topic shown | Fact kinds | Wrong, other sense | Lists | Held: shown; unrelated |
 |---|---|---|---|---|---|---|
-| bge-m3 | 1 / 0.969 / 0.613 | 38 / 34 | 138 / 138 / 138 | 5 / 2 / 3 | 76 / 76 / 76 | all |
-| **Granite-97M R2** | 1 / 0.969 / 0.547 | 38 / 34 | 136 / 138 / 138 | 4 / 1 / 1 | 76 / 66 / 60 | all |
-| Granite-107M R1 | 0.971 / 0.938 / 0.529 | 38 / 34 | 138 / 138 / 138 | 9 / 2 / 4 | 76 / 76 / 76 | all |
-| e5-small | 1 / 0.984 / 0.538 | 38 / 34 | 136 / 134 / 136 | 1 / 0 / 0 | 51 / 44 / 44 | all |
-| e5-small, query: both | 1 / 0.984 / 0.560 | 38 / 34 | 138 / 134 / 136 | 1 / 0 / 0 | 64 / 44 / 44 | all |
-| MiniLM-L12 | 0.971 / 0.913 / 0.590 | 30 / 25 | 131 / 131 / 133 | 6 / 3 / 6 | 76 / 76 / 76 | all |
+| bge-m3 | 1 / 0.969 / 0.613 | 38 / 34; 0 / 0 | 138 / 138 / 138 | 5 / 2 / 3 | 76 / 76 / 76 | all; 0 / 52 / 52 |
+| **Granite-97M R2** | 1 / 0.969 / 0.547 | 38 / 34; 10 / 8 | 136 / 138 / 138 | 4 / 1 / 1 | 76 / 66 / 60 | all; 76 / 242 / 232 |
+| Granite-107M R1 | 0.971 / 0.938 / 0.529 | 38 / 34; 10 / 8 | 138 / 138 / 138 | 9 / 2 / 4 | 76 / 76 / 76 | all; 38 / 234 / 210 |
+| e5-small | 1 / 0.984 / 0.538 | 38 / 34; 10 / 8 | 136 / 134 / 136 | 1 / 0 / 0 | 51 / 44 / 44 | all; 70 / 258 / 255 |
+| e5-small, query: both | 1 / 0.984 / 0.560 | 38 / 34; 10 / 8 | 138 / 134 / 136 | 1 / 0 / 0 | 64 / 44 / 44 | all; 66 / 218 / 211 |
+| MiniLM-L12 | 0.971 / 0.913 / 0.590 | 30 / 25; 0 / 2 | 131 / 131 / 133 | 6 / 3 / 6 | 76 / 76 / 76 | all; 0 / 58 / 56 |
 
 ### 4.6 LongMemEval: dev and the English/Arabic parallel set
 
@@ -274,6 +300,9 @@ it. "Shown" is the round that holds the answer among what recall shows.
 | Parallel (181), English: the answer's round shown | 91.7 % | 91.2 % | 91.2 % |
 | Parallel, Gulf Arabic | 89.5 % | 89.0 % | 83.4 % |
 | Parallel, MSA | 85.6 % | 84.5 % | 78.5 % |
+| Parallel, a round of the answer's conversation shown: English | 92.3 % | 89.0 % | 90.6 % |
+| ... Gulf Arabic | 89.0 % | 81.2 % | 77.9 % |
+| ... MSA | 86.2 % | 79.6 % | 74.6 % |
 
 By question type, dev (bge-m3 / R2 / R1): knowledge update 0.97 / 1.00 /
 1.00, multi-session 0.94 / 0.90 / 0.98, single-session assistant 0.74 /
@@ -286,7 +315,9 @@ own sets R1 finds more: set 2 hit 0.848 against 0.723, English hit 0.930
 against 0.887, short facts in a store of 30 (3 / 4 / 3 lost against 4 / 11 /
 6), Arabic lists in full, and LongMemEval dev 92.8 % (above bge-m3's 90.2 %).
 On real conversations in Arabic it falls 6 and 7 points below bge-m3 (Gulf
-83.4 %, MSA 78.5 %), where R2 stays within about a point; and by meaning
+83.4 %, MSA 78.5 %), where R2 stays within about a point (on the answer's
+conversation both fall, R1 further: Gulf 77.9 % and MSA 74.6 % against R2's
+81.2 and 79.6); and by meaning
 alone it ranks Arabic answers far lower (MRR 0.46 against R2's 0.62 and
 bge-m3's 0.68). R1 reads 512 tokens of a memory, R2 32,768 (Kazma embeds up
 to 4,000 characters), and R1 needs more RAM (1.4 GB against 1.2). **R2 is the
@@ -349,7 +380,7 @@ cache.
 - **Pinned and loaded as measured.** `embedder.LIGHT_MODEL_REVISION` pins
   the commit measured here; the model is loaded in float32. Gates:
   `tests/test_embedding_model_pinned.py`.
-- **A suggestion, never a switch.** The page (and setup) reads the machine
+- **A suggestion, never a switch.** The page reads the machine
   without importing torch: Light is suggested below 8.5 GB of RAM as the
   machine reports it (an 8 GB PC), or with no graphics card the embedder can
   use and fewer than four cores; Standard otherwise; and it says which and
@@ -357,29 +388,83 @@ cache.
   so a graphics card there does not count. Nothing switches until the
   operator confirms.
 - **A switch says what it costs first.** Settings -> Memory -> Model size
-  shows each size's measured RAM and download, the one in use, and before a
-  switch how many memories it re-embeds and about how long that takes (this
-  report's speed on the measuring desktop, "longer on a slower PC"). After
-  the restart the operator presses Rebuild embeddings, or the 15-minute
-  maintenance pass moves memories over a few at a time; until a memory is
-  re-embedded, recall finds it by its words only (its old vector stays until
-  the new one is written). The Knowledge Library re-embeds its own chunks.
+  shows each size's measured RAM and download, the one running, a size saved
+  and waiting for the restart, and before a switch: how many memories it
+  re-embeds (the rebuild's own filter, read only: forgotten rows and rows
+  with no text are not counted) and about how long that takes (this report's
+  speed on the measuring desktop, "longer on a slower PC"); that the switch
+  applies after a restart and a rebuild before it is refused; the download,
+  when the model is not on disk yet; that the Knowledge Library's meaning
+  search is off until it has re-embedded its documents (it does so on its
+  own); and, when memory also keeps vectors in Postgres, that the pgvector
+  table keeps the old size and stops (dimension mismatch) until Settings
+  names a new table. Until a memory is re-embedded, recall finds it by its
+  words only (its old vector stays until the new one is written).
+- **The model that makes a vector names it** (the 2026-12 review). Between a
+  Save and the restart the running model keeps making the old model's
+  vectors: every new row, recall's filter, the repair pass and the rebuild
+  now name the model running (`embedder.get_embedding_model_name`, the
+  built embedder's), not the one saved. A rebuild pressed before the restart
+  is refused on both routes (`reembed.RestartFirst`), and a row whose vector
+  is of another size is rebuilt whatever its name says, so rows an earlier
+  Kazma stamped wrongly are rebuilt too.
+- **A revision goes with the model it was given for.** A revision in
+  `kazma.yaml` or `KAZMA_EMBED_REVISION` names a commit of the model named
+  there; it no longer reaches a model chosen in Settings, and a save from the
+  page clears Settings' own.
 
 The figures each path prints come from `embedding_profiles.PROFILES`, and
-`tests/test_embedding_profiles.py` reads them from this report: Standard,
+`tests/test_embedding_profiles.py` reads them from the score-only evidence
+(`docs/audits/evidence/embedder_light_2026-12`, written by
+`scripts/embedder_compare.py evidence`) and from this report: Standard,
 `BAAI/bge-m3`, about 2.4 GB of RAM, 4.6 GB on disk, 75 s a thousand memories;
 Light, `ibm-granite/granite-embedding-97m-multilingual-r2`, about 1.2 GB of
 RAM, 0.22 GB on disk, 11 s a thousand memories.
 
-## 7. Not measured, and what would make Light better
+## 7. Values set on bge-m3's scale, and what would make Light better
 
-- **A calibration of its own.** Granite's scale is narrower than bge-m3's,
-  and recall's floors, gaps and small-store priors were measured on bge-m3.
-  The November trial's floor sweep (`scripts/embedder_trial.py`) moves
-  recall's values per model and would cut the unrelated facts it shows in
-  small stores. That is a change in `memory/recall.py`, which another
-  session holds; one number moved naively (the "calibrated" run) was worse,
-  so it needs the sweep, held to bge-m3's unrelated rate, not a guess.
+The Light model's unrelated texts sit at a cosine of 0.81 where bge-m3's sit
+at 0.52: its scale is narrower by a = 2.60 (the calibration of section 2,
+from its own vectors). Values set on bge-m3's scale mean something else on
+it. Three outside recall were measured both ways
+(`scripts/embedder_compare.py thresholds`) and now read on the running
+model's scale through that one number (`embedder._SIMILARITY_SCALES`; 1 for
+bge-m3, so nothing changes for Standard):
+
+| Value (bge-m3's) | bge-m3 | Light at bge-m3's value | Light on its scale |
+|---|---|---|---|
+| Topic shift at cosine distance 0.55 (`agent/topic_drift.py`), the benchmark's user messages through the product's gates: a shift flagged, same session EN / AR (177 / 69 pairs) | 86 / 90 % | 0 / 0 % | 98 / 100 % (at 0.21) |
+| ... another session's message EN / AR (125 / 79 pairs) | 94 / 91 % | 0 / 0 % | 99 / 97 % |
+| Entity merged below L2 0.12 (`entity_resolution.py`): false merges among 945 pairs of the benchmark's 44 different names | 0 | 0 (nearest 0.27) | 0 (at 0.075) |
+| Roll-up project bar floor 0.65 (`topic_rollups.py`), 144 weekly summaries (bar = the 90th percentile of pairs, at least the floor): groups / projects of 3 weeks / the 11 half-marathon weeks | 73 / 15 / one project of 11 | 23 / 15 / one project of 14 (3 other weeks in it: Sami's introduction, the Lisbon trip, the passport renewal) | 84 / 11 / one project of 11 (at 0.865) |
+| ... the first 19 summaries (fewer than 20: the bar is the floor) | 17 groups | 1 group (all 19) | 15 groups |
+
+What it changes: at bge-m3's values the Light model never finds a topic
+shift (the soft reset never fires), and its roll-ups lump weeks together
+(in a small store, every week in one group). On its own scale it behaves as
+bge-m3 does: topic shifts flagged about as often (a little more), the
+half-marathon weeks one project of exactly 11, no false entity merge (its
+merge bar is stricter: 0.075). Neither model separates a topic change from
+none well on these messages (bge-m3 86-94 %, either way): the drift check
+is broad with both, and its gates (length, check-ins, content words) do most
+of the work. The threshold set in Settings (`agent.topic_drift.threshold`)
+is read on bge-m3's scale the same way.
+
+**Still on bge-m3's scale, not measured with Light:** recall's own floors,
+gaps and small-store priors (`memory/recall.py`, measured as they are in
+section 4: they are what the headline numbers are), the Knowledge index's
+evidence floor (`stores/knowledge_index.py`, 0.08) and the swarm router's
+match floor (`swarm/semantic_router.py`, 0.045). A Light install's Knowledge
+search and swarm routing run on values set on bge-m3.
+
+**What would make Light better:**
+
+- **A calibration of recall's own.** The November trial's floor sweep
+  (`scripts/embedder_trial.py`) moves recall's values per model and would
+  cut the unrelated facts Light shows in small stores (section 1, points 3,
+  6 and 7). That is a change in `memory/recall.py`, which another session
+  holds; one number moved naively (the "calibrated" run) was worse, so it
+  needs the sweep, held to bge-m3's unrelated rate, not a guess.
 - **The word tables** were built on bge-m3's misses; a Light install keeps
   them, and they help it (with them it loses 4 / 11 / 6 short facts at 30,
   without them 21 / 58 / 52), but no table was built on Granite's.
@@ -389,8 +474,7 @@ RAM, 0.22 GB on disk, 11 s a thousand memories.
   always been); the owner decides whether the install should stop it.
 - **Not measured:** the reranker (off, as the gates run the benchmark),
   LongMemEval's reader answers (they need a paid model; recall-only here),
-  the Knowledge Library's benchmark and the swarm router, whose margins were
-  set on bge-m3.
+  the Knowledge Library's benchmark and the swarm router.
 
 ## 8. Reproduce
 
@@ -401,6 +485,8 @@ python scripts/embedder_compare.py embed --out G:/Tools/embedder-light --model i
 python scripts/embedder_compare.py run --out G:/Tools/embedder-light --model ibm-granite/granite-embedding-97m-multilingual-r2 --product
 python scripts/embedder_compare.py cost --out G:/Tools/embedder-light --model ibm-granite/granite-embedding-97m-multilingual-r2 --hf-home G:/Tools/hf-models
 python scripts/embedder_compare.py download --out G:/Tools/embedder-light --model ibm-granite/granite-embedding-97m-multilingual-r2 --hf-home G:/Tools/embedder-light/dl/granite
+python scripts/embedder_compare.py thresholds --out G:/Tools/embedder-light --model ibm-granite/granite-embedding-97m-multilingual-r2 --hf-home G:/Tools/hf-models
+python scripts/embedder_compare.py evidence --out G:/Tools/embedder-light --dest docs/audits/evidence/embedder_light_2026-12
 python scripts/embedder_compare.py report --out G:/Tools/embedder-light
 # LongMemEval, the Light model as Kazma loads it, in a data folder of its own:
 $env:KAZMA_EMBED_MODEL = "ibm-granite/granite-embedding-97m-multilingual-r2"; $env:KAZMA_EMBED_DIM = "384"
@@ -428,7 +514,11 @@ Kazma وعلى LongMemEval بالإنجليزية والعربية الخليج�
 ما يخسره الخفيف بصراحة: في المخزن الكبير يُظهر الجواب لـ 81% من الأسئلة
 العربية مقابل 90.5% للقياسي، و89% من الإنجليزية مقابل 96%؛ وفي مخزن من 30
 حقيقة شخصية يفقد 11 من 92 بالخليجية و6 بالفصحى و4 بالإنجليزية حيث لا يفقد
-القياسي شيئًا؛ وفي المخزن الصغير يُظهر حقائق لا صلة لها بالسؤال أكثر بكثير.
+القياسي شيئًا؛ وفي المحادثات الحقيقية يُظهر الجولة التي فيها الجواب كما يُظهرها
+القياسي تقريبًا، لكنه يُظهر جولة من المحادثة التي جاء منها الجواب أقل بثلاث إلى ثماني
+نقاط (89.0% و81.2% و79.6% مقابل 92.3% و89.0% و86.2%)؛ ويُظهر حقائق لا صلة لها
+بالسؤال أكثر بكثير، في المخزن الصغير وفي ما يُعرض على المرحلة العميقة حين تتغير
+حقيقة، ولكل سؤال خارج الموضوع بين اللغتين.
 وفي المقابل يحتاج نصف الذاكرة وجزءًا من عشرين من تنزيل اليوم، وهو أسرع بخمس إلى
 سبع مرات على المعالج.
 
