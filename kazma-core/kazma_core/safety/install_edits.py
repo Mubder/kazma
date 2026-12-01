@@ -40,10 +40,11 @@ Settings routes that do are the admin's. With it on, a change to the install
 still runs only for a call a human approved on its own card in a chat: the
 chat graph binds that approval to the one call it covers
 (``safety/call_authority``). Before the card (``safety/call_preflight``) a
-call that no chat card will ask about is refused: one from the tool registry
-(the swarm bus, the IDE, ``kazma mcp``) and one a YOLO window, a grant or
-approvals off would let through. After it, a call without its own approval is
-refused, never let through silently.
+call from the tool registry (the swarm bus, the IDE, ``kazma mcp``), whose
+card is no chat's, is refused. Any call without its own chat approval -- one
+a YOLO window, a grant or approvals off let skip its card -- is refused by the
+tool, never let through silently. This module never reads a standing
+approval: it lets nothing skip a card (``tests/test_digest_ran_without_asking.py``).
 
 ``python_exec`` in its container or on E2B is left to that boundary (the
 workspace is mounted read-only; nothing else of the machine is there). On the
@@ -183,41 +184,25 @@ def _card_approved_call(tool: str | None) -> bool:
     (``safety/call_authority``); work the call starts elsewhere runs without
     it (``detached_context``). The approval must be for *tool*; with none
     named (the path policy), for one of :data:`_PATH_POLICY_DOORS` or an
-    MCP tool."""
-    from kazma_core.safety.call_authority import CallAuthority, _hitl_approved_ctx
+    MCP tool. Read through ``call_authority.claimed_tool``, which claims
+    nothing (SW-S01: the authority is bound and read in one place)."""
+    from kazma_core.safety.call_authority import _hitl_approved_ctx, claimed_tool
 
-    auth = _hitl_approved_ctx.get()
-    if not isinstance(auth, CallAuthority) or not auth.consumed:
+    approved = claimed_tool(_hitl_approved_ctx)
+    if approved is None:
         return False
     if tool is not None:
-        return auth.tool == tool
-    return auth.tool in _PATH_POLICY_DOORS or auth.tool.startswith("mcp__")
+        return approved == tool
+    return approved in _PATH_POLICY_DOORS or approved.startswith("mcp__")
 
 
 def _graph_ran_unasked(tool: str | None) -> bool:
     """Whether the call running now is one the chat graph ran without a card
-    (its gate's authority, ``_graph_hitl_gate_ctx``, consumed for *tool*)."""
-    from kazma_core.safety.call_authority import CallAuthority, _graph_hitl_gate_ctx
+    (its gate's authority, ``_graph_hitl_gate_ctx``, claimed for *tool*)."""
+    from kazma_core.safety.call_authority import _graph_hitl_gate_ctx, claimed_tool
 
-    auth = _graph_hitl_gate_ctx.get()
-    return (isinstance(auth, CallAuthority) and auth.consumed
-            and (tool is None or auth.tool == tool))
-
-
-def _will_ask(tool: str) -> bool:
-    """Whether a call of *tool* gets an approval card now: the one rule of
-    the chat graph (``hitl.approval_need``: YOLO, grants and approvals off
-    skip it). A rule that cannot be read is no card."""
-    from kazma_core.safety.deployment_policy import policy_read_failures
-
-    try:
-        from kazma_core.safety.hitl import approval_need, get_hitl_config
-
-        return bool(approval_need(tool, get_hitl_config())[0])
-    except policy_read_failures():
-        logger.warning("[install_edits] could not tell whether %s asks; treated as not asking",
-                       tool, exc_info=True)
-        return False
+    ran = claimed_tool(_graph_hitl_gate_ctx)
+    return ran is not None and (tool is None or ran == tool)
 
 
 # ── the words ────────────────────────────────────────────────────────────
@@ -301,13 +286,13 @@ def install_refusal(
     folder), or None when it is not the install's code.
 
     Off (the default): refused. On, asked *before_card*
-    (``safety/call_preflight``): refused for a call no chat card will ask
-    about -- one from the tool registry (*chat* False: the swarm bus, the
-    IDE, ``kazma mcp``) or one a YOLO window, a grant or approvals off lets
-    through (:func:`_will_ask` of *tool*); otherwise the card asks. On, asked
-    by the tool: refused unless this call carries a human's approval of its
-    own for *tool* (:func:`_card_approved_call`). Blocking: it resolves the
-    path and reads the settings store.
+    (``safety/call_preflight``) by the chat graph: the card that follows
+    asks, and a call that skips it is refused by the tool. Asked by the tool
+    registry (*chat* False: the swarm bus, the IDE, ``kazma mcp``), whose
+    card is no chat's: refused, unless the chat graph already approved this
+    very call. On, asked by the tool: refused unless this call carries a
+    human's approval of its own for *tool* (:func:`_card_approved_call`).
+    Blocking: it resolves the path and reads the settings store.
     """
     from kazma_core.store_registry import is_kazma_install_path
 
@@ -329,8 +314,7 @@ def install_refusal(
             # ran without a card was not asked, any other is the bus's.
             why = "unasked" if _graph_ran_unasked(tool) else "outside_chat"
             return _refusal(target, door, runs=runs, why=why)
-        if tool is None or _will_ask(tool):
-            return None
+        return None  # the chat's card asks; a call that skips it is refused by the tool
     return _refusal(target, door, runs=runs, why="unasked")
 
 

@@ -655,22 +655,32 @@ async def test_switch_on_an_approval_for_another_tool_does_not_count(install, sw
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
 
 
-async def test_switch_on_only_a_chat_card_may_ask(install, switch_on, monkeypatch):
+async def test_switch_on_only_a_chat_card_may_ask(install, switch_on):
     """M1: the swarm bus, the IDE and kazma mcp (the tool registry's pre-card
-    question) are refused before their card; a chat card asks, unless YOLO or
-    a grant would let the call through."""
-    from kazma_core.safety import install_edits
+    question) are refused before their card; a chat's card asks, and a call
+    that skips it (YOLO, a grant) is refused by the tool itself
+    (test_switch_on_a_call_without_its_own_card_is_still_refused)."""
     from kazma_core.safety.call_preflight import call_refusal
 
     args = {"path": str(_target(install)), "content": "x"}
-    monkeypatch.setattr(install_edits, "_will_ask", lambda tool: True)
     assert await _in(install, call_refusal("file_write", args, user_text=None)) is None
     assert await _in(_sandbox(install), call_refusal("shell_exec", {"command": "pytest"},
                                                      user_text="run the tests")) is None
     from_registry = str(await _in(install, call_refusal("file_write", args)))
     assert "swarm board, the IDE and kazma mcp" in from_registry, from_registry
-    monkeypatch.setattr(install_edits, "_will_ask", lambda tool: False)  # YOLO, a grant
-    assert "own card in a chat" in str(await _in(install, call_refusal("file_write", args, user_text=None)))
+
+
+def test_the_install_check_reads_no_standing_approval():
+    """It lets nothing skip a card, so it reads no YOLO window or grant
+    (tests/test_digest_ran_without_asking.py counts every reader)."""
+    import inspect
+
+    from kazma_core.safety import install_edits
+
+    source = inspect.getsource(install_edits)
+    for reader in ("approval_need", "standing_approval", "is_yolo_active", "has_tool_grant",
+                   "has_task_grant"):
+        assert f"{reader}(" not in source, reader
 
 
 def test_switch_on_the_ide_says_so_in_the_readers_words(install, switch_on):

@@ -707,14 +707,8 @@ def test_control_blind_the_save_reaches_its_tool(
     install: Path, tool_calls: list, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from kazma_core.ide.service import get_ide_service
-    from kazma_core.safety import install_edits
 
     _blind(monkeypatch)
-    # The install folder is also Kazma's own install (2026-12-01): with the
-    # owner's switch on and the card to come asking, only the store rule
-    # this control blinds is left (safety/install_edits).
-    monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
-    monkeypatch.setattr(install_edits, "_will_ask", lambda _tool: True)
     asyncio.run(get_ide_service().write_file(".env", "x"))
     assert [name for name, _ in tool_calls] == ["file_write"]
 

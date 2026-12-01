@@ -1931,20 +1931,13 @@ def install_checkout_root() -> Path | None:
 def _install_code_roots() -> list[Path]:
     """Every folder that is the install's code throughout: each code entry of
     the checkout (:data:`INSTALL_CODE_ENTRIES`), each package's own folder and
-    the server's virtual environment."""
+    the server's virtual environment. Named, never listed: an entry not there
+    yet (a cache a run would make) is the install's too, and paths compare
+    without case where the file system does."""
     roots: list[Path] = []
     checkout = install_checkout_root()
     if checkout is not None:
-        try:
-            names = {entry.name for entry in os.scandir(checkout)}
-        except OSError:
-            names = set()
-        wanted = {name.lower() for name in INSTALL_CODE_ENTRIES}
-        roots.extend(checkout / name for name in sorted(names) if name.lower() in wanted)
-        # An entry not there yet is the install's too (a cache a run would make).
-        present = {name.lower() for name in names}
-        roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES)
-                     if name.lower() not in present)
+        roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES))
     for found in _package_roots():
         if not any(found == root or _under(found, root) for root in roots):
             roots.append(found)

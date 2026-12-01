@@ -130,8 +130,12 @@ location rule, migration exporter, importer) — the bundle silently left
   own chat card (`install_edits._card_approved_call`: the graph's consumed
   call authority, for that tool). Before the card, a call from the tool
   registry (the swarm bus, the IDE, `kazma mcp`: `call_refusal` without
-  `user_text`, which only the chat graph passes) and one no chat card would
-  ask about (YOLO, a grant, approvals off) are refused. Gate:
+  `user_text`, which only the chat graph passes) is refused; one a YOLO
+  window, a grant or approvals off let skip its card is refused by the tool
+  (no approval of its own). The check reads no standing approval, so it
+  lets nothing skip a card (`tests/test_digest_ran_without_asking.py`); it
+  reads the authority through `call_authority.claimed_tool`, which claims
+  nothing. Gate:
   `tests/test_install_edits_refused.py` (every writing tool -- effect
   `write_fs`/`exec` or `TOOL_WRITES` in the workspace or on the host -- in
   `INSTALL_DOORS`, each driven at a planted install in live's layout and the
