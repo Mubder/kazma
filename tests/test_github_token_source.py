@@ -138,29 +138,76 @@ def _assert_no_token(body: str, planted: str) -> None:
         raise AssertionError("the answer carries the token")
 
 
-def _order_findings(source: str) -> list[str]:
-    """``get_github_token`` calls ``github_token_source`` and does not walk
-    the order (the App, the environment, the owner check) itself."""
+# The two reads get_github_token made from 2026-11-30: one read chose the
+# source, a second took its token, outside the first's try. A store that
+# failed between them raised instead of falling through.
+_TWO_READS = '''
+def _token_of(source: str) -> str:
+    if source == "oauth":
+        return _saved(github_key("connectors.github.oauth_token"))
+    if source == "pat":
+        return _saved(github_key("connectors.github.token"))
+    if source == "app":
+        return _app_token()
+    if source == "environment":
+        return _environment_token()
+    return ""
+
+
+def get_github_token() -> str:
+    source = github_token_source()
+    if not source:
+        return ""
+    return _token_of(source) or ""
+'''
+
+#: The one walk of the order. Each source is read once, inside it.
+_WALKER = "_token_and_source"
+#: What reads a token source. Only the walk calls these.
+_SOURCE_READERS = frozenset({"_saved", "_app_token", "_environment_token"})
+
+
+def _called(node: ast.AST) -> list[str]:
+    names: list[str] = []
+    for item in ast.walk(node):
+        if not isinstance(item, ast.Call):
+            continue
+        func = item.func
+        if isinstance(func, ast.Name):
+            names.append(func.id)
+        elif isinstance(func, ast.Attribute):
+            names.append(func.attr)
+    return names
+
+
+def _order_findings(source: str, name: str = "get_github_token") -> list[str]:
+    """*name* takes its answer from the one walk of the order and reads
+    nothing itself (no source, no second read of the one it was told)."""
     tree = ast.parse(source)
     functions = [node for node in ast.walk(tree)
-                 if isinstance(node, ast.FunctionDef) and node.name == "get_github_token"]
+                 if isinstance(node, ast.FunctionDef) and node.name == name]
     if len(functions) != 1:
-        return [f"expected one get_github_token, found {len(functions)}"]
-    calls: list[str] = []
-    for node in ast.walk(functions[0]):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Name):
-            calls.append(func.id)
-        elif isinstance(func, ast.Attribute):
-            calls.append(func.attr)
+        return [f"expected one {name}, found {len(functions)}"]
+    calls = _called(functions[0])
     findings: list[str] = []
-    if "github_token_source" not in calls:
-        findings.append("get_github_token does not use github_token_source")
-    extra = sorted({name for name in calls if name not in {"github_token_source", "_token_of", "debug"}})
+    if _WALKER not in calls:
+        findings.append(f"{name} does not use {_WALKER}")
+    extra = sorted({call for call in calls if call != _WALKER})
     if extra:
-        findings.append("get_github_token walks the order itself: " + ", ".join(extra))
+        findings.append(f"{name} reads the order itself: " + ", ".join(extra))
+    return findings
+
+
+def _reader_findings(source: str) -> list[str]:
+    """Only the one walk reads a token source: no function beside it takes a
+    token from a source another read chose."""
+    findings: list[str] = []
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.FunctionDef) or node.name == _WALKER:
+            continue
+        used = sorted(set(_called(node)) & _SOURCE_READERS)
+        if used:
+            findings.append(f"{node.name} reads a token source: " + ", ".join(used))
     return findings
 
 
@@ -214,6 +261,52 @@ def test_a_store_failure_falls_through_to_the_environment(monkeypatch: pytest.Mo
     assert _source_and_token() == ("environment", _ENV)
 
 
+def test_a_store_down_for_the_whole_call_still_reaches_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Section 54: with the store down throughout, the order is what it was."""
+    _quiet(monkeypatch, oauth=_OAUTH, pat=_PAT, app=_APP, env=_ENV)
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", lambda: _StoreDown())
+    assert _source_and_token() == ("app", _APP)
+
+
+class _DownAfterOneRead:
+    """A settings store that answers its first read, then goes down."""
+
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+        self.reads = 0
+
+    def get(self, key: str, default: str = "") -> str:
+        self.reads += 1
+        if self.reads > 1:
+            raise RuntimeError("store went down")
+        return self.values.get(key, default)
+
+
+def test_a_store_that_fails_after_the_first_read_does_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The token is the one the first read found. It was chosen by one read
+    and taken by a second, outside the first's try: the second raised out of
+    get_github_token (the review of 2026-11-30)."""
+    from kazma_gateway.routers.github_client import get_github_token
+
+    _quiet(monkeypatch, env=_ENV)
+    store = _DownAfterOneRead({"connectors.github.oauth_token": _OAUTH})
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", lambda: store)
+    assert get_github_token() == _OAUTH
+    assert store.reads == 1
+
+
+def test_a_store_that_fails_at_the_pat_read_falls_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kazma_gateway.routers.github_client import _token_and_source
+
+    _quiet(monkeypatch, pat=_PAT, env=_ENV)
+    store = _DownAfterOneRead({"connectors.github.token": _PAT})
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", lambda: store)
+    # The OAuth read answers (empty); the PAT read finds the store down and
+    # both are skipped, as one failure always skipped them.
+    assert _token_and_source() == (_ENV, "environment")
+    assert store.reads == 2
+
+
 def test_another_space_does_not_read_the_environment_or_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
     _quiet(monkeypatch, app=_APP, env=_ENV)
     monkeypatch.setattr("kazma_gateway.routers.github_client.in_the_owners_space", lambda: False)
@@ -227,16 +320,30 @@ def test_another_space_keeps_its_saved_token(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_get_github_token_uses_the_one_source() -> None:
-    assert _order_findings(_CLIENT.read_text(encoding="utf-8")) == []
+    source = _CLIENT.read_text(encoding="utf-8")
+    assert _order_findings(source) == []
+    assert _order_findings(source, "github_token_source") == []
+    assert _reader_findings(source) == []
 
 
 def test_control_the_old_walker_is_rejected() -> None:
     """The order inlined in get_github_token, as it shipped, is a second copy."""
     findings = _order_findings(_OLD_GET)
     assert findings == [
-        "get_github_token does not use github_token_source",
-        "get_github_token walks the order itself: "
+        "get_github_token does not use _token_and_source",
+        "get_github_token reads the order itself: "
         "get, get_app_installation_token, get_config_store, github_key, in_the_owners_space, owners_environment",
+    ]
+
+
+def test_control_the_two_reads_are_rejected() -> None:
+    """A source chosen by one read and its token taken by a second."""
+    assert _order_findings(_TWO_READS) == [
+        "get_github_token does not use _token_and_source",
+        "get_github_token reads the order itself: _token_of, github_token_source",
+    ]
+    assert _reader_findings(_TWO_READS) == [
+        "_token_of reads a token source: _app_token, _environment_token, _saved",
     ]
 
 

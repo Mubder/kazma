@@ -47,7 +47,7 @@ class NotReadableError(Exception):
     """
 
 
-def connect_read_only(path: Path | str) -> sqlite3.Connection:
+def connect_read_only(path: Path | str, *, live: bool = False) -> sqlite3.Connection:
     """Open *path* for reading. The database file itself never changes.
 
     A ``-wal`` file that is already there is read with ``mode=ro``, so rows
@@ -62,10 +62,17 @@ def connect_read_only(path: Path | str) -> sqlite3.Connection:
     a table or checkpoint. On a read-only folder the crashed-writer case
     fails to open; the caller reports that as not readable. The caller
     closes the connection.
+
+    *live* is for a store Kazma writes while it reads, where the read decides
+    what is sent next (the GitHub follow receipts): always ``mode=ro``. A
+    writer that opens after the ``-wal`` check commits into a log that
+    ``immutable=1`` never reads, so that open could miss a committed row.
+    ``mode=ro`` sees it, and creates ``-wal`` and ``-shm`` when they are
+    missing; the store's own writer removes them when it closes last.
     """
     resolved = Path(path).resolve()
     wal = resolved.with_name(resolved.name + "-wal")
-    mode = "mode=ro" if wal.is_file() else "immutable=1"
+    mode = "mode=ro" if live or wal.is_file() else "immutable=1"
     return sqlite3.connect(f"{resolved.as_uri()}?{mode}", uri=True, timeout=5)
 
 

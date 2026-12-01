@@ -6,9 +6,10 @@ whether the token shows the follow permission, and the words both
 languages use. A missing permission is refused before a card and before
 any follow is sent.
 
-An unknown write is not sent again blind. The next call reads
-``GET /user/following/{login}`` and only then completes the old receipt
-or sends once under a new one.
+An unknown write is not sent again blind. The next call reads its receipt,
+then ``GET /user/following/{login}``, and only then completes the old
+receipt or sends once under a new one. The receipt comes first: a GET is
+evidence only about writes that ended before it was sent.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -34,6 +36,7 @@ __all__ = [
     "LACKS_FOLLOW",
     "LOGIN_RE",
     "NO_ACCOUNT",
+    "REQUEST_TIMEOUT_S",
     "UNREACHABLE",
     "WRITE_GAP_S",
     "LoginPlan",
@@ -58,6 +61,12 @@ FOLLOW_LIST_MAX = 500
 #: GitHub's secondary limit is about 80 writes a minute. Writes wait at
 #: least this long apart. Reads do not.
 WRITE_GAP_S = 0.8
+
+#: Every request the follow tools send, the write included, is given this
+#: timeout, and ``pinned_request`` holds the whole call (name lookup, connect,
+#: answer) to it. A started receipt's in-flight bound is built from this
+#: number, the one the write passes (:func:`_write_bound_s`).
+REQUEST_TIMEOUT_S = 20.0
 
 #: Letters, digits, single hyphens, at most 39. Consecutive hyphens fail.
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -177,10 +186,15 @@ _CATALOG_FALLBACK = {
     ),
 }
 
-#: One call at a time per login. The set is the lock; the guard only covers
-#: the check-and-add, never the HTTP call.
-_HELD_KEYS: set[tuple[str, str, str]] = set()
-_HELD_GUARD: asyncio.Lock | None = None
+#: One call at a time per login in this process, on any event loop and any
+#: thread. The set is the lock. The guard covers only the check-and-add (a
+#: set operation, never an await and never the HTTP call), so it is a thread
+#: lock. An ``asyncio.Lock`` belongs to one loop: a call on a second loop in
+#: the same process waited for a wake-up sent from the first loop's thread,
+#: which never reached it, or failed as bound to a different event loop.
+#: Another process is held off by the receipts.
+_HELD_KEYS: set[tuple[str, str]] = set()
+_HELD_GUARD = threading.Lock()
 
 _JOURNAL_ERRORS = (sqlite3.Error, OSError, TypeError, ValueError, OverflowError)
 
@@ -481,7 +495,7 @@ async def permission_sentence(token: str) -> str | None:
 
     try:
         response = await pinned_request(
-            "GET", _USER_URL, headers=_bearer(token), timeout=20.0,
+            "GET", _USER_URL, headers=_bearer(token), timeout=REQUEST_TIMEOUT_S,
         )
     except (AcquisitionError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
         logger.warning("[github-follow] GET /user failed (%s)", type(exc).__name__)
@@ -534,60 +548,61 @@ def _effect_id(base: str, attempt: int) -> str:
     return base + ":" + str(attempt)
 
 
-def _held_guard() -> asyncio.Lock:
-    global _HELD_GUARD
-    if _HELD_GUARD is None:
-        _HELD_GUARD = asyncio.Lock()
-    return _HELD_GUARD
+def _section_key(space: str, login: str) -> tuple[str, str]:
+    """The one key a login's follow AND unfollow share.
+
+    Both change one edge, ``/user/following/{login}``, and both decide from
+    the same read of it. With a key per action, a follow and an unfollow of
+    one login ran side by side, and one call's read could come before the
+    other's write landed: the stale read that reading the receipt first
+    closes for two calls of the same action.
+    """
+    return (space, login.casefold())
+
+
+def _claim(key: tuple[str, str]) -> bool:
+    """Add *key* when no call holds it. The check and the add are one step."""
+    with _HELD_GUARD:
+        if key in _HELD_KEYS:
+            return False
+        _HELD_KEYS.add(key)
+        return True
+
+
+def _release(key: tuple[str, str]) -> None:
+    with _HELD_GUARD:
+        _HELD_KEYS.discard(key)
 
 
 @asynccontextmanager
-async def _login_section(space: str, action: str, login: str):
-    """Own this login for the read, the decision, the send and the finish.
+async def _login_section(space: str, login: str):
+    """Own this login for the receipt, the read, the send and the finish.
 
-    Yields False when another call in this process already owns it. That
-    call does not enter, so the two never overlap. The guard is not held
-    across the HTTP call.
+    Yields False when another call in this process already owns it, whatever
+    the action and whichever event loop or thread it runs on. That call does
+    not enter, so the two never overlap. The thread lock is held only for the
+    check-and-add and the release, never across an await.
     """
-    key = (space, action, login.casefold())
-    guard = _held_guard()
-    owned = False
-    async with guard:
-        if key not in _HELD_KEYS:
-            _HELD_KEYS.add(key)
-            owned = True
+    key = _section_key(space, login)
+    owned = _claim(key)
     try:
         yield owned
     finally:
         if owned:
-            async with guard:
-                _HELD_KEYS.discard(key)
-
-
-def _pinned_timeout_s() -> float:
-    """``pinned_request``'s own timeout default, read once from that function."""
-    import inspect
-
-    from kazma_core.security.pinned_request import pinned_request
-
-    default = inspect.signature(pinned_request).parameters["timeout"].default
-    return float(default)
-
-
-#: Taken when this module loads, so a test stand-in for the sender cannot
-#: hide the timeout the real call uses.
-_PINNED_TIMEOUT_S = _pinned_timeout_s()
+            _release(key)
 
 
 def _write_bound_s() -> float:
-    """How long a started receipt is still in flight.
+    """How long a started receipt can still be in flight.
 
-    The pinned request's own timeout, plus the journal connection timeout
-    the finish waits on. Both numbers are those objects' own.
+    A send stamps its receipt, waits out the write gap, sends with
+    :data:`REQUEST_TIMEOUT_S` (a deadline on the whole call), then finishes
+    the receipt, whose open may wait the journal's connect timeout. Each
+    number is the one that step uses, read when this is asked.
     """
     from kazma_core.agent.effect_journal import _CONNECT_TIMEOUT_S
 
-    return _PINNED_TIMEOUT_S + float(_CONNECT_TIMEOUT_S)
+    return WRITE_GAP_S + REQUEST_TIMEOUT_S + float(_CONNECT_TIMEOUT_S)
 
 
 def _started_in_flight(started_at: Any) -> bool:
@@ -602,15 +617,22 @@ def _started_in_flight(started_at: Any) -> bool:
 def _peek(path: str, effect_id: str) -> tuple[str, float, dict[str, Any] | None] | None:
     """``(state, started_at, result)`` or None. Does not create the database.
 
-    The same read open the effect journal uses for a receipt it must not
-    change (``connect_read_only``): no schema step, no WAL pragma.
+    No schema step and no write. The open sees every committed row
+    (``connect_read_only(live=True)``), a row committed into a log that a
+    writer opened after this read began included: ``immutable=1``, chosen
+    when no ``-wal`` was there, read only the main file and missed it.
+
+    A row whose transaction has not committed is invisible to every reader.
+    That miss cannot send twice: a send's receipt is taken by one
+    ``INSERT OR IGNORE`` under the journal's write lock (``_begin_sync``),
+    which waits for that transaction and then refuses the send.
     """
     if not path or not Path(path).is_file():
         return None
     from kazma_core.db.sqlite_session import connect_read_only
 
     try:
-        conn = connect_read_only(path)
+        conn = connect_read_only(path, live=True)
     except (sqlite3.Error, OSError):
         return None
     try:
@@ -646,6 +668,10 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
     whose status is ``not done`` are evidence of a read and are skipped.
     A started row blocks a blind send. A completed known outcome is the
     id a later deliberate call releases and reuses.
+
+    ``in_flight`` is the started row's age when it was read here, before any
+    GET. ``slot_seen`` is the slot's row as read (None when it is not there):
+    a send opens only when the slot is still as it was before its GET.
     """
     from kazma_core.paths import tool_effects_db
 
@@ -656,6 +682,7 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
     started: str | None = None
     started_at: float | None = None
     slot = ""
+    slot_seen: tuple[str, float, dict[str, Any] | None] | None = None
     for attempt in range(1, _ATTEMPT_CAP + 1):
         effect_id = _effect_id(base, attempt)
         row = _peek(path, effect_id)
@@ -666,21 +693,31 @@ def _receipt_sync(action: str, login: str) -> dict[str, Any]:
         if state == "started":
             started = effect_id
             started_at = when
-            slot = _effect_id(base, attempt + 1) if attempt < _ATTEMPT_CAP else ""
+            if attempt < _ATTEMPT_CAP:
+                slot = _effect_id(base, attempt + 1)
+                slot_seen = _peek(path, slot)
             break
         status = str((result or {}).get("status") or "")
         if status == "not done":
             continue
         slot = effect_id
+        slot_seen = row
         break
     return {
         "space": space,
         "started_id": started,
         "started_at": started_at,
+        "in_flight": started is not None and _started_in_flight(started_at),
         "slot_id": slot,
+        "slot_seen": slot_seen,
         "digest": _digest(space, action, login),
         "tool": "github_follow" if action == "follow" else "github_unfollow",
     }
+
+
+async def _read_receipt(action: str, login: str) -> dict[str, Any]:
+    """This login's receipt, read off the loop. A call reads it before its GET."""
+    return await asyncio.to_thread(_receipt_sync, action, login)
 
 
 def _begin_sync(rec: dict[str, Any]) -> bool:
@@ -754,22 +791,30 @@ def _decide_unknown(action: str, read_status: int | None) -> str:
     return "already" if took else "resend"
 
 
-async def _apply_started(action: str, login: str, read_status: int | None) -> str | None:
-    """Settle a started receipt, or None when this login has none.
+async def _apply_started(
+    action: str, login: str, rec: dict[str, Any], read_status: int | None,
+) -> str | None:
+    """Settle the started receipt *rec* showed, or None when it showed none.
 
-    A started row younger than the write's bound is in flight: ``blocked``,
-    and nothing is sent or settled. Only an older row is settled by the read.
-    Without a read (no 204 and no 404), nothing is sent and the receipt
-    stays started. A read that shows the act took effect completes the
-    receipt and the login is ``already``. A read that shows it did not
+    *rec* is :func:`_read_receipt`'s, taken before the GET whose status is
+    *read_status*. A started row that was older than the write's bound when
+    it was read belongs to a write that had already ended, so a GET sent
+    after that read sees what the write did. Read the other way round, a slow
+    GET answered before another process's PUT landed settled that receipt as
+    ``not done`` and sent a second write (the review of 2026-11-30).
+
+    A row still in flight when read is ``blocked``: nothing is read, sent or
+    settled. Without a read (no 204 and no 404), nothing is sent and the
+    receipt stays started. A read that shows the act took effect completes
+    the receipt and the login is ``already``. A read that shows it did not
     completes it as ``not done`` (the read is the evidence) and the caller
-    may send once under a new receipt.
+    may send once under a new receipt. Only one call settles a row: the
+    finish changes it only while it is still started.
     """
-    rec = await asyncio.to_thread(_receipt_sync, action, login)
     started = rec.get("started_id")
     if not started:
         return None
-    if _started_in_flight(rec.get("started_at")):
+    if rec.get("in_flight"):
         return "blocked"
     status = read_status if isinstance(read_status, int) else None
     decision = _decide_unknown(action, status)
@@ -822,9 +867,20 @@ async def complete_known(
     return await asyncio.to_thread(_finish_sync, target, payload, login, action)
 
 
-async def _open_for_send(action: str, login: str) -> tuple[dict[str, Any], bool]:
-    """Begin the slot a send uses. False when a started receipt is still open."""
+async def _open_for_send(
+    action: str, login: str, before: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Begin the slot a send uses. False when a started receipt is still open.
+
+    *before* is the receipt read before this call's GET. When the slot is no
+    longer what that read showed (another process began, finished or reused
+    it since), the GET came before that act and is not evidence for a send:
+    nothing is sent.
+    """
     rec = await asyncio.to_thread(_receipt_sync, action, login)
     if rec.get("started_id") or not rec.get("slot_id"):
+        return rec, False
+    if rec.get("slot_id") != before.get("slot_id") or rec.get("slot_seen") != before.get("slot_seen"):
+        logger.info("[github-follow] the receipt changed after the read; not sent (%s)", rec["tool"])
         return rec, False
     return rec, await asyncio.to_thread(_begin_sync, rec)
