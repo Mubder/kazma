@@ -1,0 +1,923 @@
+# Memory: the recall fixes the outside benchmarks exposed (plan, 2026-12-01)
+
+Written for the main session's review and the owner's approval. Nothing in
+it is built yet. It follows `docs/plans/MEMORY_TOP_SCORES_PLAN.md`, which
+closed on 1 Dec when W9 published the outside benchmarks. On outside data,
+Kazma's recall block answers below plain retrieval. This plan covers that
+plan's section 7 findings 22 to 25, the 60-second model-call bound that cut
+W9's writes, and the gap between English and Arabic on W9's parallel set.
+
+It starts after the weekly reset (the owner's word, 1 Dec) and after a
+separate security fix lands. Only one major plan runs at a time, so Spaces
+waits until this one ends.
+
+Sizes are as before: S is about a day, M two to four days, L a week or more,
+for one builder. Spend is given in model calls and tokens, counted from W9's
+own runs. Beside each figure is what the same work cost on Qwen in W9, as a
+reference. The dollar cost on the new provider is worked out from its list
+price when each run starts, and each run is capped with `--stop-usd`.
+
+## 1. What the outside benchmarks showed
+
+| Benchmark (W9, reader qwen3.7-plus) | Kazma's block | Best plain baseline | Tokens the reader got: Kazma / that baseline | Oracle |
+|---|---|---|---|---|
+| LongMemEval-S, report split (300) | 77.0 % | bge-m3, ten rounds: 84.3 % | 1,436 / 4,944 (the page's tokens a question) | 93.3 % |
+| LoCoMo (1,540) | 36.4 % | BM25, ten messages: 43.8 % | 1,267 / 965 (median, answer cache) | 76.2 % |
+| MemoryAgentBench (1,400) | 48.3 % | BM25, ten chunks: 51.8 % | 1,236-1,822 / 7,363-11,926 (median for each long text, answer cache) | – |
+| BEAM 100K (400) | 38.8 % | bge-m3, ten rounds: 44.6 % | 1,561 / 9,867 (median, answer cache) | – |
+| The parallel set (181; answer shown, no reader) | English 91.7 %, Gulf Arabic 89.5 %, MSA 85.6 % | the wordings are each other's baselines | – | – |
+
+The answer caches are the W9 runs' own files, kept outside the repository
+(`G:\BenchData\<run>\cache\answers-*.json`). The medians are of the reader's
+prompt tokens, counted with this plan.
+
+Deep passes that failed all four tries: 345 of the report split's 73,264
+rounds, 32 of LoCoMo's 5,882 messages, 250 of MemoryAgentBench's 1,461
+chunks, and 34 of BEAM 100K's 2,866 rounds. GroupMemBench was stopped after
+5,015 of its 29,932 messages (2,814 timeouts, about 230 messages an hour).
+BEAM 1M stopped at 32,393 of its 37,315 rounds when the provider stopped
+serving the account.
+
+What this says, plainly:
+
+1. **Most of the gap is size, and the size is a product choice.** On
+   MemoryAgentBench, BEAM and the report split, every baseline was read at
+   3.4 to about 7 times Kazma's tokens (medians), and more on some
+   MemoryAgentBench texts. Kazma's block is the same size on every
+   turn: at most five conversations (`memory_retrieval_top_k`, default 5,
+   `kazma_core/agent/graph_helpers.py:392-399`, the default of `recall` at
+   `memory/recall.py:275`) in 1,500 tokens (`format_recall_block`,
+   `memory/recall.py:4585-4592`, called with its default by the supervisor
+   at `agent/graph_supervisor.py:1407`). That size is right for an ordinary
+   turn, and the product measures hold it. It is too small for a question
+   that needs many conversations, or one long conversation read deep.
+   At equal size Kazma finds more than plain retrieval. On the dev split it
+   shows every answering conversation for 82.0 % of the questions, against
+   42.3 % for bge-m3 at Kazma's median block size (the benchmarks page's dev
+   table). The outside sections of the page have no equal-size column yet,
+   so they cannot say how much of each gap is size.
+2. **LoCoMo's gap is not size.** There Kazma's prompt was larger than
+   BM25's (median 1,267 tokens against 965) and still answered less. Its two
+   faults are findings 23 and 24. A member's turn that Kazma did not answer
+   is shown without its author. A question about a member ranks the turns
+   that say the member's name above the turns the member wrote. Both are
+   also how Spaces' shared spaces work, and how GroupMemBench works.
+3. **Memory's writes on a thinking model are cut at 60 seconds.** Every
+   model call has a 60-second default bound. Memory's own calls are not
+   streamed, so for them the bound covers all of the model's thinking. The
+   turns that get cut are the ones with the most in them.
+4. **The two Arabic wordings trail English**, by 2.2 and 6.1 points of
+   "answer shown". No reader is involved, so the gap is in recall itself,
+   in the owner's own language.
+
+## 2. Rules
+
+### 2.1 Inherited, unchanged
+
+Section 2 of the top-scores plan holds for every step:
+
+* one path: the code and settings Kazma ships;
+* the product measures gate every change: Kazma's benchmark in English and
+  Arabic, the tokens memory adds to an ordinary turn, time to the first
+  token, and a new install's small store;
+* the real-use suite runs in the browser, in both languages, at every stage;
+* dev and report are kept apart, and every look at the report split is
+  logged;
+* noise is measured first, and the judges are checked;
+* the free proxies are used where they can stand in for a reader;
+* baselines run on the same reader;
+* one change per commit, with its before, its after and its cost;
+* transfer runs tune nothing;
+* no threshold moves to save one question.
+
+Every fix lands with three things: a behavioural test that fails on today's
+code, a sibling gate, and that gate's negative control (AGENTS.md §28, §35).
+
+### 2.2 New in this plan
+
+1. **The reader moved, so every "before" is measured again.** Qwen is not
+   available. Every W9 number stays on the page as it was measured, and
+   nothing in this plan is compared with it. Step A1 measures the unchanged
+   build on the new models, and that is the "before" of every step.
+   The models: once the Google Agent Platform provider lands,
+   gemini-3.1-flash-lite writes (the deep pass, summaries and roll-ups) and
+   gemini-3.8-flash reads and judges. Until then, deepseek-v4-flash does all
+   three. A step's before and after never run on two different providers.
+   If the provider changes inside a step, that step's before is run again.
+2. **The second judge comes from another model family.** With Qwen gone,
+   deepseek-v4-pro grades every answer beside gemini-3.8-flash, and the two
+   judges' agreement is published. The top-scores plan's decision 2 already
+   names that model. Claude reads 50 answers, the judges' disagreements
+   first, and they are labelled "model-read" (the main session may choose
+   otherwise: section 6).
+3. **The stores are fixed inputs.** Every recall step reads the stores W9
+   wrote, which are kept outside the repository. Before and after read the
+   same store, with the same reader and the same judges. Only two steps
+   write again, each wholly on one writer model: the write-time step (B1),
+   and the two benchmarks W9 never finished (D2).
+4. **Which sets may be used to choose.** Settings are chosen on LongMemEval
+   dev (200), Kazma's benchmark, the speakers set, and the parallel set's
+   dev questions.
+   LoCoMo, MemoryAgentBench and BEAM are transfer sets: nothing is chosen by
+   looking at them. LoCoMo found findings 23 and 24, so its free proxy may be
+   used to confirm those two fixes. Each such look is logged with its
+   reason, and no constant is moved because of it. The page says that LoCoMo
+   found faults whose fixes its later number includes.
+   The report split is looked at once, at the end (D1).
+5. **English and Arabic are equals at every step.** Each recall step
+   measures the parallel set's three wordings (no model) before and after.
+   A step that widens the gap between English and either Arabic wording by
+   more than one point is not adopted as it is. Every new question shape or
+   word is paired in `tests/test_paired_languages.py`.
+6. **The product comes first.** Each fix names the person it helps.
+   A correctness fix (a line shown with the wrong author, a lost write, a
+   slow recall) is adopted on its behavioural test and the product measures.
+   Its benchmark number is reported, not used as a gate.
+   A ranking or budget change trades one thing for another, so its proxy and
+   its dev answers do gate it.
+7. **Spend.** DeepSeek runs under the owner's standing approval; Gemini
+   runs under the main session's word. Every run reports its calls, its
+   tokens (prompt, cached, completion, reasoning) and its dollars, and runs
+   with `--stop-usd`.
+
+## 3. The steps
+
+### A0. The harness reports what the page needs (S, scripts only)
+
+This is not a recall fix. It is the instrument, so that every later number
+says what it rests on. It changes the benchmark scripts after Grok's
+changes to them have landed:
+
+* **An equal-size baseline on every outside benchmark.** bge-m3's and
+  BM25's nearest rounds (or messages, or chunks), read whole, as many as fit
+  Kazma's median block and its 95th-percentile block. The dev split already
+  shows this (`scripts/longmemeval_bench.py retrieve`; the benchmarks page's
+  dev table).
+* **The free proxies on every outside store**, with no model, per question:
+  * the answer's round (or message, or chunk) is among what recall found;
+  * every answering conversation is shown;
+  * the answer's text is in the block;
+  * for LoCoMo, an evidence message is shown (from its `evidence` ids).
+
+  They are written beside the answer rows.
+* **Kazma's own turn on LoCoMo, MemoryAgentBench and BEAM.** This is W1c's
+  condition (`scripts/longmemeval_turn.py`): the base prompt, the block a
+  turn gets, `memory_search`, `memory_read` and `memory_list`, and at most
+  three tool rounds. It runs on a fixed sample of 300 questions a set,
+  drawn by category before any run.
+* **The second judge as a model name**, not tied to a provider (2.2 item 2).
+* **The page** (`scripts/benchmarks_page.py`) prints the new columns from
+  their result files, and refuses a row that has no denominator.
+
+Gate: each harness's own test (`tests/test_locomo_bench.py`,
+`tests/test_memoryagentbench_bench.py`, `tests/test_beam_bench.py`,
+`tests/test_groupmembench_bench.py`) runs the equal-size condition through
+the real block. The negative control is a baseline that overruns Kazma's
+tokens.
+
+Spend: none. Files: `scripts/*_bench.py`, `scripts/benchmarks_page.py` and
+their tests. Waits for Grok's script changes.
+
+### A1. The unchanged build on the new reader (S of work; about two days of runs)
+
+No code changes. The runs use a worktree pinned at the commit on main that
+the security fix and Grok's changes leave.
+
+* **Dev 200** (LongMemEval, on the written run `w9-dev-qwen`): Kazma's block
+  answered twice, a main run and a noise run. Answered once each: the same
+  conversations read whole, the oracle, bge-m3's and BM25's ten rounds, the
+  equal-size baselines, and Kazma's own turn. The answers that flip between
+  the main and noise runs set the line every later dev step must clear.
+* **The transfer sets' before**, on the same stores: LoCoMo,
+  MemoryAgentBench and BEAM 100K, every condition including the equal-size
+  ones, plus Kazma's own turn on the fixed samples.
+* **The free proxies** on every store, per question, with no model. Each
+  recall step reads these first.
+* **The parallel set** (no model): the three wordings' "answer shown". This
+  is C3's before.
+* **The report split is not looked at.** Its last look (W9, on Qwen) cannot
+  be compared, and a second look at the unchanged build would spend a look
+  for nothing. At the end (D1) it is answered once, with all its baselines on
+  the same reader in that same look.
+* **One diagnosis, no model:** MemoryAgentBench's `ruler_qa1_197K`, where
+  Kazma scored 47 % against BM25's 85 % while reading about a sixth of the
+  tokens. The proxies show which it is:
+  * the answer's chunk was found and then cut from the block: that is C5's
+    room question;
+  * the chunk was never found: that is ranking, and a decision for the main
+    session before C5.
+
+Stop rule: if the unchanged build's two dev runs flip more than 15 of 200
+answers, the reader is too noisy to tune on. (W9's Qwen runs flipped 2 to
+11.) The main session then picks a third run or another reader before any
+step is judged.
+
+Spend: about 55,000 calls and about 100 million prompt tokens, most of them
+the baselines' ten rounds:
+
+* dev: about 5,500 calls, with the own turn;
+* LoCoMo: about 28,000, with six conditions;
+* MemoryAgentBench: about 7,000, with no judge;
+* BEAM 100K: about 12,500, with the rubric judges.
+
+The same work cost about $45 at W9's Qwen prices.
+
+### B1. Background model calls are cut at 60 seconds (M)
+
+**What it costs a person.** Take a message long enough, or full enough,
+that the model thinks for more than a minute about it. The deep pass gets
+no facts from it; only the quick pass's facts are kept. The memory queue
+tries it six times over about an hour and three-quarters, and the provider
+may bill each try. Then the queue sets it aside. A weekly summary or a
+roll-up on such a model meets the same bound.
+
+**Cause.**
+
+* `LLMConfig.timeout` defaults to 60.0 (`kazma_core/llm_provider.py:420`;
+  a value of 0 or less is set back to 60 at `:449-456`). The model registry
+  never sets one: `_client_config` (`kazma_core/model_registry.py:855-890`)
+  passes the address, key, model, output limit, headers and price, and no
+  timeout. So every client the registry builds bounds every call at 60 s.
+* The bound is httpx's read timeout: `httpx.Timeout(self.config.timeout,
+  connect=10.0)` (`llm_provider.py:1059`; the Google client does the same
+  at `google_llm.py:332`). It is the longest wait for the next bytes.
+  * A turn's answer is streamed (`llm_provider.py:2118`), so there the bound
+    limits a silence between chunks.
+  * Memory's calls are not streamed. `_chat_inner` posts and waits for the
+    whole answer (`llm_provider.py:1349`). A thinking model sends nothing
+    until it has finished thinking, so for memory's calls 60 s covers all
+    of the thinking.
+* Memory's calls set no time bound, no output limit and no reasoning level
+  of their own. Each of these goes through `ledgered_chat`
+  (`observability/llm_ledger.py:391-436`) to `client.chat` with the
+  defaults, which are 16,384 output tokens (`llm_provider.py:418`) and the
+  model's default thinking:
+  * the deep pass (`belief_extractor._llm_extract`,
+    `memory/belief_extractor.py:394`);
+  * the weekly summaries and roll-ups (`memory/topic_summaries.py:597`);
+  * the lesson refiner (`skills/self_improvement.py:283, 381, 1412`);
+  * the V1 backfill (`memory/backfill_v2.py:281`).
+* The memory queue retries a failed deep pass. A memory-lane task gets six
+  attempts (`memory/task_queue.py:391-392`). The first retry waits 30 s, and
+  each wait after it is four times as long, up to an hour
+  (`task_queue.py:57-75`). That adds up to about 1 h 42 min of waiting
+  before the task is set aside.
+  The benchmark harnesses retry four times, with 20 to 80 s between tries
+  (`scripts/memoryagentbench_bench.py:162-168`, `groupmembench_bench.py:474-480`,
+  `beam_bench.py:452-458`). GroupMemBench writes one message at a time in
+  each channel, which is why it crawled.
+
+**Measured from W9's kept replies.** These are the deep pass's answered
+calls only; the calls that were cut are the tail beyond them. The token
+counts are completion tokens, reasoning included:
+
+| Run | Calls answered | Completion p50 | p99 | Largest | Reasoning p50 |
+|---|---|---|---|---|---|
+| MemoryAgentBench (4,000-character chunks) | 1,579 | 4,142 | 7,315 | 8,553 | 3,624 |
+| GroupMemBench (group messages) | 5,015 | 2,996 | 6,502 | 7,566 | 2,829 |
+| BEAM 1M | 32,393 | 1,737 | 5,917 | 7,983 | 1,626 |
+| BEAM 100K | 2,832 | 2,354 | 6,080 | 7,512 | 2,180 |
+| LoCoMo (re-asks after the crash included) | 9,157 | 1,405 | 5,726 | 7,238 | 1,310 |
+
+(Counted from the `replies-qwen3.8-flash.jsonl` files beside each run's
+stores.) The largest answered reply, 8,553 tokens, finished inside 60 s.
+So that provider wrote at least 143 tokens a second on it. At that speed, a
+call that reaches the output limit of 16,384 tokens takes 115 s.
+
+**What a right bound is.** Nobody waits on background work, so its bound
+should cover a call that reaches its own output limit at a slow but healthy
+provider speed. The median call is the wrong thing to size it to. The
+design:
+
+1. `chat` takes a per-call `timeout`, passed to the transport for that one
+   request (httpx accepts a bound per request). Every client style the
+   registry builds does this: OpenAI-compatible, Anthropic, Google, Bedrock
+   and Azure (`provider_adapters.py`).
+2. One table, in one module, gives the bound for each kind of work:
+   * A call a person waits on keeps today's 60 s. That covers a turn's
+     stream; the intent refiner's own 4 s limit does not change either.
+   * Memory's background work (`deep_pass`, `summaries`, `lessons` and the
+     backfill) gets **300 s**. At 300 s a call can write 16,384 tokens at 55
+     tokens a second: about two-fifths of the speed the W9 provider must
+     have reached on its longest answered call (at least 143 tokens a
+     second).
+
+   `ledgered_chat` reads the bound from its `work` name, so no caller can
+   forget it. A `work` with no bound fails loudly in tests.
+3. 300 s is safe for the queue. A running task's lease is renewed every
+   20 s (`task_queue.py:53, 504`), so a second worker does not take a long
+   call. Shutdown cancels a running deep pass within its budget (§55, §69);
+   the step's test checks this rather than assuming it.
+4. The bound is checked, not trusted. B1's measurement records each call's
+   time from the ledger's `duration_ms`, with the new bound in place. If any
+   answered call comes within 20 % of the bound, or more than 1 % of calls
+   still fail at it, that alone does not justify raising the bound: a stuck
+   call is a different fault. The main session decides, and the bound never
+   goes past 600 s without its word.
+5. Not part of B1: the deep pass's reasoning level. Its replies are 88 to
+   94 % reasoning, so asking for `low` where a provider accepts it would cut
+   the most time and cost. But it changes what is extracted. It is B1b: it
+   is measured on the facts table and the events table, in both languages,
+   before it can be adopted, and only if the main session wants it.
+
+**Test that fails today** (`tests/test_background_call_bounds.py`). The
+real deep pass (`_llm_extract`, through the registry's client and
+`ledgered_chat`) runs against a fake transport. The transport answers a
+request only if that request's read bound allows the call's 90 simulated
+seconds; otherwise it raises `ReadTimeout`, as a provider does. (httpx puts
+each request's bounds in `request.extensions["timeout"]`.) The test sends
+an English turn and an Arabic turn:
+
+* today, both come back "model unavailable" (`(None, True)`) and no fact is
+  written;
+* after the fix, both write their facts;
+* a turn's streamed answer through the same transport still carries 60 s.
+
+**Sibling gate.** Read from the source (AST):
+
+* every `ledgered_chat(` call names a `work` that the bound table holds;
+* every client style the registry builds passes a per-call bound to its
+  transport (the styles are enumerated from `provider_adapters`).
+
+The controls are a planted call with an unknown `work`, and a client style
+that drops the bound.
+
+**Measured** with the same writer before and after (gemini-3.1-flash-lite,
+or deepseek-v4-flash until it lands). The writes are all 1,461
+MemoryAgentBench chunks and the first 1,000 messages of one GroupMemBench
+channel, written by the product's deep pass. They run once at today's 60 s
+and once at the new bound. Each run records:
+
+* how many calls fail all four tries;
+* each call's time (p50, p95, p99 and the largest, from the ledger);
+* completion and reasoning tokens;
+* facts written per chunk;
+* the bill.
+
+A call abandoned in the before run leaves an error row in the ledger, and
+that row carries no usage. Its tokens show only in the provider's usage
+page, so both runs' bills are read there.
+
+**Expected.**
+
+* MemoryAgentBench's deep-pass failures fall from the before run's rate
+  (17 % on Qwen) to under 1 %.
+* GroupMemBench's write rate is bound by the model's speed, not by retries.
+* No read path changes, so the product measures are byte-identical.
+
+**Stop rule:** as item 4 above.
+
+**Size, spend, files:** M.
+
+* Spend: about 5,000 deep-pass calls, about 14 million prompt and 15
+  million completion tokens at W9's lengths. That is about $10 at W9's Qwen
+  prices.
+* Files: `llm_provider.py` and the other client styles,
+  `provider_adapters.py`, `observability/llm_ledger.py`, and one new module
+  for the bounds. No file under `memory/` changes.
+* Waits for Grok's provider changes, which touch the same files.
+
+### C1. Finding 23: a member's turn with no reply is shown without its author (S)
+
+**What it costs a person.** In a shared space, take a member's message that
+Kazma did not answer: its reply failed or was cut, or it was one of many in
+a busy group. Recall shows it to the model with no name, so the model cannot
+tell who said it. In a personal space, an unanswered message is missing its
+"User:" label in the same way.
+
+**Cause.**
+
+* `episode_text.display_parts` labels a line "User: ... / Assistant: ..."
+  only when both sides are there (`memory/episode_text.py:205-214`).
+  `display_at`, which builds the room-by-rank line, does the same
+  (`episode_text.py:386-397`). A one-sided turn is shown as its bare text.
+* `_for_asker` replaces "User: " with a member's name only on a line that
+  starts with it (`memory/recall.py:831-837`). So a bare line keeps no
+  author, even though `_authors` has read who wrote it
+  (`recall.py:788-811`).
+* The rule exists for swarm results. A swarm result keeps its whole text in
+  `user_text` (`memory/swarm_bridge.py:237`), and it must not read as
+  something the user said. Such episodes are marked in `metadata.source`
+  ("swarm_result" or "swarm_worker": `swarm_bridge.py:133, 223`).
+
+**Fix.** Label a line by where the turn came from, not by whether it has
+two sides:
+
+* a turn written from a chat shows "User: <text>" when it has no answer;
+* a turn with no question shows "Assistant: <text>";
+* a swarm result or a lesson keeps its bare line.
+
+`_for_asker` then names the member, as it does today. One helper decides
+the label for every place a memory is shown:
+
+* the block (`display_parts`, `display_at` and the list lines);
+* `memory_search` and the probe's lines (`MEMORY_SHOW_*`).
+
+**Test that fails today** (`tests/test_memory_one_sided_turn_author.py`).
+A shared space has two members, with English names and with Arabic names.
+One member's turn has no reply, and the other member's recall brings it
+back. The test checks:
+
+* the block shows that turn under the member's name (today it is bare);
+* the asker's own unanswered turn shows "User:";
+* a swarm result stays unlabelled, so the rule's reason still holds;
+* a personal space's unanswered turn shows "User:".
+
+**Sibling gate.** Read from the source: no line in `memory/` is labelled
+"User: " outside the one helper. The control is a planted second copy
+(§35: one copy of a decision).
+
+**Measured**, with no model first.
+
+* On LoCoMo's blocks: the share of shown member lines that carry their
+  author. Today none do, because Kazma answers no LoCoMo message.
+* The evidence-message proxy. It should not change, since a label moves no
+  line.
+* The speakers set and Kazma's benchmark: unchanged.
+* The product measures' tokens: a few more where a one-sided turn is shown.
+  The product store has few such turns.
+
+LoCoMo's answers are asked at D1.
+
+**Expected.** Every member line in LoCoMo's and GroupMemBench's blocks
+carries its author. At D1, LoCoMo's questions about one speaker should gain.
+
+**Stop rule.** This is a correctness fix (2.2 item 6). It is adopted on its
+test, its gate and the product measures: block tokens at the 95th
+percentile rise by at most 1 %, and no question is lost. LoCoMo's number is
+reported, whatever it is.
+
+**Size, spend, files:** S, $0. Files: `memory/episode_text.py` and
+`memory/recall.py` (`_for_asker`).
+
+### C2. Finding 24: a question about a member ranks the turns that name them above the turns they wrote (S-M)
+
+**What it costs a person.** In a group, someone asks "What did Noura say
+about the trip?". Recall brings back the turns where others thanked or
+greeted Noura, and not Noura's own.
+
+**Cause.**
+
+* Episode ranking reads only a turn's text and its meaning. Each candidate
+  is its question, answer and summary (`memory/recall.py:3383-3395`). Its
+  evidence is the meaning lift plus the share of the question's content
+  words it holds (`recall.py:3050-3054`).
+* A member's name in the question is a content word. "Thanks, Noura!" holds
+  it. Noura's own turn rarely says her own name, so it does not.
+* Who wrote a turn (`said_by`, kept for a shared space's turns:
+  `memory/speakers.py:319-323, 372-379`) is read only after ranking, to
+  label the lines (`recall.py:788-811, 813-838`).
+* Facts already have the rule that episodes lack:
+  * a member's fact is ranked by the member's name (`_format_belief_text`,
+    `recall.py:2496-2511`, from `speakers.Room.ranking_names`,
+    `speakers.py:348-351`);
+  * a question that names a member is about that member's facts
+    (`_whose_facts`, `recall.py:752-767`).
+
+**Fix.** In a shared space, a turn's ranking text carries its author's
+name, as a fact's does. It uses the same `ranking_names` map, read in both
+episode lanes: the local one (`recall.py:3383-3395`) and the
+Postgres-primary one (`_pg_primary_episodes`, `recall.py:1262`).
+
+* Noura's turn about the trip then holds both "noura" and "trip", while
+  "Thanks, Noura!" holds only one of them.
+* This changes the weighting only. No turn is kept for its author alone,
+  because all of a member's turns would then flood the block.
+* A personal space reads exactly as before, byte for byte, because
+  `said_by` is kept only in a shared space.
+
+**Test that fails today** (`tests/test_memory_member_authorship_rank.py`,
+using bge-m3's recorded vectors). A shared space holds three turns by others
+that say a member's name in greetings, and one turn by that member that
+answers the question. The question is asked in English and in Arabic ("What
+did Noura say about the trip?", "شنو قالت نورة عن الرحلة؟"). The member's
+own turn must rank first; today it ranks below the greetings.
+
+The speakers set gets rows for this case in both languages. That makes a
+new dataset version, as the benchmark's rules (§15 G (2)) require.
+
+**Sibling gate.** Read from the source:
+
+* every place recall builds an episode candidate goes through the one
+  helper that adds the author; a candidate built without it is the control;
+* facts and turns take their ranking names from the same `ranking_names`.
+
+**Measured**, with no model.
+
+* The speakers set's scores. This is where the design is chosen.
+* LoCoMo's evidence-message proxy, to confirm only (2.2 item 4, a logged
+  look).
+* GroupMemBench is not written yet.
+* Kazma's benchmark and the product measures must be byte-identical, since
+  they use personal spaces.
+
+**Expected.** On LoCoMo, "evidence message shown" rises for questions that
+name a speaker, and the speakers set loses nothing.
+
+**Stop rule.** This is a ranking change. It is not adopted if the speakers
+set or Kazma's benchmark loses a question, or if LoCoMo's proxy does not
+rise. Nothing is tuned on LoCoMo's numbers.
+
+**Size, spend, files:** S-M, $0. Files: `memory/recall.py`, and perhaps
+`memory/speakers.py`.
+
+### C3. The Arabic wordings trail English on the parallel set (S to diagnose; the fix is sized by the diagnosis)
+
+**What it costs a person.** This is the owner's own language. Over the same
+memories, recall shows the answer for 85.6 % of the parallel set's
+questions asked in Modern Standard Arabic and 89.5 % in Gulf Arabic,
+against 91.7 % in English. The gap is widest on two kinds of question:
+
+| Kind of question | MSA | Gulf Arabic | English |
+|---|---|---|---|
+| Something Kazma said | 68.2 % | 77.3 % | 81.8 % |
+| Something the user said | 85.2 % | 96.3 % | 96.3 % |
+
+**Cause.** Not known from the code. The diagnosis reads each candidate:
+
+* the question's content words (`memory/query_terms.py`): an MSA form,
+  prefix or clitic that is not reduced the way the Gulf one is;
+* the meaning lift of an MSA question against memories whose replies are in
+  MSA and whose user turns are in Gulf Arabic;
+* the evidence floor;
+* the translation itself. These are model translations that no person has
+  read yet.
+
+**Diagnosis, with no model**, as finding 10's was. Take each question that
+is lost in an Arabic wording and found in English, and record:
+
+* which lane lost it, words or meaning;
+* how far under the cut it fell;
+* whether the translation says what the English says.
+
+A translation error is fixed in the translation, not in recall. If there are
+two causes, or one that C5 also touches, they go to the main session before
+anything is built.
+
+**Fix, test, gate.** Decided by the diagnosis. The test pairs the English
+wording with each Arabic wording, with today's code as the control. Each new
+word or form becomes a row of `tests/test_paired_languages.py`.
+
+**Measured.** The parallel set's three wordings (no model), Kazma's
+benchmark in English and Arabic, and the product measures.
+
+**Expected and stop rule.** The goal is W9's target: each wording at least
+95 %, and all within 3 points of each other. The step is adopted only if
+English loses nothing and the gap narrows. It stops at the diagnosis if the
+losses are translation errors.
+
+**Size, spend, files.** S to diagnose. The diagnosis only reads, so it can
+start at once, beside the other work. The diagnosis sets the fix's size and
+files, likely `memory/query_terms.py` and `kazma_core/arabic/`. $0.
+
+### C4. Finding 25: at ten times the store, recall is over its time budget (M)
+
+**What it costs a person.** A year of daily use makes a store about ten
+times today's. At that size recall's median time is 0.182 s, over its budget
+of 0.15 s. Recall is part of every turn's wait before the first token.
+
+**Cause.** From W8's profile of the slowest 10x question (finding 25),
+which took 0.493 s in all:
+
+* 0.476 s was in episode recall, 0.227 s of that ranking by evidence;
+* SQLite statements took 0.206 s over 31 calls;
+* word normalisation took 0.124 s over 44,090 calls;
+* the exact vector scan took 0.091 s over 3 calls.
+
+In the code:
+
+* Each candidate's text is normalised for its word coverage in every lane
+  that reads it (`coverage(terms, cand.text, ...)`, `recall.py:3053`). It is
+  normalised again for the block's focus (`_spans_of`, a 64-entry cache,
+  `episode_text.py:227-233`).
+* One candidate's row is read by several statements:
+  * ranking (`recall.py:3373-3380`);
+  * the display, per hit (`_episode_texts`, `recall.py:2607` and `:4469`);
+  * the owner checks, the authors, the sides and the dates.
+
+**Fix.**
+
+* (a) Normalise each candidate's text once per recall, in a memo held in
+  the recall's own context (`_QUERY_MEMO`, `recall.py:178`).
+* (b) Read each candidate's row once per recall, and use it for ranking,
+  display and dates.
+
+The vector scan stays: it takes 0.091 s at 10x, and a vector index is a
+decision of its own, for the main session.
+
+**Test that fails today** (`tests/test_recall_statement_count.py`). One
+recall, in English and in Arabic, on a fixed store with a known number of
+candidates:
+
+* issues at most a fixed number of SQLite statements, counted with the
+  connection's trace callback;
+* normalises each distinct text once.
+
+Today's 31 statements and repeated normalisations fail it.
+
+**Sibling gate.**
+
+* The same counts hold on every recall path that reads the local database:
+  local recall, and the Postgres-primary path's local reads. The control is
+  a planted per-candidate statement inside a loop.
+* Recall's results do not move: every benchmark store's `RecallResult` is
+  identical before and after. This determinism check runs on Kazma's store,
+  the small store and the scale store.
+
+**Measured.** No model, at below-normal priority, on this PC:
+`scripts/memory_scale_speed.py` at 1x and 10x, before and after.
+
+**Expected.** At 10x, p50 falls from 0.182 s to 0.15 s or less. At 1x it
+falls below today's 0.091 s.
+
+**Stop rule.** Any change in any recall result is a bug, not a trade. If
+10x p50 stays over 0.15 s after (a) and (b), the vector scan is the next
+decision, for the main session; nothing more is built here.
+
+**Size, spend, files.** M, $0. Files: `memory/recall.py`,
+`memory/query_terms.py` and `memory/episode_text.py`.
+
+C4 comes before C5 because C5 adds gathered candidates. C5's time cost is
+then measured on the faster recall.
+
+### C5. Finding 22: questions across conversations or over time see too few of them (M-L)
+
+**What it costs a person.** Questions like "How many ... have I ...", "what
+did I spend in total" or "which came first" have answers spread over several
+conversations. Recall shows the one or two most like the question, and the
+person gets a confident count of what happened to be shown.
+
+**Cause.**
+
+* Recall shows at most five conversations. The default is at
+  `recall.py:275`; the turn's `memory_retrieval_top_k`
+  (`agent/graph_helpers.py:392-399`) is passed at
+  `agent/graph_supervisor.py:1381-1384`; and `_recall_episodes` keeps
+  `[:limit]` (`recall.py:2623`).
+* Of the candidates, recall keeps only those within a gap behind the best
+  (`recall.py:3062-3069`). Each conversation behind a count names one
+  instance ("we ordered from Uber Eats") of the kind the question names
+  ("food delivery services"), so they fall under the cut. On dev, 60 of the
+  71 missed answering conversations fell under it, most with evidence of
+  0.01 to 0.04 against a floor of 0.04 (W4).
+* W4's gathering kept those conversations but answered no better. It raised
+  "every answering conversation shown" on dev from 0.820 to 0.876 (12
+  gained, none lost). But a gathered line is "weak", and a weak line gets no
+  room by rank (`_roomy`, `recall.py:355-367`). It keeps the fixed 200 + 300
+  characters cut from its start (`limits.py:137-139`,
+  `episode_text.py:205-214`), and the instance a count needs is usually
+  further in.
+* The block holds 1,500 tokens (`recall.py:4592`). At room by rank that is
+  about five lines: 1,500 characters for the best line and 500 for each
+  other (`limits.py:148-151`; `_room_by_rank`, `recall.py:418-461`).
+* On the report split, the same conversations read whole score exactly as
+  the block does (0.770 each), so there the loss is in which conversations
+  recall shows.
+  On dev, the answer's text is in the rounds shown for 45.0 % of the
+  answerable questions, and still in the block for only 30.2 % (the
+  benchmarks page's dev split). There the loss is also in how much of each
+  conversation is shown.
+
+**Fix:** four commits, each measured on its own.
+
+* **22a. Gathering.** W4's patch, kept with the memory sessions' hand-over
+  notes (`memory-w4/gathering.patch`) along with its test. It applies to a
+  count or a total: "how many", "in total", "altogether", "كم مرة", "عدد",
+  "المجموع", "الإجمالي".
+  * Once one conversation clears the floor, it keeps every conversation that
+    is more about the question than the question's background. If none
+    clears it, it keeps nothing.
+  * Lists keep the floor: W4 found that gathering for lists cost precision
+    (0.507 to 0.385).
+* **22b. A gathered line holds its instance.** A gathered or weak line is
+  cut around the question's words, or around the passage that brought it
+  (`display_at` with its anchor), at the least room (`RECALL_OTHER_LEAST`),
+  instead of from its start. It is still marked "possibly related". W4 named
+  this as the change that would reopen gathering.
+* **22c. Time order.** Questions such as "which came first", "in what
+  order", "how many days between", "أيهما أول", "بأي ترتيب" and "كم يوم
+  بين" gather the conversations of each event named, using the dated event
+  lines that W4 and W6 already write. Each form gets paired rows, and there
+  are precision rows for phrases that ask nothing ("first of all",
+  "أول شي").
+* **22d. A block that grows only when asked.** For a gathering question,
+  and only for one, the block's budget rises from 1,500 tokens to a size
+  chosen on dev's proxy curve (2,000, 2,500 or 3,000). It never grows for an
+  ordinary turn. It is built only if 22a to 22c gain answers in both dev
+  runs, because more room without the right lines buys nothing.
+
+**Tests that fail today.**
+
+* `tests/test_memory_gathering.py` (W4's, kept with its patch), in English
+  and Arabic: a count
+  whose conversations each name an instance shows every one of them, and
+  each line holds its instance. Today it shows fewer, and cuts the instance
+  off.
+* A time-order twin of that test.
+* `tests/test_memory_block_grows_only_when_asked.py`: a gathering
+  question's block may pass 1,500 tokens, and an ordinary question's block
+  is byte-identical to today's.
+
+**Sibling gates.**
+
+* Every gathering shape is paired in English and Arabic
+  (`tests/test_paired_languages.py`).
+* The budget rises only through the gathering shape. The control is a
+  planted ordinary question given the larger budget.
+* The product measures' token record (`tests/test_memory_product_measures.py`)
+  is unchanged for ordinary turns.
+
+**Measured**, at each sub-step, in this order:
+
+1. The free proxies on dev, with no model: every answering conversation
+   shown, and the answer's text in the block.
+2. Dev answered twice, main and noise, on the same reader, against A1's
+   before.
+3. Kazma's benchmark in English and Arabic (its "How many, or list them all"
+   rows are reported), the small store, the scale store, the product
+   measures, recall's time (on C4's faster recall), and the parallel set's
+   three wordings.
+4. At the end, Kazma's own turn on dev.
+
+Before 22d ships, the recall records (counts only) show what share of live
+turns would get the larger block.
+
+**Expected.**
+
+* On dev, every answering conversation is shown for at least 0.876 of the
+  questions (W4's gathering), and the share with the instance's text in the
+  block rises with it.
+* Multi-session and temporal answers on dev rise beyond the noise, in both
+  runs.
+* The report split's gate (80 %) is the measure at D1. It is not a promise.
+
+**Stop rule.** A sub-step is adopted only if all of these hold:
+
+* it gains on dev, in both runs, by more than the noise run's flips;
+* it loses no question of Kazma's benchmark in either language;
+* it leaves an ordinary turn's block unchanged.
+
+If 22a and 22b together gain nothing in both runs, 22c and 22d are not
+built, and the main session decides what follows.
+
+**Size, spend, files.** M-L.
+
+* Spend: dev's reader runs are about 1,200 calls a sub-step (about $0.60 at
+  W9's Qwen prices). Kazma's own turn runs once, about 750 calls and 4
+  million prompt tokens. The proxies cost $0.
+* Files: `memory/recall.py`, `memory/question_shape.py`,
+  `memory/episode_text.py` and `memory/limits.py`.
+
+### D1. The transfer sets again, and the report split's one look (S of work; about two days of runs)
+
+This runs after lane C has landed on main and been deployed. B1 changes no
+read, so D1 does not wait for it. It uses the same stores, reader and judges
+as A1.
+
+* **LoCoMo, MemoryAgentBench and BEAM 100K:** Kazma's block, and Kazma's
+  own turn on the fixed samples, each against A1's before. The baselines
+  have not changed, so A1's stand.
+* **The report split, looked at once (logged).** In that one look, on the
+  new reader: Kazma's block, its conversations alone, read whole, the
+  oracle, bge-m3's and BM25's ten rounds, and the equal-size baselines.
+* **The benchmarks page**, regenerated from the result files. Every number
+  carries its reader and baselines, the equal-size columns are shown, and
+  the page names the fixes that LoCoMo found.
+
+Spend: about 18,000 calls, about $15 at W9's Qwen prices. That is LoCoMo
+4,620, MemoryAgentBench 1,400, BEAM 100K about 2,500, the report split about
+6,300, and the own turn about 3,000.
+
+### D2. BEAM 1M and GroupMemBench, measured on Gemini (L of running; S of work)
+
+These are the two runs W9 could not finish; the page marks both "not
+measured".
+
+* **Written fresh on one writer** (gemini-3.1-flash-lite), not on W9's kept
+  Qwen stores. A store written half by each model would have a mixed writer,
+  and the page would have to say so. The kept stores stay as they are,
+  unpublished. (The main session may choose the kept stores to save spend;
+  then the page says so.)
+* **Written as the product writes:** the quick pass; the deep pass at B1's
+  bound; the weekly summaries and roll-ups; and the nightly merge. W9 wrote
+  BEAM 100K, LoCoMo and MemoryAgentBench without the summaries, and BEAM's
+  summarization ability depends on them.
+* **When.** The writes need B1 and nothing from lane C, because no C step
+  changes what is written. (C3's diagnosis will say if its fix would.) So
+  the writes start as soon as B1 lands, while lane C is being built. The
+  answers wait for C5.
+* **Answered** on gemini-3.8-flash, with both judges. The conditions are
+  Kazma's block, bge-m3's and BM25's ten rounds, and the equal-size
+  baselines. BEAM 1M has no whole-history column, because it fits no reader.
+
+The sizes, from W9:
+
+* **BEAM 1M:** 35 conversations, 37,315 user rounds and 700 questions.
+  Qwen's deep pass averaged 3,165 prompt tokens a round (1,711 of them the
+  cached system prompt) and 2,017 completion tokens. The 32,393 rounds it
+  wrote cost $38.66.
+* **GroupMemBench's Healthcare domain:** 29,932 messages and 130 questions,
+  at 2,749 prompt and 3,080 completion tokens a round. Its 5,015 messages
+  written cost $8.18, timeouts included.
+
+Spend:
+
+* BEAM 1M: about 37,000 deep-pass calls to write, about 118 million prompt
+  tokens, half of them cacheable. Completion tokens depend on how long the
+  writer thinks. The summaries come on top. Its answers are about 3,500
+  reader calls and 18,000 judge calls.
+* GroupMemBench: about 30,000 calls to write, about 82 million prompt
+  tokens. Its answers are about 2,500 calls.
+
+At W9's Qwen prices the two would cost about $120. The Gemini figure comes
+from its list price when the run starts.
+
+Wall clock:
+
+* BEAM 1M: about seven hours at 32 rounds at once. (The report split's
+  74,781 rounds took about 13 hours.)
+* GroupMemBench is written in order within each channel, with its ten
+  channels at once, so it takes as long as its slowest channel: about 14
+  hours if a message takes 17 s.
+
+## 4. Order, lanes and spend
+
+**Preconditions (P0):**
+
+* the weekly reset has passed (the owner's word);
+* the separate security fix has landed on main, since it changes files
+  under `memory/`;
+* Grok's provider and benchmark-script changes have landed, since they
+  change the files B1 and A0 touch.
+
+| Step | Size | Spend (calls; at W9's Qwen prices) | Files | After | Can run beside |
+|---|---|---|---|---|---|
+| A0 Harness columns and proxies | S | none | `scripts/*_bench.py`, `scripts/benchmarks_page.py`, their tests | P0 (Grok's scripts) | B1; the C1-C2 builds; the C3 diagnosis |
+| A1 The before, on the new reader | S + 2 days of runs | ~55,000 calls, ~100M prompt tokens; ~$45 | none (a pinned worktree) | A0 | B1; the lane C builds |
+| B1 Background call bounds | M | ~5,000 calls; ~$10 | `llm_provider.py`, the client styles, `provider_adapters.py`, `observability/llm_ledger.py`, a new bounds module | P0 (Grok's provider) | lane A, lane C |
+| C1 Finding 23 | S | $0 | `memory/episode_text.py`, `memory/recall.py` | its measure needs A1 | B1, lane A |
+| C2 Finding 24 | S-M | $0 | `memory/recall.py`, `memory/speakers.py` | C1 | B1, D2's writes |
+| C3 The Arabic gap | S diagnosis; fix sized by it | $0 | diagnosis: none; fix: likely `memory/query_terms.py`, `arabic/` | diagnosis: P0; fix: C2 | the diagnosis runs beside everything |
+| C4 Finding 25 | M | $0 | `memory/recall.py`, `memory/query_terms.py`, `memory/episode_text.py` | C3 | B1, D2's writes |
+| C5 Finding 22 (22a to 22d) | M-L | ~6,000 calls; ~$5 | `memory/recall.py`, `memory/question_shape.py`, `memory/episode_text.py`, `memory/limits.py` | C4 | D2's writes |
+| D1 Transfer sets, report look | S + 2 days of runs | ~18,000 calls; ~$15 | none | lane C on main | D2 |
+| D2 BEAM 1M and GroupMemBench | L of running | ~95,000 calls, ~240M prompt tokens; ~$120 | none | writes: B1; answers: C5 | lane C |
+
+In all, about 180,000 model calls, about $195 at W9's Qwen prices. (W9
+itself cost $180.65.)
+
+**Lanes.** Three lanes share no file:
+
+* lane A touches scripts only;
+* lane B touches the provider layer and the ledger, and nothing under
+  `memory/`;
+* lane C touches `memory/` only. It has one builder at a time, as the
+  top-scores plan's section 5 says, because C1 to C5 all touch
+  `memory/recall.py`.
+
+The C3 diagnosis only reads. D2's writes run beside lane C's builds, because
+no C step changes what is written. Every step ends at a commit, so a usage
+reset falls between steps, not inside one.
+
+**Stages**, each deployed only when complete:
+
+1. B1;
+2. C1 and C2 (shared spaces);
+3. C3 and C4;
+4. C5;
+5. D1, D2 and the page.
+
+Each stage ends as the top-scores plan's section 5 says: the full suite,
+the browser tests near the change, the real-use suite in English and
+Arabic, a push and a deploy by the main session, and the live alarm read a
+day later.
+
+## 5. Seen while planning, not in this plan
+
+* **The deep pass reads only the start of a long message.** It reads the
+  first 1,500 characters of a message and 800 of its answer
+  (`DEEP_PASS_QUESTION`, `DEEP_PASS_ANSWER`, `memory/limits.py:194-195`),
+  and keeps at most 8 facts a reply (`belief_extractor.py:364`). So a long
+  pasted text's later facts reach memory as its text and passages, never as
+  facts. MemoryAgentBench's 4,000-character chunks are read only to 1,500.
+  Whether this costs answers can be measured on its fact-consolidation sets.
+  Kazma already leads three of the four single-hop sets there, so it may
+  not. Nothing is built without that measure.
+* **Multi-hop fact consolidation is near zero for every method.** Those
+  sets are at 16 % or below for Kazma, BM25 and bge-m3 alike, so there is
+  nothing in recall to fix there.
+* **A slow local model server.** One slower than 55 tokens a second needs a
+  longer bound than B1 gives. If one is seen in use, the fix is a bound on
+  the provider row, along with its setting's declarations.
+* **A resumed LoCoMo conversation is written again from its first
+  message.** That is the harness's known flaw, for the harness's owner.
+
+## 6. For the main session to decide
+
+1. The second judge: deepseek-v4-pro (2.2 item 2), or another.
+2. D2: written fresh on Gemini (recommended), or on W9's kept Qwen stores.
+3. B1b, the deep pass's reasoning level: measured or not.
+4. Kazma's own turn on the transfer sets (A0, A1, D1). It comes to about
+   1,800 own-turn questions and about 36 million prompt tokens. It is worth
+   doing because it is the product's own path (2.1, one path), but it can be
+   dropped to save spend.
