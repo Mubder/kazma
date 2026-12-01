@@ -392,7 +392,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     model = pilot.CachedModel(LLMProvider(LLMConfig(
         base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model,
         auth_header=endpoint.auth_header)),
-                              folder / f"replies-{args.model}.jsonl", spend)
+                              folder / f"replies-{bench.file_part(args.model)}.jsonl", spend)
     embedder = pilot.PilotEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                    get_embedding_model_name(), folder / "vectors-extra.npz")
     texts = [e["row"]["embed_text"] for i, c in enumerate(items) for e in history_rows(c, i) if e["row"]["embed_text"]]
@@ -577,7 +577,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         return 2
     conditions = tuple(args.conditions)
     template = reader_template(args.data)
-    cache_path = args.data / "cache" / f"answers-{args.model}-{args.reasoning}-{args.label}{args.run}.json"
+    cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                     get_embedding_model_name())
@@ -645,7 +645,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     out.write_text(bench.dump_result({
         "source": SOURCE, "attribution": ATTRIBUTION, "questions": len(asked), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
-        "conditions": list(conditions), "provider": args.base_url.split("//")[-1],
+        "conditions": list(conditions), "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": bench.LIMIT, "written_with": NOT_WRITTEN,
         "speakers": "a shared space of the two speakers and an asker (scripts/locomo_bench.py)",
         "left_out": f"category {LEFT_OUT_CATEGORY} (adversarial, no answer to score)",

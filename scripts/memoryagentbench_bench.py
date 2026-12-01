@@ -201,7 +201,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     model = pilot.CachedModel(LLMProvider(LLMConfig(
         base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model,
         auth_header=endpoint.auth_header)),
-                              folder / f"replies-{args.model}.jsonl", spend)
+                              folder / f"replies-{bench.file_part(args.model)}.jsonl", spend)
     vectors = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                    get_embedding_model_name())
     vectors.fill([e["row"]["embed_text"] for i in items for e in history_rows(i) if e["row"]["embed_text"]])
@@ -302,7 +302,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         print(f"instances not written yet: {lacking} (run extract first)", file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
-    cache_path = args.data / "cache" / f"answers-{args.model}-{args.reasoning}-{args.label}.json"
+    cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                     get_embedding_model_name())
@@ -365,7 +365,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     out.write_text(bench.dump_result({
         "source": SOURCE, "attribution": ATTRIBUTION, "instances": len(items), "questions": len(results),
         "reader": args.model, "reader_reasoning": args.reasoning, "scored_by": "substring exact match",
-        "conditions": list(conditions), "provider": args.base_url.split("//")[-1],
+        "conditions": list(conditions), "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": bench.LIMIT, "chunk_chars": CHUNK_CHARS,
         "written": {k: sum(int(w.get(k, 0)) for w in writes) for k in ("chunks", "deep", "deep_failed", "facts")},
         "written_with": "facts written; weekly summaries and the nightly merge not written",

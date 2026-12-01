@@ -1062,15 +1062,47 @@ def add_bench_provider(parser: argparse.ArgumentParser) -> None:
 
 
 class BenchEndpoint:
-    """Where one benchmark command sends its model calls."""
+    """Where one benchmark command sends its model calls.
+
+    ``project_id`` and ``location`` are Google Agent Platform's (empty for
+    a Bearer endpoint): held for building the turn's client, never written
+    to a result file (:attr:`label` is what a result says).
+    """
 
     def __init__(self, *, base_url: str, key: str, headers: dict[str, str],
-                 auth_header: str, model: str) -> None:
+                 auth_header: str, model: str, project_id: str = "", location: str = "") -> None:
         self.base_url = base_url
         self.key = key
         self.headers = headers
         self.auth_header = auth_header
         self.model = model
+        self.project_id = project_id
+        self.location = location
+
+    @property
+    def label(self) -> str:
+        """The provider a result file names: the address without its
+        scheme, or for Agent Platform its host alone (the address holds the
+        Cloud project, which a result file does not)."""
+        if self.project_id:
+            from urllib.parse import urlsplit
+
+            return urlsplit(self.base_url).hostname or "aiplatform.googleapis.com"
+        return self.base_url.split("//")[-1]
+
+
+def answers_stem(model: str, reasoning: str) -> str:
+    """The answer cache's name before its labels: one file a reader and
+    reasoning level. Reasoning off keeps the first runs' file (21 Nov)."""
+    part = file_part(model)
+    return f"answers-{part}" if reasoning == "off" else f"answers-{part}-{reasoning}"
+
+
+def file_part(name: str) -> str:
+    """*name* (a model id) as one file name's part: ``google/gemini-2.5-flash``
+    is ``google_gemini-2.5-flash``, never a folder. An id with no slash is
+    unchanged, so the caches already written keep their names."""
+    return str(name or "").replace("/", "_").replace("\\", "_")
 
 
 def open_endpoint(*, provider: str = "", base_url: str = "", key_env: str = "",
@@ -1096,12 +1128,13 @@ def open_endpoint(*, provider: str = "", base_url: str = "", key_env: str = "",
             return None
         url = vertex_key_base_url(project, location)
         if not url:
-            print("set VERTEX_PROJECT_ID", file=sys.stderr)
+            print("set VERTEX_PROJECT_ID (and VERTEX_LOCATION: global or one region)", file=sys.stderr)
             return None
         return BenchEndpoint(
             base_url=url, key=key,
             headers=apply_auth_headers({}, GOOGLE_API_KEY_HEADER, key),
             auth_header=GOOGLE_API_KEY_HEADER, model=google_model_id(model),
+            project_id=project, location=location or "global",
         )
     key = os.environ.get(key_env, "") if key_env else ""
     if not key:
@@ -1110,9 +1143,11 @@ def open_endpoint(*, provider: str = "", base_url: str = "", key_env: str = "",
     if not str(base_url or "").strip():
         print("set --base-url", file=sys.stderr)
         return None
+    from kazma_core.providers import apply_auth_headers
+
     return BenchEndpoint(
         base_url=str(base_url).rstrip("/"), key=key,
-        headers={"Authorization": f"Bearer {key}"}, auth_header="", model=model,
+        headers=apply_auth_headers({}, "Bearer", key), auth_header="", model=model,
     )
 
 
@@ -1373,9 +1408,11 @@ def turn_entry(entry: dict[str, Any], identity: str, run: Any) -> None:
     entry.pop("reader_error", None)
 
 
-def _turn_reader(model: str, base_url: str, key: str) -> tuple[Any, str]:
+def _turn_reader(model: str, endpoint: BenchEndpoint) -> tuple[Any, str]:
     """The reader Kazma's turns call, and Kazma's base prompt, as a chat turn
-    has it (``KazmaAgent``, built in the run's private data folder)."""
+    has it (``KazmaAgent``, built in the run's private data folder). The
+    reader signs in as *endpoint* does (``reader_client``: Google Agent
+    Platform's header, never Bearer, for ``--provider vertex-key``)."""
     from kazma_core.agent_runner import KazmaAgent, load_config
     from longmemeval_turn import CountingClient, reader_client
 
@@ -1383,11 +1420,14 @@ def _turn_reader(model: str, base_url: str, key: str) -> tuple[Any, str]:
     # environment note describes it, never the checkout the run starts in.
     os.environ["KAZMA_WORKSPACE"] = tempfile.mkdtemp(prefix="workspace-", dir=os.environ.get("KAZMA_DATA_DIR"))
     agent = KazmaAgent(load_config())
-    return (CountingClient(reader_client(model=model, base_url=base_url, key=key)), agent.system_prompt)
+    reader = reader_client(model=model, base_url=endpoint.base_url, key=endpoint.key,
+                           auth_header=endpoint.auth_header, project_id=endpoint.project_id,
+                           location=endpoint.location)
+    return CountingClient(reader), agent.system_prompt
 
 
 def _answer_turns(items: list[dict[str, Any]], histories: dict[str, dict[str, Any]], cache: dict[str, Any],
-                  cache_path: Path, *, model: str, base_url: str, key: str, reasoning: str,
+                  cache_path: Path, *, model: str, endpoint: BenchEndpoint, reasoning: str,
                   stores: dict[str, Path] | None = None) -> None:
     """Every question through Kazma's own turn, one at a time, its answer
     kept in *cache* (W1c)."""
@@ -1395,7 +1435,7 @@ def _answer_turns(items: list[dict[str, Any]], histories: dict[str, dict[str, An
 
     from longmemeval_turn import run_turn
 
-    client, system_prompt = _turn_reader(model, base_url, key)
+    client, system_prompt = _turn_reader(model, endpoint)
 
     async def all_of_them() -> None:
         for n, item in enumerate(items, 1):
@@ -1498,7 +1538,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
     # One cache a reader, reasoning level and run label: a second run (the
     # noise run) asks every question again.
     # Reasoning off with no label keeps the first runs' file (21 Nov).
-    stem = f"answers-{model}" if reasoning == "off" else f"answers-{model}-{reasoning}"
+    stem = answers_stem(model, reasoning)
     if written:
         stem += f"-written-{written}"
     cache_path = data / "cache" / f"{stem}{'-' + run if run else ''}.json"
@@ -1526,7 +1566,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                  "dropped": dropped, **shown, **{name: held["blocks"][qid] for name, held in extra.items()}})
         # Kazma's own turns, one at a time, on the same embedder (W1c).
         if TURN in conditions:
-            _answer_turns(items, histories, cache, cache_path, model=model, base_url=base_url, key=key,
+            _answer_turns(items, histories, cache, cache_path, model=model, endpoint=endpoint,
                           reasoning=reasoning, stores=stores)
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
@@ -1584,7 +1624,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
         "written_with": {c: (written_with(written, steps) if written and c in (*KAZMA_WRITTEN, TURN)
                              else WRITTEN_EPISODES)
                          for c in conditions if c in (*KAZMA_WRITTEN, TURN, EPISODES_ONLY)},
-        "provider": base_url.split("//")[-1],
+        "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": LIMIT, "full_max_chars": FULL_MAX_CHARS,
         "what": "One reader answers each question from Kazma's recall block, from the same recalled rounds read "
                 "whole, from the whole history (uncut unless full_max_chars says) and from the answer sessions "

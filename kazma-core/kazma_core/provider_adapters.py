@@ -112,36 +112,26 @@ def build_client(
         )
         style = "openai"
 
-    from kazma_core.providers import GOOGLE_API_KEY_HEADER, is_vertex_key, prepare_vertex_key_entry
+    from kazma_core.providers import GOOGLE_API_KEY_HEADER, is_vertex_key, vertex_key_call
 
-    # The Agent Platform address and header are set before the client is
-    # built: ``LLMProvider.__init__`` resolves the key and the egress.
+    # The Agent Platform address, key and header are set on the config before
+    # the client is built (``LLMProvider.__init__`` resolves the key and the
+    # egress). *entry* is read, never written: the owner's VERTEX_* values
+    # are this call's, never the row's (they would be saved with it).
+    vertex = None
     if is_vertex_key(preset) or is_vertex_key(entry or {}):
-        row = dict(entry or {})
-        # A member's own key sets this on a copy of the row. False: do not
-        # fill blanks from the owner's VERTEX_* environment. The flag is
-        # not a stored field and is not written back onto *entry*.
-        use_environment = row.pop("_vertex_environment", True)
-        if not isinstance(use_environment, bool):
-            use_environment = True
-        row.setdefault("preset", "vertex_key")
-        if not str(row.get("api_key") or "").strip():
-            row["api_key"] = str(config.api_key or "")
-        prepare_vertex_key_entry(row, environment=use_environment)
+        vertex = vertex_key_call(entry, api_key=str(config.api_key or ""))
         config.auth_header = GOOGLE_API_KEY_HEADER
-        config.base_url = str(row.get("base_url") or "")
-        if str(row.get("api_key") or "").strip():
-            config.api_key = str(row["api_key"])
-        if isinstance(entry, dict):
-            entry["base_url"] = config.base_url
-            entry["project_id"] = row.get("project_id", "")
-            entry["location"] = row.get("location", "")
-            if not str(entry.get("preset") or "").strip():
-                entry["preset"] = "vertex_key"
+        config.base_url = vertex.base_url
+        config.api_key = vertex.api_key
 
     extra = _EXTRA_KWARGS.get(style)
     kwargs = extra(entry or {}) if extra else {}
     client = _resolve(style)(config, **kwargs)
+    if vertex is not None and vertex.from_environment:
+        # Built with the owner's VERTEX_* values: used in the owner's space
+        # alone, wherever a cache hands it out (``LLMProvider._person_call``).
+        client._owner_environment = vertex.environment_print
     # The provider row it was built for: a model call is judged by
     # ``provider:model`` (Spaces S2-03, ``LLMProvider._refuse_a_model_not_allowed``).
     client.provider_name = provider_name

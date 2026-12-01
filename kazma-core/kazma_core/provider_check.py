@@ -182,17 +182,17 @@ def credentials_problem(registry: Any, entry: dict[str, Any], key: str = "") -> 
     from kazma_core.providers import GOOGLE_API_KEY_HEADER
 
     if auth == GOOGLE_API_KEY_HEADER:
-        # A project and a key. The owner's environment may fill either
-        # (VERTEX_PROJECT_ID / VERTEX_API_KEY). A location that cannot be
-        # an address is the same refusal as a missing project: nothing is sent.
-        from kazma_core.providers import vertex_key_base_url, vertex_key_from_environment
+        # A project and a key. The owner's environment may fill either, in
+        # the owner's space alone (``providers.vertex_key_call``: another
+        # space, or work bound to none, reads nothing and is not refused for
+        # it). A location that cannot be an address is the same refusal as a
+        # missing project: nothing is sent.
+        from kazma_core.providers import vertex_key_call
 
-        env_key, env_project, env_location = vertex_key_from_environment()
-        project = str(entry.get("project_id") or "").strip() or env_project
-        location = str(entry.get("location") or "").strip() or env_location
-        if not vertex_key_base_url(project, location):
+        call = vertex_key_call(entry, api_key=key)
+        if not call.base_url:
             return "project_required"
-        if key_is_usable(coerce_api_key(key)) or key_is_usable(coerce_api_key(env_key)):
+        if key_is_usable(coerce_api_key(call.api_key)):
             return None
         if registry is not None and exact_row(registry, name) is not None:
             _url, resolved = registry.resolve_provider_credentials(name)
@@ -239,6 +239,19 @@ def _refuse_credentials(problem: str, registry: Any, pid: str, *, stored: bool, 
     raise CandidateRefused(problem, words[problem])
 
 
+def vertex_key_address(stored: dict[str, Any] | None, typed: dict[str, Any]) -> str:
+    """The Agent Platform address a save or a check of a ``vertex_key`` row
+    names: the typed project and location over the stored ones, built from
+    those fields alone (never the environment). ``""`` with no project."""
+    from kazma_core.providers import prepare_vertex_key_entry
+
+    probe = {k: v for k, v in (stored or {}).items() if k in ("project_id", "location")}
+    probe.update({k: v for k, v in typed.items() if k in ("project_id", "location") and v is not None})
+    probe["preset"] = "vertex_key"
+    prepare_vertex_key_entry(probe)
+    return str(probe.get("base_url") or "")
+
+
 def candidate_entry(
     registry: Any, name: str, *, base_url: str = "", api_key: str = "",
     typed: dict[str, Any] | None = None,
@@ -251,7 +264,7 @@ def candidate_entry(
 
     Raises :class:`CandidateRefused` when there is nothing to check.
     """
-    from kazma_core.providers import PROVIDER_PRESETS
+    from kazma_core.providers import PROVIDER_PRESETS, is_vertex_key, prepare_vertex_key_entry
     from kazma_core.runtime.live_llm import coerce_api_key, key_is_usable
 
     pid = str(name or "").strip()
@@ -263,6 +276,11 @@ def candidate_entry(
     preset = PROVIDER_PRESETS.get(preset_id) if preset_id else None
     if not pid or (stored is None and preset is None and not base_url.strip()):
         raise CandidateRefused("unknown_provider", f"There is no provider named {pid!r}.")
+    if is_vertex_key(preset_id):
+        # Agent Platform's address is its project and location, never a typed
+        # URL: another project or location is another address, and the stored
+        # key stays with the one it was saved for (2026-11-15).
+        base_url = vertex_key_address(stored, extra)
     base = (base_url.strip() or str((stored or {}).get("base_url") or "")
             or str((preset or {}).get("base_url") or ""))
     # Another address than the stored row's: nothing stored goes to it.
@@ -288,10 +306,9 @@ def candidate_entry(
     if preset is not None and preset_id != pid.lower():
         entry["preset"] = preset_id
     entry.setdefault("display_name", str((preset or {}).get("name") or pid))
-    from kazma_core.providers import prepare_vertex_key_entry
-
-    # The address is computed here, so a typed AI Studio URL is not kept
-    # and the check below sees the project the owner's environment filled.
+    # Agent Platform's address is its project and location, built here from
+    # the row's own fields (a typed AI Studio URL is not kept; VERTEX_* is
+    # read only by the call, never written into the entry).
     prepare_vertex_key_entry(entry)
     _refuse_fields(entry, stored)
     # Moved: the stored key is not this address's, so it cannot count.
@@ -337,9 +354,7 @@ CHECK_MAX_TOKENS = 160
 #: What a failed check says, by what failed: a code the pages word in their
 #: language, and the HTTP status -- never the provider's reply text, which can
 #: carry what an internal proxy or error page holds (the Test route's rule).
-_STATUS_CODES = {
-    401: "key_refused", 402: "no_credit", 403: "forbidden", 404: "not_found", 429: "rate_limited",
-}
+_STATUS_CODES = {401: "key_refused", 402: "no_credit", 403: "key_refused", 404: "not_found", 429: "rate_limited"}
 
 #: Google's reason names, as whole words in an HTTP body. The sentence never
 #: copies the body: a body can repeat the key.
@@ -362,16 +377,12 @@ def _status_body(exc: BaseException) -> str:
         if isinstance(seen, httpx.HTTPStatusError) and seen.response is not None:
             try:
                 return str(seen.response.text or "")
-            except Exception:  # noqa: BLE001 - a body that cannot be read is not a sentence
+            except (httpx.ResponseNotRead, LookupError, UnicodeDecodeError):
+                # A streamed body never read, or one in a charset that does
+                # not decode: there is no reason to read, only the status.
                 return ""
         seen = seen.__cause__ or seen.__context__
     return ""
-
-
-def _named_project(entry: dict[str, Any] | None) -> str:
-    """The project a next step names, or a plain stand-in when it is blank."""
-    project = str((entry or {}).get("project_id") or "").strip()
-    return project or "this project"
 
 
 def _is_ai_studio(entry: dict[str, Any] | None) -> bool:
@@ -387,7 +398,7 @@ def _is_ai_studio(entry: dict[str, Any] | None) -> bool:
     return preset == "google" or mode == "ai_studio"
 
 
-def _vertex_check_error(exc: BaseException, entry: dict[str, Any]) -> tuple[str, str] | None:
+def _vertex_check_error(exc: BaseException, project: str) -> tuple[str, str] | None:
     """A Google Agent Platform check's next step, or None for the generic words.
 
     The sentence is Kazma's, in the catalog's English. It does not quote
@@ -403,7 +414,6 @@ def _vertex_check_error(exc: BaseException, entry: dict[str, Any]) -> tuple[str,
     body = _status_body(exc)
     status = _extract_http_status_code(exc if isinstance(exc, Exception) else Exception(str(exc)))
     kind = str(getattr(exc, "kind", "") or "")
-    project = _named_project(entry)
     if status == 402 or _PREPAY.search(body):
         return (
             "agent_prepaid",
@@ -449,18 +459,19 @@ def _studio_check_error(exc: BaseException) -> tuple[str, str] | None:
     return None
 
 
-def _check_error(exc: BaseException, entry: dict[str, Any] | None = None) -> tuple[str, str]:
+def _check_error(exc: BaseException, entry: dict[str, Any] | None = None, *,
+                 project: str = "") -> tuple[str, str]:
     """``(code, English sentence)`` for a check that raised *exc*.
 
     Google Agent Platform and AI Studio have their own next steps. Every
     other provider keeps the generic sentence. *entry* is the row that
-    was checked.
+    was checked; *project* the Agent Platform project the call used.
     """
     from kazma_core.providers import is_vertex_key
     from kazma_core.retry import _extract_http_status_code
 
     if entry and is_vertex_key(entry):
-        special = _vertex_check_error(exc, entry)
+        special = _vertex_check_error(exc, project)
         if special is not None:
             return special
     elif _is_ai_studio(entry):
@@ -481,8 +492,7 @@ def _check_error(exc: BaseException, entry: dict[str, Any] | None = None) -> tup
         code = _STATUS_CODES.get(status) or ("provider_error" if status >= 500 else "request_refused")
         words = {
             "key_refused": "The provider refused the key",
-            "no_credit": "This key has no credit left. Kazma does not try Google AI Studio instead",
-            "forbidden": "The provider refused permission for this key",
+            "no_credit": "This key has no credit left",
             "not_found": "The provider has no such model, or the address is wrong",
             "rate_limited": "The provider is limiting how often it may be called",
             "provider_error": "The provider failed to answer",
@@ -515,11 +525,12 @@ async def check_model(
     from kazma_core.bounded_cancel import wait_for_bounded
     from kazma_core.llm_provider import LLMConfig, LLMError
     from kazma_core.provider_adapters import build_client
-    from kazma_core.providers import google_model_id, is_vertex_key, prepare_vertex_key_entry
+    from kazma_core.providers import google_model_id, is_vertex_key, vertex_key_call
 
-    # A person's own key is already on *entry*. Blanks are not filled from
-    # the owner's environment: that key is the install's, not theirs.
-    prepare_vertex_key_entry(entry, environment=own_key_of is None)
+    # The project a Google Agent Platform check names: the row's, or the
+    # owner's VERTEX_PROJECT_ID in the owner's space (read for this call,
+    # never written into *entry*). build_client builds the same address.
+    vertex = vertex_key_call(entry, api_key=str(entry.get("api_key") or "")) if is_vertex_key(entry) else None
     config = LLMConfig.from_dict({
         "base_url": str(entry.get("base_url") or ""),
         "api_key": str(entry.get("api_key") or ""),
@@ -535,12 +546,7 @@ async def check_model(
     direct_url = str(config.base_url or "")
     typed_key = str(config.api_key or "")
     # A Google client may read Application Default Credentials: off the loop.
-    # The own-key flag is on a copy, so the stored row never keeps it.
-    call_entry = entry
-    if own_key_of is not None:
-        call_entry = dict(entry)
-        call_entry["_vertex_environment"] = False
-    client = await asyncio.to_thread(build_client, str(entry["name"]), config, call_entry)
+    client = await asyncio.to_thread(build_client, str(entry["name"]), config, entry)
     # The key checked is the one typed: never a person's kept key in its
     # place (Spaces S2-04, ``LLMProvider._person_call``).
     client._key_is_given = True
@@ -560,14 +566,14 @@ async def check_model(
         return {"ok": False, "model": model, "reachable": True, "error_code": "timeout",
                 "error": f"The model did not answer within {int(timeout)} seconds."}
     except (LLMError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
-        code, sentence = _check_error(exc, entry)
+        code, sentence = _check_error(exc, entry, project=vertex.project_id if vertex else "")
         await _ledger_own_key_check(own_key_of, entry, model, None, started, code)
         failed: dict[str, Any] = {
             "ok": False, "model": model, "reachable": code not in ("unreachable", "agent_unreachable"),
             "error_code": code, "error": sentence,
         }
-        if is_vertex_key(entry):
-            failed["project"] = _named_project(entry)
+        if vertex is not None:
+            failed["project"] = vertex.project_id
         return failed
     finally:
         closer = getattr(client, "close", None)
@@ -589,12 +595,12 @@ async def check_model(
         "answer": str(getattr(resp, "content", "") or "").strip()[:ANSWER_MAX], "price": price,
         "cost_usd": float(resp.cost_usd) if getattr(resp, "cost_known", False) else None,
     }
-    if is_vertex_key(entry):
+    if vertex is not None:
         shown = google_model_id(str(model or ""))
         answered["model"] = shown
         answered["message_code"] = "agent_connected"
         answered["message"] = f"Connected: {shown} answered."
-        answered["project"] = _named_project(entry)
+        answered["project"] = vertex.project_id
     return answered
 
 

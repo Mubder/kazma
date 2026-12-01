@@ -18,7 +18,9 @@
   Azure (`api-key` header + `api-version`), Bedrock (SigV4). Google Agent
   Platform (`vertex_key`, added 2026-12-01) stays `api_style` openai; only
   the header and the address (built from the project and the location)
-  differ. It never falls back to Google AI Studio.
+  differ. It never falls back to Google AI Studio. The owner's `VERTEX_*`
+  fills a row's blanks at call time only, in the owner's space only, and a
+  client built with it is the owner's alone (§61).
 - A provider with no usable key is replaced by one that has a key in
   `get_client()` — and that is announced, never silent; provider keys are
   install-scoped so it does not happen for a key that is there. Both in §38.

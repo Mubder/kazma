@@ -158,7 +158,8 @@ KEY_SHAPES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"^xai-", ("xai",)),
     (r"^pplx-", ("perplexity",)),
     (r"^AIza", ("google",)),
-    (r"^AQ\.", ("vertex_key",)),
+    # Google's newer key shape: AI Studio and Agent Platform both issue it.
+    (r"^AQ\.", ("google", "vertex_key")),
     (r"^hf_", ("huggingface",)),
     (r"^nvapi-", ("nvidia",)),
     (r"^csk-", ("cerebras",)),

@@ -495,7 +495,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     model = pilot.CachedModel(LLMProvider(LLMConfig(
         base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model,
         auth_header=endpoint.auth_header)),
-                              folder / f"replies-{args.model}.jsonl", spend)
+                              folder / f"replies-{bench.file_part(args.model)}.jsonl", spend)
     embedder = pilot.PilotEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                    get_embedding_model_name(), folder / "vectors-extra.npz")
     texts = [e["row"]["embed_text"] for i, c in enumerate(items) for e in history_rows(c, tier, index=i)
@@ -793,7 +793,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         return 2
     conditions = tuple(args.conditions)
     judge2 = args.judge2 or None
-    cache_path = args.data / "cache" / f"answers-{args.model}-{args.reasoning}-{args.label}-{tier}{args.run}.json"
+    cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}-{tier}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                     get_embedding_model_name())
@@ -875,7 +875,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "reader": args.model, "reader_reasoning": args.reasoning, "reader_prompt": READER_PROMPT_NAME,
         "judge": args.judge, "judge2": judge2, "judge_prompt": JUDGE_PROMPT_NAME, "scoring": SCORING,
         "dates": DATES, "conditions": list(conditions), "not_asked": NOT_ASKED,
-        "provider": args.base_url.split("//")[-1], "made_on": datetime.now(UTC).date().isoformat(),
+        "provider": endpoint.label, "made_on": datetime.now(UTC).date().isoformat(),
         "limit": bench.LIMIT, "written_with": NOT_WRITTEN,
         "space": "one personal space a conversation; the user is the operator (scripts/beam_bench.py)",
         "written": {

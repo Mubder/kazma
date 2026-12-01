@@ -36,13 +36,18 @@ both.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 __all__ = [
+    "AGENT_PLATFORM_EXTRA_MODELS",
     "GEMINI_MODELS",
     "GOOGLE_API_KEY_HEADER",
     "PROVIDER_PRESETS",
     "RETIRED_PRESET_URLS",
+    "VertexKeyCall",
+    "add_row_headers",
     "apply_auth_headers",
     "catalog",
     "default_model_for",
@@ -56,7 +61,9 @@ __all__ = [
     "list_providers",
     "prepare_vertex_key_entry",
     "vertex_key_base_url",
+    "vertex_key_call",
     "vertex_key_from_environment",
+    "vertex_key_location_ok",
     "vertex_key_models",
 ]
 
@@ -64,13 +71,16 @@ __all__ = [
 # These are hardcoded because Vertex AI does not expose a static /models
 # REST endpoint -- the base URL is computed dynamically per project/location.
 GEMINI_MODELS: list[str] = [
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
     "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
 ]
+
+#: Models Agent Platform answered with an API key on 2026-12-01, listed for
+#: the ``vertex_key`` preset only: the seeded ``google`` row and the
+#: Application Default Credentials list keep :data:`GEMINI_MODELS` as it was.
+AGENT_PLATFORM_EXTRA_MODELS: tuple[str, ...] = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
 
 #: Google's Agent Platform key travels in this header and in no other.
 #: ``Authorization: Bearer`` is refused (401, expected an OAuth token).
@@ -245,27 +255,55 @@ def get_base_url(provider: str) -> str:
     return preset["base_url"] if preset else ""
 
 
+def _drop_header(headers: dict[str, str], name: str) -> None:
+    """Remove *name* from *headers* in every case spelling: two spellings of
+    one header are two headers on the wire."""
+    for held in [n for n in headers if str(n).lower() == name.lower()]:
+        del headers[held]
+
+
 def apply_auth_headers(headers: dict[str, str], auth_header: str, api_key: str) -> dict[str, str]:
     """Put *api_key* on *headers* the way *auth_header* declares. One copy.
 
     Bearer (and an empty scheme) is ``Authorization``. Any other scheme is
     that header's name. ``x-api-key`` also sets ``anthropic-version`` when
-    the caller has not. ``x-goog-api-key`` removes ``Authorization``,
-    including one a row's own header added: Google refuses that header.
+    the caller has not. The header set here replaces one of the same name
+    in any case spelling already in *headers*. ``x-goog-api-key`` removes
+    ``Authorization`` in any spelling: Google refuses that header.
+    A chat client then adds the row's own headers with
+    :func:`add_row_headers`.
     """
     scheme = str(auth_header or "Bearer")
     key = str(api_key or "")
     if scheme in ("", "Bearer"):
         if key:
+            _drop_header(headers, "Authorization")
             headers["Authorization"] = f"Bearer {key}"
         return headers
     if key:
+        _drop_header(headers, scheme)
         headers[scheme] = key
-    if scheme == "x-api-key":
-        headers.setdefault("anthropic-version", "2023-06-01")
+    if scheme == "x-api-key" and not any(str(n).lower() == "anthropic-version" for n in headers):
+        headers["anthropic-version"] = "2023-06-01"
     if scheme == GOOGLE_API_KEY_HEADER:
-        for name in [n for n in headers if n.lower() == "authorization"]:
-            del headers[name]
+        _drop_header(headers, "Authorization")
+    return headers
+
+
+def add_row_headers(headers: dict[str, str], row_headers: Mapping[str, str] | None,
+                    auth_header: str) -> dict[str, str]:
+    """Add a provider row's own headers to *headers*, after the key is on them.
+
+    The row's header wins over one of the same name in any case spelling
+    (providers stage 2: a gateway signs in with its own ``Authorization``).
+    One exception: with Google's API-key header, ``Authorization`` is never
+    sent, whoever put it there (Google refuses that header).
+    """
+    for name, value in (row_headers or {}).items():
+        _drop_header(headers, str(name))
+        headers[str(name)] = str(value)
+    if str(auth_header or "") == GOOGLE_API_KEY_HEADER:
+        _drop_header(headers, "Authorization")
     return headers
 
 
@@ -278,8 +316,10 @@ def google_model_id(model: str) -> str:
 
 
 def vertex_key_models() -> list[str]:
-    """The Agent Platform list: the Vertex models, each prefixed once."""
-    return [google_model_id(model) for model in GEMINI_MODELS]
+    """The Agent Platform list: the Vertex models and the ones only Agent
+    Platform's API key was measured on, each prefixed once."""
+    ids = dict.fromkeys([*GEMINI_MODELS, *AGENT_PLATFORM_EXTRA_MODELS])
+    return [google_model_id(model) for model in ids]
 
 
 def is_vertex_key(preset_or_entry: Any) -> bool:
@@ -295,19 +335,32 @@ def is_vertex_key(preset_or_entry: Any) -> bool:
     return (PROVIDER_PRESETS.get(pid) or {}).get("auth") == "x-goog-api-key"
 
 
+#: ``global``, or one region (``us-central1``, ``europe-west4``). Google's
+#: multi-regions (``us``, ``eu``) are served on another host than
+#: ``{location}-aiplatform.googleapis.com``, so they are refused rather than
+#: sent to a host that does not exist.
+_AGENT_PLATFORM_LOCATION = re.compile(r"global|[a-z]{2,20}-[a-z]{2,20}\d{1,2}")
+
+
+def vertex_key_location_ok(location: str) -> bool:
+    """Whether *location* is one Kazma builds an Agent Platform address for."""
+    return _AGENT_PLATFORM_LOCATION.fullmatch(str(location or "").strip()) is not None
+
+
 def vertex_key_base_url(project: str, location: str = "") -> str:
     """The OpenAI-compatible Agent Platform address for *project* and *location*.
 
     ``global`` (the default) is ``aiplatform.googleapis.com``. A region is
-    ``{location}-aiplatform.googleapis.com``. The project and the location
-    must match the setup fields' patterns, so a location cannot change the
-    host. ``""`` when they do not: this never returns the AI Studio host.
+    ``{location}-aiplatform.googleapis.com``. The project must match the
+    setup field's pattern and the location :func:`vertex_key_location_ok`,
+    so neither can change the host. ``""`` when they do not: this never
+    returns the AI Studio host.
     """
     from kazma_core.provider_setup import _field_ok
 
     project_id = str(project or "").strip()
     region = str(location or "").strip() or "global"
-    if not _field_ok("project_id", project_id) or not _field_ok("location", region):
+    if not _field_ok("project_id", project_id) or not vertex_key_location_ok(region):
         return ""
     if region == "global":
         host = "https://aiplatform.googleapis.com"
@@ -320,46 +373,110 @@ def vertex_key_from_environment() -> tuple[str, str, str]:
     """``(api_key, project_id, location)`` from the owner's process environment.
 
     The only read of ``VERTEX_API_KEY``, ``VERTEX_PROJECT_ID`` and
-    ``VERTEX_LOCATION``. Another space gets empty strings
+    ``VERTEX_LOCATION``. Only the owner's space reads them
     (:func:`kazma_core.spaces.connected_accounts.owners_environment`).
+    Another space, and work bound to no space while Spaces is enforced (a
+    loop over every provider, a sweep), read empty strings: a Google Agent
+    Platform row never makes such work fail, and never lends it the
+    owner's values. In-memory reads only.
     """
     from kazma_core.spaces.connected_accounts import owners_environment
+    from kazma_core.spaces.scope import NoSpaceBound
 
-    return (
-        owners_environment("VERTEX_API_KEY").strip(),
-        owners_environment("VERTEX_PROJECT_ID").strip(),
-        owners_environment("VERTEX_LOCATION").strip(),
-    )
+    try:
+        return (
+            owners_environment("VERTEX_API_KEY").strip(),
+            owners_environment("VERTEX_PROJECT_ID").strip(),
+            owners_environment("VERTEX_LOCATION").strip(),
+        )
+    except NoSpaceBound:
+        return ("", "", "")
 
 
-def prepare_vertex_key_entry(entry: dict[str, Any], *, environment: bool = True) -> bool:
-    """Fill a Google Agent Platform row and set its address. False for any
-    other row (left untouched).
+def prepare_vertex_key_entry(entry: dict[str, Any]) -> bool:
+    """Set a Google Agent Platform row's location and address from its own
+    fields. False for any other row (left untouched).
 
-    Blanks come from the owner's environment when *environment* is true.
-    A member's own key passes false: a blank is left blank, never filled
-    from ``VERTEX_*``, even if this thread has lost the space it is bound
-    to. The location defaults to ``global``. The address is always the one
-    :func:`vertex_key_base_url` builds: a stored address is not kept, so
-    this preset cannot be pointed at AI Studio.
+    The location defaults to ``global``. The address is always the one
+    :func:`vertex_key_base_url` builds from the row's project and location:
+    a typed or stored address is not kept, so this preset cannot be pointed
+    at AI Studio. Nothing comes from the environment: a row is saved and
+    shown with what was typed, and ``VERTEX_*`` is read at call time only
+    (:func:`vertex_key_call`).
     """
     if not is_vertex_key(entry):
         return False
-    env_key, env_project, env_location = ("", "", "")
-    if environment:
-        env_key, env_project, env_location = vertex_key_from_environment()
-    if not str(entry.get("api_key") or "").strip() and env_key:
-        entry["api_key"] = env_key
-    if not str(entry.get("project_id") or "").strip() and env_project:
-        entry["project_id"] = env_project
     if not str(entry.get("location") or "").strip():
-        entry["location"] = env_location or "global"
+        entry["location"] = "global"
     entry["base_url"] = vertex_key_base_url(
         str(entry.get("project_id") or ""), str(entry.get("location") or ""),
     )
     if not str(entry.get("preset") or "").strip():
         entry["preset"] = "vertex_key"
     return True
+
+
+@dataclass(frozen=True)
+class VertexKeyCall:
+    """What one call to a Google Agent Platform row sends.
+
+    ``from_environment`` names the fields the owner's ``VERTEX_*`` filled
+    (``api_key``, ``project_id``, ``location``); empty when the row had
+    them all. ``environment_print`` is a short digest of those values, for
+    keeping a client built with them apart from one built without
+    (never the values themselves).
+    """
+
+    api_key: str
+    project_id: str
+    location: str
+    base_url: str
+    from_environment: tuple[str, ...] = ()
+    environment_print: str = ""
+
+
+def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> VertexKeyCall:
+    """The key, project, location and address a call to *entry* uses.
+
+    *api_key* is the key the caller resolved (a typed one, the row's current
+    one); else the row's. A blank is filled from the owner's environment
+    (:func:`vertex_key_from_environment`: the owner's space only). The key
+    the caller passed counts as the environment's when the row holds none
+    and it is ``VERTEX_API_KEY`` itself (the registry resolved it there).
+    Reads only: *entry* is never changed.
+    """
+    import hashlib
+
+    row = entry or {}
+    env_key, env_project, env_location = vertex_key_from_environment()
+    row_key = str(row.get("api_key") or "").strip()
+    row_holds_key = bool(row_key or row.get("api_keys"))
+    key = str(api_key or "").strip() or row_key
+    used: list[str] = []
+    taken: list[str] = []
+    if not row_holds_key and env_key and (not key or key == env_key):
+        key = env_key
+        used.append("api_key")
+        taken.append(env_key)
+    project = str(row.get("project_id") or "").strip()
+    if not project and env_project:
+        project = env_project
+        used.append("project_id")
+        taken.append(env_project)
+    location = str(row.get("location") or "").strip()
+    if not location and env_location:
+        location = env_location
+        used.append("location")
+        taken.append(env_location)
+    location = location or "global"
+    stamp = ""
+    if taken:
+        stamp = hashlib.sha256("\x00".join([*used, *taken]).encode("utf-8")).hexdigest()[:16]
+    return VertexKeyCall(
+        api_key=key, project_id=project, location=location,
+        base_url=vertex_key_base_url(project, location),
+        from_environment=tuple(used), environment_print=stamp,
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════

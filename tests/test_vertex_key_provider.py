@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
 from pathlib import Path
 
 import httpx
 import pytest
-
 from kazma_core.llm_provider import LLMConfig, LLMError, LLMProvider
 from kazma_core.provider_adapters import build_client
 from kazma_core.providers import (
@@ -114,6 +114,20 @@ def _holds(text: str, secret: str) -> bool:
     return secret in text
 
 
+def _logs_see_a_planted_line(lines: list[str], handler: logging.Handler) -> bool:
+    """The negative control of a "no key in the logs" assertion: a line that
+    does carry the key, written through the same logger while the same
+    handler listens, is seen. Without it a capture that heard nothing
+    would pass every leak check."""
+    logger = logging.getLogger("kazma_core.llm_provider")
+    logger.addHandler(handler)
+    try:
+        logger.warning("planted control %s", PLANTED)
+    finally:
+        logger.removeHandler(handler)
+    return _holds("\n".join(lines), PLANTED)
+
+
 @pytest.mark.asyncio
 async def test_the_chat_sends_the_google_header_and_the_built_url(monkeypatch) -> None:
     seen: list[httpx.Request] = []
@@ -143,13 +157,14 @@ async def test_the_chat_sends_the_google_header_and_the_built_url(monkeypatch) -
     assert answer.content == "ok-answer"
     blob = "\n".join(lines) + answer.content + str(request.url)
     assert not _holds(blob, PLANTED)
-    assert _holds("control " + PLANTED, PLANTED)
+    assert _logs_see_a_planted_line(lines, handler)
 
 
 @pytest.mark.asyncio
 async def test_a_global_call_and_a_refused_key_do_not_leak(monkeypatch) -> None:
     seen: list[httpx.Request] = []
-    _stub_async(monkeypatch, 401, {"error": {"message": "Expected OAuth 2 access token"}}, seen)
+    refused = {"error": {"message": "Expected OAuth 2 access token"}}
+    _stub_async(monkeypatch, 401, refused, seen)
     lines, handler = _logs()
     try:
         client = build_client("vertex_key", LLMConfig(model="gemini-3.8-flash", api_key=PLANTED), {
@@ -167,21 +182,26 @@ async def test_a_global_call_and_a_refused_key_do_not_leak(monkeypatch) -> None:
     said = str(caught.value)
     blob = said + "\n" + "\n".join(lines)
     assert not _holds(blob, PLANTED)
-    assert _holds(PLANTED, PLANTED)
+    # Controls: the key was on the refused call, and the logs were heard.
+    assert _holds(request.headers[GOOGLE_API_KEY_HEADER], PLANTED)
+    assert _logs_see_a_planted_line(lines, handler)
 
 
 def test_the_settings_read_back_masks_the_key_and_keeps_the_project() -> None:
-    shown = mask_provider_entry({
+    row = {
         "name": "vertex_key", "api_key": PLANTED, "project_id": PROJECT,
         "location": "global", "base_url": _global(),
         "secret_headers": {"Authorization": "Bearer " + PLANTED},
-    })
+    }
+    shown = mask_provider_entry(dict(row))
     blob = json.dumps(shown)
     assert not _holds(blob, PLANTED)
     assert PROJECT in blob and "global" in blob
-    # The assertion can see a leak: the unmasked row still holds the key.
-    assert _holds(json.dumps({"api_key": PLANTED}), PLANTED)
-    assert not _holds(mask_tokens(f"log line {PLANTED} end"), PLANTED)
+    # Control: the row the mask was given held the key in two places.
+    assert json.dumps(row).count(PLANTED) == 2
+    line = f"log line {PLANTED} end"
+    assert not _holds(mask_tokens(line), PLANTED)
+    assert _holds(line, PLANTED)
 
 
 def test_another_space_never_reads_the_owners_environment(monkeypatch) -> None:
@@ -193,8 +213,15 @@ def test_another_space_never_reads_the_owners_environment(monkeypatch) -> None:
         assert vertex_key_from_environment() == ("", "", "")
     with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
         assert vertex_key_from_environment() == (PLANTED, PROJECT, "europe-west1")
+    # Bound to no space while Spaces is enforced (a loop over every
+    # provider, a sweep): nothing is read, and nothing is refused.
+    with as_if_enforced():
+        assert vertex_key_from_environment() == ("", "", "")
+    # Control: the owners_environment read under it does refuse there.
+    from kazma_core.spaces.connected_accounts import owners_environment
+
     with as_if_enforced(), pytest.raises(NoSpaceBound):
-        vertex_key_from_environment()
+        owners_environment("VERTEX_API_KEY")
     assert vertex_key_from_environment() == (PLANTED, PROJECT, "europe-west1")
 
 
@@ -309,38 +336,56 @@ def test_a_missing_vertex_key_does_not_start_the_bench(monkeypatch, capsys) -> N
     assert "set DASHSCOPE_API_KEY" in capsys.readouterr().err
 
 
-def test_the_google_header_is_declared_once() -> None:
-    """One product file spells the header. A second file is the control."""
-    roots = [ROOT / "kazma-core", ROOT / "kazma-ui", ROOT / "scripts"]
-    found = sorted(
-        path.relative_to(ROOT).as_posix()
-        for root in roots for path in root.rglob("*.py")
-        if HEADER_LITERAL in path.read_text(encoding="utf-8")
+_SCANNED = ("kazma-core", "kazma-ui", "kazma-gateway", "kazma-cli", "scripts")
+
+
+def _listed_python() -> list[Path]:
+    """The repository's Python files under :data:`_SCANNED`, as git lists them
+    (tracked and staged): never a folder walk, which reads a nested worktree."""
+    out = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *_SCANNED],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    ).stdout
+    return [ROOT / line for line in out.splitlines() if line.endswith(".py") and (ROOT / line).is_file()]
+
+
+def _spelling(paths: list[Path], needle: str, root: Path = ROOT) -> list[str]:
+    """The files among *paths* whose text holds *needle*, relative to *root*."""
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in paths if needle in path.read_text(encoding="utf-8", errors="replace")
     )
-    assert found == ["kazma-core/kazma_core/providers.py"]
+
+
+def test_the_google_header_is_declared_once() -> None:
+    """One product file spells the header; every other uses the constant."""
+    assert _spelling(_listed_python(), HEADER_LITERAL) == ["kazma-core/kazma_core/providers.py"]
 
 
 def test_a_second_spelling_outside_the_declaration_is_caught(tmp_path) -> None:
+    """The scanner the gate runs finds a planted second spelling."""
     copy = tmp_path / "second.py"
     copy.write_text(f'headers["{HEADER_LITERAL}"] = key\n', encoding="utf-8")
     clean = tmp_path / "uses_the_constant.py"
     clean.write_text("headers[GOOGLE_API_KEY_HEADER] = key\n", encoding="utf-8")
-    assert [path for path in (copy, clean) if HEADER_LITERAL in path.read_text(encoding="utf-8")] == [copy]
+    assert _spelling([copy, clean], HEADER_LITERAL, tmp_path) == ["second.py"]
 
 
-def test_apply_auth_headers_is_the_one_builder() -> None:
+_AUTH_BUILDERS = [
+    "kazma-core/kazma_core/llm_provider.py",
+    "kazma-core/kazma_core/model_registry.py",
+    "scripts/longmemeval_bench.py",
+]
+
+
+def test_apply_auth_headers_is_the_one_builder(tmp_path) -> None:
     needle = "apply_auth_headers("
-    roots = [ROOT / "kazma-core", ROOT / "kazma-ui", ROOT / "scripts"]
-    callers = sorted(
-        path.relative_to(ROOT).as_posix()
-        for root in roots for path in root.rglob("*.py")
-        if path.name != "providers.py" and needle in path.read_text(encoding="utf-8")
-    )
-    assert callers == [
-        "kazma-core/kazma_core/llm_provider.py",
-        "kazma-core/kazma_core/model_registry.py",
-        "scripts/longmemeval_bench.py",
-    ]
+    callers = [p for p in _spelling(_listed_python(), needle) if not p.endswith("/providers.py")]
+    assert callers == _AUTH_BUILDERS
+    # Control: the same scan sees a planted caller.
+    planted = tmp_path / "planted.py"
+    planted.write_text("apply_auth_headers(headers, scheme, key)\n", encoding="utf-8")
+    assert _spelling([planted], needle, tmp_path) == ["planted.py"]
     sent = apply_auth_headers({"Authorization": "Bearer leftover", "X-Trace": "1"}, GOOGLE_API_KEY_HEADER, PLANTED)
     assert sent[GOOGLE_API_KEY_HEADER] == PLANTED
     assert "Authorization" not in sent and sent["X-Trace"] == "1"
@@ -396,7 +441,6 @@ def _quiet_retries(monkeypatch) -> None:
         return None
 
     monkeypatch.setattr("kazma_core.llm_provider.asyncio.sleep", _no_sleep)
-    monkeypatch.setattr("kazma_core.llm_provider.retry_after_seconds", lambda *_a, **_k: 0.0)
 
 
 def _stub_status(monkeypatch, status: int, body: dict, seen: list) -> None:
@@ -467,7 +511,8 @@ async def test_the_agent_platform_check_says_the_next_step(monkeypatch, status, 
         assert result["reachable"] is False
     blob = english + arabic + str(result.get("message") or "")
     assert not _holds(blob, PLANTED)
-    assert _holds(json.dumps(body) + PLANTED, PLANTED)
+    # Control: what Google answered (or the error raised) held the key.
+    assert _holds(json.dumps(body), PLANTED)
     assert seen, "the check made no call"
     assert "generativelanguage" not in str(seen[0].url)
     assert seen[0].headers[GOOGLE_API_KEY_HEADER] == PLANTED
@@ -494,7 +539,8 @@ async def test_a_successful_check_says_the_model_answered(monkeypatch) -> None:
     arabic = t("settings.provider_check.agent_connected", "ar", model=shown)
     assert arabic != result["message"] and shown in arabic
     assert not _holds(result["message"] + arabic, PLANTED)
-    assert _holds("control " + PLANTED, PLANTED)
+    # Control: the key was on the call the sentence describes.
+    assert _holds(seen[0].headers[GOOGLE_API_KEY_HEADER], PLANTED)
 
 
 @pytest.mark.asyncio
@@ -527,68 +573,44 @@ async def test_an_ai_studio_402_points_at_the_agent_platform_form(monkeypatch) -
     assert "chooseSetupProvider('vertex_key')" in setup_js
 
 
-def test_a_members_row_does_not_fill_from_the_owners_environment() -> None:
-    from kazma_core.providers import prepare_vertex_key_entry, vertex_key_from_environment
+def test_a_row_is_filled_from_its_own_fields_and_the_call_from_the_owners_space() -> None:
+    from kazma_core.providers import prepare_vertex_key_entry, vertex_key_call
     from kazma_core.spaces.scope import OWNER_SPACE_ID, as_if_enforced, bind_scope
 
     blank = {"preset": "vertex_key", "api_key": "", "project_id": "", "location": ""}
     with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
-        assert vertex_key_from_environment() == (PLANTED, PROJECT, "global")
-        prepare_vertex_key_entry(blank, environment=False)
-    assert blank["api_key"] == ""
-    assert blank["project_id"] == ""
-    assert blank["base_url"] == ""
-    assert blank["location"] == "global"
-    filled = {"preset": "vertex_key", "api_key": "", "project_id": "", "location": ""}
-    with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
-        prepare_vertex_key_entry(filled, environment=True)
-    assert filled["api_key"] == PLANTED
-    assert filled["project_id"] == PROJECT
-    assert PROJECT in filled["base_url"]
-    assert not _holds(blank["base_url"] + blank["api_key"], PLANTED)
-    assert _holds(filled["api_key"], PLANTED)
-
-
-@pytest.mark.asyncio
-async def test_a_space_uses_its_own_key_and_not_the_owners_environment(monkeypatch) -> None:
-    from kazma_core.spaces.scope import as_if_enforced, bind_scope
-
-    seen: list[httpx.Request] = []
-    _stub_async(monkeypatch, 200, _OK, seen)
-    monkeypatch.setattr("kazma_core.spaces.person_models.call_refusal", lambda *_a, **_k: None)
-    row = {
-        "name": "vertex_key", "preset": "vertex_key", "project_id": SPACE_PROJECT,
-        "location": "global", "api_key": INSTALL_KEY, "base_url": _global(),
-    }
-
-    def _read(account: str, provider: str) -> str:
-        return MEMBER if account == "member01" and provider == "vertex_key" else ""
-
-    class _Reg:
-        def get_provider(self, name: str) -> dict | None:
-            return dict(row) if name == "vertex_key" else None
-
-    monkeypatch.setattr("kazma_core.spaces.own_keys._read_key", _read)
-    monkeypatch.setattr("kazma_core.model_registry.peek_model_registry", lambda: _Reg())
-    client = build_client(
-        "vertex_key",
-        LLMConfig(model="google/gemini-3.1-flash-lite", api_key=INSTALL_KEY),
-        dict(row),
-    )
+        prepare_vertex_key_entry(blank)
+        owners = vertex_key_call(blank)
+    # The row keeps what was typed: nothing of VERTEX_*, even in the owner's space.
+    assert blank == {"preset": "vertex_key", "api_key": "", "project_id": "", "location": "global",
+                     "base_url": ""}
+    # The owner's call is filled from it, and says so.
+    assert owners.api_key == PLANTED and owners.project_id == PROJECT
+    assert owners.base_url == _global()
+    assert owners.from_environment == ("api_key", "project_id") and owners.environment_print
     with as_if_enforced(), bind_scope("other-space", "member01"):
-        answer = await client.chat([{"role": "user", "content": "hi"}])
-    request = seen[0]
-    sent = request.headers[GOOGLE_API_KEY_HEADER]
-    assert sent == MEMBER
-    assert sent != INSTALL_KEY and sent != PLANTED
-    assert "authorization" not in {name.lower() for name in request.headers}
-    assert SPACE_PROJECT in str(request.url)
-    assert PROJECT not in str(request.url)
-    blob = answer.content + str(request.url)
-    assert not _holds(blob, MEMBER)
-    assert not _holds(blob, INSTALL_KEY)
-    assert not _holds(blob, PLANTED)
-    assert _holds(MEMBER + INSTALL_KEY + PLANTED, PLANTED)
+        members = vertex_key_call(blank)
+    assert (members.api_key, members.project_id, members.base_url) == ("", "", "")
+    assert members.from_environment == () and members.environment_print == ""
+    # A row that holds its own key and project reads nothing.
+    own = {"preset": "vertex_key", "api_key": INSTALL_KEY, "project_id": SPACE_PROJECT, "location": "global"}
+    with as_if_enforced(), bind_scope(OWNER_SPACE_ID, "owner"):
+        call = vertex_key_call(own)
+    assert (call.api_key, call.project_id, call.from_environment) == (INSTALL_KEY, SPACE_PROJECT, ())
+    assert not _holds(json.dumps(blank) + json.dumps(own), PLANTED)
+    assert _holds(owners.api_key, PLANTED)
+
+
+def test_a_member_cannot_bring_an_agent_platform_key_yet() -> None:
+    """Only the key would be kept, and the row's project is the install's:
+    a member's key would be sent to the owner's project. Not offered."""
+    from kazma_core.spaces.own_keys import _takes_own_key
+
+    assert _takes_own_key({"name": "vertex_key", "preset": "vertex_key", "base_url": _global()}) is False
+    assert _takes_own_key({"name": "work", "preset": "vertex_key", "base_url": _global()}) is False
+    # Control: a plain Bearer provider is offered.
+    assert _takes_own_key({"name": "deepseek", "preset": "deepseek",
+                           "base_url": "https://api.deepseek.com/v1"}) is True
 
 
 def test_the_guide_matches_the_docs_in_both_languages() -> None:
@@ -617,4 +639,5 @@ def test_the_guide_matches_the_docs_in_both_languages() -> None:
     assert "guide/google-cloud-credits" in sidebars
     assert "guide/google-cloud-credits-ar" in sidebars
     assert not _holds(english_page + arabic_page + guide_html, PLANTED)
-    assert _holds("control " + PLANTED, PLANTED)
+    # Control: the pages read are the guide's (they name Google's header).
+    assert _holds(english_page, HEADER_LITERAL) and _holds(arabic_page, HEADER_LITERAL)

@@ -526,6 +526,22 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
         existing = exact_row(registry, data["name"]) or {}
         _refuse_bad_fields(data, existing)
         data["base_url"] = _restore_url("base_url", data.get("base_url"), existing.get("base_url"))
+        from kazma_core.provider_check import vertex_key_address
+        from kazma_core.providers import is_vertex_key, prepare_vertex_key_entry
+
+        vertex = is_vertex_key({"preset": data.get("preset") or existing.get("preset") or "",
+                                "name": data["name"]})
+        if vertex:
+            # A field the request did not name is the stored one (the model's
+            # own defaults are Application Default Credentials' region).
+            for field in ("project_id", "location"):
+                if field not in req.model_fields_set:
+                    data[field] = existing.get(field) or ("global" if field == "location" else "")
+            # Google Agent Platform: the address is the posted project and
+            # location, never a typed URL (it cannot point at AI Studio), and
+            # never the owner's VERTEX_* (read at call time only). Another
+            # project or location is another address, below like any other.
+            data["base_url"] = vertex_key_address(existing, data)
         # A stored secret is kept only for the address it was saved with: a
         # key posted masked beside another address is refused, and no stored
         # header or extra key is carried to it (2026-11-15).
@@ -538,11 +554,8 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
         if _is_masked_placeholder(data.get("api_key", "")) and existing.get("api_key"):
             data["api_key"] = existing["api_key"]
         data = _provider_fields(data, existing)
-        # The Agent Platform address is the project and the location. A typed
-        # URL is not kept, so a save cannot point this preset at AI Studio.
-        from kazma_core.providers import prepare_vertex_key_entry
-
-        prepare_vertex_key_entry(data)
+        if vertex:
+            prepare_vertex_key_entry(data)
 
         result = registry.upsert_provider(data)
         if "error" in result:

@@ -299,8 +299,7 @@ def test_the_harness_keeps_the_turns_answer_and_judges_it_once(scripts, quiet, m
     path = tmp_path / "cache.json"
 
     def run() -> None:
-        lme._answer_turns(items, histories, cache, path, model="m", base_url="https://api.example", key="k",
-                          reasoning="low")
+        lme._answer_turns(items, histories, cache, path, model="m", endpoint=_endpoint(lme), reasoning="low")
 
     run()
     entry = cache["q1"][lme.TURN]
@@ -346,8 +345,8 @@ def test_a_turn_that_failed_is_asked_again_never_judged(scripts, quiet, monkeypa
     cache: dict = {}
 
     def run() -> None:
-        lme._answer_turns([item], histories, cache, tmp_path / "c.json", model="m", base_url="https://api.example",
-                          key="k", reasoning="low")
+        lme._answer_turns([item], histories, cache, tmp_path / "c.json", model="m", endpoint=_endpoint(lme),
+                          reasoning="low")
 
     run()
     entry = cache["q1"][lme.TURN]
@@ -361,13 +360,19 @@ def test_a_turn_that_failed_is_asked_again_never_judged(scripts, quiet, monkeypa
     assert "reader_error" not in cache["q1"][lme.TURN]
 
 
+def _endpoint(lme, base_url: str = "https://api.example"):
+    """A Bearer bench endpoint, as ``open_endpoint`` builds one."""
+    return lme.BenchEndpoint(base_url=base_url, key="not-a-real-key",
+                             headers={"Authorization": "Bearer not-a-real-key"}, auth_header="", model="m")
+
+
 def test_the_runs_reader_and_base_prompt_are_kazmas(scripts, quiet):
     """No model call: the reader is the client Kazma builds for DeepSeek, its
     reasoning switch known; the base prompt is the agent's own."""
     from kazma_core.llm_provider import LLMProvider
 
     lme, turn = scripts
-    client, prompt = lme._turn_reader("deepseek-flash", "https://api.deepseek.com", "not-a-real-key")
+    client, prompt = lme._turn_reader("deepseek-flash", _endpoint(lme, "https://api.deepseek.com"))
     assert isinstance(client, turn.CountingClient) and isinstance(client.inner, LLMProvider)
     assert client.inner.config.model == "deepseek-flash" and client.can_turn_off_reasoning() is True
     assert "CRITICAL LANGUAGE RULE" in prompt and "Kazma" in prompt

@@ -26,7 +26,7 @@ The same steps are on the provider form (Settings, then Providers, then the Agen
 
    [APIs & Services, Credentials](https://console.cloud.google.com/apis/credentials)
 
-4. Paste the key, the project ID from the project picker, and the location. The location defaults to global.
+4. Paste the key, the project ID from the project picker, and the location. The location defaults to global. A region such as `europe-west1` also works; a multi-region such as `us` or `eu` does not.
 
 ## What Kazma does with the key
 
@@ -38,4 +38,6 @@ An AI Studio key from aistudio.google.com is billed as prepaid. It belongs in th
 
 Kazma sends one short message. When it works, the check says the model answered. When it does not, the check says the next step: a new key, the API turned on for your project, location `global`, a Cloud Console key instead of an AI Studio key, a wait for quota, or that Google could not be reached. The key is never shown in that sentence.
 
-A member of a space can keep their own Agent Platform key under Settings, then My account, then Use my own key. That key is theirs. Kazma does not fall back to the owner's environment for it.
+The key is kept with the project and the location it was saved for. If you change the project or the location, enter the key again.
+
+A member of a space cannot bring their own Agent Platform key yet. A key belongs to a Cloud project, and only the key would be kept, so a member's key would be sent to this install's project. A member's work uses the key saved on the provider in Settings. The owner's `VERTEX_API_KEY`, `VERTEX_PROJECT_ID` and `VERTEX_LOCATION` are read only for the owner's own work, and are never saved in Settings.

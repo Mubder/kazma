@@ -1071,18 +1071,16 @@ class LLMProvider:
                     "were stripped. If you use a cloud provider, set a valid ASCII "
                     "API key in Settings > Providers & Connectors."
                 )
-            from kazma_core.providers import apply_auth_headers
+            from kazma_core.providers import add_row_headers, apply_auth_headers
 
             scheme = str(getattr(self.config, "auth_header", "") or "") or "Bearer"
-            # The row's own headers go on first. apply_auth_headers is the
-            # one place a key is attached, and it drops Authorization when
-            # the scheme is the Google API-key header (a row must not put Bearer back).
-            headers = {
-                "Content-Type": "application/json",
-                **_attribution_headers(base),
-                **self.config.extra_headers,
-            }
+            # The key first (the one place a key is attached), then the row's
+            # own headers, which win in any case spelling: a gateway that signs
+            # in with its own Authorization header gets it (providers stage 2).
+            # Google's API-key header alone never sends Authorization.
+            headers = {"Content-Type": "application/json", **_attribution_headers(base)}
             apply_auth_headers(headers, scheme, safe_key)
+            add_row_headers(headers, self.config.extra_headers, scheme)
             self._http = httpx.AsyncClient(
                 base_url=base,
                 headers=headers,
@@ -1151,6 +1149,7 @@ class LLMProvider:
         Only where Spaces is enforced and a person is bound (in memory: an
         install with one account reads nothing); the stores off the loop."""
         await self._refuse_a_model_not_allowed(model)
+        self._refuse_the_owners_environment_elsewhere()
         if getattr(self, "_carries_own_key", "") or getattr(self, "_key_is_given", False):
             # Already the person's own client, or a client built with a key
             # someone typed (a check of a key before it is kept).
@@ -1179,6 +1178,30 @@ class LLMProvider:
             return None
         account, key, entry = found
         return await self._own_key_client(account, key, entry)
+
+    def _refuse_the_owners_environment_elsewhere(self) -> None:
+        """Refuse a call outside the owner's space on a client built with the
+        owner's environment (Google Agent Platform's ``VERTEX_*``,
+        ``provider_adapters.build_client``): a cache that is not kept per
+        space (the registry's, a failover chain's) may hand it to another
+        space's work, whose call must not carry the owner's key or bill the
+        owner's project. A ContextVar read: no I/O.
+        """
+        if not getattr(self, "_owner_environment", ""):
+            return
+        from kazma_core.spaces.connected_accounts import connected_space
+        from kazma_core.spaces.scope import OWNER_SPACE_ID, NoSpaceBound
+
+        try:
+            owner = connected_space() == OWNER_SPACE_ID
+        except NoSpaceBound:
+            owner = False
+        if not owner:
+            raise LLMError(
+                f"Not sent: {getattr(self, 'provider_name', '') or 'this provider'} is signed in with "
+                "the owner's environment, which only the owner's space uses",
+                kind="owner_environment", transient=False,
+            )
 
     async def _own_key_client(self, account: str, key: str, entry: dict[str, Any]) -> LLMProvider:
         """This client's twin for *account*'s own *key* (Spaces S2-04), kept
@@ -1218,28 +1241,12 @@ class LLMProvider:
         # egress proxy IN PLACE (``_sync_gateway``), and a comparison with
         # that same object then saw no change (the review of S2-04: her key
         # went to the install's LiteLLM proxy).
-        from kazma_core.providers import is_vertex_key
-
         direct = str(getattr(self, "_direct_base_url", "") or self.config.base_url or "")
         config = replace(self.config, api_key=key, key_switch=None, base_url=direct, extra_headers={})
-        # The install's row still holds the install's key. For Agent
-        # Platform that row's key would replace hers, and a blank project
-        # would be filled from the owner's VERTEX_* environment. Her key
-        # goes on a copy, and that copy does not read the environment.
-        built_from: dict[str, Any] = entry
-        if is_vertex_key(entry):
-            built_from = dict(entry)
-            built_from["api_key"] = key
-            built_from["_vertex_environment"] = False
-        twin = build_client(str(getattr(self, "provider_name", "") or ""), config, built_from)
+        twin = build_client(str(getattr(self, "provider_name", "") or ""), config, entry)
         twin._egress_frozen = True
         twin._via_gateway = False
-        if is_vertex_key(entry):
-            # Her address is the row's project, not the install client's
-            # (that one may have been filled from the owner's environment).
-            if str(twin.config.api_key or "") != key:
-                twin.reconfigure(api_key=key)
-        elif str(twin.config.base_url or "") != direct or str(twin.config.api_key or "") != key:
+        if str(twin.config.base_url or "") != direct or str(twin.config.api_key or "") != key:
             # Its constructor routed it through the egress proxy: back to the
             # provider's own address, with her key.
             twin.reconfigure(base_url=direct, api_key=key)

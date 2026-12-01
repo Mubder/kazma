@@ -110,6 +110,15 @@ def field_problems(entry: dict[str, Any], stored: dict[str, Any] | None = None) 
     if form != "google" or _is_vertex(entry, form):
         for field, required in FORM_FIELDS.get(form, ()):
             judge(field, required)
+    if form == "vertex_key" and not any(p["field"] == "location" for p in problems):
+        # Agent Platform's address takes ``global`` or one region: a
+        # multi-region (``us``, ``eu``) is served on another host.
+        from kazma_core.providers import vertex_key_location_ok
+
+        location = str(entry.get("location") or "").strip()
+        changed = not stored or location != str(stored.get("location") or "").strip()
+        if location and changed and not vertex_key_location_ok(location):
+            problems.append({"field": "location", "code": "malformed"})
     base = str(entry.get("base_url") or "").strip()
     if base and base != str(stored.get("base_url") or "").strip() and not _named_address(base):
         problems.append({"field": "base_url", "code": "malformed"})

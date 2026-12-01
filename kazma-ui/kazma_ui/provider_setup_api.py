@@ -92,6 +92,8 @@ def _look(req: _SetupLook) -> dict[str, Any]:
     preset = req.preset.strip().lower()
     entry = req.model_dump(exclude={"endpoint", "values"})
     entry["preset"] = preset
+    # Agent Platform's address from what was typed alone: the owner's
+    # VERTEX_* is never shown to the page, nor posted back with a save.
     prepare_vertex_key_entry(entry)
     if any(eid == req.endpoint for eid, _url in ENDPOINTS.get(preset, ())):
         try:
