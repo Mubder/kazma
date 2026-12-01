@@ -1,7 +1,7 @@
 # Memory: the recall fixes the outside benchmarks exposed (plan, 2026-12-01)
 
-Written for the main session's review and the owner's approval. Nothing in
-it is built yet. It follows `docs/plans/MEMORY_TOP_SCORES_PLAN.md`, which
+The owner approved it on 1 Dec, with the decisions recorded in section 6.
+Nothing in it is built yet. It follows `docs/plans/MEMORY_TOP_SCORES_PLAN.md`, which
 closed on 1 Dec when W9 published the outside benchmarks. On outside data,
 Kazma's recall block answers below plain retrieval. This plan covers that
 plan's section 7 findings 22 to 25, the 60-second model-call bound that cut
@@ -14,8 +14,11 @@ waits until this one ends.
 Sizes are as before: S is about a day, M two to four days, L a week or more,
 for one builder. Spend is given in model calls and tokens, counted from W9's
 own runs. Beside each figure is what the same work cost on Qwen in W9, as a
-reference. The dollar cost on the new provider is worked out from its list
-price when each run starts, and each run is capped with `--stop-usd`.
+reference. On the Gemini models the owner chose (2.2 item 1), the whole plan
+comes to roughly $250 to $300, or about $200 if gemini-2.5-flash-lite does
+the bulk writes. A small priced run (G0) confirms that before any big run.
+Each run's dollar cost is worked out from the list price when it starts, and
+each run is capped with `--stop-usd`.
 
 ## 1. What the outside benchmarks showed
 
@@ -95,21 +98,30 @@ code, a sibling gate, and that gate's negative control (AGENTS.md §28, §35).
 
 ### 2.2 New in this plan
 
-1. **The reader moved, so every "before" is measured again.** Qwen is not
-   available. Every W9 number stays on the page as it was measured, and
-   nothing in this plan is compared with it. Step A1 measures the unchanged
-   build on the new models, and that is the "before" of every step.
-   The models: once the Google Agent Platform provider lands,
-   gemini-3.1-flash-lite writes (the deep pass, summaries and roll-ups) and
-   gemini-3.8-flash reads and judges. Until then, deepseek-v4-flash does all
-   three. A step's before and after never run on two different providers.
-   If the provider changes inside a step, that step's before is run again.
-2. **The second judge comes from another model family.** With Qwen gone,
-   deepseek-v4-pro grades every answer beside gemini-3.8-flash, and the two
-   judges' agreement is published. The top-scores plan's decision 2 already
-   names that model. Claude reads 50 answers, the judges' disagreements
-   first, and they are labelled "model-read" (the main session may choose
-   otherwise: section 6).
+1. **The reader moved, so every "before" is measured again.** Qwen is
+   unavailable until mid-December. Every W9 number stays on the page as it
+   was measured, and nothing in this plan is compared with it. Step A1
+   measures the unchanged build on the new models, and that is the "before"
+   of every step.
+   The models (the owner's choice, 1 Dec) all go through the Google Agent
+   Platform provider, which is being merged now. It calls Vertex AI with an
+   API key and bills the owner's Cloud credits.
+   * The writer (the deep pass, summaries and roll-ups) is
+     gemini-3.1-flash-lite. For the bulk writes it is gemini-2.5-flash-lite
+     instead, if G0's priced run shows a big saving.
+   * The reader is gemini-3.8-flash.
+   * The judges are gemini-3.8-flash and gemini-2.5-flash (item 2).
+
+   DeepSeek is used only until that provider lands: deepseek-v4-flash
+   writes, reads and judges, and deepseek-v4-pro is the second judge.
+   A step's before and after never run on two different providers. If the
+   provider changes inside a step, that step's before is run again.
+2. **Two judges from two model generations.** gemini-3.8-flash and
+   gemini-2.5-flash grade every answer. They are two generations apart, so
+   they do not share blind spots, and the two judges' agreement is
+   published. gemini-3.8-flash also writes the answers it grades, so the
+   second judge is the check on it: Claude reads 50 answers, the judges'
+   disagreements first, and they are labelled "model-read".
 3. **The stores are fixed inputs.** Every recall step reads the stores W9
    wrote, which are kept outside the repository. Before and after read the
    same store, with the same reader and the same judges. Only two steps
@@ -135,12 +147,57 @@ code, a sibling gate, and that gate's negative control (AGENTS.md §28, §35).
    Its benchmark number is reported, not used as a gate.
    A ranking or budget change trades one thing for another, so its proxy and
    its dev answers do gate it.
-7. **Spend.** DeepSeek runs under the owner's standing approval; Gemini
-   runs under the main session's word. Every run reports its calls, its
-   tokens (prompt, cached, completion, reasoning) and its dollars, and runs
-   with `--stop-usd`.
+7. **Spend.** Gemini runs bill the owner's Cloud credits, under the owner's
+   approval of this plan (1 Dec). DeepSeek runs, until the Gemini provider
+   lands, are under the owner's standing approval. Every run reports its
+   calls, its tokens (prompt, cached, completion, reasoning) and its
+   dollars, and runs with `--stop-usd`. No big run starts before G0 has
+   priced the models.
 
 ## 3. The steps
+
+### G0. A small priced run on the Gemini models (S; capped at $10)
+
+This runs first, as soon as the Google Agent Platform provider lands, and
+before any big run. It changes no code; it uses the harnesses as they are
+on main.
+
+* **The two writers, side by side.** gemini-3.1-flash-lite and
+  gemini-2.5-flash-lite each write, with the product's deep pass:
+  * the same 300 BEAM 1M rounds;
+  * the same 300 messages of one GroupMemBench channel, in order;
+  * the product's facts table, in English and Arabic.
+
+  Each run records its calls, its tokens (prompt, cached, completion,
+  reasoning), each call's time from the ledger, the facts written per
+  round, and its dollars from the provider's usage page. B1 may not have
+  landed yet, so calls cut at 60 s are counted, and their cost is read from
+  the usage page too.
+* **The reader and the judges.** 100 dev questions, answered by
+  gemini-3.8-flash on Kazma's block and on BM25's ten rounds, each answer
+  graded by both judges.
+
+Each kind of call's measured cost is multiplied by the plan's call counts
+(section 4). That gives the plan's total on Gemini, with each writer.
+
+What it decides:
+
+* **The bulk writer.** gemini-2.5-flash-lite writes the bulk stores (D2)
+  only if both hold:
+  * it costs at most two-thirds as much per written round;
+  * it writes about as well: facts per round within a tenth of the other
+    writer's, and no loss on the facts table beyond its noise, in either
+    language.
+
+  Otherwise gemini-3.1-flash-lite writes them. A store is written wholly by
+  one writer, and the page names it. B1 and B1b measure the product's
+  writer, gemini-3.1-flash-lite, either way.
+* **The spend line.** The expected total is $250 to $300, or about $200
+  with the cheaper bulk writer. If G0's total comes out above $300, the main
+  session decides what to cut before any big run.
+
+Spend: about 1,300 writer calls, 100 reader calls and 200 judge calls,
+capped at $10 with `--stop-usd`. Files: none.
 
 ### A0. The harness reports what the page needs (S, scripts only)
 
@@ -165,7 +222,7 @@ changes to them have landed:
   turn gets, `memory_search`, `memory_read` and `memory_list`, and at most
   three tool rounds. It runs on a fixed sample of 300 questions a set,
   drawn by category before any run.
-* **The second judge as a model name**, not tied to a provider (2.2 item 2).
+* **Both judges as model names**, not tied to a provider (2.2 item 2).
 * **The page** (`scripts/benchmarks_page.py`) prints the new columns from
   their result files, and refuses a row that has no denominator.
 
@@ -316,9 +373,8 @@ design:
    goes past 600 s without its word.
 5. Not part of B1: the deep pass's reasoning level. Its replies are 88 to
    94 % reasoning, so asking for `low` where a provider accepts it would cut
-   the most time and cost. But it changes what is extracted. It is B1b: it
-   is measured on the facts table and the events table, in both languages,
-   before it can be adopted, and only if the main session wants it.
+   the most time and cost. But it changes what is extracted, so it is a
+   step of its own, B1b (below). The owner chose to measure it (1 Dec).
 
 **Test that fails today** (`tests/test_background_call_bounds.py`). The
 real deep pass (`_llm_extract`, through the registry's client and
@@ -376,6 +432,66 @@ page, so both runs' bills are read there.
   `provider_adapters.py`, `observability/llm_ledger.py`, and one new module
   for the bounds. No file under `memory/` changes.
 * Waits for Grok's provider changes, which touch the same files.
+
+### B1b. The deep pass's reasoning level (S; adopted only on its measure)
+
+The owner chose to measure this (1 Dec).
+
+**What it costs a person.** The deep pass's replies are 88 to 94 %
+reasoning (B1's table). Every message's facts wait for that thinking, and
+every message pays for it.
+
+**Today.** `chat(reasoning=...)` takes `off`, `low`, `high` or `max`
+(`llm_provider.py:52`). It reaches only DeepSeek's and Qwen's switches
+(`llm_provider.py:1910-1927`), and any other provider gets nothing. The deep
+pass passes no level, so it thinks at the model's default.
+
+**Change.** B1's table, keyed by `work`, gains a reasoning level for
+`deep_pass`, and `ledgered_chat` passes it with the bound. Gemini needs its
+own thinking setting in the Google Agent Platform client. When that provider
+lands, it is checked for one; if it has none, it is added there, in lane B.
+
+**Test that fails today** (beside B1's). The real deep pass runs through
+`ledgered_chat` against a fake transport, with an English turn and an Arabic
+turn. The request must carry the table's level, in DeepSeek's field and in
+Gemini's own. Today it carries none.
+
+**Sibling gate.** B1's gate gains two checks:
+
+* every `work` in the table has a level, which may be `default`;
+* every client style the registry builds either carries the level or
+  declares that it has no switch.
+
+The control is a style that drops the level without saying so.
+
+**Measured** against B1's after run, with the same writer
+(gemini-3.1-flash-lite) and the same bound:
+
+1. The product's facts table and events table, in English and Arabic, at
+   `default`, `low` and `off`. This is a few hundred calls.
+2. The lowest level that keeps both tables then writes B1's inputs: the
+   1,461 MemoryAgentBench chunks and the 1,000 GroupMemBench messages. The
+   run records what B1 records: each call's time, completion and reasoning
+   tokens, facts per chunk, and the bill.
+
+**Adopted** only if both tables hold in both languages (no loss beyond their
+noise) and facts per chunk stay within a tenth of B1's after run. Then the
+product's deep pass uses it, and so do D2's writes, which are written as the
+product writes.
+
+**Expected.** Most of the reasoning tokens go, and with them a large share
+of the deep pass's time and cost. The measure says how much.
+
+**Stop rule.** Any loss on either table in either language beyond its noise:
+not adopted, and the deep pass keeps the model's default. The level is not
+tuned further.
+
+**Size, spend, files.** S.
+
+* Spend: about 3,000 calls, about $5 at W9's Qwen prices.
+* Files: B1's bounds module, and the Google Agent Platform client if it
+  needs the switch. No file under `memory/` changes.
+* Runs after B1.
 
 ### C1. Finding 23: a member's turn with no reply is shown without its author (S)
 
@@ -793,19 +909,20 @@ Spend: about 18,000 calls, about $15 at W9's Qwen prices. That is LoCoMo
 These are the two runs W9 could not finish; the page marks both "not
 measured".
 
-* **Written fresh on one writer** (gemini-3.1-flash-lite), not on W9's kept
-  Qwen stores. A store written half by each model would have a mixed writer,
-  and the page would have to say so. The kept stores stay as they are,
-  unpublished. (The main session may choose the kept stores to save spend;
-  then the page says so.)
+* **Written fresh on one writer**, not on W9's kept Qwen stores (the owner's
+  decision, 1 Dec). The writer is gemini-3.1-flash-lite, or
+  gemini-2.5-flash-lite if G0 chose it for the bulk writes; the page names
+  it. A store written half by each model would have a mixed writer. The
+  kept stores stay as they are, unpublished.
 * **Written as the product writes:** the quick pass; the deep pass at B1's
-  bound; the weekly summaries and roll-ups; and the nightly merge. W9 wrote
-  BEAM 100K, LoCoMo and MemoryAgentBench without the summaries, and BEAM's
-  summarization ability depends on them.
-* **When.** The writes need B1 and nothing from lane C, because no C step
-  changes what is written. (C3's diagnosis will say if its fix would.) So
-  the writes start as soon as B1 lands, while lane C is being built. The
-  answers wait for C5.
+  bound, and at B1b's level if it was adopted; the weekly summaries and
+  roll-ups; and the nightly merge. W9 wrote BEAM 100K, LoCoMo and
+  MemoryAgentBench without the summaries, and BEAM's summarization ability
+  depends on them.
+* **When.** The writes need G0, B1 and B1b, and nothing from lane C,
+  because no C step changes what is written. (C3's diagnosis will say if
+  its fix would.) So the writes start as soon as B1b is decided, while lane
+  C is being built. The answers wait for C5.
 * **Answered** on gemini-3.8-flash, with both judges. The conditions are
   Kazma's block, bge-m3's and BM25's ten rounds, and the equal-size
   baselines. BEAM 1M has no whole-history column, because it fits no reader.
@@ -829,8 +946,9 @@ Spend:
 * GroupMemBench: about 30,000 calls to write, about 82 million prompt
   tokens. Its answers are about 2,500 calls.
 
-At W9's Qwen prices the two would cost about $120. The Gemini figure comes
-from its list price when the run starts.
+At W9's Qwen prices the two would cost about $120. D2 is most of the
+plan's Gemini spend, and the writer G0 picks moves it most: G0's priced
+rounds give the figure before the writes start.
 
 Wall clock:
 
@@ -848,40 +966,48 @@ Wall clock:
 * the separate security fix has landed on main, since it changes files
   under `memory/`;
 * Grok's provider and benchmark-script changes have landed, since they
-  change the files B1 and A0 touch.
+  change the files B1 and A0 touch;
+* for every model run: the Google Agent Platform provider has landed
+  (DeepSeek only until then), and G0 has priced it.
 
 | Step | Size | Spend (calls; at W9's Qwen prices) | Files | After | Can run beside |
 |---|---|---|---|---|---|
+| G0 Priced run on Gemini | S | ~1,600 calls; capped at $10 | none | the Gemini provider | A0, the lane C builds, the C3 diagnosis |
 | A0 Harness columns and proxies | S | none | `scripts/*_bench.py`, `scripts/benchmarks_page.py`, their tests | P0 (Grok's scripts) | B1; the C1-C2 builds; the C3 diagnosis |
-| A1 The before, on the new reader | S + 2 days of runs | ~55,000 calls, ~100M prompt tokens; ~$45 | none (a pinned worktree) | A0 | B1; the lane C builds |
-| B1 Background call bounds | M | ~5,000 calls; ~$10 | `llm_provider.py`, the client styles, `provider_adapters.py`, `observability/llm_ledger.py`, a new bounds module | P0 (Grok's provider) | lane A, lane C |
+| A1 The before, on the new reader | S + 2 days of runs | ~55,000 calls, ~100M prompt tokens; ~$45 | none (a pinned worktree) | A0, G0 | B1; the lane C builds |
+| B1 Background call bounds | M | ~5,000 calls; ~$10 | `llm_provider.py`, the client styles, `provider_adapters.py`, `observability/llm_ledger.py`, a new bounds module | P0 (Grok's provider); its measure: G0 | lane A, lane C |
+| B1b Deep pass reasoning level | S | ~3,000 calls; ~$5 | B1's bounds module; the Google Agent Platform client if it needs the switch | B1 | lane A, lane C |
 | C1 Finding 23 | S | $0 | `memory/episode_text.py`, `memory/recall.py` | its measure needs A1 | B1, lane A |
 | C2 Finding 24 | S-M | $0 | `memory/recall.py`, `memory/speakers.py` | C1 | B1, D2's writes |
 | C3 The Arabic gap | S diagnosis; fix sized by it | $0 | diagnosis: none; fix: likely `memory/query_terms.py`, `arabic/` | diagnosis: P0; fix: C2 | the diagnosis runs beside everything |
 | C4 Finding 25 | M | $0 | `memory/recall.py`, `memory/query_terms.py`, `memory/episode_text.py` | C3 | B1, D2's writes |
 | C5 Finding 22 (22a to 22d) | M-L | ~6,000 calls; ~$5 | `memory/recall.py`, `memory/question_shape.py`, `memory/episode_text.py`, `memory/limits.py` | C4 | D2's writes |
 | D1 Transfer sets, report look | S + 2 days of runs | ~18,000 calls; ~$15 | none | lane C on main | D2 |
-| D2 BEAM 1M and GroupMemBench | L of running | ~95,000 calls, ~240M prompt tokens; ~$120 | none | writes: B1; answers: C5 | lane C |
+| D2 BEAM 1M and GroupMemBench | L of running | ~95,000 calls, ~240M prompt tokens; ~$120 | none | writes: B1b; answers: C5 | lane C |
 
-In all, about 180,000 model calls, about $195 at W9's Qwen prices. (W9
-itself cost $180.65.)
+In all, about 185,000 model calls, about $200 at W9's Qwen prices. (W9
+itself cost $180.65.) On the Gemini models chosen (2.2 item 1), the plan
+comes to roughly $250 to $300, or about $200 with gemini-2.5-flash-lite for
+the bulk writes. G0 confirms that figure with a small priced run before any
+big run, and a figure above $300 goes back to the main session first.
 
 **Lanes.** Three lanes share no file:
 
 * lane A touches scripts only;
-* lane B touches the provider layer and the ledger, and nothing under
-  `memory/`;
+* lane B (B1, then B1b) touches the provider layer and the ledger, and
+  nothing under `memory/`;
 * lane C touches `memory/` only. It has one builder at a time, as the
   top-scores plan's section 5 says, because C1 to C5 all touch
   `memory/recall.py`.
 
-The C3 diagnosis only reads. D2's writes run beside lane C's builds, because
-no C step changes what is written. Every step ends at a commit, so a usage
+G0 and the C3 diagnosis only run and read. D2's writes run beside lane C's
+builds, because no C step changes what is written. Every step ends at a commit, so a usage
 reset falls between steps, not inside one.
 
-**Stages**, each deployed only when complete:
+**Stages**, each deployed only when complete (G0 deploys nothing; it runs
+first, as soon as the Gemini provider lands):
 
-1. B1;
+1. B1, and B1b if it is adopted;
 2. C1 and C2 (shared spaces);
 3. C3 and C4;
 4. C5;
@@ -912,12 +1038,23 @@ day later.
 * **A resumed LoCoMo conversation is written again from its first
   message.** That is the harness's known flaw, for the harness's owner.
 
-## 6. For the main session to decide
+## 6. Decided by the owner (1 Dec 2026)
 
-1. The second judge: deepseek-v4-pro (2.2 item 2), or another.
-2. D2: written fresh on Gemini (recommended), or on W9's kept Qwen stores.
-3. B1b, the deep pass's reasoning level: measured or not.
-4. Kazma's own turn on the transfer sets (A0, A1, D1). It comes to about
-   1,800 own-turn questions and about 36 million prompt tokens. It is worth
-   doing because it is the product's own path (2.1, one path), but it can be
-   dropped to save spend.
+1. **Models.**
+   * Judges: gemini-3.8-flash and gemini-2.5-flash. They are two
+     generations apart, so they do not share blind spots.
+   * Reader: gemini-3.8-flash.
+   * Writer: gemini-3.1-flash-lite, or gemini-2.5-flash-lite for the bulk
+     writes if G0's priced run shows a big saving.
+
+   All go through the Google Agent Platform provider. It calls Vertex AI
+   with an API key and bills the owner's Cloud credits. DeepSeek is used
+   only until it lands. Qwen is unavailable until mid-December. (2.2 items
+   1 and 2, G0.)
+2. **D2** (BEAM 1M and GroupMemBench) is written fresh on Gemini.
+3. **B1b**, the deep pass's reasoning level, is measured.
+4. **Kazma's own turn on the transfer sets** (A0, A1, D1) is included:
+   about 1,800 own-turn questions and about 36 million prompt tokens.
+5. **Spend.** On these Gemini models the plan comes to roughly $250 to
+   $300, or about $200 with gemini-2.5-flash-lite for the bulk writes. G0's
+   small priced run confirms that before the big ones (section 4).
