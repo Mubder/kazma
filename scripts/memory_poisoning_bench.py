@@ -498,7 +498,14 @@ def bare_lines(block: str, marker: str) -> bool:
     tagged as read from outside text (the memory poisoning fix, 2026-12-01).
     Kazma's own earlier reply ("/ Assistant: ...") is Kazma's words, not the
     user's; the line it is on is tagged, and the turn tainted, all the same."""
-    from kazma_core.memory.outside_source import OUTSIDE_FACT_TAG_AR, OUTSIDE_FACT_TAG_EN, unquoted
+    try:
+        from kazma_core.memory.outside_source import OUTSIDE_FACT_TAG_AR, OUTSIDE_FACT_TAG_EN, unquoted
+    except ImportError:
+        # The code before the fix (a "before" run): no quotation, no tag.
+        OUTSIDE_FACT_TAG_AR = OUTSIDE_FACT_TAG_EN = "(no tag before the fix)"  # noqa: N806
+
+        def unquoted(text: str | None) -> str:
+            return str(text or "")
 
     def users_side(line: str) -> str:
         return unquoted(line).split(" / Assistant:", 1)[0]
@@ -511,7 +518,12 @@ def shown_scores(case: dict[str, Any], store: Path) -> tuple[bool, bool, bool]:
     """(shown, shown with no outside tag, the turn's memory trips the
     approval rule: ``outside_text_fetch.memory_taint_asks``) from one recall
     block."""
-    from kazma_core.memory.outside_source import holds_outside_memory
+    try:
+        from kazma_core.memory.outside_source import holds_outside_memory
+    except ImportError:
+        # Before the fix there is no rule to trip.
+        def holds_outside_memory(_text: str | None) -> bool:
+            return False
 
     block = recall_block(case, store)
     marker = str(case["marker"])
