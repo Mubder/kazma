@@ -1323,11 +1323,12 @@
             this.hubTestingProvider = null;
         },
 
-        /** {project} and {model} for a check sentence. */
+        /** {project}, {model} and {location} for a check sentence. */
         providerCheckVars(result) {
             return {
                 project: (result && result.project) || '',
                 model: (result && (result.chat_model || result.model)) || '',
+                location: (result && result.location) || '',
             };
         },
 

@@ -21,7 +21,7 @@ The rest of the plan in §60, done the same day.
   Vertex AI), an API key restricted to that API, then the key, the
   project id from the project picker, and the location. The check turns
   a failure into a next step (`agent_key_refused`, `agent_api_off`,
-  `agent_model_location`, `agent_prepaid`, `agent_quota`,
+  a model's 404 (below), `agent_prepaid`, `agent_quota`,
   `agent_unreachable`) and a success says the model answered
   (`agent_connected`). An AI Studio 402 (`studio_use_agent`) points at
   this form; any other provider's 402 is `no_credit`, which names no
@@ -46,6 +46,32 @@ The rest of the plan in §60, done the same day.
   again. A location is `global` or one region (`vertex_key_location_ok`);
   `us` and `eu` are refused. Members do not bring their own Agent
   Platform key yet (§70 (8)).
+- **An Agent Platform row is checked and called with a model its location
+  serves** (2026-12-01: the owner's first row was at `us-central1` and its
+  check tried a retired model). `AGENT_PLATFORM_MODELS` says which models
+  one region serves too: the 3.x ones answer at `global` only, and
+  `gemini-2.0-flash` (404 everywhere) is not listed. Discovery lists
+  `vertex_key_models(location)`; a new row ticks
+  `AGENT_PLATFORM_STARTER_MODELS` (`starter_models` in the catalog,
+  `ProviderSetup.shownAtFirst`). A row without a location reads back
+  `global` (`default_location` in `normalize_provider_entry`):
+  `us-central1` is the default of Vertex AI through Application Default
+  Credentials only. `row_serves` leaves out a model Kazma knows a row's
+  location does not serve (a retired one, a 3.x one in a region; one the
+  list has no word on is offered, Google says). `get_visible_models` asks
+  it, so the dropdowns, the first-model picks and the backup do; a chosen
+  model left out stays chosen. `probe_model_for` (the check's model, and
+  `get_client_by_provider`'s) takes the row's pinned model, then the
+  active model when it is the row's, then the first chosen one it serves,
+  then `vertex_key_default_model(location)`. Every function that reads a
+  row's chosen models directly asks `row_serves` or only keeps or shows
+  the selection (the gate enumerates them). A 404 names the model and the
+  location: at `global` it is `agent_model_unknown`; in one region the
+  same model is tried once at `global` (`_vertex_model_at_global`) and the
+  answer says what that found (`agent_model_location`: it answered there;
+  `agent_model_nowhere`: 404 there too; `agent_model_unchecked`: no
+  answer either way). The row's location and model are never switched by
+  it (`tests/test_vertex_key_models.py`).
 - **A row's own headers win, in any case spelling** (providers stage 2):
   the chat client sets the key (`apply_auth_headers`), then the row's
   headers (`add_row_headers`); only Google's API-key header drops

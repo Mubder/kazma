@@ -26,7 +26,9 @@ The same steps are on the provider form (Settings, then Providers, then the Agen
 
    [APIs & Services, Credentials](https://console.cloud.google.com/apis/credentials)
 
-4. Paste the key, the project ID from the project picker, and the location. The location defaults to global. A region such as `europe-west1` also works; a multi-region such as `us` or `eu` does not.
+4. Paste the key, the project ID from the project picker, and the location. The location defaults to global. The 3.x models answer only at global: in one region, such as us-central1, Kazma lists only the 2.5 models.
+
+   A region such as `europe-west1` works; a multi-region such as `us` or `eu` does not.
 
 ## What Kazma does with the key
 
@@ -37,6 +39,10 @@ An AI Studio key from aistudio.google.com is billed as prepaid. It belongs in th
 ## After you save
 
 Kazma sends one short message. When it works, the check says the model answered. When it does not, the check says the next step: a new key, the API turned on for your project, location `global`, a Cloud Console key instead of an AI Studio key, a wait for quota, or that Google could not be reached. The key is never shown in that sentence.
+
+A new provider starts with three models chosen: `google/gemini-3.1-flash-lite`, `google/gemini-3.8-flash` and `google/gemini-2.5-flash-lite`. `gemini-2.0-flash` is not listed: Google answers 404 for it at global and in us-central1.
+
+The check tries the model the provider will be called with: the one in use, else the first chosen model its location serves. When Google answers that a model is not there (HTTP 404), the check names that model. In one region it tries the same model once at global, and says whether it answered there. It changes neither the location nor the model.
 
 The key is kept with the project and the location it was saved for. If you change the project or the location, enter the key again.
 

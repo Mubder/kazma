@@ -1063,14 +1063,15 @@ class ModelRegistry:
 
         # Agent Platform has no /models endpoint. The built-in list, prefixed
         # once, is the answer — even when the row already has an address.
-        # Never GET generativelanguage for this preset.
+        # Never GET generativelanguage for this preset. A row in one region
+        # lists only what that region serves (the 3.x models are global's).
         discover_preset = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
         from kazma_core.providers import is_vertex_key
 
         if is_vertex_key(discover_preset):
             from kazma_core.providers import vertex_key_models
 
-            ids = vertex_key_models()
+            ids = vertex_key_models(str(provider_entry.get("location") or ""))
             keep(ids)
             return DiscoveryResult(True, list(ids), source="built_in")
 
@@ -1531,26 +1532,41 @@ class ModelRegistry:
         no model at all and then report the provider as "chat failing" -- a
         verdict about the provider, caused entirely by the check.
 
-        Order: the row's pinned model, then what the operator ticked, then
+        Order: the row's pinned model, then the active model when it is this
+        provider's (what chat sends it), then what the operator ticked, then
         what is visible in the dropdowns, then anything discovered or listed
-        manually.
+        manually. The same answer builds this provider's client
+        (:meth:`get_client_by_provider`), so the check tries the model the
+        row is called with.
+
+        A Google Agent Platform row skips a model its location does not
+        serve (a retired one, a 3.x model in one region) and, when nothing
+        chosen is served, answers its location's default: on 2026-12-01 a
+        row's first ticked model, ``gemini-2.0-flash`` (retired), was the
+        one checked, and the row was reported broken while the models it
+        would use answered.
         """
         entry = self.get_provider(name) or {}
         from kazma_core.models.modality import is_speech_model
+        from kazma_core.providers import is_vertex_key, row_serves, vertex_key_default_model
 
         pinned = str(entry.get("model") or "").strip()
         if pinned and not is_speech_model(pinned):
             return pinned
+        active = self._active_model_if_owned_by(name)
         for candidates in (
+            [active],
             self.get_selected_models(name),
             self.get_visible_models(name),
             self.get_discovered_models(name),
             entry.get("models") or [],
         ):
             for candidate in candidates or []:
-                text = str(candidate).strip()
-                if text and not is_speech_model(text):
+                text = str(candidate or "").strip()
+                if text and not is_speech_model(text) and row_serves(entry, text):
                     return text
+        if is_vertex_key(entry):
+            return vertex_key_default_model(str(entry.get("location") or ""))
         return ""
 
     def stored_key_is_undecryptable(self, name: str) -> bool:
@@ -1819,9 +1835,18 @@ class ModelRegistry:
         If the user has explicitly selected models, returns only those
         (chat models only). Speech/STT/TTS ids never appear as chat models.
         Otherwise returns discovered + manual chat models.
+
+        A model the row is known not to be served with is left out
+        (``providers.row_serves``: a retired Google Agent Platform model, a
+        ``global``-only one on a row in one region). It stays chosen: the
+        selection is not changed, it is only not offered, so no reader of
+        this list -- a dropdown, the first-model picks, the backup -- sends
+        a call Google answers 404.
         """
         from kazma_core.models.modality import chat_models
+        from kazma_core.providers import row_serves
 
+        provider = self.get_provider(provider_name)
         clean = (provider_name or "").strip()
         if clean:
             raw = self._config_store.get(f"providers.{clean}.selected_models", None)
@@ -1834,12 +1859,11 @@ class ModelRegistry:
                 if isinstance(raw, list):
                     selected = chat_models(str(m) for m in raw)
                     if selected:
-                        return selected
+                        return [m for m in selected if row_serves(provider, m)]
 
         discovered = self.get_discovered_models(provider_name)
-        provider = self.get_provider(provider_name)
         manual = self._normalize_models(provider.get("models", [])) if provider else []
-        return chat_models(sorted(set(discovered) | set(manual)))
+        return [m for m in chat_models(sorted(set(discovered) | set(manual))) if row_serves(provider, m)]
 
     # ── Saved model profiles ───────────────────────────────────────
 
