@@ -282,6 +282,9 @@ per project/location. Hardcoded model list: `gemini-2.5-flash`,
 `gemini-2.5-pro`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`. See
 [quickstart](../guide/quickstart) for ADC setup.
 
+An API key billed to Google Cloud credits is a different preset. The steps
+are in [Use your Google Cloud credits (Agent Platform)](../guide/google-cloud-credits.md).
+
 ---
 
 ## Model details

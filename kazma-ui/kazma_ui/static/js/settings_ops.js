@@ -414,7 +414,11 @@
                 identity_unavailable: _t('settings.own_keys_unreadable', 'Your keys cannot be read right now. Try again.'),
                 vault_unavailable: _t('settings.own_keys_err_vault', "Kazma's vault is not set up, so no key can be kept."),
             };
-            return words[code] || _t('settings.own_keys_err_failed', 'The key did not work. Nothing was kept.');
+            if (words[code]) return words[code];
+            const failed = _t('settings.own_keys_err_failed', 'The key did not work. Nothing was kept.');
+            // Any other code of the provider check (no_credit...) in the
+            // check's own words, in the page's language.
+            return code ? _t('settings.provider_check.' + code, failed) : failed;
         },
 
         async saveOwnKey(p) {

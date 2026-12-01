@@ -424,7 +424,11 @@
     the person bound now (`own_keys.key_for_call`): their work in a shared
     space uses it too, nobody else's. Only a provider signed in with a plain
     key (`own_keys._takes_own_key`: a Bearer, `x-api-key` or `api-key`
-    header; not a server on this network, AWS or Google's sign-in).
+    header; not a server on this network, AWS or Google's sign-in). Not
+    Google Agent Platform's API key either (2026-12-01): that key belongs to
+    a Cloud project, only the key is kept, and the row's project is the
+    install's, so a member's key would go to the owner's project. It joins
+    when a member's project and location are kept with their key.
   - **Used at the call**: every `chat` and `chat_stream` of every provider
     class asks `LLMProvider._person_call` first -- S2-03's model check
     (`_refuse_a_model_not_allowed`), then the person's own key -- and hands

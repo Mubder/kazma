@@ -42,7 +42,7 @@ def group_of(preset_id: str, meta: dict[str, Any]) -> str:
         return "other"
     if meta.get("local"):
         return "local"
-    if meta.get("form") in ("azure", "bedrock"):
+    if meta.get("form") in ("azure", "bedrock", "vertex_key"):
         return "platform"
     return "host" if preset_id in _HOSTS else "api"
 
@@ -87,6 +87,7 @@ FORM_FIELDS: dict[str, tuple[tuple[str, bool], ...]] = {
     "azure": (("api_version", False),),
     "bedrock": (("region", True),),
     "google": (("project_id", True), ("location", True)),  # Vertex AI only
+    "vertex_key": (("project_id", True), ("location", False)),  # location defaults to global
     "key": (),
     "local": (),
 }
@@ -157,7 +158,8 @@ KEY_SHAPES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"^xai-", ("xai",)),
     (r"^pplx-", ("perplexity",)),
     (r"^AIza", ("google",)),
-    (r"^AQ\.", ("google",)),
+    # Google's newer key shape: AI Studio and Agent Platform both issue it.
+    (r"^AQ\.", ("google", "vertex_key")),
     (r"^hf_", ("huggingface",)),
     (r"^nvapi-", ("nvidia",)),
     (r"^csk-", ("cerebras",)),

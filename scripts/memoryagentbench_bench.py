@@ -29,6 +29,8 @@ normalised reply (substring exact match). No judge model::
 
     DASHSCOPE_API_KEY=... python scripts/memoryagentbench_bench.py extract --data DIR --base-url URL
     DASHSCOPE_API_KEY=... python scripts/memoryagentbench_bench.py answer --data DIR --base-url URL
+    # --provider vertex-key reads VERTEX_API_KEY, VERTEX_PROJECT_ID and VERTEX_LOCATION
+    # and does not need --base-url.
 """
 
 from __future__ import annotations
@@ -176,10 +178,13 @@ async def write_instance(inst: dict[str, Any], folder: Path, spend: Any) -> dict
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
-    key = os.environ.get(args.key_env, "")
-    if not key:
-        print(f"set {args.key_env}", file=sys.stderr)
+    endpoint = bench.open_endpoint(
+        provider=getattr(args, "provider", ""), base_url=args.base_url,
+        key_env=args.key_env, model=args.model,
+    )
+    if endpoint is None:
         return 2
+    args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
     bench._limit_cpu_threads()
     import asyncio
@@ -193,8 +198,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     for sub in ("stores", "done"):
         (folder / sub).mkdir(parents=True, exist_ok=True)
     spend = pilot.Spend(tuple(args.prices) if args.prices else None, args.stop_usd)
-    model = pilot.CachedModel(LLMProvider(LLMConfig(base_url=args.base_url, api_key=key, model=args.model)),
-                              folder / f"replies-{args.model}.jsonl", spend)
+    model = pilot.CachedModel(LLMProvider(LLMConfig(
+        base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model,
+        auth_header=endpoint.auth_header)),
+                              folder / f"replies-{bench.file_part(args.model)}.jsonl", spend)
     vectors = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                    get_embedding_model_name())
     vectors.fill([e["row"]["embed_text"] for i in items for e in history_rows(i) if e["row"]["embed_text"]])
@@ -274,10 +281,13 @@ def summarise(rows: list[dict[str, Any]], conditions: tuple[str, ...]) -> dict[s
 
 
 def _cmd_answer(args: argparse.Namespace) -> int:
-    key = os.environ.get(args.key_env, "")
-    if not key:
-        print(f"set {args.key_env}", file=sys.stderr)
+    endpoint = bench.open_endpoint(
+        provider=getattr(args, "provider", ""), base_url=args.base_url,
+        key_env=args.key_env, model=args.model,
+    )
+    if endpoint is None:
         return 2
+    args.base_url, key = endpoint.base_url, endpoint.key
     bench._private_data_folder()
     bench._limit_cpu_threads()
     from concurrent.futures import ThreadPoolExecutor
@@ -292,7 +302,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         print(f"instances not written yet: {lacking} (run extract first)", file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
-    cache_path = args.data / "cache" / f"answers-{args.model}-{args.reasoning}-{args.label}.json"
+    cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
                                     get_embedding_model_name())
@@ -310,7 +320,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                     shown[qid][f"{how}_top10"] = "\n\n".join(e["row"]["user_text"] for e in sorted(
                         top, key=lambda e: e["row"]["created_at"])) or bench.NO_MEMORIES
             print(f"  {inst['id']}: contexts built", flush=True)
-    reader = bench.Chat(model=args.model, base_url=args.base_url, key=key, reasoning=args.reasoning)
+    reader = bench.Chat(model=endpoint.model, base_url=endpoint.base_url, key=endpoint.key,
+                        reasoning=args.reasoning, headers=endpoint.headers)
     asked = {f"{i['id']}_q{n}": (i, q, i["answers"][n]) for i in items for n, q in enumerate(i["questions"])}
 
     def ask_one(qid: str, condition: str) -> None:
@@ -354,7 +365,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     out.write_text(bench.dump_result({
         "source": SOURCE, "attribution": ATTRIBUTION, "instances": len(items), "questions": len(results),
         "reader": args.model, "reader_reasoning": args.reasoning, "scored_by": "substring exact match",
-        "conditions": list(conditions), "provider": args.base_url.split("//")[-1],
+        "conditions": list(conditions), "provider": endpoint.label,
         "made_on": datetime.now(UTC).date().isoformat(), "limit": bench.LIMIT, "chunk_chars": CHUNK_CHARS,
         "written": {k: sum(int(w.get(k, 0)) for w in writes) for k in ("chunks", "deep", "deep_failed", "facts")},
         "written_with": "facts written; weekly summaries and the nightly merge not written",
@@ -374,8 +385,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("extract", "answer"):
         s = sub.add_parser(name)
         s.add_argument("--data", required=True, type=Path)
-        s.add_argument("--base-url", required=True)
+        s.add_argument("--base-url", default="")
         s.add_argument("--key-env", default="DASHSCOPE_API_KEY")
+        bench.add_bench_provider(s)
         s.add_argument("--label", default="mab-qwen")
         s.add_argument("--workers", type=int, default=8)
         if name == "extract":
