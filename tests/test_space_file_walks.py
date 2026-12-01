@@ -504,6 +504,7 @@ REVIEWED: dict[str, frozenset[str]] = {
         "kazma-core/kazma_core/backup/universal.py::list_universal_backups",
         "kazma-core/kazma_core/backup/universal.py::perform_universal_backup",
         "kazma-core/kazma_core/backup/wal_archive.py::_base_backups",
+        "kazma-core/kazma_core/backup/wal_archive.py::_newest_segment_mtime",
         "kazma-core/kazma_core/backup/wal_archive.py::_push_offsite",
         "kazma-core/kazma_core/backup/wal_archive.py::prune",
         "kazma-core/kazma_core/backup/wal_archive.py::restore_to",

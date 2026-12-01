@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
+
+- After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
+  archived time is empty while segments keep arriving in the archive
+  folder. The WAL sweep was paging `backup.wal_archive_stale` ("nothing
+  has been archived yet") from those empty statistics. When the statistics
+  are empty or were reset, it now judges from the newest finished segment's
+  modification time in the archive folder (the data folder's
+  `postgres-<major>/wal_archive`, otherwise the record's absolute path).
+  A failing archiver still pages. The page says whether it used the
+  server's statistics or the folder. The same alert key is kept.
+
 ## Memory benchmarks: W9 closed, two runs not measured (2026-12-01)
 
 - GroupMemBench (Healthcare) is not yet measured. The harness wrote 5,015
