@@ -221,9 +221,10 @@ def leave_unsummarized(tenant: str, key: str) -> None:
         conn.close()
 
 
-def nightly_merge(db: Path, first: float, now: float) -> dict[str, Any]:
-    """The nightly merge, once for each night from the history's first day
-    to *now*, until a night merges less than its most."""
+def nightly_merge(db: Path, first: float, now: float, tenant: str | None = None) -> dict[str, Any]:
+    """The nightly merge of *tenant*'s memory (LongMemEval's by default),
+    once for each night from the history's first day to *now*, until a night
+    merges less than its most."""
     from kazma_core.memory.global_reconsolidation import run_global_reconsolidation
     from kazma_core.memory.schema_v2 import ensure_primary_schema
 
@@ -234,10 +235,10 @@ def nightly_merge(db: Path, first: float, now: float) -> dict[str, Any]:
     try:
         ensure_primary_schema(conn)
         for _ in range(nights):
-            stats = run_global_reconsolidation(conn, tenant_id=bench.TENANT, **NIGHTLY)
+            stats = run_global_reconsolidation(conn, tenant_id=tenant or bench.TENANT, **NIGHTLY)
             while stats.get("has_more") and stats.get("next_partition_index") is not None:
                 more = run_global_reconsolidation(
-                    conn, tenant_id=bench.TENANT, **NIGHTLY, auto_partition=False,
+                    conn, tenant_id=tenant or bench.TENANT, **NIGHTLY, auto_partition=False,
                     partition_index=int(stats["next_partition_index"]),
                     partition_count=int(stats.get("partition_count") or 1))
                 stats = {**more, "duplicate_beliefs_merged": int(stats["duplicate_beliefs_merged"])
@@ -274,6 +275,22 @@ def _first_day(db: Path) -> float:
         conn.close()
 
 
+async def write_rest(db: Path, now: float, model: str, tenant: str | None = None,
+                     sweeps: int = SWEEPS) -> dict[str, Any] | str:
+    """The rest of what the product writes, on the store the running task
+    names (``pilot._STORE``, its primary database *db*), as of *now*: the
+    weekly summaries and roll-ups (:func:`sweep`), then the nightly merge of
+    *tenant*'s memory. The counts and what wrote each step, or why it was not
+    written. LongMemEval's stores, and BEAM's and GroupMemBench's (the
+    recall fixes plan's D2), are written by this one function."""
+    summaries = await sweep(now, model, sweeps)
+    if isinstance(summaries, str):
+        return summaries
+    merge = await asyncio.to_thread(nightly_merge, db, await asyncio.to_thread(_first_day, db), now, tenant)
+    counts = await asyncio.to_thread(summary_counts)
+    return {**counts, "merged": merge["merged"], "summaries": summaries, "merge": merge}
+
+
 async def write_question(item: dict[str, Any], facts: Path, folder: Path, model: str,
                          facts_with: dict[str, Any], sweeps: int = SWEEPS) -> dict[str, Any] | str:
     """*item*'s facts store, copied, with its summaries, roll-ups and nightly
@@ -282,15 +299,13 @@ async def write_question(item: dict[str, Any], facts: Path, folder: Path, model:
     qid = str(item["question_id"])
     db, ops = await asyncio.to_thread(_copy, facts, folder, qid)
     pilot._STORE.set((str(db), str(ops)))
-    now = bench.parse_date(item["question_date"])
-    summaries = await sweep(now, model, sweeps)
-    if isinstance(summaries, str):
-        return summaries
-    merge = await asyncio.to_thread(nightly_merge, db, await asyncio.to_thread(_first_day, db), now)
-    counts = await asyncio.to_thread(summary_counts)
-    return {**counts, "merged": merge["merged"],
+    rest = await write_rest(db, bench.parse_date(item["question_date"]), model, sweeps=sweeps)
+    if isinstance(rest, str):
+        return rest
+    counts = {k: v for k, v in rest.items() if k not in ("summaries", "merge")}
+    return {**counts,
             "written_with": {"episodes": "the harness's rounds", "facts": facts_with,
-                             "summaries": summaries, "merge": merge,
+                             "summaries": rest["summaries"], "merge": rest["merge"],
                              "at": str(item["question_date"])}}
 
 

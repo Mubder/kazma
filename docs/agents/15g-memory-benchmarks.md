@@ -663,3 +663,17 @@
   size they do not fit, the control), `tests/test_benchmarks_page.py` (a
   rate with no count refuses the page), `tests/test_longmemeval_harness.py`
   (a judge on Google's endpoint; the DeepSeek judge as the control).
+- **BEAM and GroupMemBench written as the product writes** (2026-12-02, the
+  recall fixes plan's D2). W9 wrote their facts alone; BEAM's summarization
+  ability depends on the weekly summaries. `beam_bench.py written` and
+  `groupmembench_bench.py written` add, to a copy of each facts store (BEAM:
+  each conversation's; GroupMemBench: the channel stores merged into the
+  domain's one store, in its shared space), the weekly summaries and roll-ups
+  and the nightly merge at the question's time, by the one writer
+  LongMemEval's written stores use (`longmemeval_written.write_rest`;
+  `nightly_merge` takes the store's tenant); `answer --written` reads them and
+  says so (`WRITTEN_ALL`, `summaries_written`). The harness difference is
+  LongMemEval's: everything after the facts is written at once, as after an
+  import. Gates: `tests/test_beam_bench.py` and
+  `tests/test_groupmembench_bench.py` (an ended week's summary in the written
+  store and in the asker's block; the facts store without it, the control).

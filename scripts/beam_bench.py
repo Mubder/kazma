@@ -60,6 +60,13 @@ run (``tests/fixtures/beam/turn_sample_100K.json``, ``sample``).
 --rounds N`` writes each conversation's first N rounds only (the plan's
 G0, a priced slice).
 
+**Written as the product writes** (the plan's D2): ``written`` adds, to a
+copy of each conversation's facts store, the weekly summaries and roll-ups
+and the nightly merge, with the product's own code as of the question's time
+(``longmemeval_written.write_rest``, the one writer LongMemEval's stores use
+too; as after an import, said beside every number), and ``answer
+--written`` / ``proxies --written`` read those stores.
+
 Commands::
 
     python scripts/beam_bench.py check --data DIR --tier 100K
@@ -134,6 +141,8 @@ PHRASE_WORDS = 8
 JUDGE_PROMPT_NAME = "unified_llm_judge_base_prompt"
 READER_PROMPT_NAME = "answer_generation_for_rag"
 NOT_WRITTEN = "facts written; weekly summaries and the nightly merge not written"
+WRITTEN_ALL = ("facts, the weekly summaries and roll-ups, and the nightly merge written, the last two at the "
+               "question's time as after an import (scripts/longmemeval_written.write_rest)")
 NOT_ASKED = "the whole history (the 1M tier does not fit a reader)"
 DATES = (
     "A session starts at its first time_anchor (Month-DD-YYYY, midnight UTC) on a chat message, "
@@ -437,6 +446,108 @@ def source_ids(raw: Any) -> list[int]:
 
 def work_folder(data: Path, label: str, tier: str) -> Path:
     return data / "cache" / "kazma" / f"{pilot.prompt_tag()}-{label}" / tier
+
+
+def store_folder(data: Path, label: str, tier: str, written: bool) -> Path:
+    """Where a run's stores are read: the facts stores, or the written ones."""
+    folder = work_folder(data, label, tier)
+    return folder / "written" if written else folder
+
+
+async def write_rest(conv: dict[str, Any], tier: str, folder: Path, model: str, *, index: int = 0
+                     ) -> dict[str, Any] | str:
+    """One conversation's facts store, copied to ``written/``, with the rest
+    of what the product writes as of the question's time; its counts, or why
+    it was not written."""
+    import asyncio
+
+    import longmemeval_written as written
+    from kazma_core.db.sqlite_snapshot import snapshot_copy
+
+    cid = conversation_id(conv, index)
+    name = safe_id(cid)
+    done = folder / "written" / "done" / f"conv-{name}.json"
+    if done.is_file():
+        return json.loads(done.read_text(encoding="utf-8"))
+    if not (folder / "done" / f"conv-{name}.json").is_file():
+        return f"{cid}: its facts are not written (run extract first)"
+    targets = []
+    for suffix in (".db", ".ops.db"):
+        target = folder / "written" / "stores" / f"conv-{name}{suffix}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for extra in ("", "-wal", "-shm"):
+            Path(str(target) + extra).unlink(missing_ok=True)
+        await asyncio.to_thread(snapshot_copy, folder / "stores" / f"conv-{name}{suffix}", target, read_only=True)
+        targets.append(target)
+    pilot._STORE.set((str(targets[0]), str(targets[1])))
+    rest = await written.write_rest(targets[0], asked_at(conv, tier), model, tenant_of(tier, cid))
+    if isinstance(rest, str):
+        return f"{cid}: {rest}"
+    stats = {"conv": cid, **rest}
+    done.parent.mkdir(parents=True, exist_ok=True)
+    done.write_text(json.dumps(stats, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"  conv {cid}: {({k: v for k, v in stats.items() if k not in ('summaries', 'merge')})}", flush=True)
+    return stats
+
+
+def _cmd_written(args: argparse.Namespace) -> int:
+    """The weekly summaries and roll-ups and the nightly merge, on copies of
+    the facts stores, on the writer named (D2: as the product writes)."""
+    endpoint = bench.open_endpoint(provider=getattr(args, "provider", ""), base_url=args.base_url,
+                                   key_env=args.key_env, model=args.model)
+    if endpoint is None:
+        return 2
+    bench._private_data_folder()
+    bench._limit_cpu_threads()
+    import asyncio
+    from unittest import mock
+
+    import longmemeval_written as written
+    from kazma_core.llm_provider import LLMConfig, LLMProvider
+    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
+
+    tier = _require_tier(args.tier)
+    items = load(args.data, tier)[: args.limit or None]
+    folder = work_folder(args.data, args.label, tier)
+    for sub in ("stores", "done"):
+        (folder / "written" / sub).mkdir(parents=True, exist_ok=True)
+    spend = pilot.Spend(tuple(args.prices) if args.prices else None, args.stop_usd)
+    model = pilot.CachedModel(LLMProvider(LLMConfig(
+        base_url=endpoint.base_url, api_key=endpoint.key, model=endpoint.model, auth_header=endpoint.auth_header)),
+        folder / "written" / f"replies-{bench.file_part(args.model)}.jsonl", spend)
+    embedder = pilot.PilotEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
+                                   get_embedding_model_name(), folder / "written" / "vectors-extra.npz")
+    pilot._route_memory_paths()
+    written.route_queue()
+    written.in_utc()
+
+    async def run() -> list[Any]:
+        gate = asyncio.Semaphore(args.workers)
+
+        async def one(index: int, conv: dict[str, Any]) -> Any:
+            async with gate:
+                return await write_rest(conv, tier, folder, endpoint.model, index=index)
+
+        return await asyncio.gather(*(one(i, c) for i, c in enumerate(items)))
+
+    try:
+        with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
+                written.as_the_active_model(model):
+            outcomes = asyncio.run(run())
+    except pilot.SpendLimitError as exc:
+        print(f"stopped at the spend limit: {exc}; usage this run {model.usage}", file=sys.stderr)
+        return 3
+    finally:
+        embedder.save()
+    failed = [o for o in outcomes if isinstance(o, str)]
+    for why in failed:
+        print(f"  not written: {why}", flush=True)
+    (folder / "written" / "usage.json").write_text(json.dumps({
+        "model": args.model, "this_run": model.usage, "written": len(outcomes) - len(failed),
+        "unwritten": len(failed), "usd_all_runs": round(spend.usd, 4)}, indent=1) + "\n", encoding="utf-8")
+    print("written", len(outcomes) - len(failed), "unwritten", len(failed), "usage this run", model.usage,
+          f"${spend.usd:.2f} all runs")
+    return 0 if not failed else 1
 
 
 def _seed(rows: list[dict[str, Any]], db: Path, ops: Path) -> None:
@@ -915,11 +1026,13 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     items = load(args.data, tier)[: args.limit or None]
     by_conv = {conversation_id(c, i): c for i, c in enumerate(items)}
     asked = questions(items, tier)
-    folder = work_folder(args.data, args.label, tier)
+    facts_folder = work_folder(args.data, args.label, tier)
+    folder = store_folder(args.data, args.label, tier, args.written)
     lacking = sorted({q["conv"] for q in asked
                       if not (folder / "done" / f"conv-{safe_id(q['conv'])}.json").is_file()})
     if lacking:
-        print(f"conversations not written yet: {lacking} (run extract first)", file=sys.stderr)
+        print(f"conversations not written yet: {lacking} (run extract{' and written' * args.written} first)",
+              file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
     sample = bench.turn_sample(turn_sample_path(tier)) if bench.TURN in conditions else set()
@@ -1008,8 +1121,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         results.append(row)
     writes = []
     for cid in sorted({q["conv"] for q in asked}):
-        path = folder / "done" / f"conv-{safe_id(cid)}.json"
+        path = facts_folder / "done" / f"conv-{safe_id(cid)}.json"
         writes.append(json.loads(path.read_text(encoding="utf-8")))
+    rest = [json.loads((folder / "done" / f"conv-{safe_id(cid)}.json").read_text(encoding="utf-8"))
+            for cid in sorted({q["conv"] for q in asked})] if args.written else []
     summary = summarise(results, conditions, judge2)
     summary["prompt_tokens_mean"] = {
         c: round(sum(r[f"{c}_prompt_tokens"] for r in results) / max(1, len(results))) for c in conditions
@@ -1029,7 +1144,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "judge": args.judge, "judge2": judge2, "judge_prompt": JUDGE_PROMPT_NAME, "scoring": SCORING,
         "dates": DATES, "conditions": list(conditions), "not_asked": NOT_ASKED,
         "provider": endpoint.label, "made_on": datetime.now(UTC).date().isoformat(),
-        "limit": bench.LIMIT, "written_with": NOT_WRITTEN,
+        "limit": bench.LIMIT, "written_with": WRITTEN_ALL if args.written else NOT_WRITTEN,
+        **({"summaries_written": {k: sum(int(r.get(k, 0)) for r in rest)
+                                  for k in ("weekly", "month", "project", "merged")}} if args.written else {}),
         "space": "one personal space a conversation; the user is the operator (scripts/beam_bench.py)",
         "written": {
             "rounds": sum(w.get("rounds", 0) for w in writes),
@@ -1079,11 +1196,12 @@ def _cmd_proxies(args: argparse.Namespace) -> int:
     tier = _require_tier(args.tier)
     items = load(args.data, tier)[: args.limit or None]
     asked = questions(items, tier)
-    folder = work_folder(args.data, args.label, tier)
+    folder = store_folder(args.data, args.label, tier, args.written)
     lacking = sorted({q["conv"] for q in asked
                       if not (folder / "done" / f"conv-{safe_id(q['conv'])}.json").is_file()})
     if lacking:
-        print(f"conversations not written yet: {lacking} (run extract first)", file=sys.stderr)
+        print(f"conversations not written yet: {lacking} (run extract{' and written' * args.written} first)",
+              file=sys.stderr)
         return 2
     shown, budgets, _embedder, rows = build_contexts(items, asked, folder, args.data, tier)
     results = [{"id": q["id"], "ability": q["ability"], "block_tokens": shown[q["id"]]["block_tokens"],
@@ -1134,12 +1252,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "sample", "proxies", "extract", "answer"):
+    for name in ("check", "sample", "proxies", "extract", "written", "answer"):
         command = sub.add_parser(name)
         command.add_argument("--data", required=True, type=Path, help="the folder BEAM's files were put in")
         command.add_argument("--tier", required=True, choices=TIERS)
         if name in ("check", "sample"):
             continue
+        if name in ("proxies", "answer"):
+            command.add_argument("--written", action="store_true",
+                                 help="read the stores `written` made (summaries, roll-ups, nightly merge)")
         if name == "proxies":
             command.add_argument("--label", default="qwen", help="the written run's name")
             command.add_argument("--limit", type=int, default=None, help="the first N conversations only")
@@ -1151,6 +1272,11 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--label", default="qwen", help="the written run's name")
         command.add_argument("--limit", type=int, default=None, help="the first N conversations only")
         command.add_argument("--workers", type=int, default=4)
+        if name == "written":
+            command.add_argument("--model", default="gemini-3.1-flash-lite")
+            command.add_argument("--prices", type=float, nargs=3, metavar=("HIT", "MISS", "OUT"))
+            command.add_argument("--stop-usd", type=float)
+            continue
         if name == "extract":
             command.add_argument("--model", default="qwen3.8-flash")
             command.add_argument("--prices", type=float, nargs=3, metavar=("HIT", "MISS", "OUT"))
@@ -1168,10 +1294,10 @@ def main(argv: list[str] | None = None) -> int:
             bench.add_spend_cap(command)
             command.add_argument("--out", default=None, help="the result file (default: tests/fixtures/beam/)")
     args = parser.parse_args(argv)
-    if args.cmd == "extract" and args.stop_usd is not None and not args.prices:
+    if args.cmd in ("extract", "written") and args.stop_usd is not None and not args.prices:
         parser.error("--stop-usd needs --prices")
     return {"check": _cmd_check, "sample": _cmd_sample, "proxies": _cmd_proxies, "extract": _cmd_extract,
-            "answer": _cmd_answer}[args.cmd](args)
+            "written": _cmd_written, "answer": _cmd_answer}[args.cmd](args)
 
 
 if __name__ == "__main__":

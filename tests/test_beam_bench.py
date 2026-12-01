@@ -671,3 +671,82 @@ def test_the_own_turns_sample_is_fixed_drawn_by_ability_and_holds_ids_only(beam)
     assert sample["size"] == len(set(sample["ids"])) == 300
     assert set(sample["by_category"].values()) == {30} and len(sample["by_category"]) == 10
     assert all(i.startswith("beam_100K_") for i in sample["ids"])
+
+
+# ── The recall fixes plan's D2: written as the product writes ───────────────
+
+FUNDRAISER = ["Our pottery club is planning a spring fundraiser, can you help?",
+              "For the fundraiser we want a raffle of handmade bowls.",
+              "The fundraiser raffle tickets will cost five dollars each.",
+              "We fixed the fundraiser raffle for the twentieth of May."]
+SUMMARY = {"title": "Pottery club spring fundraiser",
+           "summary": "The user's pottery club planned a spring fundraiser: a raffle of handmade bowls.",
+           "skip": False}
+
+
+class WriterModel(Model):
+    """The deep pass as :class:`Model`; a weekly summary when asked for one."""
+
+    async def chat(self, messages, **kw):
+        from kazma_core.llm_provider import LLMResponse
+
+        said = "\n".join(str(m.get("content") or "") for m in messages)
+        if "memory of one topic" in said:
+            return LLMResponse(content=json.dumps(SUMMARY), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        if "longer stretch" in said:
+            return LLMResponse(content=json.dumps({"title": "", "summary": "", "skip": True}), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        return await super().chat(messages, **kw)
+
+
+def _fundraiser() -> dict:
+    """A week of fundraiser talk (4-10 March 2024), then a later session: the
+    question is asked a day after it, so the March week has ended."""
+    first = [m for text in FUNDRAISER for m in (_message("user", text), _message("assistant", "Noted."))]
+    first[0]["time_anchor"] = "March-04-2024"
+    return {"conversation_id": "club", "chat": [first, [_message("user", "Thanks!", "April-01-2024"),
+                                                        _message("assistant", "Any time.")]]}
+
+
+def _summaries(store: Path) -> int:
+    conn = sqlite3.connect(str(store))
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM memory_summaries WHERE status = 'active'").fetchone()[0])
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
+
+
+def test_the_written_step_adds_the_weekly_summary_and_the_answer_reads_it(beam, private):
+    """D2: BEAM written as the product writes. The facts store, copied, gains
+    its ended week's summary and the nightly merge (``written``), by the one
+    writer LongMemEval's stores use; the answer reads the written store with
+    ``--written``. Control: the facts store itself holds no summary."""
+    import longmemeval_written as written
+
+    conv = _fundraiser()
+    model = WriterModel()
+    cached = beam.pilot.CachedModel(model, private / "replies.jsonl")
+    registry = type("Registry", (), {"get_client": lambda self, *_a, **_k: cached})()
+    beam.pilot._route_memory_paths()
+    with mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
+            mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+        asyncio.run(beam.write_conversation(conv, "100K", private, cached.spend))
+    written.route_queue()
+    written.in_utc()
+    with written.as_the_active_model(cached):
+        stats = asyncio.run(beam.write_rest(conv, "100K", private, "scripted"))
+    assert not isinstance(stats, str), stats
+    assert stats["weekly"] == 1 and stats["summaries"]["weeks_left"] == 0
+    facts_store = private / "stores" / "conv-club.db"
+    written_store = private / "written" / "stores" / "conv-club.db"
+    assert _summaries(written_store) == 1 and _summaries(facts_store) == 0
+    assert (private / "written" / "done" / "conv-club.json").is_file()
+    assert beam.store_folder(private.parent, "x", "100K", True).name == "written"
+    question = {"conv": "club", "question": "What did the pottery club plan for the fundraiser?",
+                "ability": "summarization"}
+    block, _shown = beam.kazma_block(question, conv, written_store, "100K")
+    assert "Pottery club spring fundraiser" in block
+    assert "Pottery club spring fundraiser" not in beam.kazma_block(question, conv, facts_store, "100K")[0]

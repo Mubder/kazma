@@ -374,3 +374,86 @@ def test_the_equal_size_baselines_read_no_more_than_kazmas_block(gmb, private):
     shown["multi_hop_1"]["bm25_p50"] = gmb.read_messages(rows)
     assert "multi_hop_1 bm25_p50" in gmb.bench.equal_size_problems(
         shown, {"p50": 5, "p95": budgets["p95"]}, gmb.read_messages)
+
+
+# ── The recall fixes plan's D2: written as the product writes ───────────────
+
+FUNDRAISER = ["Our pottery club is planning a spring fundraiser, can you help?",
+              "For the fundraiser we want a raffle of handmade bowls.",
+              "The fundraiser raffle tickets will cost five dollars each.",
+              "We fixed the fundraiser raffle for the twentieth of May."]
+SUMMARY = {"title": "Pottery club spring fundraiser",
+           "summary": "The pottery club planned a spring fundraiser: a raffle of handmade bowls.", "skip": False}
+
+
+class WriterModel(Model):
+    async def chat(self, messages, **kw):
+        from kazma_core.llm_provider import LLMResponse
+
+        said = "\n".join(str(m.get("content") or "") for m in messages)
+        if "memory of one topic" in said:
+            return LLMResponse(content=json.dumps(SUMMARY), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        if "longer stretch" in said:
+            return LLMResponse(content=json.dumps({"title": "", "summary": "", "skip": True}), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        return await super().chat(messages, **kw)
+
+
+def _club_channels() -> dict:
+    """A week of fundraiser talk in one channel (4-7 March 2024) and a later
+    message in another: the question is asked a day after it."""
+    club = [{"msg_node": f"Msg_{i}", "content": text, "author": "User_1", "role": "Nurse Leader",
+             "timestamp": f"2024-03-0{4 + i}T10:00:00", "phase_name": "Start", "topic": "Fundraiser"}
+            for i, text in enumerate(FUNDRAISER)]
+    later = [{"msg_node": "Msg_99", "content": "Thanks, all!", "author": "User_2", "role": "Nurse Leader",
+              "timestamp": "2024-04-01T10:00:00", "phase_name": "End", "topic": "Thanks"}]
+    return {"Club": club, "Later": later}
+
+
+def test_the_written_step_adds_the_weekly_summary_to_the_domain_store(gmb, private):
+    """D2: the channel stores merged into the domain's one store, which gains
+    its ended week's summary and the nightly merge (``write_domain``, by the
+    one writer LongMemEval's stores use), in the domain's shared space; the
+    asker's block shows it. Control: the merged facts store holds no summary."""
+    import longmemeval_written as written
+
+    channels = _club_channels()
+    folder = private / "club"
+    _prepare(folder)
+    cached = gmb.pilot.CachedModel(WriterModel(), folder / "replies.jsonl")
+    registry = type("Registry", (), {"get_client": lambda self, *_a, **_k: cached})()
+    gmb.pilot._route_memory_paths()
+    authors, slugs = gmb.authors_of(channels), gmb.channel_slugs(list(channels))
+
+    async def run() -> None:
+        for name, messages in channels.items():
+            await gmb.write_channel(name, messages, slugs[name], authors, folder, cached.spend)
+
+    with gmb.private_rooms(channels), mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
+            mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+        asyncio.run(run())
+    written.route_queue()
+    written.in_utc()
+    rows = gmb.history_rows(channels)
+    with gmb.private_rooms(channels), written.as_the_active_model(cached):
+        stats = gmb.write_domain(folder, [slugs[n] for n in channels], gmb.asked_at(rows), "scripted")
+    assert not isinstance(stats, str), stats
+    assert stats["weekly"] == 1
+    store = folder / "written" / "stores" / "domain.db"
+
+    def summaries(path: Path) -> int:
+        conn = sqlite3.connect(str(path))
+        try:
+            return int(conn.execute("SELECT COUNT(*) FROM memory_summaries WHERE status = 'active'").fetchone()[0])
+        except sqlite3.OperationalError:
+            return 0
+        finally:
+            conn.close()
+
+    assert summaries(store) == 1 and summaries(folder / "stores" / "domain.db") == 0
+    question = {"id": "multi_hop_9", "category": "multi_hop", "question": "What did the club plan for the fundraiser?",
+                "answer": "a raffle", "asking_user_id": "User_2"}
+    with gmb.private_rooms(channels):
+        block, _shown = gmb.kazma_block(question, store, gmb.asked_at(rows))
+    assert "Pottery club spring fundraiser" in block
