@@ -721,7 +721,15 @@ class SettingsManager:
         The embedder singleton is per-process, so the new model takes effect
         on the next server restart — saving never hot-swaps the live model
         (stamping + vector-space consistency require a clean boot).
+
+        ``{"profile": "standard" | "light"}`` saves that named model
+        (``embedding_profiles.profile_settings``): the same keys, written
+        the same way, so a profile is never a second copy of the config.
         """
+        if str(data.get("profile") or "").strip():
+            from kazma_core.memory.embedding_profiles import profile_settings
+
+            data = profile_settings(str(data["profile"]))
         provider = str(data.get("provider") or "").strip().lower()
         if provider not in ("local", "openai-compatible"):
             raise ValueError("Provider must be 'local' or 'openai-compatible'.")

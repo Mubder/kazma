@@ -188,6 +188,12 @@
             { model: 'sentence-transformers/paraphrase-multilingual-mistral', dim: 768, label: 'paraphrase-multilingual-mistral' },
             { model: 'all-MiniLM-L6-v2', dim: 384, label: 'all-MiniLM-L6-v2 — lightweight (legacy)', note: 'lightweight_legacy' },
         ],
+        // Standard / Light (embedding_profiles): the server's list with what a
+        // switch re-embeds, the machine's suggestion, and the size picked here.
+        embedderProfiles: [],
+        embedderSuggestion: null,
+        embedderProfileChoice: '',
+        embedderProfileSaving: false,
         embedderSaving: false,
         embedderRestarting: false,
         embedderRebuilding: false,

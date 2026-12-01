@@ -299,3 +299,32 @@ pinned commit without re-embedding (the vectors are that commit's). Gate:
 `snapshot_download(` call in product code and scripts names `revision=`; the
 old unpinned lines as the negative control).
 
+**Two local models by name: Standard and Light** (2026-12, the owner: "the
+one we are using right now, or a smaller one in case their PC can't handle
+this one"). `memory/embedding_profiles.py` names them: Standard is
+`embedder.DEFAULT_MODEL` (bge-m3, 1024), Light is `embedder.LIGHT_MODEL`
+(`ibm-granite/granite-embedding-97m-multilingual-r2`, 384), chosen by
+measuring five small candidates on the memory benchmarks and LongMemEval in
+English and Arabic (`docs/plans/EMBEDDER_LIGHT_2026-12.md`, with what it
+loses; `scripts/embedder_compare.py`). The rules:
+- A profile is the ordinary `embedding.*` setting (`profile_settings`,
+  written by `SettingsManager.save_embedder_settings({"profile": ...})`):
+  never a second copy of the config, never a revision written into it.
+- The Light model is pinned like bge-m3 (`LIGHT_MODEL_REVISION` in
+  `_PINNED_REVISIONS`), and loaded in float32 (`embedder._load_kwargs`): its
+  weights are stored in bfloat16, which sentence-transformers would load and
+  a CPU emulates (slower, and not the vectors measured). Every
+  `SentenceTransformer(` in product code takes `**_load_kwargs(name)`.
+- Nothing switches by itself: the default stays bge-m3, an install keeps the
+  model it has, a suggestion writes nothing. `suggest_profile` reads the
+  machine without importing torch (Light below 8.5 GB as the machine reports
+  it, or with no graphics card the embedder can use and fewer than four
+  cores) and gives a reason code each path words in English and Arabic.
+- The figures each path prints (`ram_gb`, `disk_gb`, `rebuild_s_per_1000`)
+  are the report's measured ones, read from the report by a test.
+Gates: `tests/test_embedding_profiles.py` (profile -> settings, the
+suggestion with given hardware, the page's answer writes nothing, old rows
+kept until rebuilt, the published figures), `tests/test_embedding_model_pinned.py`
+(the Light pin and number type; a load without `_load_kwargs` as the negative
+control), `tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR).
+

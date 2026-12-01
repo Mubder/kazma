@@ -80,10 +80,44 @@ DEFAULT_PROVIDER = "local"
 #: commit), so the library's own choice of file is left as it is.
 DEFAULT_MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 
+#: The Light profile's model (2026-12, the owner: setup offers "a smaller one
+#: in case their PC can't handle this one"): 97M parameters and 384
+#: dimensions against bge-m3's 568M and 1024, Apache-2.0, Arabic among its
+#: 52 languages of full support. Measured against bge-m3 on Kazma's memory
+#: benchmarks in English and Arabic, with what it loses:
+#: ``docs/plans/EMBEDDER_LIGHT_2026-12.md``. Never a default: an install uses
+#: it only when its operator chooses Light (``embedding_profiles``).
+LIGHT_MODEL = "ibm-granite/granite-embedding-97m-multilingual-r2"
+LIGHT_DIM = 384
+#: The commit measured (2026-12-01); every load, download and cache check of
+#: the Light model names it, as for ``DEFAULT_MODEL`` (§21c).
+LIGHT_MODEL_REVISION = "835ad14087e140460703cf0fae09f97d469d65c2"
+
 #: The models Kazma ships, with their pinned commits. A model the owner
 #: configured that is not here loads unpinned, unless they give a revision
 #: (``KAZMA_EMBED_REVISION`` / ``memory.embedding.revision``).
-_PINNED_REVISIONS: dict[str, str] = {DEFAULT_MODEL: DEFAULT_MODEL_REVISION}
+_PINNED_REVISIONS: dict[str, str] = {
+    DEFAULT_MODEL: DEFAULT_MODEL_REVISION,
+    LIGHT_MODEL: LIGHT_MODEL_REVISION,
+}
+
+#: The number type a shipped model is loaded in, where the library would
+#: choose another. The Light model's weights are stored in bfloat16, and
+#: sentence-transformers loads a model in the type its config names: on a
+#: CPU without bfloat16 arithmetic every number is emulated (2026-11:
+#: Qwen3-4B took 5.1 s a question in bfloat16 against 1.4 s in float32), and
+#: its vectors are not the float32 ones Kazma measured. bge-m3's weights are
+#: float32 already: its load is left as it always was.
+_LOAD_DTYPES: dict[str, str] = {LIGHT_MODEL: "float32"}
+
+
+def _load_kwargs(model_name: str) -> dict[str, Any]:
+    """The keyword arguments a shipped model is loaded with besides its
+    revision: its number type (:data:`_LOAD_DTYPES`, by name: transformers
+    reads ``"float32"`` as ``torch.float32``, and naming it here imports no
+    torch); {} for any other model, whose load stays the library's."""
+    dtype = _LOAD_DTYPES.get(str(model_name or "").strip())
+    return {"model_kwargs": {"dtype": dtype}} if dtype else {}
 
 
 def _model_revision(model_name: str, configured: str | None = None) -> str | None:
@@ -330,7 +364,8 @@ class LocalSentenceTransformerEmbedder:
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self._model_name, revision=self._revision)
+                self._model = SentenceTransformer(self._model_name, revision=self._revision,
+                                                  **_load_kwargs(self._model_name))
                 logger.info("[Embedder:local] Loaded %s (revision %s)", self._model_name,
                             self._revision or "unpinned")
             except ImportError:
@@ -733,7 +768,7 @@ def download_local_model(model_name: str = DEFAULT_MODEL) -> None:
     """
     from sentence_transformers import SentenceTransformer
 
-    SentenceTransformer(model_name, revision=_model_revision(model_name))
+    SentenceTransformer(model_name, revision=_model_revision(model_name), **_load_kwargs(model_name))
 
 
 def _model_in_hf_cache(model_name: str, revision: str | None) -> bool:

@@ -1109,8 +1109,11 @@ class SettingsRouterBuilder:
         @router.get("/api/settings/embedder")
         def api_get_embedder() -> dict[str, Any]:
             """Get embedder status: effective config, persisted override,
-            live singleton state, DB vector-space composition, presets."""
+            live singleton state, DB vector-space composition, the Standard
+            and Light profiles with what a switch re-embeds, the machine's
+            suggestion, presets."""
             from kazma_core.memory.embedder import get_embedder_status
+            from kazma_core.memory.embedding_profiles import describe_profiles, suggest_profile
             from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status
 
             status = get_embedder_status()
@@ -1121,11 +1124,14 @@ class SettingsRouterBuilder:
                 db = embedding_version_counts()
             except Exception:
                 logger.debug("[Settings] embedder version counts failed", exc_info=True)
+            config = status.get("config", {})
             return {
-                "config": status.get("config", {}),
+                "config": config,
                 "store": store,
                 "active": status.get("active"),
                 "db": db,
+                "profiles": describe_profiles(config, db),
+                "suggestion": suggest_profile(),
                 "rebuild": get_rebuild_status(),
                 "presets": [
                     {"model": "BAAI/bge-m3", "dim": 1024, "label": "BAAI/bge-m3 — multilingual (recommended)", "note": "multilingual_recommended", "multilingual": True},

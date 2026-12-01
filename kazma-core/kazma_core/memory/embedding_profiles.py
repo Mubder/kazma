@@ -1,0 +1,241 @@
+"""The two local embedding models Kazma offers by name: Standard and Light (2026-12).
+
+The owner: setup offers "the one we are using right now, or a smaller one in
+case their PC can't handle this one". A profile is a whole local
+``embedding.*`` setting -- the model and its vector size -- and nothing more:
+
+* the model's commit is the pin ``embedder._PINNED_REVISIONS`` holds for it
+  (§21c: a model Kazma ships is loaded, downloaded and checked at one commit);
+* choosing a profile writes the ordinary ``embedding.*`` keys through
+  ``SettingsManager.save_embedder_settings`` (§35: no second copy of the
+  config, and the Embedder page's custom model keeps working beside it);
+* nothing here switches a model by itself. An install keeps the model it has
+  until its operator chooses another, and then the memories are re-embedded
+  (``reembed.rebuild_embeddings`` and the repair pass): until a memory is,
+  meaning search cannot compare it and recall finds it by its words alone.
+
+The figures are measured on the CPU, not taken from a model card
+(``docs/plans/EMBEDDER_LIGHT_2026-12.md``, ``scripts/embedder_compare.py``):
+``ram_gb`` is what a process holding only the model reaches at its peak,
+the runtime included; ``disk_gb`` what downloading it puts on disk;
+``rebuild_s_per_1000`` the seconds re-embedding a thousand memories took on
+four threads of the measuring desktop (a slower PC takes longer).
+
+:func:`suggest_profile` reads the machine: Light below
+:data:`LIGHT_BELOW_RAM_GB` of memory, or with no graphics card the model can
+use and fewer than :data:`LIGHT_BELOW_CORES` processor cores; Standard
+otherwise. It says why in a reason code the setup paths put in words, in
+English and in Arabic.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import platform
+import shutil
+import sys
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from kazma_core.memory.embedder import DEFAULT_DIM, DEFAULT_MODEL, LIGHT_DIM, LIGHT_MODEL
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "LIGHT_BELOW_CORES",
+    "LIGHT_BELOW_RAM_GB",
+    "PROFILES",
+    "EmbeddingProfile",
+    "Hardware",
+    "describe_profiles",
+    "detect_hardware",
+    "get_profile",
+    "profile_of",
+    "profile_settings",
+    "rebuild_seconds",
+    "rows_to_rebuild",
+    "suggest_profile",
+]
+
+
+@dataclass(frozen=True)
+class EmbeddingProfile:
+    """One named local model: what it is and what it costs, measured."""
+
+    name: str
+    model: str
+    dim: int
+    ram_gb: float
+    disk_gb: float
+    rebuild_s_per_1000: float
+
+
+#: Standard first: the model every install has used, and the better one.
+PROFILES: dict[str, EmbeddingProfile] = {
+    "standard": EmbeddingProfile(
+        name="standard", model=DEFAULT_MODEL, dim=DEFAULT_DIM,
+        # 4.6 GB: the pinned pytorch_model.bin (2.3 GB) and the safetensors
+        # copy transformers fetches beside it from the model's conversion
+        # pull request (refs/pr/130), both on disk after the install.
+        ram_gb=2.4, disk_gb=4.6, rebuild_s_per_1000=75.0,
+    ),
+    "light": EmbeddingProfile(
+        name="light", model=LIGHT_MODEL, dim=LIGHT_DIM,
+        ram_gb=1.2, disk_gb=0.22, rebuild_s_per_1000=11.0,
+    ),
+}
+
+#: Below this much memory (in GB, as the machine reports it: an 8 GB PC
+#: reports a little less) the standard model's share is too large a part.
+LIGHT_BELOW_RAM_GB = 8.5
+#: With no graphics card the model can use, the processor does all the work:
+#: below this many cores it is slow, and Light is suggested.
+LIGHT_BELOW_CORES = 4
+
+#: The variable that names the key of a remote embedder (unused by a local
+#: profile, written as the page writes it).
+_KEY_ENV = "KAZMA_EMBED_API_KEY"
+
+
+def get_profile(name: str) -> EmbeddingProfile:
+    """The profile called *name*; ValueError for any other name."""
+    profile = PROFILES.get(str(name or "").strip().lower())
+    if profile is None:
+        raise ValueError(f"Unknown embedding profile {name!r}: choose one of {', '.join(PROFILES)}.")
+    return profile
+
+
+def profile_settings(name: str) -> dict[str, Any]:
+    """The ``embedding.*`` setting that profile *name* is, in the shape
+    ``SettingsManager.save_embedder_settings`` takes (no revision: the pin
+    of a model Kazma ships is applied wherever the model is loaded)."""
+    profile = get_profile(name)
+    return {
+        "provider": "local",
+        "model": profile.model,
+        "dim": profile.dim,
+        "base_url": "",
+        "api_key_env": _KEY_ENV,
+    }
+
+
+def profile_of(config: Mapping[str, Any]) -> str:
+    """Which profile an embedding config is: ``"standard"``, ``"light"``, or
+    ``""`` for a remote embedder or a model of the operator's own."""
+    provider = str(config.get("provider") or "local").strip().lower()
+    if provider not in ("local", ""):
+        return ""
+    model = str(config.get("model") or "").strip()
+    try:
+        dim = int(config.get("dim") or 0)
+    except (TypeError, ValueError):
+        return ""
+    for profile in PROFILES.values():
+        if profile.model == model and profile.dim == dim:
+            return profile.name
+    return ""
+
+
+def rebuild_seconds(name: str, rows: int) -> int:
+    """About how long re-embedding *rows* memories with profile *name* takes,
+    on the measuring desktop (whole seconds, at least one for any row)."""
+    if rows <= 0:
+        return 0
+    return max(1, round(get_profile(name).rebuild_s_per_1000 * rows / 1000))
+
+
+@dataclass(frozen=True)
+class Hardware:
+    """What the suggestion reads: total memory, cores, and whether the
+    embedder can run on a graphics card (None when it could not be told)."""
+
+    ram_gb: float
+    cpu_count: int
+    gpu: bool | None
+
+
+def _usable_gpu() -> bool | None:
+    """Whether the embedding model would run on a graphics card here.
+
+    Never imports torch (seconds, and half a gigabyte, for a question asked
+    at setup): it asks torch only when the process has it already. Without
+    it: Apple silicon's GPU serves sentence-transformers; on Linux PyPI's torch
+    is built for NVIDIA cards, so a driver (``nvidia-smi``) means one is used;
+    on Windows PyPI's torch is the CPU build, so a card there does not help.
+    """
+    torch = sys.modules.get("torch")
+    if torch is not None:
+        try:
+            if torch.cuda.is_available():
+                return True
+            mps = getattr(getattr(torch, "backends", None), "mps", None)
+            return bool(mps is not None and mps.is_available())
+        except Exception:  # noqa: BLE001 -- a torch that cannot answer is "not known"
+            logger.debug("[embedding_profiles] torch could not say whether a GPU is there", exc_info=True)
+            return None
+    if sys.platform == "darwin":
+        return platform.machine().lower() in ("arm64", "aarch64")
+    if sys.platform.startswith("linux"):
+        return shutil.which("nvidia-smi") is not None
+    return False
+
+
+def detect_hardware() -> Hardware:
+    """This machine's memory, cores and usable GPU (no model, no network)."""
+    ram_gb = 0.0
+    try:
+        import psutil
+
+        ram_gb = psutil.virtual_memory().total / 1024**3
+    except Exception:  # noqa: BLE001 -- an unknown size suggests nothing from memory
+        logger.warning("[embedding_profiles] the machine's memory could not be read", exc_info=True)
+    return Hardware(ram_gb=round(ram_gb, 1), cpu_count=int(os.cpu_count() or 0), gpu=_usable_gpu())
+
+
+def suggest_profile(hardware: Hardware | None = None) -> dict[str, Any]:
+    """The profile to suggest for *hardware* (default: this machine), and why.
+
+    ``reason`` is a code the setup paths put in words:
+
+    * ``low_ram`` -- less than :data:`LIGHT_BELOW_RAM_GB` of memory;
+    * ``no_gpu_few_cores`` -- no usable graphics card and fewer than
+      :data:`LIGHT_BELOW_CORES` cores;
+    * ``enough`` -- neither: the standard model fits;
+    * ``unknown`` -- the memory could not be read: Standard, the default.
+    """
+    hw = hardware or detect_hardware()
+    if hw.ram_gb <= 0:
+        choice, reason = "standard", "unknown"
+    elif hw.ram_gb < LIGHT_BELOW_RAM_GB:
+        choice, reason = "light", "low_ram"
+    elif not hw.gpu and 0 < hw.cpu_count < LIGHT_BELOW_CORES:
+        choice, reason = "light", "no_gpu_few_cores"
+    else:
+        choice, reason = "standard", "enough"
+    return {"profile": choice, "reason": reason, **asdict(hw),
+            "standard_ram_gb": PROFILES["standard"].ram_gb}
+
+
+def rows_to_rebuild(model: str, counts: Mapping[str, Mapping[str, int]]) -> int:
+    """How many memories a switch to *model* re-embeds: every episode and
+    fact whose vector another model made (*counts* is
+    ``reembed.embedding_version_counts()``: table -> model -> rows)."""
+    return sum(n for table in counts.values() for version, n in table.items() if version != model)
+
+
+def describe_profiles(config: Mapping[str, Any],
+                      counts: Mapping[str, Mapping[str, int]] | None = None) -> list[dict[str, Any]]:
+    """Each profile for the Embedder page: its model and measured costs,
+    whether it is the configured one, how many memories moving to it
+    re-embeds and about how long that takes on the measuring desktop."""
+    current = profile_of(config)
+    out = []
+    for profile in PROFILES.values():
+        entry = asdict(profile)
+        entry["current"] = profile.name == current
+        entry["rebuild_rows"] = rows_to_rebuild(profile.model, counts or {})
+        entry["rebuild_s"] = rebuild_seconds(profile.name, entry["rebuild_rows"])
+        out.append(entry)
+    return out

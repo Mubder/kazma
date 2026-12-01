@@ -764,9 +764,116 @@
                 }
                 if (data.rebuild) this.embedderRebuildStatus = { state: 'idle', model: '', total: 0, done: 0, error: null, ...data.rebuild };
                 if (this.embedderRebuildStatus.state === 'running') this.startEmbedderRebuildPoll();
+                this.embedderProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+                this.embedderSuggestion = data.suggestion || null;
+                // The size in use stays picked; a model of the operator's own
+                // picks neither (nothing switches until they choose).
+                this.embedderProfileChoice = this.embedderCurrentProfile();
             } catch (e) {
                 console.error('[Settings] Failed to load embedder status:', e);
             }
+        },
+
+        /** The profile in use ('standard' / 'light'), '' for a model of the operator's own. */
+        embedderCurrentProfile() {
+            const cur = (this.embedderProfiles || []).find(p => p.current);
+            return cur ? cur.name : '';
+        },
+
+        embedderProfileName(name) {
+            return name === 'light'
+                ? _k('settings.embedder_profile_light', 'Light (for smaller PCs)')
+                : _k('settings.embedder_profile_standard', 'Standard (best quality)');
+        },
+
+        _embedderGb(n) {
+            const fmt = window.KazmaFormat;
+            return fmt ? fmt.number(Number(n) || 0, { maximumFractionDigits: 1 }) : String(n);
+        },
+
+        /** "About 2.5 GB of memory, 2.3 GB to download": measured, not a card's figure. */
+        embedderProfileCost(p) {
+            return _k('settings.embedder_profile_cost', 'About {ram} GB of memory, {disk} GB to download.',
+                { ram: this._embedderGb(p.ram_gb), disk: this._embedderGb(p.disk_gb) });
+        },
+
+        embedderProfileWhat(p) {
+            return p.name === 'light'
+                ? _k('settings.embedder_profile_light_what', 'For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic.')
+                : _k('settings.embedder_profile_standard_what', 'The model Kazma has used so far: the best at finding memories, in English and in Arabic.');
+        },
+
+        /** The machine's suggestion, and why, in the page's language. */
+        embedderSuggestionText() {
+            const s = this.embedderSuggestion;
+            if (!s) return '';
+            const name = this.embedderProfileName(s.profile);
+            const vars = { name: name, ram: this._embedderGb(s.ram_gb), need: this._embedderGb(s.standard_ram_gb),
+                           cores: window.KazmaFormat ? window.KazmaFormat.number(s.cpu_count || 0) : String(s.cpu_count || 0) };
+            if (s.reason === 'low_ram') {
+                return _k('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} GB of memory, and the standard model needs about {need} GB of it.', vars);
+            }
+            if (s.reason === 'no_gpu_few_cores') {
+                return _k('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use and {cores} processor cores, so the standard model would be slow here.', vars);
+            }
+            if (s.reason === 'enough') {
+                return _k('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} GB of memory, enough for the standard model.', vars);
+            }
+            return _k('settings.embedder_suggest_unknown', "This PC's memory could not be read, so nothing is suggested: Standard is the default.", vars);
+        },
+
+        _embedderDuration(seconds) {
+            const fmt = window.KazmaFormat;
+            const s = Math.max(1, Math.round(Number(seconds) || 0));
+            const minutes = Math.round(s / 60);
+            if (!fmt) return minutes >= 1 ? minutes + ' min' : s + ' s';
+            return minutes >= 1
+                ? fmt.number(minutes, { style: 'unit', unit: 'minute', unitDisplay: 'long' })
+                : fmt.number(s, { style: 'unit', unit: 'second', unitDisplay: 'long' });
+        },
+
+        /** What switching to the picked size does to this store, said before the switch. */
+        embedderSwitchWarning() {
+            const p = (this.embedderProfiles || []).find(x => x.name === this.embedderProfileChoice);
+            if (!p) return '';
+            if (!p.rebuild_rows) {
+                return _k('settings.embedder_switch_nothing_stored', 'No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.');
+            }
+            const rows = window.KazmaFormat ? window.KazmaFormat.number(p.rebuild_rows) : String(p.rebuild_rows);
+            return _k('settings.embedder_switch_warning',
+                'Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only. The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. The Knowledge Library re-embeds its documents on its own.',
+                { rows: rows, time: this._embedderDuration(p.rebuild_s) });
+        },
+
+        /** Save the picked size: its model and dimension, the same embedding.* keys. Never silent. */
+        async switchEmbedderProfile() {
+            const name = this.embedderProfileChoice;
+            if (!name || name === this.embedderCurrentProfile()) return;
+            const ok = await window.kazmaConfirm({
+                title: _k('settings.embedder_switch_title', 'Switch to {name}?', { name: this.embedderProfileName(name) }),
+                message: this.embedderSwitchWarning(),
+                confirmText: _k('settings.embedder_switch_confirm', 'Switch'),
+                danger: true,
+            });
+            if (!ok) return;
+            this.embedderProfileSaving = true;
+            try {
+                const resp = await fetch('/api/settings/embedder', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ profile: name }),
+                });
+                const data = await resp.json();
+                if (!resp.ok || data.status === 'error' || data.ok === false) {
+                    showToast(data.error || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
+                } else {
+                    showToast(_k('settings.embedder_switch_saved', 'Saved. Restart the server to use the new model, then press Rebuild embeddings to re-embed the memories.'), 'success');
+                    this.loadEmbedder();
+                }
+            } catch (e) {
+                showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + e.message, 'error');
+            }
+            this.embedderProfileSaving = false;
         },
 
         applyEmbedderPreset() {
