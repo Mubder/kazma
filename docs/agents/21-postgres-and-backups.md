@@ -334,8 +334,20 @@ put back and then moved).
 `kazma_core/backup/wal_archive.py`). `archive_mode = on`, `archive_timeout =
 300`, each segment copied by the OS's own copy then renamed (the server's
 service account cannot run Kazma's Python). The maintenance sweep "WAL
-archive" reads `pg_stat_archiver` (a failing archiver, or none archived for
-15 minutes, pages `backup.wal_archive_stale`), takes a weekly base backup
+archive" reads `pg_stat_archiver`. A failing archiver (its last failure is
+newer than its last success) still pages `backup.wal_archive_stale`. When
+those statistics are empty or were reset — no last archived time, or an
+archive count of 0 since `stats_reset`, which crash recovery does — the
+sweep judges by the newest finished segment's modification time in the
+archive folder before it calls the archive stale (the same 15 minutes).
+The folder is the chosen data folder's `postgres-<major>/wal_archive`
+(`kazma_core.data_folder`), otherwise the record's absolute
+`wal_archive_dir`. A relative path is refused, because it would be read
+from the working directory. An empty or missing folder keeps the "nothing
+has been archived" result. The page names the source it used: the server's
+statistics, or the newest segment in the folder. The folder is listed off
+the event loop (`asyncio.to_thread`); a call on the loop is refused. It
+takes a weekly base backup
 (`pg_basebackup -Ft -z -X fetch`, two kept, a failed one leaves no folder),
 prunes the WAL the older one no longer needs, and sends new segments and base
 backups offsite (`pgwal-*`, `pgbase-*`, in order; a failed upload stops the

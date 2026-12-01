@@ -18,9 +18,17 @@ stop at any minute.
   the configured backup provider (the same one the universal backup uses),
   named ``pgwal-<segment>`` and ``pgbase-<epoch>.tar.gz``.
 * The maintenance sweep "WAL archive" (:func:`wal_sweep`): the archiver's own
-  numbers (``pg_stat_archiver``); a failing archiver, or none archived for 15
-  minutes, pages ``backup.wal_archive_stale``. It also takes the weekly base
-  backup when one is due and pushes offsite.
+  numbers (``pg_stat_archiver``). A failing archiver pages
+  ``backup.wal_archive_stale``. When those numbers are empty or were reset
+  (no last archived time, or a zero archive count since ``stats_reset``,
+  which crash recovery does), the sweep reads the newest finished segment's
+  modification time in the archive folder before it calls the archive stale.
+  The folder is the data folder's ``postgres-<major>/wal_archive``
+  (``kazma_core.data_folder``), or the record's absolute path when no data
+  folder is chosen. The page names which of the two it used. Listing that
+  folder on the event loop is refused; the sweep runs through
+  ``asyncio.to_thread``. The sweep also takes the weekly base backup when
+  one is due and pushes offsite.
 * :func:`restore_to` lays a base backup and the WAL up to a time into a new
   data folder and says how to start it: the live database is never touched.
 
@@ -58,6 +66,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "archive_command",
+    "archive_dir_for",
     "default_archive_dir",
     "prepare_steps",
     "prune",
@@ -158,28 +167,174 @@ def archiver_status(dsn: str) -> dict[str, Any]:
         mode = conn.execute("SHOW archive_mode").fetchone()[0]
         row = conn.execute(
             "SELECT archived_count, last_archived_wal, extract(epoch FROM last_archived_time), "
-            "failed_count, last_failed_wal, extract(epoch FROM last_failed_time) FROM pg_stat_archiver"
+            "failed_count, last_failed_wal, extract(epoch FROM last_failed_time), "
+            "extract(epoch FROM stats_reset) FROM pg_stat_archiver"
         ).fetchone()
     return {
         "mode": mode, "archived_count": int(row[0] or 0), "last_archived_wal": row[1],
         "last_archived_at": float(row[2]) if row[2] is not None else None,
         "failed_count": int(row[3] or 0), "last_failed_wal": row[4],
         "last_failed_at": float(row[5]) if row[5] is not None else None,
+        "stats_reset_at": float(row[6]) if row[6] is not None else None,
     }
 
 
-def archive_problem(status: dict[str, Any], now: float | None = None) -> str | None:
-    """Why the archive is not current, in words, or None."""
+def _absolute_dir(value: Any) -> Path | None:
+    """An absolute path named by *value*, or None when it is empty or relative."""
+    if not isinstance(value, (str, Path)):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    path = Path(text)
+    return path if path.is_absolute() else None
+
+
+def archive_dir_for(record: dict[str, Any] | None = None) -> Path | None:
+    """The absolute folder finished segments are copied into, or None.
+
+    A chosen data folder wins: ``<folder>/postgres-<major>/wal_archive``.
+    Otherwise the setup record's absolute ``wal_archive_dir``. A relative
+    path is refused, because reading it would use the working directory.
+    """
+    from kazma_core.data_folder import Layout, chosen
+    from kazma_core.postgres_service import PG_MAJOR, read_record
+
+    if record is None:
+        record = read_record().get("postgres") or {}
+    if not isinstance(record, dict):
+        record = {}
+    folder = chosen()
+    if folder is not None:
+        try:
+            major = int(record.get("major") or PG_MAJOR)
+        except (TypeError, ValueError):
+            major = PG_MAJOR
+        path = Layout(Path(folder)).wal_archive(major)
+        if path.is_absolute():
+            return path
+    return _absolute_dir(record.get("wal_archive_dir"))
+
+
+def _refuse_on_the_event_loop() -> None:
+    """A directory listing on the server loop stalls every chat.
+
+    ``asyncio.get_running_loop`` raises when this thread has no loop, which
+    is the worker ``asyncio.to_thread`` runs the sweep on. A loop that is
+    running is the server's: refuse before any folder is opened.
+    """
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise RuntimeError(
+        "reading the WAL archive folder blocks the event loop; call it through asyncio.to_thread"
+    )
+
+
+def _archiver_failing(status: dict[str, Any]) -> bool:
+    """True when ``last_failed_at`` is set and newer than ``last_archived_at``.
+
+    The same comparison the sweep used before the folder was consulted.
+    ``failed_count`` is the server's own tally; the page follows the two
+    timestamps, including when the count was not read.
+    """
+    failed_at = status.get("last_failed_at")
+    done_at = status.get("last_archived_at")
+    return bool(failed_at) and (not done_at or failed_at > done_at)
+
+
+def _statistics_untrusted(status: dict[str, Any]) -> bool:
+    """True when the view is empty, or the count restarted at a stats reset.
+
+    No last archived time, or ``archived_count`` is 0 and ``stats_reset`` is
+    set (PostgreSQL 18 clears both on crash recovery). A last archived time
+    with no reset marker stays trusted, including when the count was not read.
+    """
+    if status.get("last_archived_at") is None:
+        return True
+    return status.get("archived_count") == 0 and status.get("stats_reset_at") is not None
+
+
+def _newest_segment_mtime(archive_dir: Path) -> float | None:
+    """Modification time of the newest finished segment, or None.
+
+    A ``.part`` copy still in progress and a ``.backup`` history file are
+    not segments. The witness is the latest modification time, not the
+    highest name: a crash can leave an older name rewritten later.
+    """
+    _refuse_on_the_event_loop()
+    newest: float | None = None
+    for path in archive_dir.iterdir():
+        if not path.is_file() or _SEGMENT.fullmatch(path.name) is None:
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if newest is None or mtime > newest:
+            newest = mtime
+    return newest
+
+
+def _folder_witness(archive_dir: Path) -> tuple[float | None, str]:
+    """The newest finished segment's mtime, and why there is none.
+
+    A relative path is not opened. ``OSError`` from the listing is a note
+    the page carries; one file vanishing between the listing and its stat
+    is skipped inside :func:`_newest_segment_mtime`.
+    """
+    if not archive_dir.is_absolute():
+        return None, "no archive folder is recorded"
+    _refuse_on_the_event_loop()
+    try:
+        if not archive_dir.is_dir():
+            return None, "the archive folder is missing"
+        mtime = _newest_segment_mtime(archive_dir)
+    except OSError:
+        return None, "the archive folder could not be read"
+    if mtime is None:
+        return None, "the archive folder has no finished segment"
+    return mtime, ""
+
+
+def archive_problem(
+    status: dict[str, Any],
+    now: float | None = None,
+    *,
+    archive_dir: Path | str | None = None,
+) -> str | None:
+    """Why the archive is not current, in words, or None.
+
+    *archive_dir* is read only when the statistics are empty or were reset.
+    Omit it to judge from the statistics alone: no folder is opened. The
+    words name which source decided.
+    """
     now = time.time() if now is None else now
+    stats = "judged from the server's archive statistics (pg_stat_archiver)"
+    folder_src = "judged from the newest segment in the archive folder"
     if status.get("mode") != "on":
-        return "archive_mode is off: the server keeps no WAL"
-    failed_at, done_at = status.get("last_failed_at"), status.get("last_archived_at")
-    if failed_at and (not done_at or failed_at > done_at):
-        return f"the last copy failed (segment {status.get('last_failed_wal')})"
+        return f"archive_mode is off: the server keeps no WAL; {stats}"
+    if _archiver_failing(status):
+        return f"the last copy failed (segment {status.get('last_failed_wal')}); {stats}"
+    done_at = status.get("last_archived_at")
+    if _statistics_untrusted(status) and archive_dir is not None:
+        mtime, note = _folder_witness(archive_dir if isinstance(archive_dir, Path) else Path(archive_dir))
+        if mtime is not None:
+            age = now - mtime
+            if age > STALE_AFTER_S:
+                minutes = int(age // 60)
+                return f"no segment archived for {minutes} minutes; {folder_src}"
+            return None
+        if done_at is None:
+            return f"nothing has been archived yet; {note}; {stats}"
     if done_at is None:
-        return "nothing has been archived yet"
+        return f"nothing has been archived yet; {stats}"
     if now - done_at > STALE_AFTER_S:
-        return f"no segment archived for {int((now - done_at) // 60)} minutes"
+        minutes = int((now - done_at) // 60)
+        return f"no segment archived for {minutes} minutes; {stats}"
     return None
 
 
@@ -337,9 +492,9 @@ def wal_sweep(now: float | None = None) -> str:
     from kazma_core.postgres_service import read_record
 
     record = read_record().get("postgres") or {}
-    archive_dir = Path(record.get("wal_archive_dir") or "")
+    archive_dir = archive_dir_for(record)
     dsn = get_database_url() or ""
-    if not record.get("wal_archive_dir") or not dsn.startswith(("postgres://", "postgresql://")):
+    if archive_dir is None or not dsn.startswith(("postgres://", "postgresql://")):
         return "not set up"
     now = time.time() if now is None else now
     import psycopg
@@ -350,7 +505,7 @@ def wal_sweep(now: float | None = None) -> str:
         status = archiver_status(dsn)
     except (psycopg.Error, OSError) as exc:
         return f"not read ({type(exc).__name__})"
-    problem = archive_problem(status, now)
+    problem = archive_problem(status, now, archive_dir=archive_dir)
     if problem:
         logger.warning("[backup] WAL archive: %s", problem)
         alert("backup.wal_archive_stale", "The database's WAL archive is not current",
