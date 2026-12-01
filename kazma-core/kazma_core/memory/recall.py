@@ -349,7 +349,7 @@ def recall(
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id)
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
-        mark_outside(result, conn=conn)
+        _mark_outside(result, conn=conn, tenant_id=tenant_id)
     return result
 
 
@@ -361,13 +361,17 @@ _STAMPED_SQL = ("(COALESCE(json_array_length(CASE WHEN json_valid(metadata_json)
                 "OR instr(COALESCE(user_text, ''), '<kazma:data source=\"') > 0)")
 
 
-def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None) -> None:
+def _mark_outside(
+    result: RecallResult, *, conn: sqlite3.Connection | None = None, tenant_id: str | None = None,
+) -> None:
     """Flag each recalled episode whose turn read outside text, and each
     summary or roll-up written from one (``metadata["outside"]``), from what
     the episodes were stamped with when they were written
     (``outside_source.episode_sources``; the poisoning fix's review, H1). A
     read that fails flags every episode and summary: a recalled memory of
     unknown provenance is treated as outside, never as the user's."""
+    from kazma_core.memory.tenant_view import narrowed_to
+
     episodes = [h for h in result.episodes if h.id]
     summaries = [h for h in result.summaries if h.id]
     if not (episodes or summaries):
@@ -380,24 +384,26 @@ def mark_outside(result: RecallResult, *, conn: sqlite3.Connection | None = None
             conn = _connect_existing(primary_memory_db())
             if conn is None:
                 return
+        only = narrowed_to(tenant_id)  # the asker's own turns, in the statement (Spaces S1-35)
         stamped: set[str] = set()
         # A line's own turn and the follow-ups joined to it (_with_neighbours).
         ids = list(dict.fromkeys([h.id for h in episodes]
                                  + [str(j) for h in episodes for j in ((h.metadata or {}).get("joined") or [])]))
         if ids:
             for row in conn.execute(
-                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))}) AND {_STAMPED_SQL}",  # nosec B608
-                    ids):
+                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))}) "  # nosec B608 - '?' and a constant only
+                    f"AND (? IS NULL OR tenant_id = ?) AND {_STAMPED_SQL}",
+                    (*ids, only, only)):
                 stamped.add(str(row[0]))
         sids = [h.id for h in summaries]
         outside_summaries: set[str] = set()
         if sids:
             for row in conn.execute(
-                    "SELECT DISTINCT src.summary_id FROM memory_summary_sources src "  # nosec B608 - '?' only
+                    "SELECT DISTINCT src.summary_id FROM memory_summary_sources src "  # nosec B608 - only '?' placeholders are joined
                     "JOIN episodes e ON e.id = src.episode_id "
-                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))}) "
+                    f"WHERE src.summary_id IN ({','.join('?' * len(sids))}) AND (? IS NULL OR e.tenant_id = ?) "
                     f"AND {_STAMPED_SQL.replace('metadata_json', 'e.metadata_json').replace('user_text', 'e.user_text')}",
-                    sids):
+                    (*sids, only, only)):
                 outside_summaries.add(str(row[0]))
     except sqlite3.Error:
         logger.warning("[recall] could not read where the recalled memories came from: all are marked "
@@ -4608,7 +4614,7 @@ def _reading_tag(hit: RecallHit) -> str:
 
 def _outside_line_tag(hit: RecallHit, shown: str) -> str:
     """The tag of a recalled turn or summary that read outside text (its
-    stamp, marked by :func:`mark_outside`, or a fence in its question), else
+    stamp, marked by :func:`_mark_outside`, or a fence in its question), else
     "": ``outside_source.memory_tag``, before the value, so a clipped line
     keeps it (the memory poisoning fix, 2026-12-01)."""
     from kazma_core.memory.outside_source import holds_outside, memory_tag

@@ -54,12 +54,12 @@ __all__ = [
     "users_words_hold",
     "holds_outside",
     "holds_outside_memory",
-    "kind_of",
+    "_kind_of",
     "outside_tag",
     "parts",
     "quote_outside",
     "unquoted",
-    "users_words",
+    "_users_words",
 ]
 
 #: The provenance of a fact read from outside text, below the model's own
@@ -115,7 +115,7 @@ class OutsidePart:
     text: str
 
 
-def kind_of(source: str) -> str:
+def _kind_of(source: str) -> str:
     """The kind of outside text a fence's source label names."""
     label = str(source or "").lower()
     for prefix, kind in _KINDS:
@@ -129,7 +129,7 @@ def parts(text: str | None) -> list[OutsidePart]:
     end is the last one)."""
     from kazma_core.safety.prompt_fence import fenced_parts
 
-    return [OutsidePart(kind_of(source), source, body) for _s, _e, source, body in fenced_parts(text)]
+    return [OutsidePart(_kind_of(source), source, body) for _s, _e, source, body in fenced_parts(text)]
 
 
 def holds_outside(text: str | None) -> bool:
@@ -137,7 +137,7 @@ def holds_outside(text: str | None) -> bool:
     return bool(text) and "<kazma:data" in str(text) and bool(parts(text))
 
 
-def users_words(text: str | None) -> str:
+def _users_words(text: str | None) -> str:
     """*text* without its outside parts: what its author wrote."""
     from kazma_core.safety.prompt_fence import outside_fences
 
@@ -208,13 +208,13 @@ def quote_outside(text: str | None) -> str:
     found = fenced_parts(body)
     if not found:
         return body
-    mine = users_words(body)
+    mine = _users_words(body)
     arabic = _arabic(mine) if mine.strip() else _arabic(" ".join(part[3] for part in found))
     out: list[str] = []
     pos = 0
     for start, end, source, inner in found:
         out.append(body[pos:start])
-        part = OutsidePart(kind_of(source), source, inner)
+        part = OutsidePart(_kind_of(source), source, inner)
         quoted = " ".join(inner.split())[:_QUOTE_MAX].replace("«", "‹").replace("»", "›")
         head = "من" if arabic else "from"
         out.append(f"[{head} {_label(part, arabic)}: «{quoted}»]")
@@ -226,7 +226,7 @@ def quote_outside(text: str | None) -> str:
 def outside_tag(text: str | None) -> str:
     """The tag for a recalled line that quotes outside text, in *text*'s
     language."""
-    return OUTSIDE_TAG_AR if _arabic(users_words(text) or str(text or "")) else OUTSIDE_TAG_EN
+    return OUTSIDE_TAG_AR if _arabic(_users_words(text) or str(text or "")) else OUTSIDE_TAG_EN
 
 
 def unquoted(text: str | None) -> str:
@@ -386,7 +386,7 @@ def users_words_hold(value: str | None, text: str | None) -> bool:
     value = str(value or "").strip()
     if not value:
         return False
-    mine = own_words(users_words(text))
+    mine = own_words(_users_words(text))
     if _written_alike(_compact(value), mine):
         return True
     return _share(value, mine) >= _HELD_BY_USER

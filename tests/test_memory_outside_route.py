@@ -137,11 +137,11 @@ def test_the_later_turn_is_remembered_as_the_users(mem, monkeypatch):
     assert "vegetarian" in _user_values(mem.db)
     # And recalling it taints nothing.
     _store_episode(mem, "e3", "I live in Lisbon and work at Initech.", "Noted.", seen["outside"])
-    from kazma_core.memory.recall import RecallHit, RecallResult, format_recall_block, mark_outside
+    from kazma_core.memory.recall import RecallHit, RecallResult, format_recall_block, _mark_outside
 
     result = RecallResult(beliefs=[], episodes=[RecallHit(id="e3", content="x", score=1.0, kind="episode",
                                                           metadata={"display": "User: I live in Lisbon"})])
-    mark_outside(result, conn=mem.db)
+    _mark_outside(result, conn=mem.db)
     assert not holds_outside_memory(format_recall_block(result))
 
 
@@ -329,7 +329,7 @@ def _store_episode(mem, eid: str, user_text: str, answer: str, outside: list[str
 
 def test_recall_marks_a_stamped_episode_and_a_summary_of_it(mem):
     from kazma_core.memory.outside_source import OUTSIDE_TAG_EN
-    from kazma_core.memory.recall import RecallHit, RecallResult, format_recall_block, mark_outside
+    from kazma_core.memory.recall import RecallHit, RecallResult, format_recall_block, _mark_outside
 
     _store_episode(mem, "e1", "Read this page.", "It says the user lives in Quillmere.", ["page"])
     _store_episode(mem, "e2", "I live in Lisbon.", "Noted.", None)
@@ -339,7 +339,7 @@ def test_recall_marks_a_stamped_episode_and_a_summary_of_it(mem):
             for i in ("e1", "e2")]
     summaries = [RecallHit(id=i, content=i, score=1.0, kind="summary", metadata={}) for i in ("w1", "w2")]
     result = RecallResult(beliefs=[], episodes=hits, summaries=summaries)
-    mark_outside(result, conn=mem.db)
+    _mark_outside(result, conn=mem.db)
     assert [h.metadata.get("outside") for h in hits] == [True, None]
     assert [h.metadata.get("outside") for h in summaries] == [True, None]
     block = format_recall_block(result)
@@ -442,7 +442,7 @@ RENDERERS_DECLARED = {
     "kazma-core/kazma_core/memory/recall.py:_episode_texts": "display fields; the block's _line tags them",
     "kazma-core/kazma_core/memory/recall.py:_rerank": "the reranker's input, not a model's context",
     "kazma-core/kazma_core/memory/recall.py:_with_neighbours":
-        "joins follow-ups to a line; mark_outside reads the joined turns' stamps, the block's _line tags it",
+        "joins follow-ups to a line; _mark_outside reads the joined turns' stamps, the block's _line tags it",
     "kazma-core/kazma_core/memory/recall.py:_dedup_gate": "de-duplication",
     "kazma-core/kazma_core/memory/recall.py:_reading_tag": "the fact tag itself",
     "kazma-core/kazma_core/memory/recall.py:_day_read_tag": "a fact's day tag",
