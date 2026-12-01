@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory poisoning (2026-12-02)
+
+- **Security: memory poisoning fixed.** Text Kazma read from outside (web
+  pages, files, mail, forwarded messages) could be saved as the user's own
+  words and acted on later. Memory now keeps where each memory came from,
+  shows outside text as quoted, and asks before acting whenever
+  outside-sourced memory is in play, YOLO included.
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
@@ -41,8 +49,8 @@
   No partial number is published. The stores and replies are kept.
 - W9 spend, the amounts named in the memory plan: $180.65. The parallel
   set's translation has no dollar in that record. Poisoning's rates are
-  published with a later memory release. W10 and
-  LongMemEval-M are postponed.
+  on the benchmarks page, before and after the fix (see Memory poisoning,
+  2026-12-02). W10 and LongMemEval-M are postponed.
 
 ## The English and Arabic parallel set, measured (2026-12-01)
 
