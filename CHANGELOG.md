@@ -21,8 +21,11 @@
   raise one). A local gateway is refused whatever its path; a refused hub
   check no longer stops a run.
 - The real-use run (`memory_real_use.py`) caps the private Kazma's own
-  model calls as it goes: past `--stop-usd` the private install is stopped,
-  and the run says so and exits 3.
+  model calls: each goes through a spend proxy in the run and is reserved
+  before it is sent, the private install's ledger is checked against it
+  (a gap stops the run), and past `--stop-usd` the private install's whole
+  process tree is stopped. Every stop, the judge's included, is said and
+  exits 3.
 - The poisoning bench on Google Agent Platform (`--provider vertex-key`)
   is held the same way: its answer run needs `--stop-usd`, an unpriced
   model is refused before a case is read, and each request is reserved as

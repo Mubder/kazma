@@ -1,0 +1,199 @@
+"""A child process and every process it starts, killed together.
+
+``scripts/memory_real_use.py`` runs a private Kazma in a child process; its
+spend cap kills that child's whole tree past the stop. The review of
+c3f3e24ec (2 Dec) found the kill listing the tree once, killing nothing when
+the listing failed, never waiting, and on Windows missing the children of a
+parent that was already gone (the venv's ``python`` is a launcher that
+starts the interpreter as its own child).
+
+On Windows the child starts suspended, is put in a Job Object that kills
+every process in it when it is closed (``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``)
+and is then resumed: nothing it starts can run outside the job, whatever
+becomes of its parent. On POSIX the child leads its own session and its
+process group is killed. On both, every process seen in the tree is
+remembered, and the kill goes on (suspend, kill, list again, wait) until
+none is left or its deadline passes; what survives is returned, and the
+caller stops the run.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import subprocess
+import time
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+#: ``CREATE_SUSPENDED``: the child's first thread waits until it is in its job.
+SUSPENDED = 0x00000004 if os.name == "nt" else 0
+
+
+class _Job:
+    """A Windows Job Object that kills every process in it when it is
+    closed or terminated."""
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Io(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_uint64) for name in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", Io),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._kernel32 = kernel32
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+        self.handle = handle
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "SetInformationJobObject failed")
+
+    def assign(self, process_handle: int) -> None:
+        import ctypes
+
+        if not self._kernel32.AssignProcessToJobObject(self.handle, process_handle):
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+
+    def terminate(self) -> None:
+        if self.handle:
+            self._kernel32.TerminateJobObject(self.handle, 1)
+
+    def close(self) -> None:
+        if self.handle:
+            self._kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def _resume(process_handle: int) -> None:
+    """Resume a process started with :data:`SUSPENDED` (every thread)."""
+    import ctypes
+    from ctypes import wintypes
+
+    ntdll = ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    status = ntdll.NtResumeProcess(process_handle)
+    if status != 0:
+        raise OSError(status, "NtResumeProcess failed")
+
+
+class ChildTree:
+    """*proc* and every process it starts (module doc). *suspended*: *proc*
+    was started with :data:`SUSPENDED`, and is resumed once it is in its
+    job. A child that cannot be put in a job is killed, and the error
+    raised: an uncapped tree never runs."""
+
+    def __init__(self, proc: subprocess.Popen, *, suspended: bool = False) -> None:
+        self.proc = proc
+        self.pid = proc.pid
+        self.known: dict[int, Any] = {}
+        self.job: _Job | None = None
+        if os.name == "nt":
+            try:
+                self.job = _Job()
+                self.job.assign(int(proc._handle))  # type: ignore[attr-defined]  # noqa: SLF001 - Popen's own handle
+                if suspended:
+                    _resume(int(proc._handle))  # type: ignore[attr-defined]  # noqa: SLF001
+            except OSError:
+                proc.kill()
+                if self.job is not None:
+                    self.job.close()
+                raise
+        self.snapshot()
+
+    def snapshot(self) -> None:
+        """Remember every process now in the tree (a parent that dies leaves
+        its children; they are still killed)."""
+        import psutil
+
+        try:
+            root = psutil.Process(self.pid)
+            found = [root, *root.children(recursive=True)]
+        except psutil.Error:
+            found = []
+        for known in list(self.known.values()):
+            try:
+                found.extend(known.children(recursive=True))
+            except psutil.Error:
+                pass
+        for proc in found:
+            self.known.setdefault(proc.pid, proc)
+
+    def alive(self) -> list[Any]:
+        """The processes of the tree still running."""
+        import psutil
+
+        out = []
+        for proc in list(self.known.values()):
+            try:
+                if proc.is_running() and proc.status() != psutil.STATUS_ZOMBIE:
+                    out.append(proc)
+            except psutil.Error:
+                pass
+        return out
+
+    def kill(self, timeout_s: float = 15.0) -> list[int]:
+        """Kill the whole tree and wait for it; the pids that survived
+        *timeout_s* (none, when it worked)."""
+        import psutil
+
+        if self.job is not None:
+            self.job.terminate()
+        elif os.name != "nt":
+            try:
+                os.killpg(os.getpgid(self.pid), signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+        deadline = time.monotonic() + timeout_s
+        while True:
+            self.snapshot()
+            procs = self.alive()
+            if not procs:
+                return []
+            for proc in procs:
+                for act in (proc.suspend, proc.kill):
+                    try:
+                        act()
+                    except psutil.Error:
+                        pass
+            _gone, left = psutil.wait_procs(procs, timeout=min(2.0, max(0.1, deadline - time.monotonic())))
+            if time.monotonic() >= deadline:
+                self.snapshot()
+                survivors = sorted(p.pid for p in self.alive())
+                if survivors:
+                    logger.warning("child tree: %d process(es) survived the kill: %s", len(survivors), survivors)
+                return survivors
+
+    def close(self) -> None:
+        """Close the job: on Windows anything of the tree still running is
+        killed with it."""
+        if self.job is not None:
+            self.job.close()
+            self.job = None

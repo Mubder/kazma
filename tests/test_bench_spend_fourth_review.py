@@ -16,6 +16,7 @@ No model is asked and no Kazma is started: the child is a sleeping Python.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import subprocess
 import sys
@@ -47,39 +48,35 @@ def _ledger(data: Path, rows: list[tuple[int, int, int]]) -> None:
     data.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(data / "llm_calls.db"))
     try:
-        conn.execute("CREATE TABLE IF NOT EXISTS llm_calls (prompt_tokens INTEGER, completion_tokens INTEGER, "
-                     "cached_tokens INTEGER)")
-        conn.executemany("INSERT INTO llm_calls VALUES (?, ?, ?)", rows)
+        conn.execute("CREATE TABLE IF NOT EXISTS llm_calls (model TEXT, prompt_tokens INTEGER, "
+                     "completion_tokens INTEGER, cached_tokens INTEGER)")
+        conn.executemany("INSERT INTO llm_calls VALUES (?, ?, ?, ?)", [(MODEL, *row) for row in rows])
         conn.commit()
     finally:
         conn.close()
 
 
 def test_the_childs_ledger_is_priced_at_its_models_list_price(m, tmp_path):
-    """Each call in the private install's ledger at the model's list price,
-    its cached share at the cache price. On 9706b8cb5 nothing priced it."""
+    """Each call in the private install's ledger at its model's list price,
+    its cached share at the cache price (since the fifth review, a
+    cross-check of the spend proxy's count). On 9706b8cb5 nothing priced it."""
     hit, miss, out = m.lme.PRICES[MODEL]
     _ledger(tmp_path, [(1_000, 100, 400), (2_000, 50, 0)])
     expected = ((600 * miss + 400 * hit + 100 * out) + (2_000 * miss + 50 * out)) / 1e6
-    assert m.real.ledger_usd(tmp_path, MODEL) == pytest.approx(expected)
-    assert m.real.ledger_usd(tmp_path / "none", MODEL) == 0.0
+    assert m.real.ledger_usd(m.real.ledger_rows(tmp_path)) == pytest.approx(expected)
+    assert m.real.ledger_rows(tmp_path / "none") == []
 
 
-def _child() -> subprocess.Popen:
+def _child() -> tuple[subprocess.Popen, bool]:
     """A process with a child of its own, both asleep: the private Kazma and
-    its workers, for the test."""
+    its workers, for the test; started as the run starts it (suspended, for
+    its job, on Windows)."""
     code = ("import subprocess, sys, time; "
             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); time.sleep(120)")
-    return subprocess.Popen([sys.executable, "-c", code])
-
-
-def _family(pid: int) -> list[int]:
-    import psutil
-
-    try:
-        return [pid, *(p.pid for p in psutil.Process(pid).children(recursive=True))]
-    except psutil.Error:
-        return []
+    if os.name == "nt":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004
+        return subprocess.Popen([sys.executable, "-c", code], creationflags=flags), True
+    return subprocess.Popen([sys.executable, "-c", code], start_new_session=True), False
 
 
 def _alive(pids: list[int]) -> list[int]:
@@ -96,47 +93,57 @@ def _alive(pids: list[int]) -> list[int]:
 
 
 def test_the_child_is_killed_once_the_stage_passes_its_stop(m, tmp_path, monkeypatch):
-    """The ledger grows past the stop while the run goes: the child's whole
-    process tree is killed within the watcher's poll, and the cap says it
-    stopped. On 9706b8cb5 nothing watched the child."""
-    monkeypatch.setattr(m.lme, "SPEND", m.lme.SpendCap(stop=1.0))
-    proc = _child()
+    """The stage's spend reaches the stop while the run goes: the child's
+    whole process tree is killed within the watcher's poll, and the cap says
+    it stopped. On 9706b8cb5 nothing watched the child. (The fifth review:
+    the family is the job's, however many processes the venv's launcher
+    adds; the test waits for the child's own child.)"""
+    sys.path.insert(0, str(REPO / "scripts"))
     try:
-        deadline = time.monotonic() + 10
-        while len(_family(proc.pid)) < 2 and time.monotonic() < deadline:
+        import bench_spend_proxy
+        import child_tree
+    finally:
+        sys.path.pop(0)
+    monkeypatch.setattr(m.lme, "SPEND", m.lme.SpendCap(stop=1.0))
+    proc, suspended = _child()
+    tree = child_tree.ChildTree(proc, suspended=suspended)
+    try:
+        deadline = time.monotonic() + 30
+        while len(tree.alive()) < 2 and time.monotonic() < deadline:
             time.sleep(0.05)
-        family = _family(proc.pid)
-        assert len(family) == 2
-        cap = m.real.ChildCap(0.001, MODEL, poll_s=0.05)
-        _ledger(tmp_path, [(100, 10, 0)])  # under the stop
-        with cap.watching(tmp_path, proc.pid):
+            tree.snapshot()
+        family = sorted(p.pid for p in tree.alive())
+        assert len(family) >= 2
+        cap = m.real.ChildCap(1.0, bench_spend_proxy.SpendShare(m.lme.SPEND), poll_s=0.05)
+        with cap.watching(tmp_path, tree):
             deadline = time.monotonic() + 10
-            while cap.spent == 0.0 and time.monotonic() < deadline:  # the watcher's first reading
+            while cap.readings < 3 and time.monotonic() < deadline:  # the watcher's readings
                 time.sleep(0.05)
-            assert 0 < cap.spent < 0.001
+            assert cap.readings >= 3
             assert not cap.stopped and _alive(family) == family  # the control: under the stop, it runs
-            _ledger(tmp_path, [(100_000, 10_000, 0)])  # past it
+            m.lme.SPEND.charge(1.0)  # at the stop
             deadline = time.monotonic() + 10
             while _alive(family) and time.monotonic() < deadline:
                 time.sleep(0.05)
-        assert cap.stopped and _alive(family) == [] and cap.spent > 0.001
+        assert cap.stopped and _alive(family) == [] and cap.spent >= 1.0
     finally:
-        for pid in _alive(_family(proc.pid)):
-            import psutil
-
-            psutil.Process(pid).kill()
+        tree.kill()
+        tree.close()
 
 
-def test_the_stage_counts_the_languages_run_and_the_judge(m, tmp_path, monkeypatch):
-    """The stop is the stage's: the languages already run and the judge's
-    own spend count toward it."""
+def test_the_stage_counts_the_languages_run_and_the_judge(m, monkeypatch):
+    """The stop is the stage's: one cap that the judge's and every
+    language's requests reserve on, what is in flight included."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import bench_spend_proxy
+    finally:
+        sys.path.pop(0)
     monkeypatch.setattr(m.lme, "SPEND", m.lme.SpendCap(stop=1.0))
     m.lme.SPEND.usd = 0.25
-    cap = m.real.ChildCap(1.0, MODEL)
-    _ledger(tmp_path / "en", [(1_000_000, 0, 0)])
-    cap.language_done(tmp_path / "en")
-    hit, miss, out = m.lme.PRICES[MODEL]
-    assert cap.total(tmp_path / "ar") == pytest.approx(miss + 0.25)
+    assert m.lme.SPEND.reserve(0.5)
+    cap = m.real.ChildCap(1.0, bench_spend_proxy.SpendShare(m.lme.SPEND))
+    assert cap.total() == pytest.approx(0.75) and not cap.over()
 
 
 def test_a_stopped_real_use_run_is_written_apart_and_exits_3(m, tmp_path):

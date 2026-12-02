@@ -1,5 +1,5 @@
 """A benchmark's spend, held per HTTP request: every request a priced client
-sends reserves its worst case first, whoever sends it.
+sends through httpx reserves its worst case first, whoever sends it.
 
 The review of A0/B1 (2 Dec) found the hard stop leaking where a wrapper
 reserved one call and the client under it sent more: Kazma's provider
@@ -55,6 +55,14 @@ registers the change here (:func:`shape_requests`): a spend transport
 applies it before it reserves, so what is reserved is what is sent (the
 merge with main, 2 Dec: the change sat under the reservation, and a
 request grew past it).
+
+What the guard holds is httpx (the review of c3f3e24ec): a request sent
+with another library (urllib, requests, aiohttp, http.client) does not pass
+its transports. No benchmark script that opens a cap sends with one
+(``tests/test_bench_spend_clients.py`` reads them), Kazma's providers send
+with httpx, and a private Kazma in a child process sends its provider calls
+through the parent's spend proxy (``bench_spend_proxy``), its own ledger
+the cross-check.
 """
 
 from __future__ import annotations
@@ -339,6 +347,22 @@ class SpendTransport(httpx.BaseTransport):
         self.inner.close()
 
 
+class ReadTransport(httpx.BaseTransport):
+    """*inner* for a GET or HEAD with no body (a provider's model list):
+    it carries no model call and is billed nothing, so it is sent marked,
+    unreserved. Anything else is refused: a model call goes through a
+    spend transport (``bench_spend_proxy``)."""
+
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self.inner = inner
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.method.upper() not in ("GET", "HEAD") or request.content:
+            raise SpendRefusedError("only a GET or HEAD with no body goes unreserved", request=request)
+        request.extensions[_RESERVED] = True
+        return self.inner.handle_request(request)
+
+
 def cap_http_client(http: httpx.AsyncClient, cap: Any) -> None:
     """Every transport *http* sends through (its own, and any a proxy
     mounted) reserves against *cap*; a transport already capped is kept."""
@@ -426,7 +450,8 @@ def _guard_refusal(request: httpx.Request) -> SpendRefusedError | None:
 def guard_process(cap: Any) -> None:
     """In a capped run: every request the process sends through httpx is
     checked at httpx's own transports (:func:`unreserved_refusal`), whatever
-    client sends it and whenever that client was built, and Hugging Face's
+    httpx client sends it and whenever that client was built (another
+    library's request is not seen: module doc), and Hugging Face's
     files are read offline (:data:`_OFFLINE`, set when unset). Installed
     once; a later call names the run's cap."""
     import os

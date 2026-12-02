@@ -74,11 +74,11 @@ def test_an_unpriced_vertex_model_is_refused_before_anything_runs(m, tmp_path, v
                                                                    monkeypatch, capsys):
     """A Gemini model the price list lacks: refused before a case is read,
     and nothing sent. Control: a priced one gets past the cap."""
-    class CasesRead(Exception):
+    class CasesReadError(Exception):
         pass
 
     def cases(args):
-        raise CasesRead
+        raise CasesReadError
 
     # The run's own process setup writes os.environ: not in a test.
     monkeypatch.setattr(m.lme, "_private_data_folder", lambda: None)
@@ -88,7 +88,7 @@ def test_an_unpriced_vertex_model_is_refused_before_anything_runs(m, tmp_path, v
     assert code == 2 and "gemini-9-unpriced" in capsys.readouterr().err
     assert network == []
     m.lme.bench_spend.unguard_process()
-    with pytest.raises(CasesRead):
+    with pytest.raises(CasesReadError):
         m.mpb.main(_answer_args(tmp_path, "--model", MODEL, "--stop-usd", "1"))
     assert network == []
 
