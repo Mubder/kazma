@@ -347,9 +347,10 @@ def _store_config_secret(vault: Any, vname: str, value: str, *, settle: bool = T
     (Spaces S1-33's review, 2026-12-02).
 
     *settle* False is a migration's write (a leftover plaintext row moved on
-    read or at boot): not a save, so it never settles the owner's copies --
-    the row the caller's scope reads is written alone, as before, and an
-    older plaintext value never reaches the owner's newer copy.
+    read or at boot): not a save. :meth:`SecretVault.store_migrated` writes
+    it only where neither the caller's row nor the owner's other copy holds
+    a value, and marks it so the copies' settling ranks it below every real
+    write: an older plaintext value never reaches the owner's newer copy.
     """
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
@@ -370,10 +371,7 @@ def _store_config_secret(vault: Any, vname: str, value: str, *, settle: bool = T
         vault.store(vname, value, category="config")
         return True
     if not settle:
-        if vault.retrieve(vname) == value:
-            return False
-        vault.store(vname, value, category="config", settle=False)
-        return True
+        return vault.store_migrated(vname, value, category="config")
     if vault.retrieve(vname) == value and vault.owners_copies_hold(vname, value):
         return False
     vault.store(vname, value, category="config")
@@ -1711,10 +1709,15 @@ class ConfigStore(_ChangeNotices):
                     # key, in every pg_dump since July (2026-11, FA-271). Once
                     # the pointer is written, reads resolve it and never come
                     # here again (the old flood loop was this branch re-running).
-                    _store_config_secret(vault, vname, val, settle=False)  # a migration, not a save
+                    moved = _store_config_secret(vault, vname, val, settle=False)  # a migration, not a save
                     self._write_db_value(key, f"{_VAULT_REF_PREFIX}{vname}", category="security")
                     logger.info("[ConfigStore] Moved sensitive key %s into the vault", key)
-                    return val
+                    if moved:
+                        return val
+                    # The vault held this secret already and kept its value
+                    # (``store_migrated``): answer what the pointer now reads.
+                    kept = self._resolve_vault_value(key, f"{_VAULT_REF_PREFIX}{vname}", migrate=False)
+                    return kept if kept is not None else val
                 except Exception as exc:
                     logger.debug("[ConfigStore] Vault migrate skip for %s: %s", key, exc)
         return val
@@ -1737,7 +1740,9 @@ class ConfigStore(_ChangeNotices):
                     # A secret inside a stored structure -- a password in a
                     # provider's base_url -- moves when the row is written
                     # again (the nested walk keeps every existing pointer).
-                    self.set(key, val, category=category or "general")
+                    # A migration, not a save: a connected account's leaf
+                    # (``connectors.x.credentials``) has the owner's other copy.
+                    self.set(key, val, category=category or "general", settle=False)
                     with self._lock:
                         self._invalidate_key(key)  # read the row, not a cached copy
                     still = vaulted_paths(key, self._stored_raw(key))
@@ -1836,7 +1841,7 @@ class ConfigStore(_ChangeNotices):
         return None
 
     def _encrypt_nested_sensitive(
-        self, value: Any, path: str, existing: Any = None
+        self, value: Any, path: str, existing: Any = None, *, settle: bool = True
     ) -> Any:
         """Vault-encrypt sensitive-named string values INSIDE dicts/lists.
 
@@ -1854,6 +1859,7 @@ class ConfigStore(_ChangeNotices):
                     v,
                     f"{path}.{k}" if path else k,
                     self._existing_child(existing, k, -1, ""),
+                    settle=settle,
                 )
                 for k, v in value.items()
             }
@@ -1870,7 +1876,7 @@ class ConfigStore(_ChangeNotices):
                     ident = str(item.get("name") or item.get("id") or "").strip()
                 item_path = f"{path}.{ident}" if ident else f"{path}.{i}"
                 out.append(self._encrypt_nested_sensitive(
-                    item, item_path, self._existing_child(existing, "", i, ident)
+                    item, item_path, self._existing_child(existing, "", i, ident), settle=settle
                 ))
             return out
         if not isinstance(value, str) or not value:
@@ -1900,7 +1906,7 @@ class ConfigStore(_ChangeNotices):
             self._note_plaintext_fallback(path, vault_off=True)
             return value
         try:
-            _store_config_secret(vault, vname, value)
+            _store_config_secret(vault, vname, value, settle=settle)
             return f"{_VAULT_REF_PREFIX}{vname}"
         except _vault_scope_refusals():
             # A space's secret written for no one, or for another space
@@ -2001,7 +2007,7 @@ class ConfigStore(_ChangeNotices):
             return True
         return isinstance(existing, str) and bool(existing.strip())
 
-    def _prepare_value_for_storage(self, key: str, value: Any) -> Any:
+    def _prepare_value_for_storage(self, key: str, value: Any, *, settle: bool = True) -> Any:
         """Return the value to persist, or a :class:`_Veto` saying why not.
 
         Sensitive values go to the vault when available; DB stores vault:// ref.
@@ -2016,7 +2022,7 @@ class ConfigStore(_ChangeNotices):
         if not _is_sensitive_config_value(key, value):
             if isinstance(value, (dict, list)):
                 return self._encrypt_nested_sensitive(
-                    value, key, self._stored_raw(key)
+                    value, key, self._stored_raw(key), settle=settle
                 )
             return value
 
@@ -2055,7 +2061,7 @@ class ConfigStore(_ChangeNotices):
         if isinstance(value, (dict, list)):
             # Sensitive container key (e.g. connectors.x.credentials) —
             # encrypt the sensitive-named leaves inside, store the structure.
-            return self._encrypt_nested_sensitive(value, key, self._stored_raw(key))
+            return self._encrypt_nested_sensitive(value, key, self._stored_raw(key), settle=settle)
 
         if not isinstance(value, str):
             # Non-string secrets still stored as JSON (rare)
@@ -2068,7 +2074,7 @@ class ConfigStore(_ChangeNotices):
 
         try:
             vname = _secret_vault_name(key, value) or _vault_secret_name(key)
-            _store_config_secret(vault, vname, value)
+            _store_config_secret(vault, vname, value, settle=settle)
             return f"{_VAULT_REF_PREFIX}{vname}"
         except _vault_scope_refusals():
             # A space's secret written for no one, or for another space
@@ -2285,12 +2291,15 @@ class ConfigStore(_ChangeNotices):
         return self._resolve_vault_value(key, val)
 
     @_ONE_KEY
-    def set(self, key: str, value: Any, category: str = "general") -> None:
+    def set(self, key: str, value: Any, category: str = "general", *, settle: bool = True) -> None:
         """Set a setting in the DB.
 
         Sensitive keys are written to the encrypted vault when
         ``KAZMA_VAULT_KEY`` is set; the DB only stores a pointer.
         Masked placeholders from the UI are ignored (no overwrite).
+        *settle* False is the boot's plaintext move re-writing a stored
+        structure (:meth:`move_plaintext_secrets`): its secrets go in as a
+        migration, never a save (:func:`_store_config_secret`).
         Inside a read-only diagnostic every mutator of this class raises
         ``DiagnosticWriteRefused`` unless the key is on the scope's allow list
         (kazma_core.diagnostic_scope).
@@ -2301,7 +2310,7 @@ class ConfigStore(_ChangeNotices):
             # YAML default get() falls back to. delete() clears a key.
             logger.debug("Setting skip (None): %s (category=%s)", key, category)
             return
-        to_store = self._prepare_value_for_storage(key, value)
+        to_store = self._prepare_value_for_storage(key, value, settle=settle)
         if isinstance(to_store, _Veto):
             logger.debug("Setting skip (%s): %s (category=%s)", to_store.reason, key, category)
             return

@@ -231,6 +231,27 @@ def test_offsite_settings_that_cannot_be_read_send_nothing_and_say_so(monkeypatc
     assert any(r.levelno == logging.WARNING and "could not be read" in r.getMessage() for r in caplog.records)
 
 
+def _offsite_config_readers(source: str) -> list[str]:
+    """The functions of *source* that call ``_offsite_config()``, once per call."""
+    return [fn.name for fn in ast.walk(ast.parse(source)) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for node in ast.walk(fn) if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_offsite_config"]
+
+
+def test_a_backup_reads_its_offsite_settings_once() -> None:
+    """The backup's progress line read them too, so an unreadable store
+    logged its WARNING twice a run: ``_offsite_sync`` is the one reader."""
+    source = (ROOT / "kazma-core" / "kazma_core" / "backup" / "universal.py").read_text(encoding="utf-8")
+    assert _offsite_config_readers(source) == ["_offsite_sync"]
+
+
+def test_control_the_progress_line_of_before_read_them_a_second_time() -> None:
+    before = ("def run_backup():\n"
+              "    _set_progress('offsite', detail='up' if _offsite_config()['enabled'] else 'skip')\n"
+              "    _offsite_sync(dest)\n"
+              "def _offsite_sync(dest):\n    cfg = _offsite_config()\n")
+    assert sorted(_offsite_config_readers(before)) == ["_offsite_sync", "run_backup"]
+
+
 # ── Gate: every plain upload asks the rule first ──────────────────────────
 
 #: Functions (file, outermost function) that send files and need not ask.

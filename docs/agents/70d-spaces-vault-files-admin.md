@@ -54,15 +54,21 @@
     `SecretVault.owners_copies_hold` (the settings store's
     `_store_config_secret`: the same July token saved again never reached
     `store`, so the copies stayed split); gate: every `==`/`!=` with a
-    value read back from the vault on either side (`retrieve`,
-    `retrieve_scoped` and the wrappers `vault_retrieve`, `cred`,
-    `_read_vault`, or a name bound from one), walked in the AST, asks it in
-    the same `and` for real or is declared. A plaintext migration (a
-    leftover settings row moved on read or at boot) is not a save:
-    `_store_config_secret(..., settle=False)` and `store(..., settle=False)`
-    write that row alone, so an older plaintext value never reaches the
-    owner's newer copy; the split it may leave is `vault_copies`', and
-    `kazma spaces migrate` settles it to the newest copy. Two writes of
+    value read back from the vault on either side (a reader is found from
+    source: the vault's `retrieve*` and every function returning one, to a
+    fixed point -- `vault_retrieve`, `cred`, `_read_vault`, `_vault_get`,
+    ...; a name bound from one counts; a comparison with a constant counts
+    when a secret write follows it), walked in the AST, asks it in the same
+    `and` for real (not negated, not compared with False) or is declared. A
+    plaintext migration (a leftover settings row moved on read, or at boot,
+    a structure's leaves included) is not a save:
+    `_store_config_secret(..., settle=False)` goes to
+    `SecretVault.store_migrated`, which writes only where neither the
+    caller's row nor the owner's other copy holds a value (a held value is
+    kept, a different one said at WARNING) and marks the row it writes
+    `MIGRATED`: `settle_copies` ranks a marked row below every real write
+    (its date is the day it moved), and a real write takes the mark off.
+    Every migration write is declared (`MIGRATION_WRITERS`). Two writes of
     the same name at once (an X token refresh with Spaces off, or with no
     tenant bound) are last-writer-wins across both rows: each is under the
     vault's lock and in one transaction, both copies end on one of the two

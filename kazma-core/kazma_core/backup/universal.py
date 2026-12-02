@@ -650,6 +650,7 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
     if refused:
         logger.warning("[universal-backup] %s", refused)
         return {"ok": False, "error": refused, "refused": "plain_copy"}
+    _set_progress("offsite", detail="Zipping + uploading to cloud…")
 
     async def _rclone(reason: str = "") -> dict[str, Any]:
         """Copy the backup out with rclone. The independent second path.
@@ -1643,8 +1644,9 @@ def perform_universal_backup(
     # placeholder offsite entry) so the archive contains it; the local
     # manifest is then rewritten with the real cloud result, which the UI
     # reads to badge backups as ☁ Cloud.
-    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_config()["enabled"]
-                  else "Skipping offsite…")
+    # The settings are read once, by _offsite_sync, which says when it
+    # uploads: a second read here logged an unreadable store twice a run.
+    _set_progress("offsite", detail="Offsite copy…")
     elapsed = round(time.time() - started, 1)
     # Complete means every database AND every file landed (audit 2026-10-26
     # AUD-021): retention keeps the newest complete backup whatever its age.
