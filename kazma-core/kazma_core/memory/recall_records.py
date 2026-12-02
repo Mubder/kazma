@@ -103,12 +103,14 @@ def _shown_from_row(row: Any) -> dict[str, Any] | None:
     }
 
 
-def _shown_immutable(key: str, tenant_id: str | None) -> dict[str, Any] | None:
+def _shown_read_only(key: str, tenant_id: str | None) -> dict[str, Any] | None:
     """:func:`shown_record` with no schema step.
 
-    The database file itself does not change. A crashed writer's leftover
-    ``-wal`` can leave a new ``-shm``, and a race that removes ``-wal``
-    before the open can leave both.
+    The database file itself does not change. The read is live
+    (``sqlite_session.connect_read_only``): the operations file is written
+    through per-call connections, and a writer that checkpoints during the
+    read never tears it. With no ``-wal`` beside the file it can leave an
+    empty ``-wal`` and a ``-shm``.
     """
     from pathlib import Path
 
@@ -167,7 +169,7 @@ def shown_record(
     if not key:
         return None
     if read_only:
-        return _shown_immutable(key, tenant_id)
+        return _shown_read_only(key, tenant_id)
     from kazma_core.diagnostic_scope import DiagnosticWriteRefused
     from kazma_core.memory.quality_watch import ops_conn
     from kazma_core.spaces.scope import OWNER_SPACE_ID

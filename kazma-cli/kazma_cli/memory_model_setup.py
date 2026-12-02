@@ -90,7 +90,9 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
         if wanted and wanted != before.profile:
             # A remote embedder has no profile and no local model: it is
             # named by the model it runs (the 947b806b0 review: "stays  ").
-            en, ar = before.named("en"), before.named("ar")
+            named = before.running or before.model
+            en = profiles.NAMES[before.profile]["en"] if before.profile else named
+            ar = profiles.NAMES[before.profile]["ar"] if before.profile else named
             why = _WHY.get(before.why, _WHY["setting"])
             say(f"Kazma's memory model stays {en} ({why['en']}); --memory-model {wanted} was not "
                 f"applied. To change it: {profiles.CHANGE_LATER['en']}, which says what the switch redoes.",

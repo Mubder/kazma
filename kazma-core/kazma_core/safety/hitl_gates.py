@@ -1114,8 +1114,9 @@ def recorded_decision_count() -> int:
     """How many approval questions the registry holds a decision for.
 
     The security report reads it: the registry is where an approval is
-    recorded (who decided, what, when). ``kazma self-check`` counts on an
-    immutable connection and does not create the file.
+    recorded (who decided, what, when). ``kazma self-check`` counts on a
+    read-only live connection (``sqlite_session.connect_read_only``) and
+    does not create the file.
     """
     from kazma_core.diagnostic_scope import self_check_reading
 

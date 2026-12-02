@@ -1157,7 +1157,9 @@ class ConfigStore(_ChangeNotices):
         from kazma_core.diagnostic_scope import self_check_reading
 
         # kazma self-check must not create settings.db or its folder. A later
-        # read opens the file immutable when it is already there.
+        # read opens the file read-only and live when it is already there
+        # (sqlite_session.connect_read_only: it may leave an empty -wal and a
+        # -shm, never a change to the file).
         self._read_only_open = self_check_reading()
         if not self._read_only_open:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)

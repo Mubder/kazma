@@ -878,9 +878,10 @@ def _backup_one_db(src: Path, dest: Path) -> bool:
     is a longer-held read lock, not a stalled application.
     """
     try:
-        from kazma_core.db.sqlite_snapshot import snapshot_copy
+        from kazma_core.db.sqlite_snapshot import snapshot_to_new_file
 
-        snapshot_copy(src, dest, timeout_s=_DB_BUSY_TIMEOUT_S)
+        # Whole or absent: rehydrate and the restore read these copies.
+        snapshot_to_new_file(src, dest, timeout_s=_DB_BUSY_TIMEOUT_S)
         return True
     except Exception as exc:
         logger.warning("[universal-backup] DB copy failed %s: %s", src.name, exc)

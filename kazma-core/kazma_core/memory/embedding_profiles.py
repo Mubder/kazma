@@ -35,6 +35,7 @@ import os
 import platform
 import shutil
 import sys
+import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -303,15 +304,22 @@ def _dim_used(value: Any, where: str) -> int:
         return int(value)
     except (TypeError, ValueError):
         said = (where, str(value)[:40])
-        if said not in _SIZES_SAID:  # once per value: the page asks on every load (§58)
-            _SIZES_SAID.add(said)
+        with _SIZES_LOCK:  # once per value: the page asks on every load (§58)
+            new = said not in _SIZES_SAID and len(_SIZES_SAID) < _SIZES_KEPT
+            if new:
+                _SIZES_SAID.add(said)
+        if new:
             logger.warning("[embedding_profiles] %s's embedding size %r is not a whole number; the embedder "
                            "runs %d", where, said[1], DEFAULT_DIM)
         return DEFAULT_DIM
 
 
-#: The unreadable sizes already said in a WARNING (``where``, value).
+#: The unreadable sizes already said in a WARNING (``where``, value), at most
+#: :data:`_SIZES_KEPT` of them; once that many were said, a new one is not
+#: (the warning is about a configuration, which has few sizes).
 _SIZES_SAID: set[tuple[str, str]] = set()
+_SIZES_KEPT = 32
+_SIZES_LOCK = threading.Lock()
 
 
 def _local_provider(value: Any) -> bool:

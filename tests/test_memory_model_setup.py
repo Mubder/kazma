@@ -673,16 +673,19 @@ def test_control_the_old_step_downloaded_bge_m3_for_a_remote_embedder(monkeypatc
     assert _run_step(inst._memory_model_step("python", "", _NotYet()), monkeypatch) == []
 
 
-def test_a_remote_embedder_kept_is_named_with_its_reason_in_both_languages():
-    before = ep.ChosenBefore("", "", "file", running="nvidia/nv-embed-v1", remote=True,
-                             remote_host="embed.example.invalid")
+def test_a_remote_embedder_kept_is_named_with_its_reason_in_both_languages(stand_in, monkeypatch):
+    """The embedder the variables choose, as chosen_before reads it, kept
+    over --memory-model light: named in each sentence's own language."""
+    for name, value in {**_REMOTE, "KAZMA_EMBED_MODEL": "nvidia/nv-embed-v1"}.items():
+        monkeypatch.setenv(name, value)
+    before = ep.chosen_before()
     choice, said, asked, _ = _choose(requested="light", before=before)
     assert not choice.needs_writing and asked == []
-    en = next(line for line in said if line.startswith("Kazma's memory model stays"))
-    assert "stays nvidia/nv-embed-v1 at embed.example.invalid (remote) (named in kazma.yaml)" in en, en
     ar = next(line for line in said if line.startswith("يبقى"))
-    assert "nvidia/nv-embed-v1 على embed.example.invalid (عن بُعد)" in ar and "مذكور في kazma.yaml" in ar, ar
     assert " at " not in ar and "(remote)" not in ar, ar  # the name is built in the sentence's language
+    assert "nvidia/nv-embed-v1 على embed.example.invalid (عن بُعد)" in ar and "KAZMA_EMBED_*" in ar, ar
+    en = next(line for line in said if line.startswith("Kazma's memory model stays"))
+    assert "stays nvidia/nv-embed-v1 at embed.example.invalid (remote) (set by" in en, en
 
 
 @pytest.mark.parametrize("why", ["setting", "variable", "file", "memories"])
@@ -759,14 +762,27 @@ def test_a_remote_embedder_saved_in_settings_without_a_model_is_a_setting(stand_
     assert got.named("ar") == "BAAI/bge-m3 على embed.example.invalid (عن بُعد)"
 
 
-def test_an_unreadable_size_is_said_once_per_value(caplog):
+def test_an_unreadable_size_is_said_once_per_value(monkeypatch):
     """The page reads the embedder settings on every load: a WARNING each
-    time is noise (§58)."""
-    import logging
+    time is noise (§58). Counted on the module's own logger (a test before
+    this one may have switched log capture off)."""
+    import uuid
 
-    ep._SIZES_SAID.discard(("kazma.yaml", "a-size-only-this-test-uses"))
-    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.embedding_profiles"):
-        for _ in range(3):
-            assert ep._dim_used("a-size-only-this-test-uses", "kazma.yaml") == ep.DEFAULT_DIM
-    said = [r for r in caplog.records if "a-size-only-this-test-uses" in r.getMessage()]
-    assert len(said) == 1
+    monkeypatch.setattr(ep, "_SIZES_SAID", set(), raising=False)  # none said yet, the bound far off
+    said: list[tuple] = []
+    monkeypatch.setattr(ep.logger, "warning", lambda *args, **_k: said.append(args))
+    value = f"bad-size-{uuid.uuid4().hex[:12]}"  # within the 40 characters the log keeps
+    for _ in range(3):
+        assert ep._dim_used(value, "kazma.yaml") == ep.DEFAULT_DIM
+    assert len([a for a in said if value in str(a)]) == 1, said
+
+
+def test_the_unreadable_sizes_said_are_bounded(monkeypatch):
+    import uuid
+
+    monkeypatch.setattr(ep, "_SIZES_SAID", {(f"k{i}", "v") for i in range(ep._SIZES_KEPT)})
+    said: list[tuple] = []
+    monkeypatch.setattr(ep.logger, "warning", lambda *args, **_k: said.append(args))
+    value = f"bad-size-{uuid.uuid4().hex[:12]}"  # within the 40 characters the log keeps
+    assert ep._dim_used(value, "kazma.yaml") == ep.DEFAULT_DIM
+    assert len(ep._SIZES_SAID) == ep._SIZES_KEPT and said == []

@@ -65,7 +65,10 @@ SNAPSHOT = {
     "kazma-core/kazma_core/backup/restore_drill.py::_check_vault_opens":
         "the drill's scratch copy of the vault (its -wal copied beside it is read: the opener sees it)",
     "kazma-core/kazma_core/backup/restore.py::_verify_databases":
-        "a restore writes a fresh folder (restore_files refuses a non-empty one) no Kazma runs on yet",
+        "the files a restore just wrote into its target, before any Kazma runs on them: restore_files "
+        "refuses a non-empty target unless --allow-nonempty is given, and that flag lets the operator "
+        "mix into a folder of their choosing, which no running Kazma may be using (the restore takes "
+        "no lock against one)",
     "kazma-core/kazma_core/memory/backup.py::_is_memory_backup":
         "the backup file a memory restore was pointed at, checked before it is copied",
     "kazma-core/kazma_core/memory/rehydrate.py::_from_backups":
@@ -184,11 +187,14 @@ def _wal_db(path: Path, rows: int = 1) -> None:
     con.close()  # the last close removes -wal and -shm
 
 
-def test_a_default_read_stays_whole_while_a_per_call_writer_checkpoints(tmp_path):
+def test_a_default_read_sees_a_per_call_writers_commit_and_one_state_inside_its_transaction(tmp_path):
     """No -wal at the open (no writer holds the store); a per-call writer then
-    opens, commits a lot, checkpoints and closes last while the read is in
-    its transaction. The read sees one state throughout, and the file is
-    sound after."""
+    opens, commits a lot, checkpoints and closes while the read is in its
+    transaction. The read sees one state inside it, and the writer's rows
+    once it ends: the parent's immutable read, chosen by "no -wal now",
+    still counted 100 after the commit (it reads no log and takes no lock,
+    so it neither sees the commit nor holds the checkpoint back)."""
+
     from kazma_core.db.sqlite_session import connect_read_only
 
     db = tmp_path / "ops.db"
