@@ -79,9 +79,9 @@
           this.profiles = Array.isArray(data.profiles) ? data.profiles : [];
           this.suggestion = data.suggestion || null;
           this.pgvectorTable = data.pgvector_table || '';
-          const stored = (data.store || {}).model;
-          const rows = this.profiles.reduce(function (n, p) { return Math.max(n, Number(p.rebuild_rows) || 0); }, 0);
-          this.firstChoice = !stored && rows === 0;
+          // Setup's own answer (embedding_profiles.chosen_before): a saved
+          // model, KAZMA_EMBED_MODEL, kazma.yaml's block or memories kept.
+          this.firstChoice = data.chosen_before === null;
           // The size saved (waiting for a restart) or in use stays picked; a
           // model of the operator's own picks neither. In the guide, before
           // anything was chosen, the suggestion is picked (not saved).
@@ -161,7 +161,7 @@
       explanation() {
         const std = this.profiles.find(function (p) { return p.name === 'standard'; }) || {};
         const light = this.profiles.find(function (p) { return p.name === 'light'; }) || {};
-        return say('setup.memory_model_explanation', '', {
+        return say('setup.memory_model_explanation', 'Memory model: Kazma remembers your conversations and finds what they are about with a model that runs on this computer. Standard ({standard_label}) finds the most, in English and in Arabic; it needs about {standard_ram} of RAM and a {standard_disk} download. Light ({light_label}) needs about {light_ram} of RAM and a {light_disk} download, but it finds somewhat fewer memories, most of all in Arabic, and shows more unrelated ones beside them. You can change it later in Settings → Memory → Model size; the memories kept by then are redone with the new model. {suggestion}', {
           standard_label: std.label || '', standard_ram: gb(std.ram_gb), standard_disk: gb(std.disk_gb),
           light_label: light.label || '', light_ram: gb(light.ram_gb), light_disk: gb(light.disk_gb),
           suggestion: this.suggestionText(),

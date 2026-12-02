@@ -317,19 +317,18 @@ def _extras_present() -> set[str]:
 def _embedding_model_downloaded(model: str = "") -> bool:
     """The meaning-search model on disk, read from the local cache only:
     *model*, the one this run chose (:func:`_choose_memory_model`), or the
-    one the install's settings name."""
+    one the install's settings name. With a remote embedder there is no
+    local model: the part is in place (the 36be7d968 review)."""
     try:
         from kazma_core.memory.embedder import local_model_downloaded
         from kazma_core.memory.embedding_profiles import install_model
 
-        return local_model_downloaded(model or install_model() or _DEFAULT_MEMORY_MODEL)
+        local = model or install_model()
+        if not local:  # a remote embedder: no local model to look for or download
+            return True
+        return local_model_downloaded(local)
     except ImportError:  # the rag packages are not here: the part says so first
         return False
-
-
-#: The model a meaning-search part downloads when nothing names another
-#: (``embedder.DEFAULT_MODEL``, read without importing the embedder).
-_DEFAULT_MEMORY_MODEL = "BAAI/bge-m3"
 
 
 def _env_value(path: Path, key: str) -> str:
@@ -1438,7 +1437,7 @@ def _memory_model_step(python: str, model: str) -> object:
     profile = next((p for p in PROFILES.values() if p.model == model), None)
     if profile is not None:
         size = f"{profile.label}, about {profile.disk_gb:g} GB"
-    call =(f"download_local_model({model!r})" if model else
+    call = (f"download_local_model({model!r})" if model else
             "download_local_model(install_model() or DEFAULT_MODEL)")
     imports = "from kazma_core.memory.embedder import DEFAULT_MODEL, download_local_model; " \
               "from kazma_core.memory.embedding_profiles import install_model; "

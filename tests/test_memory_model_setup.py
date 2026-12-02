@@ -469,3 +469,81 @@ def test_control_an_installer_that_drifted_from_the_python_is_found(change, prob
     iss = _text(ISS)
     assert change[0] in iss
     assert problem in installer_problems(iss.replace(change[0], change[1], 1))
+
+
+# -- the 36be7d968 review ----------------------------------------------------------------------------
+
+
+def test_a_working_remote_embedder_names_no_local_model_to_look_for(stand_in, monkeypatch):
+    """A remote embedder chosen before has nothing in the model cache and
+    nothing to download: the install looked for nv-embed-v1 there, planned
+    its download and failed the meaning-search part on every run."""
+    import kazma_core.config_store as cs
+    from kazma_cli import install
+    from kazma_core.memory import embedder
+
+    stand_in["store"] = _Store({"embedding.provider": "openai-compatible", "embedding.model": "nvidia/nv-embed-v1",
+                                "embedding.dim": 4096, "embedding.base_url": "https://embed.example.invalid/v1",
+                                "embedding.api_key_env": "KAZMA_EMBED_API_KEY"})
+    monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
+    monkeypatch.setenv("KAZMA_EMBED_API_KEY", "demo-embed-key-for-tests")
+    got = ep.chosen_before()
+    assert got is not None and (got.profile, got.model, got.why) == ("", "", "setting")
+    assert ep.install_model() == ""
+
+    def looked(model):
+        raise AssertionError(f"looked for {model} in the model cache")
+
+    monkeypatch.setattr(embedder, "local_model_downloaded", looked)
+    assert install._embedding_model_downloaded(got.model) is True
+
+
+@pytest.mark.parametrize("block, chosen", [
+    ({"provider": "local", "model": LIGHT, "dim": 384}, True),
+    ({"provider": "openai-compatible", "model": "nvidia/nv-embed-v1", "dim": 4096}, True),
+    ({"provider": "local", "model": "BAAI/bge-m3", "dim": 1024, "base_url": "https://x.invalid"}, False),
+    ({}, False),
+])
+def test_kazma_yaml_s_own_embedder_counts_as_chosen(stand_in, monkeypatch, block, chosen):
+    """A kazma.yaml block naming another embedder than the shipped one is the
+    operator's choice: -y wrote Standard to the store, which wins over the
+    file (the 36be7d968 review)."""
+    import kazma_core.config_loader as cl
+
+    monkeypatch.setattr(cl, "install_yaml_section", lambda *keys: dict(block))
+    got = ep.chosen_before()
+    assert (got is not None and got.why == "file") is chosen, got
+
+
+def _wal_db(path: Path) -> None:
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+
+    con = sqlite3.connect(str(path))
+    con.execute("PRAGMA journal_mode=WAL")
+    ensure_primary_schema(con)
+    con.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
+                "summary_text, tier, structural_importance, created_at, embedding, embedding_model_version) "
+                "VALUES ('e1','default','s',1,'hi','ok','','episodic',1,?,?,'m')",
+                (time.time(), struct.pack("2f", 1, 0)))
+    con.commit()
+    con.close()  # the last close removes -wal and -shm
+
+
+@pytest.mark.parametrize("read", ["embedded_rows", "rebuild_counts", "embedding_version_counts"])
+def test_the_memory_reads_leave_nothing_beside_the_database(tmp_path, monkeypatch, read):
+    """The counts run while the server is up: they open the database through
+    the shared reader, which leaves no -wal/-shm beside a database that had
+    none (mode=ro made them: the 36be7d968 review)."""
+    from kazma_core import paths
+    from kazma_core.memory import reembed
+
+    folder = tmp_path / "memories"
+    folder.mkdir()
+    db = folder / "memory.db"
+    _wal_db(db)
+    assert sorted(p.name for p in folder.iterdir()) == ["memory.db"]
+    monkeypatch.setattr(paths, "primary_memory_db", lambda: str(db))
+    args = ("m", 2) if read == "rebuild_counts" else ()
+    result = getattr(reembed, read)(*args)
+    assert result is not None
+    assert sorted(p.name for p in folder.iterdir()) == ["memory.db"]

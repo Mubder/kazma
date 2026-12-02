@@ -107,6 +107,16 @@ def reset_rebuild_status() -> None:
         logger.debug("[reembed] status reset failed", exc_info=True)
 
 
+def _read_only(db: str) -> sqlite3.Connection:
+    """The memory database opened for reading while the server may write it:
+    the shared opener (``sqlite_session.connect_read_only``), which never
+    leaves a ``-wal``/``-shm`` beside a database that had none, as
+    ``mode=ro`` did (the 36be7d968 review)."""
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    return connect_read_only(db)
+
+
 def embedding_version_counts() -> dict[str, dict[str, int]]:
     """Count episodes/beliefs per ``embedding_model_version`` (read-only).
 
@@ -120,7 +130,7 @@ def embedding_version_counts() -> dict[str, dict[str, int]]:
         db = primary_memory_db()
         if not db or not os.path.isfile(db):
             return out
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        con = _read_only(db)
         try:
             for table in ("episodes", "beliefs"):
                 rows = con.execute(
@@ -162,7 +172,7 @@ def rebuild_counts(model: str, dim: int) -> dict[str, int] | None:
         db = primary_memory_db()
         if not db or not os.path.isfile(db):
             return out
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        con = _read_only(db)
         try:
             for kind in out:
                 out[kind] = int(con.execute(
@@ -189,7 +199,7 @@ def embedded_rows() -> int | None:
         db = primary_memory_db()
         if not db or not os.path.isfile(db):
             return 0
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        con = _read_only(db)
         try:
             for kind in ("episodes", "beliefs"):
                 total += int(con.execute(

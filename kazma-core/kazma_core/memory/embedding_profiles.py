@@ -254,9 +254,12 @@ class ChosenBefore:
 
     #: ``"standard"``, ``"light"``, or ``""`` for a model of the operator's own.
     profile: str
+    #: The local model the install loads; ``""`` with a remote embedder
+    #: (nothing to download or look for in the model cache).
     model: str
     #: ``setting`` (saved in Settings or by an earlier setup), ``variable``
-    #: (``KAZMA_EMBED_MODEL``), or ``memories`` (memories already embedded).
+    #: (``KAZMA_EMBED_MODEL``), ``file`` (kazma.yaml's own embedding block), or
+    #: ``memories`` (memories already embedded).
     why: str
 
 
@@ -264,11 +267,16 @@ def chosen_before() -> ChosenBefore | None:
     """The model this install chose already, or None on a first install.
 
     Chosen means: a model saved in Settings or by an earlier setup, one named
-    by ``KAZMA_EMBED_MODEL``, or memories already embedded (they were made by
-    the model the install runs, and another would have to redo them: setup
-    never switches by itself). A memory database that cannot be read counts
-    as holding memories. Blocking (settings and a read-only database read);
-    raises OSError or RuntimeError when the settings cannot be read.
+    by ``KAZMA_EMBED_MODEL``, a kazma.yaml embedding block other than the
+    shipped one (the store would win over the operator's file), or memories
+    already embedded (they were made by the model the install runs, and
+    another would have to redo them: setup never switches by itself). A
+    memory database that cannot be read counts as holding memories. The
+    model is the local one the install loads, ``""`` with a working remote
+    embedder (the 36be7d968 review: a remote model was looked for in the
+    model cache and planned for download). Blocking (settings and a
+    read-only database read); raises OSError or RuntimeError when the
+    settings cannot be read.
     """
     from kazma_core.config_store import get_config_store
     from kazma_core.memory import embedder
@@ -276,7 +284,7 @@ def chosen_before() -> ChosenBefore | None:
 
     stored = str(get_config_store().get("embedding.model") or "").strip()
     variable = (os.environ.get("KAZMA_EMBED_MODEL") or os.environ.get("KAZMA_VECTOR_MODEL") or "").strip()
-    why = "variable" if variable else ("setting" if stored else "")
+    why = "variable" if variable else ("setting" if stored else ("file" if _yaml_names_its_own() else ""))
     if not why:
         rows = embedded_rows()
         if rows is None or rows > 0:
@@ -284,9 +292,24 @@ def chosen_before() -> ChosenBefore | None:
     if not why:
         return None
     plan = embedder._plan_embedder(embedder._read_embedding_config())
-    running = {"provider": "local" if plan["kind"] == "local" else "remote", "model": plan["model"],
-               "dim": plan["dim"]}
-    return ChosenBefore(_profile_of(running), str(plan["model"]), why)
+    local = plan["kind"] == "local"
+    running = {"provider": "local" if local else "remote", "model": plan["model"], "dim": plan["dim"]}
+    return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why)
+
+
+def _yaml_names_its_own() -> bool:
+    """Whether kazma.yaml's ``memory.embedding`` block names another embedder
+    than the one Kazma ships with (a local bge-m3 of 1024 numbers)."""
+    from kazma_core.config_loader import install_yaml_section
+
+    block = install_yaml_section("memory", "embedding") or {}
+    provider = str(block.get("provider") or "local").strip().lower()
+    model = str(block.get("model") or DEFAULT_MODEL).strip()
+    try:
+        dim = int(block.get("dim") or DEFAULT_DIM)
+    except (TypeError, ValueError):
+        return True
+    return (provider, model, dim) != ("local", DEFAULT_MODEL, DEFAULT_DIM)
 
 
 def install_model() -> str:

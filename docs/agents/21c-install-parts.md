@@ -364,7 +364,9 @@ loses; `scripts/embedder_compare.py`). The rules:
   asks nothing keeps Standard unless the flag says Light (the installer's page
   picks Standard when silent); a model chosen before
   (`embedding_profiles.chosen_before`: a saved `embedding.model`,
-  `KAZMA_EMBED_MODEL`, or memories already embedded, `reembed.embedded_rows`)
+  `KAZMA_EMBED_MODEL`, a kazma.yaml embedding block other than the shipped
+  one, or memories already embedded, `reembed.embedded_rows`; a remote
+  embedder names no local model to download; the page reads the same answer)
   is kept and never replaced; a Custom install without meaning search is not
   asked. The choice is kept by `keep_profile` (the page's own write,
   `settings_manager.write_embedder_settings`), and the meaning-search part
