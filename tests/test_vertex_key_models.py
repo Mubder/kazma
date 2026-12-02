@@ -591,6 +591,9 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/model_registry.py", "__init__"): _SHOWS,
     ("kazma-core/kazma_core/model_registry.py", "find_provider_for_model"): _OWNER,
     ("kazma-core/kazma_core/model_registry.py", "discover"): _SHOWS,
+    # discover's no-address branch, split out (the debt ratchet): it keeps
+    # what AI Studio or the built-in list answers, as discover does.
+    ("kazma-core/kazma_core/model_registry.py", "_discover_without_address"): _SHOWS,
     ("kazma-core/kazma_core/model_registry.py", "keep"): _SHOWS,
     ("kazma-core/kazma_core/model_registry.py", "_typed_models"): _SHOWS,
     ("kazma-core/kazma_core/model_registry.py", "_prune_stale_selected_models"): _SHOWS,
@@ -610,6 +613,8 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/provider_setup.py", "tidy"): _SHOWS,
     ("kazma-core/kazma_core/provider_setup.py", "update"): _SHOWS,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_model_menu"): _OTHER,
+    # The menu's head line: the groups _model_menu built from offered()'s list.
+    ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_model_menu_head"): _OTHER,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_try_model_command"): _OTHER,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "resolve"): _OTHER,
     ("kazma-gateway/kazma_gateway/slash_commands.py", "_resolve_current_model"): _OTHER,
