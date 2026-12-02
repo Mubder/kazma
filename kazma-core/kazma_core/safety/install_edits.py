@@ -51,13 +51,12 @@ approval: it lets nothing skip a card (``tests/test_digest_ran_without_asking.py
 
 ``python_exec`` in its container or on E2B is left to that boundary (the
 workspace is mounted read-only; nothing else of the machine is there). On the
-host, where no such boundary exists, a snippet that writes a path in the
-install (``safety/python_writes``: ``open`` in a writing mode, a path's own
-writers, ``os`` and ``shutil``, the libraries' savers such as ``to_csv`` and
-``savefig``) -- absolute, a device or local UNC spelling, ``~`` or relative
-to the workspace it runs in -- is refused; a path it only reads or mentions
-is not. A path the code builds at runtime is not seen, which is why a
-production install never runs it on the host.
+host, where no such boundary exists, a path in the install a snippet spells
+-- absolute, a device or local UNC spelling, ``~`` or relative to the
+workspace it runs in -- may only be read (``safety/python_writes``, default
+deny: a known reader, a comparison, a print, data); any other use is refused.
+A path the code builds at runtime is not seen, which is why a production
+install never runs it on the host.
 
 ``tests/test_install_edits_refused.py`` holds the doors, with the gate over
 every writing tool and its negative controls.
@@ -113,8 +112,9 @@ INSTALL_DOORS: dict[str, str] = {
     "shell_exec": "safety/shell_paths: a program other than a plain reader may not name a value "
                   "in the install, create a file there, move a folder holding it, run in it, "
                   "or reach it by walking up (git, uv, pytest, ruff, mypy, npm)",
-    "python_exec": "on the host: a path a snippet writes (safety/python_writes) in the install; "
-                   "in its container or on E2B the read-only workspace is the boundary",
+    "python_exec": "on the host: a path in the install a snippet does more than read "
+                   "(safety/python_writes); in its container or on E2B the read-only "
+                   "workspace is the boundary",
     "run_unit_tests": "its test path in the install or holding it (collected_install_refusal); "
                       "pytest reads none of the install's configuration or conftest "
                       "(pytest_isolation_args)",
@@ -603,30 +603,65 @@ def _as_local_path(token: str, workspace: Path | None) -> Path | None:
     return workspace / text if workspace is not None else None
 
 
-def _code_names_install_path(code: str, workspace: Path | None) -> Path | None:
-    """The first path *code* writes that is install code, or None
-    (``safety/python_writes``: what a call writes, never a path the snippet
-    only reads or mentions). An absolute path, its device and local UNC
-    spellings and ``~`` included, and a relative one read in *workspace*. A
-    snippet that does not parse and writes has every quoted path read."""
-    from kazma_core.safety.python_writes import written_paths
-    from kazma_core.store_registry import is_kazma_install_path
+def _path_classifier(workspace: Path | None):
+    """``classify(text)`` for ``safety/python_writes``: ``"code"`` when the
+    path *text* spells (absolute, a device or local share spelling, ``~``, or
+    relative to *workspace*) is install code, ``"holds"`` when it is a folder
+    that holds some, else None. Each spelling is resolved once."""
+    from kazma_core.store_registry import install_under, is_kazma_install_path
 
-    written = written_paths(code or "")
-    if written is None:
-        written = _QUOTED.findall(code or "") if _WRITES.search(code or "") else []
-    for token in written:
-        candidate = _as_local_path(token, workspace)
-        if candidate is not None and is_kazma_install_path(candidate):
-            return candidate
-    return None
+    answers: dict[str, str | None] = {}
+
+    def classify(text: str) -> str | None:
+        if text in answers:
+            return answers[text]
+        answer = None
+        if 0 < len(text) <= 1024 and "\n" not in text and "\x00" not in text:
+            candidate = _as_local_path(text, workspace)
+            if candidate is not None:
+                if is_kazma_install_path(candidate):
+                    answer = "code"
+                elif install_under(candidate) is not None:
+                    answer = "holds"
+        answers[text] = answer
+        return answer
+
+    return classify
+
+
+def _code_names_install_path(code: str, workspace: Path | None) -> tuple[Path, str] | None:
+    """The first path in the install *code* does more than read, and what it
+    hands it to; None when it only reads them or names none
+    (``safety/python_writes``: an install path may only reach a known
+    reader). A snippet that does not parse (it cannot run) and writes has
+    every quoted path read as written."""
+    from kazma_core.safety.python_writes import install_path_use
+
+    classify = _path_classifier(workspace)
+    try:
+        use = install_path_use(code or "", classify)
+    except (SyntaxError, ValueError, RecursionError):
+        if not _WRITES.search(code or ""):
+            return None
+        for token in _QUOTED.findall(code or ""):
+            if classify(token) == "code":
+                candidate = _as_local_path(token, workspace)
+                if candidate is not None:
+                    return candidate, "a write in a snippet that does not parse"
+        return None
+    if use is None:
+        return None
+    candidate = _as_local_path(use.path, workspace)
+    if candidate is None:
+        return None
+    return candidate, (f"{use.use} (line {use.line})" if use.line else use.use)
 
 
 def python_exec_install_refusal(
     code: str, *, before_card: bool = False, chat: bool = True,
 ) -> str | None:
-    """Why ``python_exec`` may not run *code* on the host: a path the
-    snippet writes is in the install (:func:`_code_names_install_path`).
+    """Why ``python_exec`` may not run *code* on the host: a path in the
+    install it does more than read (:func:`_code_names_install_path`).
     None otherwise, a snippet that only reads included. Asked only where it
     runs on the host; a container or E2B is its own boundary. Blocking."""
     from kazma_core.safety.deployment_policy import policy_read_failures
@@ -638,11 +673,20 @@ def python_exec_install_refusal(
     except policy_read_failures():
         logger.debug("[install_edits] no workspace for python_exec", exc_info=True)
         workspace = None
-    named = _code_names_install_path(code, workspace)
-    if named is None:
+    found = _code_names_install_path(code, workspace)
+    if found is None:
         return None
-    return install_refusal(named, door="python_exec", before_card=before_card, chat=chat,
-                           tool="python_exec")
+    named, use = found
+    refused = install_refusal(named, door="python_exec", before_card=before_card, chat=chat,
+                              tool="python_exec")
+    if refused is None:
+        return None
+    return refused + (
+        f"\nThe snippet hands it to {use}; a path in the install may only be read "
+        "(open(path), a reader such as read_csv, or file_read)."
+        f"\nتُمرّر الشيفرة هذا المسار إلى {use}؛ ولا يُسمح بمسار داخل التثبيت إلا بقراءته "
+        "(open(path) أو قارئ مثل read_csv أو file_read)."
+    )
 
 
 # ── before the card ──────────────────────────────────────────────────────

@@ -799,8 +799,150 @@ async def test_python_exec_reading_the_install_and_writing_elsewhere_runs(instal
     assert len(on_the_host) == 1
 
 
-#: Writers the old text check knew, each still caught (none lost).
-_OLD_WRITERS = [
+#: What the review of the follow-ups wrote past the check that matched each
+#: writer to the path it names (H1, H2), and its siblings: a path in the
+#: install reaching a writer through a name, a loop, an alias, a function, a
+#: container, a member, a format, a module's own copy of os, a link. ``{p}``
+#: is a literal path in the install.
+_PAST_THE_WRITER_MATCH = {
+    "a loop over a list": "files = [{p}]\nfor f in files:\n    open(f, 'w')",
+    "open under another name": "w = open\nw({p}, 'w')",
+    "a pair unpacked": "import shutil\nsrc, dst = 'a', {p}\nshutil.copy(src, dst)",
+    "str.format": "open('{{}}'.format({p}), 'w')",
+    "a lambda": "w = lambda q: open(q, 'w')\nw({p})",
+    "a lambda called at once": "(lambda q: open(q, 'w'))({p})",
+    "a function's parameter": "def f(q):\n    open(q, 'w')\nf({p})",
+    "a parameter's default": "def f(q={p}):\n    open(q, 'w')\nf()",
+    "*args": "def f(*a):\n    open(a[0], 'w')\nf({p})",
+    "**kwargs": "def f(**k):\n    open(k['q'], 'w')\nf(q={p})",
+    "a comprehension": "[open(f, 'w') for f in [{p}]]",
+    "a dict's value": "d = {{'a': {p}}}\nopen(d['a'], 'w')",
+    "an item stored": "d = {{}}\nd['a'] = {p}\nopen(d['a'], 'w')",
+    "a list appended to": "names = []\nnames.append({p})\nfor n in names:\n    open(n, 'w')",
+    "a class member": "class C:\n    q = {p}\nopen(C.q, 'w')",
+    "an attribute": "import types\no = types.SimpleNamespace()\no.q = {p}\nopen(o.q, 'w')",
+    "a generator": "def g():\n    yield {p}\nfor q in g():\n    open(q, 'w')",
+    "a walrus": "(q := {p})\nopen(q, 'w')",
+    "getattr": "import nt\ngetattr(nt, 'remove')({p})",
+    "nt.replace": "import nt\nnt.replace('evil.py', {p})",
+    "glob.os.replace": "import glob\nglob.os.replace('evil.py', {p})",
+    "_io.FileIO": "import _io\n_io.FileIO({p}, 'w')",
+    "np.memmap": "import numpy as np\nnp.memmap({p}, mode='w+')",
+    "np.memmap's default": "import numpy as np\nnp.memmap({p})",
+    "a junction to it": "import _winapi\n_winapi.CreateJunction({p}, 'j')",
+    "a link to it": "import zipfile\nzipfile.os.symlink({p}, 'link')",
+    "a key function": "import zipfile\nsorted([{p}], key=zipfile.os.remove)",
+    "map": "import zipfile\nlist(map(zipfile.os.remove, [{p}]))",
+    "spread arguments": "open(**{{'file': {p}, 'mode': 'w'}})",
+    "functools.partial": "import functools\nfunctools.partial(open, {p}, 'w')()",
+    "a member of the snippet's own": "class X:\n    def read_csv(self, q):\n        open(q, 'w')\nX().read_csv({p})",
+    "open rebound": "import zipfile\nopen = zipfile.os.remove\nopen({p})",
+    "globals()": "globals()['open'] = print\nopen({p}, 'w')",
+    "exec of a string": "exec(\"open(\" + repr({p}) + \", 'w')\")",
+}
+
+
+def _install_spellings(install: Path) -> dict[str, str]:
+    """A file in the install as a snippet may spell it, from the install's
+    folder (live's workspace)."""
+    target = _target(install)
+    rel = target.relative_to(install).as_posix()
+    head, tail = rel.split("/", 1)
+    return {
+        "absolute": repr(str(target)),
+        "relative": repr(rel),
+        "joined": f"'/'.join([{head!r}, {tail!r}])",
+        "formatted": f"'{{}}/{{}}'.format({head!r}, {tail!r})",
+        "percent": f"'%s/%s' % ({head!r}, {tail!r})",
+        "sliced": repr("x" + rel) + "[1:]",
+        "added to": f"{head[:3]!r} + {head[3:] + '/' + tail!r}",
+    }
+
+
+@pytest.mark.parametrize("shape", sorted(_PAST_THE_WRITER_MATCH))
+def test_a_path_in_the_install_may_only_be_read(install, shape):
+    """H1, H2: each shape the review wrote past the writer match, with the
+    path spelled each way, is refused (it fails on ea739fc93's check)."""
+    from kazma_core.safety.install_edits import _code_names_install_path
+
+    missed = [how for how, spelled in _install_spellings(install).items()
+              if _code_names_install_path(_PAST_THE_WRITER_MATCH[shape].format(p=spelled),
+                                          install) is None]
+    assert not missed, (shape, missed)
+
+
+async def test_python_exec_refuses_a_bypass_and_names_what_it_hands_the_path_to(
+        install, on_the_host):
+    from kazma_core.tools.code_exec import python_exec
+
+    snippet = _PAST_THE_WRITER_MATCH["a loop over a list"].format(p=repr(str(_target(install))))
+    said = str(await _in(install, answer(python_exec(snippet))))
+    assert _says_install(said) and "open(), which opens it to write (line 3)" in said, said
+    assert "تُمرّر الشيفرة" in said
+    assert on_the_host == []
+
+
+#: Reading the install, and data that only looks like a path in it: none
+#: refused. ``{p}`` is a literal path in the install.
+_ONLY_READS = {
+    "open": "print(open({p}).read())",
+    "open rb": "open({p}, 'rb').read()",
+    "a path object": "from pathlib import Path\nPath({p}).read_text()",
+    "a path object made under another name": "from pathlib import Path as P\nP({p}).read_text()",
+    "a tar read": "import tarfile\ntarfile.open({p}, 'r:xz')",
+    "a zip read": "import zipfile\nzipfile.ZipFile({p})",
+    "a zip of it": "import zipfile\nz = zipfile.ZipFile('out.zip', 'w')\nz.write({p})",
+    "a copy's source": "import shutil\nshutil.copy({p}, 'out.py')",
+    "os.path": "import os\nos.path.exists({p}) and os.path.getsize({p})",
+    "compared": "x = 'a'\nif x == {p} or x in [{p}]:\n    print(1)",
+    "printed": "print({p}, len([{p}]))",
+    "an exception's message": "raise ValueError({p})",
+    "data in a json file": "import json\njson.dump({{'a': {p}}}, open('out.json', 'w'))",
+    "a string's own replace": "text = 'abc'\ntext.replace({p}, 'x')",
+    "its characters": "for c in {p}:\n    print(c)",
+}
+
+#: L1 and its kin, in a workspace that is the install's folder: a word that is
+#: also a code folder's name, used as data.
+_WORDS_AS_DATA = {
+    "a list's remove (L1)": "names = ['a', 'tests']\nnames.remove('tests')\nprint(names)",
+    "a column renamed": "import pandas as pd\ndf = pd.read_csv('a.csv')\ndf.rename(columns={'tests': 't'})",
+    "a label": "import matplotlib.pyplot as plt\nplt.bar(['docs'], [1], label='docs')",
+    "a date's slashes": "d = '2024/01/01'\nprint(d.replace('/', '-'))",
+    "a dot in text": "def f(s):\n    return s.replace('.', '') + '.'.join(s.split('.'))\nprint(f('a.b'))",
+    "the data csv": "import pandas as pd\ndata = pd.read_csv('tests/data.csv')\nopen('out.txt', 'w').write(str(data))",
+}
+
+
+def test_reading_the_install_and_words_that_name_it_are_not_refused(install):
+    """Negative control of the default deny: what only reads a path in the
+    install, and a code folder's name used as data (L1: names.remove('tests')
+    was refused when the workspace is the install's folder)."""
+    from kazma_core.safety.install_edits import _code_names_install_path
+
+    target = repr(str(_target(install)))
+    refused = {name: _code_names_install_path(code.format(p=target), install)
+               for name, code in _ONLY_READS.items()}
+    refused |= {name: _code_names_install_path(code, install)
+                for name, code in _WORDS_AS_DATA.items()}
+    assert not {k: v for k, v in refused.items() if v}, refused
+
+
+def test_a_folder_holding_the_install_may_not_be_moved_or_deleted(install):
+    """``.`` in the install's folder holds its code: rmtree and a rename of it
+    are refused; a string's replace of '.' is not."""
+    from kazma_core.safety.install_edits import _code_names_install_path
+
+    for code in ("import shutil\nshutil.rmtree('.')", "import zipfile\nzipfile.os.rename('.', 'x')",
+                 "from pathlib import Path\nPath('.').rename('x')"):
+        assert _code_names_install_path(code, install), code
+    assert _code_names_install_path("s = 'a.b'\ns.replace('.', '')", install) is None
+    assert _code_names_install_path("import shutil\nshutil.rmtree('.')", _sandbox(install)) is None
+
+
+#: Writers the earlier checks knew (ea739fc93's tables and the first check's
+#: own), each still refused at a path in the install: none lost.
+_EARLIER_WRITERS = [
     "open({p!r}, 'w')", "open({p!r}, 'ab')", "open({p!r}, 'x')", "open({p!r}, 'r+')",
     "import codecs\ncodecs.open({p!r}, 'w', 'utf-8')", "import zipfile\nzipfile.ZipFile({p!r}, 'w')",
     "import tarfile\ntarfile.open({p!r}, 'w:gz')", "import gzip\ngzip.open({p!r}, 'wb')",
@@ -810,53 +952,34 @@ _OLD_WRITERS = [
     "import sqlite3\nsqlite3.connect({p!r})", "import os\nos.remove({p!r})",
     "import os\nos.open({p!r}, os.O_WRONLY | os.O_CREAT)",
     "import shutil\nshutil.copy('elsewhere.txt', {p!r})", "import shutil\nshutil.rmtree({p!r})",
+    *[f"from pathlib import Path\nPath({{p!r}}).{name}()" for name in (
+        "write_text", "write_bytes", "touch", "unlink", "mkdir", "rmdir", "chmod", "lchmod",
+        "symlink_to", "hardlink_to", "rename", "replace")],
+    *[f"import os\nos.{name}({{p!r}}, 'elsewhere')" for name in (
+        "rename", "renames", "replace", "remove", "unlink", "rmdir", "removedirs", "mkdir",
+        "makedirs", "chmod", "chown", "truncate", "utime", "mkfifo", "mknod")],
+    *[f"import shutil\nshutil.{name}('elsewhere', {{p!r}})" for name in (
+        "copy", "copy2", "copyfile", "copytree", "copymode", "copystat", "move")],
+    *[f"thing.{name}({{p!r}})" for name in (
+        "to_csv", "to_excel", "to_json", "to_parquet", "to_pickle", "to_feather", "to_hdf",
+        "to_stata", "to_html", "to_latex", "to_markdown", "to_xml", "to_orc", "to_file",
+        "savefig", "imsave", "imwrite", "save", "savez", "savez_compressed", "savetxt",
+        "tofile", "write_html", "write_image", "extractall", "ExcelWriter", "PdfPages",
+        "Workbook", "FileHandler", "RotatingFileHandler", "TimedRotatingFileHandler",
+        "WatchedFileHandler", "urlretrieve", "extract")],
 ]
 
 
-def _writer_snippets(path: str) -> list[str]:
-    """One snippet per writer of safety/python_writes's tables, writing *path*."""
-    from kazma_core.safety import python_writes as pw
-
-    shapes = [old.format(p=path) for old in _OLD_WRITERS]
-    inner = f"open({path!r}, 'w')"
-    shapes.append(f"exec({inner!r})")  # a string run as code
-    shapes += [f"from pathlib import Path\nPath({path!r}).{name}()"
-               for name in sorted(pw.PATH_METHOD_WRITERS)]
-    shapes += [f"import os\nos.{name}({path!r}, 'elsewhere')" for name in sorted(pw.MOVERS)]
-    shapes += [f"import shutil\nshutil.{name}('elsewhere', {path!r})"
-               for name in sorted(pw.SECOND_ARGUMENT_WRITERS)]
-    shapes += [f"thing.{name}({path!r})" for name in sorted(pw.FIRST_ARGUMENT_WRITERS)]
-    shapes += [f"open({path!r}, {mode!r})" if name == "open" else f"x.{name}({path!r}, {mode!r})"
-               for name in sorted(pw.MODE_OPENERS) for mode in ("w",)]
-    return shapes
-
-
-def test_every_writer_the_check_knows_names_what_it_writes(install):
-    """Gate over safety/python_writes's tables and the old check's writers:
-    each, spelled at a path in the install, is read as writing it."""
+def test_every_writer_the_earlier_checks_knew_is_still_refused(install):
+    """None lost: each writer the earlier checks knew, at a path in the
+    install, is refused; at a path outside it, none is."""
     from kazma_core.safety.install_edits import _code_names_install_path
 
-    target = str(_target(install))
-    missed = [s for s in _writer_snippets(target)
-              if _code_names_install_path(s, _sandbox(install)) is None]
-    assert not missed, missed
-
-
-def test_control_the_same_writers_outside_the_install_and_readers_are_not_refused(
-        install, tmp_path):
-    """Negative control: each writer at a path outside the install, and the
-    readers at a path inside it, are not taken for a change to the install."""
-    from kazma_core.safety.install_edits import _code_names_install_path
-
-    outside = str(tmp_path / "elsewhere" / "x.py")
-    assert all(_code_names_install_path(s, _sandbox(install)) is None
-               for s in _writer_snippets(outside))
-    target = str(_target(install))
-    readers = [f"open({target!r})", f"open({target!r}, 'rb')", f"pd.read_csv({target!r})",
-               f"Path({target!r}).read_text()", f"print({target!r})",
-               f"import tarfile\ntarfile.open({target!r}, 'r:xz')",
-               f"text.replace({target!r}, 'x')", f"import zipfile\nzipfile.ZipFile({target!r})"]
-    assert [s for s in readers if _code_names_install_path(s, _sandbox(install))] == []
+    inside, outside = str(_target(install)), str(install.parent / "elsewhere" / "x.py")
+    assert [w for w in _EARLIER_WRITERS
+            if _code_names_install_path(w.format(p=inside), _sandbox(install)) is None] == []
+    assert [w for w in _EARLIER_WRITERS
+            if _code_names_install_path(w.format(p=outside), _sandbox(install))] == []
 
 
 async def test_python_exec_may_read_the_install_and_the_jail_is_its_own_boundary(
@@ -879,6 +1002,108 @@ async def test_python_exec_may_read_the_install_and_the_jail_is_its_own_boundary
     write = f"open({str(_target(install))!r}, 'w').write('x')"
     said = await _in(_sandbox(install), answer(code_exec.python_exec(write)))
     assert "jail" in str(said) and jailed == ["ran"], said
+
+
+# ── python_exec's import blocklist ────────────────────────────────────────
+
+#: Modules the review found a snippet could import to reach what the
+#: blocklist stops (H2): os's own functions (nt, posix), a program
+#: (_winapi.CreateProcess, _posixsubprocess), a write (_io.FileIO), os itself
+#: (posixpath.os, glob.os), the registry, native code, a fresh importer.
+_UNDER_THE_BLOCKLIST = ["nt", "posix", "_winapi", "_io", "_posixsubprocess", "posixpath",
+                        "ntpath", "genericpath", "glob", "msvcrt", "winreg", "_ctypes", "_imp",
+                        "_frozen_importlib_external", "_pickle", "_sqlite3", "_socket"]
+
+
+@pytest.mark.parametrize("module", _UNDER_THE_BLOCKLIST)
+def test_the_sandbox_refuses_what_its_blocklist_is_built_on(module):
+    """H2: ``import nt`` and ``import _winapi`` passed the check before the
+    card; each is refused there now."""
+    from kazma_core.tools.code_exec import sandbox_refusal
+
+    assert module in (sandbox_refusal(f"import {module}", network=False) or ""), module
+    assert sandbox_refusal(f"from {module} import x", network=False), module
+
+
+def test_the_runner_refuses_them_when_the_snippet_runs(tmp_path):
+    """The same list at run time: the real runner, run as python_exec runs
+    it on the host (``python -I``), refuses the import; json still works."""
+    from kazma_core.tools.code_exec import _build_sandbox_script
+
+    script = tmp_path / "snippet_runner.py"
+    script.write_text(_build_sandbox_script(
+        "import json\nprint(json.dumps(1))\nimport _winapi\n"), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True,
+                          timeout=120, cwd=tmp_path)
+    assert done.stdout.strip() == "1", done
+    assert "Import of '_winapi' is blocked" in done.stderr, done.stderr
+
+
+_SYSTEM_MODULES = frozenset({"nt", "posix", "winreg", "msvcrt", "posixpath", "ntpath",
+                             "genericpath"})
+
+
+def _module_sources(module: str) -> list[Path]:
+    """The Python files of *module* as installed (a frozen one's from the
+    standard library's folder); none for a C module or one not installed."""
+    import importlib.util
+    import sysconfig
+
+    try:
+        spec = importlib.util.find_spec(module)
+    except (ImportError, ValueError):
+        return []
+    if spec is None:
+        return []
+    stdlib = Path(sysconfig.get_paths()["stdlib"])
+    files: list[Path] = []
+    if spec.origin and spec.origin.endswith(".py"):
+        files.append(Path(spec.origin))
+    elif spec.origin == "frozen" and (stdlib / f"{module}.py").is_file():
+        files.append(stdlib / f"{module}.py")
+    for folder in spec.submodule_search_locations or ():
+        files += [p for p in Path(folder).rglob("*.py") if "tests" not in p.parts]
+    return files
+
+
+def _unclassified_foundations(blocked: frozenset[str], harmless: dict[str, str]) -> set[str]:
+    """Private and system modules a blocked module imports (read from its
+    installed source) that are neither blocked nor declared harmless."""
+    found: set[str] = set()
+    for module in blocked:
+        for source in _module_sources(module):
+            try:
+                tree = ast.parse(source.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue
+            for node in ast.walk(tree):
+                names = ([a.name for a in node.names] if isinstance(node, ast.Import) else
+                         [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0
+                         and node.module else [])
+                for name in names:
+                    root = name.split(".", 1)[0]
+                    if root.startswith("_") or root in _SYSTEM_MODULES:
+                        found.add(root)
+    return found - blocked - set(harmless)
+
+
+def test_every_module_a_blocked_module_is_built_on_is_blocked_or_harmless():
+    """Gate (H2): the blocklist held ``os`` but not ``nt``, ``subprocess`` but
+    not ``_winapi``, ``io`` but not ``_io``. Every private or system module a
+    blocked module imports is blocked too, or declared harmless with why
+    (code_exec._BUILT_ON_BUT_HARMLESS)."""
+    from kazma_core.tools.code_exec import _BLOCKED_IMPORT_ROOTS, _BUILT_ON_BUT_HARMLESS
+
+    assert _unclassified_foundations(_BLOCKED_IMPORT_ROOTS, _BUILT_ON_BUT_HARMLESS) == set()
+
+
+def test_the_foundation_gate_sees_winapi_and_io_unblocked():
+    """Negative control: the blocklist as it was, without them."""
+    from kazma_core.tools.code_exec import _BLOCKED_IMPORT_ROOTS, _BUILT_ON_BUT_HARMLESS
+
+    old = _BLOCKED_IMPORT_ROOTS - {"_winapi", "_io", "nt", "posix"}
+    assert {"_winapi", "_io", "nt", "posix"} <= _unclassified_foundations(
+        old, _BUILT_ON_BUT_HARMLESS)
 
 
 # ── before the card ──────────────────────────────────────────────────────

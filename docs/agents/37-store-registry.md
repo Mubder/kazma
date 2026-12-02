@@ -131,15 +131,27 @@ location rule, migration exporter, importer) — the bundle silently left
   install's `addopts` applied from both workspaces and, from the install's
   folder, its `conftest.py` ran. ruff runs in the workspace with
   `--no-cache`. `python_exec` in its container or on E2B is left to that
-  boundary (the workspace mounted read-only); on the host a snippet that
-  WRITES a path in the install is refused (`safety/python_writes`: `open` in
-  a writing mode, a path's own writers, `os`/`shutil`, the libraries' savers
-  such as `to_csv`, `savefig`, `np.save`; the path followed through
-  assignments, `Path`, `/`, `os.path.join`; absolute, `\\?\`, a local UNC
-  share such as `\\localhost\C$\...`, `~`, or relative to the workspace). A
-  path it only reads or mentions is not (reading `tests/data.csv` and
-  writing `out.txt` was refused), and a path built at runtime is not seen.
-  Reads stay open. The refusal is in English and Arabic and says the work
+  boundary (the workspace mounted read-only). On the host a path in the
+  install that a snippet spells may only be read (`safety/python_writes`,
+  default deny): handed to a known reader, compared, printed or carried as
+  data. The path is a literal or one made from literals by `+`, `/`, `%`,
+  f-strings, `.format`, `.join`, `Path`, `os.path.join`, followed through
+  names, containers, loops, comprehensions, the snippet's own functions and
+  their returns; absolute, `\\?\`, a local UNC share such as
+  `\\localhost\C$\...`, `~`, or relative to the workspace. Anything else is
+  refused: a writer, either end of a link, a call the check does not know,
+  `open` under another name, an attribute or class member, a name the
+  snippet defines itself (review of the follow-ups, H1: matching each known
+  writer to its path missed `w = open`, a loop over a list, a lambda,
+  `getattr(nt, 'remove')`). A folder holding the install may not be moved or
+  deleted. Reading `tests/data.csv` and writing `out.txt`, and
+  `names.remove('tests')`, run. The runner's import blocklist also holds what
+  the blocked modules are built on (H2: `nt`, `_winapi`, `_io`,
+  `_posixsubprocess`, the path modules, `glob`; gate: every private or system
+  module a blocked module imports is blocked or in
+  `code_exec._BUILT_ON_BUT_HARMLESS`). Not seen by the text: a path built at
+  runtime from parts it does not spell, code the snippet writes and then
+  imports. Reads stay open. The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's
   language from the catalog. A workspace that is the install's folder (live's,
   until it moves) keeps working on what is not code. **The owner's switch** `safety.install_edits_allowed` (Settings ->

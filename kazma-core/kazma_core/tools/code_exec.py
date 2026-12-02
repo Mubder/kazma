@@ -87,7 +87,34 @@ _BLOCKED_IMPORT_ROOTS: frozenset[str] = frozenset({
     "os", "sys", "pathlib", "shutil", "io", "tempfile",
     "importlib", "runpy", "code", "codeop", "builtins",
     "pickle", "marshal", "shelve", "sqlite3",
+    # What those are built on: the same functions under another name
+    # (review of the install block, 2026-12-02, H2: ``import nt`` ran
+    # nt.system and nt.replace, ``_winapi.CreateProcess`` a program,
+    # ``_io.FileIO`` wrote). tests/test_install_edits_refused.py reads every
+    # private or system module a blocked module imports and fails on one
+    # neither here nor in _BUILT_ON_BUT_HARMLESS.
+    "nt", "posix", "_io", "_winapi", "_posixsubprocess", "msvcrt", "winreg", "_ctypes",
+    "_cffi_backend", "_imp", "_frozen_importlib", "_frozen_importlib_external", "zipimport",
+    "_pickle", "_sqlite3", "_multiprocessing", "_posixshmem", "_socket", "_ssl",
+    "_xxsubinterpreters", "_xxinterpchannels", "_interpreters", "_testcapi",
+    "_testinternalcapi",
+    # The path modules and glob hand out ``os`` itself (``glob.os.system``).
+    "posixpath", "ntpath", "genericpath", "glob",
 })
+
+#: Private or system modules a blocked module imports that are no escape, and
+#: why: the gate over the blocklist reads this register.
+_BUILT_ON_BUT_HARMLESS: dict[str, str] = {
+    "_collections_abc": "abstract container classes",
+    "_weakrefset": "a set of weak references",
+    "__future__": "compiler flags",
+    "_typeshed": "type hints, never imported at run time",
+    "_compat_pickle": "tables of old module names",
+    "_warnings": "the warnings machinery",
+    "_thread": "threads and locks: no file, process or native call",
+    "_dummy_thread": "a stand-in for _thread",
+    "_scproxy": "reads the proxy settings of macOS",
+}
 
 #: The network modules of the blocklist: importable by a snippet whose person
 #: the admin allowed the network (Spaces S4-05b), which only ever runs in a
@@ -97,6 +124,7 @@ _NETWORK_IMPORT_ROOTS: frozenset[str] = frozenset({
     "socket", "ssl", "select", "selectors",
     "http", "urllib", "urllib3", "requests", "httpx", "aiohttp",
     "ftplib", "smtplib", "poplib", "imaplib", "telnetlib", "xmlrpc",
+    "_socket", "_ssl",
 })
 
 
@@ -953,10 +981,11 @@ PYTHON_EXEC_DESCRIPTION = (
 
 
 async def _refuse_host_install_write(code: str) -> None:
-    """Refuse, before a snippet runs on this machine, one that writes a file
-    and names a path in Kazma's own install (``safety/install_edits``, live
-    2026-12-01). A container mounts the workspace read-only and E2B is
-    elsewhere: each is its own boundary, so only the host run asks."""
+    """Refuse, before a snippet runs on this machine, one that does more
+    than read a path in Kazma's own install (``safety/install_edits``, live
+    2026-12-01; ``safety/python_writes``). A container mounts the workspace
+    read-only and E2B is elsewhere: each is its own boundary, so only the
+    host run asks."""
     from kazma_core.agent.tool_refusal import RefusedBeforeEffect
     from kazma_core.safety.install_edits import python_exec_install_refusal
 
