@@ -295,9 +295,11 @@ class ChildCap:
     No proxy (``NO_PROXY=*``, none of this machine's), no LiteLLM gateway
     and no sign-in of this machine's reach the child (``server_env``). A
     Python started with ``-I`` and a native program (Chromium, git, node)
-    are not fenced; none of them is given the provider's key. So a call
-    with the key goes through the proxy, and the spend passes the stop only
-    by the overruns above.
+    are not fenced; none of them is given the provider's key, but each
+    could reach a relay on this machine that holds its own, so no such
+    relay may run during a real-use run. So a call with the run's key goes
+    through the proxy, and the spend passes the stop only by the overruns
+    above. Each refusal is counted in the language's ``fence_refusals``.
 
     The child's own ledger is a second line that fails closed: a ledger
     that cannot be read, a row whose model has no price, more calls in it
@@ -350,8 +352,9 @@ class ChildCap:
             survivors = child.kill()
             if survivors:
                 self.survivors = sorted(set(self.survivors) | set(survivors))
-                print(f"STOPPED: {len(survivors)} process(es) of the private Kazma survived the kill: "
-                      f"{survivors}", file=sys.stderr, flush=True)
+                unknown = " (-1: the tree could not be listed)" if -1 in survivors else ""
+                print(f"STOPPED: {len(survivors)} process(es) of the private Kazma still running when the kill "
+                      f"ended{unknown}: {survivors}", file=sys.stderr, flush=True)
 
     def cross_check(self, data: Path) -> str:
         """Why the child's ledger disagrees with the proxy ("" when it
@@ -603,8 +606,13 @@ def run_language(language: Language, *, model: str, key: str, judge: lme.Chat, p
         folder.mkdir(parents=True, exist_ok=True)
     port = free_port()
     env = server_env(home, data, port, checkout)
+    fence = workdir / language.lang / "fence"
     if proxy is not None:
         env = proxy.child_env(env)
+        # Each refusal of the child's fence is counted here (the review of
+        # 66b001660: a refused service on this machine looked down).
+        fence.mkdir(parents=True, exist_ok=True)
+        env["REAL_USE_SPEND_REFUSALS"] = str(fence)
     server = Server(Path(sys.executable), env, home, workdir / f"{language.lang}.log", port, suspended=True)
     child = ChildTree(server.proc, suspended=True)
     steps: list[dict[str, Any]] = []
@@ -648,9 +656,15 @@ def run_language(language: Language, *, model: str, key: str, judge: lme.Chat, p
         if keep_memory is not None:
             keep_memory_databases(data, keep_memory / language.lang)
     stopped = cap is not None and cap.stopped
+    from bench_spend_proxy import fence_refusals
+
+    refused = fence_refusals(fence)
+    if refused:
+        print(f"  {language.lang}: the private Kazma's fence refused: "
+              + ", ".join(f"{key} x{n}" for key, n in sorted(refused.items())), file=sys.stderr, flush=True)
     return {"lang": language.lang, "steps": steps, "passed": all(s["passed"] for s in steps) and steps_run,
             "page_errors": len(page_errors), "spent": spent_tokens(data), "judge_spent": judged,
-            **({"stopped": True} if stopped else {})}
+            **({"fence_refusals": refused} if refused else {}), **({"stopped": True} if stopped else {})}
 
 
 def _run_steps(language: Language, browser: Any, judge: lme.Chat, judged: dict[str, int],

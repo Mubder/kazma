@@ -35,6 +35,10 @@
   proxy, its own port and its own sockets: a local relay (a debugging
   proxy, a LiteLLM gateway) holding its own key is refused, and no
   registry proxy or gateway is read.
+- A turn that replays an Anthropic or Bedrock tool call (a read_url's
+  address among its arguments) is no longer refused as a file the provider
+  fetches; a Gemini tool answer's own file still is. What the private
+  install's fence refused is counted in the run's report.
 - A benchmark request that asks for several answers, names its output
   limit another way, or has the provider fetch a file by address is
   reserved for all of it, or refused.

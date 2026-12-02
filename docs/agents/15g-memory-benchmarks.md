@@ -762,18 +762,27 @@
   fence holds, exactly (the reviews of 6287371b4 and c8d3dfc4f): in the
   private Kazma and every Python it starts that reads `PYTHONPATH`, the
   same hook's audit hook refuses every `socket.connect`, UDP send and name
-  lookup except to the spend proxy's port, the install's own `KAZMA_PORT`,
-  a port that process is itself bound to (Windows' `socketpair`) and the
-  exact name `localhost` (on Windows the event loop's own `ConnectEx` and
+  lookup except to the spend proxy's own address, the install's own
+  `KAZMA_PORT` at `127.0.0.1` or `localhost`, a socket of that process that
+  is listening at that very address (Windows' `socketpair`; a socket of
+  ours bound to the same port number elsewhere, or a UDP one, is not) and
+  the exact name `localhost` (on Windows the event loop's own `ConnectEx` and
   `WSASendTo` too), whatever client makes it (boto3, Google's sign-in
   fallback, urllib, aiohttp): a relay on this machine holding its own key
   (a debugging proxy, a LiteLLM gateway on :4000) is refused like a
   provider. The child's home, `APPDATA`, `CLOUDSDK_CONFIG` are its own,
   every `*_PROXY` variable is gone and `NO_PROXY=*` (so no registry proxy
   is read), and `KAZMA_LITELLM=0` (`HF_HOME` still names this machine's
-  model cache). Not fenced: a Python started with `-I` (Kazma's code
-  runner, document sandbox and worker, web fetchers) and native programs
-  (Chromium, git, node); none of them is given the provider's key. The
+  model cache). Each refusal is said once per kind and port on the
+  install's stderr and counted in the run's report (`fence_refusals`), so
+  a refused service on this machine is not read as one that is down. Not
+  fenced: a Python started with `-I` (Kazma's code runner, document
+  sandbox and worker, web fetchers; `-I` ignores `PYTHONPATH` and none of
+  them honours a switch that would fence it) and native programs
+  (Chromium, git, node). None of them is given the provider's key, but
+  each could reach a relay on this machine that holds its own: no such
+  relay may run during a real-use run (none of the suite's steps starts
+  one of these children). The
   bound: the spend passes `--stop-usd` only by requests that cost more than
   their worst case (counted; the run stops at the first). A request's
   worst case counts every output limit's name and `n`; one with a part the

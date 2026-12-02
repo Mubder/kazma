@@ -108,6 +108,25 @@ class SpendShare:
         self.cap.settle_request(amount, model, usage, billed_unknown=billed_unknown)
 
 
+def fence_refusals(folder: Path) -> dict[str, int]:
+    """What the child's fence refused (``bench_spend_child``), counted by
+    kind, place and port (``connect:loopback:8088``, ``lookup``): none when
+    the folder holds no count."""
+    counts: dict[str, int] = {}
+    if not folder.is_dir():
+        return counts
+    for path in sorted(folder.glob("refusals-*.txt")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            key = line.strip()
+            if key:
+                counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def _read_body(handler: http.server.BaseHTTPRequestHandler) -> bytes:
     if "chunked" in (handler.headers.get("transfer-encoding") or "").lower():
         parts = []

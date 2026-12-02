@@ -279,7 +279,8 @@ class ChildTree:
             if time.monotonic() >= deadline:
                 survivors = sorted(p.pid for p in self.alive())
                 if survivors:
-                    logger.warning("child tree: %d process(es) survived the kill: %s", len(survivors), survivors)
+                    logger.warning("child tree: %d process(es) still running when the kill ended: %s",
+                                   len(survivors), survivors)
                 return survivors
 
     def _kill_job(self, timeout_s: float) -> list[int]:
@@ -306,12 +307,14 @@ class ChildTree:
                 _gone, left = psutil.wait_procs(held, timeout=max(0.1, deadline - time.monotonic()))
                 survivors = sorted(p.pid for p in left)
                 if survivors:
-                    logger.warning("child tree: %d process(es) still ending after the job emptied: %s",
+                    logger.warning("child tree: %d process(es) still running when the kill ended (the job "
+                                   "emptied; never killed again): %s",
                                    len(survivors), survivors)
                 return survivors
             if time.monotonic() >= deadline:
                 survivors = sorted(members) if members is not None else [UNKNOWN]
-                logger.warning("child tree: the kill ended with %s left", survivors)
+                logger.warning("child tree: %d process(es) still running when the kill ended: %s",
+                               len(survivors), survivors)
                 return survivors
             time.sleep(0.1)
 

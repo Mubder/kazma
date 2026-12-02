@@ -121,34 +121,47 @@ def test_this_machines_own_ports_are_fenced_but_the_runs(m, spend):
     assert out["proxies"] == {"no": "*"}, out["proxies"]
 
 
+def _hook(m, monkeypatch, port: int = 5555):
+    """The child's hook, loaded fresh as a child with the run's proxy and
+    install port *port* loads it (both names the code has used are set)."""
+    for name in ("REAL_USE_SPEND_ADDRESS", "REAL_USE_SPEND_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("KAZMA_PORT", str(port))
+    monkeypatch.delenv("REAL_USE_SPEND_ORIGINS", raising=False)  # inert: nothing installed in this process
+    spec = importlib.util.spec_from_file_location("bench_spend_child_hook_test", m.proxy.HOOK / "sitecustomize.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
 def test_only_the_exact_name_localhost_is_this_machine(m, monkeypatch):
     """A raw connect resolves its name in C before the audit event, so
     ``x.localhost`` is refused by name there, not by what it resolved to
     (a child test of it would send a DNS query). On c8d3dfc4f any
     ``*.localhost`` passed. Controls: ``localhost`` and loopback addresses
-    at an allowed port."""
-    spec = importlib.util.spec_from_file_location("bench_spend_child_hook_7", m.proxy.HOOK / "sitecustomize.py")
-    hook = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook)
-    monkeypatch.setattr(hook, "ALLOWED_PORTS", frozenset({5555}))
-    assert not hook.allowed_address(("x.localhost", 5555))
-    assert not hook.allowed_address(("127.0.0.1", 5556))  # loopback, at a port not the run's
-    assert not hook.allowed_address(("192.0.2.1", 5555))
-    for host in ("localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"):
-        assert hook.allowed_address((host, 5555)), host
-    assert hook.allowed_address("/run/kazma.sock")
+    at the run's own port."""
+    hook = _hook(m, monkeypatch)
+    with pytest.raises(ConnectionRefusedError):
+        hook._audit("socket.connect", (None, ("x.localhost", 5555)))
+    with pytest.raises(ConnectionRefusedError):
+        hook._audit("socket.connect", (None, ("192.0.2.1", 5555)))
+    for host in ("localhost", "127.0.0.1"):
+        hook._audit("socket.connect", (None, (host, 5555)))  # the run's own: no refusal
+    hook._audit("socket.connect", (None, "/run/kazma.sock"))
 
 
 def test_the_child_runs_no_gateway(m, tmp_path, monkeypatch):
-    """A gateway named for the install is not used: the switch is off.
-    Control: with the switch unset, the same address turns it on."""
+    """A gateway named for the install (its settings, its yaml) is not
+    used: the install's environment turns the switch off. On c8d3dfc4f the
+    same environment left it on."""
     from kazma_core import llm_gateway
 
     env = m.real.server_env(tmp_path / "home", tmp_path / "data", 12345)
     monkeypatch.setenv("KAZMA_LITELLM_URL", "http://127.0.0.1:4000")
     monkeypatch.delenv("KAZMA_LITELLM", raising=False)
-    assert llm_gateway.get_litellm_gateway().enabled is True
-    monkeypatch.setenv("KAZMA_LITELLM", env["KAZMA_LITELLM"])
+    assert llm_gateway.get_litellm_gateway().enabled is True  # the control: a gateway is named
+    if "KAZMA_LITELLM" in env:
+        monkeypatch.setenv("KAZMA_LITELLM", env["KAZMA_LITELLM"])
     assert llm_gateway.get_litellm_gateway().enabled is False
 
 
@@ -199,6 +212,7 @@ def test_a_process_held_after_the_job_emptied_is_never_killed(m):
 
 @windows_job
 def test_a_job_that_cannot_be_listed_is_no_proof_of_an_empty_one(m, monkeypatch):
+    """On c8d3dfc4f a failed listing read as an empty job: "no survivors"."""
     root = _sleeper(job=True)
     tree = m.tree.ChildTree(root, suspended=True)
     try:
@@ -206,28 +220,59 @@ def test_a_job_that_cannot_be_listed_is_no_proof_of_an_empty_one(m, monkeypatch)
             raise OSError(5, "access denied")
 
         monkeypatch.setattr(tree.job, "members", unlisted)
-        assert tree.kill(timeout_s=0.5) == [m.tree.UNKNOWN]
+        survivors = tree.kill(timeout_s=0.5)
+        assert survivors and survivors == [getattr(m.tree, "UNKNOWN", -1)]
     finally:
         monkeypatch.undo()
         tree.kill()
         tree.close()
 
 
-def test_a_kill_and_the_close_never_run_together(m):
+def test_a_kill_and_the_close_never_run_together(m, monkeypatch):
     """The watcher's kill can outlive its join: the tree's close waits for
-    it. On c8d3dfc4f they could race."""
+    it. A kill that is slow to signal runs while the close is asked for: the
+    two never signal at once, and the kill ends without error. On c8d3dfc4f
+    the close took the job from under the kill (Windows) or signalled with
+    it (POSIX)."""
     proc = (_sleeper(job=True) if os.name == "nt"
             else subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True))
     tree = m.tree.ChildTree(proc, suspended=os.name == "nt")
-    closed = threading.Event()
-    tree._lock.acquire()  # a kill under way
-    try:
-        closer = threading.Thread(target=lambda: (tree.close(), closed.set()), daemon=True)
-        closer.start()
-        assert not closed.wait(0.5)  # the close waits
-    finally:
-        tree._lock.release()
-    assert closed.wait(30)
+    active, most, entered = [0], [0], threading.Event()
+    lock = threading.Lock()
+
+    def slow(real):
+        def act(*args, **kwargs):
+            with lock:
+                active[0] += 1
+                most[0] = max(most[0], active[0])
+            entered.set()
+            time.sleep(0.3)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                with lock:
+                    active[0] -= 1
+        return act
+
+    if os.name == "nt":
+        monkeypatch.setattr(tree.job, "terminate", slow(tree.job.terminate))
+        monkeypatch.setattr(tree.job, "close", slow(tree.job.close))
+    else:
+        monkeypatch.setattr(m.tree.os, "killpg", slow(os.killpg))
+    errors: list[BaseException] = []
+
+    def kill() -> None:
+        try:
+            tree.kill(timeout_s=5)
+        except BaseException as exc:  # noqa: BLE001 - the test reads it
+            errors.append(exc)
+
+    killer = threading.Thread(target=kill, daemon=True)
+    killer.start()
+    assert entered.wait(10)
+    tree.close()
+    killer.join(30)
+    assert errors == [] and most[0] == 1
     deadline = time.monotonic() + 30
     while proc.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)

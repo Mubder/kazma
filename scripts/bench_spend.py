@@ -176,9 +176,17 @@ def _output_limit(body: dict[str, Any]) -> int:
 #: ``source: {"type": "url"}``, Gemini's ``fileData.fileUri``).
 _FETCHED = ("image_url", "audio_url", "video_url", "file_uri", "fileUri", "file_url", "url", "uri", "source")
 #: Keys whose values are a tool's own data (its schema, the arguments a model
-#: gave it, what it answered): nothing there is fetched by the provider.
-_TOOL_DATA = ("tools", "functions", "tool_calls", "function_call", "functionCall", "functionResponse",
-              "function_response", "args", "arguments", "parameters", "input_schema", "tool_use", "tool_result")
+#: gave it): nothing there is fetched by the provider. Anthropic's call is a
+#: block of ``type: tool_use`` whose arguments are under ``input``; Bedrock's
+#: is ``toolUse`` (the review of 66b001660: a replayed read_url call was
+#: refused and stopped the run).
+_TOOL_DATA = ("tools", "functions", "tool_calls", "function_call", "functionCall", "args", "arguments",
+              "parameters", "input_schema", "toolUse", "toolSpec", "toolConfig")
+#: Block types whose ``input`` is a tool call's arguments.
+_TOOL_CALL_TYPES = ("tool_use", "server_tool_use")
+#: A tool's answer (Gemini's ``functionResponse``): its ``response`` is the
+#: tool's data, but its ``parts`` are content the provider may fetch.
+_TOOL_ANSWERS = ("functionResponse", "function_response")
 #: An address the provider would fetch: any ``scheme://`` (http, https, gs,
 #: s3...); an inline ``data:`` part has none and is in the body's characters.
 _ADDRESS = re.compile(r"^\s*[a-z][a-z0-9+.-]*://", re.IGNORECASE)
@@ -195,10 +203,15 @@ def unbounded(body: Any) -> str:
         if isinstance(item, list):
             stack.extend(item)
         elif isinstance(item, dict):
-            if str(item.get("type") or "").lower() == "url" and isinstance(item.get("url"), str):
+            kind = str(item.get("type") or "").lower()
+            if kind == "url" and isinstance(item.get("url"), str):
                 return "a part the provider fetches from an address (source url): its size cannot be bounded"
             for key, value in item.items():
-                if key in _TOOL_DATA:
+                if key in _TOOL_DATA or (key == "input" and kind in _TOOL_CALL_TYPES):
+                    continue
+                if key in _TOOL_ANSWERS:
+                    if isinstance(value, dict):
+                        stack.append(value.get("parts"))
                     continue
                 if key in _FETCHED:
                     address = value.get("url") if isinstance(value, dict) else value
