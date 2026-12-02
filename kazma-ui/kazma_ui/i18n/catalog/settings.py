@@ -1410,9 +1410,37 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لجهاز ذاكرته قليلة. يجد ذكريات أقل قليلًا من القياسي، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر.",
         "en": "For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.",
     },
+    "settings.embedder_gb": {
+        "ar": "{size} غيغابايت",
+        "en": "{size} GB",
+    },
+    "settings.embedder_rows_here.zero": {
+        "ar": "لا ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.one": {
+        "ar": "ذكرى واحدة هنا",
+        "en": "{n} memory here",
+    },
+    "settings.embedder_rows_here.two": {
+        "ar": "ذكريان هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.few": {
+        "ar": "{n} ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.many": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.other": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
     "settings.embedder_profile_cost": {
-        "ar": "نحو {ram} غيغابايت من الذاكرة، وتنزيل {disk} غيغابايت.",
-        "en": "About {ram} GB of memory, {disk} GB to download.",
+        "ar": "نحو {ram} من الذاكرة، وتنزيل {disk}.",
+        "en": "About {ram} of memory, {disk} to download.",
     },
     "settings.embedder_profile_current": {
         "ar": "قيد الاستخدام",
@@ -1423,24 +1451,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This server uses a model of your own, set in the form below. Pick a size here to replace it, or leave it as it is.",
     },
     "settings.embedder_suggest_low_ram": {
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، والنموذج القياسي يحتاج منها نحو {need} غيغابايت.",
-        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, and the standard model needs about {need} GB of it.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.",
     },
     "settings.embedder_suggest_no_gpu_few_cores": {
         "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
-        "en": "Suggested for this PC: {name}. It has no graphics card the model can use and few processor cores ({cores}), so the standard model would be slow here.",
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.",
     },
     "settings.embedder_suggest_enough": {
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، وهي تكفي النموذج القياسي.",
-        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, enough for the standard model.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.",
     },
     "settings.embedder_suggest_unknown": {
-        "ar": "تعذّرت قراءة الذاكرة العشوائية لهذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
-        "en": "This PC's RAM could not be read, so nothing is suggested: Standard is the default.",
+        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
     },
     "settings.embedder_switch_warning": {
-        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد (عددها هنا {rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
-        "en": "Switching re-embeds every stored memory with the new model (stored here: {rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد ({rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
     },
     "settings.embedder_switch_rows_unknown": {
         "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
@@ -1451,8 +1479,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.",
     },
     "settings.embedder_switch_download": {
-        "ar": "النموذج الجديد ليس على هذا الجهاز بعد: أول تشغيل بعد التبديل ينزّله ({disk} غيغابايت)، وينتظر البحث بالمعنى حتى يكتمل التنزيل.",
-        "en": "The new model is not on this PC yet: the first start after the switch downloads it ({disk} GB), and meaning search waits until it has.",
+        "ar": "النموذج الجديد ليس على هذا الجهاز بعد: أول تشغيل بعد التبديل ينزّله ({disk})، وينتظر البحث بالمعنى حتى يكتمل التنزيل.",
+        "en": "The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.",
     },
     "settings.embedder_switch_knowledge": {
         "ar": "تبدأ مكتبة المعرفة مستنداتها من جديد في فضاء النموذج الجديد: يتوقف البحث فيها بالمعنى حتى تعيد تضمينها، وهي تفعل ذلك بنفسها.",
@@ -1467,7 +1495,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Saved: applies after a restart",
     },
     "settings.embedder_rebuild_restart_first": {
-        "ar": "حُفظ النموذج {saved}، لكن ما زال يعمل {running}. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
+        "ar": "المحفوظ هو {saved}، لكن الذي ما زال يعمل هو {running}. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
         "en": "{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.",
     },
     "settings.embedder_switch_nothing_stored": {

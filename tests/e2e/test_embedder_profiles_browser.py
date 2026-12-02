@@ -91,7 +91,7 @@ def test_the_sizes_are_offered_and_a_switch_asks_first(harness: Harness) -> None
             warning = section.locator(".notice.tone-warning")
             warning.wait_for(state="visible", timeout=5000)
             said = warning.inner_text()
-            assert "re-embeds every stored memory" in said and "(stored here: 3)" in said, said
+            assert "re-embeds every stored memory" in said and "(3 memories here)" in said, said
             assert "words only" in said and "after a restart" in said, said
 
             # Cancelled: nothing sent, nothing saved.

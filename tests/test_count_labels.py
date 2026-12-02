@@ -256,9 +256,6 @@ _AR_SAME_FOR_ANY_COUNT = frozenset({
     "بانتظار", "متوقفة", "سليمة", "معزولة", "مستبدلة", "عاملة", "نشطة", "مؤرشفة",
     "حلقية", "أخرى", "غيرها", "راسب", "ناجح", "متبقية",
     "ث", "م",
-    # A unit after a size ("2.4 غيغابايت", "0.22 غيغابايت"): the loanword is
-    # written the same for any size, as "ث" is for any number of seconds.
-    "غيغابايت",
 })
 
 

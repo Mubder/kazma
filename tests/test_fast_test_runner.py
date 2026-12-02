@@ -770,6 +770,75 @@ def test_a_held_run_gets_a_longer_chunk_budget(monkeypatch) -> None:
     assert runner.chunk_timeout_for(200, 300.0) == 300.0  # an explicit budget wins
 
 
+def test_the_budget_grows_with_the_cores_a_run_gives_up() -> None:
+    """One answer for fast_test.py and scripts/prepush.py."""
+    runner = _runner()
+    assert runner.budget_factor(8, 32) == 2.0 and runner.budget_factor(16, 32) == pytest.approx(2 ** 0.5)
+    assert runner.budget_factor(1, 32) == 2.0  # at most twice
+    assert runner.budget_factor(0, 32) == runner.budget_factor(32, 32) == runner.budget_factor(40, 32) == 1.0
+
+
+# ── One schedule for the machine (2026-12-02) ────────────────────────────
+# The owner: "any pre-push and tests should be performed with less pc
+# resources". A worktree read its own .kazma/fast_test.json, which has none:
+# every run from .claude/worktrees/ took every core.
+
+
+def test_a_worktree_reads_the_main_checkouts_schedule(tmp_path, monkeypatch) -> None:
+    import json
+
+    empty = tmp_path / "gitconfig"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def git(cwd: Path, *args: str) -> str:
+        return subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "user.name=Kazma Test",
+                               "-c", "user.email=test@example.invalid", *args],
+                              cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "a commit")
+    git(main, "worktree", "add", "-q", str(linked))
+    schedule = main / ".kazma" / "fast_test.json"
+    schedule.parent.mkdir()
+    schedule.write_text(json.dumps(_KUWAIT), encoding="utf-8")
+    runner = _runner()
+    for checkout in (main, linked):
+        found = runner.machine_schedule_path(checkout)
+        assert found.is_file() and os.path.samefile(found, schedule), (checkout, found)
+        # The answer git gives: the folder above its common folder.
+        common = Path(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        assert os.path.samefile(found.parent.parent, common.parent)
+    monkeypatch.setattr(runner, "LOCAL_SCHEDULE", runner.machine_schedule_path(linked))
+    assert runner.read_schedule() == _KUWAIT
+    # Control: the worktree's own file -- what a run there read before -- is not there.
+    assert not (linked / ".kazma" / "fast_test.json").exists()
+
+
+@pytest.mark.parametrize("dot_git", [None, "not a pointer\n", "gitdir: ../elsewhere/modules/kazma\n"])
+def test_when_it_cannot_be_told_the_schedule_is_the_checkouts_own(tmp_path, dot_git) -> None:
+    """No ``.git``, one that is not a pointer, and a submodule's (its folder
+    has no ``commondir``): the checkout's own file, as before."""
+    if dot_git is not None:
+        (tmp_path / ".git").write_text(dot_git, encoding="utf-8")
+    assert _runner().machine_schedule_path(tmp_path) == tmp_path / ".kazma" / "fast_test.json"
+
+
+def test_a_schedule_outside_the_checkout_is_named_by_its_whole_path(monkeypatch) -> None:
+    """From a worktree the schedule is not under the checkout: naming it
+    relative to the checkout raised ValueError there."""
+    runner = _runner()
+    elsewhere = runner.REPO.parent / "another-checkout" / ".kazma" / "fast_test.json"
+    monkeypatch.setattr(runner, "LOCAL_SCHEDULE", elsewhere)
+    cores, why = runner.scheduled_cores(_KUWAIT, 32, now=_at(9))
+    assert cores == 8 and f"({elsewhere.as_posix()}; --cores 0 for every core)" in why
+    monkeypatch.setattr(runner, "LOCAL_SCHEDULE", runner.REPO / ".kazma" / "fast_test.json")
+    assert "(.kazma/fast_test.json; --cores 0 for every core)" in runner.scheduled_cores(_KUWAIT, 32, now=_at(9))[1]
+
+
 _REPORT_CHILD_CORES = r"""
 import importlib.util, json, os, subprocess, sys
 spec = importlib.util.spec_from_file_location("ft", sys.argv[1])

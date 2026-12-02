@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CHANGE_LATER",
     "EXPLANATION",
+    "GB",
     "LIGHT_BELOW_CORES",
     "LIGHT_BELOW_RAM_GB",
     "NAMES",
@@ -113,48 +114,48 @@ NAMES: dict[str, dict[str, str]] = {
 }
 
 #: The paragraph. ``{suggestion}`` is one of :data:`SUGGESTIONS`, filled in,
-#: last: what suits this PC is the last thing said before the question.
+#: last: what suits this PC is the last thing said before the question. A
+#: size is filled in whole, with its unit (:data:`GB`): no number is glued
+#: to a word that changes with it, in either language (tests/test_count_labels.py).
 EXPLANATION: dict[str, str] = {
     "en": ("Memory model: Kazma remembers your conversations and finds what they are about with a model "
            "that runs on this computer. Standard ({standard_label}) finds the most, in English and in "
-           "Arabic; it needs about {standard_ram} GB of RAM and a {standard_disk} GB download. Light "
-           "({light_label}) needs about {light_ram} GB of RAM and a {light_disk} GB download, but it finds "
+           "Arabic; it needs about {standard_ram} of RAM and a {standard_disk} download. Light "
+           "({light_label}) needs about {light_ram} of RAM and a {light_disk} download, but it finds "
            "somewhat fewer memories, most of all in Arabic, and shows more unrelated ones beside them. "
            "You can change it later in Settings → Memory → Model size; the memories kept by then are "
            "redone with the new model. {suggestion}"),
     "ar": ("نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي "
-           "({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} غيغابايت من "
-           "الذاكرة العشوائية (RAM) وتنزيل {standard_disk} غيغابايت. والخفيف ({light_label}) يحتاج نحو "
-           "{light_ram} غيغابايت من الذاكرة العشوائية وتنزيل {light_disk} غيغابايت، لكنه يجد ذكريات أقل "
-           "قليلًا، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر. يمكنك تغييره لاحقًا من "
-           "الإعدادات ← الذاكرة ← حجم النموذج، وتُعاد حينها معالجة الذكريات المحفوظة بالنموذج الجديد. "
-           "{suggestion}"),
+           "({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة "
+           "العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من "
+           "الذاكرة العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، "
+           "ويُظهر معها ذكريات لا صلة لها أكثر. يمكنك تغييره لاحقًا من الإعدادات ← الذاكرة ← حجم "
+           "النموذج، وتُعاد حينها معالجة الذكريات المحفوظة بالنموذج الجديد. {suggestion}"),
 }
+
+#: A size with its unit (the catalog's ``settings.embedder_gb``).
+GB: dict[str, str] = {"en": "{size} GB", "ar": "{size} غيغابايت"}
 
 #: The suggestion, by :func:`suggest_profile`'s reason (the catalog's
 #: ``settings.embedder_suggest_<reason>``): ``{name}`` the suggested
-#: profile's name, ``{ram}`` this machine's RAM, ``{need}`` Standard's,
-#: ``{cores}`` its processor cores.
+#: profile's name, ``{ram}`` this machine's memory and ``{need}``
+#: Standard's (whole sizes, :data:`GB`), ``{cores}`` its processor cores.
 SUGGESTIONS: dict[str, dict[str, str]] = {
     "low_ram": {
-        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, and the standard model needs about "
-              "{need} GB of it.",
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، والنموذج القياسي يحتاج منها "
-              "نحو {need} غيغابايت.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.",
     },
     "no_gpu_few_cores": {
-        "en": "Suggested for this PC: {name}. It has no graphics card the model can use and few "
-              "processor cores ({cores}), so the standard model would be slow here.",
-        "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية "
-              "معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.",
+        "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
     },
     "enough": {
-        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, enough for the standard model.",
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، وهي تكفي النموذج القياسي.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.",
     },
     "unknown": {
-        "en": "This PC's RAM could not be read, so nothing is suggested: Standard is the default.",
-        "ar": "تعذّرت قراءة الذاكرة العشوائية لهذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
+        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
     },
 }
 
@@ -162,9 +163,9 @@ SUGGESTIONS: dict[str, dict[str, str]] = {
 CHANGE_LATER = {"en": "Settings → Memory → Model size", "ar": "الإعدادات ← الذاكرة ← حجم النموذج"}
 
 
-def _gb(value: float) -> str:
-    """A size as setup says it: ``2.4``, ``0.22`` (no trailing zero)."""
-    return f"{value:g}"
+def _gb(value: float, lang: str = "en") -> str:
+    """A size as setup says it, with its unit: ``2.4 GB``, ``0.22 غيغابايت``."""
+    return GB["ar" if lang == "ar" else "en"].format(size=f"{value:g}")
 
 
 def _suggestion_words(suggestion: Mapping[str, Any], lang: str = "en") -> str:
@@ -173,8 +174,8 @@ def _suggestion_words(suggestion: Mapping[str, Any], lang: str = "en") -> str:
     template = SUGGESTIONS.get(str(suggestion.get("reason") or ""), SUGGESTIONS["unknown"])[lang]
     return template.format(
         name=NAMES.get(str(suggestion.get("profile") or ""), NAMES["standard"])[lang],
-        ram=_gb(float(suggestion.get("ram_gb") or 0)),
-        need=_gb(float(suggestion.get("standard_ram_gb") or PROFILES["standard"].ram_gb)),
+        ram=_gb(float(suggestion.get("ram_gb") or 0), lang),
+        need=_gb(float(suggestion.get("standard_ram_gb") or PROFILES["standard"].ram_gb), lang),
         cores=int(suggestion.get("cpu_count") or 0))
 
 
@@ -184,8 +185,8 @@ def explanation(lang: str = "en", suggestion: Mapping[str, Any] | None = None) -
     lang = "ar" if lang == "ar" else "en"
     std, light = PROFILES["standard"], PROFILES["light"]
     return EXPLANATION[lang].format(
-        standard_label=std.label, standard_ram=_gb(std.ram_gb), standard_disk=_gb(std.disk_gb),
-        light_label=light.label, light_ram=_gb(light.ram_gb), light_disk=_gb(light.disk_gb),
+        standard_label=std.label, standard_ram=_gb(std.ram_gb, lang), standard_disk=_gb(std.disk_gb, lang),
+        light_label=light.label, light_ram=_gb(light.ram_gb, lang), light_disk=_gb(light.disk_gb, lang),
         suggestion=_suggestion_words(suggestion if suggestion is not None else suggest_profile(), lang))
 
 #: Below this much memory (in GB, as the machine reports it: an 8 GB PC

@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## Memory poisoning (2026-12-02)
+
+- **Security: memory poisoning fixed.** Text Kazma read from outside (web
+  pages, files, mail, forwarded messages) could be saved as the user's own
+  words and acted on later. Memory now keeps where each memory came from,
+  shows outside text as quoted, and asks before acting whenever
+  outside-sourced memory is in play, YOLO included.
+
+## A lighter memory model for smaller PCs (2026-12-02)
+
+- Settings -> Memory -> Model size offers two local embedding models by
+  name: **Standard** (`BAAI/bge-m3`, the model every install has used, and
+  the better one) and **Light**
+  (`ibm-granite/granite-embedding-97m-multilingual-r2`, about half the memory
+  and a 0.22 GB download against 4.6). Light finds fewer memories, most of all
+  in Arabic; the measured numbers in both languages are in
+  `docs/plans/EMBEDDER_LIGHT_2026-12.md`.
+- The page suggests a size from the machine and says why; it never switches by
+  itself. A switch applies after a restart, and every memory is then
+  re-embedded (Rebuild embeddings, or a few at a time by the maintenance
+  pass). The thresholds that compare meanings read each model's own scale.
+- Every install path asks for it once, with the same paragraph in English
+  and Arabic (what each costs and loses, which suits the PC and why, where to
+  change it): `kazma setup install --memory-model standard|light`,
+  `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows
+  installer's page and the /setup guide. An install that asks nothing keeps
+  Standard, a model chosen before is kept, and the install downloads the
+  model chosen.
+
 ## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
 
 - Kazma's workspace is the folder where it creates and clones your
@@ -70,8 +99,8 @@
   No partial number is published. The stores and replies are kept.
 - W9 spend, the amounts named in the memory plan: $180.65. The parallel
   set's translation has no dollar in that record. Poisoning's rates are
-  published with a later memory release. W10 and
-  LongMemEval-M are postponed.
+  on the benchmarks page, before and after the fix (see Memory poisoning,
+  2026-12-02). W10 and LongMemEval-M are postponed.
 
 ## The English and Arabic parallel set, measured (2026-12-01)
 

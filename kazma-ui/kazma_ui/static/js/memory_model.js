@@ -23,11 +23,13 @@
     if (typeof window.showToast === 'function') window.showToast(text, tone);
   }
 
-  /** Gigabytes as the report prints them: one decimal from 1 GB, two below (0.22). */
+  /** A size in gigabytes, with its unit, in the page's language
+   *  (settings.embedder_gb): one decimal from 1 GB, two below (0.22). */
   function gb(n) {
     const value = Number(n) || 0;
     const fmt = window.KazmaFormat;
-    return fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(value);
+    const size = fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(value);
+    return say('settings.embedder_gb', '{size} GB', { size: size });
   }
 
   function count(n) {
@@ -127,7 +129,7 @@
 
       /** "About 2.4 GB of memory, 4.6 GB to download": measured, not a card's figure. */
       profileCost(p) {
-        return say('settings.embedder_profile_cost', 'About {ram} GB of memory, {disk} GB to download.',
+        return say('settings.embedder_profile_cost', 'About {ram} of memory, {disk} to download.',
           { ram: gb(p.ram_gb), disk: gb(p.disk_gb) });
       },
 
@@ -144,15 +146,15 @@
         const vars = { name: this.profileName(s.profile), ram: gb(s.ram_gb), need: gb(s.standard_ram_gb),
                        cores: count(s.cpu_count) };
         if (s.reason === 'low_ram') {
-          return say('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} GB of RAM, and the standard model needs about {need} GB of it.', vars);
+          return say('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.', vars);
         }
         if (s.reason === 'no_gpu_few_cores') {
-          return say('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use and {cores} processor cores, so the standard model would be slow here.', vars);
+          return say('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.', vars);
         }
         if (s.reason === 'enough') {
-          return say('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} GB of RAM, enough for the standard model.', vars);
+          return say('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.', vars);
         }
-        return say('settings.embedder_suggest_unknown', "This PC's RAM could not be read, so nothing is suggested: Standard is the default.", vars);
+        return say('settings.embedder_suggest_unknown', "This PC's memory could not be read, so nothing is suggested: Standard is the default.", vars);
       },
 
       /** The paragraph every setup path says (embedding_profiles.EXPLANATION), with the figures and the suggestion. */
@@ -178,14 +180,15 @@
           lines.push(say('settings.embedder_switch_rows_unknown', 'Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.'));
         } else {
           lines.push(say('settings.embedder_switch_warning',
-            'Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
-            { rows: count(p.rebuild_rows), time: duration(p.rebuild_s) }));
+            'Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
+            { rows: window.kazmaCount('settings.embedder_rows_here', p.rebuild_rows, { n: count(p.rebuild_rows) }),
+              time: duration(p.rebuild_s) }));
         }
         lines.push(say('settings.embedder_switch_restart',
           'The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.'));
         if (p.downloaded === false) {
           lines.push(say('settings.embedder_switch_download',
-            'The new model is not on this PC yet: the first start after the switch downloads it ({disk} GB), and meaning search waits until it has.',
+            'The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.',
             { disk: gb(p.disk_gb) }));
         }
         // The Knowledge Library's documents are not memories: said whatever

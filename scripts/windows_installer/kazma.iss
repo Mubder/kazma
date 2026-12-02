@@ -141,38 +141,36 @@ begin
   if Key = 'explanation.en' then
     Result := 'Memory model: Kazma remembers your conversations and finds what they are about with a model that ' +
       'runs on this computer. Standard ({standard_label}) finds the most, in English and in Arabic; it ' +
-      'needs about {standard_ram} GB of RAM and a {standard_disk} GB download. Light ({light_label}) ' +
-      'needs about {light_ram} GB of RAM and a {light_disk} GB download, but it finds somewhat fewer ' +
-      'memories, most of all in Arabic, and shows more unrelated ones beside them. You can change it ' +
-      'later in Settings → Memory → Model size; the memories kept by then are redone with the new ' +
-      'model. {suggestion}'
+      'needs about {standard_ram} of RAM and a {standard_disk} download. Light ({light_label}) needs ' +
+      'about {light_ram} of RAM and a {light_disk} download, but it finds somewhat fewer memories, most ' +
+      'of all in Arabic, and shows more unrelated ones beside them. You can change it later in Settings ' +
+      '→ Memory → Model size; the memories kept by then are redone with the new model. {suggestion}'
   else if Key = 'explanation.ar' then
     Result := 'نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي ' +
-      '({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} غيغابايت من ' +
-      'الذاكرة العشوائية (RAM) وتنزيل {standard_disk} غيغابايت. والخفيف ({light_label}) يحتاج نحو ' +
-      '{light_ram} غيغابايت من الذاكرة العشوائية وتنزيل {light_disk} غيغابايت، لكنه يجد ذكريات أقل ' +
-      'قليلًا، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر. يمكنك تغييره لاحقًا من الإعدادات ' +
-      '← الذاكرة ← حجم النموذج، وتُعاد حينها معالجة الذكريات المحفوظة بالنموذج الجديد. {suggestion}'
+      '({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة ' +
+      'العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من الذاكرة ' +
+      'العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، ويُظهر معها ذكريات ' +
+      'لا صلة لها أكثر. يمكنك تغييره لاحقًا من الإعدادات ← الذاكرة ← حجم النموذج، وتُعاد حينها معالجة ' +
+      'الذكريات المحفوظة بالنموذج الجديد. {suggestion}'
   else if Key = 'suggestion.low_ram.en' then
-    Result := 'Suggested for this PC: {name}. It has {ram} GB of RAM, and the standard model needs about {need} ' +
-      'GB of it.'
+    Result := 'Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} ' +
+      'of it.'
   else if Key = 'suggestion.low_ram.ar' then
-    Result := 'المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، والنموذج القياسي يحتاج منها نحو ' +
-      '{need} غيغابايت.'
+    Result := 'المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.'
   else if Key = 'suggestion.no_gpu_few_cores.en' then
-    Result := 'Suggested for this PC: {name}. It has no graphics card the model can use and few processor cores ' +
-      '({cores}), so the standard model would be slow here.'
+    Result := 'Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core ' +
+      'count is {cores}, so the standard model would be slow here.'
   else if Key = 'suggestion.no_gpu_few_cores.ar' then
     Result := 'المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه ' +
       '{cores}، فسيكون النموذج القياسي بطيئًا عليه.'
   else if Key = 'suggestion.enough.en' then
-    Result := 'Suggested for this PC: {name}. It has {ram} GB of RAM, enough for the standard model.'
+    Result := 'Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.'
   else if Key = 'suggestion.enough.ar' then
-    Result := 'المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، وهي تكفي النموذج القياسي.'
+    Result := 'المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.'
   else if Key = 'suggestion.unknown.en' then
-    Result := 'This PC''s RAM could not be read, so nothing is suggested: Standard is the default.'
+    Result := 'This PC''s memory could not be read, so nothing is suggested: Standard is the default.'
   else if Key = 'suggestion.unknown.ar' then
-    Result := 'تعذّرت قراءة الذاكرة العشوائية لهذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.'
+    Result := 'تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.'
   else if Key = 'name.standard.en' then
     Result := 'Standard (best quality)'
   else if Key = 'name.standard.ar' then
@@ -180,19 +178,30 @@ begin
   else if Key = 'name.light.en' then
     Result := 'Light (for smaller PCs)'
   else if Key = 'name.light.ar' then
-    Result := 'خفيف (للأجهزة الأصغر)';
+    Result := 'خفيف (للأجهزة الأصغر)'
+  else if Key = 'gb.en' then
+    Result := '{size} GB'
+  else if Key = 'gb.ar' then
+    Result := '{size} غيغابايت';
 end;
 
-// The measured figures the words name (embedding_profiles.PROFILES).
-procedure MemoryFigures(var S: String);
+// A size with its unit, in Lang (embedding_profiles.GB).
+function GbText(const Size, Lang: String): String;
+begin
+  Result := MemoryWords('gb.' + Lang);
+  StringChangeEx(Result, '{size}', Size, True);
+end;
+
+// The measured figures the words name (embedding_profiles.PROFILES), sizes whole.
+procedure MemoryFigures(var S: String; const Lang: String);
 begin
   StringChangeEx(S, '{standard_label}', 'bge-m3', True);
-  StringChangeEx(S, '{standard_ram}', '2.4', True);
-  StringChangeEx(S, '{standard_disk}', '4.6', True);
   StringChangeEx(S, '{light_label}', 'IBM Granite 97M', True);
-  StringChangeEx(S, '{light_ram}', '1.2', True);
-  StringChangeEx(S, '{light_disk}', '0.22', True);
-  StringChangeEx(S, '{need}', '2.4', True);
+  StringChangeEx(S, '{standard_ram}', GbText('2.4', Lang), True);
+  StringChangeEx(S, '{standard_disk}', GbText('4.6', Lang), True);
+  StringChangeEx(S, '{light_ram}', GbText('1.2', Lang), True);
+  StringChangeEx(S, '{light_disk}', GbText('0.22', Lang), True);
+  StringChangeEx(S, '{need}', GbText('2.4', Lang), True);
 end;
 
 // This PC's RAM in tenths of a GB, rounded as the Python suggestion rounds
@@ -244,11 +253,11 @@ begin
     Suggested := 'standard';
   Suggestion := MemoryWords('suggestion.' + Reason + '.' + Lang);
   StringChangeEx(Suggestion, '{name}', MemoryWords('name.' + Suggested + '.' + Lang), True);
-  StringChangeEx(Suggestion, '{ram}', TenthsText(Tenths), True);
+  StringChangeEx(Suggestion, '{ram}', GbText(TenthsText(Tenths), Lang), True);
   StringChangeEx(Suggestion, '{cores}', IntToStr(Cores), True);
-  MemoryFigures(Suggestion);
+  MemoryFigures(Suggestion, Lang);
   Result := MemoryWords('explanation.' + Lang);
-  MemoryFigures(Result);
+  MemoryFigures(Result, Lang);
   StringChangeEx(Result, '{suggestion}', Suggestion, True);
 end;
 

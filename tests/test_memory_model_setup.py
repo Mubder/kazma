@@ -59,9 +59,9 @@ def test_the_paragraph_says_costs_losses_the_suggestion_and_where_to_change_it_i
 
 
 @pytest.mark.parametrize("hardware, reason, said_en, said_ar", [
-    (SMALL_PC, "low_ram", "It has 7.8 GB of RAM, and the standard model needs about 2.4 GB", "ذاكرته العشوائية 7.8"),
-    (Hardware(16.0, 2, False), "no_gpu_few_cores", "few processor cores (2)", "عدد أنوية معالجه 2"),
-    (BIG_PC, "enough", "31.9 GB of RAM, enough", "وهي تكفي النموذج القياسي"),
+    (SMALL_PC, "low_ram", "It has 7.8 GB of memory, and the standard model needs about 2.4 GB", "ذاكرته 7.8 غيغابايت"),
+    (Hardware(16.0, 2, False), "no_gpu_few_cores", "processor core count is 2", "عدد أنوية معالجه 2"),
+    (BIG_PC, "enough", "31.9 GB of memory, enough", "وهي تكفي النموذج القياسي"),
     (Hardware(0.0, 4, None), "unknown", "could not be read", "تعذّرت قراءة"),
 ])
 def test_the_suggestion_is_said_with_its_reason(hardware, reason, said_en, said_ar):
@@ -81,6 +81,7 @@ def test_the_page_s_words_are_the_shared_ones():
         assert SETTINGS[f"settings.embedder_suggest_{reason}"] == words, reason
     for name, words in ep.NAMES.items():
         assert SETTINGS[f"settings.embedder_profile_{name}"] == words, name
+    assert SETTINGS["settings.embedder_gb"] == ep.GB  # sizes with their unit, one key
     for key in ("setup.step_memory_model", "setup.memory_model_title", "setup.memory_model_keep",
                 "setup.memory_model_kept"):
         assert SETUP[key]["en"] and re.search(r"[؀-ۿ]", SETUP[key]["ar"]), key
@@ -425,13 +426,15 @@ def installer_problems(iss: str) -> list[str]:
     expected = {f"explanation.{lang}": ep.EXPLANATION[lang] for lang in ("en", "ar")}
     expected |= {f"suggestion.{r}.{lang}": w[lang] for r, w in ep.SUGGESTIONS.items() for lang in ("en", "ar")}
     expected |= {f"name.{n}.{lang}": w[lang] for n, w in ep.NAMES.items() for lang in ("en", "ar")}
+    expected |= {f"gb.{lang}": ep.GB[lang] for lang in ("en", "ar")}
     problems += [f"words {k}" for k, v in expected.items() if words.get(k) != v]
     std, light = ep.PROFILES["standard"], ep.PROFILES["light"]
-    for placeholder, value in (("standard_label", std.label), ("standard_ram", f"{std.ram_gb:g}"),
-                               ("standard_disk", f"{std.disk_gb:g}"), ("light_label", light.label),
-                               ("light_ram", f"{light.ram_gb:g}"), ("light_disk", f"{light.disk_gb:g}"),
-                               ("need", f"{std.ram_gb:g}")):
+    for placeholder, value in (("standard_label", std.label), ("light_label", light.label)):
         if f"StringChangeEx(S, '{{{placeholder}}}', '{value}', True);" not in iss:
+            problems.append(f"figure {placeholder}")
+    for placeholder, size in (("standard_ram", std.ram_gb), ("standard_disk", std.disk_gb),
+                              ("light_ram", light.ram_gb), ("light_disk", light.disk_gb), ("need", std.ram_gb)):
+        if f"StringChangeEx(S, '{{{placeholder}}}', GbText('{size:g}', Lang), True);" not in iss:
             problems.append(f"figure {placeholder}")
     rule = installer_rule(iss)
     if rule["ram_tenths"] != round(ep.LIGHT_BELOW_RAM_GB * 10):
@@ -458,9 +461,9 @@ def test_the_installer_s_page_says_the_shared_words_and_suggests_by_the_same_rul
 @pytest.mark.parametrize("change, problem", [
     (("LightBelowRamTenths = 85;", "LightBelowRamTenths = 80;"), "ram limit"),
     (("LightBelowCores = 4;", "LightBelowCores = 2;"), "core limit"),
-    (("StringChangeEx(S, '{light_ram}', '1.2', True);", "StringChangeEx(S, '{light_ram}', '1.0', True);"),
+    (("StringChangeEx(S, '{light_ram}', GbText('1.2', Lang), True);", "StringChangeEx(S, '{light_ram}', GbText('1.0', Lang), True);"),
      "figure light_ram"),
-    (("most of all in Arabic, and shows", "most of all in Arabic, and shows a few"), "words explanation.en"),
+    (("and shows more unrelated ones beside them", "and shows a few unrelated ones beside them"), "words explanation.en"),
 ])
 def test_control_an_installer_that_drifted_from_the_python_is_found(change, problem):
     iss = _text(ISS)
