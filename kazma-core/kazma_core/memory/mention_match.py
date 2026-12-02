@@ -58,14 +58,22 @@ import unicodedata
 from dataclasses import dataclass
 from typing import NamedTuple
 
-__all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "loose", "register"]
+__all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "forget_name_fold", "id_key", "loose",
+           "register", "same_letters"]
 
 #: The marks an Arabic word may or may not carry: harakat, tanwin, shadda,
 #: sukun, the dagger alef, Quranic marks.
 _ARABIC_MARKS = re.compile("[ؐ-ًؚ-ٰٟۖ-ۭ]")
-#: The stretch and the invisible joiners and direction marks.
-_INVISIBLE = frozenset("ـ​‌‍‎‏⁠﻿")
-_ALEF = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا"})
+#: The stretch, the invisible joiners and direction marks, and the spacing
+#: modifier letters ("ʿOmar"): none is a letter of the word.
+_INVISIBLE = frozenset("ـ​‍‎‏⁠﻿" + "".join(map(chr, range(0x2B0, 0x300))))
+#: The non-joiner sits between two words written without a space.
+_ZWNJ = "‌"
+#: The hamza forms of alef. A bare alef is any of them (the hamza is often
+#: left out); two different ones are two words ("آمل", I hope, is not
+#: "أمل"; "إمام" is not "أمام").
+_HAMZA_ALEFS = frozenset("أإآٱ")
+_ALEF = str.maketrans({ch: "ا" for ch in _HAMZA_ALEFS})
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 #: What :func:`loose` reads as one letter: every ya as ي, ta marbuta as ه,
 #: the Persian kaf as ك (alef, waw and ya hamza lose the hamza by NFKD).
@@ -75,13 +83,43 @@ _LOOSE = str.maketrans({"ى": "ي", "ی": "ي", "ة": "ه", "ۀ": "ه", "ک": "�
 def forget_fold(text: object) -> str:
     """A form's key, what the person chooses by: the text as written, with
     the compatibility forms joined (a presentation form is its letter), the
-    Arabic marks, the stretch and the invisible marks out, the hamza forms of
-    alef as alef, digits as ASCII digits and spaces as one. Case, Latin
-    accents, ى/ي/ی and ة/ه stay: each makes another form."""
-    plain = unicodedata.normalize("NFKC", str(text or ""))
+    Arabic marks, the stretch and the invisible marks out, digits as ASCII
+    digits and spaces as one. Case, Latin accents, the hamza of alef,
+    ى/ي/ی and ة/ه stay: each makes another form (:func:`same_letters` lets a
+    bare alef stand for a hamza one)."""
+    plain = unicodedata.normalize("NFKC", str(text or "")).replace(_ZWNJ, " ")
     plain = _ARABIC_MARKS.sub("", plain)
     plain = "".join(ch for ch in plain if ch not in _INVISIBLE)
-    return " ".join(plain.translate(_ALEF).translate(_DIGITS).split())
+    return " ".join(plain.translate(_DIGITS).split())
+
+
+def forget_name_fold(text: object) -> str:
+    """:func:`forget_fold` with every hamza form of alef as alef: how the name
+    table (``name_alphabets.forget_spellings``) looks a name up -- a lookup,
+    never a form's key."""
+    return forget_fold(text).translate(_ALEF)
+
+
+def same_letters(one: str, other: str) -> bool:
+    """Whether two keys are one form: the same letters, except that a bare
+    alef stands for a hamza form of alef ("امل" is "أمل"), and two different
+    hamza forms do not ("آمل" is not "أمل")."""
+    if len(one) != len(other):
+        return False
+    for a, b in zip(one, other, strict=True):
+        if a != b and not ({a, b} & {"ا"} and {a, b} - {"ا"} <= _HAMZA_ALEFS):
+            return False
+    return True
+
+
+def id_key(value: object) -> str:
+    """The key of a form found in a name or id Kazma keeps: ``#`` and a hash
+    of the id, never the id (an entity id is a name made a slug, and the key
+    stays in the approval record and on a chat app's card). The web card
+    shows the id itself, read when it is shown."""
+    import hashlib
+
+    return "#" + hashlib.sha256(str(value or "").encode()).hexdigest()[:8]
 
 
 def loose(text: object) -> tuple[str, list[int]]:
@@ -92,6 +130,10 @@ def loose(text: object) -> tuple[str, list[int]]:
     out: list[str] = []
     at: list[int] = []
     for i, ch in enumerate(str(text or "")):
+        if ch == _ZWNJ:  # two words written without a space
+            out.append(" ")
+            at.append(i)
+            continue
         for part in unicodedata.normalize("NFKD", ch):
             if unicodedata.combining(part) or part in _INVISIBLE:
                 continue
@@ -277,12 +319,13 @@ class Needle:
                 last += 1
             key = forget_fold(raw[first:last])
             if attached:
-                kind = "exact" if key == self.key else "attached"
+                kind = "exact" if same_letters(key, self.key) else "attached"
             elif self.is_arabic:
                 kind = self._kind(key, m.group("pre") or "", m.group("word"))
             else:
                 kind, key = self._latin(key, raw, first, prose)
-            out.append(Found(Form(key, kind), first, last))
+            # Every exact form is one form, under the needle's key.
+            out.append(Found(Form(self.key if kind == "exact" else key, kind), first, last))
         return out
 
     def _latin(self, key: str, raw: str, at: int, prose: bool) -> tuple[str, str]:
@@ -308,7 +351,7 @@ class Needle:
 
     def _kind(self, key: str, pre: str, word: str) -> str:
         """What an Arabic form is beside the needle (:data:`KINDS`)."""
-        if key == self.key:
+        if same_letters(key, self.key):
             return "exact"
         core = self.folded
         has_article = pre.endswith(("ال", "لل"))
@@ -346,10 +389,10 @@ class Needle:
             if is_core_entity(raw):
                 return []
         have = tuple(w for w in _ID_WORD_BREAK.split(loose(raw)[0]) if w)
-        keyed = tuple(w for w in _ID_WORD_BREAK.split(forget_fold(raw).casefold()) if w)
-        mine = tuple(w for w in _ID_WORD_BREAK.split(self.key.casefold()) if w)
-        tag = "#" + forget_fold(raw)
-        if keyed == mine:
+        keyed = " ".join(w for w in _ID_WORD_BREAK.split(forget_fold(raw).casefold()) if w)
+        mine = " ".join(w for w in _ID_WORD_BREAK.split(self.key.casefold()) if w)
+        tag = id_key(raw)
+        if same_letters(keyed, mine):
             return [Found(Form(self.key, "exact"), 0, len(raw))]
         if have == self.words:
             return [Found(Form(tag, "spelling"), 0, len(raw))]

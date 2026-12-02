@@ -99,6 +99,15 @@ def _always_ask(names: Iterable[str]) -> bool:
     return any(name in ALWAYS_ASK_TOOLS for name in names)
 
 
+def _own_memory(names: Iterable[str]) -> bool:
+    """A card about the asker's own memory among *names*
+    (``call_preflight.OWN_MEMORY_ASKS``): it shows what their memories say,
+    so it stays theirs -- neither N21's admin nor N4's approvers answer it."""
+    from kazma_core.safety.call_preflight import OWN_MEMORY_ASKS
+
+    return any(name in OWN_MEMORY_ASKS for name in names)
+
+
 def _admin_of(registry: dict[str, Any]) -> str:
     from kazma_core.spaces.identity import _is_admin_account
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
@@ -161,7 +170,7 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
                        and ((registry.get("spaces") or {}).get(space) or {}).get("kind") == "host")
         if shared_host and who != admin and _always_ask(names) and _holds_development(registry, who):
             ordered, why = (admin,), "admin"
-        elif approvers := _approvers(registry, who):
+        elif (approvers := _approvers(registry, who)) and not _own_memory(names):
             ordered, why = approvers, "approvers"
         else:
             ordered, why = (who,), "asker"

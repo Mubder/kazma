@@ -648,7 +648,10 @@ with the Persian ya, "عبدالله" written joined, "@omar_99", and the name i
 the other alphabet. The web card shows up to three examples of each form,
 the words you typed included, read from your memory when you open it, so you
 see where a form is another word; a chat app's card lists the forms and counts, and the examples
-are on the web card. To forget other forms, deny and tell Kazma which ones:
+are on the web card. When a chat app's card cannot list every form you would
+forget, it says so and asks you to narrow the request or answer on the web.
+Each memory forgotten takes with it the facts Kazma learned from that message.
+To forget other forms, deny and tell Kazma which ones:
 it asks again with them. If your memory changes before you approve, Kazma
 shows the card again instead of forgetting something you did not see. A
 fact it forgets is not learned again from the message that taught it. In a

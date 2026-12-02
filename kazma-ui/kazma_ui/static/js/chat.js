@@ -4393,6 +4393,10 @@
       out += '<p>' + escapeHtml(tiFmt('hitl_note_forget_forms_more', 'Forms not listed here: {more}.',
         { more: String(note.more) })) + '</p>';
     }
+    if (Number(note.total) > 0) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_turn_facts',
+        'Each memory forgotten takes with it the facts its message taught.')) + '</p>';
+    }
     if (note.own_only) {
       out += '<p>' + escapeHtml(ti('hitl_note_forget_own_only',
         "In this shared space it forgets only your own messages and the facts about you; " +
@@ -4411,7 +4415,9 @@
    *  render_examples). Nothing is kept: a card shown again asks again. */
   function _hitlFillForgetExamples(card, data) {
     var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
-    var forget = notes.filter(function (n) { return n && n.code === 'forget_mentions_forms'; });
+    var forget = notes.filter(function (n) {
+      return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
+    });
     if (!forget.length || !card) return;
     var iid = _hitlInterruptIdOf(data);
     fetch('/api/pending-approvals', { credentials: 'same-origin' })

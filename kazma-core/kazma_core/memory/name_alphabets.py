@@ -118,9 +118,9 @@ def _written() -> tuple[dict[str, frozenset[str]], dict[str, str]]:
     ه), never the search fold: what a forget by text asks. Through the
     search fold "هدي" was ``huda`` and "رحمه" ``rahma`` (the recall fixes'
     review, 2026-12-02)."""
-    from kazma_core.memory.mention_match import forget_fold
+    from kazma_core.memory.mention_match import forget_name_fold
 
-    return _table(forget_fold)
+    return _table(forget_name_fold)
 
 
 def _table(fold: Callable[[str], str]) -> tuple[dict[str, frozenset[str]], dict[str, str]]:
@@ -272,9 +272,9 @@ _MOST_SPELLINGS = 12
 def _forget_arabic_words(text: str) -> list[str]:
     """An Arabic name's words as forget reads them, "عبد" joined to the
     "ال..." after it as the list writes it ("عبد الرحمن" is "عبدالرحمن")."""
-    from kazma_core.memory.mention_match import forget_fold
+    from kazma_core.memory.mention_match import forget_name_fold
 
-    words = forget_fold(str(text or "").replace("_", " ")).split()
+    words = forget_name_fold(str(text or "").replace("_", " ")).split()
     out: list[str] = []
     for word in words:
         if out and out[-1] == "عبد" and word.startswith("ال"):

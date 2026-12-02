@@ -250,6 +250,21 @@ CREATE TABLE IF NOT EXISTS memory_forgotten (
   PRIMARY KEY (tenant_id, session_key, turn_number, question_sha)
 );
 
+-- The facts a forget by text forgot from a turn it kept (memory/forget.py
+-- fact_kept_out): the turn held the words in a form the person did not
+-- choose, so it stays, and no writer may learn the forgotten fact from it
+-- again. Never a forgotten turn: the ledger above is, and every reader of it
+-- would forget the kept turn's other facts. fact_key is a hash of the
+-- fact's subject and name, never the words.
+CREATE TABLE IF NOT EXISTS memory_fact_keepouts (
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  session_key   TEXT NOT NULL,
+  turn_number   INTEGER NOT NULL,
+  fact_key      TEXT NOT NULL,
+  forgotten_at  REAL NOT NULL,
+  PRIMARY KEY (tenant_id, session_key, turn_number, fact_key)
+);
+
 -- Which entries of the forget journal (memory_forget_journal.db, outside
 -- this file) this database has applied (memory/forget_journal.py, Memory
 -- audits M08/M10). It lives HERE on purpose: a restored older copy of this

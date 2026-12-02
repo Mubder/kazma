@@ -1391,6 +1391,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "في هذه المساحة المشتركة تُنسى رسائلك أنت والحقائق عنك فقط؛ ويستطيع مالك المساحة نسيان الباقي.",
         "en": "In this shared space it forgets only your own messages and the facts about you; the space's owner can forget the rest.",
     },
+    "chat.hitl_note_forget_too_many": {
+        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة Kazma على الويب، فهي تعرض كل صيغة تُنسى.",
+        "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, which lists every form it forgets.",
+    },
+    "chat.hitl_note_forget_turn_facts": {
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها Kazma من رسالتها.",
+        "en": "Each memory forgotten takes with it the facts its message taught.",
+    },
     "chat.hitl_note_forget_examples_web": {
         "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
         "en": "Examples of each form are on this card in Kazma's web chat.",

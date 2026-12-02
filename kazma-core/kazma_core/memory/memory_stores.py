@@ -137,6 +137,14 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
         export="forgotten", bound="one row per forgotten turn per chat key",
     ),
     MemoryStore(
+        "memory_fact_keepouts", "state", "no_turn_text", "ids_only",
+        forget="written by a forget by text: the facts it forgot from turns it kept, by chat key, turn and a "
+               "hash of each fact's subject and name, never text; mutate_belief asks it first "
+               "(forget.fact_kept_out). Never the forget ledger: a row there is a forgotten turn",
+        export="", excluded="hashes: what the export's 'forgotten' section would show adds nothing to read",
+        bound="one row per forgotten fact per chat key",
+    ),
+    MemoryStore(
         "memory_mirror_outbox", "state", "no_turn_text", "ids_only",
         forget="nothing to forget: the kind and id of a row changed since the last mirror pass",
         export="", excluded="the Postgres mirror's change queue (state_backend.sync_state_mirror)",
@@ -390,8 +398,9 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
     MemoryStore(
         "forget-by-text approval cards (hitl_gates.db payload, the checkpoint's interrupt)", "external",
         "retention", "names_only",
-        forget="a card holds the forms of the words (with a prefix, \"#omar_khaled\"), their counts and "
-               "(store, id, column, span) references to its examples, never a memory's text: the web "
+        forget="a card holds the forms of the words (with a prefix; a name or id as a short hash), their "
+               "counts and opaque references to its examples (store, rowid, a hash of the id, column, span), "
+               "never a memory's text: the web "
                "renders the examples when it shows the card (forget_by_text.render_examples), and a chat "
                "app's card lists forms and counts only (the recall fixes' review, H3, 2026-12-02)",
         export="", excluded="approval records, not memory",

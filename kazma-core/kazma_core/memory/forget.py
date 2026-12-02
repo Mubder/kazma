@@ -1446,8 +1446,8 @@ def fact_kept_out(conn: sqlite3.Connection, *, tenant_id: str, session: str | No
         return False
     return bool(_ledger_rows(
         conn,
-        "SELECT 1 FROM memory_forgotten WHERE tenant_id IN (?, ?) AND session_key = ? AND turn_number = ? "
-        "AND question_sha = ? LIMIT 1",
+        "SELECT 1 FROM memory_fact_keepouts WHERE tenant_id IN (?, ?) AND session_key = ? AND turn_number = ? "
+        "AND fact_key = ? LIMIT 1",
         (*ledger_reach(tenant_id), str(session), int(turn), _fact_key(subject, predicate)),
     ))
 
@@ -1497,10 +1497,33 @@ def inherit_ledger(source_key: str, new_key: str) -> dict[str, Any]:
                 [(tid, k, turn, sha, now) for k in targets],
             )
             forget_journal.mark_applied(conn, seq)
+        facts = _inherit_fact_keepouts(conn, source, targets, now=now)
         conn.commit()
-        return {"chat_kept_out": whole > 0, "turns": turns}
+        return {"chat_kept_out": whole > 0, "turns": turns, "fact_keepouts": facts}
     finally:
         conn.close()
+
+
+def _inherit_fact_keepouts(conn: sqlite3.Connection, source: list[str], targets: list[str], *, now: float) -> int:
+    """A fork's share of the facts kept out of the source's turns: its
+    transcript holds the same turns, and a writer must not learn a forgotten
+    fact from them either. Journaled first (a ``mentions`` entry naming the
+    keep-outs alone), so a restored copy gets them too."""
+    from kazma_core.memory import forget_journal
+
+    marks = ",".join("?" for _ in source)
+    rows = _ledger_rows(
+        conn,
+        "SELECT DISTINCT tenant_id, turn_number, fact_key FROM memory_fact_keepouts "  # nosec B608 - placeholders only
+        f"WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key", source)
+    by_tenant: dict[str, list[list[Any]]] = {}
+    for tenant, turn, key in rows:
+        by_tenant.setdefault(space_of_record(tenant), []).extend([k, int(turn), str(key)] for k in targets)
+    for tid, keep_out in by_tenant.items():
+        seq = forget_journal.append("mentions", tenant_id=tid, detail=json.dumps({"keep_out": keep_out}))
+        _keep_facts_out(conn, tid, keep_out, now=now)
+        forget_journal.mark_applied(conn, seq)
+    return sum(len(v) for v in by_tenant.values())
 
 
 def keep_turn_out(session_key: str, turn: int, question: str, *, tenant_id: str) -> bool:
@@ -1721,18 +1744,25 @@ def _apply_mentions(conn: sqlite3.Connection, *, tenant: str, found: dict[str, A
     for eid in found.get("entities") or []:
         _remove_entity(conn, tenant, str(eid))
     _scrub_legacy_ids(conn, list(found.get("legacy_episodes") or []), list(found.get("legacy_entities") or []))
-    keep_out = [k for k in found.get("keep_out") or [] if isinstance(k, list) and len(k) == 3]
-    if keep_out:
-        conn.executemany(
-            "INSERT OR IGNORE INTO memory_forgotten "
-            "(tenant_id, session_key, turn_number, question_sha, episode_id, forgotten_at) VALUES (?, ?, ?, ?, '', ?)",
-            [(tenant, str(key), int(turn), str(sha), now) for key, turn, sha in keep_out])
+    _keep_facts_out(conn, tenant, found.get("keep_out") or [], now=now)
     purge_search_index(conn)
     conn.commit()
     _remirror_facts(conn, changed)
     remote = [_delete_remote_vector(conn, bid, tenant) for bid in facts]
     _scrub_ops_ids(facts, list(found.get("queue") or []))
     return {"facts": changed, "remote_deleted": all(remote)}
+
+
+def _keep_facts_out(conn: sqlite3.Connection, tenant: str, keep_out: Iterable[Any], *, now: float) -> int:
+    """Write the keep-outs of the facts a forget by text forgot from turns it
+    kept (``memory_fact_keepouts``, never the forget ledger: a turn there is
+    a forgotten turn, and the convergence would forget its other facts)."""
+    rows = [(tenant, str(k[0]), int(k[1]), str(k[2]), now) for k in keep_out if isinstance(k, list) and len(k) == 3]
+    if rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO memory_fact_keepouts (tenant_id, session_key, turn_number, fact_key, forgotten_at) "
+            "VALUES (?, ?, ?, ?, ?)", rows)
+    return len(rows)
 
 
 def _remove_entity(conn: sqlite3.Connection, tenant: str, entity_id: str) -> None:

@@ -238,6 +238,20 @@ def test_a_forget_by_text_card_stays_the_askers(spaces, monkeypatch) -> None:
     assert approvals._answerers(spaces["dev"], CODER, [name]).accounts == {OWNER_ACCOUNT_ID}
 
 
+def test_a_forget_by_text_card_is_never_an_approvers(spaces, monkeypatch) -> None:
+    """N4's approvers answer a person's cards in their place, and saw a
+    forget card's examples of the person's memories: a card about their own
+    memory stays theirs (the recall fixes' review). Control: another card
+    goes to the approvers."""
+    from kazma_core.spaces import approvals
+
+    monkeypatch.setattr(approvals, "_approvers", lambda registry, account: (WRITER,))
+    found = approvals._answerers(spaces["plain"], CODER, ["memory_forget_mentions"])
+    assert found.accounts == {CODER} and found.why == "asker", found
+    other = approvals._answerers(spaces["plain"], CODER, ["file_write"])
+    assert other.accounts == {WRITER} and other.why == "approvers", other
+
+
 @pytest.mark.parametrize("name", _always_ask())
 def test_control_without_n21_the_holder_answers_their_own(spaces, monkeypatch, name) -> None:
     from kazma_core.spaces import approvals

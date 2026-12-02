@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from kazma_core.memory.mention_match import MIN_LETTERS, Form, Needle, register
+from kazma_core.memory.mention_match import MIN_LETTERS, Form, Needle, id_key, loose, register
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,10 @@ STORES = ("episodes", "facts", "archived", "summaries", "changes", "groupings", 
 
 
 class Hit(NamedTuple):
-    """A form of the needle in one column of one row of one store."""
+    """A form of the needle in one column of one row of one store: the row's
+    id (what a forget forgets by), its place (the table's rowid, an opaque
+    reference for the card), the words on either side (examples are picked
+    from different ones), and where the form is."""
 
     store: str
     id: str
@@ -88,6 +91,8 @@ class Hit(NamedTuple):
     form: Form
     start: int
     end: int
+    place: int = 0
+    near: tuple[str, str] = ("", "")
 
 
 @dataclass
@@ -102,6 +107,8 @@ class Scan:
     about_me: list[Form] = field(default_factory=list)
     own_only: bool = False
     sources: dict[str, tuple[str, int, str, str]] = field(default_factory=dict)
+    #: How a capital that only starts a sentence was read (:func:`_settle_starts`).
+    starts: str = "start"
 
     def ids(self, needle: Needle) -> dict[str, list[str]]:
         """Every row a forget with *needle* (its chosen forms) reaches, by store."""
@@ -161,12 +168,20 @@ def _rows(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> list[A
         raise
 
 
-def _hits(needle: Needle, store: str, row_id: str, column: str, value: Any, how: str) -> list[Hit]:
+def _near(value: str, start: int, end: int) -> tuple[str, str]:
+    """The words on either side of a form, read loosely."""
+    before = loose(value[:start])[0].split()
+    after = loose(value[end:])[0].split()
+    return (before[-1] if before else "", after[0] if after else "")
+
+
+def _hits(needle: Needle, store: str, row_id: str, column: str, value: Any, how: str, place: int = 0) -> list[Hit]:
     if value is None or value == "":
         return []
-    found = (needle.find(value, prose=how == _TEXT) if how in (_TEXT, _VALUE)
-             else needle.find_id(value, name=how == _NAME))
-    return [Hit(store, row_id, column, f.form, f.start, f.end) for f in found]
+    text = str(value)
+    found = (needle.find(text, prose=how == _TEXT) if how in (_TEXT, _VALUE)
+             else needle.find_id(text, name=how == _NAME))
+    return [Hit(store, row_id, column, f.form, f.start, f.end, place, _near(text, f.start, f.end)) for f in found]
 
 
 def _read(conn: sqlite3.Connection, needle: Needle, out: Scan, store: str, source: str, where: str,
@@ -175,11 +190,45 @@ def _read(conn: sqlite3.Connection, needle: Needle, out: Scan, store: str, sourc
     (``(column, SQL expression, how)``). Returns the rows read."""
     exprs = ", ".join(expr for _name, expr, _how in columns)
     maybe = " OR ".join(f"kazma_maybe({expr})" for _name, expr, _how in columns)
-    rows = _rows(conn, f"SELECT id, {exprs} FROM {source} WHERE {where} AND ({maybe})", params)  # nosec B608 - constants only
+    rows = _rows(conn, f"SELECT id, rowid, {exprs} FROM {source} WHERE {where} AND ({maybe})",  # nosec B608
+                 params)
     for row in rows:
-        for at, (name, _expr, how) in enumerate(columns, start=1):
-            out.hits += _hits(needle, store, str(row[0]), name, row[at], how)
+        for at, (name, _expr, how) in enumerate(columns, start=2):
+            out.hits += _hits(needle, store, str(row[0]), name, row[at], how, int(row[1] or 0))
     return rows
+
+
+def _class(key: str) -> str:
+    """A Latin form's class of case: small letters ("L") or a capital ("P")."""
+    return "L" if key == key.lower() else "P"
+
+
+def _settle_starts(needle: Needle, hits: list[Hit]) -> str:
+    """How a capital that only starts a sentence reads ("Omar called me
+    today."): as the class of case the rest of memory writes the word in, when
+    it writes only one -- the name's ("P") when no small-letter "omar" is
+    anywhere, the small letters' ("L") when no capital is; a form of its own
+    ("start") when memory holds both (the recall fixes' review: a name at
+    the start of a sentence was kept while "عمر اتصل" was forgotten)."""
+    if needle.is_arabic:
+        return "start"
+    mine = _class(needle.key)
+    seen = {mine if h.form.kind == "exact" else ("P" if mine == "L" else "L")
+            for h in hits if h.form.kind in ("exact", "case")}
+    if seen == {"P", "L"}:
+        return "start"
+    return "L" if seen == {"L"} else "P"
+
+
+def settled(needle: Needle, form: Form, starts: str) -> Form:
+    """*form* as the scan read it: a sentence start (``^X``) read as the class
+    *starts* names (:func:`_settle_starts`) -- the exact form when that is the
+    needle's class, else another case."""
+    if form.kind != "start" or starts not in ("P", "L"):
+        return form
+    if starts == _class(needle.key):
+        return Form(needle.key, "exact")
+    return Form(form.key.removeprefix("^"), "case")
 
 
 def _own_account(tenant: str) -> str | None:
@@ -257,6 +306,9 @@ def scan(needle: Needle, *, tenant: str, conn: sqlite3.Connection) -> Scan:
                    + ("" if own is None else " AND account = ?"), (tenant, *mine_params))
     out.about_me = [f.form for row in about for f in needle.find(row[0])]
     _queued(needle, out, tenant, own)
+    out.starts = _settle_starts(needle, out.hits)
+    out.hits = [h._replace(form=settled(needle, h.form, out.starts)) for h in out.hits]
+    out.about_me = [settled(needle, form, out.starts) for form in out.about_me]
     return out
 
 
@@ -360,33 +412,68 @@ def mentions_inventory(text: str, *, tenant_id: str, forms: object = None) -> di
     return _inventory(needle, found)
 
 
+def _ref(hit: Hit) -> list[Any]:
+    """An opaque reference to where a hit is: its store, the row's rowid, a
+    short hash of the row's id (the row is checked to be that one when it is
+    read), the column and where the form is. Never the id: an entity's is a
+    name made a slug, and the card stays in the approval record."""
+    return [hit.store, hit.place, _mark(hit.id), hit.column, hit.start, hit.end]
+
+
+def _pick(hits: list[Hit]) -> list[list[Any]]:
+    """Up to :data:`EXAMPLES` references for one form, each from another row,
+    and first from different neighbouring words: where a form is another word
+    ("اتصل علي", he called me), one of its examples shows it if memory holds
+    one."""
+    picked: list[Hit] = []
+    rows: set[tuple[str, str]] = set()
+    near: set[tuple[str, str]] = set()
+    for fresh_words in (True, False):
+        for hit in hits:
+            if len(picked) == EXAMPLES:
+                return [_ref(h) for h in picked]
+            if (hit.store, hit.id) in rows or (fresh_words and hit.near in near):
+                continue
+            picked.append(hit)
+            rows.add((hit.store, hit.id))
+            near.add(hit.near)
+    return [_ref(h) for h in picked]
+
+
 def _inventory(needle: Needle, found: Scan) -> dict[str, Any]:
     chosen = chosen_keys(needle)
     forms: dict[str, dict[str, Any]] = {}
+    hits_of: dict[str, list[Hit]] = {}
     for hit in found.hits:
         entry = forms.setdefault(hit.form.key, {"form": hit.form.key, "kind": hit.form.kind,
-                                                "chosen": needle.chooses(hit.form),
-                                                "rows": set(), "refs": []})
-        row = (hit.store, hit.id)
-        if row not in entry["rows"]:
-            entry["rows"].add(row)
-            if len(entry["refs"]) < EXAMPLES:
-                entry["refs"].append([hit.store, hit.id, hit.column, hit.start, hit.end])
+                                                "chosen": needle.chooses(hit.form), "rows": set(), "refs": []})
+        entry["rows"].add((hit.store, hit.id))
+        hits_of.setdefault(hit.form.key, []).append(hit)
+    for key, entry in forms.items():
+        entry["refs"] = _pick(hits_of[key])
     for key in sorted(chosen - set(forms)):
         forms[key] = {"form": key, "kind": "exact" if key == needle.key else "chosen", "chosen": True,
                       "rows": set(), "refs": []}
     ids = found.ids(needle)
-    shown = sorted(forms.values(), key=lambda f: (not f["chosen"], -len(f["rows"]), f["form"]))
-    listed = shown[:CARD_FORMS]
+    reached = {(store, row) for store, rows in ids.items() for row in rows}
+    for entry in forms.values():
+        # A kept form's count is what it alone would add: a row a chosen
+        # form reaches goes anyway.
+        entry["count"] = len(entry["rows"] if entry["chosen"] else entry["rows"] - reached)
+    picked = [f for f in forms.values() if f["chosen"]]
+    kept = sorted((f for f in forms.values() if not f["chosen"]), key=lambda f: (-f["count"], f["form"]))
+    # Every chosen form is listed, never cut; the kept ones fill the card.
+    listed = sorted(picked, key=lambda f: (-f["count"], f["form"])) + kept[:max(0, CARD_FORMS - len(picked))]
     for entry in listed:
-        entry["count"] = len(entry.pop("rows"))
+        del entry["rows"]
     return {
         "fp": fingerprint(ids, chosen),
         "text": needle.text,
-        "total": sum(len(v) for v in ids.values()),
+        "total": len(reached),
         "forms": listed,
-        "more": len(shown) - len(listed),
+        "more": len(kept) - (len(listed) - len(picked)),
         "own_only": found.own_only,
+        "starts": found.starts,
     }
 
 
@@ -426,9 +513,11 @@ _SOURCES: dict[str, tuple[str, frozenset[str], str]] = {
 
 def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[str]]:
     """The examples of a forget-by-text note (:func:`forget_mentions_note`),
-    read now from where its references point, each around the form it shows
-    and cut to :data:`PREVIEW_CHARS`: ``{form: [excerpt, ...]}``. A reference
-    whose row no longer holds the form gives nothing. Read only; blocking."""
+    read now from where its references point in the card's own space
+    (*tenant_id*: the caller passes the card's, never the viewer's), each
+    around the form it shows and cut to :data:`PREVIEW_CHARS`: ``{form:
+    [excerpt, ...]}``. A reference whose row is gone, is another row now, or
+    no longer holds the form gives nothing. Read only; blocking."""
     from kazma_core.db.sqlite_session import connect_read_only
     from kazma_core.paths import primary_memory_db
     from kazma_core.spaces.scope import space_named_or_bound
@@ -438,6 +527,7 @@ def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[s
     if not text or not forms:
         return {}
     needle = Needle.of(text)
+    starts = str(note.get("starts") or "start")
     tenant = space_named_or_bound(tenant_id)
     path = primary_memory_db()
     if not Path(path).is_file():
@@ -449,21 +539,21 @@ def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[s
         for form in forms:
             key = str(form.get("form") or "")
             for ref in form.get("refs") or []:
-                if not (isinstance(ref, list) and len(ref) == 5):
+                if not (isinstance(ref, list) and len(ref) == 6 and isinstance(ref[1], int)):
                     continue
-                store, row_id, column, start = str(ref[0]), str(ref[1]), str(ref[2]), ref[3]
+                store, place, mark, column, start = str(ref[0]), ref[1], str(ref[2]), str(ref[3]), ref[4]
                 if store == "lessons":
                     if lessons is None:
                         from kazma_core.skills.self_improvement import lesson_items
 
-                        lessons = dict(lesson_items(tenant))
-                    value = lessons.get(row_id)
+                        lessons = {_mark(i): t for i, t in lesson_items(tenant)}
+                    value = lessons.get(mark)
                 elif store == "queue":
-                    value = _queued_text(row_id, column, tenant)
+                    value = _queued_text(place, mark, column, tenant)
                 else:
-                    value = _stored_text(conn, store, row_id, column, tenant)
+                    value = _stored_text(conn, store, place, mark, column, tenant)
                 excerpt = _excerpt(needle, value, key, start if isinstance(start, int) else 0,
-                                   prose=(store, column) in _PROSE)
+                                   prose=(store, column) in _PROSE, starts=starts)
                 if excerpt:
                     out.setdefault(key, []).append(excerpt)
         return out
@@ -471,18 +561,27 @@ def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[s
         conn.close()
 
 
-def _stored_text(conn: sqlite3.Connection, store: str, row_id: str, column: str, tenant: str) -> str | None:
+def _mark(row_id: object) -> str:
+    """A row's id as a reference holds it: its hash, as a form found in an id
+    is keyed (``mention_match.id_key``)."""
+    return id_key(row_id).removeprefix("#")
+
+
+def _stored_text(conn: sqlite3.Connection, store: str, place: int, mark: str, column: str,
+                 tenant: str) -> str | None:
     source = _SOURCES.get(store)
     if source is None or column not in source[1]:
         return None
     table, _columns, where = source
     expr = f"json_extract(original_belief_json, '$.{column}')" if store == "archived" else column
-    rows = _rows(conn, f"SELECT {expr} FROM {table} WHERE id = ? AND COALESCE(tenant_id, 'default') = ? "  # nosec B608
-                       f"AND {where}", (row_id, tenant))
-    return str(rows[0][0]) if rows and rows[0][0] is not None else None
+    rows = _rows(conn, f"SELECT id, {expr} FROM {table} WHERE rowid = ? "  # nosec B608 - constants only
+                       f"AND COALESCE(tenant_id, 'default') = ? AND {where}", (place, tenant))
+    if not rows or _mark(rows[0][0]) != mark or rows[0][1] is None:
+        return None
+    return str(rows[0][1])
 
 
-def _queued_text(row_id: str, column: str, tenant: str) -> str | None:
+def _queued_text(place: int, mark: str, column: str, tenant: str) -> str | None:
     from kazma_core.db.sqlite_session import connect_read_only
     from kazma_core.paths import memory_ops_db
 
@@ -490,12 +589,14 @@ def _queued_text(row_id: str, column: str, tenant: str) -> str | None:
         return None
     ops = connect_read_only(memory_ops_db())
     try:
-        rows = _rows(ops, f"SELECT json_extract(payload_json, '$.{column}') FROM memory_task_queue "  # nosec B608
-                          "WHERE id = ? AND json_valid(payload_json) "
-                          "AND COALESCE(json_extract(payload_json, '$.tenant_id'), 'default') = ?", (row_id, tenant))
+        rows = _rows(ops, f"SELECT id, json_extract(payload_json, '$.{column}') FROM memory_task_queue "  # nosec B608
+                          "WHERE rowid = ? AND json_valid(payload_json) "
+                          "AND COALESCE(json_extract(payload_json, '$.tenant_id'), 'default') = ?", (place, tenant))
     finally:
         ops.close()
-    return str(rows[0][0]) if rows and rows[0][0] is not None else None
+    if not rows or _mark(rows[0][0]) != mark or rows[0][1] is None:
+        return None
+    return str(rows[0][1])
 
 
 #: The columns written in sentences (:data:`_TEXT`): the rest are values.
@@ -505,12 +606,15 @@ _PROSE = frozenset({("episodes", "user_text"), ("episodes", "assistant_text"), (
                     ("queue", "assistant_text"), ("lessons", "text")})
 
 
-def _excerpt(needle: Needle, value: str | None, key: str, near: int, *, prose: bool = True) -> str:
+def _excerpt(needle: Needle, value: str | None, key: str, near: int, *, prose: bool = True,
+             starts: str = "start") -> str:
     """*value* on one line, cut to :data:`PREVIEW_CHARS` around the form
-    *key* nearest *near*; "" when it no longer holds that form."""
+    *key* nearest *near* (a sentence start read as the card read it); "" when
+    it no longer holds that form."""
     if not value:
         return ""
-    found = [f for f in needle.find(value, prose=prose) + needle.find_id(value, name=True) if f.form.key == key]
+    found = [f for f in needle.find(value, prose=prose) + needle.find_id(value, name=True)
+             if settled(needle, f.form, starts).key == key]
     if not found:
         return ""
     hit = min(found, key=lambda f: abs(f.start - near))

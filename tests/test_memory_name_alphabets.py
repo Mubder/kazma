@@ -399,11 +399,13 @@ def test_forgetting_a_name_forgets_who_is_filed_under_the_other_spelling(tmp_pat
         c.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, tier, created_at) "
                   "VALUES ('e1', 'default', 's', 1, ?, '', 'raw', 1)", (turn,))
     c.commit()
+    from kazma_core.memory.mention_match import id_key
+
     found = scan(Needle.of(asked), tenant="default", conn=c)
     forms = {h.form for h in found.hits if h.store == "facts"}
-    assert {(f.key, f.kind) for f in forms} == {("#" + filed, "other alphabet")}, forms
+    assert {(f.key, f.kind) for f in forms} == {(id_key(filed), "other alphabet")}, forms
     assert found.ids(Needle.of(asked))["facts"] == []
-    assert sorted(found.ids(Needle.of(asked, ["#" + filed]))["facts"]) == ["blives_in", "bworks_at"]
+    assert sorted(found.ids(Needle.of(asked, [id_key(filed)]))["facts"]) == ["blives_in", "bworks_at"]
     c.close()
 
 
@@ -419,7 +421,7 @@ def test_control_an_id_is_matched_as_it_is_written_without_the_names(monkeypatch
     from kazma_core.memory import mention_match
 
     [found] = mention_match.Needle.of("خالد").find_id("khaled", name=True)
-    assert found.form == mention_match.Form("#khaled", "other alphabet")
+    assert found.form == mention_match.Form(mention_match.id_key("khaled"), "other alphabet")
     monkeypatch.setattr(name_alphabets, "forget_same_name", lambda text, value: False)
     assert not mention_match.Needle.of("خالد").find_id("khaled", name=True)
 

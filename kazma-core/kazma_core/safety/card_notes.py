@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["NOTE_TEXT", "card_language", "note_lines"]
+__all__ = ["NOTE_TEXT", "card_language", "forget_card_fits", "note_lines"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
 NOTE_TEXT: dict[str, dict[str, str]] = {
@@ -76,6 +76,16 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
               "the space's owner can forget the rest.",
         "ar": "في هذه المساحة المشتركة تُنسى رسائلك أنت والحقائق عنك فقط؛ ويستطيع مالك المساحة نسيان الباقي.",
     },
+    "forget_too_many": {
+        "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, "
+              "which lists every form it forgets.",
+        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة Kazma على الويب، "
+              "فهي تعرض كل صيغة تُنسى.",
+    },
+    "forget_turn_facts": {
+        "en": "Each memory forgotten takes with it the facts its message taught.",
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها Kazma من رسالتها.",
+    },
     "forget_examples_web": {
         "en": "Examples of each form are on this card in Kazma's web chat.",
         "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
@@ -115,24 +125,67 @@ def _number(value: Any) -> int:
     return int(value) if isinstance(value, int) or str(value or "").isdigit() else 0
 
 
+def _forms_of(note: dict[str, Any]) -> list[dict[str, Any]]:
+    forms = note.get("forms")
+    return [f for f in forms if isinstance(f, dict)] if isinstance(forms, list) else []
+
+
+def _form_line(form: dict[str, Any], lang: str) -> str:
+    count = _number(form.get("count"))
+    return NOTE_TEXT["forget_form_chosen" if form.get("chosen") else "forget_form_kept"][lang].format(
+        form=str(form.get("form") or ""), kind=_forget_kind(form, lang),
+        count=str(count) if count else NOTE_TEXT["forget_form_none_now"][lang])
+
+
+def _chosen_fit(note: dict[str, Any], lang: str, budget: int) -> bool:
+    """Whether every chosen form of a forget-by-text note fits *budget* in *lang*."""
+    head = len(NOTE_TEXT[str(note.get("code"))][lang]) + 8
+    return head + sum(len(_form_line(f, lang)) + 1 for f in _forms_of(note) if f.get("chosen")) <= budget
+
+
+def _budgets(lang: str) -> list[tuple[str, int]]:
+    """The languages a chat app's card is worded in, each with its budget."""
+    if lang in ("ar", "en"):
+        return [(lang, _FORGET_BUDGET)]
+    return [("ar", _FORGET_BUDGET // 2), ("en", _FORGET_BUDGET // 2)]
+
+
+def forget_card_fits(notes: Any, lang: str = "") -> bool:
+    """Whether a chat app's card can list every form a forget by text would
+    forget (each chosen form, never cut). A card that cannot is refused there
+    (no approve), and says so: the web card lists every one."""
+    for note in notes if isinstance(notes, list) else []:
+        if isinstance(note, dict) and note.get("code") in _FORGET_NOTES:
+            if not all(_chosen_fit(note, code, budget) for code, budget in _budgets(lang)):
+                return False
+    return True
+
+
 def _forget_lines(note: dict[str, Any], lang: str, *, budget: int = _FORGET_BUDGET) -> str:
     """A forget by text's note in *lang* (one of "ar", "en") as a chat app
-    shows it: its header, each form on a line of its own -- forgotten or
-    kept, what kind of form, "may be a different word" where so -- the forms
-    not listed, whose memories in a shared space, where the examples are
-    (the web renders them live; a chat app's message keeps no memory's
-    words), and how to choose other forms. Within *budget* characters."""
+    shows it: its header; every chosen form, never cut -- or, when they do
+    not all fit *budget*, that there are too many to show here (the card is
+    then refused on the chat app, :func:`forget_card_fits`); the kept forms
+    that fit, the rest counted; whose memories in a shared space; that a
+    memory forgotten takes its message's facts; where the examples are (the
+    web renders them live; a chat app's message keeps no memory's words);
+    and how to choose other forms."""
     lines = [NOTE_TEXT[str(note.get("code"))][lang].format(total=str(_number(note.get("total"))))]
-    forms = [f for f in note.get("forms") or [] if isinstance(f, dict)] if isinstance(note.get("forms"), list) else []
+    forms = _forms_of(note)
+    chosen = [f for f in forms if f.get("chosen")]
+    kept = [f for f in forms if not f.get("chosen")]
     more = _number(note.get("more"))
-    used = len(lines[0])
-    for at, form in enumerate(forms):
-        count = _number(form.get("count"))
-        line = NOTE_TEXT["forget_form_chosen" if form.get("chosen") else "forget_form_kept"][lang].format(
-            form=str(form.get("form") or ""), kind=_forget_kind(form, lang),
-            count=str(count) if count else NOTE_TEXT["forget_form_none_now"][lang])
+    if not _chosen_fit(note, lang, budget):
+        lines.append(NOTE_TEXT["forget_too_many"][lang])
+        more += len(kept)
+        kept = []
+    else:
+        lines += [_form_line(f, lang) for f in chosen]
+    used = sum(len(line) + 1 for line in lines)
+    for at, form in enumerate(kept):
+        line = _form_line(form, lang)
         if used + len(line) > budget:
-            more += len(forms) - at
+            more += len(kept) - at
             break
         lines.append(line)
         used += len(line) + 1
@@ -140,6 +193,8 @@ def _forget_lines(note: dict[str, Any], lang: str, *, budget: int = _FORGET_BUDG
         lines.append(NOTE_TEXT["forget_forms_more"][lang].format(more=more))
     if note.get("own_only"):
         lines.append(NOTE_TEXT["forget_own_only"][lang])
+    if _number(note.get("total")):
+        lines.append(NOTE_TEXT["forget_turn_facts"][lang])
     if forms:
         lines.append(NOTE_TEXT["forget_examples_web"][lang])
         lines.append(NOTE_TEXT["forget_forms_choose"][lang])
