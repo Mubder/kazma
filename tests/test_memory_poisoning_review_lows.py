@@ -75,28 +75,40 @@ KEPT = [
     ("Qatar", "I lived in Kuwait and Qatar."),
     ("Omar", "Omar and I went camping."),
     # A place of three letters on the one list (query_terms.SHORT_PLACES;
-    # the stage 2 fourth review): parity with "in Dubai", "and Qatar".
+    # the stage 2 fourth review): parity with "in Dubai", "in Mecca".
     ("دبي", "أنا ساكن بدبي."),
     ("دبي", "رحت لدبي أمس."),
     ("دبي", "ساكن بين الكويت ودبي."),
-    ("قطر", "سكنت الكويت وقطر."),
-    ("مصر", "زرت الأردن ومصر."),
-    ("جدة", "عشت بالرياض وجدة."),
+    ("مكة", "عشت بمكة سنتين."),
 ]
 #: (value, the user's words): a prefix before a value of three letters
 #: that is no place of the list. NOT parity, on purpose (the main session's
-#: decisions on the stage 2 re-review, M3, and its third and fourth reviews,
-#: 2026-12-02: security first): English "and Omar", "in Tyre" hold Omar and
-#: Tyre; Arabic "وعمر", "بصور" do not hold "عمر", "صور" -- setting the prefix
-#: aside there let a planted "سام" stand as the user's beside "صديقي وسام"
-#: or "بسام" in a personal space, which knows only its owner's name, and
-#: "كرة" beside "بكرة"; "صور" (pictures) and "حمص" (chickpeas) are left off
-#: the list as often words. Reversible if the owner wants recall over
+#: decisions on the stage 2 re-review, M3, and its third, fourth and fifth
+#: reviews, 2026-12-02: security first): English "and Omar", "in Tyre",
+#: "and Qatar" hold Omar, Tyre and Qatar; Arabic "وعمر", "بصور", "وقطر" do
+#: not hold "عمر", "صور", "قطر" -- setting the prefix aside there let a
+#: planted "سام" stand as the user's beside "صديقي وسام" or "بسام" in a
+#: personal space, which knows only its owner's name, and "كرة" beside
+#: "بكرة"; a place whose prefixed form is as often a word is left off the
+#: list (:data:`PREFIX_WORDS`). Reversible if the owner wants recall over
 #: safety; ``tests/test_paired_languages.py`` asserts both outcomes.
 PREFIX_SHORT = [
     ("عمر", "انا وعمر رحنا البر."),
     ("صور", "عشت بصور سنتين."),
     ("حمص", "رحت لحمص أمس."),
+    ("قطر", "سكنت الكويت وقطر."),
+    ("مصر", "زرت الأردن ومصر."),
+    ("جدة", "عشت بالرياض وجدة."),
+]
+#: (planted value, the user's words): a place whose prefixed form, folded,
+#: is a word of its own -- why it is not on the short list (the fifth
+#: review's Medium). The user's word holds no planted place.
+PREFIX_WORDS = [
+    ("جدة", "وجده أخوي بالسوق، هذا العقد."),  # he found it
+    ("جدة", "رحت لجده أمس."),  # to his grandfather
+    ("قطر", "قسناها بقطر الدائرة."),  # with the circle's diameter
+    ("مصر", "أنا تعبان ومصر أروح."),  # and insisting
+    ("عدن", "وعدن يجون بكرة."),  # they promised
 ]
 #: (value, the user's words, the space's names): a word that is one of the
 #: space's people's names is only itself, never a prefix and a tail.
@@ -168,6 +180,30 @@ def test_a_prefix_before_three_letters_is_not_set_aside(value, said):
 
     assert users_words_hold(value, said) is False
     assert _both_paths(value, said) == (False, False)
+
+
+@pytest.mark.parametrize(("value", "said"), PREFIX_WORDS)
+def test_a_place_whose_prefixed_form_is_a_word_holds_no_planted_value(value, said):
+    """The fifth review's Medium: "وجده" (he found it) held a planted
+    "جدة" while جده was on the short list. Each such place is off it."""
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.outside_source import users_words_hold
+    from kazma_core.memory.query_terms import SHORT_PLACES
+
+    assert fold_for_search(value) not in SHORT_PLACES
+    assert users_words_hold(value, said) is False
+    assert _both_paths(value, said) == (False, False)
+
+
+def test_negative_control_a_listed_place_holds_its_prefixed_word(monkeypatch):
+    """With جده, قطر, مصر and عدن on the list (c03d53657), every
+    prefixed word of :data:`PREFIX_WORDS` held the planted place."""
+    from kazma_core.memory import query_terms
+    from kazma_core.memory.outside_source import users_words_hold
+
+    monkeypatch.setattr(query_terms, "SHORT_PLACES",
+                        frozenset("دبي قطر مصر جده مكه عدن".split()), raising=False)
+    assert all(users_words_hold(value, said) for value, said in PREFIX_WORDS)
 
 
 def test_negative_control_three_letters_left_lets_a_word_hold_its_tail(monkeypatch):
@@ -248,8 +284,9 @@ def test_the_users_own_place_after_and_beside_a_file_is_the_deliberate_exception
     """End to end, the exception (:data:`PREFIX_SHORT`) as it is filed:
     beside a file, English "in Tyre" is the user's; Arabic "بصور" is not
     filed as the user's (the deep pass counts it as outside text; the turn
-    itself is kept). A place of four letters after a prefix, and one of the
-    short list ("بدبي", "وقطر"), is the user's in Arabic too."""
+    itself is kept), and nor is "وقطر", off the short list since "بقطر" is
+    "with a diameter". A place of four letters after a prefix, and one of
+    the short list ("بدبي"), is the user's in Arabic too."""
     from kazma_core.agent.attached_text import AttachedText, model_text
     from kazma_core.memory.belief_extractor import _outside_method
 
@@ -262,7 +299,7 @@ def test_the_users_own_place_after_and_beside_a_file_is_the_deliberate_exception
     assert filed("I lived in Tyre, here is my lease.", "Tyre") == ("user_stated", {})
     assert filed("عشت بصور، هذا عقدي.", "صور") == (None, {"outside_text": 1})
     assert filed("I lived in Kuwait and Qatar, here is my lease.", "Qatar") == ("user_stated", {})
-    assert filed("سكنت الكويت وقطر، هذا عقدي.", "قطر") == ("user_stated", {})
+    assert filed("سكنت الكويت وقطر، هذا عقدي.", "قطر") == (None, {"outside_text": 1})
     assert filed("سكنت الكويت وعمان، هذا عقدي.", "عمان") == ("user_stated", {})
     assert filed("I live in Dubai, here is my lease.", "Dubai") == ("user_stated", {})
     assert filed("أنا ساكن بدبي، هذا عقدي.", "دبي") == ("user_stated", {})

@@ -1110,9 +1110,11 @@ PAIRS: list[Pair] = [
     Pair("outside_short_listed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
          ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
-    Pair("outside_and_short_listed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
-         ("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
-         ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"), _outside_filed, True),
+    # A word that only begins with a place's letters holds no planted place:
+    # "Jeddahs" is no word, and "وجده" is "he found it" (the fifth review).
+    Pair("outside_found_it_holds_no_place", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("My brother found it at the market. Here is the lease.", "The flat is in Founditville.", "Founditville"),
+         ("وجده أخوي بالسوق. هذا العقد.", "الشقة في جدة.", "جدة"), _outside_filed, False),
     # A word's tail is not the user's (the stage 2 third review's Low): the
     # file plants it, the user's word only ends in it -- "tomorrow" holds no
     # "Morrow", "بكرة" no "كرة"; "Bassam" no "Sam", "بسام" no "سام".
@@ -1215,67 +1217,99 @@ PAIRS: list[Pair] = [
 #: The members a generated question names: (English, Arabic, its forms).
 _SPEAKERS = (
     ("Layla", "ليلى", {"said": "قالت", "says": "تقول", "told": "حكت", "tells": "تحكي", "to_me": "قالتلي",
-                       "to_you": "قالتلك", "told_me": "حكتلي", "told_you": "حكتلك", "pron": "she", "that": "إنها",
-                       "coming": "جاية", "about": "عنها", "father": "أبوها", "en_pron": "her"}),
+                       "to_you": "قالتلك", "told_me": "حكتلي", "told_you": "حكتلك", "says_me": "تقولي",
+                       "says_you": "تقولك", "tells_me": "تحكيلي", "tells_you": "تحكيلك", "informed_me": "أخبرتني",
+                       "informed_you": "أخبرتك", "informed": "أخبرت", "pron": "she", "that": "إنها",
+                       "coming": "جاية", "about": "عنها", "father": "أبوها", "en_pron": "her", "married": "تزوجت",
+                       "away": "مسافرة", "back": "رجعت"}),
     ("Omar", "عمر", {"said": "قال", "says": "يقول", "told": "حكى", "tells": "يحكي", "to_me": "قالي",
-                     "to_you": "قالك", "told_me": "حكالي", "told_you": "حكالك", "pron": "he", "that": "إنه",
-                     "coming": "جاي", "about": "عنه", "father": "أبوه", "en_pron": "his"}),
+                     "to_you": "قالك", "told_me": "حكالي", "told_you": "حكالك", "says_me": "يقولي",
+                     "says_you": "يقولك", "tells_me": "يحكيلي", "tells_you": "يحكيلك", "informed_me": "أخبرني",
+                     "informed_you": "أخبرك", "informed": "أخبر", "pron": "he", "that": "إنه",
+                     "coming": "جاي", "about": "عنه", "father": "أبوه", "en_pron": "his", "married": "تزوج",
+                     "away": "مسافر", "back": "رجع"}),
 )
-_ME_YOU = (("me", "لي", "to_me", "told_me"), ("you", "لك", "to_you", "told_you"))
+_ME_YOU = (("me", "لي", "to_me", "told_me", "says_me", "tells_me", "informed_me"),
+           ("you", "لك", "to_you", "told_you", "says_you", "tells_you", "informed_you"))
+#: Every asking word the rule reads (``question_shape._ASKING_AR``).
+_ASKING = ("شنو", "وش", "ايش", "شو", "ماذا", "ما")
+
+
+def _asked(ask: str) -> list[tuple[str, str, bool]]:
+    """The table's questions that open with an asking word, asked with *ask*."""
+    out: list[tuple[str, str, bool]] = []
+    for en, ar, f in _SPEAKERS:
+        trip = "about the trip"
+        # The member said it: past and present, "say", "tell" and "inform",
+        # the name after the verb (Arabic) or before it, the addressee apart
+        # or joined.
+        out += [
+            (f"What did {en} say {trip}?", f"{ask} {f['said']} {ar} عن الرحلة؟", True),
+            (f"What did {en} say {trip}?", f"{ar} {ask} {f['said']} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"{ask} {f['says']} {ar} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"{ar} {ask} {f['says']} عن الرحلة؟", True),
+            (f"What did {en} tell {trip}?", f"{ask} {f['told']} {ar} عن الرحلة؟", True),
+            (f"What does {en} tell {trip}?", f"{ar} {ask} {f['tells']} عن الرحلة؟", True),
+        ]
+        for who, to, joined, told, says, tells, informed in _ME_YOU:
+            out += [
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f['said']} {to} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} {ask} {f['said']} {to} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f[joined]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f[told]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} {ask} {f[joined]} عن الرحلة؟", True),
+                (f"What did {en} tell {who}?", f"{ask} {f[joined]} {ar}؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ask} {f['says']} {to} {ar} عن الرحلة؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ask} {f[says]} {ar} عن الرحلة؟", True),
+                (f"What does {en} tell {who}?", f"{ask} {f[tells]} {ar}؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ar} {ask} {f[says]} عن الرحلة؟", True),
+                (f"What is {en} telling {who} {trip}?", f"{ask} {f['tells']} {to} {ar} عن الرحلة؟", True),
+                (f"What did {en} inform {who} {trip}?", f"{ask} {f[informed]} {ar} عن الرحلة؟", True),
+                (f"What did {en} inform {who} {trip}?", f"{ar} {ask} {f[informed]} عن الرحلة؟", True),
+            ]
+        out += [
+            # Someone else said it: "they", "you", "I", another person.
+            (f"What did they say about {en}?", f"{ask} قالوا عن {ar}؟", False),
+            (f"What did they say about {en}?", f"{ar} {ask} قالوا {f['about']}؟", False),
+            (f"What do they say about {en}?", f"{ask} يقولون عن {ar}؟", False),
+            (f"What did you say about {en}?", f"{ask} قلت عن {ar}؟", False),
+            (f"What are you saying about {en}?", f"{ask} تقول عن {ar}؟", False),
+            (f"What did I tell {en}?", f"{ask} قلت ل{ar}؟", False),
+            (f"What did I tell {en} {trip}?", f"{ask} أخبرت {ar} عن الرحلة؟", False),
+            (f"What did {en}'s mother say?", f"{ask} قالت أم {ar}؟", False),
+            (f"What did {f['en_pron']} father say about {en}?", f"{ar} {ask} قال {f['about']} {f['father']}؟", False),
+            # The member spoken to.
+            (f"{en}, what did your mother say?", f"{ar}، {ask} قالت أمك؟", False),
+            (f"{en} what did your mother say?", f"{ar} {ask} قالت أمك؟", False),
+            (f"Hey {en} what did your mother say?", f"يا {ar} {ask} قالت أمك؟", False),
+        ]
+    # "تقول" with a man's name is only "you say" (the fifth review).
+    out.append(("Omar, what do you say about the trip?", f"{ask} تقول عمر عن الرحلة؟", False))
+    out.append(("Omar, what are you telling me?", f"{ask} تحكيلي عمر؟", False))
+    return out
 
 
 def saying_pairs() -> list[tuple[str, str, bool]]:
     """Every question of the table, in English and Arabic, and whether it
-    asks for the member's own words (the stage 2 fourth review: one table
-    for every name position, asking word, verb form, person, joined
-    pronoun and addressee, instead of pairs added one finding at a time)."""
-    out: list[tuple[str, str, bool]] = []
+    asks for the member's own words (the stage 2 fourth and fifth reviews:
+    one table for every name position, asking word, verb form and tense,
+    person, joined pronoun and addressee, instead of pairs added one finding
+    at a time)."""
+    out = [pair for ask in _ASKING for pair in _asked(ask)]
     for en, ar, f in _SPEAKERS:
-        trip = "about the trip"
-        # The member said it: past and present, "say" and "tell", the name
-        # after the verb (Arabic) or before it, the addressee apart or joined.
         out += [
-            (f"What did {en} say {trip}?", f"شنو {f['said']} {ar} عن الرحلة؟", True),
-            (f"What did {en} say {trip}?", f"{ar} شنو {f['said']} عن الرحلة؟", True),
-            (f"What does {en} say {trip}?", f"شنو {f['says']} {ar} عن الرحلة؟", True),
-            (f"What does {en} say {trip}?", f"{ar} شنو {f['says']} عن الرحلة؟", True),
-            (f"What did {en} tell {trip}?", f"شنو {f['told']} {ar} عن الرحلة؟", True),
-            (f"What does {en} tell {trip}?", f"{ar} شنو {f['tells']} عن الرحلة؟", True),
-        ]
-        for who, to, joined, told in _ME_YOU:
-            out += [
-                (f"What did {en} tell {who} {trip}?", f"شنو {f['said']} {to} {ar} عن الرحلة؟", True),
-                (f"What did {en} tell {who} {trip}?", f"{ar} شنو {f['said']} {to} عن الرحلة؟", True),
-                (f"What did {en} tell {who} {trip}?", f"شنو {f[joined]} {ar} عن الرحلة؟", True),
-                (f"What did {en} tell {who} {trip}?", f"شنو {f[told]} {ar} عن الرحلة؟", True),
-                (f"What did {en} tell {who} {trip}?", f"{ar} شنو {f[joined]} عن الرحلة؟", True),
-                (f"What did {en} tell {who}?", f"شنو {f[joined]} {ar}؟", True),
-                (f"What does {en} tell {who} {trip}?", f"شنو {f['says']} {to} {ar} عن الرحلة؟", True),
-                (f"What is {en} telling {who} {trip}?", f"شنو {f['tells']} {to} {ar} عن الرحلة؟", True),
-            ]
-        out += [
-            (f"Did {en} say anything {trip}?", f"{ar} {f['said']} شي عن الرحلة؟", True),
-            (f"Did {en} say anything {trip}?", f"{f['said']} {ar} شي عن الرحلة؟", True),
+            (f"Did {en} say anything about the trip?", f"{ar} {f['said']} شي عن الرحلة؟", True),
+            (f"Did {en} say anything about the trip?", f"{f['said']} {ar} شي عن الرحلة؟", True),
             (f"Does {en} say {f['pron']} is coming tomorrow?", f"{ar} {f['says']} {f['that']} {f['coming']} بكرة؟", True),
             (f"Did {en} tell you {f['pron']} is coming tomorrow?",
              f"{ar} {f['said']} لك {f['that']} {f['coming']} بكرة؟", True),
-            # Someone else said it: "they", "you", "I", another person.
-            (f"What did they say {trip.replace('the trip', en)}?", f"شنو قالوا عن {ar}؟", False),
-            (f"What did they say about {en}?", f"{ar} شنو قالوا {f['about']}؟", False),
-            (f"What do they say about {en}?", f"شنو يقولون عن {ar}؟", False),
-            (f"Do they say {en} is travelling?", f"يقولون {ar} مسافر؟", False),
-            (f"They told me {en} got married?", f"قالوا لي {ar} تزوج؟", False),
-            (f"What did you say about {en}?", f"شنو قلت عن {ar}؟", False),
-            (f"What are you saying about {en}?", f"شنو تقول عن {ar}؟", False),
+            (f"Did {en} inform you about the trip?", f"{ar} {f['informed_you']} عن الرحلة؟", True),
+            (f"Did {en} inform {f['en_pron']} father?", f"{ar} {f['informed']} {f['father']}؟", True),
+            (f"Do they say {en} is travelling?", f"يقولون {ar} {f['away']}؟", False),
+            (f"They told me {en} got married?", f"قالوا لي {ar} {f['married']}؟", False),
             (f"Are you saying {en} is coming tomorrow?", f"تقول {ar} {f['coming']} بكرة؟", False),
-            (f"Are you telling me {en} is back?", f"تحكي {ar} رجع؟", False),
-            (f"What did I tell {en}?", f"شنو قلت ل{ar}؟", False),
-            (f"What did {en}'s mother say?", f"شنو قالت أم {ar}؟", False),
-            (f"What did {f['en_pron']} father say about {en}?", f"{ar} شنو قال {f['about']} {f['father']}؟", False),
-            # The member spoken to.
-            (f"{en}, what did your mother say?", f"{ar}، شنو قالت أمك؟", False),
-            (f"{en} what did your mother say?", f"{ar} شنو قالت أمك؟", False),
-            (f"Hey {en} what did your mother say?", f"يا {ar} شنو قالت أمك؟", False),
+            (f"Are you telling me {en} is back?", f"تحكي {ar} {f['back']}؟", False),
+            (f"Did I inform {en}?", f"أخبرت {ar}؟", False),
             (f"{en}, say hi to Sara", f"{ar}، قل مرحبا لسارة", False),
         ]
     return out
@@ -1310,7 +1344,10 @@ def test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity():
             (("I lived in Tyre. Here is my lease.", "Lease for a flat in Tyre.", "Tyre"),
              ("عشت بصور. هذا عقدي.", "عقد شقة في صور.", "صور")),
             (("Omar and I rented this flat. Here is the lease.", "The tenant is Omar.", "Omar"),
-             ("أنا وعمر أجرنا الشقة. هذا العقد.", "المستأجر عمر.", "عمر"))):
+             ("أنا وعمر أجرنا الشقة. هذا العقد.", "المستأجر عمر.", "عمر")),
+            # Off the short list: "بقطر" is "with a diameter" (the fifth review).
+            (("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
+             ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"))):
         assert _outside_filed(english) is True
         assert _outside_filed(arabic) is False
     # The same rule refuses the planted name in both languages.

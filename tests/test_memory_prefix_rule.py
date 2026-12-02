@@ -15,12 +15,14 @@ forgot the turns that said tomorrow). All three ask
 The gate reads every git-listed module of every package for
 * a function that checks a word's first letter against a prefix alphabet
   (``in``, ``==``, ``startswith``; a literal or a module constant) and
-  slices that word after it -- each asks the one rule or is declared below
-  with the closed list it compares against, or, for the one open reader left
-  on its own rule, why it is not on the shared rule yet;
+  slices that word after it, or strips the prefix (``removeprefix``,
+  ``lstrip``) -- each asks the one rule or is declared below with the closed
+  list it compares against, or, for the one open reader left on its own
+  rule, why it is not on the shared rule yet;
 * a regular expression's character class of prefix letters (``[وف]``,
-  ``[بكل]``) -- counted per file, each file declared with what follows it;
-* a second list of the short places.
+  ``[بكل]``) or alternation of them (``(?:و|ب)``), escaped letters read as
+  letters -- counted per file, each file declared with what follows it;
+* a second list of the short places (two of them in one string).
 The copies of 4f6886997 and 9de11cfdd are its negative control.
 """
 
@@ -50,6 +52,7 @@ _AND = "'and'/'so' before a word of a closed list"
 DECLARED: dict[tuple[str, str], str] = {
     (_M + "arabic_facts.py", "_Word.__init__"): _AND + " (the fact tables' words)",
     (_M + "arabic_facts.py", "extract_arabic_facts"): "the article 'لل' read as 'ال' ('للفول' is 'الفول')",
+    (_M + "arabic_facts.py", "_first_person"): _AND + " (the hamza verbs, 'أ' read as 'I')",
     (_M + "clause_subject.py", "_arabic_verb_person"): _AND + " (a verb's person forms)",
     (_M + "clause_subject.py", "_classify"): _AND + " (the clause tables' words)",
     (_M + "clause_subject.py", "_third_person_pronoun"): _AND + " (the pronouns)",
@@ -80,11 +83,11 @@ _PHRASES = "'and'/'so' (or a preposition) before a closed alternation of fixed w
 #: file -> (its character classes of prefix letters, what follows each).
 REGEX_DECLARED: dict[str, tuple[int, str]] = {
     "kazma-core/kazma_core/agent/answer_receipts.py": (2, _PHRASES + " (a receipt's verbs)"),
-    _M + "event_text.py": (3, _PHRASES + " (the user's event words, 'this')"),
+    _M + "event_text.py": (4, _PHRASES + " (the user's event words, '(?:ل|ب)?' before 'this')"),
     _M + "forget_request.py": (2, _PHRASES + " (the verbs of forgetting)"),
     _M + "pasted_text.py": (1, _PHRASES),
     _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),
-    _M + "time_words.py": (7, _PHRASES + " (time words; '[بفو]?شهر' before the word month)"),
+    _M + "time_words.py": (8, _PHRASES + " (time words; '[بفو]?شهر' before the word month, '(?:و|ف)?' before 'ago')"),
     _M + "query_terms.py": (5, "the one rule's own: the article and the one-letter prefix of proclitic()"),
 }
 
@@ -145,6 +148,10 @@ def strippers(source: str | ast.Module) -> set[str]:
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "startswith"
                     and isinstance(node.func.value, ast.Name) and node.args and is_alphabet(node.args[0])):
                 checked.add(node.func.value.id)
+            # A strip that takes the prefix off itself, no slice needed.
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("removeprefix", "lstrip") and node.args and is_alphabet(node.args[0])):
+                found.add(name)
         if any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in checked
                and isinstance(node.slice, ast.Slice) and node.slice.lower is not None and node.slice.upper is None
                for node in ast.walk(function)):
@@ -153,15 +160,25 @@ def strippers(source: str | ast.Module) -> set[str]:
 
 
 _CLASS = re.compile(r"\[([^\]\\^]+)\]")
+_ALTERNATION = re.compile(r"\((?:\?:)?([^()]+)\)")
+_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
 def regex_prefix_classes(source: str | ast.Module) -> list[str]:
     """Every character class of prefix letters in *source*'s strings
-    (``[وف]``, ``[بكل]``): what a regular expression sets before a word."""
+    (``[وف]``, ``[بكل]``) and every alternation of single prefix letters
+    (``(?:و|ب)``), a letter written as an escape (``\\u0648``) read as the
+    letter: what a regular expression sets before a word."""
     tree = ast.parse(source) if isinstance(source, str) else source
-    return [m.group(0) for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str)
-            for m in _CLASS.finditer(node.value) if set(m.group(1)) <= PREFIX_LETTERS]
+    out = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        text = _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), node.value)
+        out += [m.group(0) for m in _CLASS.finditer(text) if set(m.group(1)) <= PREFIX_LETTERS]
+        out += [m.group(0) for m in _ALTERNATION.finditer(text)
+                if len(alts := m.group(1).split("|")) > 1 and all(len(a) == 1 and a in PREFIX_LETTERS for a in alts)]
+    return out
 
 
 @functools.cache
@@ -221,8 +238,17 @@ def test_the_short_places_are_one_list_of_three_letter_places():
     elsewhere = sorted(rel for rel, tree in _sources() if not rel.endswith("memory/query_terms.py")
                        for node in ast.walk(tree)
                        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                       and len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 3)
+                       and len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 2)
     assert not elsewhere, f"a second list of the short places: {elsewhere}"
+
+
+def test_negative_control_the_gate_sees_a_second_list_of_two_places():
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.query_terms import SHORT_PLACES
+
+    planted = ast.parse('PLACES = frozenset("دبي مكة".split())\n')
+    assert any(len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 2
+               for node in ast.walk(planted) if isinstance(node, ast.Constant) and isinstance(node.value, str))
 
 
 #: The copies of 4f6886997 and 9de11cfdd, as they were.
@@ -275,13 +301,21 @@ def test_negative_control_the_gate_sees_the_old_proclitic():
     "def f(word):\n    return word[1:] if word[0] == 'و' else word\n",
     "def f(word):\n    return word[1:] if word.startswith('ب') else word\n",
     "def f(word):\n    if word[:1] != 'ل':\n        return word\n    return word[1:]\n",
+    "def f(word):\n    return word.removeprefix('ب')\n",
+    "def f(word):\n    return word.lstrip('وف')\n",
 ])
 def test_negative_control_the_gate_sees_a_planted_reader(planted):
     assert strippers(planted)
 
 
-def test_negative_control_the_gate_sees_a_planted_pattern():
-    assert regex_prefix_classes("import re\nP = re.compile('(?<!\\\\w)[بل]?' + word)\n") == ["[بل]"]
+@pytest.mark.parametrize(("planted", "found"), [
+    ("import re\nP = re.compile('(?<!\\\\w)[بل]?' + word)\n", ["[بل]"]),
+    ("import re\nP = re.compile('(?:و|ب)?' + word)\n", ["(?:و|ب)"]),
+    ("import re\nP = re.compile('(ل|ك)' + word)\n", ["(ل|ك)"]),
+    ("import re\nP = re.compile(r'[\\u0648\\u0628]?' + word)\n", ["[وب]"]),
+])
+def test_negative_control_the_gate_sees_a_planted_pattern(planted, found):
+    assert regex_prefix_classes(planted) == found
 
 
 def test_a_reader_of_the_shared_rule_passes_the_gate():

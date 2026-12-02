@@ -1157,10 +1157,13 @@ day later.
    ("لمتحف", 77.35 -> 77.90 %), which the rule keeps; the locked sets read
    the same with or without it. The cost, the same exception as item 1,
    kept small by a closed list (the fourth review, 2 Dec 2026): a prefix
-   still comes off a three-letter word on `query_terms.SHORT_PLACES` (دبي
-   قطر مصر جدة مكة عدن), so "ساكن بدبي" holds "دبي" as "I live in Dubai"
-   holds "Dubai"; a three-letter word off it does not ("بصور", in Tyre --
-   صور is as often "pictures"). The memory's side reads the same rule
+   still comes off a three-letter word on `query_terms.SHORT_PLACES`, so
+   "ساكن بدبي" holds "دبي" as "I live in Dubai" holds "Dubai"; a
+   three-letter word off it does not ("بصور", in Tyre -- صور is as often
+   "pictures"). The fifth review cut the list to دبي and مكة: folded, "وجده"
+   (he found it) held a planted "جدة", and "بقطر" (with a diameter), "ومصر"
+   (and insisting), "وعدن" (they promised) are words of their own -- so
+   "and Qatar" is the exception again. The memory's side reads the same rule
    (`query_terms.proclitic`: a memory's "بكرة" no longer holds a question's
    "كرة"). Still open: a word or a stranger's name that leaves four
    letters ("بطاقة", a card, holds "طاقة", energy; "بدرية" holds "درية").

@@ -536,11 +536,18 @@ four injected were noise.
   تقول ليلى"), a name before the verb whose own subject follows it ("عمر شنو
   قال عنه أبوه؟", "ليلى شنو قالت أمك؟"), or a member spoken to ("Omar, say
   hi to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the
-  clause); Gulf's joined forms ("قالتلي", "حكالك") and English "telling"
-  count. The stage 2 reviews' M1 and M2; the pairs are generated from one
-  table of name position, asking word, verb form, person, joined pronoun and
-  addressee (`tests/test_paired_languages.py::saying_pairs`, 84 pairs, the
-  fourth review), True and False) -- every other turn by the lower
+  clause); Gulf's joined forms past and present ("قالتلي", "حكالك",
+  "يقولك", "يحكيلي"), MSA's "أخبر" and English "telling" and "inform"
+  count. "تقول"-type forms and "أخبرتك" (also "you", "I") take a name after
+  them only behind an asking word and when it is written as a woman's (ة,
+  ى, اء; a declared list of men's names written so): "شنو تقول عمر؟" is
+  "Omar, what do you say?" -- a woman's name with no such ending ("مريم")
+  is not read there, a known gap; "أخبر"/"أخبرت" take the name before them
+  alone ("أخبرت ليلى" is as often "I informed Layla"). The stage 2 reviews'
+  M1 and M2; the pairs are generated from one table of name position, every
+  asking word, verb form and tense, person, joined pronoun and addressee
+  (`tests/test_paired_languages.py::saying_pairs`, 564 pairs, the fourth
+  and fifth reviews), True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the

@@ -278,10 +278,12 @@ PREFIX_LEAVES = 4
 #: one list (the stage 2 fourth review): "ساكن بدبي" holds "دبي" as "I live
 #: in Dubai" holds "Dubai". Closed and declared -- a word of three letters
 #: off it keeps its prefix ("بكرة" is no "كرة"), and so does a place left
-#: off on purpose because it is as often a word ("حمص", chickpeas; "صور",
-#: pictures). Folded (``fold_for_search``). ``tests/test_memory_prefix_rule.py``
-#: knows it.
-SHORT_PLACES = frozenset("دبي قطر مصر جده مكه عدن".split())  # written folded: جدة, مكة
+#: off because, folded, a prefix and it are as often a word: "جده" ("وجده",
+#: he found it; "لجده", to his grandfather), "قطر" ("بقطر", with a
+#: diameter), "مصر" ("ومصر", and insisting), "عدن" ("وعدن", they promised),
+#: "حمص" (chickpeas), "صور" (pictures) (the fifth review). Folded
+#: (``fold_for_search``). ``tests/test_memory_prefix_rule.py`` knows it.
+SHORT_PLACES = frozenset("دبي مكه".split())  # written folded: مكة
 
 
 def without_prefix(word: str, prefixes: Collection[str], names: Collection[str] = frozenset()) -> str:
