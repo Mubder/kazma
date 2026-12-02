@@ -562,7 +562,7 @@ def test_a_disarm_at_run_time_is_said_and_open(record: Path, monkeypatch: pytest
     monkeypatch.setattr(identity, "enforcement_enabled", lambda: switch[0])
     identity.prime_enforcement()
     assert alerts == [("spaces.second_lock_disarmed", "warn")], "said, beside the log line of before"
-    key, what, since, fix = second_lock.open_problem()
+    key, what, since, fix = second_lock.open_problem()[:4]
     assert key == second_lock.DISARMED_ALERT and "switched off" in what and since and "--switch-on" in fix
     kept = second_lock.read_record(record)
     assert not kept.armed and kept.disarmed == "Spaces was switched off"
@@ -638,7 +638,7 @@ def test_the_cadence_look_puts_a_drifted_rule_back_and_says_so(record: Path,
     _readings(monkeypatch, off)
     second_lock.check_rules()
     assert alerts[-1] == second_lock.NOT_IN_PLACE_ALERT and row_security.armed()
-    key, what, _since, _fix = second_lock.open_problem()
+    key, what, _since, _fix = second_lock.open_problem()[:4]
     assert key == second_lock.NOT_IN_PLACE_ALERT and "row security is off" in what
     assert "no right" in second_lock.read_record(record).rules_missing
     # Put back by hand since: the next look finds it whole and the problem leaves.
@@ -672,7 +672,7 @@ def test_a_look_says_put_back_only_when_the_rules_read_clean_again(record: Path,
     second_lock.check_rules()
     assert [key for key, _ in alerts] == [second_lock.NOT_IN_PLACE_ALERT], alerts
     assert "open_all" in alerts[0][1] and reads[0] == 2 and asked == [_PG]
-    key, what, _since, _fix = second_lock.open_problem()
+    key, what, _since, _fix = second_lock.open_problem()[:4]
     assert key == second_lock.NOT_IN_PLACE_ALERT and "open_all" in what
     assert not second_lock.precondition(_PG)[0], "a second person waits"
     # The control: removed as the owner, read again, clean.
@@ -685,12 +685,71 @@ def test_a_look_says_put_back_only_when_the_rules_read_clean_again(record: Path,
     assert second_lock.open_problem() is None
 
 
+def _registry(*others: str) -> dict:
+    """The identity registry with the owner and *others*' accounts."""
+    from kazma_core.spaces import scope
+
+    ids = [scope.OWNER_ACCOUNT_ID, *others]
+    return {"accounts": {a: {"id": a, "name": a} for a in ids}, "spaces": {}, "links": []}
+
+
 def test_a_start_without_the_switch_is_said_when_it_matters(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review H2: a start without the switch wrote "off" over an armed record,
     with no alert and no open problem, while people were in Spaces. Now: said
     when the start before was armed, or Spaces is on with accounts besides
-    the owner's. Controls: off before and Spaces off, or the owner alone,
-    stays quiet."""
+    the owner's -- the switch read from the settings store itself, never
+    from this process, which has not read it yet at that moment (the second
+    review: ``scope._enforced`` is False until it is primed). Controls: off
+    before and Spaces off, or the owner alone, stays quiet."""
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import identity, scope
+
+    alerts: list[str] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, *_a, **_k: alerts.append(key) or True)
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    monkeypatch.setattr(scope, "_enforced", False)  # this process has not read the switch: the store says it
+    switch = [False]
+    monkeypatch.setattr(identity, "enforcement_enabled", lambda: switch[0])
+    monkeypatch.setattr(identity, "read_registry", lambda: _registry())
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)  # the start before
+    _another_process(monkeypatch)  # this start: nothing in memory yet
+    state = second_lock.arm_at_start(_PG)
+    assert alerts == [second_lock.NOT_ARMED_ALERT] and not state.armed
+    assert "armed at the start before" in state.why
+    found = second_lock.open_problem()
+    assert found[0] == second_lock.NOT_ARMED_ALERT and second_lock.SWITCH in found[3]
+    assert found[-1] == "switch_gone", "the open problem gives its reason as a code"
+    holds, _detail, _fix, _, why = second_lock.precondition(_PG)
+    assert not holds and why == "switch_gone"
+    # The start after that: the record says off and Spaces is off -- quiet.
+    alerts.clear()
+    _another_process(monkeypatch)
+    second_lock.arm_at_start(_PG)
+    assert alerts == [] and second_lock.open_problem() is None
+    # Spaces on (in the store) with a second account: said at every start.
+    switch[0] = True
+    monkeypatch.setattr(identity, "read_registry", lambda: _registry("acct-layla"))
+    _another_process(monkeypatch)
+    state = second_lock.arm_at_start(_PG)
+    assert alerts == [second_lock.NOT_ARMED_ALERT] and "1 account(s) besides the owner's" in state.why
+    # The owner alone: quiet.
+    alerts.clear()
+    monkeypatch.setattr(identity, "read_registry", lambda: _registry())
+    _another_process(monkeypatch)
+    second_lock.arm_at_start(_PG)
+    assert alerts == [] and second_lock.open_problem() is None
+
+
+def test_a_start_that_cannot_read_the_switch_is_said_never_off(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second review of H2: an armed start, then a start without the
+    switch (said), then a start whose settings store does not answer
+    (Postgres up after Kazma) wrote "off", and no open problem showed for
+    that whole process while people were in Spaces. Now unknown is said
+    (``switch_unread``): the alert, the open problem, a second person
+    waiting. The 15-minute look reads it again once the store answers:
+    people in Spaces make it ``switch_gone``; the owner alone settles it as
+    off and the problem leaves."""
     from kazma_core.db import second_lock
     from kazma_core.spaces import identity, scope
 
@@ -699,33 +758,62 @@ def test_a_start_without_the_switch_is_said_when_it_matters(record: Path, monkey
                         lambda key, *_a, **_k: alerts.append(key) or True)
     monkeypatch.delenv(second_lock.SWITCH, raising=False)
     monkeypatch.setattr(scope, "_enforced", False)
-    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)  # the start before
-    _another_process(monkeypatch)  # this start: nothing in memory yet
-    state = second_lock.arm_at_start(_PG)
-    assert alerts == [second_lock.NOT_ARMED_ALERT] and not state.armed
-    assert "armed at the start before" in state.why
-    key, _what, _since, fix = second_lock.open_problem()
-    assert key == second_lock.NOT_ARMED_ALERT and second_lock.SWITCH in fix
-    holds, _detail, _fix, _, why = second_lock.precondition(_PG)
-    assert not holds and why == "switch_gone"
-    # The start after that: the record says off and Spaces is off -- quiet.
+    answers: list[object] = [True]
+
+    def _switch() -> bool:
+        if isinstance(answers[0], Exception):
+            raise answers[0]
+        return bool(answers[0])
+
+    monkeypatch.setattr(identity, "enforcement_enabled", _switch)
+    monkeypatch.setattr(identity, "read_registry", lambda: _registry("acct-layla"))
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)  # armed
+    _another_process(monkeypatch)
+    assert second_lock.arm_at_start(_PG).reason == "switch_gone"  # the switch taken away: said
+    answers[0] = identity.IdentityUnavailable("the settings store is not answering")
     alerts.clear()
     _another_process(monkeypatch)
+    state = second_lock.arm_at_start(_PG)
+    assert alerts == [second_lock.NOT_ARMED_ALERT], "unknown is said, never a silent off"
+    assert state.reason == "switch_unread" and "could not be read" in state.why
+    found = second_lock.open_problem()
+    assert found[0] == second_lock.NOT_ARMED_ALERT and found[-1] == "switch_unread"
+    assert not second_lock.precondition(_PG)[0]
+    # Still unreadable at the look: still said.
+    assert second_lock.check_rules() is None
+    assert second_lock.open_problem()[-1] == "switch_unread"
+    # The store answers, with people in Spaces: it is the switch gone.
+    answers[0] = True
+    second_lock.check_rules()
+    assert second_lock.open_problem()[-1] == "switch_gone"
+    assert second_lock.read_record(record).reason == "switch_gone"
+    # Read again as unread, then answered with the owner alone: settled, the problem leaves.
+    second_lock._changed(reason="switch_unread")
+    monkeypatch.setattr(identity, "read_registry", lambda: _registry())
+    second_lock.check_rules()
+    assert second_lock.open_problem() is None and second_lock._last_arming().reason == "off"
+
+
+def test_an_unreadable_record_is_said_never_off(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second review of H2: a record that could not be read fell through
+    as "none", and a start without the switch said nothing. Now whether the
+    lock was armed before is unknown, and said. Control: no record at all
+    (a new install), Spaces off: quiet."""
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import identity
+
+    alerts: list[str] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, *_a, **_k: alerts.append(key) or True)
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    monkeypatch.setattr(identity, "enforcement_enabled", lambda: False)
     second_lock.arm_at_start(_PG)
-    assert alerts == [] and second_lock.open_problem() is None
-    # Spaces on with a second account: said at every start.
-    monkeypatch.setattr(scope, "_enforced", True)
-    monkeypatch.setattr(identity, "read_registry",
-                        lambda: {"accounts": {scope.OWNER_ACCOUNT_ID: {}, "acct-layla": {}}})
+    assert alerts == [], "the control: nothing kept, Spaces off"
+    record.write_text("{not a record", encoding="utf-8")
     _another_process(monkeypatch)
     state = second_lock.arm_at_start(_PG)
-    assert alerts == [second_lock.NOT_ARMED_ALERT] and "1 account(s) besides the owner's" in state.why
-    # The owner alone: quiet.
-    alerts.clear()
-    monkeypatch.setattr(identity, "read_registry", lambda: {"accounts": {scope.OWNER_ACCOUNT_ID: {}}})
-    _another_process(monkeypatch)
-    second_lock.arm_at_start(_PG)
-    assert alerts == [] and second_lock.open_problem() is None
+    assert alerts == [second_lock.NOT_ARMED_ALERT] and state.reason == "switch_gone"
+    assert "could not be read" in state.why and second_lock.open_problem() is not None
 
 
 def test_an_outage_is_said_as_the_outage_never_as_lost_rights(record: Path,
@@ -814,7 +902,7 @@ def test_not_armed_at_the_start_is_an_open_problem(record: Path, monkeypatch: py
     monkeypatch.setenv(second_lock.SWITCH, "1")
     monkeypatch.setattr(scope, "_enforced", False)
     second_lock.arm_at_start(_PG)
-    key, what, _since, fix = second_lock.open_problem()
+    key, what, _since, fix = second_lock.open_problem()[:4]
     assert key == second_lock.NOT_ARMED_ALERT and "Spaces is not enforced" in what and "--switch-on" in fix
     _another_process(monkeypatch)
     assert second_lock.open_problem() is None, "a command never ran a start: it has none"
@@ -842,6 +930,37 @@ def test_the_dashboard_lists_it_in_both_languages(record: Path, monkeypatch: pyt
     assert op._second_lock in op._SOURCES and op._second_lock in op._INSTALL_SOURCES
     second_lock._reset_for_tests()
     assert op._second_lock("en") == [], "a start that arms (or none) leaves it"
+
+
+def test_the_dashboard_says_why_in_the_pages_language(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second review: under an Arabic title the open problem said why
+    and what closes it in the server's English. The page's route words it
+    from its reason code, in the page's language; the log and the digest
+    keep the English. Read through ``/api/problems``, as the page reads it."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.db import second_lock
+    from kazma_core.observability import open_problems as op
+    from kazma_core.spaces import identity
+    from kazma_ui import i18n
+    from kazma_ui.problems_api import create_problems_router
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    monkeypatch.setattr(identity, "enforcement_enabled", lambda: False)
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)  # the start before
+    _another_process(monkeypatch)
+    assert second_lock.arm_at_start(_PG).reason == "switch_gone"
+    monkeypatch.setattr(op, "_SOURCES", (op._second_lock,))
+    app = FastAPI()
+    app.include_router(create_problems_router())
+    client = TestClient(app)
+    for lang in ("en", "ar"):
+        monkeypatch.setattr(i18n, "current_language", lambda lang=lang: lang)
+        (problem,) = client.get("/api/problems").json()["problems"]
+        assert problem["detail"] == i18n.t("settings.people_pre_why.switch_gone", lang), problem
+        assert problem["fix"] == "", "the sentence says what closes it"
+    assert "KAZMA_PG_ROW_SECURITY" in op._second_lock("ar")[0].detail, "the source keeps the log's English"
 
 
 # ── gates ────────────────────────────────────────────────────────────────

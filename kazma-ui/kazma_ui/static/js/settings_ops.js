@@ -609,7 +609,11 @@
             return data.missing.map((m) => {
                 const id = String((m && m.id) || '');
                 const reason = String((m && m.reason) || '');
-                const worded = reason ? _t('settings.people_pre_why.' + reason, '') : '';
+                // _t gives the key back for a code the catalog lacks: then
+                // the server's own words are shown.
+                const key = 'settings.people_pre_why.' + reason;
+                const said = reason ? _t(key, key) : '';
+                const worded = said && said !== key ? said : '';
                 return {
                     id: id,
                     title: _t('settings.people_pre.' + id, String((m && m.title) || id)),

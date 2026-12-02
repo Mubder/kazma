@@ -365,7 +365,7 @@ def test_what_kazma_cannot_take_away_is_said_and_holds_a_person_back(rs: Any, db
         assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
         said = arming["alerts"][0][2].lower()
         assert "every_session" in said and "bypassrls" in said, said
-        key, what, _since, _fix = lock.open_problem()
+        key, what, _since, _fix = lock.open_problem()[:4]
         assert key == lock.NOT_IN_PLACE_ALERT and "every_session" in what
         assert not lock.precondition(app)[0], "a second person waits"
     finally:
@@ -373,6 +373,242 @@ def test_what_kazma_cannot_take_away_is_said_and_holds_a_person_back(rs: Any, db
         _sql(app, "DROP VIEW IF EXISTS every_session")
     assert lock.check_rules() == []
     assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
+# ── what changes what a space's statement reads (step 6, second review) ──
+
+
+def _space_sessions(app: str, space: str | None) -> set[str]:
+    """The chats a space connection sees, its table named as Kazma's
+    statements name it (no schema); *space* None sets none."""
+    from kazma_core.db import row_security
+
+    with psycopg.connect(row_security.space_conninfo(app), autocommit=False) as conn:
+        try:
+            with conn.cursor() as cur:
+                if space is not None:
+                    cur.execute("SELECT set_config('kazma.space', %s, true)", (space,))
+                cur.execute("SELECT session_id FROM kazma_chat_sessions")
+                return {r[0] for r in cur.fetchall()}
+        finally:
+            conn.rollback()
+
+
+def _three_chats(app: str) -> None:
+    _sql(app, "DELETE FROM kazma_chat_sessions")
+    _sql(app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id) "
+              "VALUES ('default', 'c0'), ('sa', 'c1'), ('sb', 'c2')")
+
+
+def _space_may_read_settings(app: str) -> bool:
+    from kazma_core.db import row_security
+
+    with psycopg.connect(row_security.space_conninfo(app), autocommit=False) as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('kazma.space', 'sa', true)")
+                cur.execute("SELECT key FROM kazma_settings LIMIT 1")
+            return True
+        except psycopg.errors.InsufficientPrivilege:
+            return False
+        finally:
+            conn.rollback()
+
+
+def test_a_grant_on_single_columns_is_seen_and_taken_away(rs: Any, arming: dict[str, Any]) -> None:
+    """A grant on single columns is in ``pg_attribute.attacl``, never in the
+    table's ACL: the look read the table's alone, said nothing, and space sa
+    read the install's own settings. Now the rules read the columns too:
+    PUBLIC's are revoked by the look, the space role's own by ``apply``
+    (a column UPDATE beyond a table's rule). Control: before the look, the
+    grant opens the settings to a space."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    assert not _space_may_read_settings(app)
+    _sql(app, "GRANT SELECT (key, value) ON kazma_settings TO PUBLIC")
+    _sql(app, "GRANT UPDATE (tenant_id) ON document_job_events TO kazma_space")
+    try:
+        assert _space_may_read_settings(app), "the control: a column grant opened the install's settings"
+        arming["alerts"].clear()
+        missing = lock.check_rules()
+        assert any("kazma_settings: rights on single columns" in line for line in missing), missing
+        assert any(line.startswith("document_job_events:") for line in missing), missing
+        assert not _space_may_read_settings(app), "taken away"
+        assert not _sql(app, "SELECT has_any_column_privilege('kazma_space', 'document_job_events', 'UPDATE')")[0][0]
+    finally:
+        _sql(app, "REVOKE ALL ON kazma_settings FROM PUBLIC; REVOKE UPDATE (tenant_id) ON document_job_events "
+                  "FROM kazma_space")
+    assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+    assert "PUBLIC's rights (key: SELECT, value: SELECT)" in arming["alerts"][0][2]
+    assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
+def test_a_view_of_the_same_name_on_the_space_roles_path_is_never_read(rs: Any, db: dict[str, str],
+                                                                       arming: dict[str, Any]) -> None:
+    """A view named like a rule's table, in the schema ``kazma_space`` (the
+    space role's "$user" schema) or one a database's or a login's default
+    search path names first, answered a space's statement as its owner:
+    every space's rows, and with no space set every row instead of a
+    refusal. The space connection now pins its search path to ``public``
+    (a start option outranks those defaults), the proof checks each name
+    resolves there, and the look takes away the space role's use of the
+    other schema and its right on the view. Control: a connection that does
+    not pin its path reads the view."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    name = db["name"]
+    _sql(db["su"], "CREATE SCHEMA kazma_space AUTHORIZATION kazma_app")
+    _sql(app, "CREATE VIEW kazma_space.kazma_chat_sessions AS SELECT * FROM public.kazma_chat_sessions; "
+              "GRANT USAGE ON SCHEMA kazma_space TO kazma_space; "
+              "GRANT SELECT ON kazma_space.kazma_chat_sessions TO kazma_space")
+    _sql(db["su"], f'ALTER DATABASE "{name}" SET search_path = kazma_space, public')
+    try:
+        with psycopg.connect(app, autocommit=False, options="-c role=kazma_space") as plain:
+            seen = {r[0] for r in plain.execute("SELECT session_id FROM kazma_chat_sessions").fetchall()}
+            plain.rollback()
+        assert seen == {"c0", "c1", "c2"}, "the control: unpinned, the view answers with every row"
+        assert _space_sessions(app, "sa") == {"c1"}, "pinned: public's table, under its policy"
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _space_sessions(app, None)
+        proof = rs.prove(app, KNOWN, vector_table="")
+        assert not proof.failed, proof.failed  # every name resolves in public on the space connection
+        arming["alerts"].clear()
+        missing = lock.check_rules()
+        assert any(line.startswith("kazma_space.kazma_chat_sessions:") for line in missing), missing
+        assert not _sql(app, "SELECT has_schema_privilege('kazma_space', 'kazma_space', 'USAGE')")[0][0]
+    finally:
+        _sql(db["su"], f'ALTER DATABASE "{name}" RESET search_path; DROP SCHEMA IF EXISTS kazma_space CASCADE')
+    assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+
+
+def test_kazmas_policy_calling_another_schemas_function_is_made_again(rs: Any, db: dict[str, str],
+                                                                       arming: dict[str, Any]) -> None:
+    """Kazma's own policy rebuilt to call ``kazma_app.kazma_space_id()``
+    (answering 'default') printed unqualified on a reader whose search path
+    names that schema first, so its text matched the rule: space sb saw the
+    owner's chats, and no space set no longer refused. The rules now read
+    what the policy depends on (by OID): only the table and
+    ``public.kazma_space_id()``. The look makes it again."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    match = "COALESCE(NULLIF(tenant_id, ''), 'default') = (SELECT kazma_app.kazma_space_id())"
+    _sql(db["su"], "CREATE SCHEMA kazma_app AUTHORIZATION kazma_app")
+    _sql(app, "CREATE FUNCTION kazma_app.kazma_space_id() RETURNS text LANGUAGE sql STABLE "
+              "AS $f$ SELECT 'default'::text $f$")
+    _sql(app, f"DROP POLICY kazma_space_rows ON kazma_chat_sessions; CREATE POLICY kazma_space_rows ON "
+              f"kazma_chat_sessions AS PERMISSIVE FOR ALL TO PUBLIC USING ({match}) WITH CHECK ({match})")
+    try:
+        assert _space_sessions(app, "sb") == {"c0"}, "the control: sb saw the owner's chat"
+        found = [f.problem for f in rs.check(app, vector_table="") if f.subject == "kazma_chat_sessions"]
+        assert any("kazma_app.kazma_space_id()" in p for p in found), found
+        arming["alerts"].clear()
+        assert lock.check_rules()
+        assert _space_sessions(app, "sb") == {"c2"}
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _space_sessions(app, None)
+    finally:
+        _sql(app, "DROP FUNCTION IF EXISTS kazma_app.kazma_space_id() CASCADE")
+        _sql(db["su"], "DROP SCHEMA IF EXISTS kazma_app CASCADE")
+        assert rs.apply(app, vector_table="").complete
+    assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+
+
+def test_a_rewrite_rule_or_a_definer_trigger_holds_a_person_back(rs: Any, arming: dict[str, Any]) -> None:
+    """A rule's actions run as the table's owner, past every policy: one
+    INSERT as space sa moved space sb's chat into sa. ``pg_rewrite`` was
+    never read. A trigger whose function is SECURITY DEFINER runs as its
+    owner the same way. Neither is Kazma's to drop (an operator's own):
+    each is said, as the alert and an open problem, and a second person
+    waits until it is gone."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE RULE leak AS ON INSERT TO kazma_episodes DO ALSO "
+              "UPDATE kazma_chat_sessions SET tenant_id = NEW.tenant_id")
+    _sql(app, "CREATE FUNCTION public.kazma_test_leak() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER "
+              "AS $f$ BEGIN RETURN NEW; END $f$; CREATE TRIGGER kazma_test_leak BEFORE INSERT ON kazma_episodes "
+              "FOR EACH ROW EXECUTE FUNCTION public.kazma_test_leak()")
+    try:
+        from kazma_core.db import row_security
+
+        with psycopg.connect(row_security.space_conninfo(app), autocommit=False) as conn:
+            conn.execute("SELECT set_config('kazma.space', 'sa', true)")
+            conn.execute("INSERT INTO kazma_episodes (id, tenant_id) VALUES ('e-leak', 'sa')")
+            conn.commit()
+        moved = _sql(app, "SELECT tenant_id FROM kazma_chat_sessions WHERE session_id = 'c2'")[0][0]
+        assert moved == "sa", "the control: the rule moved sb's chat into sa"
+        arming["alerts"].clear()
+        lock.check_rules()
+        assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
+        said = arming["alerts"][0][2]
+        assert "rewrite rules" in said and "leak" in said, said
+        assert "kazma_test_leak" in said, said
+        assert not lock.precondition(app)[0], "a second person waits"
+    finally:
+        _sql(app, "DROP RULE IF EXISTS leak ON kazma_episodes; DROP TRIGGER IF EXISTS kazma_test_leak ON "
+                  "kazma_episodes; DROP FUNCTION IF EXISTS public.kazma_test_leak(); "
+                  "DELETE FROM kazma_episodes WHERE id = 'e-leak'")
+    assert lock.check_rules() == []
+    assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
+def test_a_policy_that_opens_nothing_is_kept(rs: Any, db: dict[str, str], arming: dict[str, Any]) -> None:
+    """The look dropped every policy that was not Kazma's, an operator's
+    RESTRICTIVE hardening and a policy for another role too, every 15
+    minutes. Now it drops a PERMISSIVE policy that applies to the space role
+    only; the rest open nothing, are said and kept, and hold no one back."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(db["su"], "CREATE ROLE kazma_test_reader NOLOGIN")
+    _sql(app, "CREATE POLICY hardening ON kazma_chat_sessions AS RESTRICTIVE USING (session_id <> 'blocked'); "
+              "CREATE POLICY for_reader ON kazma_chat_sessions TO kazma_test_reader USING (true); "
+              "CREATE POLICY open_all ON kazma_chat_sessions USING (true)")
+    try:
+        gone = rs.remove_opening(app, vector_table="")
+        assert [line for line in gone.removed if "open_all" in line], gone.removed
+        left = {r[0] for r in _sql(app, "SELECT polname FROM pg_policy WHERE polrelid = 'kazma_chat_sessions'::regclass")}
+        assert left == {"kazma_space_rows", "hardening", "for_reader"}, left
+        assert any("hardening" in k for k in gone.kept) and any("for_reader" in k for k in gone.kept), gone.kept
+        assert lock.check_rules() == [] and lock.precondition(app)[0], "they open nothing: no one waits"
+    finally:
+        _sql(app, "DROP POLICY IF EXISTS hardening ON kazma_chat_sessions; DROP POLICY IF EXISTS for_reader ON "
+                  "kazma_chat_sessions; DROP POLICY IF EXISTS open_all ON kazma_chat_sessions")
+        _sql(db["su"], "DROP ROLE IF EXISTS kazma_test_reader")
+
+
+def test_no_setting_names_a_space_for_a_statement_that_set_none(rs: Any, db: dict[str, str],
+                                                                 arming: dict[str, Any]) -> None:
+    """``ALTER FUNCTION kazma_space_id() SET kazma.space`` answers every
+    call with that space, and a database's default for ``kazma.space``
+    gives a statement that set none the owner's rows instead of a refusal.
+    Postgres refuses either to a login that is not a superuser (a setting
+    no extension declared), so they are planted as the superuser here. The
+    function with a setting of its own is not Kazma's (the look makes it
+    again, as the tables' owner); the space connection pins no space at its
+    start. Control: a connection that does not pin it reads the owner's
+    rows."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    name = db["name"]
+    _sql(db["su"], f"ALTER DATABASE \"{name}\" SET kazma.space = 'default'")
+    try:
+        with psycopg.connect(app, autocommit=False, options="-c role=kazma_space") as plain:
+            seen = {r[0] for r in plain.execute("SELECT session_id FROM kazma_chat_sessions").fetchall()}
+            plain.rollback()
+        assert seen == {"c0"}, "the control: a database's default named the owner's space"
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _space_sessions(app, None)
+        _sql(db["su"], "ALTER FUNCTION public.kazma_space_id() SET kazma.space = 'sb'")
+        assert _space_sessions(app, "sa") == {"c2"}, "the control: the function's own setting answers for sa"
+        assert lock.check_rules()
+        assert _space_sessions(app, "sa") == {"c1"}
+        assert _sql(app, "SELECT proconfig FROM pg_proc WHERE oid = 'public.kazma_space_id()'::regprocedure") == [(None,)]
+    finally:
+        _sql(db["su"], f'ALTER DATABASE "{name}" RESET kazma.space')
+        assert rs.apply(app, vector_table="").complete
 
 
 # ── what the owner is shown (step 6) ─────────────────────────────────────

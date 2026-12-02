@@ -173,9 +173,10 @@ def test_a_refused_person_shows_what_is_missing_in_the_pages_language(lang, monk
     """The S4-01 step 6 review's decision 5: a new account refused for its
     preconditions showed only "run kazma spaces migrate --check". The page
     now lists what the server found, each worded in the page's language from
-    its id and reason (the second lock's, here: Spaces was off at the
-    start). Control: a precondition with no reason code shows the server's
-    own words. No account is made."""
+    its id and reason: the second lock's (Spaces was off at the start), and
+    since the second review every other precondition's too (a plain copy of
+    the backup). Control: a code the catalog does not know shows the
+    server's own words. No account is made."""
     from kazma_core.spaces import preconditions, scope
     from playwright.sync_api import sync_playwright
 
@@ -195,7 +196,10 @@ def test_a_refused_person_shows_what_is_missing_in_the_pages_language(lang, monk
                  applies=True, reason="spaces_off"),
         _Missing(id="encrypted_copy", title="Copies that leave the machine are encrypted", ok=False,
                  detail="a plain copy of the backup is set to leave the machine", fix="Settings -> Backup.",
-                 applies=True, reason=""),
+                 applies=True, reason="plain_copy"),
+        _Missing(id="space_keys", title="A key per space", ok=False,
+                 detail="a finding of a later Kazma the page has no words for", fix="kazma spaces migrate.",
+                 applies=True, reason="a_code_of_a_later_kazma"),
     ]
     monkeypatch.setattr(preconditions, "missing", lambda **_kw: list(missing))
     monkeypatch.setenv("KAZMA_SECRET", "people-page-test-secret-" + "x" * 24)
@@ -225,7 +229,9 @@ def test_a_refused_person_shows_what_is_missing_in_the_pages_language(lang, monk
             assert _t("settings.people_pre_why.spaces_off", lang) in said
             assert "Spaces is not enforced" not in said, "worded from its reason, not the server's English"
             assert _t("settings.people_pre.encrypted_copy", lang) in said
-            assert "a plain copy of the backup is set to leave the machine" in said, "the control: the server's words"
+            assert _t("settings.people_pre_why.plain_copy", lang) in said
+            assert "a plain copy of the backup is set to leave the machine" not in said
+            assert "a finding of a later Kazma the page has no words for" in said, "the control: the server's words"
             names = pg.evaluate("() => fetch('/api/people').then(r => r.json()).then(d => d.people.map(p => p.name))")
             assert "noor-refused" not in names
         finally:

@@ -48,9 +48,13 @@ process is armed, and keeps it honest while it runs:
   While Kazma's database is away the look does not run: the outage is said
   as the outage (``db.availability``, §44), never as lost rights (M1).
 * **A start without the switch** writes over an armed record: when the
-  start before was armed, or Spaces is on with accounts besides the
-  owner's, it is the alert ``spaces.second_lock_not_armed`` and an open
-  problem, never a silent "off" (review H2, decision 3).
+  start before was armed (or its record cannot be read), or Spaces is on
+  with accounts besides the owner's -- the switch read from the settings
+  store, never this process's own reading -- it is the alert
+  ``spaces.second_lock_not_armed`` and an open problem, never a silent
+  "off" (review H2, decision 3). A switch or accounts that cannot be read
+  are said as well (:data:`SWITCH_UNREAD`) and read again by the 15-minute
+  look.
 
 **What a second person waits for** (:func:`precondition`, the row
 ``second_lock`` of ``spaces.preconditions``): on Postgres, a new account is
@@ -128,6 +132,12 @@ OFF, NOT_POSTGRES, SPACES_OFF, NO_DRIVER, FAILED, RULES, BACKFILL, PROOF, BUDGET
 #: The switch is not set at a start that follows an armed one, or while
 #: Spaces is on with people in it: off, and said (review H2).
 SWITCH_GONE = "switch_gone"
+#: The switch is not set, and whether Spaces is on with people in it could
+#: not be read at the start (the settings store not answering): said, never
+#: read as off, and settled by the next 15-minute look that can read it.
+SWITCH_UNREAD = "switch_unread"
+#: The reasons a start without the switch is said for.
+_WITHOUT_SWITCH = (SWITCH_GONE, SWITCH_UNREAD)
 
 _RELOAD = "then reload Kazma when it is idle (kazma_guard.py --reload --when-idle): it arms at the start"
 #: The whole way to arm it, in order (the Spaces guide, "The second lock on Postgres").
@@ -148,6 +158,8 @@ _CLOSES = {
     REFUSED: "Switch Spaces on, " + _RELOAD + ".",
     SWITCH_GONE: ("Put " + SWITCH + "=1 back in the install's .env, " + _RELOAD + ". Until then each space's rows "
                   "are held apart by Kazma's own checks alone."),
+    SWITCH_UNREAD: ("Kazma reads it again at its next look (every 15 minutes) once its settings database answers; "
+                    "if people are in Spaces, put " + SWITCH + "=1 back in the install's .env, " + _RELOAD + "."),
 }
 _DISARMED_CLOSES = "Spaces is off: switch it on (kazma spaces migrate --switch-on), " + _RELOAD + "."
 _MISSING_CLOSES = ("python scripts/row_security.py check lists what is missing; Kazma puts it back by itself "
@@ -387,33 +399,36 @@ def _known_spaces() -> set[str]:
     return set(identity.read_registry().get("spaces") or {}) | {OWNER_SPACE_ID}
 
 
-def _switch_gone() -> str:
-    """Why a start without the switch is said (decision 3), or "": the start
-    before kept an armed record, or Spaces is on with accounts besides the
-    owner's. The previous record is read before this start writes over it.
-    Accounts that cannot be read count as there (unknown is never "none")."""
-    try:
-        before = read_record()
-    except (OSError, ValueError):
-        before = None
-    if before is not None and before.armed:
-        return (f"{SWITCH} is not set: the lock armed at the start before ({_when(before.at)}) is not armed "
-                "now, and each space's rows are held apart by Kazma's own checks alone")
-    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, enforced_by_switch
-
-    if not enforced_by_switch():
-        return ""
+def _switch_gone(*, before_too: bool = True) -> tuple[str, str]:
+    """Why a start without the switch is said (decision 3), as (reason, why),
+    or ("", ""): the start before kept an armed record, or Spaces is on with
+    accounts besides the owner's. The previous record is read before this
+    start writes over it (*before_too*), and the switch from the settings
+    store itself (this process may not have read it yet). Unknown is never
+    "off": a record that cannot be read is :data:`SWITCH_GONE`; a switch or
+    accounts that cannot be read, :data:`SWITCH_UNREAD`."""
+    if before_too:
+        try:
+            before = read_record()
+        except (OSError, ValueError) as exc:
+            return SWITCH_GONE, (f"{SWITCH} is not set, and the record of the start before ({RECORD_FILE}) could "
+                                 f"not be read ({type(exc).__name__}): whether the lock was armed then is not known")
+        if before is not None and before.armed:
+            return SWITCH_GONE, (f"{SWITCH} is not set: the lock armed at the start before ({_when(before.at)}) is "
+                                 "not armed now, and each space's rows are held apart by Kazma's own checks alone")
     from kazma_core.spaces import identity
 
     try:
-        others = [a for a in identity.read_registry().get("accounts") or {} if a != OWNER_ACCOUNT_ID]
+        if not identity.enforcement_enabled():
+            return "", ""
+        others = identity.accounts_besides_owner()
     except _failures() as exc:
-        return (f"{SWITCH} is not set while Spaces is on, and its accounts could not be read "
-                f"({type(exc).__name__}): the lock is not armed")
+        return SWITCH_UNREAD, (f"{SWITCH} is not set, and whether Spaces is on with people in it could not be read "
+                               f"({type(exc).__name__}): the lock is not armed")
     if others:
-        return (f"{SWITCH} is not set while Spaces is on with {len(others)} account(s) besides the owner's: each "
-                "space's rows are held apart by Kazma's own checks alone")
-    return ""
+        return SWITCH_GONE, (f"{SWITCH} is not set while Spaces is on with {len(others)} account(s) besides the "
+                             "owner's: each space's rows are held apart by Kazma's own checks alone")
+    return "", ""
 
 
 def _not_armed(reason: str, why: str, detail: Iterable[str] = (), *, keep: bool = True,
@@ -443,9 +458,12 @@ def arm_at_start(url: str | None = None) -> Arming:
     address = url if url is not None else _database_url()
     postgres = _is_postgres(address)
     if not wanted():
-        gone = _switch_gone() if postgres else ""
-        if gone:  # not a silent "off" over an armed record (review H2)
+        reason, gone = _switch_gone() if postgres else ("", "")
+        # Not a silent "off" over an armed record or people in Spaces (review H2).
+        if reason == SWITCH_GONE:
             return _not_armed(SWITCH_GONE, gone, wanted_now=False)
+        if reason == SWITCH_UNREAD:
+            return _not_armed(SWITCH_UNREAD, gone, wanted_now=False)
         return _record(Arming(why=f"{SWITCH} is not set", reason=OFF), keep=postgres)
     if not postgres:
         return _not_armed(NOT_POSTGRES, "Kazma's database is not Postgres: there is no second lock", keep=False)
@@ -598,6 +616,25 @@ def _look(reason: str, url: str) -> None:
 CADENCE_LOOK = "the 15-minute check of its rules"
 
 
+def _settle_unread() -> None:
+    """A start that could not read whether Spaces is on with people in it
+    (:data:`SWITCH_UNREAD`) is read again at the cadence's look, once the
+    settings store answers: people in Spaces make it :data:`SWITCH_GONE`;
+    Spaces off, or the owner alone, settle it as off, and its open problem
+    leaves. Still unreadable, it stays said. Blocking."""
+    if _last_arming().reason != SWITCH_UNREAD:
+        return
+    reason, why = _switch_gone(before_too=False)
+    if reason == SWITCH_UNREAD:
+        return
+    if reason:
+        _changed(reason=reason, why=why)
+        logger.warning("[spaces] the second lock is NOT armed: %s", why)
+        return
+    _changed(reason=OFF, why=f"{SWITCH} is not set", detail=[])
+    logger.info("[spaces] Spaces' switch and accounts read again: with %s not set there is nothing to arm", SWITCH)
+
+
 def check_rules() -> list[str] | None:
     """The maintenance cadence's look at the armed rules (every 15 minutes):
     what was missing, put back or not; None when no look ran (not armed by
@@ -606,10 +643,13 @@ def check_rules() -> list[str] | None:
     row security switched off, a second policy, PUBLIC's rights, BYPASSRLS
     -- shows in no refused statement; only a reading finds it. An outage met
     while it reads is raised, so the sweeps' runner records the sweep as
-    waiting for the database. Blocking: the sweeps run off the loop."""
+    waiting for the database. First, in any process, a start that could not
+    read the switch is read again (:func:`_settle_unread`). Blocking: the
+    sweeps run off the loop."""
     from kazma_core.db import row_security
 
     global _looking, _looked_at
+    _settle_unread()
     url = _armed_on
     if not url or not row_security.armed() or _database_away():
         return None
@@ -663,7 +703,7 @@ def _put_back(reason: str, address: str) -> list[str]:
 
         _not_in_place(reason, [described_error("the rules could not be read or put back", exc)])
         return [reason]
-    if not left:
+    if not left and not done.not_backfilled:
         logger.warning("[spaces] the second lock's rules were missing or changed (%s: %d, e.g. %s; a restore of "
                        "the shared tables takes the rights, a hand edit the rest) and are put back%s", reason,
                        len(missing), missing[0], f"; removed: {'; '.join(removed)}" if removed else "")
@@ -697,9 +737,10 @@ def _not_in_place(reason: str, detail: list[str]) -> None:
 # ── what is open, and what a second person waits for ─────────────────────
 
 
-def open_problem() -> tuple[str, str, float, str] | None:
+def open_problem() -> tuple[str, str, float, str, str] | None:
     """This process's open problem with the lock, as (the alert's key, what,
-    since, what closes it), or None: asked for and not armed at the start,
+    since, what closes it, why as a code: the page words each in English and
+    Arabic, ``settings.people_pre_why.<code>``), or None: asked for and not armed at the start,
     started without the switch over an armed record or with people in
     Spaces (review H2), disarmed while running, or armed with its rules not
     put back (decision 3). The Dashboard's list of open problems reads it
@@ -710,14 +751,14 @@ def open_problem() -> tuple[str, str, float, str] | None:
         return None
     if state.armed:
         if state.rules_missing:
-            return NOT_IN_PLACE_ALERT, state.rules_missing, state.since, _MISSING_CLOSES
+            return NOT_IN_PLACE_ALERT, state.rules_missing, state.since, _MISSING_CLOSES, RULES_MISSING
         return None
     if state.disarmed:
-        return DISARMED_ALERT, f"{state.disarmed} while Kazma ran", state.since, _DISARMED_CLOSES
-    if state.wanted or state.reason == SWITCH_GONE:
+        return DISARMED_ALERT, f"{state.disarmed} while Kazma ran", state.since, _DISARMED_CLOSES, DISARMED
+    if state.wanted or state.reason in _WITHOUT_SWITCH:
         lines = "; ".join(state.detail[:5])
         return (NOT_ARMED_ALERT, state.why + (f": {lines}" if lines else ""), state.since,
-                _CLOSES.get(state.reason, ARM_STEPS))
+                _CLOSES.get(state.reason, ARM_STEPS), state.reason or OFF)
     return None
 
 
@@ -807,7 +848,7 @@ def precondition(url: str | None = None) -> tuple[bool, str, str, bool, str]:
         if state.disarmed:
             return (False, f"{state.disarmed} at {_when(state.since)}: the lock is disarmed", _DISARMED_CLOSES,
                     True, DISARMED)
-        if not state.wanted and state.reason != SWITCH_GONE:
+        if not state.wanted and state.reason not in _WITHOUT_SWITCH:
             return (False, f"the switch is off: {SWITCH} was not set at {said}", ARM_STEPS + _role_words(address),
                     True, OFF)
         return (False, f"not armed at {said}: {state.why}",

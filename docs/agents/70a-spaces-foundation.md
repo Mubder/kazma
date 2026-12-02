@@ -361,20 +361,46 @@ an install with one account behaves as before.
     (at most 15 minutes), and no refused statement shows them. The look runs
     a whole `apply` (Kazma's own pieces only: its "complete" says nothing of
     anything else), then `row_security.remove_opening` (as the tables'
-    owner, each change said at WARNING: a policy that is not Kazma's on a
-    table of the rules, PUBLIC's rights there, CREATE on the schema, the
-    role's SUPERUSER or BYPASSRLS; a REVOKE is read again, since a
-    non-owner's only warns), then **reads the rules again** (review H1).
-    Clean: said as `spaces.second_lock_put_back`, with what was removed.
-    Anything still blocking -- a view, a SECURITY DEFINER function, default
-    privileges, what only a superuser changes -- is
-    `spaces.second_lock_not_in_place` (titled "not in place") and an open
-    problem naming each, until a look reads clean. **A problem found while
-    running never disarms**: what the rules no longer allow is refused, and
-    the next start arms only once `apply` and the proof hold again. Only
-    Spaces switched off disarms (gate, with a planted disarm). Planted
-    controls on Postgres: a `USING (true)` policy and PUBLIC's TRUNCATE are
-    removed; a view and BYPASSRLS are said and hold a person back.
+    owner, each change said at WARNING: a PERMISSIVE policy that is not
+    Kazma's on a table of the rules and applies to the space role -- to
+    PUBLIC, to it, or to a role it is a member of; PUBLIC's rights there,
+    on the whole table or on single columns; the space role's own grants
+    beyond the rules, on a relation elsewhere or the use of another schema;
+    CREATE on the schema; the role's SUPERUSER or BYPASSRLS. A REVOKE is
+    read again, since a non-owner's only warns. A RESTRICTIVE policy, or one
+    for other roles only, opens nothing: kept, and a note that holds no one
+    back), then **reads the rules again** (review H1). Clean: said as
+    `spaces.second_lock_put_back`, with what was removed. Anything still
+    blocking -- a view, a SECURITY DEFINER function, a rewrite rule or a
+    trigger on a rule's table that is not Kazma's, default privileges, what
+    only a superuser changes -- is `spaces.second_lock_not_in_place`
+    (titled "not in place") and an open problem naming each, until a look
+    reads clean. **A problem found while running never disarms**: what the
+    rules no longer allow is refused, and the next start arms only once
+    `apply` and the proof hold again. Only Spaces switched off disarms
+    (gate, with a planted disarm).
+  - **What `check` reads** (the second review, all on Postgres with a
+    planted control each, `tests/test_pg_second_lock_arming.py`): the
+    space role's rights on a table, whole or on any column
+    (`pg_attribute.attacl`; the rules grant whole tables only); Kazma's
+    policy by what it depends on (`pg_depend`, by OID: the table and
+    `public.kazma_space_id()` alone; its printed text depends on the
+    reader's search path); the policy function's body, volatility, invoker
+    and no setting of its own (`proconfig`); rewrite rules
+    (`pg_rewrite`, the `_RETURN` of a view aside: their actions run as the
+    table's owner); triggers on a rule's table that are not Kazma's own
+    (`row_security._OWN_TRIGGERS`) or whose function is SECURITY DEFINER;
+    SECURITY DEFINER functions in any schema the space role may run
+    (a column's default or a check calls one by OID); and a view or table
+    the space role may reach in a schema other than `public`.
+  - **The space connection's start** (`row_security.space_conninfo`,
+    `PINNED_OPTIONS`): `search_path=public` and `kazma.space=` empty come
+    after the address's own options and before the role, so neither a
+    database's nor a login's default (`ALTER DATABASE/ROLE ... SET`) points
+    a name at another schema or names a space for a statement that set none;
+    `RESET ALL` at a checkout's end goes back to them. The proof reads, as
+    the space role, the search path and that each rule's table named with
+    no schema is `public`'s.
   - **An outage is the outage's** (review M1): while `availability.is_away()`
     no look runs (the sweep or a refused right); an outage met while
     reading is raised from `check_rules`, so the sweeps' runner records
@@ -382,11 +408,18 @@ an install with one account behaves as before.
     refused-right thread notes it to `availability`. Never
     `not_in_place` for an outage.
   - **A start without the switch is said when it matters** (review H2):
-    before writing its record, `arm_at_start` reads the one before. Armed
-    before, or Spaces on with accounts besides the owner's (unread counts as
-    there): `spaces.second_lock_not_armed` and an open problem
-    (`SWITCH_GONE`), at every such start. Off before with the owner alone:
-    quiet.
+    before writing its record, `arm_at_start` reads the one before, and the
+    switch from the settings store itself (`identity.enforcement_enabled`:
+    this process may not have read it yet). Armed before, a record that
+    cannot be read, or Spaces on with accounts besides the owner's:
+    `spaces.second_lock_not_armed` and an open problem (`SWITCH_GONE`), at
+    every such start. A switch or accounts that cannot be read are said too
+    (`SWITCH_UNREAD`), never read as off; the 15-minute look reads them again
+    once the store answers (`_settle_unread`): people in Spaces make it
+    `SWITCH_GONE`, the owner alone settles it and the problem leaves. Off
+    before with the owner alone: quiet. Whether anyone besides the owner
+    has an account has one answer, `identity.accounts_besides_owner` (§35;
+    a gate finds a copy written anywhere else).
   - **The record** is written under the state's lock (`_record`,
     `_changed`), so a look racing a switch-off never leaves the older armed
     state on disk (L1). It names the process that kept it
@@ -407,18 +440,23 @@ an install with one account behaves as before.
     does, or stops and says why.
   - **The People page says it** (the review's decision 5): a refused new
     account lists each missing precondition under the form, its title from
-    `settings.people_pre.<id>` and, for a reason code,
-    `settings.people_pre_why.<code>` in English or Arabic; the server's own
-    words (data, `dir="auto"`) only where the catalog has none. A gate reads
-    every reason code `precondition` returns and every precondition id and
-    needs both languages (a planted code as control); a browser test in both
-    languages (`tests/e2e/test_people_page_browser.py`).
+    `settings.people_pre.<id>` and why from `settings.people_pre_why.<code>`
+    in English or Arabic. Every precondition that does not hold gives its
+    code (the second review: `plain_copy`, `not_built`, `space_keys_missing`,
+    ...; a check that could not be made, `unchecked`); the server's own
+    words (data, `dir="auto"`) only for a code the catalog lacks. A gate
+    reads every code each check and `second_lock.precondition` and
+    `open_problem` return, and every precondition id, and needs both
+    languages; a planted answer with no code is its control. A browser test
+    in both languages (`tests/e2e/test_people_page_browser.py`).
   - **The open problem** (`open_problems._second_lock`, an install source,
     admin only): asked for and not armed (a start without the switch when
     it matters included), disarmed, or rules not put back, read from the
     server's state each time and titled from the catalog in the page's
-    language. An error ops alert reaches the chats, never the bell, so the
-    alert alone was not on the Dashboard.
+    language. Its why is a code too (`Problem.reason`): `/api/problems`
+    words it from the same catalog sentence in the page's language; the log
+    and the daily digest keep the English. An error ops alert reaches the
+    chats, never the bell, so the alert alone was not on the Dashboard.
   - **A memory store's own outage**: armed, a mirror or pgvector whose
     address was not told because a server did not answer
     (`availability.identity_away`) raises that outage

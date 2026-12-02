@@ -594,10 +594,10 @@ def _plain_copy_refused() -> str:
 
     if not spaces_enforced():
         return ""
-    from kazma_core.spaces.identity import IdentityUnavailable, read_registry
+    from kazma_core.spaces.identity import IdentityUnavailable, accounts_besides_owner
 
     try:
-        several = len(read_registry()["accounts"]) > 1
+        several = bool(accounts_besides_owner())
     except IdentityUnavailable:
         return ("The accounts could not be read, so no plain copy of the backup left the machine; "
                 "restic's encrypted copy is not affected.")

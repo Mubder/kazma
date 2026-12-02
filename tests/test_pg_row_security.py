@@ -781,7 +781,7 @@ def test_a_tables_policy_reads_whole_through_a_dict_row_cursor(rs: Any, db: dict
     table = "kazma_chat_sessions"
     with psycopg.connect(db["app"], autocommit=True) as conn:
         plain = rs._policies(conn.cursor(), table)
-        assert plain and len(plain[0]) == 6
+        assert plain and len(plain[0]) == 7  # with the roles it is for (step 6, second review)
         assert rs._policies(conn.cursor(row_factory=dict_row), table) == plain
         with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             assert rs._apply_table(cur, table, rs.RULES[table]) == [], "in place: nothing to change"

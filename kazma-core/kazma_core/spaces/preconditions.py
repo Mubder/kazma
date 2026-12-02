@@ -180,6 +180,12 @@ def _probe_lessons() -> str:
     return soul_space()
 
 
+def _probe_listing() -> str:
+    from kazma_core.spaces.row_work import listing_space
+
+    return str(listing_space())
+
+
 #: Each function that answers "which space is this work in". With nothing
 #: bound, on an enforcing install, every one refuses (``NoSpaceBound``).
 PROBES: tuple[tuple[str, Callable[[], str]], ...] = (
@@ -190,6 +196,7 @@ PROBES: tuple[tuple[str, Callable[[], str]], ...] = (
     ("connected accounts (connected_accounts.connected_space)", _probe_accounts),
     ("the X account (x_api.ownership.x_tenant_id)", _probe_x),
     ("lessons (self_improvement.soul_space)", _probe_lessons),
+    ("a listing or a clear that names no row, the chats' checkpoints (row_work.listing_space)", _probe_listing),
 )
 
 
@@ -209,7 +216,7 @@ def _answers_with_nothing_bound(probe: Callable[[], str]) -> str | None:
     return contextvars.Context().run(_ask)
 
 
-def _unbound_work() -> tuple[bool, str, str]:
+def _unbound_work() -> tuple[Any, ...]:
     answered = [
         f"{what} answers {got!r}" for what, probe in PROBES
         if (got := _answers_with_nothing_bound(probe)) is not None
@@ -222,8 +229,10 @@ def _unbound_work() -> tuple[bool, str, str]:
         )
     if not parts:
         return True, "work with no space bound is refused everywhere it is asked", ""
-    return (False, "; ".join(parts),
-            "This is Kazma's own code (plan item S1-02): it closes with a Kazma update, not a setting.")
+    fix = "This is Kazma's own code (plan item S1-02): it closes with a Kazma update, not a setting."
+    if answered:
+        return False, "; ".join(parts), fix, True, "unbound_answers"
+    return False, "; ".join(parts), fix, True, "unbound_fallbacks"
 
 
 # ── vault_copies ────────────────────────────────────────────────────────
@@ -241,7 +250,7 @@ def _whose(entry: dict[str, Any]) -> str:
     return "the owner's space's" if entry["whose"] == OWNER_SPACE_ID else f"space {entry['whose']}'s"
 
 
-def _vault_copies() -> tuple[bool, str, str]:
+def _vault_copies() -> tuple[Any, ...]:
     vault = _vault()
     if vault is None:
         return True, "the vault is off: no secret is stored", ""
@@ -250,7 +259,8 @@ def _vault_copies() -> tuple[bool, str, str]:
         return True, "every secret has one value for its owner", ""
     names = ", ".join(f"{e['name']} ({_whose(e)}, {len(e['copies'])} copies)" for e in found)
     return (False, f"{len(found)} secret(s) are held in copies that disagree: {names}",
-            "kazma spaces migrate gives each its newest copy's value (the install's mail names: the global copy's).")
+            "kazma spaces migrate gives each its newest copy's value (the install's mail names: the global copy's).",
+            True, "vault_disagree")
 
 
 # ── daily_limits, feature_grants ────────────────────────────────────────
@@ -280,37 +290,37 @@ def _module_answer(module: str) -> tuple[bool, str] | None:
     return bool(holds), str(why or "")
 
 
-def _built(which: str, what: str) -> tuple[bool, str, str]:
+def _built(which: str, what: str) -> tuple[Any, ...]:
     module, item = _BUILT_BY[which]
     answer = _module_answer(module)
     if answer is None:
         return (False, f"{what} is not built yet (plan item {item})",
-                f"It closes with the Kazma update that builds {item}.")
+                f"It closes with the Kazma update that builds {item}.", True, "not_built")
     holds, why = answer
     if holds:
         return True, f"{what} holds ({item}): {why}" if why else f"{what} holds ({item})", ""
     return (False, f"{what} does not hold yet ({item}): {why}" if why else f"{what} does not hold yet ({item})",
-            f"See {item}'s own setting.")
+            f"See {item}'s own setting.", True, "not_held")
 
 
-def _daily_limits() -> tuple[bool, str, str]:
+def _daily_limits() -> tuple[Any, ...]:
     return _built("daily_limits", "a daily spending limit per person")
 
 
-def _feature_grants() -> tuple[bool, str, str]:
+def _feature_grants() -> tuple[Any, ...]:
     return _built("feature_grants", "features per person")
 
 
 # ── encrypted_copy ──────────────────────────────────────────────────────
 
 
-def _encrypted_copy() -> tuple[bool, str, str]:
+def _encrypted_copy() -> tuple[Any, ...]:
     from kazma_core.backup.universal import plain_copy_configured
 
     if not plain_copy_configured():
         return True, "no plain copy of the backup is set to leave the machine", ""
     return (False, "a plain copy of the backup is set to leave the machine (a provider's zip or rclone's folder)",
-            "Settings -> Backup: use restic's encrypted copy and turn the plain copy off.")
+            "Settings -> Backup: use restic's encrypted copy and turn the plain copy off.", True, "plain_copy")
 
 
 # ── owner_token ─────────────────────────────────────────────────────────
@@ -352,22 +362,24 @@ def _owner_token_state() -> str:
     return "unknown"
 
 
-def _owner_token() -> tuple[bool, str, str]:
+def _owner_token() -> tuple[Any, ...]:
     state = _owner_token_state()
     if state == "ok":
         return True, "the deploy check has an owner API token", ""
-    said = {
-        "no_file": "the deploy check has no owner API token: it signs in with the shared secret",
-        "unknown": "the deploy check's token is not one of this install's admin API tokens",
-        "expired": "the deploy check's owner API token has expired",
-    }[state]
-    return False, said, "kazma spaces migrate makes the token and keeps it in Kazma's home, readable by you only."
+    fix = "kazma spaces migrate makes the token and keeps it in Kazma's home, readable by you only."
+    if state == "no_file":
+        return False, "the deploy check has no owner API token: it signs in with the shared secret", fix, True, \
+            "no_owner_token"
+    if state == "unknown":
+        return False, "the deploy check's token is not one of this install's admin API tokens", fix, True, \
+            "owner_token_unknown"
+    return False, "the deploy check's owner API token has expired", fix, True, "owner_token_expired"
 
 
 # ── space_keys ──────────────────────────────────────────────────────────
 
 
-def _space_keys() -> tuple[bool, str, str]:
+def _space_keys() -> tuple[Any, ...]:
     from kazma_core.spaces import space_keys
 
     found = space_keys.report()
@@ -387,25 +399,27 @@ def _space_keys() -> tuple[bool, str, str]:
     fix = "kazma spaces migrate makes the missing keys and seals those secrets."
     if found["broken"]:
         fix += " A secret whose key is lost is not recoverable here: restore the vault from a backup that holds the key."
-    return False, "; ".join(parts), fix
+        return False, "; ".join(parts), fix, True, "space_key_lost"
+    return False, "; ".join(parts), fix, True, "space_keys_missing"
 
 
 # ── earlier_mode (the switch only) ──────────────────────────────────────
 
 
-def _earlier_mode() -> tuple[bool, str, str]:
+def _earlier_mode() -> tuple[Any, ...]:
     from kazma_core.spaces import identity
     from kazma_core.spaces.scope import spaces_enforced
 
     if spaces_enforced():
         return True, "Spaces is on: accounts are made by People", ""
-    others = sorted(a for a in identity.read_registry()["accounts"] if a != OWNER_ACCOUNT_ID)
+    others = identity.accounts_besides_owner()
     if not others:
         return True, "no account from the older multi-user mode", ""
     return (False,
             f"{len(others)} account(s) from the older multi-user mode: the move of what their chats "
             "filed under another key (plan 7.10) is not built",
-            "Remove those users (Settings), or wait for the Kazma update that builds the move.")
+            "Remove those users (Settings), or wait for the Kazma update that builds the move.", True,
+            "earlier_accounts")
 
 
 # ── second_lock (a new account only) ───────────────────────────────────
@@ -424,9 +438,14 @@ def _second_lock() -> tuple[bool, str, str, bool, str]:
 #: can hold only once Spaces is on, which the switch must never wait for.
 ASKED_BOTH, ASKED_AT_SWITCH, ASKED_FOR_ACCOUNT = "both", "switch", "account"
 
+#: A check that could not be made: its reason code (unknown is never passed).
+UNCHECKED = "unchecked"
+
 #: id -> (title, check, when it is asked). A check answers (holds, what was
-#: found, what closes it), and may add whether it applies to this install
-#: and why it does not hold, as a code.
+#: found, what closes it) when it holds, and (False, what was found, what
+#: closes it, whether it applies, why as a code) when it does not: the
+#: People page words each code in English and Arabic
+#: (``settings.people_pre_why.<code>``; a gate reads every code here).
 PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[Any, ...]], str]] = {
     "unbound_work": ("Work with no space is refused", _unbound_work, ASKED_BOTH),
     "vault_copies": ("One value per secret", _vault_copies, ASKED_BOTH),
@@ -459,7 +478,7 @@ def _find(pid: str) -> Finding:
         logger.warning("[spaces] the precondition %s could not be checked (%s)", pid, type(exc).__name__,
                        exc_info=True)
         return Finding(pid, title, False, f"could not be checked ({type(exc).__name__})",
-                       "See kazma.log for the reason, then check again.")
+                       "See kazma.log for the reason, then check again.", reason=UNCHECKED)
     ok, detail, fix = answer[:3]
     applies = bool(answer[3]) if len(answer) > 3 else True
     reason = str(answer[4] or "") if len(answer) > 4 else ""
@@ -592,7 +611,7 @@ def switch_on(*, by: str) -> None:
     identity.prime_enforcement()
     # With an account besides the owner's, everyone signs in from now on
     # (S4-02): the sessions the peer address made for nothing end.
-    if any(account.get("id") != OWNER_ACCOUNT_ID for account in identity.list_accounts()):
+    if identity.accounts_besides_owner():
         from kazma_core.security.web_sessions import end_peer_trust_sessions
 
         end_peer_trust_sessions()

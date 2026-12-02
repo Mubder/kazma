@@ -58,6 +58,10 @@ class Problem:
     #: source says it closes by itself. When it is resolved is the page's
     #: sentence for its source (``problems.resolved.<source>``).
     fix: str = ""
+    #: Why, as a code, when its source gives one (Spaces' second lock): the
+    #: web words it in the page's language (``problems_api``), the detail
+    #: and fix above staying the English of the log and the digest.
+    reason: str = ""
 
 
 def _pid(*parts: Any) -> str:
@@ -149,14 +153,15 @@ def _second_lock(language: str) -> list[Problem]:
     found = second_lock.open_problem()
     if found is None:
         return []
-    key, detail, since, fix = found
+    key, detail, since, fix, reason = found
     entry = entry_for(key)
     if entry is None:  # the catalog names every key second_lock raises (gate)
         return [Problem(_pid("alert", key, since), "alert", key, detail, since, "/settings?tab=system", "critical",
-                        fix=fix)]
+                        fix=fix, reason=reason)]
     title = entry.title_ar if language == "ar" else entry.title
     severity = "critical" if entry.severity in ("error", "critical") else "warn"
-    return [Problem(_pid("alert", key, since), "alert", title, detail, since, entry.page, severity, fix=fix)]
+    return [Problem(_pid("alert", key, since), "alert", title, detail, since, entry.page, severity, fix=fix,
+                    reason=reason)]
 
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock)

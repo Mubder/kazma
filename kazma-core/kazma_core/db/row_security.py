@@ -19,7 +19,17 @@ holds what the database needs for it, and nothing uses it at run time yet:
 * the policy calls ``kazma_space_id()`` (``pg_backup.KAZMA_PG_FUNCTIONS``),
   which raises when no space is set for the transaction (decision 2), so a
   statement that forgot to say its space fails instead of finding nothing.
-* :func:`check` -- the catalog against the rules, both ways, read-only.
+* :func:`check` -- the catalog against the rules, both ways, read-only:
+  the space role's rights on each table, whole or on a single column; each
+  policy, Kazma's by what it depends on (by OID); the policy function as
+  Kazma's, with no setting of its own; rewrite rules and triggers on a
+  rule's table that are not Kazma's; SECURITY DEFINER functions the space
+  role may run; and what it may reach outside ``public``.
+* :func:`remove_opening` -- what opens a space's rows beyond the rules and
+  is Kazma's to take away as the tables' owner (a permissive policy that
+  applies to the space role, PUBLIC's rights on a table or its columns,
+  the space role's own grants beyond the rules, the schema's CREATE, the
+  role's SUPERUSER or BYPASSRLS); the armed lock's 15-minute look runs it.
 * :func:`apply` -- what is missing, as the owner of the tables only (a login
   that owns nothing would blind the install: the way back), one table per
   transaction under the schema lock with a short lock wait and one budget
@@ -30,7 +40,9 @@ holds what the database needs for it, and nothing uses it at run time yet:
   that does not exist.
 * :func:`space_conninfo` -- the one function that builds the space
   connection's address (decision 5; review M10: the address's own options and
-  ``PGOPTIONS`` kept, the role last).
+  ``PGOPTIONS`` kept, then :data:`PINNED_OPTIONS` -- its names resolve in
+  ``public``, and no space is set until a checkout sets one -- the role
+  last).
 
 Spaces off is unchanged: nothing here runs at start. The two places that make
 tables -- ``pg_schema.ensure_schema`` and the checkpointer's ``setup()`` --
@@ -201,13 +213,24 @@ def _role_option() -> str:
     return f"-c role={SPACE_ROLE}"
 
 
+#: What a space connection holds from its start, whatever the address, the
+#: environment, the database's or a role's defaults say (S4-01 step 6
+#: review): its names resolve in the schema ``public`` alone (with Postgres'
+#: own catalog), so no other schema's object of the same name answers a
+#: space's statement, and no space is set until a checkout sets one. A
+#: client's start option outranks ``ALTER DATABASE ... SET`` and ``ALTER
+#: ROLE ... SET``.
+PINNED_OPTIONS = ("search_path=public", f"{SPACE_SETTING}=")
+
+
 def space_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
     """The space connection's address: *url* with the role as a start option.
 
-    The address's own ``options`` and ``PGOPTIONS`` (a ``search_path``, a
-    timeout) stay; the role comes last, so nothing before it can name another
-    (review M10). One function, so a second login for the space role (the
-    design's E, a later item) changes only this.
+    The address's own ``options`` and ``PGOPTIONS`` (a timeout) stay; then
+    :data:`PINNED_OPTIONS`, so neither can point a name or a space anywhere
+    else; the role comes last, so nothing before it can name another (review
+    M10). One function, so a second login for the space role (the design's
+    E, a later item) changes only this.
     """
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
@@ -215,7 +238,8 @@ def space_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
     own = str(conninfo_to_dict(url).get("options") or "").strip()
     if not own:
         own = str(env.get("PGOPTIONS") or "").strip()
-    options = f"{own} {_role_option()}".strip()
+    pinned = " ".join(f"-c {option}" for option in PINNED_OPTIONS)
+    options = f"{own} {pinned} {_role_option()}".strip()
     return make_conninfo(url, options=options)
 
 
@@ -357,13 +381,17 @@ def _membership(cur: Any, role_oid: Any) -> str:
 
 
 def _function_state(cur: Any) -> str:
-    """``""`` when the policies' function is Kazma's, else what it is not."""
-    found = _rows(cur, "SELECT prosrc, provolatile, proparallel, prosecdef FROM pg_proc "
+    """``""`` when the policies' function is Kazma's, else what it is not:
+    its body, STABLE, PARALLEL SAFE, SECURITY INVOKER, and no setting of its
+    own (a ``SET kazma.space`` on it would answer every call with that
+    space)."""
+    found = _rows(cur, "SELECT prosrc, provolatile, proparallel, prosecdef, proconfig IS NULL AS unset FROM pg_proc "
                        "WHERE oid = to_regprocedure(%s)", (f"public.{SPACE_FUNCTION}()",))
     if not found:
         return "the function does not exist"
-    src, volatile, parallel, definer = found[0]
-    if _body(KAZMA_PG_FUNCTIONS[SPACE_FUNCTION]) != str(src).strip() or volatile != "s" or parallel != "s" or definer:
+    src, volatile, parallel, definer, unset = found[0]
+    if (_body(KAZMA_PG_FUNCTIONS[SPACE_FUNCTION]) != str(src).strip() or volatile != "s" or parallel != "s"
+            or definer or not unset):
         return "the function is not Kazma's"
     return ""
 
@@ -395,9 +423,18 @@ def _body(ddl: str) -> str:
     return ddl.split("$space$")[1].strip()
 
 
+#: The rights a grant on single columns can give.
+_COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
+
+
 def _table_rights(cur: Any, table: str) -> set[str]:
-    return {p for p in _PRIVILEGES
-            if _one(cur, "SELECT has_table_privilege(%s, to_regclass(%s), %s)", (SPACE_ROLE, _quoted(table), p))}
+    """What the space role may do on *table*: on the whole table, or on any
+    one of its columns (a column's grant is not in the table's ACL), held
+    itself, through PUBLIC or through a role it is a member of."""
+    whole = {p for p in _PRIVILEGES
+             if _one(cur, "SELECT has_table_privilege(%s, to_regclass(%s), %s)", (SPACE_ROLE, _quoted(table), p))}
+    return whole | {p for p in _COLUMN_PRIVILEGES if p not in whole and _one(
+        cur, "SELECT has_any_column_privilege(%s, to_regclass(%s), %s)", (SPACE_ROLE, _quoted(table), p))}
 
 
 def _direct_rights(cur: Any, table: str) -> set[str]:
@@ -407,10 +444,108 @@ def _direct_rights(cur: Any, table: str) -> set[str]:
         (_quoted(table), SPACE_ROLE))}
 
 
+def _column_rights(cur: Any, table: str, *, public: bool) -> list[str]:
+    """Grants on single columns of *table*, as ``column: PRIVILEGE``:
+    PUBLIC's (*public*), else the space role's own. The rules grant whole
+    tables only, so each is beyond them; a column's grant is in
+    ``pg_attribute.attacl``, never in the table's ACL."""
+    grantee = "0" if public else "(SELECT oid FROM pg_roles WHERE rolname = %s)"
+    params: tuple[Any, ...] = (_quoted(table),) if public else (_quoted(table), SPACE_ROLE)
+    return [f"{column}: {privilege}" for column, privilege in _rows(
+        cur, "SELECT a.attname::text AS col, x.privilege_type FROM pg_attribute a, aclexplode(a.attacl) x "  # noqa: S608  # nosec B608 - a fixed sub-select
+             "WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped "
+             f"AND a.attacl IS NOT NULL AND x.grantee = {grantee} ORDER BY 1, 2", params)]
+
+
 def _policies(cur: Any, table: str) -> list[tuple[Any, ...]]:
     return _rows(cur, "SELECT polname, polcmd, polpermissive, polroles = '{0}'::oid[] AS to_public, "
-                      "pg_get_expr(polqual, polrelid) AS qual, pg_get_expr(polwithcheck, polrelid) AS checked "
+                      "pg_get_expr(polqual, polrelid) AS qual, pg_get_expr(polwithcheck, polrelid) AS checked, "
+                      "polroles::int8[] AS roles "
                       "FROM pg_policy WHERE polrelid = to_regclass(%s) ORDER BY polname", (_quoted(table),))
+
+
+def _beyond_the_rule(cur: Any, table: str) -> list[str]:
+    """What Kazma's policy on *table* depends on beyond its rule: anything
+    but the table itself and ``public.kazma_space_id()``, read by OID from
+    ``pg_depend`` (Postgres' own functions and operators are pinned, never
+    recorded). Its printed text names a function of another schema as if
+    it were Kazma's when that schema is on the reader's search path; its
+    dependencies never do (S4-01 step 6 review)."""
+    # pg_identify_object's identity names the schema whatever the search
+    # path: pg_describe_object leaves out one the reader can see.
+    return [r[0] for r in _rows(
+        cur, "SELECT DISTINCT o.type || ' ' || o.identity AS what FROM pg_policy p "
+             "JOIN pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = p.oid "
+             "CROSS JOIN LATERAL pg_identify_object(d.refclassid, d.refobjid, 0) o "
+             "WHERE p.polrelid = to_regclass(%s) AND p.polname = %s "
+             "AND NOT (d.refclassid = 'pg_class'::regclass AND d.refobjid = p.polrelid) "
+             "AND NOT (d.refclassid = 'pg_proc'::regclass AND d.refobjid = to_regprocedure(%s)) ORDER BY 1",
+        (_quoted(table), POLICY, f"public.{SPACE_FUNCTION}()"))]
+
+
+def _policy_is_the_rules(cur: Any, table: str, rule: Rule, ours: tuple[Any, ...]) -> bool:
+    """Kazma's policy *ours* (a :func:`_policies` row) is the rule's: every
+    command, to PUBLIC, permissive, its text the rule's and depending on
+    nothing else."""
+    _name, cmd, permissive, public, qual, checked = ours[:6]
+    return (cmd == "*" and bool(permissive) and bool(public) and _same_expression(qual, rule)
+            and _same_expression(checked, rule) and not _beyond_the_rule(cur, table))
+
+
+def _space_role_reach(cur: Any) -> set[int]:
+    """The roles a policy applies to the space role through: PUBLIC (0),
+    the role itself, and each role it is a member of."""
+    role = _role_row(cur)
+    if role is None:
+        return {0}
+    return {0} | {int(r[0]) for r in _rows(cur, "SELECT oid::int8 FROM pg_roles WHERE pg_has_role(%s, oid, 'MEMBER')",
+                                           (SPACE_ROLE,))}
+
+
+def _opening_policies(cur: Any, table: str) -> tuple[list[str], list[str]]:
+    """The policies on *table* that are not Kazma's, as (those that widen
+    what the space role sees: PERMISSIVE and applying to it; the rest:
+    RESTRICTIVE, or for other roles only, which open nothing)."""
+    reach = _space_role_reach(cur)
+    opening: list[str] = []
+    other: list[str] = []
+    for row in _policies(cur, table):
+        if row[0] == POLICY:
+            continue
+        roles = {int(r) for r in (row[6] or ())}
+        (opening if row[2] and roles & reach else other).append(str(row[0]))
+    return opening, other
+
+
+def _rewrite_rules(cur: Any, table: str) -> list[str]:
+    """The rewrite rules on *table* (a view's own ``_RETURN`` aside): a
+    rule's actions run as the table's owner, past every policy, and Kazma
+    makes none."""
+    return [r[0] for r in _rows(cur, "SELECT rulename::text FROM pg_rewrite WHERE ev_class = to_regclass(%s) "
+                                     "AND rulename <> '_RETURN' ORDER BY 1", (_quoted(table),))]
+
+
+#: Kazma's own triggers on the rules' tables: (table, trigger) -> its
+#: function, in the schema public (``documents.audit``).
+_OWN_TRIGGERS = {("document_audit_events", "document_audit_guard"): "kazma_document_audit_guard"}
+
+
+def _stray_triggers(cur: Any, table: str) -> list[str]:
+    """The triggers on *table* that are not Kazma's own, or whose function
+    runs as its owner (SECURITY DEFINER: past every policy); Postgres' own
+    (a foreign key's) aside. A trigger's function runs without the right to
+    call it, so the definer is read here, whoever may run it."""
+    out: list[str] = []
+    for name, schema, function, definer in _rows(
+            cur, "SELECT t.tgname::text AS name, n.nspname::text AS schema, p.proname::text AS function, "
+                 "p.prosecdef FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+                 "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                 "WHERE t.tgrelid = to_regclass(%s) AND NOT t.tgisinternal ORDER BY 1", (_quoted(table),)):
+        if definer:
+            out.append(f"{name} (its function {schema}.{function} runs as its owner)")
+        elif schema != "public" or _OWN_TRIGGERS.get((table, name)) != function:
+            out.append(f"{name} ({schema}.{function}: not Kazma's)")
+    return out
 
 
 def _flags(cur: Any, table: str) -> tuple[bool, bool]:
@@ -443,21 +578,36 @@ def _table_findings(cur: Any, table: str, rule: Rule, role: bool) -> list[Findin
         ours = [p for p in policies if p[0] == POLICY]
         if not ours:
             out.append(Finding(table, "Kazma's policy is missing", _APPLY))
-        else:
-            name, cmd, permissive, public, qual, check = ours[0]
-            if cmd != "*" or not permissive or not public or not _same_expression(qual, rule) \
-                    or not _same_expression(check, rule):
-                out.append(Finding(table, "Kazma's policy is not the rule's (command, roles or text)",
-                                   _APPLY))
+        elif not _policy_is_the_rules(cur, table, rule, ours[0]):
+            beyond = _beyond_the_rule(cur, table)
+            out.append(Finding(table, "Kazma's policy is not the rule's (command, roles or text"
+                                      + (f"; it depends on {', '.join(beyond)}" if beyond else "") + ")", _APPLY))
     elif enabled:
         out.append(Finding(table, "row security is on for a table with no policy rule", _APPLY))
     if forced:
         out.append(Finding(table, "row security is forced: dumps fail and the owner sees nothing",
                            "ALTER TABLE ... NO FORCE ROW LEVEL SECURITY as the owner"))
-    others = [p[0] for p in policies if p[0] != POLICY]
-    if others:
-        out.append(Finding(table, f"policies that are not Kazma's: {', '.join(others)}",
+    opening, other = _opening_policies(cur, table)
+    if opening:
+        out.append(Finding(table, f"policies that are not Kazma's: {', '.join(opening)}",
                            "DROP POLICY as the owner: a second permissive policy widens what a space sees"))
+    if other:
+        out.append(Finding(table, f"policies that are not Kazma's and open nothing to the space role "
+                                  f"(restrictive, or for other roles): {', '.join(other)}", "", blocking=False))
+    rewrites = _rewrite_rules(cur, table)
+    if rewrites:
+        out.append(Finding(table, f"rewrite rules, whose actions run as the table's owner past every policy: "
+                                  f"{', '.join(rewrites)}", "DROP RULE as the owner"))
+    triggers = _stray_triggers(cur, table)
+    if triggers:
+        out.append(Finding(table, f"triggers that are not Kazma's: {'; '.join(triggers)}",
+                           "DROP TRIGGER as the owner, or make its function SECURITY INVOKER"))
+    if role:
+        columns = [f"{c} (PUBLIC)" for c in _column_rights(cur, table, public=True)]
+        columns += [f"{c} ({SPACE_ROLE})" for c in _column_rights(cur, table, public=False)]
+        if columns:
+            out.append(Finding(table, f"rights on single columns, which the rules never grant: {', '.join(columns)}",
+                               "python scripts/row_security.py apply; PUBLIC's are revoked by the owner"))
     if role:
         held = _table_rights(cur, table)
         want = set(rule.rights)
@@ -488,7 +638,8 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
             out.append(Finding("default privileges", "tables made later would be open to the space role "
                                                      f"(set by {', '.join(sorted({d[0] for d in defaults}))})",
                                "ALTER DEFAULT PRIVILEGES ... REVOKE as that role"))
-    tables = _rows(cur, "SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        out += _other_schema_findings(cur)
+    tables =_rows(cur, "SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                         "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
                         "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e') "
                         "ORDER BY 1")
@@ -505,9 +656,40 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
     definers = _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
                           "WHERE n.nspname = 'public' AND p.prosecdef AND NOT EXISTS "
                           "(SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1")
-    for (name,) in definers:
+    if role:
+        # Any schema, an extension's too: a column's default, a check or a
+        # policy calls a function by its OID, past its schema's USAGE, and
+        # runs it as its owner when it is SECURITY DEFINER.
+        definers += _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n "
+                               "ON n.oid = p.pronamespace WHERE p.prosecdef AND n.nspname NOT IN "
+                               "('pg_catalog', 'information_schema') "
+                               "AND has_function_privilege(%s, p.oid, 'EXECUTE') ORDER BY 1", (SPACE_ROLE,))
+    for name in sorted({row[0] for row in definers}):
         out.append(Finding(name, "a SECURITY DEFINER function runs as its owner and can show every space's rows",
                            "drop it, or make it SECURITY INVOKER"))
+    return out
+
+
+def _other_schema_findings(cur: Any) -> list[Finding]:
+    """What the space role may reach in a schema other than ``public`` (S4-01
+    step 6 review): a view or a table there it may read or change -- a view
+    runs as its owner, a table has no rule. Its connection resolves names
+    in ``public`` alone (:data:`PINNED_OPTIONS`), so Kazma's statements
+    never name them; a function a column's default calls could."""
+    out: list[Finding] = []
+    for schema, name, kind in _rows(
+            cur, "SELECT n.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS kind "
+                 "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                 "WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') "
+                 "AND n.nspname NOT LIKE 'pg\\_%%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+                 "AND has_schema_privilege(%s, n.oid, 'USAGE') "
+                 "AND (has_table_privilege(%s, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') "
+                 "OR has_any_column_privilege(%s, c.oid, 'SELECT, INSERT, UPDATE')) ORDER BY 1, 2",
+            (SPACE_ROLE, SPACE_ROLE, SPACE_ROLE)):
+        what = "a view, which runs as its owner" if kind in ("v", "m") else "a table with no rule"
+        out.append(Finding(f"{schema}.{name}", f"{what}, in a schema the space role may use, open to it",
+                           f"REVOKE the space role's rights on it, or its use of the schema {schema}, as their "
+                           "owner"))
     return out
 
 
@@ -667,9 +849,7 @@ def _apply_table(cur: Any, table: str, rule: Rule) -> list[str]:
             cur.execute(f"ALTER TABLE {q} ENABLE ROW LEVEL SECURITY")
             done.append(f"{table}: row security on")
         ours = [p for p in _policies(cur, table) if p[0] == POLICY]
-        good = bool(ours) and ours[0][1] == "*" and ours[0][2] and ours[0][3] \
-            and _same_expression(ours[0][4], rule) and _same_expression(ours[0][5], rule)
-        if not good:
+        if not ours or not _policy_is_the_rules(cur, table, rule, ours[0]):
             if ours:
                 cur.execute(f"DROP POLICY {POLICY} ON {q}")
             cur.execute(_policy_sql(table, rule))
@@ -680,7 +860,8 @@ def _apply_table(cur: Any, table: str, rule: Rule) -> list[str]:
     if forced:
         cur.execute(f"ALTER TABLE {q} NO FORCE ROW LEVEL SECURITY")
         done.append(f"{table}: row security no longer forced")
-    if _direct_rights(cur, table) != set(rule.rights):
+    if _direct_rights(cur, table) != set(rule.rights) or _column_rights(cur, table, public=False):
+        # A table's REVOKE takes its columns' grants with it.
         cur.execute(f"REVOKE ALL ON {q} FROM {SPACE_ROLE}")
         if rule.rights:
             cur.execute(f"GRANT {', '.join(rule.rights)} ON {q} TO {SPACE_ROLE}")
@@ -802,10 +983,12 @@ def _take(conn: Any, table: str, rule: Rule, result: Applied, lock_timeout_ms: i
 
 @dataclass
 class Removed:
-    """What :func:`remove_opening` took away, and what it could not."""
+    """What :func:`remove_opening` took away, what it could not, and what it
+    found and kept because it opens nothing."""
 
     removed: list[str] = field(default_factory=list)
     left: list[str] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
 
 
 #: The space role's attributes that let it past every policy.
@@ -813,29 +996,70 @@ _PAST_THE_POLICIES = ("superuser", "bypassrls")
 
 
 def _public_rights(cur: Any, table: str) -> set[str]:
-    """The rights PUBLIC holds on *table* (every role, the space role too)."""
-    return {r[0] for r in _rows(
+    """The rights PUBLIC holds on *table* (every role, the space role too):
+    on the whole table, and on any of its columns (``column: PRIVILEGE``)."""
+    whole = {r[0] for r in _rows(
         cur, "SELECT a.privilege_type FROM pg_class c, aclexplode(c.relacl) a "
              "WHERE c.oid = to_regclass(%s) AND a.grantee = 0", (_quoted(table),))}
+    return whole | set(_column_rights(cur, table, public=True))
+
+
+def _space_role_grants_elsewhere(cur: Any, all_rules: dict[str, Rule]) -> list[tuple[str, str, str]]:
+    """What the space role was granted itself beyond the rules, as (kind,
+    schema, name): a relation that is not a rule's table, in any schema, and
+    the use of a schema other than ``public``. Kazma grants it neither (a
+    sequence's use, which ``apply`` grants for a rule's inserts, opens no
+    row and is not read)."""
+    if _role_row(cur) is None:
+        return []
+    rules_tables = sorted(all_rules)
+    relations = _rows(
+        cur, "SELECT 'relation' AS kind, n.nspname::text AS schema, c.relname::text AS name "
+             "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+             "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+             "AND NOT (n.nspname = 'public' AND c.relname = ANY(%s::text[])) "
+             "AND (EXISTS (SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee = "
+             "(SELECT oid FROM pg_roles WHERE rolname = %s)) "
+             "OR EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = c.oid "
+             "AND t.attacl IS NOT NULL AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s))) "
+             "ORDER BY 2, 3", (rules_tables, SPACE_ROLE, SPACE_ROLE))
+    schemas = _rows(
+        cur, "SELECT 'schema' AS kind, n.nspname::text AS schema, '' AS name FROM pg_namespace n, "
+             "aclexplode(n.nspacl) a WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') "
+             "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s) AND a.privilege_type = 'USAGE' "
+             "ORDER BY 2", (SPACE_ROLE,))
+    return [(str(k), str(s), str(n)) for k, s, n in relations + schemas]
 
 
 def remove_opening(url: str, *, vector_table: str | None = None, lock_timeout_ms: int = 300) -> Removed:
     """Take away, as the tables' owner, what opens a space's rows beyond the
-    rules and that Kazma can remove without losing anything of its own: a
-    policy on a table of the rules that is not Kazma's (a second permissive
-    policy widens every space's reading), the rights PUBLIC holds on such a
-    table, PUBLIC's or the space role's CREATE on the schema, and SUPERUSER
-    or BYPASSRLS on the space role. ``apply`` puts back only Kazma's own
-    pieces, so a look that ran ``apply`` alone said "put back" over a
-    planted ``USING (true)`` policy every 15 minutes (review H1).
+    rules and that Kazma can remove without losing anything of its own:
+
+    * a PERMISSIVE policy on a table of the rules that is not Kazma's and
+      applies to the space role (to PUBLIC, to it, or to a role it is a
+      member of) -- a second permissive policy widens every space's
+      reading; a RESTRICTIVE one, or one for other roles only, opens
+      nothing and is kept (an operator's hardening), said in ``kept``;
+    * the rights PUBLIC holds on such a table, on the whole table or on any
+      of its columns;
+    * what the space role was granted itself beyond the rules: a relation
+      that is not a rule's table, in any schema, or the use of a schema
+      other than ``public``;
+    * PUBLIC's or the space role's CREATE on the schema, and SUPERUSER or
+      BYPASSRLS on the space role.
+
+    ``apply`` puts back only Kazma's own pieces, so a look that ran
+    ``apply`` alone said "put back" over a planted ``USING (true)`` policy
+    every 15 minutes (review H1).
 
     Each change is its own short transaction (a table's under the schema
     lock, waiting at most *lock_timeout_ms*) and is said at WARNING. What
     the login may not change, or a table not taken in time, is in ``left``.
     The rest that ``check`` names -- views, SECURITY DEFINER functions,
-    default privileges, the role's other attributes and memberships -- may be
-    an operator's own: never dropped here, they stay findings. A driver error
-    other than a refusal or a lock wait (an outage) is raised."""
+    rewrite rules, triggers, default privileges, the role's other attributes
+    and memberships -- may be an operator's own: never dropped here, they
+    stay findings. A driver error other than a refusal or a lock wait (an
+    outage) is raised."""
     import psycopg
     from psycopg import sql
 
@@ -849,16 +1073,21 @@ def remove_opening(url: str, *, vector_table: str | None = None, lock_timeout_ms
             present = _present(cur, all_rules)
         for table in present:
             done: list[str] = []  # said once its transaction is committed
+            kept: list[str] = []
+            name = sql.Identifier("public", table)
             try:
                 with _table_transaction(conn, lock_timeout_ms) as cur:
-                    for policy in [p[0] for p in _policies(cur, table) if p[0] != POLICY]:
-                        cur.execute(sql.SQL("DROP POLICY {} ON {}").format(sql.Identifier(str(policy)),
-                                                                           sql.SQL(_quoted(table))))
-                        done.append(f"{table}: the policy {policy} (not Kazma's)")
+                    opening, other = _opening_policies(cur, table)
+                    for policy in opening:
+                        cur.execute(sql.SQL("DROP POLICY {} ON {}").format(sql.Identifier(policy), name))
+                        done.append(f"{table}: the policy {policy} (not Kazma's, and it widened a space's rows)")
+                    kept += [f"{table}: the policy {policy} (not Kazma's; it opens nothing to a space)"
+                             for policy in other]
                     public = _public_rights(cur, table)
                     if public:
-                        # Not the owner, a REVOKE only warns: read again.
-                        cur.execute(f"REVOKE ALL ON {_quoted(table)} FROM PUBLIC")
+                        # Not the owner, a REVOKE only warns: read again. A
+                        # table's REVOKE takes its columns' grants with it.
+                        cur.execute(sql.SQL("REVOKE ALL ON {} FROM PUBLIC").format(name))
                         if _public_rights(cur, table):
                             out.left.append(f"{table}: PUBLIC's rights (only the table's owner revokes them)")
                         else:
@@ -869,6 +1098,8 @@ def remove_opening(url: str, *, vector_table: str | None = None, lock_timeout_ms
                 out.left.append(f"{table}: {type(exc).__name__}")
                 continue
             out.removed += done
+            out.kept += kept
+        _take_away_grants(conn, all_rules, out, _refused)
         try:
             with conn.transaction(), conn.cursor() as cur:
                 if _role_row(cur) is not None and _one(
@@ -902,7 +1133,40 @@ def remove_opening(url: str, *, vector_table: str | None = None, lock_timeout_ms
         logger.warning("[row_security] removed as the owner, it opened a space's rows: %s", line)
     for line in out.left:
         logger.warning("[row_security] could not remove what opens a space's rows: %s", line)
+    for line in out.kept:
+        logger.info("[row_security] kept, it opens nothing to a space: %s", line)
     return out
+
+
+def _take_away_grants(conn: Any, all_rules: dict[str, Rule], out: Removed, refused: Any) -> None:
+    """The space role's own grants beyond the rules (:func:`_space_role_grants_elsewhere`),
+    each revoked in its own transaction and read again: a REVOKE by a login
+    that does not own the object only warns."""
+    import psycopg
+    from psycopg import sql
+
+    with conn.transaction(), conn.cursor() as cur:
+        found = _space_role_grants_elsewhere(cur, all_rules)
+    role = sql.Identifier(SPACE_ROLE)
+    for kind, schema, name in found:
+        what = f"schema {schema}: its use" if kind == "schema" else f"{schema}.{name}: its rights"
+        try:
+            with conn.transaction(), conn.cursor() as cur:
+                if kind == "schema":
+                    cur.execute(sql.SQL("REVOKE USAGE ON SCHEMA {} FROM {}").format(sql.Identifier(schema), role))
+                else:
+                    cur.execute(sql.SQL("REVOKE ALL ON {} FROM {}").format(sql.Identifier(schema, name), role))
+                still = any((k, s, n) == (kind, schema, name)
+                            for k, s, n in _space_role_grants_elsewhere(cur, all_rules))
+        except psycopg.Error as exc:
+            if not refused(exc):
+                raise
+            out.left.append(f"{what} for {SPACE_ROLE} ({type(exc).__name__})")
+            continue
+        if still:
+            out.left.append(f"{what} for {SPACE_ROLE} (only its owner revokes them)")
+        else:
+            out.removed.append(f"{what} for {SPACE_ROLE} (never one of the rules')")
 
 
 # ── the checkpoints' backfill (S4-01 step 4, design 7.3) ────────────────
@@ -1173,6 +1437,24 @@ def _raises_unset(conn: Any, sql: str) -> bool:
     return False
 
 
+def _names_resolve_to_rules(conn: Any, tables: list[str]) -> list[str]:
+    """On a space connection, each rule's table named as Kazma's statements
+    name it -- with no schema -- is ``public``'s: its search path is the
+    pinned one (:data:`PINNED_OPTIONS`), and no other schema's view or table
+    of that name answers in its place (S4-01 step 6 review)."""
+    failed: list[str] = []
+    with conn.cursor() as cur:
+        path = _one(cur, "SELECT current_setting('search_path')")
+        if str(path).strip() != "public":
+            failed.append(f"the space connection's search path is {path!r}, not the pinned 'public'")
+        for table in tables:
+            bare = '"' + table.replace('"', '""') + '"'
+            if not _one(cur, "SELECT to_regclass(%s) IS NOT DISTINCT FROM to_regclass(%s)", (bare, _quoted(table))):
+                failed.append(f"{table}: named with no schema, it is not public.{table} on the space connection")
+    conn.rollback()
+    return failed
+
+
 def _space_checks(conn: Any, owner_counts: dict[str, int], all_rules: dict[str, Rule]) -> list[str]:
     import psycopg
 
@@ -1185,6 +1467,7 @@ def _space_checks(conn: Any, owner_counts: dict[str, int], all_rules: dict[str, 
                 "would leave every row open"]
     if not _raises_unset(conn, f"SELECT {SPACE_FUNCTION}()"):
         failed.append(f"{SPACE_FUNCTION}() answers with no space set")
+    failed += _names_resolve_to_rules(conn, list(owner_counts))
     for table, count in owner_counts.items():
         rule = all_rules[table]
         q = _quoted(table)

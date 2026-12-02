@@ -499,6 +499,15 @@ def list_accounts() -> list[dict[str, Any]]:
     )
 
 
+def accounts_besides_owner() -> list[dict[str, Any]]:
+    """Every account but the owner's, by name: the one answer to "has
+    anyone besides the owner an account here" (the second lock, the
+    preconditions, the switch, the boot guard, sign-in, the backup's plain
+    copy). Raises :class:`IdentityUnavailable` when the store cannot answer:
+    each caller says what unknown means for it, never "nobody". Blocking."""
+    return [account_ for account_ in list_accounts() if account_.get("id") != OWNER_ACCOUNT_ID]
+
+
 def spaces_of(account_id: str) -> list[dict[str, Any]]:
     """The spaces an account is a member of, its personal space first; each
     carries ``role``, the account's role in it."""

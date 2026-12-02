@@ -20,19 +20,31 @@
   changes made by hand open a space's rows to the others until then: row
   security switched off, a second policy that lets more through, rights
   given to PUBLIC, or BYPASSRLS on the role. Kazma puts its own rules back,
-  removes as the tables' owner a policy that is not its own, PUBLIC's
-  rights and the role's BYPASSRLS, and reads the rules again. Only a clean
-  reading is said as put back. Anything still there (a view, a SECURITY
-  DEFINER function, a right only a superuser can take away) is an alert and
-  an open problem that names it. A problem never disarms the lock. While
-  the database is away the check waits, and the outage is said as an
-  outage.
+  removes as the tables' owner a policy that is not its own and lets the
+  role see more, PUBLIC's rights on a table or its columns, rights the role
+  was given beyond its rules and the role's BYPASSRLS, and reads the rules
+  again. A policy that only narrows what is seen is kept. The rules it
+  reads include rights on single columns, what Kazma's own policy calls,
+  rewrite rules and triggers on its tables, and what the role can reach in
+  other schemas. Only a clean reading is said as put back. Anything still
+  there (a view, a SECURITY DEFINER function, a rewrite rule, a right only a
+  superuser can take away) is an alert and an open problem that names it. A
+  problem never disarms the lock. While the database is away the check
+  waits, and the outage is said as an outage.
+- Each space connection fixes where its names point when it signs in (the
+  schema `public` only, no space until a statement sets one), whatever the
+  database's or the login's own defaults say.
 - A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
   Spaces is on with people besides the owner, is an alert and an open
-  problem, never a silent "off".
+  problem, never a silent "off". So is a start that cannot read either; it
+  is read again within 15 minutes.
+- With Spaces on, listing or clearing the chats' saved states with no
+  space named is refused, and Kazma's start-up scan of interrupted turns
+  reads every space's chats, not only the owner's.
 - When People refuses a new account, the page now lists what it waits for,
   in English or Arabic, instead of only pointing to
-  `kazma spaces migrate --check`. The check says "stale" when what it reads
+  `kazma spaces migrate --check`; the Dashboard's open problem for the lock
+  says why in the page's language too. The check says "stale" when what it reads
   was kept by a Kazma that is no longer running.
 - The proof now also compares memory's copies on that database with the
   memories they copy. A copy kept under another space, or a memory kept

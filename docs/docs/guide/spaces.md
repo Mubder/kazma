@@ -394,19 +394,29 @@ While it is armed:
   off, a second policy that lets more through, rights given to PUBLIC, or
   BYPASSRLS on the role. Kazma puts its own rules back, removes as the
   tables' owner what opens rows and is safe to remove (a policy that is not
-  Kazma's on its tables, PUBLIC's rights, the role's BYPASSRLS), and reads
-  the rules again. Only a clean reading is said as "Spaces' second lock's
-  rules were put back". Anything still there (a view, a SECURITY DEFINER
-  function, a right only a superuser can take away) is the alert "Spaces'
-  second lock is not in place" and an open problem, naming each. A problem
-  never disarms the lock. While Kazma's database is away, the check waits:
-  the outage is said as the outage.
+  Kazma's on its tables and lets the role see more, PUBLIC's rights on a
+  table or its columns, rights the role was given beyond its rules, the
+  role's BYPASSRLS), and reads the rules again. A policy that only narrows
+  (RESTRICTIVE) or is for other roles is kept: it opens nothing. Only a
+  clean reading is said as "Spaces' second lock's rules were put back".
+  Anything still there (a view, a SECURITY DEFINER function, a rewrite
+  rule or a trigger on Kazma's tables that is not Kazma's, a right only a
+  superuser can take away) is the alert "Spaces' second lock is not in
+  place" and an open problem, naming each. A problem never disarms the
+  lock. While Kazma's database is away, the check waits: the outage is said
+  as the outage.
+- **Each space connection fixes where its names point** when it signs in:
+  the schema `public` only, and no space until a statement sets one. A
+  database's or a login's own defaults (`ALTER DATABASE ... SET`) do not
+  change that.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
 
 A start without `KAZMA_PG_ROW_SECURITY` is not silent either: when the
 start before was armed, or Spaces is on with people besides you, the alert
-"Spaces' second lock is not armed" and an open problem say so.
+"Spaces' second lock is not armed" and an open problem say so. When Kazma
+cannot read either at that start (its settings database not answering yet),
+it says that too, and reads them again within 15 minutes.
 
 To disarm it, remove the line from `.env` (or set it to `0`) and reload.
 To take it out for good, run `deploy/postgres/kazma_space_role_remove.sql`
