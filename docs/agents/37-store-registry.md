@@ -158,7 +158,13 @@ location rule, migration exporter, importer) — the bundle silently left
   writer to its path missed `w = open`, a loop over a list, a lambda,
   `getattr(nt, 'remove')`). A folder holding the install may not be moved or
   deleted. Reading `tests/data.csv` and writing `out.txt`, and
-  `names.remove('tests')`, run. The runner's import blocklist also holds what
+  `names.remove('tests')`, run. Under default deny a missed writer is a
+  trusted one, so the gate calls every name the check trusts (readers, pure
+  and carrying calls, path makers, listers, copy sources, openers in their
+  own mode) found in the standard library's path modules, numpy and pandas
+  on a probe file, in a child with an audit hook: the interpreter's own
+  events, not the check's tables, say whether it wrote the probe or started
+  a process (M1; control: trusting `replace` and `remove`). The runner's import blocklist also holds what
   the blocked modules are built on (H2: `nt`, `_winapi`, `_io`,
   `_posixsubprocess`, the path modules, `glob`; gate: every private or system
   module a blocked module imports is blocked or in

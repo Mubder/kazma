@@ -1504,6 +1504,137 @@ def test_the_maintenance_pass_looks_at_the_install():
     assert ("install changes", wb._check_install_changes) in wb._MAINTENANCE_SWEEPS
 
 
+#: The modules whose functions a snippet hands paths to, probed for every
+#: name the text check trusts (a library not installed is skipped).
+_PROBED_MODULES = ("os", "os.path", "shutil", "glob", "fnmatch", "linecache", "mimetypes",
+                   "filecmp", "zipfile", "tarfile", "gzip", "bz2", "lzma", "codecs", "io", "json",
+                   "re", "textwrap", "logging", "csv", "tokenize", "configparser",
+                   "xml.etree.ElementTree", "ast", "pathlib", "copy", "itertools", "collections",
+                   "numpy", "pandas", "PIL.Image", "matplotlib.pyplot")
+
+_PROBE_CHILD = r'''
+import importlib, inspect, itertools, json, os, sys
+from pathlib import Path
+
+folder, trusted, skip, writes = Path(sys.argv[1]), set(json.loads(sys.argv[2])), json.loads(sys.argv[3]), json.loads(sys.argv[4])
+probe = folder / "probe.txt"
+probe.write_text("a,b\n1,2\n", encoding="utf-8")
+mark = os.path.normcase(os.path.realpath(probe))
+modules = {}
+for name in json.loads(sys.argv[5]):
+    try:
+        modules[name] = importlib.import_module(name)
+    except Exception:
+        pass
+
+class Wrote(Exception):
+    pass
+
+def names_probe(value):
+    try:
+        text = os.fsdecode(os.fspath(value))
+    except TypeError:
+        return False
+    return os.path.normcase(os.path.realpath(text)) == mark
+
+def hook(event, args):
+    if event == "open":
+        flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+        mode = args[1] if len(args) > 1 else None
+        writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC))
+        writing = writing or (isinstance(mode, str) and any(c in mode for c in "wax+"))
+        if writing and names_probe(args[0]):
+            raise Wrote(event)
+    elif event in writes:
+        if any(i < len(args) and names_probe(args[i]) for i in writes[event]):
+            raise Wrote(event)
+    elif event in ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn",
+                   "os.startfile", "_winapi.CreateProcess"):
+        raise Wrote(event)
+
+sys.addaudithook(hook)
+found = []
+
+def drain(result):
+    if inspect.isgenerator(result) or hasattr(result, "__next__"):
+        try:
+            list(itertools.islice(result, 20))
+        except Wrote:
+            raise
+        except Exception:
+            pass
+
+def call(label, fn, *args):
+    try:
+        drain(fn(*args))
+    except Wrote as exc:
+        found.append(f"{label}: {exc}")
+    except BaseException:
+        pass
+
+for module_name, module in modules.items():
+    for name in sorted(trusted & set(dir(module))):
+        if [module_name.rsplit(".", 1)[-1], name] in skip:
+            continue
+        fn = getattr(module, name)
+        if callable(fn):
+            call(f"{module_name}.{name}", fn, str(probe))
+            call(f"{module_name}.{name}", fn, str(probe), str(folder / "other.txt"))
+for name in sorted(trusted & set(dir(Path))):
+    attr = getattr(Path(probe), name)
+    if callable(attr):
+        call(f"Path.{name}", attr)
+print(json.dumps(found))
+'''
+
+
+def _trusted_names() -> set[str]:
+    """Every call name the text check lets a path in the install reach."""
+    from kazma_core.safety import python_writes as pw
+
+    openers = {name for name, mode in pw.MODE_OPENERS.items()
+               if not set(mode.split(":")[0]) & set("waxcn+")}
+    return (set(pw.PATH_READERS) | set(pw.PURE_CALLS) | set(pw.CARRYING_CALLS)
+            | set(pw.PATH_MAKERS) | set(pw._LISTERS) | set(pw.COPY_SOURCES) | openers)
+
+
+def _trusted_that_write(trusted: set[str], folder: Path) -> list[str]:
+    """Each trusted name, called on a probe file in a child process with an
+    audit hook, that writes the probe or starts a process: the events say."""
+    import json
+
+    from kazma_core.safety import install_guard
+    from kazma_core.safety import python_writes as pw
+
+    skip = [[module, "open"] for module in sorted(pw._OPENS_TO_WRITE | pw._OPENS_WITH_FLAGS)]
+    done = subprocess.run(
+        [sys.executable, "-c", _PROBE_CHILD, str(folder), json.dumps(sorted(trusted)),
+         json.dumps(skip), json.dumps({k: list(v) for k, v in install_guard.WRITE_EVENTS.items()}),
+         json.dumps(_PROBED_MODULES)],
+        capture_output=True, text=True, timeout=600, cwd=folder,
+        env={**os.environ, "MPLBACKEND": "Agg"})
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_no_name_the_text_check_trusts_writes(tmp_path):
+    """Gate (M1): the text check is default deny, so a writer it misses is a
+    writer it trusts. Every trusted name (readers, pure and carrying calls,
+    path makers, listers, copy sources, openers in their own mode) found in
+    the modules a snippet hands paths to is called on a probe file: the
+    standard library's own audit events, not this module's tables, say
+    whether it wrote the probe or started a process. None may."""
+    assert _trusted_that_write(_trusted_names(), tmp_path) == []
+
+
+def test_the_trusted_name_gate_sees_a_writer_trusted(tmp_path):
+    """Negative control: trusting ``replace`` and ``remove`` (os.replace moves
+    the probe, os.remove deletes it) is caught by their events."""
+    found = _trusted_that_write(_trusted_names() | {"replace", "remove"}, tmp_path)
+    assert any(f.startswith("os.replace:") for f in found), found
+    assert any(f.startswith("os.remove:") for f in found), found
+
+
 # ── python_exec's import blocklist ────────────────────────────────────────
 
 #: Modules the review found a snippet could import to reach what the
