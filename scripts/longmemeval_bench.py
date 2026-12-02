@@ -1122,6 +1122,9 @@ class SpendCap:
         self.stop, self.usd, self.calls, self.reserved = stop, 0.0, 0, 0.0
         #: Requests never sent: their worst case would have passed the stop.
         self.refused = 0
+        #: Refused requests that were no model call (a hub check, telemetry):
+        #: logged, and the run goes on.
+        self.refused_other = 0
         #: Requests that cost more than their reservation: the run stops.
         self.overruns = 0
         self._lock = threading.Lock()
@@ -1269,11 +1272,16 @@ def add_spend_cap(parser: argparse.ArgumentParser) -> None:
 
 
 def open_spend_cap(stop: float | None, models: list[str | None]) -> bool:
-    """Set the run's cap; False (said) when a named model has no price.
-    A capped run also guards the whole process (``bench_spend.guard_process``):
-    a request no spend transport reserved is never sent, whatever client
-    sends it."""
+    """Set the run's cap; False (said) with no stop, or when a named model
+    has no price. Every command that calls a model opens one: unpriced and
+    uncapped means unrun (the third review). A capped run also guards the
+    whole process (``bench_spend.guard_process``): a request no spend
+    transport reserved is never sent, whatever client sends it."""
     SPEND.__init__(stop)
+    if stop is None:
+        print("this command calls a model: --stop-usd is required (a paid run always has a hard stop)",
+              file=sys.stderr)
+        return False
     why = SPEND.check(models)
     if why:
         print(why, file=sys.stderr)
@@ -1288,7 +1296,8 @@ def say_spend() -> dict[str, Any]:
     (and why), what it spent, at list prices from each request's usage."""
     out = {"calls_priced": SPEND.calls, "usd_list_price": round(SPEND.usd, 4), "stop_usd": SPEND.stop,
            "stop": "hard: each request reserved its worst case before it was sent",
-           "stopped": SPEND.stopped, "refused": SPEND.refused, "overruns": SPEND.overruns}
+           "stopped": SPEND.stopped, "refused": SPEND.refused, "overruns": SPEND.overruns,
+           "refused_not_model_calls": SPEND.refused_other}
     print(f"spend this run: ${SPEND.usd:.2f} over {SPEND.calls} priced calls at list prices"
           + (f" (hard stop ${SPEND.stop:.2f})" if SPEND.stop is not None else "")
           + (f"; STOPPED ({SPEND.refused} refused, {SPEND.overruns} over their reservation)"
@@ -2298,11 +2307,14 @@ def _lacking_verdicts(cache: dict[str, Any], run: dict[str, Any], model: str) ->
 
 
 def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, judge2: str | None, base_url: str,
-               key_env: str, workers: int, provider: str = "") -> int:
+               key_env: str, workers: int, provider: str = "", stop_usd: float | None = None) -> int:
     """Ask the named judges for the verdicts a run's cache lacks, on the
     answers it already holds: no reader is asked and no history rebuilt (a
     judge added to a run after it was answered)."""
     from concurrent.futures import ThreadPoolExecutor
+
+    if not open_spend_cap(stop_usd, [judge_model, judge2]):
+        return 2
 
     endpoint = open_endpoint(provider=provider, base_url=base_url, key_env=key_env, model=judge_model)
     if endpoint is None:
@@ -2811,10 +2823,12 @@ def _save_translations(path: Path, held: dict[str, Any]) -> None:
 
 
 def _cmd_translate(data: Path, model: str, base_url: str, workers: int, key_env: str = "DEEPSEEK_API_KEY",
-                   provider: str = "") -> int:
+                   provider: str = "", stop_usd: float | None = None) -> int:
     """Translate the parallel set. ``--model`` and ``--base-url`` name the
     provider: Qwen (qwen3.7-plus) turns thinking off with ``enable_thinking``.
     A cached question or session is not asked again."""
+    if not open_spend_cap(stop_usd, [model]):
+        return 2
     endpoint = open_endpoint(provider=provider, base_url=base_url, key_env=key_env, model=model)
     if endpoint is None:
         return 2
@@ -3785,6 +3799,7 @@ def main(argv: list[str] | None = None) -> int:
     judge_p.add_argument("--key-env", default="DEEPSEEK_API_KEY")
     add_bench_provider(judge_p)
     judge_p.add_argument("--workers", type=int, default=4)
+    add_spend_cap(judge_p)
     size_p = sub.add_parser(
         "size", help="count LongMemEval-M's rounds and tokens and estimate the embedding; retrieve and answer nothing")
     size_p.add_argument("--data", required=True, type=Path, help="the folder LongMemEval was downloaded into")
@@ -3821,6 +3836,8 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--blocks", action="append", default=[], metavar="NAME=FILE",
                            help="each question's block from another checkout (scripts/longmemeval_blocks.py), "
                                 "answered as condition NAME")
+        if name == "translate":
+            add_spend_cap(s)
         if name in ("answer", "translate"):
             s.add_argument("--model", default="deepseek-flash",
                            help="qwen3.7-plus on a Qwen --base-url (thinking off via enable_thinking); "
@@ -3847,7 +3864,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_rejudge(args.answers, args.cache, args.judge, args.judge2)
     if args.cmd == "judge":
         return _cmd_judge(args.data, args.answers, args.cache, args.judge, args.judge2, args.base_url,
-                          args.key_env, args.workers, args.provider)
+                          args.key_env, args.workers, args.provider, stop_usd=args.stop_usd)
     if args.cmd == "size":
         return _cmd_size(args.data, args.sample)
     if args.cmd == "sample":
@@ -3867,7 +3884,8 @@ def main(argv: list[str] | None = None) -> int:
                            judge_model=args.judge, key_env=args.key_env, blocks=blocks, ids=args.ids,
                            written=args.written, provider=args.provider, stop_usd=args.stop_usd)
     if args.cmd == "translate":
-        return _cmd_translate(args.data, args.model, args.base_url, args.workers, args.key_env, args.provider)
+        return _cmd_translate(args.data, args.model, args.base_url, args.workers, args.key_env, args.provider,
+                              stop_usd=args.stop_usd)
     if args.cmd == "parallel":
         return _cmd_parallel(args.data)
     return _cmd_retrieve(args.data, args.limit, args.split, args.look, args.rerank, args.out)

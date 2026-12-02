@@ -1102,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
             bench.add_spend_cap(command)
     args = parser.parse_args(argv)
     if args.cmd == "extract":
-        pilot.check_spend_args(parser.error, args.prices, args.stop_usd)
+        pilot.check_spend_args(parser.error, args.prices, args.stop_usd, calls_model=not args.replay)
     if args.cmd == "answer" and not args.no_probe and args.stop_usd is None:
         parser.error("answer asks a model: --stop-usd is required (a paid run always has a hard stop)")
     return {"check": _cmd_check, "extract": _cmd_extract, "answer": _cmd_answer}[args.cmd](args)

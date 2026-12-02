@@ -120,7 +120,8 @@ def test_a_prefixed_model_name_is_priced_and_held(m):
 def test_a_model_with_no_price_is_refused_in_a_capped_run(m):
     """A model the list has no price for is refused before it is sent; a
     priced model whose thinking is not known to stay inside its limit is
-    refused too. Control: with no stop it is sent (and counted at $0, said)."""
+    refused too. And with no stop nothing is sent, priced or not (the third
+    review: unpriced and uncapped means unrun)."""
     sent: list[httpx.Request] = []
     stand_in = httpx.MockTransport(lambda request: (sent.append(request), _answer("x", _full_usage(request)))[1])
     cap = m.lme.SpendCap(stop=1.0)
@@ -139,8 +140,10 @@ def test_a_model_with_no_price_is_refused_in_a_capped_run(m):
     assert sent == []
 
     free = m.lme.SpendCap()
-    assert asyncio.run(_post(m.lme.bench_spend.AsyncSpendTransport(stand_in, free), _body("some-unpriced-model"))) == 200
-    assert len(sent) == 1
+    for model in ("some-unpriced-model", MODEL):
+        with pytest.raises(httpx.ConnectError):
+            asyncio.run(_post(m.lme.bench_spend.AsyncSpendTransport(stand_in, free), _body(model)))
+    assert sent == []
 
 
 def test_a_writes_prices_hold_only_for_its_own_model(m, tmp_path):

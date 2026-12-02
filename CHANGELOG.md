@@ -16,6 +16,10 @@
   process). A run its stop ended is written apart as `*_stopped.json`,
   exits 3, and is refused by the benchmarks page. A request that cost more
   than its reservation stops the run.
+- Every benchmark command that calls a model needs `--stop-usd`, and each
+  request is priced at its own model's list price (`--prices` can only
+  raise one). A local gateway is refused whatever its path; a refused hub
+  check no longer stops a run.
 
 ## The background bound's review fixes (2026-12-03)
 

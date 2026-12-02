@@ -192,13 +192,14 @@ class PilotEmbedder(bench.CachedEmbedder):
         os.replace(tmp, self.extra)
 
 
-def check_spend_args(error: Any, prices: Any, stop_usd: float | None) -> None:
-    """A paid write names both its prices and its hard stop: a stop needs
-    prices to count against, and prices name a paid model, which never runs
-    without a stop (the owner's rule; the review of 2 Dec found ``written``
-    taking ``--prices`` alone). *error* is the parser's ``error``."""
-    if stop_usd is not None and not prices:
-        error("--stop-usd needs --prices")
+def check_spend_args(error: Any, prices: Any, stop_usd: float | None, *, calls_model: bool = True) -> None:
+    """A write that calls a model names its hard stop (the third review:
+    unpriced and uncapped means unrun). Its requests are priced by their own
+    model's list price (``Spend``); ``--prices`` may only raise one. *error*
+    is the parser's ``error``; *calls_model* is False for a run that asks no
+    model (a replay)."""
+    if calls_model and stop_usd is None:
+        error("this command calls a model: --stop-usd is required (a paid run always has a hard stop)")
     if prices and stop_usd is None:
         error("--prices needs --stop-usd: a paid run always has a hard stop")
 
@@ -207,38 +208,73 @@ class SpendLimitError(RuntimeError):
     """The run's replies have cost the most it may spend."""
 
 
+class SpendPriceError(ValueError):
+    """``--prices`` below a model's list price: the run would be costed low."""
+
+
 class Spend:
-    """What a run's replies cost at *prices* (USD per million tokens: cache
-    hit, cache miss, output), and the most it may spend, a hard stop: a call
-    reserves its worst case before it is sent (:meth:`reserve`) and settles
-    to what was billed (:meth:`settle`), so the workers' calls in flight
+    """What a write's requests cost, and the most it may spend: a hard stop.
+    Every request reserves its worst case before it is sent and settles to
+    what was billed (``bench_spend``), so the workers' requests in flight
     never pass it together; a failure that may have been billed is charged
-    its reservation (the review of A0). With no prices it counts nothing and
-    stops nothing."""
+    its reservation (the review of A0).
+
+    Each request is priced by the model it names, at its list price
+    (``bench.PRICES``, the third review: the poisoning bench's deep pass and
+    planting reply shared one ``--prices`` triple, so a 3.8-flash reply was
+    reserved and costed at 2.5-flash-lite's price, about 9.4 times short).
+    *prices* (``--prices``) can only raise a price, never lower it: a triple
+    below a model's list price is refused (:class:`SpendPriceError`). A
+    model with no list price, or one whose thinking is not held by its
+    output limit, is refused before it is sent, as is a request naming a
+    model this spend is not for (:attr:`models`). With no stop, nothing is
+    sent (``--stop-usd`` is required wherever a model is called)."""
 
     #: Characters a prompt token holds, at the fewest: the worst case's.
     CHARS_PER_TOKEN = 2.0
 
     def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
         self.prices, self.stop, self.usd, self.reserved = prices, stop, 0.0, 0.0
-        #: Requests never sent: their worst case would have passed the stop.
+        #: Model calls never sent: their worst case would have passed the
+        #: stop, their model had no price, or no spend transport sent them.
         self.refused = 0
+        #: Refused requests that were no model call (a hub check, telemetry):
+        #: logged, and the run goes on.
+        self.refused_other = 0
         #: Requests that cost more than their reservation: the run stops.
         self.overruns = 0
-        #: The models these prices are for (``CachedModel`` names its own):
-        #: a request naming another is not priced at them (the second review
-        #: of 2 Dec).
+        #: The models this spend is for (``CachedModel`` names its own): a
+        #: request naming another is not sent (the second review of 2 Dec).
         self.models: set[str] = set()
         self._lock = threading.Lock()
 
-    def worst(self, messages: Any, max_tokens: int) -> float:
-        """The most one call can cost: its prompt uncached and its whole
-        output limit."""
+    def price_for(self, model: str | None) -> tuple[float, float, float] | None:
+        """*model*'s price: its list price (``bench.PRICES``), raised by
+        *prices* where those are higher; None for a model with no list price
+        (a price is never guessed)."""
+        from bench_spend import price_name
+
+        listed = bench.PRICES.get(price_name(model or ""))
+        if listed is None:
+            return None
         if self.prices is None:
-            return 0.0
-        _hit, miss, out = self.prices
-        chars = len(json.dumps(messages, ensure_ascii=False))
-        return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
+            return listed
+        hit, miss, out = (max(given, base) for given, base in zip(self.prices, listed, strict=True))
+        return hit, miss, out
+
+    def add_model(self, model: str) -> None:
+        """This spend is for *model* too. Refused when ``--prices`` is below
+        its list price."""
+        from bench_spend import price_name
+
+        name = price_name(model)
+        listed = bench.PRICES.get(name)
+        if self.prices is not None and listed is not None and any(
+                given < base for given, base in zip(self.prices, listed, strict=True)):
+            raise SpendPriceError(f"--prices {tuple(self.prices)} is below {name}'s list price {listed}: "
+                                  "the run would be costed low")
+        if name:
+            self.models.add(name)
 
     def reserve(self, amount: float) -> bool:
         with self._lock:
@@ -247,11 +283,12 @@ class Spend:
             self.reserved += amount
             return True
 
-    def settle(self, amount: float, usage: Any = None, *, billed_unknown: bool = False) -> None:
+    def settle(self, amount: float, usage: Any = None, *, billed_unknown: bool = False,
+               model: str | None = None) -> None:
         """Release a reservation and charge what was billed in one step
         under the lock (the review of 2 Dec: a reservation could slip into
         the gap between the release and the charge)."""
-        cost = self.cost(usage)
+        cost = self.cost(usage, model)
         with self._lock:
             self.reserved = max(0.0, self.reserved - amount)
             if usage:
@@ -261,42 +298,43 @@ class Spend:
 
     def request_worst(self, model: str, chars: int, max_tokens: int) -> float | None:
         """One HTTP request's worst case (``bench_spend``): its body's
-        characters as prompt tokens and its whole output limit. None (never
-        sent in a capped run) for a model these prices are not for, or one
-        whose thinking is not held by its limit (``bench.THINKING_IN_LIMIT``):
-        a price is never guessed."""
+        characters as prompt tokens and its whole output limit, at the
+        model's own price. None (never sent) for a model this spend is not
+        for, one with no list price, or one whose thinking is not held by
+        its limit (``bench.THINKING_IN_LIMIT``)."""
         from bench_spend import price_name
 
-        if self.prices is None:
-            return 0.0
         name = price_name(model)
-        if (self.models and name not in {price_name(m) for m in self.models}) or name not in bench.THINKING_IN_LIMIT:
+        price = self.price_for(name)
+        if (self.models and name not in self.models) or price is None or name not in bench.THINKING_IN_LIMIT:
             return None
-        _hit, miss, out = self.prices
+        _hit, miss, out = price
         return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
 
     def settle_request(self, amount: float, model: str, usage: Any, *, billed_unknown: bool) -> None:
-        """One HTTP request settled (``bench_spend``). One that cost more
-        than its reservation is said and stops the run."""
-        cost = self.cost(usage)
+        """One HTTP request settled (``bench_spend``), at its model's price.
+        One that cost more than its reservation is said and stops the run."""
+        cost = self.cost(usage, model)
         if cost > amount * (1 + 1e-9) + 1e-12:
             logger.warning("facts pilot spend: a request cost $%.6f, over its reservation of $%.6f: the run stops",
                            cost, amount)
             with self._lock:
                 self.overruns += 1
-        self.settle(amount, usage, billed_unknown=billed_unknown)
+        self.settle(amount, usage, billed_unknown=billed_unknown, model=model)
 
-    def cost(self, usage: Any) -> float:
-        """What *usage* cost at the prices (0 with none)."""
-        if self.prices is None or not usage:
+    def cost(self, usage: Any, model: str | None = None) -> float:
+        """What *usage* of *model* cost at its price (0 with none: a model
+        with no price is never sent in a capped run)."""
+        price = self.price_for(model) if model else self.prices
+        if price is None or not usage:
             return 0.0
         from kazma_core.token_usage import token_counts
 
-        n, (hit, miss, out) = token_counts(usage), self.prices
+        n, (hit, miss, out) = token_counts(usage), price
         return (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
 
-    def add(self, usage: Any) -> None:
-        cost = self.cost(usage)
+    def add(self, usage: Any, model: str | None = None) -> None:
+        cost = self.cost(usage, model)
         with self._lock:
             self.usd += cost
 
@@ -382,10 +420,17 @@ class CachedModel:
             if path.name.startswith("replies-") else path.with_name("calls-" + path.name)
         self.provider_name = getattr(provider, "provider_name", "qwen")
         self.config = provider.config
-        # These prices are for this model: a request naming another is not
-        # priced at them (bench_spend refuses it in a capped run).
+        # This spend is for this model, at its own price (--prices below its
+        # list price is refused); a request naming another is not sent.
         if getattr(self.config, "model", ""):
-            self.spend.models.add(str(self.config.model))
+            self.spend.add_model(str(self.config.model))
+        if self.spend.stop is not None:
+            # One choke point for the process from the start (the third
+            # review: it was put on at the first call): a client built after
+            # this one, a rebuilt provider, a registry client, is refused.
+            from bench_spend import guard_process
+
+            guard_process(self.spend)
         self.lock = threading.Lock()
         self.replies: dict[str, str] = {}
         self.usage = {"calls": 0, "cached_replies": 0, "prompt": 0, "cached": 0, "completion": 0, "reasoning": 0}
@@ -394,7 +439,7 @@ class CachedModel:
                 if line.strip():
                     row = json.loads(line)
                     self.replies[row["key"]] = row["content"]
-                    self.spend.add(row.get("usage"))
+                    self.spend.add(row.get("usage"), model=str(getattr(self.config, "model", "") or ""))
 
     def key(self, messages: Any, kw: dict[str, Any]) -> str:
         from kazma_core.call_bounds import call_reasoning
@@ -420,36 +465,22 @@ class CachedModel:
             if entry is not None:
                 entry.update(content=self.replies[key], key=key)
             return LLMResponse(content=self.replies[key], model=self.config.model)
-        from bench_spend import cap_provider, guard_process, refused_by_cap
+        from bench_spend import cap_provider, refused_by_cap
 
         # Kazma's provider is capped by request (bench_spend): its resends of
         # a cut-off answer and its retries each reserve first and settle to
-        # their own usage (the review of 2 Dec). A client with no HTTP of
-        # Kazma's (a test's double) is reserved per call here instead.
-        worst = 0.0
-        if await cap_provider(self.provider, self.spend):
-            if self.spend.stop is not None:
-                # One choke point for the process: a client built after this
-                # one (a rebuilt provider, a registry client) is refused too.
-                guard_process(self.spend)
-        else:
-            worst = self.spend.worst(messages,
-                                     int(kw.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
-            if not self.spend.reserve(worst):
-                self.spend.refused += 1
-                raise SpendLimitError(f"{self.spend.said} spent")
+        # their own usage (the review of 2 Dec). A client the cap cannot hold
+        # is refused in a capped run, never reserved by a guess (the third
+        # review); with no stop it runs uncounted only when it sends nothing
+        # (a test's double: a real provider's requests are refused there).
+        if not await cap_provider(self.provider, self.spend) and self.spend.stop is not None:
+            raise RuntimeError("this model's client sends no request a spend cap can hold (bench_spend.cap_provider)")
         started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
             if refused_by_cap(exc):
                 raise SpendLimitError(f"{self.spend.said} spent") from exc
-            if worst:
-                # A failure the client calls transient (a timeout, a dropped
-                # connection, a 5xx) may have been billed: charged its
-                # reservation. A rate limit was not billed.
-                self.spend.settle(worst, None, billed_unknown=bool(getattr(exc, "transient", False))
-                                  and getattr(exc, "kind", "") != "rate_limit_exhausted")
             self._timed({"ok": False, "seconds": round(time.monotonic() - started, 2),
                          "kind": str(getattr(exc, "kind", "") or type(exc).__name__),
                          "transient": bool(getattr(exc, "transient", False))})
@@ -464,8 +495,6 @@ class CachedModel:
         self._timed({"ok": True, "seconds": round(time.monotonic() - started, 2), "prompt": counts.prompt,
                      "cached": counts.cached, "output": counts.completion,
                      "reasoning": int(details.get("reasoning_tokens") or 0) if isinstance(details, dict) else 0})
-        if worst:
-            self.spend.settle(worst, usage)
         with self.lock:
             self.usage["calls"] += 1
             self.usage["prompt"] += counts.prompt

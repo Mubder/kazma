@@ -355,11 +355,12 @@ def test_the_result_names_the_prompts_and_holds_no_dataset_text(beam):
 def test_extract_without_a_key_does_not_start(beam, tmp_path, monkeypatch):
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     assert beam.main(["extract", "--data", str(tmp_path), "--tier", "100K",
-                      "--base-url", "http://127.0.0.1"]) == 2
+                      "--base-url", "http://127.0.0.1", "--stop-usd", "1"]) == 2
     assert not (tmp_path / "cache").exists()
+    # A write calls a model: with no stop it is refused before anything
+    # (the third review: unpriced and uncapped means unrun).
     with pytest.raises(SystemExit):
-        beam.main(["extract", "--data", str(tmp_path), "--tier", "100K",
-                   "--base-url", "http://127.0.0.1", "--stop-usd", "1"])
+        beam.main(["extract", "--data", str(tmp_path), "--tier", "100K", "--base-url", "http://127.0.0.1"])
 
 
 def _home() -> dict:

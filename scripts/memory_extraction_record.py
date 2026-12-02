@@ -135,6 +135,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.limit < 0 or (args.askings is not None and args.askings < 1):
         parser.error("--limit is 0 or more, --askings 1 or more")
+    if args.limit and (not args.provider or args.stop_usd is None):
+        # It calls a model: a named, priced one under a hard stop (the third
+        # review). The install's own configured model is not capped here.
+        parser.error("recording calls a model: --provider and --stop-usd are required")
 
     from kazma_core.env_files import load_env_files
 

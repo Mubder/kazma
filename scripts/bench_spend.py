@@ -38,7 +38,15 @@ closed:
   failover client) sent free. :func:`guard_process` puts one choke point
   on httpx's own transports for the whole process: a request that did not
   come through a spend transport is refused, to any address but a
-  loopback one, and to a loopback one too when it is a model call.
+  loopback one, and to a loopback one too when it is a POST.
+
+The third review (2 Dec, on 5059b61f3): a run with no stop sends no model
+call at all (``--stop-usd`` is required wherever a model is called, and a
+spend with none refuses every request); every unmarked loopback POST is
+refused, not a list of paths (``/v1/chat/completions/`` and Ollama's
+``/api/chat`` passed it); a refused request that is no model call (a hub
+check, telemetry) is counted apart (``refused_other``), logged and does
+not stop the run; a guarded process reads Hugging Face's files offline.
 """
 
 from __future__ import annotations
@@ -62,10 +70,11 @@ DEFAULT_MAX_TOKENS = 65_536
 _RESERVED = "kazma_spend_reserved"
 #: Routing prefixes a model name may carry before its own name.
 _PREFIXES = ("openai/", "google/", "models/")
-#: Paths of a model call: refused at a loopback address too, when unreserved
-#: (a local gateway in front of a paid provider).
-_MODEL_PATHS = ("/chat/completions", "/completions", "/messages", "/responses", "/embeddings",
-                ":generatecontent", ":streamgeneratecontent")
+#: What a guarded process sets, when unset, so the embedder's files are read
+#: from their cache and no hub check is sent (and refused).
+_OFFLINE = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+#: The keys of a model call's JSON body.
+_MODEL_KEYS = ("model", "messages", "contents", "prompt", "input")
 
 
 class SpendRefusedError(httpx.ConnectError):
@@ -183,12 +192,12 @@ class _Held:
 
 def _reserve(cap: Any, request: httpx.Request) -> _Held:
     model, limit, text = _request_body(request)
+    if getattr(cap, "stop", None) is None:
+        raise _refuse(cap, "a run with no spend stop sends no model call (--stop-usd is required)", request)
     worst = cap.request_worst(model, len(text), limit)
     if worst is None:
-        if getattr(cap, "stop", None) is not None:
-            raise _refuse(cap, f"no price for the model this request names ({price_name(model) or 'none'}): "
-                               "a capped run sends nothing it cannot price", request)
-        worst = 0.0
+        raise _refuse(cap, f"no price for the model this request names ({price_name(model) or 'none'}): "
+                           "a capped run sends nothing it cannot price", request)
     amount = float(worst)
     if getattr(cap, "stopped", False) or not cap.reserve(amount):
         raise _refuse(cap, f"stopped at the spend limit: {cap.said}", request)
@@ -331,7 +340,7 @@ async def cap_provider(provider: Any, cap: Any) -> bool:
 
 # ── The process's one choke point ───────────────────────────────────────────
 
-_GUARD: dict[str, Any] = {"cap": None, "installed": None}
+_GUARD: dict[str, Any] = {"cap": None, "installed": None, "env": None}
 
 
 def _loopback(host: str) -> bool:
@@ -344,55 +353,96 @@ def _loopback(host: str) -> bool:
         return False
 
 
+def is_model_call(request: httpx.Request) -> bool:
+    """Whether *request* is a model call: a POST whose JSON body names a
+    model, messages or a prompt."""
+    if request.method.upper() != "POST":
+        return False
+    try:
+        body = json.loads(request.content.decode("utf-8", errors="replace") or "null")
+    except (ValueError, httpx.RequestNotRead):
+        return False
+    return isinstance(body, dict) and any(key in body for key in _MODEL_KEYS)
+
+
 def unreserved_refusal(request: httpx.Request) -> str:
     """Why the process guard refuses *request* ("" to let it go): one that
-    no spend transport reserved, to any address but a loopback one, or to a
-    loopback one when its path is a model call's."""
+    no spend transport reserved, to any address but a loopback one, and any
+    POST to a loopback one (a local gateway in front of a paid provider
+    takes any path: the third review)."""
     if request.extensions.get(_RESERVED):
         return ""
-    path = request.url.path.lower()
     if not _loopback(request.url.host):
         return f"a request to {request.url.host} came through no spend transport"
-    if any(path.endswith(tail) for tail in _MODEL_PATHS):
-        return "a model call to a loopback address came through no spend transport"
+    if request.method.upper() == "POST":
+        return "a POST to a loopback address came through no spend transport"
     return ""
+
+
+def _guard_refusal(request: httpx.Request) -> SpendRefusedError | None:
+    """The guard's refusal of *request*, counted on the run's cap: a model
+    call is a refusal that stops the run; any other (a hub check, telemetry)
+    is counted apart in ``refused_other`` and logged, and the run goes on."""
+    cap = _GUARD["cap"]
+    why = unreserved_refusal(request)
+    if not why or cap is None:
+        return None
+    if is_model_call(request):
+        logger.warning("bench spend guard: refused a model call: %s", why)
+        return _refuse(cap, why, request)
+    logger.warning("bench spend guard: refused a request that is no model call: %s", why)
+    if isinstance(getattr(cap, "refused_other", None), int):
+        cap.refused_other += 1
+    return SpendRefusedError(why, request=request)
 
 
 def guard_process(cap: Any) -> None:
     """In a capped run: every request the process sends through httpx is
     checked at httpx's own transports (:func:`unreserved_refusal`), whatever
-    client sends it and whenever that client was built. A refusal is counted
-    on *cap*. Installed once; a later call names the run's cap."""
+    client sends it and whenever that client was built, and Hugging Face's
+    files are read offline (:data:`_OFFLINE`, set when unset). Installed
+    once; a later call names the run's cap."""
+    import os
+
     _GUARD["cap"] = cap
     if _GUARD["installed"] is not None:
         return
     sync_send, async_send = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
 
     def handle_request(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
-        why = unreserved_refusal(request)
-        if why and _GUARD["cap"] is not None:
-            logger.warning("bench spend guard: refused: %s", why)
-            raise _refuse(_GUARD["cap"], why, request)
+        refusal = _guard_refusal(request)
+        if refusal is not None:
+            raise refusal
         return sync_send(self, request)
 
     async def handle_async_request(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
-        why = unreserved_refusal(request)
-        if why and _GUARD["cap"] is not None:
-            logger.warning("bench spend guard: refused: %s", why)
-            raise _refuse(_GUARD["cap"], why, request)
+        refusal = _guard_refusal(request)
+        if refusal is not None:
+            raise refusal
         return await async_send(self, request)
 
     httpx.HTTPTransport.handle_request = handle_request  # type: ignore[method-assign]
     httpx.AsyncHTTPTransport.handle_async_request = handle_async_request  # type: ignore[method-assign]
+    _GUARD["env"] = {name: os.environ.get(name) for name in _OFFLINE}
+    for name in _OFFLINE:
+        os.environ.setdefault(name, "1")
     _GUARD["installed"] = (sync_send, async_send)
 
 
 def unguard_process() -> None:
-    """httpx's transports as they were (a test's undo)."""
+    """httpx's transports and the offline variables as they were (a test's
+    undo)."""
+    import os
+
     held = _GUARD["installed"]
     if held is not None:
         httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request = held  # type: ignore[method-assign]
-    _GUARD.update(cap=None, installed=None)
+        for name, value in (_GUARD.get("env") or {}).items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    _GUARD.update(cap=None, installed=None, env=None)
 
 
 @contextlib.contextmanager

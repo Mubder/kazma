@@ -1722,27 +1722,35 @@ def test_a_writes_spend_stop_is_hard_for_calls_in_flight(lme, tmp_path):
         import longmemeval_facts_pilot as pilot
     finally:
         sys.path.pop(0)
-    from kazma_core.llm_provider import LLMResponse
+    import httpx
+    from kazma_core.llm_provider import LLMConfig, LLMProvider
 
     asked: list[int] = []
     gate = asyncio.Event()
 
-    class _Slow:
-        config = type("C", (), {"model": "m", "max_tokens": 16384})()
+    async def slow(request: httpx.Request) -> httpx.Response:
+        # Kazma's own provider over a slow stand-in: a capped write's
+        # requests go through the spend guard (a double that sends none is
+        # refused in a capped run, the third review).
+        asked.append(1)
+        await gate.wait()
+        return httpx.Response(200, json={
+            "id": "x", "object": "chat.completion", "model": "gemini-2.5-flash-lite",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
 
-        async def chat(self, messages, **_kw):
-            asked.append(1)
-            await gate.wait()
-            return LLMResponse(content="{}", model="m", usage={"prompt_tokens": 10, "completion_tokens": 2})
-
+    provider = LLMProvider(LLMConfig(base_url="https://llm.example.test/v1", api_key="demo-provider-key",
+                                     model="gemini-2.5-flash-lite"))
+    provider._http = httpx.AsyncClient(base_url="https://llm.example.test/v1", transport=httpx.MockTransport(slow))
     spend = pilot.Spend((0.025, 0.25, 1.50), stop=0.03)
-    model = pilot.CachedModel(_Slow(), tmp_path / "replies-m.jsonl", spend)
+    model = pilot.CachedModel(provider, tmp_path / "replies-m.jsonl", spend)
 
     async def two() -> list:
-        first = asyncio.ensure_future(model.chat([{"role": "user", "content": "a"}]))
-        await asyncio.sleep(0)
-        second = asyncio.ensure_future(model.chat([{"role": "user", "content": "b"}]))
-        await asyncio.sleep(0)
+        first = asyncio.ensure_future(model.chat([{"role": "user", "content": "a"}], max_tokens=16384))
+        while not asked:
+            await asyncio.sleep(0)
+        second = asyncio.ensure_future(model.chat([{"role": "user", "content": "b"}], max_tokens=16384))
+        await asyncio.sleep(0.05)
         gate.set()
         return await asyncio.gather(first, second, return_exceptions=True)
 

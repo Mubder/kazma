@@ -200,10 +200,10 @@ def test_longmemevals_own_turn_is_capped_and_counted(m, quiet, monkeypatch, tmp_
     assert cap.usd <= cap.stop
 
 
-def test_control_an_uncapped_turn_sends_both(m, quiet, monkeypatch, tmp_path):
-    """Control: with no stop the same two questions both send, and both
-    are counted."""
-    cap = m.lme.SpendCap()
+def test_control_with_room_both_turns_send(m, quiet, monkeypatch, tmp_path):
+    """Control: with room under the stop the same two questions both send,
+    and both are counted."""
+    cap = m.lme.SpendCap(stop=1000.0)
     monkeypatch.setattr(m.lme, "SPEND", cap)
     sent: list[httpx.Request] = []
 

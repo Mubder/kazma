@@ -731,3 +731,22 @@
   a later client, a rebuilt provider, a locked route and failover refused or
   never asked; every answer result through `write_answer_run`; every turn
   client in a script capped).
+- **Unpriced and uncapped means unrun** (2026-12-03, the third review).
+  Every command that calls a model takes `--stop-usd` and refuses to start
+  without it (`open_spend_cap`, `check_spend_args`; the answer, judge and
+  translate commands, every extract and written, the recorder with
+  `--provider`, `memory_real_use.py`'s judge, `recall_block_bounds.py
+  --answer`), and a spend with no stop sends no request. A write's requests
+  are priced by their own model's list price (`pilot.Spend.price_for`):
+  `--prices` may only raise a price, and one below a model's list price is
+  refused (`SpendPriceError`); the poisoning bench's deep pass and planting
+  reply had shared one triple. A DeepSeek or Qwen run needs its measured
+  prices and thinking behaviour in `PRICES` and `THINKING_IN_LIMIT` first.
+  The process guard refuses every unmarked loopback POST (not a list of
+  paths); a refused request that is no model call (a hub check) is counted
+  in `refused_other`, logged, and does not stop the run; a guarded process
+  sets `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` while it is on. A capped
+  `CachedModel` puts the guard on when it is made and refuses a client the
+  cap cannot hold by request. `tests/conftest.py` undoes the guard after
+  every test. Gates: `tests/test_bench_spend_third_review.py` (each model
+  at its own price; every function building a `Chat` opens its cap).

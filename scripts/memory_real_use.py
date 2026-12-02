@@ -418,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(never the vault or the settings), to read a failure with no model call")
     p.add_argument("--transcript", type=Path, default=None,
                    help="a folder outside the repository for the replies and the servers' logs (to read why)")
+    p.add_argument("--stop-usd", type=float, default=None,
+                   help="the judge's hard stop at list prices (required: longmemeval_bench.open_spend_cap)")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     key = os.environ.get(args.key_env, "")
@@ -433,6 +435,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     checkout = args.checkout.resolve()
     judge_model = args.judge or args.model
+    # The judge's requests are capped like every bench's (the third review:
+    # a command that calls a model names its stop, and its model is priced).
+    if not lme.open_spend_cap(args.stop_usd, [judge_model]):
+        return 2
     judge = lme.Chat(model=judge_model, base_url=address, key=key)
     wanted = [x.strip() for x in args.languages.split(",") if x.strip()]
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=checkout, capture_output=True,
