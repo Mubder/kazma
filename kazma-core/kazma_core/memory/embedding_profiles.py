@@ -275,13 +275,19 @@ EMBED_VARIABLES = ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL", "KAZMA_EMBED_PROVI
                    "KAZMA_EMBED_BASE_URL", "KAZMA_EMBED_DIM", "KAZMA_EMBED_FLEET")
 
 
-def _whole(value: Any) -> int | None:
-    """*value* as a whole number (``"1024.0"`` is 1024), or None."""
+def _dim_used(value: Any, where: str) -> int:
+    """The size the embedder runs for a configured *value*: its own rule
+    (``int(value)``, bge-m3's 1024 when that fails). A value it cannot read
+    is no choice (the ea9bc5f1b review: ``"abc"`` counted as one while the
+    embedder ran 1024); it is said in a WARNING."""
+    if value is None or str(value).strip() == "":
+        return DEFAULT_DIM
     try:
-        number = float(str(value).strip())
+        return int(value)
     except (TypeError, ValueError):
-        return None
-    return int(number) if number.is_integer() else None
+        logger.warning("[embedding_profiles] %s's embedding size %r is not a whole number; the embedder "
+                       "runs %d", where, str(value)[:40], DEFAULT_DIM)
+        return DEFAULT_DIM
 
 
 def _local_provider(value: Any) -> bool:
@@ -300,7 +306,7 @@ def _variables_choose(plan: Mapping[str, Any]) -> bool:
     if not _local_provider(env.get("KAZMA_EMBED_PROVIDER")):
         return True
     dim = (env.get("KAZMA_EMBED_DIM") or "").strip()
-    if dim and _whole(dim) != DEFAULT_DIM:
+    if dim and _dim_used(dim, "KAZMA_EMBED_DIM") != DEFAULT_DIM:
         return True
     remote = plan.get("kind") == "remote"
     fleet = (env.get("KAZMA_EMBED_FLEET") or "").strip().lower() in ("1", "true", "on", "yes")
@@ -328,7 +334,11 @@ def chosen_before() -> ChosenBefore | None:
     from kazma_core.memory import embedder
     from kazma_core.memory.reembed import embedded_rows
 
-    stored = str(get_config_store().get("embedding.model") or "").strip()
+    store = get_config_store()
+    # A model saved, or a provider other than the local one (a remote
+    # embedder saved in Settings with no model of its own).
+    stored = bool(str(store.get("embedding.model") or "").strip()) or not _local_provider(
+        store.get("embedding.provider"))
     # Decided from the plan the install runs, as the embedder decides it.
     plan = embedder._plan_embedder(embedder._read_embedding_config())
     local = plan["kind"] == "local"
@@ -339,7 +349,7 @@ def chosen_before() -> ChosenBefore | None:
     elif _yaml_names_its_own():
         why = "file"
     elif not local:
-        why = "variable"  # remote with nothing above naming it: the variables' own key
+        why = "setting"  # remote with nothing above naming it: what Settings saved
     else:
         rows = embedded_rows()
         why = "memories" if rows is None or rows > 0 else ""
@@ -347,7 +357,22 @@ def chosen_before() -> ChosenBefore | None:
         return None
     running = {"provider": "local" if local else "remote", "model": plan["model"], "dim": plan["dim"]}
     return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why,
-                        running=str(plan["model"]))
+                        running=str(plan["model"]) if local else _remote_name(plan))
+
+
+def _remote_name(plan: Mapping[str, Any]) -> str:
+    """A remote embedder as the install names it: the model and the host it
+    is sent to, so a remote default (``BAAI/bge-m3`` with no model given)
+    never reads as the local model (the ea9bc5f1b review). Only the host:
+    a base URL may carry a path or a key."""
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(str(plan.get("base_url") or "")).hostname or ""
+    except ValueError:
+        host = ""
+    model = str(plan.get("model") or "")
+    return f"{model} at {host} (remote)" if host else f"{model} (remote)"
 
 
 def _yaml_names_its_own() -> bool:
@@ -359,7 +384,7 @@ def _yaml_names_its_own() -> bool:
     if not _local_provider(block.get("provider")):
         return True
     model = str(block.get("model") or DEFAULT_MODEL).strip()
-    dim = _whole(block.get("dim") or DEFAULT_DIM)
+    dim = _dim_used(block.get("dim"), "kazma.yaml")
     return (model, dim) != (DEFAULT_MODEL, DEFAULT_DIM)
 
 

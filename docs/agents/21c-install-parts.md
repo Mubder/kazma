@@ -367,7 +367,8 @@ loses; `scripts/embedder_compare.py`). The rules:
   runs: a saved `embedding.model`, a `KAZMA_EMBED_*` variable that changes
   what runs (`EMBED_VARIABLES`: model, remote provider or base URL, size, the
   fleet switch with a key), a kazma.yaml embedding block other than the
-  shipped one (`auto` and `""` are local, `"1024.0"` is 1024), or memories
+  shipped one (`auto` and `""` are local, a size the embedder cannot read is
+  its 1024), or memories
   already embedded, `reembed.embedded_rows`; a remote embedder names no local
   model to look for or download, and the meaning-search step plans none; the
   page reads the same answer and says when it could not be read)

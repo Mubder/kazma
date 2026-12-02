@@ -563,11 +563,13 @@ _REMOTE = {"KAZMA_EMBED_PROVIDER": "openai-compatible", "KAZMA_EMBED_BASE_URL": 
 @pytest.mark.parametrize("variables, profile, model, running", [
     # A remote embedder set only by the variables: setup asked, -y kept
     # Standard and planned bge-m3's download, and the variables still won.
-    (_REMOTE, "", "", "BAAI/bge-m3"),
+    (_REMOTE, "", "", "BAAI/bge-m3 at embed.example.invalid (remote)"),  # the remote default reads as remote
     ({**_REMOTE, "KAZMA_EMBED_MODEL": "text-embedding-3-large", "KAZMA_EMBED_DIM": "3072"}, "", "",
-     "text-embedding-3-large"),
-    ({"KAZMA_EMBED_FLEET": "1", "OPENAI_API_KEY": "demo-openai-key-for-tests"}, "", "", "text-embedding-3-small"),
-    ({"KAZMA_EMBED_FLEET": "yes", "VOYAGE_API_KEY": "demo-voyage-key-for-tests"}, "", "", "voyage-3"),
+     "text-embedding-3-large at embed.example.invalid (remote)"),
+    ({"KAZMA_EMBED_FLEET": "1", "OPENAI_API_KEY": "demo-openai-key-for-tests"}, "", "",
+     "text-embedding-3-small at api.openai.com (remote)"),
+    ({"KAZMA_EMBED_FLEET": "yes", "VOYAGE_API_KEY": "demo-voyage-key-for-tests"}, "", "",
+     "voyage-3 at api.voyageai.com (remote)"),
     ({"KAZMA_EMBED_MODEL": LIGHT, "KAZMA_EMBED_DIM": "384"}, "light", LIGHT, LIGHT),
     ({"KAZMA_VECTOR_MODEL": "intfloat/multilingual-e5-large"}, "", "intfloat/multilingual-e5-large",
      "intfloat/multilingual-e5-large"),
@@ -587,6 +589,8 @@ def test_each_embedder_variable_counts_as_chosen(stand_in, monkeypatch, variable
     {"KAZMA_EMBED_DIM": "1024"},
     {"KAZMA_EMBED_BASE_URL": "https://embed.example.invalid/v1"},  # no remote provider: nothing changes
     {"KAZMA_EMBED_FLEET": "1"},  # no key: the fleet stays local
+    {"KAZMA_EMBED_DIM": "abc"},  # the embedder cannot read it and runs 1024
+    {"KAZMA_EMBED_DIM": "1024.0"},
 ])
 def test_a_variable_that_changes_nothing_is_not_a_choice(stand_in, monkeypatch, variables):
     for name, value in variables.items():
@@ -616,23 +620,49 @@ def test_the_download_step_reads_the_settings_and_skips_a_remote_embedder(stand_
                                 "embedding.dim": 4096, "embedding.base_url": "https://embed.example.invalid/v1"})
     monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
     monkeypatch.setenv("KAZMA_EMBED_API_KEY", "demo-embed-key-for-tests")
-    assert inst._memory_model_step("python", "", ep) is None
+    assert inst._memory_model_step("python", "") is None
     stand_in["store"] = _Store({"embedding.provider": "local", "embedding.model": LIGHT, "embedding.dim": 384})
     monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
-    step = inst._memory_model_step("python", "", ep)
+    step = inst._memory_model_step("python", "")
     assert step is not None and repr(LIGHT) in step.argv[-1]
 
 
-def test_control_the_old_step_downloaded_bge_m3_for_a_remote_embedder():
-    """Negative control: the step's command before the review, run with the
-    remote store's empty answer, named bge-m3."""
-    old = "download_local_model(install_model() or DEFAULT_MODEL)"
-    install_model, DEFAULT_MODEL = (lambda: ""), "BAAI/bge-m3"  # noqa: N806
-    asked = []
-    eval(old, {"download_local_model": asked.append, "install_model": install_model,  # noqa: S307
-               "DEFAULT_MODEL": DEFAULT_MODEL})
-    assert asked == ["BAAI/bge-m3"]
-    assert "or DEFAULT_MODEL" not in _text("kazma-cli/kazma_cli/install.py")
+def _old_memory_model_step(python: str, model: str):
+    """947b806b0's ``_memory_model_step``, as it was (its rule, run below)."""
+    from kazma_core.postgres_service import Step
+
+    call = (f"download_local_model({model!r})" if model else
+            "download_local_model(install_model() or DEFAULT_MODEL)")
+    imports = "from kazma_core.memory.embedder import DEFAULT_MODEL, download_local_model; " \
+              "from kazma_core.memory.embedding_profiles import install_model; "
+    return Step("download the memory model", (python, "-c", imports + call))
+
+
+def _run_step(step, monkeypatch) -> list[str]:
+    """Run a planned download step's own Python, the download and the
+    settings' answer (a remote embedder: "") stood in."""
+    from kazma_core.memory import embedder
+
+    downloaded: list[str] = []
+    monkeypatch.setattr(embedder, "download_local_model", downloaded.append)
+    monkeypatch.setattr(ep, "install_model", lambda: "")
+    exec(step.argv[-1], {})  # noqa: S102 -- the step's own command, the test's stand-ins
+    return downloaded
+
+
+def test_control_the_old_step_downloaded_bge_m3_for_a_remote_embedder(monkeypatch):
+    """Negative control: the old step, run when the model is read at run
+    time, downloaded bge-m3 for a remote embedder; the step now downloads
+    nothing in that case."""
+    from kazma_cli import install as inst
+
+    assert _run_step(_old_memory_model_step("python", ""), monkeypatch) == ["BAAI/bge-m3"]
+
+    class _NotYet:  # the rag packages come in an earlier step: the model is read when the step runs
+        def install_model(self):
+            raise ImportError("rag packages")
+
+    assert _run_step(inst._memory_model_step("python", "", _NotYet()), monkeypatch) == []
 
 
 def test_a_remote_embedder_kept_is_named_with_its_reason_in_both_languages():
@@ -657,7 +687,9 @@ def test_every_reason_is_said_in_both_languages(why):
     ({"provider": "local", "dim": "1024.0"}, False),
     ({"provider": "local", "dim": 1024.0}, False),
     ({"provider": "auto", "model": "baai/bge-m3"}, True),  # another name than the shipped one
-    ({"provider": "local", "dim": "1024.5"}, True),
+    ({"provider": "local", "dim": "1024.5"}, False),  # the embedder's int() fails: it runs 1024
+    ({"provider": "local", "dim": "abc"}, False),
+    ({"provider": "local", "dim": 768}, True),
 ])
 def test_kazma_yaml_s_shipped_embedder_in_other_words_is_not_a_choice(stand_in, monkeypatch, block, chosen):
     import kazma_core.config_loader as cl
@@ -677,3 +709,39 @@ def test_the_guide_says_when_the_earlier_choice_could_not_be_read():
     assert 'x-show="beforeUnread"' in component
     js = _text("kazma-ui/kazma_ui/static/js/memory_model.js")
     assert "chosen_before.why === 'unread'" in js
+
+
+# -- the ea9bc5f1b review ----------------------------------------------------------------------------
+
+
+def test_settings_that_cannot_be_read_download_no_model(box, capsys):  # noqa: F811
+    """A Light install whose settings are briefly unreadable got model "",
+    and the step read kazma.yaml's bge-m3 (4.6 GB) in its place."""
+    box.profiles.unreadable = True
+    _code, _machine = _install(box, yes=True)
+    assert box.downloaded_model == ""
+    log = (box.home / "install.log").read_text(encoding="utf-8")
+    assert "download the memory model" not in log
+    out = capsys.readouterr().out
+    assert "The memory model is not downloaded" in out and "لم يُنزَّل نموذج الذاكرة" in out
+
+
+def test_an_unread_earlier_choice_is_said_in_both_languages():
+    choice, said, _asked, _ = _choose([""], before=RuntimeError("store away"))
+    assert choice.unread and not choice.needs_writing
+    assert any("could not be read" in line for line in said)
+    assert any("تعذّرت قراءة نموذج ذاكرة كاظمه" in line for line in said), said
+
+
+def test_a_remote_embedder_saved_in_settings_without_a_model_is_a_setting(stand_in, monkeypatch):
+    """Settings saved a remote provider and no model: it was told "set by
+    KAZMA_EMBED_* variables", which no variable did."""
+    import kazma_core.config_store as cs
+
+    stand_in["store"] = _Store({"embedding.provider": "openai-compatible",
+                                "embedding.base_url": "https://embed.example.invalid/v1"})
+    monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
+    monkeypatch.setenv("KAZMA_EMBED_API_KEY", "demo-embed-key-for-tests")
+    got = ep.chosen_before()
+    assert got is not None and got.why == "setting" and got.model == "", got
+    assert got.running == "BAAI/bge-m3 at embed.example.invalid (remote)"

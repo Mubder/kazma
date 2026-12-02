@@ -137,7 +137,7 @@ def tenants_outside_spaces(conn: sqlite3.Connection) -> dict[str, Any]:
         if not os.path.exists(path):
             continue
         from kazma_core.db.sqlite_session import connect_read_only
-        other = connect_read_only(path)
+        other = connect_read_only(path, live=True)
         try:
             for tenant, tables in _rows_by_tenant(other).items():
                 rows.setdefault(tenant, {}).update(tables)

@@ -91,6 +91,11 @@ LIVE = {
         "the checkpoint database, written by every turn while its free pages are measured",
     "kazma-core/kazma_core/time_travel.py::maintain_snapshots":
         "the checkpoint database, written by every turn while its snapshots are pruned (§41)",
+    "kazma-core/kazma_core/memory/tenant_view.py::tenants_outside_spaces":
+        "the operations file and the forget journal, written through per-call connections (no -wal "
+        "between writes): a writer that opens during the read checkpoints into the file being read",
+    "kazma-core/kazma_core/backup/universal.py::_table_count":
+        "each live data-folder database, counted at the moment of its copy while the server writes it",
     "kazma-ui/kazma_ui/memory_api.py::_export_chunks":
         "the memory export reads the operations database the worker writes; the export must be whole",
 }
@@ -236,3 +241,57 @@ def test_a_moved_read_leaves_nothing_beside_the_database(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "primary_memory_db", lambda: str(db))
     assert count_current_facts() == 1
     assert sorted(p.name for p in folder.iterdir()) == ["memory.db"]
+
+
+def _recording_connect(monkeypatch, *, broken_immutable: bool = False) -> list[str]:
+    """sqlite3.connect as the opener calls it, each URI recorded; with
+    *broken_immutable* the immutable open reads as a file changed under it."""
+    from kazma_core.db import sqlite_session
+
+    real = sqlite3.connect
+    opened: list[str] = []
+
+    class _Torn:
+        def execute(self, *_a, **_k):
+            raise sqlite3.DatabaseError("database disk image is malformed")
+
+        def close(self):
+            pass
+
+    def connect(database, *a, **k):
+        opened.append(str(database))
+        if broken_immutable and "immutable=1" in str(database):
+            return _Torn()
+        return real(database, *a, **k)
+
+    monkeypatch.setattr(sqlite_session.sqlite3, "connect", connect)
+    return opened
+
+
+def test_a_rollback_journal_is_read_like_a_wal(tmp_path, monkeypatch):
+    """A ``-journal`` beside the file (a rollback-mode writer mid-transaction)
+    was ignored: the file was opened immutable and read half-written."""
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    db = tmp_path / "store.db"
+    _wal_db(db)
+    (tmp_path / "store.db-journal").write_bytes(b"")
+    opened = _recording_connect(monkeypatch)
+    connect_read_only(db).close()
+    assert opened and all("immutable=1" not in uri and "mode=ro" in uri for uri in opened), opened
+
+
+def test_an_immutable_read_that_fails_is_opened_again_plain(tmp_path, monkeypatch):
+    """A writer that opened after the check changed the file: the immutable
+    read raised DatabaseError, and the caller said "could not be counted"."""
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    db = tmp_path / "store.db"
+    _wal_db(db)
+    opened = _recording_connect(monkeypatch, broken_immutable=True)
+    conn = connect_read_only(db)
+    try:
+        assert conn.execute("SELECT count(*) FROM beliefs").fetchone()[0] == 1
+    finally:
+        conn.close()
+    assert ["immutable=1" in uri for uri in opened] == [True, False], opened

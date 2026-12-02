@@ -76,12 +76,27 @@ def connect_read_only(path: Path | str, *, live: bool = False, timeout: float = 
     every ``mode=ro`` read of the packages here, and a missing file must
     stay missing). *timeout* and *check_same_thread* are sqlite3's own.
     The one gate: ``tests/test_read_only_opens.py``.
+
+    A ``-journal`` beside the file (a rollback-mode writer mid-transaction,
+    or one that crashed) is treated like ``-wal``: ``immutable=1`` would
+    ignore it and read a half-written file. An immutable open is checked
+    with one read of the schema; when that raises ``DatabaseError`` (a writer
+    that opened after the check and changed the file), it is opened once
+    more with plain ``mode=ro`` (the ea9bc5f1b review).
     """
     resolved = Path(path).resolve()
-    wal = resolved.with_name(resolved.name + "-wal")
-    mode = "mode=ro" if live or wal.is_file() else "mode=ro&immutable=1"
-    return sqlite3.connect(f"{resolved.as_uri()}?{mode}", uri=True, timeout=timeout,
+    uri = resolved.as_uri()
+    busy = any(resolved.with_name(resolved.name + suffix).is_file() for suffix in ("-wal", "-journal"))
+    if live or busy:
+        return sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=timeout, check_same_thread=check_same_thread)
+    conn = sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True, timeout=timeout,
                            check_same_thread=check_same_thread)
+    try:
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.DatabaseError:
+        conn.close()
+        return sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=timeout, check_same_thread=check_same_thread)
+    return conn
 
 
 @contextmanager

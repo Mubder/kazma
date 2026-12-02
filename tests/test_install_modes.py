@@ -303,9 +303,20 @@ class _Profiles:
     #: settings or variables name one sees it.
     remote = ""
 
+    #: The settings cannot be read (``chosen_before`` raises).
+    unreadable = False
+
     def chosen_before(self):
+        import dataclasses
+
+        if self.unreadable:
+            raise RuntimeError("settings store away")
         if self.remote:
-            return self._ep.ChosenBefore("", "", "setting", running=self.remote)
+            # Built as the module under test builds it: a parent without
+            # ``running`` plans the download visibly, not on a TypeError.
+            named = {f.name for f in dataclasses.fields(self._ep.ChosenBefore)}
+            extra = {"running": self.remote} if "running" in named else {}
+            return self._ep.ChosenBefore("", "", "setting", **extra)
         if not self.kept:
             return None
         return self._ep.ChosenBefore(self.kept, self._ep.get_profile(self.kept).model, "setting")

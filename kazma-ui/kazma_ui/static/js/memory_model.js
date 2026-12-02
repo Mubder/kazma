@@ -82,7 +82,8 @@
           this.suggestion = data.suggestion || null;
           this.pgvectorTable = data.pgvector_table || '';
           // Setup's own answer (embedding_profiles.chosen_before): a saved
-          // model, KAZMA_EMBED_MODEL, kazma.yaml's block or memories kept.
+          // model or remote provider, a KAZMA_EMBED_* variable that changes
+          // what runs, kazma.yaml's block, or memories kept.
           this.firstChoice = data.chosen_before === null;
           // The answer could not be read: no suggestion is picked, and the
           // guide says so (setup.memory_model_unread) instead of going quiet.

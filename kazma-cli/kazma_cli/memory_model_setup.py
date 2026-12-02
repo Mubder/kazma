@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from kazma_core.memory.embedding_profiles import ChosenBefore
 
-__all__ = ["MemoryModelChoice", "choose_for_install", "keep"]
+__all__ = ["MemoryModelChoice", "choose_for_install", "keep", "say_no_download"]
 
 #: What a person may type for each profile (Enter takes the suggestion).
 _ANSWERS = {
@@ -48,6 +48,16 @@ class MemoryModelChoice:
     #: The model the meaning-search part downloads (``""``: none to download).
     model: str
     needs_writing: bool
+    #: The settings could not tell whether a model was chosen: nothing is
+    #: kept, and the install downloads no model (kazma.yaml's would stand in).
+    unread: bool = False
+
+    @property
+    def plan_model(self) -> str | None:
+        """The model the install's plan downloads: :attr:`model` (``""``: the
+        one the settings name), or None when the settings could not be read
+        and no model is downloaded."""
+        return None if self.unread else self.model
 
 
 def _profiles() -> ModuleType:
@@ -74,7 +84,8 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
         before: ChosenBefore | None = profiles.chosen_before()
     except (OSError, RuntimeError) as exc:  # the settings store may be away
         say(f"Kazma's memory model could not be read ({type(exc).__name__}); setup leaves it as it is.", "warn")
-        return MemoryModelChoice("", "", False)
+        say(f"تعذّرت قراءة نموذج ذاكرة كاظمه ({type(exc).__name__})، فيتركه الإعداد كما هو.", "warn")
+        return MemoryModelChoice("", "", False, unread=True)
     if before is not None:
         if wanted and wanted != before.profile:
             # A remote embedder has no profile and no local model: it is
@@ -115,6 +126,18 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
                 return MemoryModelChoice(profile.name, profile.model, True)
         say(f"  Type Standard or Light, or press Enter for {label['en']}. / "
             f"اكتب قياسي أو خفيف، أو اضغط Enter لـ{label['ar']}.", "warn")
+
+
+def say_no_download(choice: MemoryModelChoice, todo: list, say: Callable[..., None]) -> None:
+    """Say, in both languages, that the meaning-search part downloads no
+    model this run because the settings could not tell which one was chosen
+    (kazma.yaml's bge-m3 would have stood in for a Light install's model)."""
+    if not choice.unread or not any(getattr(part, "id", "") == "meaning_search" for part in todo):
+        return
+    say("The memory model is not downloaded: the settings could not tell which one this install "
+        "chose. Run setup again when they can be read.", "warn")
+    say("لم يُنزَّل نموذج الذاكرة: تعذّر أن تُعرف من الإعدادات أيّ نموذج اختاره هذا التثبيت. "
+        "شغّل الإعداد مرة أخرى حين يمكن قراءتها.", "warn")
 
 
 #: Why a model chosen before is kept (``ChosenBefore.why``), in both languages.

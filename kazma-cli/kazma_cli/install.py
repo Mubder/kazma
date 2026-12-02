@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from kazma_cli.memory_model_setup import MemoryModelChoice
+from kazma_cli.memory_model_setup import MemoryModelChoice, say_no_download
 from kazma_cli.port_setup import PortChoice, PortRefused, choose_for_install, keep, still_pointing_at
 from kazma_cli.workspace_setup import WorkspaceFolderChoice, WorkspaceFolderRefused
 from kazma_cli.setup import (
@@ -616,8 +616,11 @@ def _extras_step(missing: list[str], machine: Machine):
 
 
 def build_plan(parts, found: dict[str, PartState], states, machine: Machine, platform,
-               readiness=None, docker: str = "system", memory_model: str = "") -> list[PlannedStep]:
+               readiness=None, docker: str = "system", memory_model: str | None = "") -> list[PlannedStep]:
     """The steps that put in what *found* says is missing, in table order.
+    *memory_model* None: the settings could not tell which memory model
+    this install chose, so the meaning-search part downloads none
+    (kazma.yaml's bge-m3 is not the model a Light install chose).
     With *docker* ``kazma`` (Windows) a container part brings Kazma's own
     engine, never Docker Desktop (docs/plans/CONTAINERS_WITHOUT_A_SIGN_IN_PLAN.md)."""
     from kazma_core import container_services
@@ -1283,7 +1286,8 @@ def install(options, machine: Machine | None = None) -> int:
         return 2
     todo = [p for p in parts if found[p.id].ok is False and p.id not in pre.blocked]
     plan = build_plan(todo, found, states, machine, platform, pre.readiness,
-                      _docker_choice(options, platform), memory_model.model) if todo else []
+                      _docker_choice(options, platform), memory_model.plan_model) if todo else []
+    say_no_download(memory_model, todo, say)
     if move_step is not None:
         plan.append(move_step)
     admin_short = (platform.os == "windows" and any(item.step.admin for item in plan)
@@ -1425,7 +1429,7 @@ def _keep_memory_model(choice: MemoryModelChoice, machine: Machine, say) -> None
     keep_model(choice, say, profiles=machine.profiles)
 
 
-def _memory_model_step(python: str, model: str, profiles=None) -> object | None:
+def _memory_model_step(python: str, model: str | None, profiles=None) -> object | None:
     """The meaning-search part's download: *model* (this run's choice, or the
     settings' when none), at the commit the server loads, with its size.
     None when the install runs a remote embedder: there is no local model,
@@ -1434,6 +1438,8 @@ def _memory_model_step(python: str, model: str, profiles=None) -> object | None:
     read when the step runs, and a remote one downloads nothing then either."""
     from kazma_core.postgres_service import Step
 
+    if model is None:  # the settings could not tell which model was chosen
+        return None
     if not model:
         try:
             if profiles is None:
