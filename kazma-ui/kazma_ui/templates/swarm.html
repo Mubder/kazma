@@ -543,7 +543,7 @@
                           title="{{ t('swarm.cb_reset_hint') }}"{% if not (cb and cb.state != 'closed') %} hidden{% endif %}>{{ t('swarm.cb_reset') }}</button>
                 </div>
                 <div style="display:flex;gap:16px;font-size:0.8rem;color:var(--text-tertiary);">
-                  <span data-model="{{ w.get('model', '?') }}">{{ t('swarm.model') }}: <span translate="no" style="color:var(--text-secondary);font-family:var(--font-mono);">{{ w.get('model', '?') }}</span></span>
+                  <span data-model="{{ w.get('model', '?') }}" data-provider="{{ w.get('provider', '') }}">{{ t('swarm.model') }}: <span translate="no" style="color:var(--text-secondary);font-family:var(--font-mono);">{{ w.get('model', '?') }}</span></span>
                   <span>{{ t('swarm.provider') }}: <span translate="no" style="color:var(--text-secondary);">{{ w.get('provider', '?') }}</span></span>
                   <span>{{ t('swarm.type_label') }}: <span translate="no" style="color:var(--text-secondary);">{{ w.get('type', '?') }}</span></span>
                 </div>

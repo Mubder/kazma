@@ -332,10 +332,17 @@ def _first_model_for(reg: Any, provider: str) -> str:
     except Exception:
         pass
     try:
+        from kazma_core.providers import default_model_for_row, row_serves
+
         entry = reg.get_provider(provider) or {}
-        models = list(entry.get("models") or [])
+        # Only a model the row's location serves, and the row's default (a
+        # Google Agent Platform row in one region lists and defaults to no
+        # 3.x model; review of 4aaef44d1).
+        models = [m for m in (entry.get("models") or []) if row_serves(entry, str(m))]
         if models:
             return str(models[0])
+        if entry:
+            return default_model_for_row(entry, provider)
     except Exception:
         pass
     return _FALLBACK_CHAT_MODEL.get((provider or "").strip().lower(), "")

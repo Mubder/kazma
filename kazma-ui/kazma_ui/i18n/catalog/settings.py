@@ -2611,8 +2611,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Turn on Agent Platform API for this project ({project}).",
     },
     "settings.provider_check.agent_model_location": {
-        "ar": "هذا النموذج غير متاح في هذه المنطقة؛ جرّب المنطقة global.",
-        "en": "This model is not available in this location; try location global.",
+        "ar": "النموذج {model} غير متاح في {location}، لكنه أجاب في global. اجعل المنطقة global، أو اختر نموذجًا آخر.",
+        "en": "{model} is not served at {location}, but it answered at global. Set the location to global, or choose another model.",
+    },
+    "settings.provider_check.agent_model_unknown": {
+        "ar": "لا يقدّم Google النموذج {model} في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_nowhere": {
+        "ar": "لا يقدّم Google النموذج {model} في {location} ولا في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at {location} or at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_unchecked": {
+        "ar": "النموذج {model} غير متاح في {location} (HTTP 404). وتعذّر فحص النموذج نفسه في global.",
+        "en": "{model} is not served at {location} (HTTP 404). The same model could not be checked at global.",
     },
     "settings.provider_check.agent_prepaid": {
         "ar": "يُحتسب هذا كمفتاح AI Studio بلا رصيد مدفوع مسبقًا؛ استخدم هنا مفتاحًا من Cloud Console.",
@@ -3201,6 +3213,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_models_default": {"en": "Their default model", "ar": "نموذجه الافتراضي"},
     "settings.people_models_default_install": {"en": "This install's default, when they may use it",
                                                "ar": "النموذج الافتراضي لهذا التثبيت، إن كان متاحًا له"},
+    "settings.people_models_default_not_served": {
+        "en": "Their default in use, {model}, is not served at its provider's location: calls on it fail. "
+              "Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يُقدَّم في موقع مزوّده: تفشل الطلبات عليه. "
+              "اختر له نموذجًا آخر.",
+    },
+    "settings.people_models_default_not_offered": {
+        "en": "Their default in use, {model}, is offered by no working provider (removed, switched off or "
+              "without a key): calls on it fail. Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يقدّمه أي مزوّد عامل (محذوف أو متوقف أو بلا مفتاح): "
+              "تفشل الطلبات عليه. اختر له نموذجًا آخر.",
+    },
     "settings.people_models_saved": {"en": "Models saved.", "ar": "حُفظت النماذج."},
     "settings.people_err.bad_models": {"en": "Name the models as provider:model references.",
                                        "ar": "حدّد النماذج بصيغة المزوّد:النموذج."},
@@ -5541,8 +5565,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Open APIs & Services, then Credentials. Choose Create credentials, then API key. Under API restrictions, choose Agent Platform API.",
     },
     "settings.hub.vertex_guide_4": {
-        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global.",
-        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global.",
+        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global. نماذج 3.x لا تجيب إلا في global: وفي منطقة واحدة مثل us-central1 يعرض كاظمه نماذج 2.5 وحدها.",
+        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global. The 3.x models answer only at global: in one region, such as us-central1, Kazma lists only the 2.5 models.",
     },
     "settings.hub.vertex_guide_header": {
         "ar": "يرسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",

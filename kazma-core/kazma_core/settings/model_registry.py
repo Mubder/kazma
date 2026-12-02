@@ -35,6 +35,8 @@ class UniversalModelRegistry:
         seen: set[str] = set()
         try:
             from kazma_core.model_registry import get_model_registry
+            from kazma_core.providers import row_serves
+
             registry = get_model_registry()
 
             # 1. Saved model profiles (highest priority)
@@ -66,7 +68,10 @@ class UniversalModelRegistry:
                 if visible:
                     p_models = visible
                 elif discovered or manual:
-                    p_models = list(dict.fromkeys(discovered + manual))
+                    # Only what the row's location serves (providers.row_serves:
+                    # no 3.x model of a regional Google Agent Platform row, no
+                    # retired one), as get_visible_models filters the chosen.
+                    p_models = [m for m in dict.fromkeys(discovered + manual) if row_serves(provider, str(m))]
                 else:
                     p_models = []
 
@@ -148,8 +153,37 @@ def get_universal_models() -> list[dict[str, Any]]:
     return UniversalModelRegistry.get_models()
 
 
-def get_model_list_text(interface: str = "telegram") -> str:
-    """Return a formatted model list for the given interface."""
-    return UniversalModelRegistry.format_for_interface(
-        UniversalModelRegistry.get_models(), interface
-    )
+def get_model_list_text(interface: str = "telegram", lang: str = "en") -> str:
+    """The model list a text picker prints (the terminal app's ``/model``
+    and its command palette, Telegram's bus): the one list every picker
+    reads (:func:`kazma_core.models.options.model_options`), by provider,
+    each ``provider:model``, an option its location does not serve marked
+    (:func:`~kazma_core.models.options.not_served_mark` in *lang*). It was
+    built from ``list_unified_options`` and saved profiles, with no mark
+    (review of 2ebde9601). Blocking (settings and the vault)."""
+    from kazma_core.model_registry import get_model_registry
+    from kazma_core.models.options import model_options, not_served_mark
+
+    options = model_options(get_model_registry(), details=False)["options"]
+    mark = not_served_mark(lang)
+
+    def _marked(option: dict[str, Any]) -> str:
+        return f" ({mark})" if option.get("served") is False else ""
+
+    if interface == "telegram":
+        if not options:
+            return "No models available. Add a provider and run Discover."
+        lines = ["*Available Models*", "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501"]
+        lines += [f"\u2022 `{o['ref']}`{_marked(o)}" for o in options]
+        return "\n".join(lines)
+    if not options:
+        return "No models available."
+    by_provider: dict[str, list[dict[str, Any]]] = {}
+    for o in options:
+        by_provider.setdefault(str(o.get("provider_label") or o["provider"]), []).append(o)
+    lines: list[str] = []
+    for label in sorted(by_provider, key=str.lower):
+        lines.append(f"  [{label}]")
+        lines += [f"    {o['ref']}{_marked(o)}" for o in by_provider[label]]
+        lines.append("")
+    return "\n".join(lines).rstrip()

@@ -79,6 +79,11 @@ def test_a_healthy_check_carries_no_fix():
 
 
 def test_the_health_answer_lists_problems_with_their_fixes(monkeypatch):
+    # No embedder held, whatever ran before: an earlier test's real one was
+    # encoded here, and this test failed in the leaker's place (2026-12-02).
+    from kazma_core.memory import embedder
+
+    monkeypatch.setattr(embedder, "_embedder", None)
     monkeypatch.setattr(health, "recall_degraded",
                         lambda: {"fail_count": 2, "last_failure_epoch": 0, "last_reason": "no embedder"})
     out = health.build_memory_health()

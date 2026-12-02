@@ -580,6 +580,9 @@
         limitDraft: { tokens: '', usd: '' },
         // Models per person (Spaces S2-03): every model the install offers.
         peopleModelOptions: [],
+        // The references whose provider's location does not serve them
+        // (models/options.py `served`): marked in the boxes and the select.
+        peopleModelUnserved: [],
         // Limits per space (Spaces S2-08): bytes are shown and typed in MiB.
         spaceUsage: [],
         spaceUsageLoaded: false,
@@ -617,8 +620,9 @@
             }
             const models = typeof window.kazmaGetJson === 'function'
                 ? await window.kazmaGetJson('/api/models/options') : null;
-            this.peopleModelOptions = models && Array.isArray(models.options)
-                ? models.options.map((o) => o.ref) : [];
+            const listed = models && Array.isArray(models.options) ? models.options : [];
+            this.peopleModelOptions = listed.map((o) => o.ref);
+            this.peopleModelUnserved = listed.filter((o) => o.served === false).map((o) => o.ref);
             this.peopleLoaded = true;
             await this.loadSpaceUsage();
         },
@@ -881,6 +885,25 @@
         personModelOn(person, ref) {
             const m = this.personModels(person);
             return m.allowed === null || m.allowed === undefined || m.allowed.indexOf(ref) >= 0;
+        },
+
+        // A model's words in People: its reference, marked when its
+        // provider's location does not serve it (the chat picker's words).
+        peopleModelLabel(ref) {
+            const name = String(ref || '');
+            if (this.peopleModelUnserved.indexOf(name) < 0) return name;
+            return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
+        // What People says of a person's default in use (GET /api/people
+        // `models.in_use`, person_models.default_shown): not served where
+        // its provider is, or offered by no working provider; else ''.
+        personDefaultProblem(person) {
+            const use = (this.personModels(person) || {}).in_use;
+            if (!use || !use.ref) return '';
+            const key = use.state === 'not_offered' ? 'settings.people_models_default_not_offered'
+                : (use.state === 'not_served' ? 'settings.people_models_default_not_served' : '');
+            return key ? window.t(key, { model: String(use.ref) }) : '';
         },
 
         personModelChoices(person) {

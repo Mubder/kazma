@@ -326,7 +326,6 @@
       .then(function(r) { return r.json(); })
       .then(function(data) {
         if (!data || typeof data !== 'object') data = {};
-        modelOptions.models = Array.isArray(data.models) ? data.models : [];
         modelOptions.providers = Array.isArray(data.providers) ? data.providers : [];
         modelOptions.providerEntries = Array.isArray(data.provider_entries) ? data.provider_entries : [];
         modelOptions.profiles = Array.isArray(data.profiles) ? data.profiles : [];
@@ -338,49 +337,85 @@
       });
   }
 
-  // Provider -> models map fetched from /api/providers (authoritative)
-  var providerModelMap = []; // [{ name, label, models: [] }]
-  // True while the last /api/providers read failed: the picker then says so,
-  // never "no models available" (tests/js/test_swarm_model_picker.js).
+  // Provider -> models map, from /api/models/options: the one list every
+  // picker reads (kazma_core.models.options), each model marked when its
+  // provider's location does not serve it (`served` false). It was built
+  // from /api/providers' discovered and listed models, which nothing asks
+  // the location about: a worker made with such a model got 404s (review of
+  // 2ebde9601, tests/test_unserved_model_marks.py). Each option's value is
+  // its provider:model reference, and the worker's provider is read from it:
+  // a bare name went to the first provider listing it, so a model picked
+  // under a provider that serves it could be booked on one that does not
+  // (review of 3b2daaed2).
+  var providerModelMap = []; // [{ name, label, models: [], refs: [], unserved: [] }] (unserved: refs)
+  // True while the last read failed: the picker then says so, never "no
+  // models available" (tests/js/test_swarm_model_picker.js).
   var providerModelsFailed = false;
+  // The install's default, as the list names it (`default`: provider:model).
+  var installModelRef = '';
 
   function populateSwarmModelSelects() {
-    // Fetch the authoritative provider list with discovered models
-    fetch('/api/providers')
+    fetch('/api/models/options')
       .then(function(r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
-      .then(function(providers) {
-        if (!Array.isArray(providers)) throw new Error('providers unavailable');
+      .then(function(data) {
+        var options = data && Array.isArray(data.options) ? data.options : null;
+        if (!options) throw new Error('model options unavailable');
         providerModelsFailed = false;
+        installModelRef = String(data.default || '');
+        var byName = {};
         providerModelMap = [];
-        providers.forEach(function(p) {
-          if (!p.enabled) return;
-          var models = [];
-          var visible = p.visible_models || [];
-          var disc = p.discovered_models || [];
-          var manual = p.models || [];
-          if (Array.isArray(visible) && visible.length) {
-            visible.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-          } else {
-            if (Array.isArray(disc)) disc.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-            if (Array.isArray(manual)) manual.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
+        options.forEach(function(o) {
+          if (!o || !o.provider || !o.model) return;
+          var ref = o.ref || (o.provider + ':' + o.model);
+          var g = byName[o.provider];
+          if (!g) {
+            g = byName[o.provider] = { name: o.provider, label: o.provider_label || o.provider, models: [], refs: [], unserved: [] };
+            providerModelMap.push(g);
           }
-          if (models.length > 0) {
-            providerModelMap.push({ name: p.name, label: p.display_name || p.name, models: models });
-          }
+          if (g.refs.indexOf(ref) !== -1) return;
+          g.models.push(o.model);
+          g.refs.push(ref);
+          if (o.served === false) g.unserved.push(ref);
         });
-        renderSwarmModelSelect('add-model-select', defaultModelOption());
+        renderSwarmModelSelect('add-model-select', defaultModelRef());
         renderSwarmModelSelect('edit-worker-model', '');
       })
       .catch(function() {
         // The models an earlier read gave are still real; with none, the
         // picker says the read failed.
         providerModelsFailed = true;
-        renderSwarmModelSelect('add-model-select', defaultModelOption());
+        renderSwarmModelSelect('add-model-select', defaultModelRef());
         renderSwarmModelSelect('edit-worker-model', '');
       });
+  }
+
+  // A picked reference as { provider, model }: the provider is the group the
+  // reference was listed under, never looked up by the model's name.
+  function splitModelRef(ref) {
+    var value = String(ref || '');
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var at = providerModelMap[i].refs.indexOf(value);
+      if (at !== -1) return { provider: providerModelMap[i].name, model: providerModelMap[i].models[at] };
+    }
+    return { provider: '', model: value };
+  }
+
+  // The reference of *provider*'s *model* when listed (a worker's own pair),
+  // else of the first listing that serves *model*, else ''.
+  function refFor(provider, model) {
+    if (!model) return '';
+    var served = '';
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var g = providerModelMap[i];
+      var at = g.models.indexOf(model);
+      if (at === -1) continue;
+      if (provider && g.name === provider) return g.refs[at];
+      if (!served && g.unserved.indexOf(g.refs[at]) === -1) served = g.refs[at];
+    }
+    return served;
   }
 
   function renderSwarmModelSelect(selectId, currentValue) {
@@ -393,9 +428,11 @@
     var html = '';
     providerModelMap.forEach(function(g) {
       html += '<optgroup label="' + esc(g.label) + '">';
-      g.models.forEach(function(m) {
-        var selAttr = (m === currentValue) ? ' selected' : '';
-        html += '<option value="' + esc(m) + '"' + selAttr + '>' + esc(m) + '</option>';
+      g.refs.forEach(function(ref, i) {
+        var m = g.models[i];
+        var selAttr = (ref === currentValue) ? ' selected' : '';
+        var label = g.unserved.indexOf(ref) !== -1 ? m + ' · ' + t('common.ui.model_not_served_here') : m;
+        html += '<option value="' + esc(ref) + '"' + selAttr + '>' + esc(label) + '</option>';
       });
       html += '</optgroup>';
     });
@@ -403,24 +440,34 @@
     if (currentValue) sel.value = currentValue;
   }
 
-  function providerForModel(modelId) {
-    if (!modelId) return '';
+  // The reference a new worker starts on: the install's model where a
+  // provider serves it, else the first served one ('' with nothing served,
+  // or before the list is read: the person picks).
+  function defaultModelRef() {
+    for (var k = 0; k < providerModelMap.length; k++) {
+      var listed = providerModelMap[k];
+      if (listed.refs.indexOf(installModelRef) !== -1 && listed.unserved.indexOf(installModelRef) === -1) {
+        return installModelRef;
+      }
+    }
     for (var i = 0; i < providerModelMap.length; i++) {
-      if (providerModelMap[i].models.indexOf(modelId) !== -1) return providerModelMap[i].name;
+      var group = providerModelMap[i];
+      for (var j = 0; j < group.refs.length; j++) {
+        if (group.unserved.indexOf(group.refs[j]) === -1) return group.refs[j];
+      }
     }
     return '';
   }
 
+  // The model and the provider of that one reference: a default model was
+  // paired with providers[0], another provider's, and fell back to the
+  // unfiltered first model.
   function defaultModelOption() {
-    var llmModel = (((modelOptions || {}).defaults || {}).llm_model) || '';
-    if (llmModel) return llmModel;
-    if (modelOptions.models.length) return modelOptions.models[0];
-    return 'deepseek-chat';
+    return splitModelRef(defaultModelRef()).model;
   }
 
   function defaultProviderOption() {
-    if (modelOptions.providers.length) return modelOptions.providers[0];
-    return 'deepseek';
+    return splitModelRef(defaultModelRef()).provider;
   }
 
   function profileOptionLabel(profile) {
@@ -1500,14 +1547,14 @@
     if (!name.trim()) { showError(t('swarm.err_worker_name_required')); return; }
     if (!model) { showError(t('swarm.err_select_model')); return; }
 
-    var provider = providerForModel(model);
+    var picked = splitModelRef(model);
     var expertise = expertiseStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
     var tools = toolsStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
 
     var payload = {
       name: name.trim(),
-      model: model,
-      provider: provider,
+      model: picked.model,
+      provider: picked.provider,
       type: type,
       role: role,
       system_prompt: systemPrompt,
@@ -1591,6 +1638,7 @@
     var modelEl = card.querySelector('[data-model]');
     var roleBadge = card.querySelector('.badge.badge-accent');
     var currentModel = modelEl ? modelEl.getAttribute('data-model') : '';
+    var currentProvider = modelEl ? (modelEl.getAttribute('data-provider') || '') : '';
     var currentRole = roleBadge ? roleBadge.textContent.trim() : '';
 
     // Populate the edit modal
@@ -1599,7 +1647,7 @@
     var roleSelect = $('edit-worker-role');
     if (roleSelect) roleSelect.value = currentRole;
     // Render the model dropdown with the current model pre-selected
-    renderSwarmModelSelect('edit-worker-model', currentModel);
+    renderSwarmModelSelect('edit-worker-model', refFor(currentProvider, currentModel));
 
     // Show the modal
     var modal = $('edit-worker-modal');
@@ -1618,9 +1666,9 @@
     var model = modelSel ? modelSel.value : '';
     if (!name) { showError(t('swarm.err_worker_name_missing')); return; }
     if (!model) { showError(t('swarm.err_select_model')); return; }
-    var provider = providerForModel(model);
+    var picked = splitModelRef(model);
 
-    var payload = { model: model, provider: provider };
+    var payload = { model: picked.model, provider: picked.provider };
     if (role) payload.role = role;
 
     fetch('/api/swarm/workers/' + encodeURIComponent(name), {
@@ -1663,13 +1711,12 @@
   }
 
   function applyRole(role) {
+    // Every role starts on the one served default, its model and provider
+    // read from the same reference.
+    var start = splitModelRef(defaultModelRef());
     var presets = {
-      orchestrator: { model: defaultModelOption(), provider: defaultProviderOption() },
-      observer: { model: defaultModelOption(), provider: defaultProviderOption() },
-      backend: { model: defaultModelOption(), provider: defaultProviderOption() },
-      frontend: { model: defaultModelOption(), provider: defaultProviderOption() },
-      researcher: { model: defaultModelOption(), provider: defaultProviderOption() },
-      reviewer: { model: defaultModelOption(), provider: defaultProviderOption() },
+      orchestrator: start, observer: start, backend: start,
+      frontend: start, researcher: start, reviewer: start,
     };
     var p = presets[role];
     if (!p) return;
@@ -2052,8 +2099,9 @@
 
     var cleanName = String(selectedName || '').trim();
     if (!cleanName) {
-      var fallbackModel = defaultModelOption();
-      var fallbackProvider = defaultProviderOption();
+      var fallback = splitModelRef(defaultModelRef());
+      var fallbackModel = fallback.model;
+      var fallbackProvider = fallback.provider;
       modelInput.value = fallbackModel;
       ensureProviderOption(providerSelect, fallbackProvider);
       providerSelect.value = fallbackProvider;

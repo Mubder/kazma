@@ -398,11 +398,100 @@ def _is_ai_studio(entry: dict[str, Any] | None) -> bool:
     return preset == "google" or mode == "ai_studio"
 
 
-def _vertex_check_error(exc: BaseException, project: str) -> tuple[str, str] | None:
+def _vertex_model_missing(model: str, location: str, at_global: str) -> tuple[str, str]:
+    """A Google Agent Platform model's 404, worded: the model that was tried,
+    and what one more try of it at ``global`` found (*at_global*:
+    ``answered``, ``not_found``, ``failed``; ``""`` when the row is at
+    ``global`` already). Kazma's sentence, in the catalog's English. The
+    row is never switched to another location or model by it.
+    """
+    from kazma_core.providers import google_model_id
+
+    shown = google_model_id(model)
+    where = str(location or "").strip() or "global"
+    if not at_global or where == "global":
+        return ("agent_model_unknown",
+                f"Google does not serve {shown} at global (HTTP 404). "
+                "It may be retired or misspelled: choose another model.")
+    if at_global == "answered":
+        return ("agent_model_location",
+                f"{shown} is not served at {where}, but it answered at global. "
+                "Set the location to global, or choose another model.")
+    if at_global == "not_found":
+        return ("agent_model_nowhere",
+                f"Google does not serve {shown} at {where} or at global (HTTP 404). "
+                "It may be retired or misspelled: choose another model.")
+    return ("agent_model_unchecked",
+            f"{shown} is not served at {where} (HTTP 404). The same model could not be checked at global.")
+
+
+async def _vertex_model_at_global(entry: dict[str, Any], model: str, kwargs: dict[str, Any],
+                                  timeout: float, *, api_key: str, project: str) -> str:
+    """One more short message to *model* at ``global``, for a check that got
+    a 404 in one region: ``answered``, ``not_found`` or ``failed``.
+
+    *entry* is read, never written: the copy sent has ``location`` set to
+    ``global`` and nothing else changed, built by the same ``build_client``
+    with the key the first call sent (*api_key*) and the global address of
+    its project. Whatever the answer, the row keeps its location and model.
+
+    A stored key is bound to its address, and the check's *entry* may carry
+    none (the saved row's Test): built from the entry with no address, the
+    config read as a local server's, the key became ``not-needed``, and
+    every retry through Settings answered "could not be checked" (review
+    of 4aaef44d1).
+    """
+    import httpx
+
+    from kazma_core.bounded_cancel import wait_for_bounded
+    from kazma_core.llm_provider import LLMConfig, LLMError
+    from kazma_core.provider_adapters import build_client
+    from kazma_core.providers import vertex_key_base_url
+    from kazma_core.retry import _extract_http_status_code
+
+    there = {**entry, "location": "global"}
+    config = LLMConfig.from_dict({
+        "base_url": vertex_key_base_url(project, "global"), "api_key": api_key, "model": model,
+        "extra_headers": entry.get("secret_headers") or {},
+    })
+    client = await asyncio.to_thread(build_client, str(entry["name"]), config, there)
+    client._key_is_given = True
+    try:
+        await wait_for_bounded(
+            client.chat([{"role": "user", "content": CHECK_PROMPT}], **kwargs), timeout,
+            what="provider check at global",
+        )
+    except TimeoutError:
+        logger.warning("[provider-check] the same model at global did not answer within %ss", int(timeout))
+        return "failed"
+    except (LLMError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+        status = _extract_http_status_code(exc if isinstance(exc, Exception) else Exception(str(exc)))
+        if status == 404:
+            return "not_found"
+        # The answer says it could not be checked; the log says why (the
+        # kind and status only: the text may hold Google's echo of the key).
+        logger.warning("[provider-check] the same model at global failed: %s (HTTP %s)",
+                       type(exc).__name__, status)
+        return "failed"
+    finally:
+        closer = getattr(client, "close", None)
+        if callable(closer):
+            try:
+                await closer()
+            except Exception:  # noqa: BLE001 - a client that cannot close changes no answer
+                logger.debug("[provider-check] client close failed", exc_info=True)
+    # Any answer, empty or not: the model is served there.
+    return "answered"
+
+
+def _vertex_check_error(exc: BaseException, project: str, model: str = "",
+                        location: str = "") -> tuple[str, str] | None:
     """A Google Agent Platform check's next step, or None for the generic words.
 
     The sentence is Kazma's, in the catalog's English. It does not quote
-    Google and it does not contain the key.
+    Google and it does not contain the key. A 404 names *model* and
+    *location*; outside ``global`` it is ``agent_model_unchecked`` until
+    :func:`check_model` has tried the same model at ``global``.
     """
     from kazma_core.retry import _extract_http_status_code
 
@@ -430,10 +519,7 @@ def _vertex_check_error(exc: BaseException, project: str) -> tuple[str, str] | N
             "Google did not accept this key. Make a new one in Credentials, restricted to Agent Platform API.",
         )
     if status == 404:
-        return (
-            "agent_model_location",
-            "This model is not available in this location; try location global.",
-        )
+        return _vertex_model_missing(model, location, "failed")
     if status == 429 or kind == "rate_limit_exhausted":
         return (
             "agent_quota",
@@ -460,18 +546,19 @@ def _studio_check_error(exc: BaseException) -> tuple[str, str] | None:
 
 
 def _check_error(exc: BaseException, entry: dict[str, Any] | None = None, *,
-                 project: str = "") -> tuple[str, str]:
+                 project: str = "", model: str = "", location: str = "") -> tuple[str, str]:
     """``(code, English sentence)`` for a check that raised *exc*.
 
     Google Agent Platform and AI Studio have their own next steps. Every
     other provider keeps the generic sentence. *entry* is the row that
-    was checked; *project* the Agent Platform project the call used.
+    was checked; *project*, *location* and *model* what the Agent Platform
+    call used.
     """
     from kazma_core.providers import is_vertex_key
     from kazma_core.retry import _extract_http_status_code
 
     if entry and is_vertex_key(entry):
-        special = _vertex_check_error(exc, project)
+        special = _vertex_check_error(exc, project, model, location)
         if special is not None:
             return special
     elif _is_ai_studio(entry):
@@ -532,7 +619,10 @@ async def check_model(
     # never written into *entry*). build_client builds the same address.
     vertex = vertex_key_call(entry, api_key=str(entry.get("api_key") or "")) if is_vertex_key(entry) else None
     config = LLMConfig.from_dict({
-        "base_url": str(entry.get("base_url") or ""),
+        # An Agent Platform row's address is the one built from its project
+        # and location: with none, the config read as a local server's and
+        # its key became "not-needed" (review of 4aaef44d1).
+        "base_url": (vertex.base_url if vertex is not None else "") or str(entry.get("base_url") or ""),
         "api_key": str(entry.get("api_key") or ""),
         "model": model,
         # The row's own settings, as chat sends them (providers stage 2).
@@ -566,7 +656,10 @@ async def check_model(
         return {"ok": False, "model": model, "reachable": True, "error_code": "timeout",
                 "error": f"The model did not answer within {int(timeout)} seconds."}
     except (LLMError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
-        code, sentence = _check_error(exc, entry, project=vertex.project_id if vertex else "")
+        code, sentence = _check_error(
+            exc, entry, project=vertex.project_id if vertex else "",
+            model=model, location=vertex.location if vertex else "",
+        )
         await _ledger_own_key_check(own_key_of, entry, model, None, started, code)
         failed: dict[str, Any] = {
             "ok": False, "model": model, "reachable": code not in ("unreachable", "agent_unreachable"),
@@ -574,6 +667,20 @@ async def check_model(
         }
         if vertex is not None:
             failed["project"] = vertex.project_id
+            failed["location"] = vertex.location
+            failed["model"] = google_model_id(str(model or ""))
+            if code == "agent_model_unchecked" and own_key_of is None:
+                # A 404 in one region: the model is either not served there
+                # or not served at all. The same model at global, once, says
+                # which; the row keeps its location and model either way.
+                # The key this call sent (typed, stored or the owner's, as
+                # resolved for it): the try at global sends it too.
+                sent_key = str(getattr(client, "_direct_api_key", "")
+                               or getattr(getattr(client, "config", None), "api_key", "") or "")
+                found = await _vertex_model_at_global(
+                    entry, model, kwargs, timeout, api_key=sent_key, project=vertex.project_id)
+                failed["global_check"] = found
+                failed["error_code"], failed["error"] = _vertex_model_missing(model, vertex.location, found)
         return failed
     finally:
         closer = getattr(client, "close", None)

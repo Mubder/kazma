@@ -97,6 +97,9 @@ DECLARED: dict[tuple[str, str], tuple[int, str]] = {
     ("kazma-core/kazma_core/provider_check.py", "check_model"): (
         1, ADMIN + ": Settings' provider Test and the setup guide, admin routes; and a member's own "
                    "key before it is kept (S2-04), on their key, which no limit counts"),
+    ("kazma-core/kazma_core/provider_check.py", "_vertex_model_at_global"): (
+        1, ADMIN + ": check_model's one more try of the same model at global after a Google Agent "
+                   "Platform 404 in one region; never for a member's own key (check_model skips it)"),
     ("kazma-core/kazma_core/mcp/spec_client.py", "complete_mcp_sample"): (
         1, ADMIN + ": an MCP server's sampling request; MCP servers are Development (S1-20), and "
                    "each request is an approval card the admin answers"),

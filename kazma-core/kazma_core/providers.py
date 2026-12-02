@@ -41,7 +41,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 __all__ = [
-    "AGENT_PLATFORM_EXTRA_MODELS",
+    "AGENT_PLATFORM_MODELS",
+    "AGENT_PLATFORM_RETIRED",
+    "AGENT_PLATFORM_STARTER_MODELS",
     "GEMINI_MODELS",
     "GOOGLE_API_KEY_HEADER",
     "PROVIDER_PRESETS",
@@ -50,7 +52,9 @@ __all__ = [
     "add_row_headers",
     "apply_auth_headers",
     "catalog",
+    "default_location",
     "default_model_for",
+    "default_model_for_row",
     "env_key_for",
     "get_base_url",
     "get_preset",
@@ -60,11 +64,16 @@ __all__ = [
     "is_vertex_key",
     "list_providers",
     "prepare_vertex_key_entry",
+    "row_serves",
     "vertex_key_base_url",
     "vertex_key_call",
+    "vertex_key_default_model",
     "vertex_key_from_environment",
     "vertex_key_location_ok",
     "vertex_key_models",
+    "vertex_key_needs_global",
+    "vertex_key_serves",
+    "vertex_key_starter_models",
 ]
 
 # Well-known Gemini models available via Vertex AI.
@@ -77,10 +86,30 @@ GEMINI_MODELS: list[str] = [
     "gemini-2.0-flash",
 ]
 
-#: Models Agent Platform answered with an API key on 2026-12-01, listed for
-#: the ``vertex_key`` preset only: the seeded ``google`` row and the
-#: Application Default Credentials list keep :data:`GEMINI_MODELS` as it was.
-AGENT_PLATFORM_EXTRA_MODELS: tuple[str, ...] = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
+#: The ``vertex_key`` preset's own list, cheapest good ones first:
+#: ``(model, served in one region too)``. Measured with an API key on the
+#: OpenAI-compatible address on 2026-12-01: the 3.x models answered at
+#: ``global`` and were 404 at ``us-central1``; ``gemini-2.5-flash-lite``
+#: answered at both; ``gemini-2.0-flash`` was 404 at both (retired), so it
+#: is not listed. The seeded ``google`` row and the Application Default
+#: Credentials list keep :data:`GEMINI_MODELS` as it was.
+AGENT_PLATFORM_MODELS: tuple[tuple[str, bool], ...] = (
+    ("gemini-3.1-flash-lite", False),
+    ("gemini-3.8-flash", False),
+    ("gemini-2.5-flash-lite", True),
+    ("gemini-2.5-flash", True),
+    ("gemini-2.5-pro", True),
+)
+
+#: Answered 404 by Agent Platform at ``global`` and in a region (2026-12-01):
+#: never the model a row is checked or called with while another is chosen.
+AGENT_PLATFORM_RETIRED: tuple[str, ...] = ("gemini-2.0-flash",)
+
+#: Chosen for a new Agent Platform row: cheap and good. A row in one region
+#: gets the ones that region serves.
+AGENT_PLATFORM_STARTER_MODELS: tuple[str, ...] = (
+    "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite",
+)
 
 #: Google's Agent Platform key travels in this header and in no other.
 #: ``Authorization: Bearer`` is refused (401, expected an OAuth token).
@@ -117,11 +146,16 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
                  auth="google", form="google", default_model="gemini-2.5-flash", models_endpoint=""),
     # Measured 2026-12-01: an AQ. key is accepted on this OpenAI-compatible
     # address only in x-goog-api-key. Bearer is 401. The same key on AI Studio
-    # is 402 (no prepaid balance) — this preset never calls that host.
-    "vertex_key": _p("Google Agent Platform (API key)", "",
-                     "https://console.cloud.google.com/apis/credentials",
-                     auth="x-goog-api-key", form="vertex_key",
-                     default_model="google/gemini-2.5-flash", models_endpoint=""),
+    # is 402 (no prepaid balance) — this preset never calls that host. Its
+    # default model is the first of AGENT_PLATFORM_STARTER_MODELS, at its
+    # default location (global); a row in one region gets
+    # vertex_key_default_model(location) instead.
+    "vertex_key": {**_p("Google Agent Platform (API key)", "",
+                        "https://console.cloud.google.com/apis/credentials",
+                        auth="x-goog-api-key", form="vertex_key",
+                        default_model="google/gemini-3.1-flash-lite", models_endpoint=""),
+                   # What the setup guide ticks for a new row at global.
+                   "starter_models": ["google/" + m for m in AGENT_PLATFORM_STARTER_MODELS]},
     "deepseek": _p("DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys",
                    default_model="deepseek-chat"),
     "xai": _p("xAI / Grok", "https://api.x.ai/v1", "https://console.x.ai", default_model="grok-4"),
@@ -315,11 +349,79 @@ def google_model_id(model: str) -> str:
     return "google/" + text
 
 
-def vertex_key_models() -> list[str]:
-    """The Agent Platform list: the Vertex models and the ones only Agent
-    Platform's API key was measured on, each prefixed once."""
-    ids = dict.fromkeys([*GEMINI_MODELS, *AGENT_PLATFORM_EXTRA_MODELS])
-    return [google_model_id(model) for model in ids]
+def _is_global(location: str) -> bool:
+    """An empty location is ``global``: the preset's default."""
+    return (str(location or "").strip().lower() or "global") == "global"
+
+
+def vertex_key_models(location: str = "global") -> list[str]:
+    """The Agent Platform models *location* serves, prefixed once: every one
+    at ``global``, only the regional ones in one region."""
+    everywhere = _is_global(location)
+    return [google_model_id(model) for model, regional in AGENT_PLATFORM_MODELS if everywhere or regional]
+
+
+def vertex_key_starter_models(location: str = "global") -> list[str]:
+    """The models chosen for a new Agent Platform row at *location*."""
+    served = vertex_key_models(location)
+    return [google_model_id(m) for m in AGENT_PLATFORM_STARTER_MODELS if google_model_id(m) in served]
+
+
+def vertex_key_default_model(location: str = "global") -> str:
+    """The model an Agent Platform row at *location* is checked and called
+    with when nothing chosen can be: the first starter it serves."""
+    starters = vertex_key_starter_models(location)
+    return starters[0] if starters else ""
+
+
+def vertex_key_serves(model: str, location: str = "global") -> bool:
+    """False for a model Kazma knows *location* does not serve: a retired
+    one (:data:`AGENT_PLATFORM_RETIRED`), or a ``global``-only one in one
+    region. Either spelling (``gemini-x``, ``google/gemini-x``). A model
+    this list has no word on (typed by hand, newer than the list) is not
+    refused here: Google's answer says."""
+    wanted = google_model_id(model)
+    if wanted in {google_model_id(m) for m in AGENT_PLATFORM_RETIRED}:
+        return False
+    return _is_global(location) or not vertex_key_needs_global(wanted)
+
+
+def row_serves(entry: Mapping[str, Any] | None, model: str) -> bool:
+    """Whether a provider row may be offered, checked or called with *model*
+    as far as Kazma knows without asking: a Google Agent Platform row not
+    with a model its location does not serve (:func:`vertex_key_serves`);
+    every other row with any model. ``ModelRegistry.get_visible_models``
+    and ``probe_model_for`` ask it, so every reader of a row's models
+    (the dropdowns, the check, the backup, the first-model picks) does."""
+    if not entry or not is_vertex_key(entry):
+        return True
+    return vertex_key_serves(model, str(entry.get("location") or ""))
+
+
+def vertex_key_needs_global(model: str) -> bool:
+    """True for a listed model served at ``global`` alone (the 3.x ones)."""
+    wanted = google_model_id(model)
+    return any(google_model_id(m) == wanted and not regional for m, regional in AGENT_PLATFORM_MODELS)
+
+
+def default_model_for_row(entry: Mapping[str, Any] | None, name: str = "") -> str:
+    """The default model for a provider row: for a Google Agent Platform
+    row, the first starter its location serves
+    (:func:`vertex_key_default_model`); else :func:`default_model_for` of
+    *name* (or the row's own). The preset's default, ``gemini-3.1-flash-lite``,
+    answers at ``global`` alone: a row in one region handed it got a 404
+    (review of 4aaef44d1)."""
+    row = entry or {}
+    if is_vertex_key(row):
+        return vertex_key_default_model(str(row.get("location") or "") or default_location(row))
+    return default_model_for(str(name or row.get("name") or ""))
+
+
+def default_location(entry: Mapping[str, Any]) -> str:
+    """The location a row without one is called at: ``global`` for a Google
+    Agent Platform row (its preset's default), ``us-central1`` for Vertex AI
+    through Application Default Credentials (its long-standing default)."""
+    return "global" if is_vertex_key(entry) else "us-central1"
 
 
 def is_vertex_key(preset_or_entry: Any) -> bool:
@@ -379,6 +481,11 @@ def vertex_key_from_environment() -> tuple[str, str, str]:
     loop over every provider, a sweep), read empty strings: a Google Agent
     Platform row never makes such work fail, and never lends it the
     owner's values. In-memory reads only.
+
+    A provider row's call takes the key and project from here, never the
+    location (:func:`vertex_key_call`: the row's own, ``global`` when
+    blank). The location is for the bench scripts' ``--provider
+    vertex-key``, which have no row.
     """
     from kazma_core.spaces.connected_accounts import owners_environment
     from kazma_core.spaces.scope import NoSpaceBound
@@ -421,8 +528,7 @@ class VertexKeyCall:
     """What one call to a Google Agent Platform row sends.
 
     ``from_environment`` names the fields the owner's ``VERTEX_*`` filled
-    (``api_key``, ``project_id``, ``location``); empty when the row had
-    them all. ``environment_print`` is a short digest of those values, for
+    (``api_key``, ``project_id``); empty when the row had them both. ``environment_print`` is a short digest of those values, for
     keeping a client built with them apart from one built without
     (never the values themselves).
     """
@@ -439,8 +545,9 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
     """The key, project, location and address a call to *entry* uses.
 
     *api_key* is the key the caller resolved (a typed one, the row's current
-    one); else the row's. A blank is filled from the owner's environment
-    (:func:`vertex_key_from_environment`: the owner's space only). The key
+    one); else the row's. A blank key or project is filled from the owner's
+    environment (:func:`vertex_key_from_environment`: the owner's space
+    only); the location is always the row's, ``global`` when blank. The key
     the caller passed counts as the environment's when the row holds none
     and it is ``VERTEX_API_KEY`` itself (the registry resolved it there).
     Reads only: *entry* is never changed.
@@ -448,7 +555,7 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
     import hashlib
 
     row = entry or {}
-    env_key, env_project, env_location = vertex_key_from_environment()
+    env_key, env_project, _env_location = vertex_key_from_environment()
     row_key = str(row.get("api_key") or "").strip()
     row_holds_key = bool(row_key or row.get("api_keys"))
     key = str(api_key or "").strip() or row_key
@@ -463,12 +570,12 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
         project = env_project
         used.append("project_id")
         taken.append(env_project)
-    location = str(row.get("location") or "").strip()
-    if not location and env_location:
-        location = env_location
-        used.append("location")
-        taken.append(env_location)
-    location = location or "global"
+    # The row's own location, else global: what the save writes
+    # (:func:`prepare_vertex_key_entry`) and what Settings shows. Never
+    # ``VERTEX_LOCATION``: every row is saved or read with a location, so a
+    # call filled from it was one a check of the same values could not make
+    # (review of 4aaef44d1). The bench scripts still read it.
+    location = str(row.get("location") or "").strip() or "global"
     stamp = ""
     if taken:
         stamp = hashlib.sha256("\x00".join([*used, *taken]).encode("utf-8")).hexdigest()[:16]

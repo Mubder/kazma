@@ -781,14 +781,12 @@ export function registerStores() {
             appearance: {
                 active_chat_model: '',
             },
-            _modelOptions: [],  // [{ label, models: [] }] provider groups
 
             init() {
                 // Hydrate active model from backend: the install's, read only
                 // where this page may (a member's page is refused both).
                 if (typeof window.kazmaInstallSettings === 'function' && !window.kazmaInstallSettings()) return;
                 this._hydrateActiveModel();
-                this._loadModelOptions();
             },
 
             async _hydrateActiveModel() {
@@ -803,23 +801,6 @@ export function registerStores() {
                         this.appearance.active_chat_model = data.model;
                     }
                 } catch (e) { /* keep default */ }
-            },
-
-            async _loadModelOptions() {
-                try {
-                    const res = await fetch('/api/providers');
-                    if (!res.ok) return;
-                    const providers = await res.json();
-                    if (!Array.isArray(providers)) return;
-                    this._modelOptions = providers
-                        .filter(p => p.enabled)
-                        .map(p => {
-                            const disc = p.discovered_models || [];
-                            const manual = p.models || [];
-                            const models = [...new Set([...disc, ...manual])].filter(Boolean);
-                            return { label: p.display_name || p.name, models };
-                        }).filter(g => g.models.length > 0);
-                } catch (e) { /* keep empty */ }
             },
         });
     });

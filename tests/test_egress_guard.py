@@ -323,3 +323,30 @@ def test_without_the_guard_the_planted_model_probes_pass():
     assert f"FAILED {HERE}::test_planted_real_embedder" in out, out[-3000:]
     assert "assert [0.5, 0.5] == []" in out, out[-3000:]
     assert "reached outside the machine" not in out, out[-3000:]
+
+
+# -- the real embedder left in the process-wide holder (2026-12-02) --
+
+
+def test_a_held_real_embedder_is_named_and_emptied(monkeypatch):
+    """A test that built the real embedder through get_embedder and never
+    encoded it passed; memory health's held_embedder, in a later test,
+    encoded it and that test failed in its place."""
+    from kazma_core.memory import embedder
+
+    monkeypatch.setattr(embedder, "_embedder", embedder.LocalSentenceTransformerEmbedder())
+    said = guard.held_real_embedder()
+    assert "left held in memory.embedder._embedder" in said, said
+    assert embedder._embedder is None
+
+
+def test_control_an_embedder_with_a_model_of_its_own_is_only_emptied(monkeypatch):
+    from kazma_core.memory import embedder
+
+    stand_in = embedder.LocalSentenceTransformerEmbedder()
+    stand_in._model = object()
+    monkeypatch.setattr(embedder, "_embedder", stand_in)
+    assert guard.held_real_embedder() == ""
+    assert embedder._embedder is None
+    monkeypatch.setattr(embedder, "_embedder", None)
+    assert guard.held_real_embedder() == ""
