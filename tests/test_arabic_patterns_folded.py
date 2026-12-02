@@ -161,7 +161,10 @@ def test_no_pattern_waits_for_a_spelling_the_fold_took_away():
     asked, wrong, used = 0, [], set()
     for path in _files():
         source = (ROOT / path).read_text(encoding="utf-8")
-        if "fold" not in source:
+        # A file that folds text, not one that names a "folder" (2026-12-02:
+        # the task ledger's data-folder docstrings pulled its raw-reply
+        # patterns in).
+        if not re.search(r"fold(?!er)", source):
             continue
         asked += 1
         for line, words in unfolded(source):
