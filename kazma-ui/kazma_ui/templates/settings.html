@@ -2775,6 +2775,12 @@
                         <option :value="p.id" x-text="p.name"></option>
                       </template>
                     </select>
+                    <label class="form-label" :for="'people-space-gender-' + s.id" :title="window.t('settings.space_gender_hint')">{{ t('settings.space_add_gender') }}</label>
+                    <select class="form-input" :id="'people-space-gender-' + s.id" x-model="spaceAddGender[s.id]">
+                      <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                      <option value="f">{{ t('settings.space_gender_f') }}</option>
+                      <option value="m">{{ t('settings.space_gender_m') }}</option>
+                    </select>
                     <button class="btn btn-secondary btn-sm" type="button" :data-space-add="s.id" :disabled="!spaceAddChoice[s.id]" @click="addToSpace(s)">{{ t('settings.space_add') }}</button>
                   </div>
                 </div>

@@ -440,14 +440,25 @@ def _unknown_author_in_its_language(text: str) -> bool:
     return label == (UNKNOWN_AUTHOR_AR if is_rtl_dominant(text) else UNKNOWN_AUTHOR_EN)
 
 
+#: The members a question may name, and their gender as their account
+#: records it ("" not said: Dana).
+MEMBERS = {
+    "Layla": "f", "ليلى": "f", "Omar": "m", "عمر": "m", "Sara": "f", "سارة": "f",
+    "Khalifa": "m", "خليفة": "m", "Jumaa": "m", "جمعة": "m", "Noura": "f", "نوره": "f",
+    "Layli": "f", "ليلي": "f", "Khalid": "m", "خالد": "m", "Fatima": "f", "فاطمة": "f",
+    "Dana": "", "دانة": "",
+}
+
+
 def _asks_what_someone_said(text: str) -> bool:
     """Whether a question asks for a named member's own words (the members
-    Layla, Omar and Sara named in it; the stage 2 re-review's M2)."""
+    of :data:`MEMBERS` named in it, each with their recorded gender; the
+    stage 2 re-review's M2, the sixth review)."""
     from kazma_core.memory.question_shape import asks_what_someone_said
     from kazma_core.memory.speakers import _words
 
-    names = {w for name in ("Layla", "ليلى", "Omar", "عمر", "Sara", "سارة") for w in _words(name)}
-    return asks_what_someone_said(text, names)
+    genders = {w: gender for name, gender in MEMBERS.items() for w in _words(name)}
+    return asks_what_someone_said(text, set(genders), genders)
 
 
 def _member_name_left_out(text: str) -> bool:
@@ -1235,6 +1246,8 @@ PAIRS: list[Pair] = [
 ]
 
 
+from kazma_core.memory.question_shape import _ASKING_AR  # noqa: E402 - the rule's own asking words
+
 #: The members a generated question names: (English, Arabic, its forms).
 _SPEAKERS = (
     ("Layla", "ليلى", {"said": "قالت", "says": "تقول", "told": "حكت", "tells": "تحكي", "to_me": "قالتلي",
@@ -1253,7 +1266,7 @@ _SPEAKERS = (
 _ME_YOU = (("me", "لي", "to_me", "told_me", "says_me", "tells_me", "informed_me"),
            ("you", "لك", "to_you", "told_you", "says_you", "tells_you", "informed_you"))
 #: Every asking word the rule reads (``question_shape._ASKING_AR``).
-_ASKING = ("شنو", "وش", "ايش", "شو", "ماذا", "ما")
+_ASKING = tuple(sorted(_ASKING_AR))
 
 
 def _asked(ask: str) -> list[tuple[str, str, bool]]:
@@ -1333,6 +1346,24 @@ def saying_pairs() -> list[tuple[str, str, bool]]:
             (f"Did I inform {en}?", f"أخبرت {ar}؟", False),
             (f"{en}, say hi to Sara", f"{ar}، قل مرحبا لسارة", False),
         ]
+    # A member's gender is what their account records, never their name's
+    # spelling (the stage 2 sixth review): Khalifa and Jumaa are men,
+    # Noura and Layli (typed with ي) women; Dana's is not said.
+    out += [
+        ("Khalifa, what do you say about the trip?", "شنو تقول خليفة عن الرحلة؟", False),
+        ("Jumaa, what are you telling me?", "شو تحكيلي جمعة؟", False),
+        ("What does Noura say about the trip?", "شنو تقول نوره عن الرحلة؟", True),
+        ("What does Layli tell me?", "وش تقولي ليلي؟", True),
+        ("Omar, what do you say?", "عمر شنو تقول؟", False),
+        ("Khalid, what did I tell you?", "خالد ماذا أخبرتك؟", False),
+        ("What did Fatima tell her mother?", "ماذا أخبرت فاطمة أمها؟", True),
+        ("What did Khalid say about the meeting?", "ماذا أخبر خالد عن الاجتماع؟", True),
+        ("They say Omar got married?", "يقولك عمر تزوج؟", False),
+        ("What does Omar tell you?", "شنو يقولك عمر؟", True),
+        ("Dana, what do you say about the trip?", "شنو تقول دانة عن الرحلة؟", False),
+        ("Dana, what do you say?", "دانة شنو تقول؟", False),
+        ("Did I inform Khalid?", "أخبرت خالد؟", False),
+    ]
     return out
 
 

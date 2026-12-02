@@ -1,0 +1,102 @@
+"""A member's gender is what their account records (the recall fixes' stage 2
+sixth review, 2026-12-02).
+
+Arabic writes "she says" and "you say" alike ("تقول"). Memory read the verb
+after a member's name as hers by the name's spelling: "خليفة" and "جمعة"
+(men) were women, "نوره" and "ليلي" (women, as Gulf types them) were not.
+Now the admin says the person's gender when adding them to a shared space
+(the People page; ``people.add_member(..., gender=)``), the account keeps it
+(``identity.set_gender``), the room reads it (``speakers.Member.gender``),
+and recall asks the rule with it (``question_shape.asks_what_someone_said``).
+Not said: the verb is read as nobody's words, since it may be "you".
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from kazma_core.config_store import get_config_store
+from kazma_core.spaces import identity, people, scope
+from kazma_core.spaces.identity import OWNER_ACCOUNT_ID
+
+PASSWORD = "a-long-test-password-1"
+
+
+@pytest.fixture
+def garden(monkeypatch):
+    """A shared space, enforced, with no one in it yet."""
+    monkeypatch.setattr(scope, "_enforced", True)
+    get_config_store().delete(identity.REGISTRY_KEY)
+    return people.create_shared_space("Garden", by=OWNER_ACCOUNT_ID)
+
+
+def _person(name: str) -> dict:
+    return people.create_person(f"{name}-{uuid4().hex[:6]}", PASSWORD, by=OWNER_ACCOUNT_ID)
+
+
+def _record(account: str) -> dict:
+    return identity.read_registry()["accounts"][account]
+
+
+def test_the_gender_said_when_a_person_is_added_is_kept_on_their_account(garden):
+    layla, khalifa, dana = _person("layla"), _person("khalifa"), _person("dana")
+    people.add_member(garden["id"], layla["id"], by=OWNER_ACCOUNT_ID, gender="f")
+    people.add_member(garden["id"], khalifa["id"], by=OWNER_ACCOUNT_ID, gender="m")
+    people.add_member(garden["id"], dana["id"], by=OWNER_ACCOUNT_ID)
+    assert _record(layla["id"])["gender"] == "f"
+    assert _record(khalifa["id"])["gender"] == "m"
+    assert "gender" not in _record(dana["id"])
+
+
+def test_a_gender_that_is_none_of_them_is_refused_before_anything_is_written(garden):
+    omar = _person("omar")
+    with pytest.raises(identity.IdentityError):
+        people.add_member(garden["id"], omar["id"], by=OWNER_ACCOUNT_ID, gender="x")
+    assert not identity.is_member(omar["id"], garden["id"])
+    with pytest.raises(identity.IdentityError):
+        identity.set_gender(omar["id"], "woman")
+
+
+def test_adding_a_person_to_another_space_without_saying_keeps_what_was_said(garden):
+    noura = _person("noura")
+    people.add_member(garden["id"], noura["id"], by=OWNER_ACCOUNT_ID, gender="f")
+    second = people.create_shared_space("Kitchen", by=OWNER_ACCOUNT_ID)
+    people.add_member(second["id"], noura["id"], by=OWNER_ACCOUNT_ID)
+    assert _record(noura["id"])["gender"] == "f"
+    identity.set_gender(noura["id"], "")
+    assert "gender" not in _record(noura["id"])
+
+
+def test_the_room_reads_each_members_gender_and_the_rule_asks_it(garden):
+    """End to end: the room built from the identity store, the names a
+    question gives, and the rule -- "شنو تقول خليفة؟" is Khalifa spoken to
+    (a man), "شنو تقول نوره؟" Noura's words (a woman), "شنو تقول دانة؟"
+    nobody's (not said)."""
+    from kazma_core.memory import speakers
+    from kazma_core.memory.question_shape import asks_what_someone_said
+
+    for name, called, gender in (("khalifa", "خليفة", "m"), ("noura", "نوره", "f"), ("dana", "دانة", None)):
+        person = _person(name)
+        identity.set_called_names(person["id"], [called])
+        people.add_member(garden["id"], person["id"], by=OWNER_ACCOUNT_ID, gender=gender)
+    room = speakers.room(garden["id"])
+    assert {m.gender for m in room.members.values() if m.called} == {"m", "f", ""}
+
+    def asks(question: str) -> bool:
+        named = room.named_in(question)
+        return asks_what_someone_said(question, room.name_words(named), room.name_genders(named))
+
+    assert asks("شنو تقول نوره عن الرحلة؟") is True
+    assert asks("شنو تقول خليفة عن الرحلة؟") is False
+    assert asks("شنو تقول دانة عن الرحلة؟") is False
+    assert asks("شنو قال خليفة عن الرحلة؟") is True  # "قال" is "he said": no gender asked
+
+
+def test_negative_control_read_by_spelling_khalifa_is_a_woman_and_noura_a_man():
+    """The rule of f7280189c: a name ending in ة, ى or اء is a woman's."""
+    def by_spelling(name: str) -> str:
+        return "f" if name.endswith(("ة", "ى", "اء")) else "m"
+
+    assert by_spelling("خليفة") == "f" and by_spelling("جمعة") == "f"
+    assert by_spelling("نوره") == "m" and by_spelling("ليلي") == "m"

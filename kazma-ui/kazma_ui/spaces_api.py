@@ -175,10 +175,13 @@ def create_spaces_router() -> APIRouter:
         except InvalidJsonBody:
             return invalid_json_response()
         account_id = str(body.get("account_id") or "") if isinstance(body, dict) else ""
+        # The person's gender, when the admin says it ("f", "m", "" not said):
+        # how memory reads "تقول" after their name (the stage 2 sixth review).
+        gender = body.get("gender") if isinstance(body, dict) and "gender" in body else None
 
         def _run() -> Any:
             by = space_binding.account_of(auth.get_request_principal(request)) or ""
-            people.add_member(space_id, account_id, by=by)
+            people.add_member(space_id, account_id, by=by, gender=None if gender is None else str(gender))
             return JSONResponse({"ok": True}, status_code=201)
 
         return await asyncio.to_thread(_guarded, request, space_id, "add", _run)

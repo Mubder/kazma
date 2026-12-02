@@ -254,6 +254,11 @@ class Member:
     account: str
     name: str
     called: tuple[str, ...] = ()
+    #: "f" or "m" as the account records it (``identity.set_gender``, set
+    #: when the person is added to a space), "" when not said: how Arabic
+    #: reads a verb that is "she" or "you" after their name
+    #: (``question_shape.asks_what_someone_said``).
+    gender: str = ""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -406,6 +411,12 @@ class Room:
         .asks_what_someone_said``)."""
         return {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
 
+    def name_genders(self, accounts: Iterable[str]) -> dict[str, str]:
+        """Each name word of the members *accounts* (:meth:`name_words`) and
+        their recorded gender ("f", "m", or "" not said)."""
+        return {w: self.members[a].gender for a in accounts if a in self.members
+                for name in self.members[a].names for w in _words(name)}
+
     def all_names(self) -> list[str]:
         return [name for member in self.members.values() for name in member.names]
 
@@ -545,6 +556,7 @@ def room(space_id: str | None) -> Room:
         if not account:
             continue
         called = tuple(str(n).strip() for n in (record.get("called") or ()) if str(n).strip())
+        gender = str(record.get("gender") or "")
         members[account] = Member(account=account, name=str(record.get("name") or "").strip(),
-                                  called=called)
+                                  called=called, gender=gender if gender in identity.GENDERS else "")
     return Room(space=space, shared=True, members=MappingProxyType(members))

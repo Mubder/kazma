@@ -190,9 +190,9 @@ def test_a_place_whose_prefixed_form_is_a_word_holds_no_planted_value(value, sai
     from kazma_core.memory.outside_source import users_words_hold
     from kazma_core.memory.query_terms import SHORT_PLACES
 
-    assert fold_for_search(value) not in SHORT_PLACES
     assert users_words_hold(value, said) is False
     assert _both_paths(value, said) == (False, False)
+    assert fold_for_search(value) not in SHORT_PLACES
 
 
 def test_negative_control_a_listed_place_holds_its_prefixed_word(monkeypatch):

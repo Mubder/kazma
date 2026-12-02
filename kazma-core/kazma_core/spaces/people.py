@@ -617,12 +617,17 @@ def _take_out(reg: dict[str, Any], space_id: str, account_id: str) -> None:
     ]
 
 
-def add_member(space_id: str, account_id: str, *, by: str) -> None:
+def add_member(space_id: str, account_id: str, *, by: str, gender: str | None = None) -> None:
     """Add a person to a shared space (plan 4.11): the admin adds them
-    directly; they are told at their next page load (``member_added``)."""
+    directly; they are told at their next page load (``member_added``).
+    *gender*: when given ("f", "m", or "" for not said), kept on their
+    account (``identity.record_gender``): how memory reads a verb that is
+    "she" or "you" after their name (the stage 2 sixth review)."""
     _require_enforced()
     if not identity.is_admin_account(by):
         raise PeopleRefused("admin_only", 403, "Only the admin adds people to a shared space.")
+    if gender is not None:
+        identity.gender_value(gender)  # refused before anything is written
 
     def _change(reg: dict[str, Any]) -> None:
         _shared(reg, space_id)
@@ -631,6 +636,8 @@ def add_member(space_id: str, account_id: str, *, by: str) -> None:
         if _role_in(reg, space_id, account_id) is not None:
             raise identity.IdentityError("already_member", "That person is already in this space.")
         reg["memberships"].append({"account": account_id, "space": space_id, "role": "member"})
+        if gender is not None:
+            identity.record_gender(reg["accounts"][account_id], gender)
         _record(reg, "member_added", account_id, by, space=space_id)
 
     _changed(_change)

@@ -541,16 +541,24 @@ four injected were noise.
   hi to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the
   clause); Gulf's joined forms past and present ("قالتلي", "حكالك",
   "يقولك", "يحكيلي"), MSA's "أخبر" and English "telling" and "inform"
-  count. "تقول"-type forms and "أخبرتك" (also "you", "I") take a name after
-  them only behind an asking word and when it is written as a woman's (ة,
-  ى, اء; a declared list of men's names written so): "شنو تقول عمر؟" is
-  "Omar, what do you say?" -- a woman's name with no such ending ("مريم")
-  is not read there, a known gap; "أخبر"/"أخبرت" take the name before them
-  alone ("أخبرت ليلى" is as often "I informed Layla"). The stage 2 reviews'
-  M1 and M2; the pairs are generated from one table of name position, every
-  asking word, verb form and tense, person, joined pronoun and addressee
-  (`tests/test_paired_languages.py::saying_pairs`, 564 pairs, the fourth
-  and fifth reviews), True and False) -- every other turn by the lower
+  count. "تقول"-type forms, "أخبرت", "أخبرتك" (also "you", "I") are a
+  member's words only when her account records her as a woman
+  (`speakers.Member.gender`, said when she is added to a space:
+  `people.add_member(..., gender=)`, `identity.set_gender`; the People
+  page) -- with her name before them, or after them behind an asking word;
+  a man's name there is spoken to ("شنو تقول خليفة؟", "عمر شنو تقول؟":
+  "Khalifa/Omar, what do you say?"), and a name whose gender is not said
+  leaves both readings, so it is nobody's words. Spelling decided it until
+  2026-12-02 and was wrong both ways ("خليفة" a woman, "نوره" a man; the
+  sixth review). "أخبرت" with a woman's name after it is hers only when
+  whom she told follows ("ماذا أخبرت فاطمة أمها؟"; "شنو أخبرت ليلى عن
+  الرحلة؟" is as often "I told Layla"); "يقولك" (Gulf's "they say") and
+  "أخبر" take a name after them only behind an asking word. The stage 2
+  reviews' M1 and M2; the pairs are generated from one table of name
+  position, every asking word, verb form and tense, person, joined pronoun,
+  addressee and the members' recorded genders
+  (`tests/test_paired_languages.py::saying_pairs`, the fourth to sixth
+  reviews), True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the

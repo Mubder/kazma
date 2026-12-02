@@ -333,7 +333,8 @@ def recall(
     named = people.named_in(query) if people.shared else set()
     plain = " ".join(query.split())
     meaning = _TURN_MEANING.set((plain, people.without_names(plain, named), frozenset(named),
-                                 asks_what_someone_said(plain, people.name_words(named))) if named else None)
+                                 asks_what_someone_said(plain, people.name_words(named),
+                                                        people.name_genders(named))) if named else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
