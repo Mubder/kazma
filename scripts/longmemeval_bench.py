@@ -475,7 +475,11 @@ def ask(item: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
         "abstention": is_abstention(item),
         "shown": len(shown),
         "facts_shown": len(result.beliefs),
-        "evidence_turn": any(e["evidence"] for e in shown),
+        # This question's own evidence: a round of one of its answer sessions
+        # that holds the answer. A store shared by many questions (the
+        # parallel set) holds others' evidence too, and a shown round of
+        # theirs answered nothing here (the recall fixes plan's C3).
+        "evidence_turn": any(e["evidence"] and e["session"] in answer_sessions for e in shown),
         "answer_session": bool(shown_sessions & answer_sessions),
         "every_answer_session": bool(answer_sessions) and answer_sessions <= shown_sessions,
         "precision": round(sum(1 for e in shown if e["session"] in answer_sessions) / len(shown), 4) if shown else None,
@@ -2982,11 +2986,19 @@ def parallel_document(ids: list[str], sessions: int, model: str, held: dict[str,
     body: dict[str, Any] = {
         "source": SOURCE, "questions": len(ids), "sessions": sessions, "embedding_model": model,
         "translator": translators[-1], "translators": translators, "limit": LIMIT,
+        # The translation's version and what was fixed in it (ids and fields
+        # only; the text stays in the data folder): C3, 2 Dec.
+        "translation_version": int(held.get("version") or 1),
+        "translation_fixes": [f"{f['id']}:{f['field']}" for f in held.get("fixes") or []],
         "made_on": datetime.now(UTC).date().isoformat(),
         "what": "The answerable, non-preference questions of dev, up to 200; the first 40 are the set published "
                 "on 21 Nov. One store of all their answer sessions, in English and in Arabic (user messages in "
                 "Gulf Arabic, replies in MSA). Each question is asked in English, in Gulf Arabic and in Modern "
-                "Standard Arabic. Scores and ids only; the translation stays in the data folder. A question whose "
+                "Standard Arabic. A question counts as answered (answer shown) when a round of its OWN answer "
+                "sessions that holds the answer is shown: the store holds every question's sessions, and another "
+                "question's evidence round answers nothing here (since 2 Dec; before, any evidence round counted, "
+                "and the rates of 30 Nov read 91.7 / 89.5 / 85.6 % where this measure reads 84.0 / 79.0 / 75.7 %). "
+                "Scores and ids only; the translation stays in the data folder. A question whose "
                 "conversation the content filter refused to translate is left out, and every rate is out of the "
                 "questions that were asked.",
         "shortfall": shortfall, "translation_usage": held.get("usage") or {}, **summary,

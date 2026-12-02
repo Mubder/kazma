@@ -155,26 +155,38 @@ def variant_display(variant: dict[str, Any], query: str) -> Callable[..., tuple[
     terms = set(_words(query))
 
     def display(user_text: Any, assistant_text: Any, summary_text: Any = "", **bounds: Any) -> tuple[str, int]:
+        # Who said it (recall passes the episode's ``who``, finding 23): the
+        # line is labelled as the product labels it, whatever the bounds.
+        who = bounds.pop("who", None)
+        labelled = episode_text.labelled
         if bounds:  # a list's compact line, or a caller with its own bounds
             if variant.get("list_cut") != "focus":
-                return real(user_text, assistant_text, summary_text, **bounds)
+                return real(user_text, assistant_text, summary_text, who=who, **bounds)
             # The list's own bounds, cut around the question's words.
             q, a, one = bounds["question_max"], bounds["answer_max"], bounds["one_max"]
             question, answer = episode_text._flat(user_text), episode_text._flat(assistant_text)
             if question and answer:
-                return (f"User: {focused(question, q, terms)} / Assistant: {focused(answer, a, terms)}",
+                return (labelled(focused(question, q, terms), focused(answer, a, terms), who),
                         episode_text._hidden(question, q) + episode_text._hidden(answer, a))
-            whole = question or answer or episode_text._flat(summary_text)
+            if question or answer:
+                whole = question or answer
+                cut = focused(whole, one, terms)
+                return labelled(cut if question else "", "" if question else cut, who), episode_text._hidden(whole, one)
+            whole = episode_text._flat(summary_text)
             return focused(whole, one, terms), episode_text._hidden(whole, one)
         q, a, one = variant["q"], variant["a"], variant["one"]
         if variant["cut"] == "start":
-            return real(user_text, assistant_text, summary_text, question_max=q, answer_max=a, one_max=one)
+            return real(user_text, assistant_text, summary_text, question_max=q, answer_max=a, one_max=one, who=who)
         question, answer = episode_text._flat(user_text), episode_text._flat(assistant_text)
         hidden = episode_text._hidden
         if question and answer:
-            text = f"User: {focused(question, q, terms)} / Assistant: {focused(answer, a, terms)}"
+            text = labelled(focused(question, q, terms), focused(answer, a, terms), who)
             return text, hidden(question, q) + hidden(answer, a)
-        whole = question or answer or episode_text._flat(summary_text)
+        if question or answer:
+            whole = question or answer
+            cut = focused(whole, one, terms)
+            return labelled(cut if question else "", "" if question else cut, who), hidden(whole, one)
+        whole = episode_text._flat(summary_text)
         return focused(whole, one, terms), hidden(whole, one)
 
     return display

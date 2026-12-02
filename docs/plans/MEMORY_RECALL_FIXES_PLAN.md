@@ -738,6 +738,77 @@ losses are translation errors.
 start at once, beside the other work. The diagnosis sets the fix's size and
 files, likely `memory/query_terms.py` and `kazma_core/arabic/`. $0.
 
+**Diagnosis (2 Dec, no model).** The stores' cached vectors reproduce W9's
+three rates exactly on today's code. What they rest on, and what loses:
+
+* **The instrument.** "Answer shown" counted any shown round that held
+  evidence, and the parallel set's store holds every question's sessions,
+  so another question's evidence counted. Counting each question's own
+  answer sessions, the rates are English 84.0 %, Gulf Arabic 79.0 %, MSA
+  75.7 % (gaps 5.0 and 8.3 points, not 2.2 and 6.1). A per-question store
+  (dev, the report split) holds no evidence outside its answer sessions,
+  checked over all 500 questions, so it reads as before.
+* **Meaning, the larger cause.** The Arabic evidence round's lift is about
+  0.02 lower (similarity 0.04 to 0.06 lower, the background lower too);
+  most losses are 0.003 to 0.07 under the 0.04 floor. That is C5's floor.
+* **Words, the second cause.** MSA function words count as content words
+  (عدد in "كم عدد", يمكنك, قمت, بما, عليه, كنت, ...), and an affixed form does
+  not meet its plain form (كلبي/كلب, لمتحف/متحف). Words alone recover about
+  2 of 16 MSA losses and 3 of 11 Gulf.
+* **The translation.** A few question translations choose another word
+  than the store's ("tanks" as خزانات where the store says حوض).
+
+**Decided (the main session, 2 Dec).** In order: the instrument counts each
+question's own evidence round, and no C3 number is published until it does
+(done: `scripts/longmemeval_bench.py` `ask`); the set's translation errors
+are fixed, with a version and the new texts' vectors appended; the words are
+fixed (MSA function words, affixed forms), with EN/AR pairs and no English
+recall lost on the locked sets. The meaning cause is C5's; C5, C4's runs and
+every measure that needs a paid model are later, and need their own budget.
+
+**Built (2 Dec, no model).** All three, each measured on the strict
+instrument:
+
+* **The translations, version 2.** Eleven fields of eight questions fixed,
+  each with its reason in the file (`fixes`, read by Claude, model-read, not
+  yet a person's check): "tanks" as fish tanks (حوض, the store's word), "best
+  friend", "most recently", "you gave me a list", "ocean sculpture", one
+  grammar error, and book titles kept as the store keeps them. Version 1 is
+  kept beside it; the new texts' vectors were appended to the cache (local
+  bge-m3). The result file names the version and the fixed fields.
+* **The words.** MSA's function words are stopwords (measured and left
+  out: عدد, به, بها each lost a question; إذا showed one more chunk in the
+  Knowledge benchmark's words-only lane). A question's Arabic word also
+  meets the memory's word without the one-letter preposition ل or the
+  "my" it was asked with, by `word_search`'s rule for "my" (ب stays on: in
+  Gulf Arabic it is also the future, "بنبات" is no "نبات"; measured without
+  it, every number read the same -- the stage 2 second review); every caller of
+  `coverage` passes the question as written, except a fact's, whose "my"
+  its own tables read (with both, the fact kinds' told set showed a fact
+  in another sense more often). One way only: read on the memory's side
+  too, the speakers set's Arabic precision fell (another member's "سيارتي"
+  for "Omar's car") and dataset v9's dense precision fell, so the memory's
+  side stays as written. That leaves one difference with English open (a
+  memory's "my car" meets "car" in English; "سيارتي" does not meet
+  "سيارة"): a decision for parity against the locked precision.
+
+| Answer shown (of 181) | English | Gulf Arabic | MSA |
+|---|---|---|---|
+| Old instrument, translations v1 (the page) | 91.7 % | 89.5 % | 85.6 % |
+| Each question's own evidence, translations v1 | 84.0 % | 79.0 % | 75.7 % |
+| Each question's own evidence, translations v2 | 84.0 % | 81.2 % | 77.3 % |
+| ... and the words | 84.0 % | 81.2 % | 77.9 % |
+
+The locked sets: nothing fell; dataset v9's Arabic precision 0.5065 ->
+0.5214 and overall precision 0.4868 -> 0.4878 (the lock raised, no
+rebaseline). English lost nothing. The gap is 2.8 points to Gulf and 6.1 to
+MSA; W9's target is not met, and what is left is the meaning cause (C5's).
+The published page still shows the old instrument's numbers: its result file
+also carries the model reader's answers, a paid run, so it is regenerated
+with C5's budget, not from this lane. Not measured, not changed: the
+keyword query, `mentions` and the block's focus do not read the question's
+"my" and preposition forms.
+
 ### C4. Finding 25: at ten times the store, recall is over its time budget (M)
 
 **What it costs a person.** A year of daily use makes a store about ten
@@ -1154,3 +1225,46 @@ These replace the spend line of item 5 and the models of item 1 above.
    the owner's standing yes for credit, and still a hard stop.
 5. `can_turn_off_reasoning` stays False for Google's endpoint, so a turn on
    Gemini sends no reasoning level and turns do not change.
+## 7. Decided while building (lane C)
+
+1. **"And" before a short value: security first, not parity** (the main
+   session, on the stage 2 re-review's M3, 2 Dec 2026). When a turn read
+   outside text, a fact is the user's only when the user's own words hold
+   its value (`outside_source.users_words_hold`). Arabic "و" ("and") is set
+   aside there only before four letters or more. So "سكنت الكويت وقطر" does
+   not hold "قطر", where "I lived in Kuwait and Qatar" holds "Qatar": beside
+   a file or a page, that Arabic fact is not filed as the user's (the turn
+   itself is kept and recalled). Why: set aside before three letters, a
+   personal space, which knows only its owner's name, filed a planted "سام"
+   beside "صديقي وسام" ("وجدي" held "جدي", "وهبة" held "هبة"). This is a
+   deliberate exception to §57's parity. The test asserts both outcomes
+   (`tests/test_paired_languages.py`), and §15 H records it. Reversible if
+   the owner prefers recall over safety.
+2. **One rule for a one-letter prefix: four letters left** (the main
+   session, on the stage 2 third review's M2 and Low, 2 Dec 2026). The
+   question's forms (`query_terms._asked_forms`, ل only) and the user's own
+   words beside outside text (`outside_source._word_forms`, و ب ل ك ف) both
+   ask `query_terms.without_prefix`: a prefix comes off only when four
+   letters or more are left, and never off one of the space's people's
+   names. Three letters were too few on both sides: "لطيف" read as "طيف",
+   "اللجنة" as "جنه"; "بكرة" held a planted "كرة", "بسام" a planted "سام".
+   Measured without a model: ل earns one MSA question of the parallel set
+   ("لمتحف", 77.35 -> 77.90 %), which the rule keeps; the locked sets read
+   the same with or without it. The cost, the same exception as item 1,
+   kept small by a closed list (the fourth review, 2 Dec 2026): a prefix
+   still comes off a three-letter word on `query_terms.SHORT_PLACES`, so
+   "ساكن بدبي" holds "دبي" as "I live in Dubai" holds "Dubai"; a
+   three-letter word off it does not ("بصور", in Tyre -- صور is as often
+   "pictures"). The fifth review cut the list to دبي and مكة: folded, "وجده"
+   (he found it) held a planted "جدة", and "بقطر" (with a diameter), "ومصر"
+   (and insisting), "وعدن" (they promised) are words of their own -- so
+   "and Qatar" is the exception again. The memory's side reads the same rule
+   (`query_terms.proclitic`: a memory's "بكرة" no longer holds a question's
+   "كرة"). Still open: a word or a stranger's name that leaves four
+   letters ("بطاقة", a card, holds "طاقة", energy; "بدرية" holds "درية").
+   Not on the rule yet: `event_text._forms` (an event value's words, two
+   letters left), declared in the gate and left as a follow-up that needs
+   its own measurement on the fact sets; and `forget_mentions`, which
+   matches by substring (`mention_match.Needle.in_text`: "forget كرة"
+   forgets "بكرة", as "forget art" forgets "party") -- its own rule
+   (§15 I), a follow-up.

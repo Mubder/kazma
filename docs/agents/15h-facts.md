@@ -790,14 +790,49 @@ keeps the kinds in `metadata_json["outside"]`. A steer note
 at its last user message that is not one, and the stored question is the
 original with the steer's own words after it (`consolidator.extract_turn_texts`)
 (`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
-paths, and on a `memory_store` note. The deep pass, shown the turn before as
+paths, and on a `memory_store` note. Reconcile reads the stored chat: a
+fence, the tool calls a web reply's `parts` / `activity` rows name
+(`outside_source._saved_tool_rows`), and its "Memory used" part
+(`_saved_memory_lines`: each line's first 120-220 characters, no tag, so a
+quoted outside part stamps "memory" and a route-stamped line quoting nothing
+there does not); a chat app's stored chat keeps no tool rows, so a turn
+there the live write lost is written unstamped (the limits are in
+`turn_reconcile`'s docstring). The deep pass, shown the turn before as
 context, files by that turn's stamp too (one turn back, filing only).
 Every fact of the turn's passes goes
 through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
 the user's own words hold its value (`users_words_hold`: own_words, whole
-words with spaces and marks dropped, a one-letter Arabic prefix و/ب/ل/ك/ف
-set aside -- "ساكن بدبي" holds دبي -- or 60 % of its content words); a fact about the user or a
+words with spaces and marks dropped, a one-letter Arabic prefix set aside on
+the user's side -- "ساكن بالكويت" holds الكويت -- by
+`query_terms.without_prefix`, the one rule every reader of such a prefix
+asks (`tests/test_memory_prefix_rule.py`): four letters or more left, or a
+place of the one closed list `query_terms.SHORT_PLACES` (دبي مكة: "ساكن
+بدبي" holds دبي as "I live in Dubai" holds Dubai; the fourth review -- a
+place whose prefixed form, folded, is as often a word is not on it: "وجده"
+is "he found it", "لجده" "to his grandfather", "بقطر" "with a diameter",
+"ومصر" "and insisting", "وعدن" "they promised"; the fifth review), so
+"كريم" does not hold ريم, "وسام" سام, "بسام" سام, "بكرة"
+(tomorrow) كرة, "لحية" (a beard) حية; a form that is one of the space's people's names
+(`names=`, `speakers.Room.all_names`, passed by the deep pass's filing,
+the memory tools and the relabel) is the last form at every step, so a
+member "بدرية" never holds درية, nor "وبدرية" (`_word_forms`,
+`_name_words`; the reviews of 2026-12-02; a stranger's name, or a word,
+that leaves four letters is not known: بدرية/درية, بطاقة/طاقة) -- or 60 %
+of its content words). **A deliberate exception to §57's parity, security
+first** (the main session's decisions on the stage 2 re-review, M3, and
+its third, fourth and fifth reviews): a prefix before a value of three
+letters that is no place of the list is not set aside, so "عشت بصور" does
+not hold صور, "سكنت الكويت وقطر" قطر, "أنا وعمر" عمر, where "I lived in
+Tyre", "Kuwait and Qatar" and "Omar and I" hold them; on a turn that read
+outside text that fact of the user's is not filed (the turn itself is
+kept). Setting it aside let a personal space, which knows only its owner's
+name, file a planted سام beside "صديقي وسام" or "بسام", a planted كرة beside
+"بكرة", and a planted جدة beside "وجده"; صور (pictures) and حمص (chickpeas)
+are left off the list as often words too. Reversible if the owner wants
+recall over safety;
+`tests/test_paired_languages.py::test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity`
+asserts both outcomes, not parity. A fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running

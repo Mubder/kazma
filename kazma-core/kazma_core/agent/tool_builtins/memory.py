@@ -129,7 +129,24 @@ def _agent_write(*texts: str, value: str | None = None) -> tuple[str | None, str
     latest = latest_user_message(get_current_session_messages() or [])
     judged = value if value is not None else " ".join(t for t in texts if t)
     seen = current_outside()
-    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)))
+    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)),
+                                    names=_space_names())
+
+
+def _space_names() -> list[str]:
+    """The names of the bound space's people (a member's name is never a
+    prefix and a tail, ``outside_source.users_words_hold``); none when the
+    identity store cannot be read, said."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        people, _asker = _speakers_here(get_current_tenant_id())
+    except IdentityUnavailable:
+        logger.warning("[memory] the space's members could not be read: a word is read without their names",
+                       exc_info=True)
+        return []
+    return people.all_names()
 
 
 def _note_stamp(method: str) -> dict[str, Any]:
@@ -236,16 +253,17 @@ def _shown(hit: Any) -> str:
     return str((hit.metadata or {}).get("display") or hit.content or "")
 
 
-def _episode_shown(hit: Any, tenant_id: str) -> str:
+def _episode_shown(hit: Any, tenant_id: str, asker: str | None) -> str:
     """What memory_search shows of a recalled memory: up to
     ``limits.MEMORY_SHOW_MAX`` characters of it, read again by its id in the
-    caller's tenant, then how much more there is and how to read it. A
-    memory only the shared Postgres store holds shows recall's display."""
+    caller's tenant -- under who said it, for *asker* (finding 23) --, then
+    how much more there is and how to read it. A memory only the shared
+    Postgres store holds shows recall's display."""
     from kazma_core.memory.episode_read import preview_episode
     from kazma_core.memory.episode_text import more_note
 
     try:
-        preview = preview_episode(str(hit.id), tenant_id=tenant_id)
+        preview = preview_episode(str(hit.id), tenant_id=tenant_id, asker=asker)
     except (sqlite3.Error, OSError):
         # The memory database could not be read for this one memory: recall's
         # own display stands in (it is the same text, bounded tighter).
@@ -1044,8 +1062,8 @@ def register_memory_tools(registry: Any) -> None:
             from kazma_core.spaces.scope import bound_asker
 
             # The asker reads a shared space as theirs (Spaces S1-11).
-            result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(),
-                               asker=bound_asker())
+            asker = bound_asker()
+            result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(), asker=asker)
             if result.failed:
                 # Recall catches its own failures and says so in `degraded`
                 # (AUD-026): no search ran, so neither "nothing found" nor
@@ -1061,7 +1079,7 @@ def register_memory_tools(registry: Any) -> None:
             for kind, hits in (("belief", result.beliefs), ("weekly_summary", result.summaries),
                                ("episode", result.episodes)):
                 for h in hits:
-                    content = _episode_shown(h, tenant) if kind == "episode" else _shown(h)
+                    content = _episode_shown(h, tenant, asker) if kind == "episode" else _shown(h)
                     # Where it came from (memory.outside_source's one tag
                     # decision): recall marked the stamped turns and summaries.
                     content = tagged(content, kind=h.kind, method=(h.metadata or {}).get("extraction_method"),
@@ -1125,6 +1143,7 @@ def register_memory_tools(registry: Any) -> None:
         own message saying why there is none."""
         from kazma_core.memory.episode_read import read_episode
         from kazma_core.safety.hitl import get_current_tenant_id
+        from kazma_core.spaces.scope import bound_asker
 
         mid = str(memory_id or "").strip()
         if not mid:
@@ -1134,7 +1153,8 @@ def register_memory_tools(registry: Any) -> None:
         except (TypeError, ValueError):
             return "Error: offset is a number of characters (0, or the offset the previous page names)."
         try:
-            page = read_episode(mid, tenant_id=get_current_tenant_id(), offset=start)
+            # Under who said it, for the one reading (finding 23).
+            page = read_episode(mid, tenant_id=get_current_tenant_id(), offset=start, asker=bound_asker())
         except (sqlite3.Error, OSError):
             logger.warning("[memory_read] the memory database could not be read", exc_info=True)
             return "Error: the memory could not be read right now. This is NOT a missing memory."

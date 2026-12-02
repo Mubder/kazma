@@ -156,16 +156,18 @@ def _forms(written: str, term: str) -> list[str]:
 
 def _word_pattern(term: str, forms: Sequence[str], *, whole: bool) -> re.Pattern[str]:
     """``query_terms.mentions``' rule for one word: at the start of a word, an
-    Arabic word of three letters or more with its article or a one-letter
-    prefix before it, and -- either side -- with "my" at its end ("سيارتي" and
-    "سيارة"). *whole*: to the word's end (a light plural or a possessive
-    aside), not only its start; a word "my" was taken off is always whole."""
-    from kazma_core.memory.query_terms import _AR_PROCLITIC
+    Arabic word of three letters or more with its article before it, or a
+    one-letter prefix where the one rule lets one come off
+    (``query_terms.proclitic``), and -- either side -- with "my" at its end
+    ("سيارتي" and "سيارة"). *whole*: to the word's end (a light plural or a
+    possessive aside), not only its start; a word "my" was taken off is
+    always whole."""
+    from kazma_core.memory.query_terms import proclitic
 
     def one(form: str) -> str:
         if form.isascii():
             return re.escape(form) + (r"(?:'?s)?(?!\w)" if whole else "")
-        before = _AR_PROCLITIC if len(form) >= 3 else ""
+        before = proclitic(form)
         if form.endswith(_TAA) and len(form) >= 3:
             body = re.escape(form[:-1]) + f"(?:{_TAA}|{_OPEN_TAA}{_WHOSE})"
         elif form.endswith(_MY) and len(form) >= 4:

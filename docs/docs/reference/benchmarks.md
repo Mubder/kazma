@@ -24,14 +24,14 @@ Dataset version 9: a private memory seeded the product's way (turns, facts, week
 | Asked with the exact words | 100.0 % | 1.00 | 78.8 % |
 | Something Kazma itself said | 100.0 % | 0.57 | 56.0 % |
 | Catch-me-up questions | 90.0 % | 0.67 | 51.3 % |
-| Asked in Arabic | 100.0 % | 0.79 | 50.6 % |
+| Asked in Arabic | 100.0 % | 0.79 | 52.1 % |
 | A question with noise around it | 100.0 % | 1.00 | 47.2 % |
 | One topic over many turns | 78.6 % | 0.38 | 22.6 % |
 | A follow-up to the message before | 100.0 % | 0.69 | 63.7 % |
 | How many, or list them all | 83.3 % | 0.81 | 50.7 % |
 | A time, or what was true before | 88.9 % | 0.76 | 51.4 % |
 | A month, or a project over many weeks | 100.0 % | 0.44 | 44.2 % |
-| **All questions** | **90.0 %** | **0.75** | **48.7 %** |
+| **All questions** | **90.0 %** | **0.75** | **48.8 %** |
 | **Second set** (see below) | **86.2 %** | **0.73** | **40.5 %** |
 
 Questions it has no memory for are answered with nothing in 0.0 % of cases (0.0 % in the second set); the goal is 60.0 %: the weakest number on this page.
@@ -40,7 +40,7 @@ The second set was written after the settings were chosen, and no setting is cho
 
 **In a small store** (a new install's size): each of 164 questions asked of a store holding only its own conversations and facts, five unrelated conversations and ten other facts. Every answer shown in 96.4 % of answerable questions, precision 67.7 %, and questions it has no memory for answered with nothing in 3.9 % of cases (it still shows unrelated facts there).
 
-**As memory grows**: the same questions on a store whose unrelated chat is 4 times as large (4,774 memories, every conversation different): hit rate 89.7 % (against 90.0 %), MRR 0.74 (0.75), precision 43.7 % (48.7 %); questions it has no memory for answered with nothing in 5.6 % of cases (0.0 %).
+**As memory grows**: the same questions on a store whose unrelated chat is 4 times as large (4,774 memories, every conversation different): hit rate 89.7 % (against 90.0 %), MRR 0.74 (0.75), precision 43.8 % (48.8 %); questions it has no memory for answered with nothing in 5.6 % of cases (0.0 %).
 
 ### Learning facts from a conversation {#memory-facts}
 

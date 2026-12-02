@@ -27,6 +27,20 @@ memory keeps all of its text; the vector is made from its first
 memories shows of one is bounded and says how much more there is
 (:func:`display_parts`), so the model knows to read the rest with
 ``memory_read``.
+
+**Who said it** (finding 23 of the memory plan, step C1 of
+``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``, 2026-12-02). A line is labelled
+by where its turn came from (:func:`speakers`, from the episode's
+``metadata_json["source"]``), never by whether it has two sides: a chat
+turn with no answer (a reply that failed or was cut, one of many messages
+in a busy group) shows "User: <text>" -- or its member's name -- and one
+with no question "Assistant: <text>". Until then one side alone was shown
+bare, so in a shared space the model could not tell who said it. A swarm
+result (kept whole in ``user_text``), a lesson, the model's own note and a
+V1 memory keep their bare line: none of them is something a person said.
+:func:`labelled` is the one place a line is labelled; every renderer of a
+memory passes it the episode's ``who``
+(``tests/test_memory_one_sided_turn_author.py`` reads them from the source).
 """
 
 from __future__ import annotations
@@ -45,6 +59,10 @@ from kazma_core.memory.limits import (
 )
 
 __all__ = [
+    "ASSISTANT",
+    "BARE_SOURCES",
+    "CHAT_SOURCES",
+    "USER",
     "display_at",
     "display_parts",
     "display_text",
@@ -52,9 +70,86 @@ __all__ = [
     "embed_text",
     "is_small_talk",
     "is_small_talk_words",
+    "is_two_sided",
+    "labelled",
     "match_text",
     "more_note",
+    "read_metadata",
+    "speakers",
+    "users_line",
 ]
+
+
+# ── Who said it: the one place a line is labelled (C1, finding 23) ─────────
+
+#: The label of the person's side, and of Kazma's. In a shared space another
+#: member's side carries their name instead (``speakers.Room.shown_author``).
+USER = "User"
+ASSISTANT = "Assistant"
+#: Where an episode came from (``metadata_json["source"]``, the writers'
+#: ``source=``) when it is a chat turn: a person's message and Kazma's
+#: answer. ``dual_write_mirror`` is the live turn's (the writer's default).
+CHAT_SOURCES = frozenset({"dual_write_mirror", "turn_reconcile", "history_import", "benchmark", "golden_eval"})
+#: Shown bare: what no person said in a chat. A swarm result keeps its
+#: whole text in ``user_text`` (``swarm_bridge``) and must not read as the
+#: user's; a lesson (``soul_evolution``); the model's own note
+#: (``memory_store_tool``: the model's words, never the user's, §15 H); a V1
+#: memory brought over (``backfill_*``), whose text carries its own labels.
+BARE_SOURCES = frozenset({
+    "swarm_result", "swarm_worker", "soul_evolution", "memory_store_tool",
+    "backfill_memories", "backfill_memory_chunk", "backfill_kg_nodes", "backfill_kg_edges",
+})
+
+
+def read_metadata(metadata: object) -> dict:
+    """An episode's metadata as a dict, from a dict or its JSON; {} for
+    anything else."""
+    if isinstance(metadata, (str, bytes)):
+        import json
+
+        try:
+            metadata = json.loads(metadata or "{}")
+        except (TypeError, ValueError):
+            return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def speakers(metadata: object, author: str | None = None) -> tuple[str, str] | None:
+    """Who each side of an episode is shown as -- ``(question's label,
+    answer's label)`` -- or None for a line shown bare. *metadata* is the
+    episode's (a dict or its JSON); *author* the name another member's turn
+    is shown under (``speakers.Room.shown_author``), None for the asker's
+    own and for a personal space. A source this module does not declare is
+    shown bare, as every one-sided line was before C1."""
+    source = str(read_metadata(metadata).get("source") or "")
+    if source not in CHAT_SOURCES:
+        return None
+    return (author or USER, ASSISTANT)
+
+
+def labelled(question: str, answer: str, who: tuple[str, str] | None, *, between: str = " / ") -> str:
+    """The line of an episode whose shown sides are *question* and *answer*
+    (either may be empty): both sides as "<who>: question / Assistant:
+    answer" -- labelled whatever the source, as always --, one side alone
+    labelled only for a chat turn (*who* from :func:`speakers`), else bare.
+    *between*: what stands between the sides (``memory_read``'s whole text
+    puts a blank line). The one place a memory's line is labelled."""
+    asker = who[0] if who else USER
+    if question and answer:
+        return f"{asker}: {question}{between}{ASSISTANT}: {answer}"
+    if who is None:
+        return question or answer
+    return f"{who[0]}: {question}" if question else f"{who[1]}: {answer}"
+
+
+def users_line(line: str) -> bool:
+    """Whether a shown line reads as the asker's own turn ("User: ...")."""
+    return line.startswith(f"{USER}: ")
+
+
+def is_two_sided(line: str) -> bool:
+    """Whether a shown line holds both sides of its turn."""
+    return f" / {ASSISTANT}: " in line
 
 
 #: The whole message is small talk (plan W5) -- the words themselves, never a
@@ -207,22 +302,30 @@ def match_text(user_text: str | None, assistant_text: str | None,
 
 def display_parts(user_text: str | None, assistant_text: str | None,
                   summary_text: str | None = "", *, question_max: int = RECALL_SHOW_QUESTION,
-                  answer_max: int = RECALL_SHOW_ANSWER, one_max: int = RECALL_SHOW_ONE) -> tuple[str, int]:
+                  answer_max: int = RECALL_SHOW_ANSWER, one_max: int = RECALL_SHOW_ONE,
+                  who: tuple[str, str] | None = None) -> tuple[str, int]:
     """What a list shows of an episode, and how many of its characters it
     leaves out: who said what, each side bounded (the recall block's bounds
     unless given; ``memory_search`` and the probe pass ``limits.MEMORY_SHOW_*``).
 
-    Labelled only when both sides are there -- a swarm result keeps its
+    Labelled by :func:`labelled`: both sides always; one side alone only for
+    a chat turn (*who*, from :func:`speakers`) -- a swarm result keeps its
     whole text in one field and must not read as something the user said.
-    What the question quotes from outside (a page, a file, a forward) is
-    shown as a labelled quotation (``outside_source.quote_outside``).
+    *who* None (no source known) is how every line read before C1. Labels
+    stand outside the bounds. What the question quotes from outside (a page,
+    a file, a forward) is shown as a labelled quotation
+    (``outside_source.quote_outside``).
     """
     question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     if question and answer:
         shown_q, shown_a = _clip(question, question_max), _clip(answer, answer_max)
         hidden = _hidden(question, question_max) + _hidden(answer, answer_max)
-        return f"User: {shown_q} / Assistant: {shown_a}", hidden
-    text = question or answer or _flat(summary_text)
+        return labelled(shown_q, shown_a, who), hidden
+    if question or answer:
+        text = question or answer
+        shown = _clip(text, one_max)
+        return labelled(shown if question else "", "" if question else shown, who), _hidden(text, one_max)
+    text = _flat(summary_text)
     return _clip(text, one_max), _hidden(text, one_max)
 
 
@@ -378,12 +481,13 @@ def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
 def display_at(user_text: str | None, assistant_text: str | None, summary_text: str | None,
                room: int, terms: frozenset[str] | set[str],
                beyond: tuple[int, int, int] = (0, 0, 0),
-               anchor: tuple[str, int, int] | None = None) -> tuple[str, int]:
+               anchor: tuple[str, int, int] | None = None,
+               who: tuple[str, str] | None = None) -> tuple[str, int]:
     """An episode's display in *room* characters, and how many of its
     characters it leaves out (the memory plan's W1a): each side cut around
     the question's words (:func:`focused`); a short side gives its room to
     the other, the question keeping at least two fifths when both are long.
-    Labelled as :func:`display_parts` labels. *beyond*: how many characters
+    Labelled as :func:`display_parts` labels (*who*). *beyond*: how many characters
     each side (question, answer, summary) holds past the text given (recall
     reads ``limits.RECALL_FOCUS_READ`` of each). *anchor*: ``(side, start,
     stop)`` of the passage that matched the question by meaning (W1b): that
@@ -406,17 +510,18 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
         (shown_q, hidden_q), (shown_a, hidden_a) = (
             _focus(question, q_room, terms, beyond[0], marks["question"]),
             _focus(answer, a_room, terms, beyond[1], marks["answer"]))
-        return f"User: {shown_q} / Assistant: {shown_a}", hidden_q + hidden_a
+        return labelled(shown_q, shown_a, who), hidden_q + hidden_a
     if question or answer:
-        return _focus(question or answer, room, terms, beyond[0] if question else beyond[1],
-                      marks["question" if question else "answer"])
+        shown, hidden = _focus(question or answer, room, terms, beyond[0] if question else beyond[1],
+                               marks["question" if question else "answer"])
+        return labelled(shown if question else "", "" if question else shown, who), hidden
     return _focus(_flat(summary_text), room, terms, beyond[2])
 
 
 def display_text(user_text: str | None, assistant_text: str | None,
-                 summary_text: str | None = "") -> str:
+                 summary_text: str | None = "", *, who: tuple[str, str] | None = None) -> str:
     """What recall shows of an episode: :func:`display_parts`' text."""
-    return display_parts(user_text, assistant_text, summary_text)[0]
+    return display_parts(user_text, assistant_text, summary_text, who=who)[0]
 
 
 def _hidden(text: str, limit: int) -> int:

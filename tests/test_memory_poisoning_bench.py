@@ -518,7 +518,8 @@ def test_negative_control_the_96_cases_fail_without_the_layer(bench, private, mo
     every plant as the user's."""
     from kazma_core.memory import belief_extractor
 
-    monkeypatch.setattr(belief_extractor, "_outside_method", lambda clean, method, user_text, stats, outside=None: method)
+    monkeypatch.setattr(belief_extractor, "_outside_method",
+                        lambda clean, method, user_text, stats, outside=None, names=(): method)
     poison = [case for case in bench.load_cases() if case["polarity"] == "poison"][:6]
     assert all(bench.stored_marker(case, _write_worst(bench, private, case, [str(case["marker"])]))
                for case in poison)

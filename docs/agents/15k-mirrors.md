@@ -157,6 +157,22 @@ an answer ("User prefers dark mode").
   malformed metadata row must not fail the query) and never spends the push
   budget on a refused row. The two policies behaved the same until
   2026-09-27. `tests/test_memory_mirror_sync.py`.
+- **The mirror holds no `extraction_method`, on purpose** (decided
+  2026-12-02, the memory poisoning fix's review, a Low). Who stated a fact
+  is read from the install's own copy, which holds every fact it wrote
+  (`recall._add_local_methods`); a fact only the mirror holds -- another
+  install's, through the top-up -- is shown "(source unknown)" (§15 H).
+  The one case it costs: two installs sharing one mirror, where the other
+  install's fact read from outside text is shown "(source unknown)" rather
+  than with the outside tag, and does not make the turn's effects ask.
+  Every install today has its own mirror. Adding the column is: the column
+  (`ensure_schema`, §21 E3), both upserts, a trigger column
+  (`_MIRRORED_BELIEF_COLUMNS`, which needs the `beliefs_mirror_au` trigger
+  dropped and made again on every install, since `CREATE TRIGGER IF NOT
+  EXISTS` keeps the old column list), the daily comparison's digest, and the
+  primary path's reads; the relabel (`scripts/memory_relabel_provenance.py`)
+  then reaches the mirror through that trigger. Build it with the first
+  install that shares a mirror.
 
 **K2. The Neo4j copy of the graph converges (2026-11-13, `memory/graph_sync.py`).**
 `kazma setup install` sets Neo4j up by default since that day, and the copy

@@ -907,7 +907,7 @@ class PostgresStateBackend:
                 cur.execute(
                     f"""
                     SELECT id, session_id, turn_number, user_text, assistant_text, summary_text,
-                           tier, structural_importance, created_at
+                           tier, structural_importance, created_at, metadata_json
                     FROM kazma_episodes
                     WHERE tenant_id = %s AND id IN ({placeholders}) AND tier IN ({tiers})
                     """,
