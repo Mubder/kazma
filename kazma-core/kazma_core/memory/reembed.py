@@ -38,6 +38,7 @@ __all__ = [
     "REBUILD_STATUS_KEY",
     "RestartFirst",
     "rebuild_counts",
+    "embedded_rows",
     "embedding_version_counts",
     "get_rebuild_status",
     "rebuild_embeddings",
@@ -174,6 +175,32 @@ def rebuild_counts(model: str, dim: int) -> dict[str, int] | None:
         logger.warning("[reembed] the memories a rebuild would re-embed could not be counted", exc_info=True)
         return None
     return out
+
+
+def embedded_rows() -> int | None:
+    """How many memories hold a vector already, made by any model (episodes
+    and facts, read only): an install with some keeps the model that made
+    them (``embedding_profiles.chosen_before``). 0 with no database yet; None
+    when it cannot be read (a WARNING says why)."""
+    total = 0
+    try:
+        from kazma_core.paths import primary_memory_db
+
+        db = primary_memory_db()
+        if not db or not os.path.isfile(db):
+            return 0
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            for kind in ("episodes", "beliefs"):
+                total += int(con.execute(
+                    f"SELECT count(*) FROM {kind} WHERE embedding IS NOT NULL",  # noqa: S608  # nosec B608 - fixed table names
+                ).fetchone()[0])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.warning("[reembed] the memories already embedded could not be counted", exc_info=True)
+        return None
+    return total
 
 
 #: The row still holds what was embedded, and is no tombstone: an episode

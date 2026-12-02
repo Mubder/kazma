@@ -17,13 +17,18 @@ fi
 # --port N (Kazma's page port; a first install asks, Enter keeps 9090),
 # --workspace-folder FOLDER (Kazma's projects folder, where it creates and
 # clones your projects, outside Kazma's install; asked once, Enter keeps
-# ~/kazma-workspace; `kazma setup workspace FOLDER` changes it later).
+# ~/kazma-workspace; `kazma setup workspace FOLDER` changes it later),
+# --memory-model standard|light (Kazma's memory model: Standard, bge-m3, or
+# Light, for a PC with little RAM; a first install says what each costs and
+# loses and which suits this PC, and asks; with -y it keeps Standard; Settings
+# -> Memory -> Model size changes it later).
 # Anything after -- goes to `kazma setup install` as it is, for example
 #   ./setup.sh --mode express -y -- --without meaning_search
 MODE=""
 YES=0
 PORT=""
 WORKSPACE_FOLDER=""
+MEMORY_MODEL=""
 INSTALL_EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -35,10 +40,14 @@ while [[ $# -gt 0 ]]; do
         --port=*) PORT="${1#*=}"; shift ;;
         --workspace-folder) WORKSPACE_FOLDER="${2:-}"; shift 2 ;;
         --workspace-folder=*) WORKSPACE_FOLDER="${1#*=}"; shift ;;
-        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, --workspace-folder FOLDER, -- <install options>)"; exit 2 ;;
+        --memory-model) MEMORY_MODEL="${2:-}"; shift 2 ;;
+        --memory-model=*) MEMORY_MODEL="${1#*=}"; shift ;;
+        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, --workspace-folder FOLDER, --memory-model standard|light, -- <install options>)"; exit 2 ;;
     esac
 done
 case "$MODE" in ""|express|full|custom) ;; *) echo "--mode is express, full or custom (not '$MODE')"; exit 2 ;; esac
+MEMORY_MODEL="$(printf '%s' "$MEMORY_MODEL" | tr '[:upper:]' '[:lower:]')"
+case "$MEMORY_MODEL" in ""|standard|light) ;; *) echo "--memory-model is standard or light (not '$MEMORY_MODEL')"; exit 2 ;; esac
 if [[ -n "$PORT" ]] && { [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); }; then
     echo "--port is a port from 1024 to 65535 (not '$PORT')"; exit 2
 fi
@@ -215,6 +224,12 @@ echo -e "  Kazma's workspace is the folder where it creates and clones your proj
 echo -e "  It must be outside Kazma's own install (default: ~/kazma-workspace)."
 echo -e "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
 echo -e "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+echo
+# The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
+# languages, with what suits this PC): `kazma setup install` says it in full
+# below and asks, once.
+echo -e "  It also asks for Kazma's memory model: Standard, or Light for a PC with little RAM."
+echo -e "  ويسأل أيضًا عن نموذج ذاكرة كاظمه: القياسي، أو الخفيف لجهاز ذاكرته العشوائية قليلة."
 
 # ── 1. Environmental Guardrails ─────────────────────────────────────────────
 
@@ -416,6 +431,7 @@ INSTALL_ARGS=(-m kazma_cli setup install)
 [[ -n "$MODE" ]] && INSTALL_ARGS+=(--mode "$MODE")
 [[ -n "$PORT" ]] && INSTALL_ARGS+=(--port "$PORT")
 [[ -n "$WORKSPACE_FOLDER" ]] && INSTALL_ARGS+=(--workspace-folder "$WORKSPACE_FOLDER")
+[[ -n "$MEMORY_MODEL" ]] && INSTALL_ARGS+=(--memory-model "$MEMORY_MODEL")
 if [[ "$YES" == "1" ]]; then
     INSTALL_ARGS+=(-y)
 elif [[ ! -t 0 ]]; then

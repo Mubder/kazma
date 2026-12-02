@@ -177,6 +177,13 @@ def test_the_guide_takes_a_fresh_install_to_a_working_model(fresh_kazma: str) ->
             pg.locator("#setup-use-model").click()
             pg.locator("#setup-check-ok").wait_for(state="visible", timeout=60000)
             pg.locator("#setup-next").click()
+            # The projects folder (step 3) and the memory model (step 4) are
+            # left as they are: each says what it is, and Next goes on.
+            pg.locator("#setup-to-memory-model").click()
+            said = pg.locator("#memory-model-explanation")
+            said.wait_for(state="visible", timeout=15000)
+            assert "Standard (bge-m3)" in said.inner_text() and "Model size" in said.inner_text()
+            pg.locator("#setup-to-extras").click()
             pg.locator("#setup-to-done").click()
             done = pg.locator("#setup-step-done")
             done.wait_for(state="visible")

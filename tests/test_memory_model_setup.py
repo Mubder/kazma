@@ -1,0 +1,468 @@
+"""Setup offers Standard or Light on every install path (the owner, 2026-12-02).
+
+``kazma setup install`` (``--memory-model``), setup.cmd/setup.ps1
+(``-MemoryModel``), setup.sh (``--memory-model``), the Windows installer's
+page and the /setup guide's step each say one paragraph, in English and
+Arabic: what each model costs and loses, which suits this PC and why, and
+where to change it later (Settings -> Memory -> Model size). An install that
+asks nothing keeps Standard unless the flag says Light; a model chosen before
+is never replaced. The words are ``embedding_profiles``'; the catalog, the
+installer and the scripts are held to them here.
+
+No model is loaded, no settings store or memory database of the suite is
+touched: the store, the database and the machine are stand-ins.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from kazma_core.memory import embedding_profiles as ep
+from kazma_core.memory.embedding_profiles import Hardware, suggest_profile
+
+from tests.test_install_modes import box  # noqa: F401 -- a fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+LIGHT = "ibm-granite/granite-embedding-97m-multilingual-r2"
+SMALL_PC = Hardware(ram_gb=7.8, cpu_count=8, gpu=False)
+BIG_PC = Hardware(ram_gb=31.9, cpu_count=16, gpu=False)
+
+
+def _text(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8-sig")
+
+
+# -- the words -------------------------------------------------------------------------------------
+
+
+def test_the_paragraph_says_costs_losses_the_suggestion_and_where_to_change_it_in_both_languages():
+    for lang, costs, losses, later in (
+        ("en", "GB of RAM", ("fewer memories", "most of all in Arabic", "unrelated"),
+         "Settings → Memory → Model size"),
+        ("ar", "غيغابايت من الذاكرة العشوائية", ("ذكريات أقل", "ولا سيما بالعربية", "لا صلة لها"),
+         "الإعدادات ← الذاكرة ← حجم النموذج"),
+    ):
+        said = ep.explanation(lang, suggest_profile(SMALL_PC))
+        for profile in ep.PROFILES.values():
+            assert profile.label in said and f"{profile.ram_gb:g} " in said and f"{profile.disk_gb:g} " in said
+        assert costs in said and all(w in said for w in losses) and later in said, said
+        assert ep.CHANGE_LATER[lang] == later
+        assert "7.8" in said and ep.NAMES["light"][lang] in said  # this PC's suggestion and why
+        assert "{" not in said and "}" not in said, said
+    assert re.search(r"[؀-ۿ]", ep.explanation("ar", suggest_profile(BIG_PC)))
+
+
+@pytest.mark.parametrize("hardware, reason, said_en, said_ar", [
+    (SMALL_PC, "low_ram", "It has 7.8 GB of RAM, and the standard model needs about 2.4 GB", "ذاكرته العشوائية 7.8"),
+    (Hardware(16.0, 2, False), "no_gpu_few_cores", "few processor cores (2)", "عدد أنوية معالجه 2"),
+    (BIG_PC, "enough", "31.9 GB of RAM, enough", "وهي تكفي النموذج القياسي"),
+    (Hardware(0.0, 4, None), "unknown", "could not be read", "تعذّرت قراءة"),
+])
+def test_the_suggestion_is_said_with_its_reason(hardware, reason, said_en, said_ar):
+    suggestion = suggest_profile(hardware)
+    assert suggestion["reason"] == reason
+    assert said_en in ep.explanation("en", suggestion) and said_ar in ep.explanation("ar", suggestion)
+
+
+def test_the_page_s_words_are_the_shared_ones():
+    """The guide's paragraph and Settings' suggestion and names are one copy
+    of embedding_profiles' (a word changed in one place is caught)."""
+    from kazma_ui.i18n.catalog.settings import TRANSLATIONS as SETTINGS
+    from kazma_ui.i18n.catalog.setup import TRANSLATIONS as SETUP
+
+    assert SETUP["setup.memory_model_explanation"] == ep.EXPLANATION
+    for reason, words in ep.SUGGESTIONS.items():
+        assert SETTINGS[f"settings.embedder_suggest_{reason}"] == words, reason
+    for name, words in ep.NAMES.items():
+        assert SETTINGS[f"settings.embedder_profile_{name}"] == words, name
+    for key in ("setup.step_memory_model", "setup.memory_model_title", "setup.memory_model_keep",
+                "setup.memory_model_kept"):
+        assert SETUP[key]["en"] and re.search(r"[؀-ۿ]", SETUP[key]["ar"]), key
+    # The paragraph's placeholders are the ones the page fills in.
+    js = _text("kazma-ui/kazma_ui/static/js/memory_model.js")
+    for field in re.findall(r"\{(\w+)\}", ep.EXPLANATION["en"]):
+        assert f"{field}:" in js, field
+    assert set(re.findall(r"\{(\w+)\}", ep.EXPLANATION["en"])) == set(re.findall(r"\{(\w+)\}", ep.EXPLANATION["ar"]))
+
+
+# -- the choice (kazma setup install) --------------------------------------------------------------
+
+
+class _Profiles:
+    """The module as setup sees it: the real words, a stand-in machine and store."""
+
+    def __init__(self, *, before=None, suggestion=SMALL_PC, keep_fails=None):
+        self.NAMES, self.CHANGE_LATER, self.get_profile = ep.NAMES, ep.CHANGE_LATER, ep.get_profile
+        self.before, self.hardware, self.keep_fails = before, suggestion, keep_fails
+        self.kept: list[str] = []
+
+    def chosen_before(self):
+        if isinstance(self.before, Exception):
+            raise self.before
+        return self.before
+
+    def suggest_profile(self):
+        return suggest_profile(self.hardware)
+
+    def explanation(self, lang, suggestion=None):
+        return ep.explanation(lang, suggestion)
+
+    def keep_profile(self, name):
+        if self.keep_fails:
+            raise self.keep_fails
+        self.kept.append(name)
+        return ep.get_profile(name)
+
+
+def _choose(answers=(), *, requested=None, interactive=True, **kw):
+    from kazma_cli.memory_model_setup import choose_for_install
+
+    profiles = _Profiles(**kw)
+    said: list[str] = []
+    asked: list[str] = []
+    queue = list(answers)
+
+    def ask(question):
+        asked.append(question)
+        return queue.pop(0)
+
+    choice = choose_for_install(requested, interactive=interactive, ask=ask,
+                                say=lambda text, *_: said.append(text), profiles=profiles)
+    return choice, said, asked, profiles
+
+
+def test_a_first_install_says_the_paragraph_and_enter_takes_the_suggestion():
+    choice, said, asked, _ = _choose([""])
+    assert (choice.profile, choice.model, choice.needs_writing) == ("light", LIGHT, True)
+    assert ep.explanation("en", suggest_profile(SMALL_PC)) in said
+    assert ep.explanation("ar", suggest_profile(SMALL_PC)) in said
+    assert asked == ["Memory model, Standard or Light [Light]: "]
+
+
+@pytest.mark.parametrize("answer, profile", [("standard", "standard"), ("S", "standard"), ("light", "light"),
+                                             ("خفيف", "light"), ("قياسي", "standard")])
+def test_a_typed_answer_in_either_language_is_taken(answer, profile):
+    choice, _said, _asked, _ = _choose([answer], suggestion=BIG_PC)
+    assert choice.profile == profile and choice.needs_writing
+
+
+def test_another_answer_is_asked_again_in_both_languages():
+    choice, said, asked, _ = _choose(["medium", ""], suggestion=BIG_PC)
+    assert choice.profile == "standard" and len(asked) == 2
+    assert any("Type Standard or Light" in line and "اكتب قياسي أو خفيف" in line for line in said)
+
+
+def test_an_install_without_questions_keeps_standard_even_on_a_small_pc_and_says_so():
+    choice, said, asked, _ = _choose(interactive=False)
+    assert (choice.profile, choice.needs_writing) == ("standard", True) and asked == []
+    assert ep.explanation("en", suggest_profile(SMALL_PC)) in said  # the same paragraph, the Light suggestion in it
+    assert any("--memory-model light" in line and "Model size" in line for line in said)
+
+
+def test_the_flag_chooses_without_a_question():
+    choice, said, asked, _ = _choose(requested="light", interactive=True)
+    assert (choice.profile, choice.model, choice.needs_writing) == ("light", LIGHT, True)
+    assert asked == [] and said == []
+
+
+@pytest.mark.parametrize("why", ["setting", "variable", "memories"])
+def test_a_model_chosen_before_is_kept_and_the_flag_does_not_replace_it(why):
+    before = ep.ChosenBefore("standard", "BAAI/bge-m3", why)
+    choice, said, asked, _ = _choose(requested="light", before=before)
+    assert (choice.profile, choice.needs_writing) == ("standard", False) and asked == []
+    assert any("stays Standard" in line and "was not applied" in line and "Model size" in line for line in said)
+    quiet, said_quiet, asked_quiet, _ = _choose(before=before)
+    assert not quiet.needs_writing and asked_quiet == [] and said_quiet == []
+
+
+def test_settings_that_cannot_be_read_leave_the_model_as_it_is():
+    choice, said, asked, _ = _choose([""], before=RuntimeError("store away"))
+    assert not choice.needs_writing and asked == []
+    assert any("could not be read" in line for line in said)
+
+
+def test_keeping_writes_the_profile_and_a_failure_is_said_not_fatal():
+    from kazma_cli.memory_model_setup import MemoryModelChoice, keep
+
+    profiles, said = _Profiles(), []
+    assert keep(MemoryModelChoice("light", LIGHT, True), lambda t, *_: said.append(t), profiles) is True
+    assert profiles.kept == ["light"] and LIGHT in said[-1]
+    assert keep(MemoryModelChoice("light", LIGHT, False), lambda *_: None, profiles) is False
+    broken = _Profiles(keep_fails=OSError("disk"))
+    assert keep(MemoryModelChoice("light", LIGHT, True), lambda t, *_: said.append(t), broken) is False
+    assert "was not kept" in said[-1] and "Model size" in said[-1]
+
+
+# -- what "chosen before" reads, and the one write -------------------------------------------------
+
+
+class _Store:
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+        self.batches: list[list] = []
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+    def batch_set(self, items):
+        self.batches.append(list(items))
+        for key, value, _cat in items:
+            self.values[key] = value
+
+
+@pytest.fixture
+def stand_in(monkeypatch):
+    """A settings store and a count of embedded memories that are the test's."""
+    import kazma_core.config_store as cs
+    from kazma_core.memory import reembed
+
+    state = {"store": _Store(), "rows": 0}
+    monkeypatch.setattr(cs, "get_config_store", lambda: state["store"])
+    monkeypatch.setattr(cs, "_config_store", None, raising=False)
+    monkeypatch.setattr(reembed, "embedded_rows", lambda: state["rows"])
+    for var in ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL", "KAZMA_EMBED_PROVIDER", "KAZMA_EMBED_DIM"):
+        monkeypatch.delenv(var, raising=False)
+    return state
+
+
+def test_a_first_install_has_chosen_nothing(stand_in):
+    assert ep.chosen_before() is None
+
+
+def test_a_saved_model_a_variable_or_kept_memories_each_count_as_chosen(stand_in, monkeypatch):
+    import kazma_core.config_store as cs
+
+    stand_in["store"] = _Store({"embedding.model": LIGHT, "embedding.dim": 384, "embedding.provider": "local"})
+    monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
+    got = ep.chosen_before()
+    assert got is not None and (got.profile, got.model, got.why) == ("light", LIGHT, "setting")
+
+    stand_in["store"] = _Store()
+    monkeypatch.setattr(cs, "_config_store", stand_in["store"], raising=False)
+    monkeypatch.setenv("KAZMA_EMBED_MODEL", "intfloat/multilingual-e5-large")
+    got = ep.chosen_before()
+    assert got is not None and got.why == "variable" and got.profile == ""
+    monkeypatch.delenv("KAZMA_EMBED_MODEL")
+
+    for rows in (3, None):  # memories kept, or a database that cannot be read
+        stand_in["rows"] = rows
+        got = ep.chosen_before()
+        assert got is not None and got.why == "memories" and got.profile == "standard", rows
+
+
+def test_keep_profile_is_the_page_s_own_write(stand_in):
+    ep.keep_profile("light")
+    (batch,) = stand_in["store"].batches
+    assert dict((k, v) for k, v, _c in batch) == {
+        "embedding.provider": "local", "embedding.model": LIGHT, "embedding.dim": 384, "embedding.base_url": "",
+        "embedding.api_key_env": "KAZMA_EMBED_API_KEY", "embedding.revision": ""}
+
+
+def test_embedded_rows_counts_memories_made_by_any_model(tmp_path, monkeypatch):
+    from kazma_core import paths
+    from kazma_core.memory import reembed
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+
+    db = tmp_path / "memory.db"
+    monkeypatch.setattr(paths, "primary_memory_db", lambda: str(db))
+    assert reembed.embedded_rows() == 0  # no database yet
+    con = sqlite3.connect(str(db))
+    ensure_primary_schema(con)
+    for i, vector in enumerate((struct.pack("2f", 1, 0), None, struct.pack("2f", 0, 1))):
+        con.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
+                    "summary_text, tier, structural_importance, created_at, embedding, embedding_model_version) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (f"e{i}", "default", "s", i, "hi", "ok", "", "episodic", 1, time.time(), vector, "m"))
+    con.commit()
+    con.close()
+    assert reembed.embedded_rows() == 2
+
+
+# -- kazma setup install ---------------------------------------------------------------------------
+
+
+def _install(box, **kw):  # noqa: F811 -- the fixture's name
+    from kazma_cli.install import install
+
+    from tests.test_install_modes import _machine, _options
+
+    answers = kw.pop("answers", None)
+    machine = _machine(box, answers=answers or [], interactive=answers is not None)
+    return install(_options(**kw), machine), machine
+
+
+def test_the_install_asks_after_the_folder_and_downloads_the_chosen_model(box, capsys):  # noqa: F811
+    box.profiles.suggestion = suggest_profile(SMALL_PC)
+    code, machine = _install(box, answers=["", "", "", "", ""])  # mode, port, folder, memory model, go-ahead
+    assert code == 0, machine.asked
+    assert machine.asked[3] == "Memory model, Standard or Light [Light]: "
+    assert box.profiles.kept == "light"
+    assert repr(LIGHT) in box.downloaded_model and box.embedding_checked[0] == LIGHT
+    out = capsys.readouterr().out
+    assert ep.explanation("ar", suggest_profile(SMALL_PC)) in out
+    assert "download the memory model (IBM Granite 97M, about 0.22 GB)" in (box.home / "install.log").read_text(
+        encoding="utf-8")
+    # A second run is not asked again and keeps it.
+    code, again = _install(box, answers=[])
+    assert code == 0 and again.asked == [] and box.profiles.kept == "light"
+
+
+def test_yes_keeps_standard_on_a_small_pc_and_the_flag_chooses_light(box):  # noqa: F811
+    box.profiles.suggestion = suggest_profile(SMALL_PC)
+    _install(box, yes=True)
+    assert box.profiles.kept == "standard" and repr("BAAI/bge-m3") in box.downloaded_model
+
+
+def test_the_flag_with_yes_keeps_light(box):  # noqa: F811
+    _install(box, yes=True, memory_model="light")
+    assert box.profiles.kept == "light" and repr(LIGHT) in box.downloaded_model
+
+
+def test_a_run_that_only_reads_asks_nothing_and_keeps_nothing(box):  # noqa: F811
+    _install(box, answers=[""], check=True)
+    assert box.profiles.kept == ""
+
+
+def test_control_without_the_choice_the_install_downloaded_bge_m3_whatever_was_chosen(box, monkeypatch):  # noqa: F811
+    """Negative control: the plan before 2026-12-02 downloaded bge-m3 by name."""
+    from kazma_cli import install as inst
+    from kazma_core.postgres_service import Step
+
+    monkeypatch.setattr(inst, "_memory_model_step", lambda python, model: Step(
+        "download the meaning-search model (bge-m3, about 4 GB)",
+        (python, "-c", "from kazma_core.memory.embedder import download_local_model; download_local_model()")))
+    _install(box, yes=True, memory_model="light")
+    assert box.profiles.kept == "light" and repr(LIGHT) not in box.downloaded_model
+
+
+# -- every install path offers it ------------------------------------------------------------------
+
+
+def test_every_install_path_carries_the_choice():
+    ps1, sh, install_py = _text("setup.ps1"), _text("setup.sh"), _text("kazma-cli/kazma_cli/install.py")
+    # kazma setup install: the flag, Standard or Light only.
+    assert '"--memory-model", choices=("standard", "light")' in install_py
+    # setup.cmd / setup.ps1: the parameter, checked, to the administrator window, to the install.
+    assert re.search(r"\[string\]\$MemoryModel\s*=", ps1)
+    assert '@("standard", "light") -notcontains $MemoryModel.ToLower()' in ps1
+    elevation = ps1.split("$forward = @()", 1)[1].split("Start-Process", 1)[0]
+    assert "-MemoryModel" in elevation
+    assert '@("--memory-model", $MemoryModel.ToLower())' in ps1
+    # setup.sh: the option, checked, and the hand-over.
+    assert "--memory-model) MEMORY_MODEL=" in sh and 'case "$MEMORY_MODEL" in ""|standard|light)' in sh
+    assert 'INSTALL_ARGS+=(--memory-model "$MEMORY_MODEL")' in sh
+    # Both scripts say, in both languages, that it is asked.
+    for name, text in (("setup.ps1", ps1), ("setup.sh", sh)):
+        assert "Kazma's memory model: Standard, or Light" in text and "نموذج ذاكرة كاظمه" in text, name
+    # The /setup guide's step and Settings share one picker.
+    guide = _text("kazma-ui/kazma_ui/templates/setup.html")
+    assert 'id="setup-step-memory-model"' in guide and "{% set mm_mode = 'setup' %}" in guide
+    assert "components/memory_model.html" in guide and "/static/js/memory_model.js" in guide
+    settings = _text("kazma-ui/kazma_ui/templates/settings.html")
+    assert "components/memory_model.html" in settings and "/static/js/memory_model.js" in settings
+    card = _text("kazma-ui/kazma_ui/templates/components/memory_model.html")
+    assert 'x-text="explanation()"' in card and "memoryModelPicker()" in card
+
+
+def test_setup_sh_passes_the_model_through():
+    """setup.sh's own parsing and hand-over run: a mixed-case Light reaches
+    ``kazma setup install`` as ``--memory-model light``; another is refused."""
+    from tests._bash import find_bash
+
+    bash = find_bash()
+    if bash is None:
+        pytest.skip("no bash")
+    sh = _text("setup.sh")
+    start = sh.index('MODE=""')
+    loop = sh[start:sh.index("done\n", start) + len("done\n")]
+    checks = [line for line in sh.splitlines() if "MEMORY_MODEL" in line and ("tr " in line or "case " in line)]
+    handover = [line for line in sh.splitlines() if '--memory-model "$MEMORY_MODEL"' in line]
+    assert len(checks) == 2 and len(handover) == 1
+    script = ("set -euo pipefail\n" + loop + "\n".join(checks) + "\nINSTALL_ARGS=(-m kazma_cli setup install)\n"
+              + handover[0] + "\n" + 'printf "%s|" "${INSTALL_ARGS[@]}"\n')
+    out = subprocess.run([bash, "-c", script, "setup.sh", "--memory-model", "Light", "-y"],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout == "-m|kazma_cli|setup|install|--memory-model|light|"
+    bad = subprocess.run([bash, "-c", script, "setup.sh", "--memory-model=medium"],
+                         capture_output=True, text=True, timeout=30)
+    assert bad.returncode == 2 and "standard or light" in bad.stdout
+
+
+# -- the Windows installer's page ------------------------------------------------------------------
+
+ISS = "scripts/windows_installer/kazma.iss"
+
+
+def installer_words(iss: str) -> dict[str, str]:
+    """``MemoryWords``' texts by key, as Pascal joins them ('' is one quote)."""
+    body = iss.split("function MemoryWords(const Key: String): String;", 1)[1].split("\nend;", 1)[0]
+    out = {}
+    for key, value in re.findall(r"Key = '([^']+)' then\s+Result :=((?:\s*'(?:[^']|'')*'\s*\+?)+)", body):
+        out[key] = "".join(re.findall(r"'((?:[^']|'')*)'", value)).replace("''", "'")
+    return out
+
+
+def installer_rule(iss: str) -> dict[str, object]:
+    """The installer's suggestion: its limits, and its four reasons in order."""
+    ram = re.search(r"LightBelowRamTenths\s*=\s*(\d+);", iss)
+    cores = re.search(r"LightBelowCores\s*=\s*(\d+);", iss)
+    rule = iss.split("function MemoryReason(", 1)[1].split("\nend;", 1)[0]
+    return {"ram_tenths": int(ram.group(1)) if ram else None, "cores": int(cores.group(1)) if cores else None,
+            "reasons": re.findall(r"Result := '(\w+)'", rule)}
+
+
+def installer_problems(iss: str) -> list[str]:
+    """What the installer's page says or decides that the Python does not."""
+    problems = []
+    words = installer_words(iss)
+    expected = {f"explanation.{lang}": ep.EXPLANATION[lang] for lang in ("en", "ar")}
+    expected |= {f"suggestion.{r}.{lang}": w[lang] for r, w in ep.SUGGESTIONS.items() for lang in ("en", "ar")}
+    expected |= {f"name.{n}.{lang}": w[lang] for n, w in ep.NAMES.items() for lang in ("en", "ar")}
+    problems += [f"words {k}" for k, v in expected.items() if words.get(k) != v]
+    std, light = ep.PROFILES["standard"], ep.PROFILES["light"]
+    for placeholder, value in (("standard_label", std.label), ("standard_ram", f"{std.ram_gb:g}"),
+                               ("standard_disk", f"{std.disk_gb:g}"), ("light_label", light.label),
+                               ("light_ram", f"{light.ram_gb:g}"), ("light_disk", f"{light.disk_gb:g}"),
+                               ("need", f"{std.ram_gb:g}")):
+        if f"StringChangeEx(S, '{{{placeholder}}}', '{value}', True);" not in iss:
+            problems.append(f"figure {placeholder}")
+    rule = installer_rule(iss)
+    if rule["ram_tenths"] != round(ep.LIGHT_BELOW_RAM_GB * 10):
+        problems.append("ram limit")
+    if rule["cores"] != ep.LIGHT_BELOW_CORES:
+        problems.append("core limit")
+    if rule["reasons"] != ["unknown", "low_ram", "no_gpu_few_cores", "enough"]:
+        problems.append("reasons")
+    return problems
+
+
+def test_the_installer_s_page_says_the_shared_words_and_suggests_by_the_same_rule():
+    iss = _text(ISS)
+    assert installer_problems(iss) == []
+    assert (ROOT / ISS).read_bytes().startswith(b"\xef\xbb\xbf")  # Inno reads the Arabic as UTF-8 only then
+    # A page after the projects folder's, skipped on an upgrade, Standard when silent.
+    assert "CreateMemoryPage(WorkspacePage.ID);" in iss
+    assert "(PageID = MemoryPage.ID)) and KazmaEnvironmentExists()" in iss
+    assert "and not WizardSilent();" in iss
+    assert "+ WorkspaceArgument() +\n    MemoryModelArgument() +" in iss.replace("\r\n", "\n")
+    assert "' -MemoryModel Light'" in iss and "' -MemoryModel Standard'" in iss
+
+
+@pytest.mark.parametrize("change, problem", [
+    (("LightBelowRamTenths = 85;", "LightBelowRamTenths = 80;"), "ram limit"),
+    (("LightBelowCores = 4;", "LightBelowCores = 2;"), "core limit"),
+    (("StringChangeEx(S, '{light_ram}', '1.2', True);", "StringChangeEx(S, '{light_ram}', '1.0', True);"),
+     "figure light_ram"),
+    (("most of all in Arabic, and shows", "most of all in Arabic, and shows a few"), "words explanation.en"),
+])
+def test_control_an_installer_that_drifted_from_the_python_is_found(change, problem):
+    iss = _text(ISS)
+    assert change[0] in iss
+    assert problem in installer_problems(iss.replace(change[0], change[1], 1))

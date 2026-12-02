@@ -91,7 +91,7 @@ prints the same list):
 
 | Part | Express | Full | Without it |
 |---|---|---|---|
-| Meaning search (bge-m3) | yes | yes | memory recall and the Knowledge Library match words only |
+| Meaning search (the memory model: Standard or Light) | yes | yes | memory recall and the Knowledge Library match words only |
 | Document reading and writing (PyMuPDF, PDFium, WeasyPrint) | yes | yes | PDFs are read by the simpler built-in readers (weaker on Arabic and tables) |
 | Kazma's test suite (pytest) | yes | yes | Kazma's tests cannot run here |
 | Code structure (tree-sitter) | yes | yes | the code index reads code by pattern only |

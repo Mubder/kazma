@@ -5,17 +5,20 @@
 
 {% block content %}
 {#- The first-run setup guide: welcome, the model (a cloud provider or one on
-    this computer), the projects folder, optional extras, done. Its data:
+    this computer), the projects folder, the memory model (Standard or Light),
+    optional extras, done. Its data:
     kazma_ui/setup_api.py (/api/setup/*); the model list:
     /api/providers/{name}/discover; the projects folder: the Workspace page's
-    own card (components/projects_folder.html). -#}
+    own card (components/projects_folder.html); the memory model: Settings'
+    own picker (components/memory_model.html). -#}
 <div class="setup-guide" x-data="setupGuide()">
   <ol class="setup-steps" aria-label="{{ t('setup.steps_label') }}">
     <li :class="stepClass(1)">{{ t('setup.step_welcome') }}</li>
     <li :class="stepClass(2)">{{ t('setup.step_model') }}</li>
     <li :class="stepClass(3)">{{ t('setup.step_workspace') }}</li>
-    <li :class="stepClass(4)">{{ t('setup.step_extras') }}</li>
-    <li :class="stepClass(5)">{{ t('setup.step_done') }}</li>
+    <li :class="stepClass(4)">{{ t('setup.step_memory_model') }}</li>
+    <li :class="stepClass(5)">{{ t('setup.step_extras') }}</li>
+    <li :class="stepClass(6)">{{ t('setup.step_done') }}</li>
   </ol>
 
   <div class="card setup-card" x-show="!loaded && !loadFailed">
@@ -179,12 +182,30 @@
     </template>
     <div class="setup-actions">
       <button type="button" class="btn btn-secondary" @click="go(2)">{{ t('setup.back') }}</button>
-      <button type="button" class="btn btn-primary" id="setup-to-extras" @click="go(4)">{{ t('setup.next') }}</button>
+      <button type="button" class="btn btn-primary" id="setup-to-memory-model" @click="go(4)">{{ t('setup.next') }}</button>
     </div>
   </section>
 
-  {#- 4. Optional extras -#}
-  <section class="card setup-card" id="setup-step-extras" x-cloak x-show="loaded && step === 4">
+  {#- 4. The memory model: Standard or Light, with what each costs and loses,
+      this PC's suggestion and where to change it later (the paragraph every
+      setup path says: embedding_profiles.EXPLANATION). Keep saves the size
+      after a confirmation; Next without it leaves the model as it is. -#}
+  <section class="card setup-card" id="setup-step-memory-model" x-cloak x-show="loaded && step === 4">
+    <h2 id="setup-memory-model-title">{{ t('setup.memory_model_title') }}</h2>
+    <template x-if="step === 4">
+      <div>
+        {% set mm_mode = 'setup' %}
+        {% include "components/memory_model.html" %}
+      </div>
+    </template>
+    <div class="setup-actions">
+      <button type="button" class="btn btn-secondary" @click="go(3)">{{ t('setup.back') }}</button>
+      <button type="button" class="btn btn-primary" id="setup-to-extras" @click="go(5)">{{ t('setup.next') }}</button>
+    </div>
+  </section>
+
+  {#- 5. Optional extras -#}
+  <section class="card setup-card" id="setup-step-extras" x-cloak x-show="loaded && step === 5">
     <h2>{{ t('setup.extras_title') }}</h2>
     <p class="setup-muted">{{ t('setup.extras_lead') }}</p>
     <ul class="setup-extras">
@@ -198,13 +219,13 @@
         <span>{{ t('setup.extra_parts_body') }}</span></a></li>
     </ul>
     <div class="setup-actions">
-      <button type="button" class="btn btn-secondary" @click="go(3)">{{ t('setup.back') }}</button>
-      <button type="button" class="btn btn-primary" id="setup-to-done" @click="go(5)">{{ t('setup.next') }}</button>
+      <button type="button" class="btn btn-secondary" @click="go(4)">{{ t('setup.back') }}</button>
+      <button type="button" class="btn btn-primary" id="setup-to-done" @click="go(6)">{{ t('setup.next') }}</button>
     </div>
   </section>
 
-  {#- 5. Done -#}
-  <section class="card setup-card" id="setup-step-done" x-cloak x-show="loaded && step === 5">
+  {#- 6. Done -#}
+  <section class="card setup-card" id="setup-step-done" x-cloak x-show="loaded && step === 6">
     <h2>{{ t('setup.done_title') }}</h2>
     <p class="setup-row"><span>{{ t('setup.done_lead') }}</span>
       <bdi dir="ltr" translate="no" x-text="activeLabel()"></bdi></p>
@@ -223,5 +244,6 @@
 
 {% block scripts %}
 <script src="/static/js/projects_folder.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_model.js?v={{ js_version() }}"></script>
 <script src="/static/js/setup_guide.js?v={{ js_version() }}"></script>
 {% endblock %}

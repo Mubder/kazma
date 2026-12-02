@@ -1423,24 +1423,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This server uses a model of your own, set in the form below. Pick a size here to replace it, or leave it as it is.",
     },
     "settings.embedder_suggest_low_ram": {
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram} غيغابايت، والنموذج القياسي يحتاج منها نحو {need} غيغابايت.",
-        "en": "Suggested for this PC: {name}. It has {ram} GB of memory, and the standard model needs about {need} GB of it.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، والنموذج القياسي يحتاج منها نحو {need} غيغابايت.",
+        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, and the standard model needs about {need} GB of it.",
     },
     "settings.embedder_suggest_no_gpu_few_cores": {
         "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
-        "en": "Suggested for this PC: {name}. It has no graphics card the model can use and {cores} processor cores, so the standard model would be slow here.",
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use and few processor cores ({cores}), so the standard model would be slow here.",
     },
     "settings.embedder_suggest_enough": {
-        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram} غيغابايت، وهي تكفي النموذج القياسي.",
-        "en": "Suggested for this PC: {name}. It has {ram} GB of memory, enough for the standard model.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته العشوائية {ram} غيغابايت، وهي تكفي النموذج القياسي.",
+        "en": "Suggested for this PC: {name}. It has {ram} GB of RAM, enough for the standard model.",
     },
     "settings.embedder_suggest_unknown": {
-        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
-        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
+        "ar": "تعذّرت قراءة الذاكرة العشوائية لهذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+        "en": "This PC's RAM could not be read, so nothing is suggested: Standard is the default.",
     },
     "settings.embedder_switch_warning": {
         "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد (عددها هنا {rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
-        "en": "Switching re-embeds every stored memory with the new model ({rows} memories here): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
+        "en": "Switching re-embeds every stored memory with the new model (stored here: {rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
     },
     "settings.embedder_switch_rows_unknown": {
         "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
@@ -1467,7 +1467,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Saved: applies after a restart",
     },
     "settings.embedder_rebuild_restart_first": {
-        "ar": "النموذج {saved} محفوظ، لكن {running} ما زال يعمل. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
+        "ar": "حُفظ النموذج {saved}، لكن ما زال يعمل {running}. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
         "en": "{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.",
     },
     "settings.embedder_switch_nothing_stored": {

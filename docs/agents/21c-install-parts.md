@@ -336,19 +336,52 @@ loses; `scripts/embedder_compare.py`). The rules:
   (`_read_embedding_config`): the variable's with the variable's model (or,
   when no variable names one, kazma.yaml's), Settings' with Settings'; a save
   from the page clears Settings' own.
-- **Values set on bge-m3's similarity scale are read on the running
-  model's** through `embedder._SIMILARITY_SCALES` (one measured number a model;
-  1 for bge-m3 and any model not measured): topic drift
-  (`scaled_cosine_distance`), the entity merge (`scaled_unit_l2`) and the
-  roll-ups' bar floor (`scaled_similarity`). Recall's own values, the
-  Knowledge index's floors and the swarm router's margin are bge-m3's still.
+- **Values set on bge-m3's scale are read on the running model's**, each
+  through a number measured where it acts (1 for bge-m3 and any model not
+  measured): the entity merge (`scaled_unit_l2`) and the roll-ups' bar floor
+  (`scaled_similarity`) on the similarity scale (`embedder._SIMILARITY_SCALES`),
+  topic drift (`scaled_cosine_distance`) on its own (`embedder._DISTANCE_SCALES`:
+  the distance at which the model flags as many message pairs as bge-m3 does;
+  the similarity number over-corrected it, the 7c0449138 review). Recall's own
+  values, the Knowledge index's floors and the swarm router's margin are
+  bge-m3's still. **Every bar is found from the source**: a value between 0
+  and 1 named like a similarity or distance bar in a module that works with
+  embeddings is read through a scale helper (`SCALED`) or kept with its reason
+  (`KEPT`) in `tests/test_embedder_scale.py`; a new one fails until it is one
+  or the other.
+- **Setup asks once, every path, one paragraph** (the owner, 2026-12-02).
+  `kazma setup install --memory-model standard|light`
+  (`kazma_cli/memory_model_setup.py`), setup.cmd/setup.ps1 `-MemoryModel`,
+  setup.sh `--memory-model`, the Windows installer's page (`kazma.iss`,
+  `CreateMemoryPage`) and the /setup guide's step (the Settings picker,
+  `components/memory_model.html` + `static/js/memory_model.js`, shared) say
+  `embedding_profiles.EXPLANATION` with the measured figures and this PC's
+  suggestion (`SUGGESTIONS`), in English and Arabic: the catalog
+  (`setup.memory_model_explanation`, `settings.embedder_suggest_*`,
+  `settings.embedder_profile_<name>`) and the installer's Pascal
+  (`MemoryWords`, `MemoryFigures`, `LightBelowRamTenths`/`LightBelowCores`)
+  are held equal to the Python. Enter takes the suggestion; an install that
+  asks nothing keeps Standard unless the flag says Light (the installer's page
+  picks Standard when silent); a model chosen before
+  (`embedding_profiles.chosen_before`: a saved `embedding.model`,
+  `KAZMA_EMBED_MODEL`, or memories already embedded, `reembed.embedded_rows`)
+  is kept and never replaced; a Custom install without meaning search is not
+  asked. The choice is kept by `keep_profile` (the page's own write,
+  `settings_manager.write_embedder_settings`), and the meaning-search part
+  downloads the model chosen, not bge-m3 by name.
 Gates: `tests/test_embedding_profiles.py` (profile -> settings, the
 suggestion with given hardware, the page's answer writes nothing, the wrong
 order refused, a row of another size rebuilt with the name-only filter as
 the control, old rows kept until rebuilt, the revision rule, the published
 figures read from the evidence), `tests/test_embedder_scale.py` (each of the
-three on both scales; a threshold read as it is as the negative control),
+three on both scales, the drift scale read from the evidence, the bars found
+from the source; a planted bar and a threshold read as it is as the negative
+controls), `tests/test_memory_model_setup.py` (the words in both languages,
+the catalog and the installer held to them with drifted copies as controls,
+the choice on each kind of run, chosen before, the install downloading the
+chosen model with the old plan as the control, each path's option),
 `tests/test_embedding_model_pinned.py` (the Light pin and number type; a load
 without `_load_kwargs` as the negative control),
-`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR).
+`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR),
+`tests/e2e/test_memory_model_setup_browser.py` (the guide's step, EN and AR).
 

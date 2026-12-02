@@ -1080,7 +1080,7 @@ def _unit_rows(vectors: Any, texts: list[str]) -> tuple[list[str], Any]:
     return kept, (np.stack(rows) if rows else np.zeros((0, 1)))
 
 
-def _drift(st: Any, scale: float) -> dict[str, Any]:
+def _drift(st: Any, scale: float, match_rate: float | None = None) -> dict[str, Any]:
     """Topic shifts as a turn asks for them (``turn_input``: the user's new
     message against the last substantive one), on the retrieval benchmark's
     own sessions: the previous message of the same session (one topic: a
@@ -1088,7 +1088,14 @@ def _drift(st: Any, scale: float) -> dict[str, Any]:
     apart in the list (another topic: a shift there is caught), English and
     Arabic apart, through the product's own gates (length, check-ins, a
     content word); at bge-m3's distance and at that distance on the model's
-    scale (divided by *scale*). The messages are embedded by the model."""
+    scale (divided by *scale*). The messages are embedded by the model.
+
+    With *match_rate* (bge-m3's share of all these pairs at its distance):
+    the distance at which this model flags the same share (``fitted``), and
+    each set at it. The similarity scale reads unrelated memories; these
+    pairs sit elsewhere on the model's scale, so one number over-corrects
+    the drift distance (the 7c0449138 review, Low 1: medians 0.29 against
+    0.64, a ratio near 2.2, not 2.6)."""
     import numpy as np
     from kazma_core.agent import topic_drift
     from kazma_core.memory import benchmark
@@ -1104,16 +1111,29 @@ def _drift(st: Any, scale: float) -> dict[str, Any]:
              if asked(users[i][-1]) and asked(users[(i + 97) % len(users)][0])]
     texts = sorted({t for pair in same + other for t in pair})
     vecs = dict(zip(texts, _encode(st, texts, ""), strict=True))
-    out: dict[str, Any] = {}
+    sets = {}
     for label, pairs in (("same_session", same), ("other_session", other)):
         for way in ("en", "ar"):
-            dists = [1.0 - float(np.dot(vecs[a], vecs[b])) for a, b in pairs
-                     if bool(_ARABIC.search(a + b)) == (way == "ar")]
-            out[f"{label}/{way}"] = {
-                "pairs": len(dists),
-                "shift_at_bge": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE), len(dists)),
-                "shift_on_scale": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE / scale), len(dists)),
-                "median_distance": round(float(np.median(dists)), 4) if dists else None}
+            sets[f"{label}/{way}"] = [1.0 - float(np.dot(vecs[a], vecs[b])) for a, b in pairs
+                                      if bool(_ARABIC.search(a + b)) == (way == "ar")]
+    pooled = [d for dists in sets.values() for d in dists]
+    fitted = None
+    if match_rate is not None and pooled:
+        # The share flagged is the share at or past the distance: its quantile.
+        fitted = float(np.quantile(pooled, 1.0 - match_rate))
+    out: dict[str, Any] = {"all": {
+        "pairs": len(pooled), "median_distance": round(float(np.median(pooled)), 4) if pooled else None,
+        "shift_at_bge": _rate(sum(1 for d in pooled if d >= _DRIFT_DISTANCE), len(pooled)),
+        "fitted": round(fitted, 4) if fitted is not None else None,
+        "drift_scale": round(_DRIFT_DISTANCE / fitted, 4) if fitted else None}}
+    for label, dists in sets.items():
+        out[label] = {
+            "pairs": len(dists),
+            "shift_at_bge": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE), len(dists)),
+            "shift_on_scale": _rate(sum(1 for d in dists if d >= _DRIFT_DISTANCE / scale), len(dists)),
+            "shift_at_fitted": (_rate(sum(1 for d in dists if d >= round(fitted, 4)), len(dists))
+                                if fitted is not None else None),
+            "median_distance": round(float(np.median(dists)), 4) if dists else None}
     return out
 
 
@@ -1173,11 +1193,17 @@ def _rollups(vectors: Any, scale: float) -> dict[str, Any]:
             projects = [g for g in groups if len({x["day"] // 7 for x in g}) >= 3]
             mine = {x["id"] for x in sub_rows if x["id"] in training}
             holding = [len({x["id"] for x in g} & mine) for g in groups]
+            # The group holding most training weeks: how many weeks it has,
+            # and how many of them are about something else (the 7c0449138
+            # review, Low 2: the report's size of that project was not recorded).
+            home = max(range(len(groups)), key=lambda i: holding[i]) if groups and mine else None
             out[f"{label}/{floor_label}"] = {
                 "bar": round(bar, 4), "p90": round(p90, 4), "groups": len(groups), "projects": len(projects),
                 "largest_project": max((len(g) for g in projects), default=0),
                 "training_in_one_group": bool(mine) and max(holding, default=0) == len(mine),
-                "training_largest_share": round(max(holding, default=0) / len(mine), 3) if mine else None}
+                "training_largest_share": round(max(holding, default=0) / len(mine), 3) if mine else None,
+                "training_group_size": len(groups[home]) if home is not None else None,
+                "training_group_other": (len(groups[home]) - holding[home]) if home is not None else None}
     return out
 
 
@@ -1188,10 +1214,13 @@ def cmd_thresholds(out: Path, model: str, threads: int) -> int:
     a: ``calibration``)."""
     scale = calibration(out, model)["a"]
     result: dict[str, Any] = {"model": model, "scale": scale}
+    match = None
     for name, a in ((REFERENCE, 1.0), (model, scale)):
         vectors = ModelVectors(out / slug(name) / "vectors.npz", RoleTracker())
         st = load_model(name, threads)[0]
-        result[name] = {"drift": _drift(st, a), "merges": _merges(st, a), "rollups": _rollups(vectors, a)}
+        drift = _drift(st, a, match)
+        match = drift["all"]["shift_at_bge"]  # bge-m3's share, for the model to match
+        result[name] = {"drift": drift, "merges": _merges(st, a), "rollups": _rollups(vectors, a)}
         del st
         print(json.dumps({name: result[name]}, ensure_ascii=False)[:2400], flush=True)
     _write_result(out, f"{slug(model)}-thresholds", result)

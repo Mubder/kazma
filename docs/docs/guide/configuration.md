@@ -216,7 +216,9 @@ Its **Model size** picks one of the two local models by name: Standard
 (`BAAI/bge-m3`, 1024) or Light (`ibm-granite/granite-embedding-97m-multilingual-r2`,
 384), written as these same `embedding.*` keys; the page shows each one's
 measured memory and download, what a switch re-embeds, and the machine's
-suggestion (`docs/plans/EMBEDDER_LIGHT_2026-12.md`).
+suggestion (`docs/plans/EMBEDDER_LIGHT_2026-12.md`). Setup asks the same on a
+new install (`kazma setup install --memory-model standard|light`; an install
+that asks nothing keeps Standard).
 
 ### `skills`
 
