@@ -130,6 +130,14 @@ def _offsite_config() -> dict[str, Any]:
     return cfg
 
 
+def _offsite_goes(cfg: dict[str, Any]) -> bool:
+    """Whether the universal backup's offsite copy leaves the machine with
+    *cfg* (:func:`_offsite_config`): switched on and somewhere to go -- a
+    native provider or an rclone remote. The switch alone sends nothing
+    (``kazma.yaml`` ships it on with neither)."""
+    return bool(cfg["enabled"]) and bool(cfg["provider"] or cfg["rclone_remote"])
+
+
 #: The setting that says how many offsite copies Kazma keeps.
 OFFSITE_KEEP_KEY = "backups.offsite.keep"
 
@@ -562,11 +570,17 @@ def plain_copy_configured() -> bool:
     """True when a plain copy of the install's data is set to leave the
     machine (restic's copy is encrypted and is not this):
 
-    * the universal backup's copy, while the offsite copy is on: a native
-      provider's zip or rclone's folder;
+    * the universal backup's copy, while the offsite copy is on and has
+      somewhere to go: a native provider's zip or rclone's folder
+      (:func:`_offsite_sync` sends nothing with neither set);
     * the Postgres WAL archive's: every segment and weekly base backup goes
       to the native provider (``wal_archive._push_offsite``) whatever
       ``backups.offsite.enabled`` says, so a provider set is a plain copy.
+
+    The switch alone is not a copy: ``kazma.yaml`` ships it on with no
+    provider and no remote, and the rule that read the switch alone said
+    every fresh install sent a plain copy away, refusing the switch-on and
+    telling the cloud profile a backup left the machine (2026-12-02).
 
     The one answer to "is a plain copy configured": asked by the Spaces
     switch-on check (S1-33, decision N10). Every path that sends a plain
@@ -578,7 +592,8 @@ def plain_copy_configured() -> bool:
     provider = str(store.get("backups.offsite.provider") or "").strip()
     remote = str(store.get("backups.offsite.rclone_remote") or "").strip()
     enabled = store.get("backups.offsite.enabled")
-    universal_copy = bool(enabled) if enabled is not None else bool(provider or remote)
+    switched_on = bool(enabled) if enabled is not None else True
+    universal_copy = switched_on and bool(provider or remote)
     return universal_copy or bool(provider)
 
 
@@ -1618,7 +1633,8 @@ def perform_universal_backup(
     # placeholder offsite entry) so the archive contains it; the local
     # manifest is then rewritten with the real cloud result, which the UI
     # reads to badge backups as ☁ Cloud.
-    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_config()["enabled"] else "Skipping offsite…")
+    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_goes(_offsite_config())
+                  else "Skipping offsite…")
     elapsed = round(time.time() - started, 1)
     # Complete means every database AND every file landed (audit 2026-10-26
     # AUD-021): retention keeps the newest complete backup whatever its age.
