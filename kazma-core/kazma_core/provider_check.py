@@ -760,7 +760,7 @@ async def _ledger_own_key_check(
     raises but a cancellation."""
     if own_key_of is None:
         return
-    from kazma_core.observability.llm_ledger import arecord_llm_call
+    from kazma_core.observability.llm_ledger import arecord_llm_call, generation_ms_of
 
     space, account = own_key_of
     usage = getattr(response, "usage", None)
@@ -772,6 +772,7 @@ async def _ledger_own_key_check(
         cost_usd=float(getattr(response, "cost_usd", 0.0) or 0.0) if response is not None else 0.0,
         duration_ms=(time.monotonic() - started) * 1000,
         status="ok" if response is not None else "error",
+        generation_ms=generation_ms_of(response),
         error_kind=error_code,
         priced=bool(getattr(response, "cost_known", True)) if response is not None else True,
         space=space,

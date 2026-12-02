@@ -640,7 +640,7 @@ async def _stream_langgraph_events(
     from datetime import UTC as _UTC
     from datetime import datetime as _datetime
 
-    from kazma_ui.turn_usage import turn_started_epoch, turn_totals
+    from kazma_ui.turn_usage import turn_rate, turn_started_epoch, turn_totals
 
     _segment_started_iso = _datetime.now(_UTC).isoformat()
     _asked_at = await asyncio.to_thread(
@@ -1596,6 +1596,10 @@ async def _stream_langgraph_events(
                         turn_totals, _usage_turn, since=_segment_started_iso
                     )
                     _segment_tokens, _segment_cost = _s_tok, _s_cost
+            # Tokens per second, the turn's: its calls' output tokens over
+            # their generation time (kazma_ui.turn_usage.turn_rate). None when
+            # no call reported output tokens: the footer shows no rate.
+            _rate = await asyncio.to_thread(turn_rate, _usage_turn) if _usage_turn else None
             logger.info(
                 "SSE turn complete: tokens=%d cost=$%.4f duration=%.0fms content_len=%d interrupted=%s",
                 total_tokens,
@@ -1642,6 +1646,7 @@ async def _stream_langgraph_events(
                 "cost": round(total_cost, 6),
                 "cost_known": _cost_known,
                 "duration_ms": duration_ms,
+                "tokens_per_second": _rate,
                 "interrupted": interrupted,
                 "empty": (not content_acc and not interrupted),
                 "content": content_acc or "",
@@ -1675,6 +1680,7 @@ async def _stream_langgraph_events(
                 cost=total_cost,
                 cost_known=_cost_known,
                 duration_ms=duration_ms,
+                tokens_per_second=_rate,
                 parts=_hitl_persist_parts(
                     content_acc,
                     interrupted,

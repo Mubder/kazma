@@ -37,7 +37,7 @@ from kazma_core.llm_provider import (
     refused_by_finish,
     own_key_delta,
 )
-from kazma_core.llm_stream import StreamDelta
+from kazma_core.llm_stream import GenerationClock, StreamDelta
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning
 
 logger = logging.getLogger(__name__)
@@ -441,6 +441,7 @@ class BedrockProvider(LLMProvider):
                 return
             text_parts: list[str] = []
             thinking = ThinkFilter()
+            generation = GenerationClock()  # first to last output chunk
             tool_calls: list[ToolCall] = []
             usage_in = 0
             usage_out = 0
@@ -460,6 +461,8 @@ class BedrockProvider(LLMProvider):
                             "input": "",
                         }
                     delta = (event.get("contentBlockDelta") or {}).get("delta") or {}
+                    if delta:  # output of any kind: timed for tokens per second
+                        generation.tick()
                     if "text" in delta:
                         chunk = str(delta.get("text") or "")
                         if chunk:
@@ -523,6 +526,7 @@ class BedrockProvider(LLMProvider):
                 "usage": {"inputTokens": usage_in, "outputTokens": usage_out, **usage_cache},
             }
             parsed_resp = self._parse(fake, model_id, start)
+            parsed_resp.generation_ms = generation.generation_ms
             loop.call_soon_threadsafe(
                 queue.put_nowait, StreamDelta(response=parsed_resp)
             )

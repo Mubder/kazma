@@ -24,11 +24,13 @@ import asyncio
 import inspect
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
+    "GenerationClock",
     "StreamDelta",
     "bridged_event_stream",
     "emit_token_delta",
@@ -42,6 +44,48 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _SENTINEL = object()
+
+
+def _now() -> float:
+    """The clock :class:`GenerationClock` reads (a test steps it)."""
+    return time.monotonic()
+
+
+class GenerationClock:
+    """How long a streamed call spent producing its output: from the first
+    chunk that carried output to the last (the reply's tokens per second,
+    ``llm_ledger.generation_ms_of``).
+
+    A provider's stream loop calls :meth:`tick` on every chunk that carries
+    output -- answer text, hidden reasoning (its tokens are output tokens
+    too), a tool call's arguments -- and never on one that carries none (the
+    role, the finish reason, the usage). The time before the first is the
+    provider reading the prompt; it is not generation.
+    """
+
+    __slots__ = ("_first", "_last", "_ticks")
+
+    def __init__(self) -> None:
+        self._first = 0.0
+        self._last = 0.0
+        self._ticks = 0
+
+    def tick(self) -> None:
+        """A chunk carrying output arrived now."""
+        now = _now()
+        if not self._ticks:
+            self._first = now
+        self._last = now
+        self._ticks += 1
+
+    @property
+    def generation_ms(self) -> float | None:
+        """First to last output chunk, in milliseconds; None when fewer than
+        two chunks carried output (nothing was streamed to time: the call's
+        own duration is its generation time then)."""
+        if self._ticks < 2 or self._last <= self._first:
+            return None
+        return (self._last - self._first) * 1000.0
 
 
 @dataclass

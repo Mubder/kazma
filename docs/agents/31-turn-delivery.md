@@ -202,6 +202,20 @@ cost are the sum of the per-call ledger for the turn id
 the segment's calls. A new LLM call site inside a turn records into the
 ledger (the respond synthesis did not, 2026-09-26). Gate:
 `tests/test_turn_usage.py` (through the real streamer).
+**Its tokens per second too** (2026-12-03, the owner's ask): the done frame's
+`tokens_per_second` and the stored row's are the turn's output tokens over
+its calls' generation time (`kazma_ui.turn_usage.turn_rate`, from the
+ledger's `completion_tokens` and `generation_ms`), one decimal, or null when
+no call reported output tokens -- never a guess, never the wall clock.
+`generation_ms` is the first to last streamed output chunk
+(`llm_stream.GenerationClock`, ticked in each provider's own stream loop on
+text, reasoning and tool-call arguments), else the call's own duration;
+every ledger write of an answered call passes it (`generation_ms_of`).
+`chat.js` `_rateText` / `_paintMetaTail` show it as its own `<bdi>`
+(`chat.tokens_per_second`, EN/AR). Gates: `tests/test_turn_rate.py` (the
+clock, the streamer, every answered write and every provider stream loop,
+planted controls), `tests/js/test_reply_rate_label.js`,
+`tests/e2e/test_reply_rate_browser.py` (EN/AR, by the sidebar, reloaded).
 
 **A turn's time limit is one rule on every surface**
 (`kazma_core/agent/turn_budget.py`, 2026-10-15; full audit 2026-09-30: the

@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from kazma_core.llm_stream import StreamDelta
+from kazma_core.llm_stream import GenerationClock, StreamDelta
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning, text_of_parts
 from kazma_core.token_usage import cache_write_tokens, token_counts
 from kazma_core.url_utils import get_dummy_api_key, normalize_model_name, normalize_provider_url
@@ -545,6 +545,11 @@ class LLMResponse:
     #: ``cost_usd`` is then 0.0 and means "unknown", never "free".
     cost_known: bool = True
     duration_ms: float = 0.0
+    #: Milliseconds from the first streamed chunk carrying output to the last
+    #: (``llm_stream.GenerationClock``); None when the answer was not
+    #: streamed, whose ``duration_ms`` is then its generation time. The
+    #: reply's tokens per second divide the output tokens by it.
+    generation_ms: float | None = None
     #: Characters of hidden reasoning a thinking model returned beside the
     #: answer (DeepSeek's ``reasoning_content``). Not shown, not part of
     #: ``content``; it counts against ``max_tokens``.
@@ -2241,6 +2246,7 @@ class LLMProvider:
         async def _run_stream(body: dict[str, Any]) -> Any:
             content_parts: list[str] = []
             thinking = ThinkFilter()
+            generation = GenerationClock()  # first to last output chunk
             tool_acc: dict[int, dict[str, str]] = {}
             finish_reason = ""
             usage: dict[str, Any] = {}
@@ -2290,6 +2296,14 @@ class LLMProvider:
                         finish_reason = str(choice["finish_reason"])
                     delta = choice.get("delta") or {}
                     text = self._delta_text(delta)
+                    # Output, timed for the reply's tokens per second: the
+                    # answer, hidden reasoning (DeepSeek's reasoning_content,
+                    # others' reasoning: output tokens too) and tool calls.
+                    if isinstance(delta, dict) and (
+                        text or delta.get("reasoning_content") or delta.get("reasoning")
+                        or delta.get("tool_calls")
+                    ):
+                        generation.tick()
                     if text:
                         content_parts.append(text)
                         shown = thinking.feed(text)
@@ -2347,6 +2361,7 @@ class LLMProvider:
                 usage=usage,
                 duration_ms=duration_ms,
             )
+            assembled.generation_ms = generation.generation_ms
             yield StreamDelta(response=assembled)
 
         # S3-2 (2026-08-30 incident): if this stream dies AFTER deltas were

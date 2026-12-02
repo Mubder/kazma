@@ -55,6 +55,7 @@ from kazma_core.token_usage import token_counts
 __all__ = [
     "arecord_llm_call",
     "close_llm_ledger",
+    "generation_ms_of",
     "ledgered_chat",
     "query_recent",
     "record_llm_call",
@@ -62,6 +63,7 @@ __all__ = [
     "recorded_usage",
     "thread_usage",
     "usage_of",
+    "turn_generation",
     "turn_usage",
     "usage_series",
     "usage_since",
@@ -95,7 +97,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     space TEXT DEFAULT '',
     asker TEXT DEFAULT '',
     cached_tokens INTEGER DEFAULT 0,
-    own_key INTEGER DEFAULT 0
+    own_key INTEGER DEFAULT 0,
+    generation_ms REAL DEFAULT 0.0
 );
 CREATE INDEX IF NOT EXISTS idx_llm_calls_ts ON llm_calls(ts);
 CREATE INDEX IF NOT EXISTS idx_llm_calls_thread ON llm_calls(thread_id);
@@ -133,7 +136,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     (2026-11-20, Spaces S1-22: a row from before names nobody),
     ``cached_tokens`` (2026-11-22: a row from before counts none),
     ``own_key`` (2026-11-23, Spaces S2-04: a call made with the person's own
-    key; a row from before was made with the install's).
+    key; a row from before was made with the install's), ``generation_ms``
+    (2026-12-03: the time the call spent producing its output,
+    :func:`generation_ms_of`; a row from before has none, and is in no
+    turn's tokens per second).
 
     Rows written before ``priced`` existed were priced at gpt-4o-mini's
     $0.15 / $0.60 whatever the model (kazma_core.model_prices). Once, as the
@@ -146,7 +152,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     added = add_missing_columns(
         conn, "llm_calls", (("turn_id", "TEXT DEFAULT ''"), ("priced", "INTEGER DEFAULT 1"),
                             ("space", "TEXT DEFAULT ''"), ("asker", "TEXT DEFAULT ''"),
-                            ("cached_tokens", "INTEGER DEFAULT 0"), ("own_key", "INTEGER DEFAULT 0")),
+                            ("cached_tokens", "INTEGER DEFAULT 0"), ("own_key", "INTEGER DEFAULT 0"),
+                            ("generation_ms", "REAL DEFAULT 0.0")),
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_turn ON llm_calls(turn_id)")
     # One person's day (Spaces S2-02): a person's limit is checked when their
@@ -193,6 +200,19 @@ def answered_with_own_key(response: Any) -> bool:
     return getattr(response, "own_key", False) is True
 
 
+def generation_ms_of(response: Any) -> float:
+    """The time *response*'s call spent producing its output, in ms: from the
+    first streamed output chunk to the last (``LLMResponse.generation_ms``,
+    ``llm_stream.GenerationClock``), else -- an answer that was not streamed
+    -- the call's own duration as its provider measured it. 0.0 when neither
+    is known. A tool's time is in neither."""
+    for name in ("generation_ms", "duration_ms"):
+        value = getattr(response, name, None)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return 0.0
+
+
 def _marks(values: tuple[str, ...]) -> str:
     return ", ".join("?" for _ in values)
 
@@ -234,8 +254,14 @@ def record_llm_call(
     cached_tokens: int = 0,
     usage: Mapping[str, Any] | None = None,
     own_key: bool = False,
+    generation_ms: float | None = None,
 ) -> None:
     """Record one LLM call. Best-effort: never raises, never blocks the turn.
+
+    ``generation_ms``: the time an answered call spent producing its output
+    (:func:`generation_ms_of`); with ``completion_tokens`` it makes the
+    turn's tokens per second (:func:`turn_generation`). 0 or None: not
+    timed, and in no rate.
 
     ``usage``: the provider's usage of an answered call, read with
     :func:`token_counts` for the prompt, completion and cached tokens a
@@ -282,8 +308,8 @@ def record_llm_call(
                        (ts, thread_id, iteration, provider, model,
                         prompt_tokens, completion_tokens, total_tokens,
                         cost_usd, duration_ms, status, error_kind, failover_from,
-                        turn_id, priced, space, asker, cached_tokens, own_key)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        turn_id, priced, space, asker, cached_tokens, own_key, generation_ms)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         datetime.now(UTC).isoformat(),
                         thread_id,
@@ -304,6 +330,7 @@ def record_llm_call(
                         str(asker or "")[:120],
                         cached_tokens,
                         1 if own_key else 0,
+                        max(0.0, float(generation_ms or 0.0)),
                     ),
                 )
     except Exception as exc:  # noqa: BLE001 — observability must be invisible
@@ -440,6 +467,7 @@ async def ledgered_chat(client: Any, messages: Any, *, work: str, **kwargs: Any)
         priced=bool(getattr(response, "cost_known", False)),
         usage=usage if isinstance(usage, Mapping) else {},
         own_key=answered_with_own_key(response),
+        generation_ms=generation_ms_of(response),
     )
     return response
 
@@ -493,6 +521,29 @@ def turn_usage(turn_id: str, *, since: str = "") -> dict[str, Any]:
         logger.debug("[llm-ledger] turn usage unreadable: %s", exc)
         return empty
     return _usage(*row)
+
+
+def turn_generation(turn_id: str) -> tuple[int, float]:
+    """``(output_tokens, generation_ms)`` of one turn's answered calls that
+    reported output tokens and were timed (:func:`generation_ms_of`): the
+    reply's tokens per second is the one over the other. A call with no
+    output tokens reported, or no time, is in neither sum -- never guessed
+    from its duration. ``(0, 0.0)`` for none, or an unreadable ledger.
+    Never raises."""
+    if not turn_id:
+        return 0, 0.0
+    try:
+        with _lock:
+            row = _get_conn().execute(
+                "SELECT COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(generation_ms), 0.0)"
+                " FROM llm_calls WHERE turn_id = ? AND status = 'ok'"
+                " AND completion_tokens > 0 AND generation_ms > 0",
+                (turn_id,),
+            ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("[llm-ledger] turn generation unreadable: %s", exc)
+        return 0, 0.0
+    return int(row[0] or 0), float(row[1] or 0.0)
 
 
 def recorded_usage(

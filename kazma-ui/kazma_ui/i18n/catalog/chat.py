@@ -865,6 +865,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "السعر غير معروف",
         "en": "price unknown",
     },
+    # A reply's tokens per second, in its footer beside the time, tokens, cost
+    # and model (kazma_ui.turn_usage.turn_rate): {rate} is a number, "42.3".
+    "chat.tokens_per_second": {
+        "ar": "{rate} رمز/ث",
+        "en": "{rate} t/s",
+    },
+    "chat.tokens_per_second_title": {
+        "ar": "رموز الإخراج في كل ثانية أمضاها النموذج في كتابة هذا الرد",
+        "en": "Output tokens per second the model spent writing this reply",
+    },
     "chat.cost_badge_unknown": {
         "ar": "$ —",
         "en": "$ —",

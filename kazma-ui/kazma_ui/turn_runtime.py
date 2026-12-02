@@ -155,6 +155,7 @@ def persist_reply(
     cost: float | None = None,
     cost_known: bool | None = None,
     duration_ms: float | None = None,
+    tokens_per_second: float | None = None,
     activity: list[dict[str, Any]] | None = None,
     parts: list[dict[str, Any]] | None = None,
     streamed_text: str = "",
@@ -199,6 +200,7 @@ def persist_reply(
             cost=cost,
             cost_known=cost_known,
             duration_ms=duration_ms,
+            tokens_per_second=tokens_per_second,
             allow_shrink=allow_shrink,
         )
         if not open_turn:
