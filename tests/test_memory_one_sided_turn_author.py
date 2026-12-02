@@ -381,36 +381,91 @@ def _module_constants(tree: ast.AST) -> dict[str, str]:
             and isinstance(node.value.value, str) for t in node.targets if isinstance(t, ast.Name)}
 
 
+def _enclosing_functions(tree: ast.AST) -> dict[int, ast.FunctionDef | ast.AsyncFunctionDef]:
+    """``id(call) -> the function it is written in`` (the innermost)."""
+    out: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+
+    def walk(node: ast.AST, fn: ast.FunctionDef | ast.AsyncFunctionDef | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+            if isinstance(child, ast.Call) and fn is not None:
+                out[id(child)] = fn
+            walk(child, inner)
+
+    walk(tree, None)
+    return out
+
+
+def _parameter_default(fn: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> tuple[bool, ast.AST | None]:
+    """(whether *fn* takes a parameter *name*, its default when it has one)."""
+    args = fn.args
+    positional = [*args.posonlyargs, *args.args]
+    defaults = dict(zip([a.arg for a in positional][len(positional) - len(args.defaults):], args.defaults,
+                        strict=True))
+    defaults.update({a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None})
+    taken = any(a.arg == name for a in [*positional, *args.kwonlyargs])
+    return taken, defaults.get(name)
+
+
+#: A module that writes episodes by hand ("INSERT OR IGNORE INTO episodes").
+_INSERTS_EPISODES = re.compile(r"INSERT\s+(?:OR\s+\w+\s+)?INTO\s+episodes\b")
+
+
 def _sources_written(files: dict[str, str]) -> dict[str, set[str]]:
     """``source -> where`` for every episode writer call's ``source=``, and
     every ``"source"`` an episode's metadata is given by hand
     (``setdefault("source", ...)``, a ``{"source": ...}`` literal in a
-    module that writes episodes)."""
+    module that writes episodes).
+
+    A ``source=`` given as a variable is followed (the stage 2 review's L5):
+    a module constant is its value; a parameter of the function the call is
+    written in makes that function a writer too -- its default is a source,
+    and its own callers' ``source=`` are read the same way, to a fixed
+    point; any other variable cannot be read here and is reported as
+    ``<variable name>``, never passed over."""
+    writers = set(_WRITERS)
     found: dict[str, set[str]] = {}
-    for name, text in files.items():
-        tree = ast.parse(text)
-        consts = _module_constants(tree)
-        writes = any(w in text for w in _WRITERS) or "INSERT INTO episodes" in text
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-                values = []
-                if callee in _WRITERS:
-                    values = [k.value for k in node.keywords if k.arg == "source"]
-                elif writes and callee == "setdefault" and node.args and isinstance(node.args[0], ast.Constant) \
-                        and node.args[0].value == "source" and len(node.args) > 1:
-                    values = [node.args[1]]
-                for value in values:
-                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                        found.setdefault(value.value, set()).add(f"{name}:{node.lineno}")
-                    elif isinstance(value, ast.Name) and value.id in consts:
-                        found.setdefault(consts[value.id], set()).add(f"{name}:{node.lineno}")
-            elif writes and isinstance(node, ast.Dict):
-                for key, value in zip(node.keys, node.values, strict=True):
-                    if isinstance(key, ast.Constant) and key.value == "source" and isinstance(value, ast.Constant) \
-                            and isinstance(value.value, str) and value.value.startswith(("backfill_", "swarm_")):
-                        found.setdefault(value.value, set()).add(f"{name}:{node.lineno}")
-    return found
+    parsed = {name: ast.parse(text) for name, text in files.items()}
+    while True:
+        added: set[str] = set()
+        for name, tree in parsed.items():
+            consts = _module_constants(tree)
+            enclosing = _enclosing_functions(tree)
+            text = files[name]
+            writes = any(w in text for w in writers) or _INSERTS_EPISODES.search(text) is not None
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                    values = []
+                    if callee in writers:
+                        values = [k.value for k in node.keywords if k.arg == "source"]
+                    elif writes and callee == "setdefault" and node.args and isinstance(node.args[0], ast.Constant) \
+                            and node.args[0].value == "source" and len(node.args) > 1:
+                        values = [node.args[1]]
+                    for value in values:
+                        where = f"{name}:{node.lineno}"
+                        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                            found.setdefault(value.value, set()).add(where)
+                        elif isinstance(value, ast.Name) and value.id in consts:
+                            found.setdefault(consts[value.id], set()).add(where)
+                        elif isinstance(value, ast.Name) and id(node) in enclosing and \
+                                _parameter_default(enclosing[id(node)], value.id)[0]:
+                            fn = enclosing[id(node)]
+                            if fn.name not in writers:
+                                added.add(fn.name)
+                            default = _parameter_default(fn, value.id)[1]
+                            if isinstance(default, ast.Constant) and isinstance(default.value, str):
+                                found.setdefault(default.value, set()).add(f"{name}:{fn.lineno}")
+                        else:
+                            found.setdefault(f"<{ast.unparse(value)}>", set()).add(where)
+                elif writes and isinstance(node, ast.Dict):
+                    for key, value in zip(node.keys, node.values, strict=True):
+                        if isinstance(key, ast.Constant) and key.value == "source" and isinstance(value, ast.Constant) \
+                                and isinstance(value.value, str) and value.value.startswith(("backfill_", "swarm_")):
+                            found.setdefault(value.value, set()).add(f"{name}:{node.lineno}")
+        if not added:
+            return found
+        writers |= added
 
 
 def _undeclared(found: dict[str, set[str]]) -> dict[str, set[str]]:
@@ -436,7 +491,7 @@ def test_every_episode_writers_source_is_declared():
     assert inspect.signature(episode_row).parameters["source"].default in CHAT_SOURCES
     # The enumeration finds what is there (else an empty scan passes).
     for source in ("dual_write_mirror", "turn_reconcile", "swarm_result", "soul_evolution", "memory_store_tool",
-                   "history_import", "benchmark"):
+                   "history_import", "benchmark", "backfill_memories"):
         assert source in found or source == "dual_write_mirror", (source, sorted(found))
 
 
@@ -444,6 +499,23 @@ def test_negative_control_an_undeclared_writer_is_found():
     planted = {"new_writer.py": "def write(t):\n    return mirror_episode(session_id='s', turn_number=1, "
                                 "user_text=t, source='calendar_digest')\n"}
     assert _undeclared(_sources_written(planted)) == {"calendar_digest": {"new_writer.py:2"}}
+
+
+def test_negative_control_a_source_passed_as_a_variable_is_followed():
+    """The stage 2 review's L5: a source given as a variable was passed over.
+    Through a writer of one's own, to its callers and its default; and a
+    variable the gate cannot read is reported, never passed over."""
+    planted = {
+        "digest.py": ("def keep(text, source='calendar_digest'):\n"
+                      "    return mirror_episode(session_id='s', turn_number=1, user_text=text, source=source)\n"
+                      "def nightly(text):\n"
+                      "    return keep(text, source='nightly_digest')\n"),
+        "picked.py": ("def write(text, kind):\n"
+                      "    chosen = pick(kind)\n"
+                      "    return episode_row(session_id='s', turn_number=1, user_text=text, source=chosen)\n"),
+    }
+    assert _undeclared(_sources_written(planted)) == {
+        "calendar_digest": {"digest.py:1"}, "nightly_digest": {"digest.py:4"}, "<chosen>": {"picked.py:3"}}
 
 
 def test_an_unknown_source_is_shown_bare_and_two_sides_stay_labelled():
