@@ -490,7 +490,8 @@ def test_control_the_first_docker_that_starts_is_kept(monkeypatch, tmp_path):
 
 
 def test_bandit_runs_as_a_module_and_other_tools_as_named():
-    assert prepush.locked_tool("scan", ["bandit", "-r", "x"])[-5:] == ["python", "-m", "bandit", "-r", "x"]
+    assert prepush.locked_tool("scan", ["bandit", "-r", "x"])[-6:] == ["python", "-P", "-m", "bandit", "-r",
+                                                                  "x"]
     assert prepush.locked_tool("lint", ["ruff", "check"])[-2:] == ["ruff", "check"]
 
 

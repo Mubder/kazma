@@ -357,7 +357,7 @@ def step_reload(drill: Drill) -> StepResult:
     expected = "an operator reload, not a crash restart: ready again within 3 min"
     since = drill.wall()
     guard = drill.install / "scripts" / "service" / "kazma_guard.py"
-    asked = drill.act([sys.executable, str(guard), "--reload"], 600)
+    asked = drill.act([sys.executable, "-P", str(guard), "--reload"], 600)
     if not asked.ok:
         return StepResult("reload", False, expected, f"the reload was not taken: {asked.detail}")
     back = drill.wait_for(lambda: _ready(drill), 180)

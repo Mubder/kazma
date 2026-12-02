@@ -61,6 +61,7 @@ __all__ = [
     "DATA_DIR_ENTRIES",
     "DYNAMIC_NAME_SITES",
     "INSTALL_CODE_ENTRIES",
+    "INSTALL_DEPLOY_RECORD",
     "IMPORTABLE_SUFFIXES",
     "KAZMA_PACKAGES",
     "MIGRATION_DISPOSITIONS",
@@ -1924,6 +1925,11 @@ def _package_roots() -> list[Path]:
 #: interpreter that starts there (its folder first on ``sys.path``).
 IMPORTABLE_SUFFIXES: tuple[str, ...] = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
 
+#: The deploy's record of the commit and environment it deployed
+#: (``safety/install_drift``), relative to the checkout: the drift check
+#: trusts it over HEAD, so it is as much the install's as its code.
+INSTALL_DEPLOY_RECORD = ".kazma/install_deploy.json"
+
 
 def _importable_at_top(checkout: Path, parts: tuple[str, ...]) -> bool:
     """Whether the checkout entry *parts* lead into is a module or package an
@@ -1963,6 +1969,7 @@ def _install_code_roots() -> list[Path]:
     checkout = install_checkout_root()
     if checkout is not None:
         roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES))
+        roots.append(checkout.joinpath(*INSTALL_DEPLOY_RECORD.split("/")))
     for found in _package_roots():
         if not any(found == root or _under(found, root) for root in roots):
             roots.append(found)
@@ -1993,6 +2000,9 @@ def is_kazma_install_path(path: str | Path) -> bool:
     if checkout is not None and _under(resolved, checkout) and resolved != checkout:
         parts = resolved.relative_to(checkout).parts
         if os.path.normcase(parts[0]) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+            return True
+        if [os.path.normcase(p) for p in parts] == [
+                os.path.normcase(p) for p in INSTALL_DEPLOY_RECORD.split("/")]:
             return True
         if _importable_at_top(checkout, parts):
             return True

@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="kazma-pg-suite-") as tmp:
         report = Path(tmp) / "junit.xml"
-        cmd = [sys.executable, "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
+        cmd = [sys.executable, "-P", "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
                f"--junitxml={report}", *passthrough, *(str(f.relative_to(ROOT)) for f in files)]
         print(f"[postgres-suite] {len(files)} files carry the {args.marker} marker", flush=True)
         # pytest exits 5 when the marker selects nothing: that fails the job too.

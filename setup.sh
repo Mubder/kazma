@@ -219,7 +219,7 @@ for cmd in python3.12 python3.11 python3; do
 done
 
 if [[ -n "$PYTHON_CMD" ]]; then
-    PY_VERSION=$("$PYTHON_CMD" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
+    PY_VERSION=$("$PYTHON_CMD" -I -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
     log_ok "Python $PY_VERSION detected ($PYTHON_CMD)"
 else
     # uv downloads a Python for Kazma's environment (pyproject's requires-python).
@@ -329,7 +329,7 @@ else
         log_ok "Disk space: ${AVAIL_MB}MB available"
     fi
 
-    if "$PYTHON_CMD" -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" 2>/dev/null; then
+    if "$PYTHON_CMD" -I -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" 2>/dev/null; then
         log_ok "pyproject.toml syntax valid"
     else
         log_warn "Could not validate pyproject.toml syntax"
@@ -343,7 +343,7 @@ else
 
     echo ""
     log_info "Fallback — install without uv:"
-    log_info "  $PYTHON_CMD -m pip install -e '.[rag,dev,tui]'"
+    log_info "  $PYTHON_CMD -P -m pip install -e '.[rag,dev,tui]'"
     exit 1
 fi
 
@@ -363,7 +363,7 @@ INTRO_ERRORS=0
 check_import() {
     local module="$1"
     local label="$2"
-    if $VENV_PYTHON -c "import $module" 2>/dev/null; then
+    if $VENV_PYTHON -P -c "import $module" 2>/dev/null; then
         log_ok "$label loaded"
     else
         log_fail "$label not importable"
@@ -420,8 +420,8 @@ elif [[ "$INSTALL_EXIT" -ne 0 ]]; then
     log_info "What happened is in .kazma/install.log"
 fi
 
-if $VENV_PYTHON -c "import pytest" 2>/dev/null; then
-    TEST_OUTPUT=$($VENV_PYTHON -m pytest tests/ --co -q 2>&1 || true)
+if $VENV_PYTHON -P -c "import pytest" 2>/dev/null; then
+    TEST_OUTPUT=$($VENV_PYTHON -P -m pytest tests/ --co -q 2>&1 || true)
     TEST_COUNT=$(echo "$TEST_OUTPUT" | grep -oE '[0-9]+ tests? collected' | tail -1 | grep -oE '^[0-9]+' || true)
     if [[ -n "$TEST_COUNT" && "$TEST_COUNT" -gt 0 ]]; then
         log_ok "$TEST_COUNT tests collected"
@@ -450,10 +450,10 @@ log_info "First visit:    the chat page asks for a provider key (or edit .env)"
 # The port the install kept (KAZMA_PORT in .env); 9090 when none is set.
 KAZMA_PORT_SHOWN="$(grep -E '^[[:space:]]*KAZMA_PORT[[:space:]]*=[[:space:]]*[0-9]+' .env 2>/dev/null | tail -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)"
 log_info "Run Web UI:     .venv/bin/kazma serve          # http://127.0.0.1:${KAZMA_PORT_SHOWN:-9090}"
-log_info "Port:           .venv/bin/python -m kazma_cli setup port <N> changes it"
+log_info "Port:           .venv/bin/python -P -m kazma_cli setup port <N> changes it"
 log_info "Run TUI:        .venv/bin/kazma-tui"
-log_info "Run tests:      .venv/bin/python scripts/fast_test.py"
-log_info "Parts:          .venv/bin/python -m kazma_cli setup install --list"
+log_info "Run tests:      .venv/bin/python -P scripts/fast_test.py"
+log_info "Parts:          .venv/bin/python -P -m kazma_cli setup install --list"
 log_info "Everything:     ./setup.sh --mode full"
 log_info "Docs:           https://kazma.ai/docs/"
 echo ""

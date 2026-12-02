@@ -163,7 +163,7 @@ def imports_this_checkout(python: Path) -> str:
     """Why *python* would test other code than this checkout's, or ``""``.
     The main checkout's virtualenv has it installed editable: without the
     PYTHONPATH a worktree's tests ran the main checkout's code."""
-    out = subprocess.run([str(python), "-c", "import kazma_core, kazma_ui; print(kazma_core.__file__); print(kazma_ui.__file__)"],
+    out = subprocess.run([str(python), "-P", "-c", "import kazma_core, kazma_ui; print(kazma_core.__file__); print(kazma_ui.__file__)"],
                          cwd=REPO, capture_output=True, text=True)
     if out.returncode:
         return f"{python} cannot import Kazma: {out.stderr.strip().splitlines()[-1:]}"
@@ -423,18 +423,18 @@ def write_list(name: str, files: Iterable[str]) -> Path:
 
 def run_tests(part: Part, files: list[str], processes: int, near: Iterable[str] = ()) -> None:
     listing = write_list("tests.txt", files)
-    code, output = run_logged([sys.executable, str(REPO / "scripts" / "fast_test.py"), "--files-from", str(listing),
+    code, output = run_logged([sys.executable, "-P", str(REPO / "scripts" / "fast_test.py"), "--files-from", str(listing),
                                "--chunks", str(processes), "--files-per-process", "40",
                                "--durations-json", str(LOG_DIR / "tests-durations.json")], part.log)
     judge(part, code, output, near, lambda ids: run_logged(
-        [sys.executable, "-m", "pytest", *ids, *ALONE], part.log.with_name("tests-alone.log")))
+        [sys.executable, "-P", "-m", "pytest", *ids, *ALONE], part.log.with_name("tests-alone.log")))
 
 
 def browser_units(name: str, seconds: float, python: str) -> list[list[str]]:
     """The pytest processes one browser file runs as."""
     if seconds <= SPLIT_BROWSER_SECONDS:
         return [[name]]
-    done = subprocess.run([python, "-m", "pytest", name, "--collect-only", "-q", "-p", "no:cacheprovider",
+    done = subprocess.run([python, "-P", "-m", "pytest", name, "--collect-only", "-q", "-p", "no:cacheprovider",
                            "-o", "addopts="], cwd=REPO, capture_output=True, text=True, timeout=300)
     ids = [line.strip().replace("\\", "/") for line in done.stdout.splitlines() if "::" in line]
     if done.returncode or len(ids) < 2:
@@ -713,7 +713,7 @@ def locked_tool(group: str, words: list[str]) -> list[str]:
     """*words* run from a locked dependency group, in an environment of its
     own: the checkout's virtualenv is not touched."""
     if words and words[0] in _AS_MODULE:
-        words = ["python", "-m", *words]
+        words = ["python", "-P", "-m", *words]
     return ["uv", "run", "--isolated", "--frozen", "--only-group", group, "--python", sys.executable, *words]
 
 
@@ -788,7 +788,7 @@ def main(argv: list[str] | None = None) -> int:
     python = find_python()
     prepare_environment(python)
     if argv is None and Path(sys.executable).resolve() != python.resolve():
-        return subprocess.call([str(python), str(Path(__file__).resolve()), *sys.argv[1:]], cwd=REPO)
+        return subprocess.call([str(python), "-P", str(Path(__file__).resolve()), *sys.argv[1:]], cwd=REPO)
     with contextlib.suppress(AttributeError, ValueError):
         sys.stdout.reconfigure(errors="replace")
 
@@ -839,8 +839,8 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
         "browser": lambda p: run_browser(p, browser, count["browser"]),
         "ruff": lambda p: run_commands(p, [locked_tool("lint", c) for c in ci_commands("lint", "ruff")]),
         "bandit": lambda p: run_commands(p, [locked_tool("scan", c) for c in ci_commands("security", "bandit")]),
-        "readme": lambda p: run_commands(p, [[py, "scripts/generate_metrics.py", "--check-readme"],
-                                             [py, "scripts/check_js_syntax.py"], [py, "scripts/agents_md.py", "check"]]),
+        "readme": lambda p: run_commands(p, [[py, "-P", "scripts/generate_metrics.py", "--check-readme"],
+                                             [py, "-P", "scripts/check_js_syntax.py"], [py, "-P", "scripts/agents_md.py", "check"]]),
     }
     empty = {"tests": not tests, "browser": not browser}
 

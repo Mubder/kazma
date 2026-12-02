@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 __all__ = [
+    "GIT_HOOK_EVENTS",
     "host_shell_allowed",
     "is_production",
     "resolve_shell_binary",
@@ -29,6 +30,18 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+#: Every event git fires hooks for (githooks(5), git 2.56): a shell child's
+#: git has each switched off (``hook.<event>.enabled``), which also stops a
+#: hook the repository's configuration names (``hook.<name>.command``).
+GIT_HOOK_EVENTS: tuple[str, ...] = (
+    "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+    "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout",
+    "post-merge", "pre-push", "pre-receive", "update", "proc-receive", "post-receive",
+    "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite",
+    "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
+    "p4-post-changelist", "p4-pre-submit", "post-index-change",
+)
 
 
 def host_shell_allowed() -> bool:
@@ -237,13 +250,19 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
 
     env = with_git_ceiling(env)
     # Nothing a repository or a package brings runs unasked (review of the
-    # install block, M-3): git finds no hook (core.hooksPath is the null
-    # device, which holds none and into which nothing can be written), and uv
-    # builds no source distribution (a local project's or an sdist's build
-    # backend runs its own code, outside every check and the install guard).
+    # install block, M-3): git finds no hook file (core.hooksPath is the null
+    # device, which holds none and into which nothing can be written) and
+    # fires no hook its configuration names (hook.<name>.command, git 2.54+:
+    # every event switched off), and uv builds no source distribution (a
+    # local project's or an sdist's build backend runs its own code, outside
+    # every check and the install guard): UV_NO_BUILD for its project
+    # commands; its pip commands read only --no-build, put in their words
+    # (shell_arguments.shell_uv_argv), and `uv build` is refused by its words.
     from kazma_core.security.git_auth import _add_config
 
     _add_config(env, "core.hooksPath", os.devnull)
+    for event in GIT_HOOK_EVENTS:
+        _add_config(env, f"hook.{event}.enabled", "false")
     env["UV_NO_BUILD"] = "1"
     # Outside the owner's space a shell's git signs in with none of the
     # machine's credentials (S2-12 review, finding 2): ssh reads its keys

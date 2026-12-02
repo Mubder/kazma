@@ -375,7 +375,7 @@ def count_collected_tests() -> tuple[int, str]:
         # was measured -- 59 of 11,530 on 2026-09-28, most of the README
         # gate's slack between a development machine and CI.
         out = subprocess.run(
-            [py, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+            [py, "-P", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
              f"--ignore={E2E_DIR}"],
             cwd=str(REPO_ROOT),
             capture_output=True,

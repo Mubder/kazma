@@ -186,25 +186,56 @@ location rule, migration exporter, importer) — the bundle silently left
   `run_unit_tests`, the patch set's run, the certifier; the gate on pytest
   runs requires it), pytest and mypy through `shell_exec` (a
   `sitecustomize` on `PYTHONPATH`). It refuses as it happens: a change to the
-  install's code (open to write, create, delete, rename, either end of a link
-  or junction, mode, times, a copy or archive into it, `CreateFile` with write
-  access), a device or share of this machine it cannot map, an argument it
-  cannot read as plain text, a move or delete of a folder holding it;
-  starting or signalling a process, except, in a test run, a Python of this
-  install that carries the guard (its folder on `PYTHONPATH`, no `-I`, `-E`
-  or `-S`; judged on `subprocess.Popen`'s event, whose `_winapi.CreateProcess`
-  follows unreadable); a call into native code (`ctypes` calls, SQLite
-  extensions, loading `_cffi_backend` or pywin32); a registry write; in
-  strict mode tracing and the garbage collector's walks. Loading a library is
-  allowed (on Windows `import ctypes` loads kernel32, and numpy adds its DLL
-  folder). A path is read as the system uses it: exact text (a str or bytes
+  install's code (open to write, create, delete, rename, mode, times, a copy
+  or archive into it, `CreateFile` with write access), a device or share of
+  this machine it cannot map, an argument it cannot read as plain text, a
+  move or delete of a folder holding it; making any link or junction (one
+  changed between the guard's look and the system's use pointed a judged
+  path elsewhere), while a removal is judged by the name it removes (a link
+  as itself); starting or signalling a process, except, in a test run, a
+  Python of this install that carries the guard: its options read as Python
+  reads them (an option's value, a quoted option; no `-I`, `-E`, `-S`, and
+  no `-X` but those that read no file), and its environment this process's
+  or one whose only `PYTHONPATH` entry is the guard's folder, with
+  `PYTHONNOUSERSITE`, no other start-up variable that reads a file
+  (`install_guard._HARMLESS_START`), no loader variable and no virtual
+  environment of its own; `_winapi.CreateProcess`, whose event is
+  unreadable, is judged on what `Popen._execute_child` hands it and refused
+  from any other caller; the guarded process may not change those
+  variables; a native call, judged by the function it calls: one of
+  `install_guard.NATIVE_READS` (the console, the clock, this process's own
+  state -- colorama asks the console its size at pytest's start, rich and
+  click use the console) runs, any other `ctypes` call and a SQLite
+  extension are refused; a module that bridges to native code or makes a
+  second interpreter, or a C-API test module (`NATIVE_BRIDGES`, any part of
+  the name), refused at the import and at the module loader
+  `importlib.util.module_from_spec` reaches with no import event
+  (`_imp.create_builtin`/`create_dynamic` are the guard's: the originals are
+  constants of their code, whose reading is refused); a write to the
+  registry (reading it, `ConnectRegistry` included, runs: dateutil reads the
+  time zones as pandas imports); another audit hook and the garbage
+  collector's walks; in strict mode tracing and other threads' frames.
+  Loading a library is allowed (on Windows `import ctypes` loads kernel32,
+  and numpy adds its DLL folder). **At Windows' Low integrity** (the owner's
+  switch `security.tool_integrity` starts tools so, `security/low_integrity`)
+  Windows refuses every write to the install, native code's and the
+  registry's included: the guard reads Low from its own process's token
+  (not from a setting, so a tool started another way keeps every refusal)
+  and then leaves native calls and the registry to Windows; files and
+  processes stay judged. Behaviour tests run pandas in python_exec, the
+  ordinary libraries under the strict guard and a guarded pytest with
+  colorama on an interpreter that audits each native call. A path is read as the system uses it: exact text (a str or bytes
   subclass through the base type, a path object from its text slot only while
   its type is unpatched), folded and resolved with C functions the guard was
   installed with. **Defence in depth, not a boundary**: the functions it runs
-  are copies with empty globals, all state handed to them as immutable
-  default arguments (gate: their bytecode reads no global name), its module
-  never enters `sys.modules`, replacing their code or defaults is refused,
-  and it keeps no re-entry flag (it calls nothing that raises an event). It
+  are copies with empty globals, all state handed to them as default
+  arguments that are tuples and frozensets to their leaves (gates: their
+  bytecode reads no global name; every leaf is immutable -- a read-only view
+  of a dict, read out of a frame, handed its live dict to a comparison), its
+  module never enters `sys.modules`, replacing their code or defaults is
+  refused, and it keeps no re-entry flag (it calls nothing that raises an
+  event). The folder that carries it into a child is read-only and held as
+  the install's own (a write, mode change, move or delete is refused). It
   is registered as a method of `_operator.call`: the interpreter traces a
   hook that answers a true `__cantrace__`, which a function takes through its
   `__dict__` with no event, and that builtin takes no attribute. Its
@@ -213,13 +244,15 @@ location rule, migration exporter, importer) — the bundle silently left
   source and its binaries, is classified in it (gate; it found
   `_winapi.CopyFile2`). The owner's switch: a call approved on its own card
   gets no roots. Not stopped by the guard: a native extension module the code
-  loads, an attack on the interpreter itself, and in a test run a program
-  started through `_winapi` directly. The boundary for those is the
+  loads, and an attack on the interpreter itself. The boundary for those is the
   operating system's (the owner's proposal: tool processes at Low
   integrity). **Kazma's own interpreters keep their folder off `sys.path`**
-  (H-C): every interpreter the product, its service scripts and `serve.py`
-  start passes `-P` or `-I` (gate; the server's start was `python serve.py`
-  in the install's folder), a module or package at the checkout's top and
+  (H-C): every interpreter command in the repository -- the product, its
+  scripts, its setup and shell scripts, a command printed for the person to
+  run -- passes `-P` or `-I` (gate, which names an interpreter by what the
+  code calls it, `self._python` and `live_python(live)` included; the
+  server's start was `python serve.py` in the install's folder), a module or
+  package at the checkout's top and
   the base interpreter's whole tree are install code
   (`store_registry.IMPORTABLE_SUFFIXES`, `_package_roots`), and the deploy
   refuses a live checkout holding a module git does not track at its top
@@ -229,18 +262,30 @@ location rule, migration exporter, importer) — the bundle silently left
   place every mutating tool of the chat graph and the swarm passes; a look a
   minute at most, in a process that runs the maintenance cadence) and on
   every maintenance pass (`install changes` in `_MAINTENANCE_SWEEPS`), the
-  install's code files are hashed here against what `git ls-tree HEAD`
-  holds (git asked with no global or system configuration, no index lock, no
-  fsmonitor: an exclude, a skip-worktree flag or a clean filter hid a change
-  from `git status`, and a filter ran its command in the server; M-2), with
-  files HEAD does not hold under a code folder (HEAD's own `.gitignore`
-  aside), a module or package git does not track at the top, the caches a
-  run leaves there, and the base interpreter's files changed since the
-  first look. A
+  install's code files are hashed here against what the deployed commit
+  holds (`git ls-tree`; git asked with no global or system configuration, no
+  index lock, no fsmonitor: an exclude, a skip-worktree flag or a clean
+  filter hid a change from `git status`, and a filter ran its command in the
+  server; M-2). The deployed commit is the deploy's record
+  (`store_registry.INSTALL_DEPLOY_RECORD`, `.kazma/install_deploy.json`,
+  written by the live install's own code after each pull,
+  `deploy_live.record_deploy`; held as install code): code that got past the
+  checks could commit its change or move the branch, so HEAD is not trusted
+  and a HEAD that is not the deployed commit is said (an install no deploy
+  recorded is compared with HEAD). Also named: files the commit does not
+  hold under a code folder (its own `.gitignore` aside), a module or package
+  git does not track at the top, the caches a run leaves there, the base
+  interpreter's files changed since the first look, and the server's
+  environment (`.venv`, bytecode caches aside) against the hashes the record
+  holds (a `.pth` there runs at the server's start). A file is re-read when
+  its size or time changes and every file once a day whatever they say (a
+  rewrite of the same size with its time set back), and line endings are
+  folded only for a text file (git's test: no NUL in its first 8000 bytes).
+  A
   change is one alert (install.changed, in the catalog, both copies
   regenerated) and a Dashboard problem naming the files, said again when the
-  files change, closed by install.restored when the tree is clean. The
-  server's environment (`.venv`) is not compared; nothing is reverted (what
+  files change, closed by install.restored when the tree is clean. Nothing
+  is reverted (what
   changed may be the owner's, and undoing it is the owner's call). The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's
   language from the catalog. A workspace that is the install's folder (live's,
@@ -264,9 +309,13 @@ location rule, migration exporter, importer) — the bundle silently left
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
   likewise). A `shell_exec` child runs git with no hooks (`core.hooksPath`
-  at the null device, through `GIT_CONFIG_*`) and uv with no builds
-  (`UV_NO_BUILD=1`): both run code a repository or a package brings, and
-  neither is Python the guard watches (M-3; `post_hitl.restricted_child_env`).
+  at the null device, and every event of `post_hitl.GIT_HOOK_EVENTS` off with
+  `hook.<event>.enabled`, which also stops a hook the repository's
+  configuration names; the card names `hook.<name>.command` too) and uv with
+  no builds (`UV_NO_BUILD=1` for its project commands; its pip commands read
+  only `--no-build`, put in their words by `shell_arguments.shell_uv_argv`;
+  `uv build` is refused by its words): both run code a repository or a
+  package brings, and neither is Python the guard watches (M-3).
   Not covered: what the guard does not stop (above); another program
   `shell_exec` runs that runs code it is handed and is not Python; a
   name that reaches this machine only through DNS or the hosts file (an

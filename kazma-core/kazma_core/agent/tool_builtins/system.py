@@ -661,6 +661,11 @@ def register_system_tools(registry: Any) -> None:
                 from kazma_core.safety.git_repo_programs import shell_git_argv
 
                 args = shell_git_argv(args)
+            elif binary == "uv":
+                # uv's pip commands do not read UV_NO_BUILD: --no-build there.
+                from kazma_core.safety.shell_arguments import shell_uv_argv
+
+                args = shell_uv_argv(args)
 
             # pytest imports the workspace's tests and mypy its plugins: code
             # the model may have written. Their interpreter installs the
@@ -689,9 +694,9 @@ def register_system_tools(registry: Any) -> None:
                 return "Error: Command exceeded its output budget."
             finally:
                 if guard_folder is not None:
-                    import shutil
+                    from kazma_core.safety.install_guard_boot import remove_guard_folder
 
-                    await asyncio.to_thread(shutil.rmtree, guard_folder, ignore_errors=True)
+                    await asyncio.to_thread(remove_guard_folder, guard_folder)
 
             output = result.stdout.decode("utf-8", errors="replace")
             err_output = result.stderr.decode("utf-8", errors="replace")

@@ -204,6 +204,11 @@ def test_the_cli_skips_the_folder_for_mcp_and_ask(argv, include_cwd, monkeypatch
 
 #: Entry points that must NOT load `.env`, and why.
 ENV_FREE_ENTRY_POINTS: dict[str, str] = {
+    "kazma-core/kazma_core/safety/install_drift.py": (
+        "the deploy's `--record`: writes the commit HEAD is and the hashes of the checkout's "
+        ".venv into the checkout's own .kazma; it reads no Kazma setting, and a data folder "
+        "an .env names does not change where the record goes"
+    ),
     "scripts/postgres_suite.py": (
         "lists the tests each Postgres CI job must run and reads their JUnit report; "
         "it reads no Kazma setting (its one import is the XML parser for untrusted input)"

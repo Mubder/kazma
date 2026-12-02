@@ -587,7 +587,7 @@ def _extras_step(missing: list[str], machine: Machine):
     for extra in missing:
         requirements += [r for r in _extra_requirements(extra) if r not in requirements]
     argv = ([uv, "pip", "install", "--python", machine.python, *requirements] if uv
-            else [machine.python, "-m", "pip", "install", *requirements])
+            else [machine.python, "-P", "-m", "pip", "install", *requirements])
     return Step(f"install Kazma's packages: {', '.join(missing)}", tuple(argv))
 
 
@@ -1338,7 +1338,7 @@ def _reload_step(machine: Machine) -> PlannedStep:
     root = machine.root or Path(".")
     return PlannedStep("service", Step(
         "reload Kazma on its new port (when no chat is running)",
-        (machine.python, str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle")))
+        (machine.python, "-P", str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle")))
 
 
 def _keep_port(choice: PortChoice, env_path: Path, found: dict[str, PartState], machine: Machine, say, *,

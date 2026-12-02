@@ -14,16 +14,21 @@ follow-ups, H4):
   cadence (the server);
 - on every maintenance pass (``worker_bootstrap._MAINTENANCE_SWEEPS``).
 
-What counts: a file of the install's code whose bytes are not HEAD's blob
-(hashed here: git's own view can be hidden by an exclude, a skip-worktree flag
-or a clean filter, and a filter would run its command in the server), a file
-under its code folders HEAD does not hold (HEAD's own ``.gitignore`` aside), a
-module or package at its top git does not track, a folder a test or lint run
-leaves there (``.pytest_cache``, ``.ruff_cache``, ...), and a file of the base
-interpreter's tree that changed since this process first looked. Git is
-asked only what HEAD holds, with no global or system configuration, no
-index lock and no fsmonitor. The server's environment (``.venv``) is not
-compared.
+What counts, against the commit the deploy recorded (:data:`DEPLOY_RECORD`,
+written after each pull by :func:`record_deploy`; HEAD when no deploy
+recorded one): a file of the install's code whose bytes are not that
+commit's blob (hashed here: git's own view can be hidden by an exclude, a
+skip-worktree flag or a clean filter, and a filter would run its command in
+the server), a HEAD that is not the deployed commit (code that got past the
+checks could commit its change), a file under its code folders the commit
+does not hold (its own ``.gitignore`` aside), a module or package at its top
+git does not track, a folder a test or lint run leaves there
+(``.pytest_cache``, ``.ruff_cache``, ...), a file of the base interpreter's
+tree that changed since this process first looked, and a file of the
+server's environment (``.venv``) that is not as the record hashed it. Git is
+asked only what the commit holds, with no global or system configuration,
+no index lock and no fsmonitor. A file is read again when its size or time
+changes, and every file once a day whatever they say.
 
 A change is one alert (``install.changed``, its words in the catalog in both
 languages) and a problem on the Dashboard naming the files, said again when
@@ -43,13 +48,17 @@ import threading
 import time
 from pathlib import Path
 
+from kazma_core.store_registry import INSTALL_DEPLOY_RECORD
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "CHANGED_KEY",
+    "DEPLOY_RECORD",
     "LEFT_BY_RUNS",
     "maintenance_check",
     "note_host_change",
+    "record_deploy",
 ]
 
 CHANGED_KEY = "install.changed"
@@ -63,6 +72,14 @@ LEFT_BY_RUNS: tuple[str, ...] = (".pytest_cache", ".pytest_tmp_run_skills_tests"
 _SOON_S = 60.0
 #: How many files the alert names.
 _NAMED = 20
+#: Every file is read again at least this often, whatever its size and time
+#: say (a rewrite of the same size with its time set back passes a look by
+#: size and time alone).
+_FULL_EVERY_S = 24 * 3600.0
+#: The deploy's record, beside the checkout's other state (git never writes
+#: it, and a guarded process may not): the commit deployed and the server's
+#: environment as it was then.
+DEPLOY_RECORD = INSTALL_DEPLOY_RECORD
 
 _lock = threading.Lock()
 _said: frozenset[str] = frozenset()
@@ -70,10 +87,14 @@ _since = 0.0
 _cadence_seen = False
 _scheduled = False
 _last_check = 0.0
+#: When every file was last read whatever its size and time (monotonic).
+_full_at = 0.0
 #: path -> ((size, mtime_ns, blob id), differs): a file not read again while unchanged.
 _hashes: dict[str, tuple[tuple[int, int, str], bool]] = {}
 #: The base interpreter's files as first seen: relative path -> ((size, mtime_ns), sha256).
 _interpreter_seen: dict[str, tuple[tuple[int, int], str]] | None = None
+#: The server environment's files: relative path -> ((size, mtime_ns), differs from the record).
+_venv_seen: dict[str, tuple[tuple[int, int], bool]] = {}
 
 
 def _install_changes() -> list[str] | None:
@@ -93,6 +114,7 @@ def _install_changes() -> list[str] | None:
         install_checkout_root,
     )
 
+    global _full_at
     checkout = install_checkout_root()
     if checkout is None or not (checkout / ".git").exists():
         return None
@@ -101,17 +123,31 @@ def _install_changes() -> list[str] | None:
         logger.warning("[install_drift] git is not on PATH; changes to the install cannot be seen")
         return None
     env = _git_env()
-    tracked = _tracked(git, checkout, env)
+    if time.monotonic() - _full_at >= _FULL_EVERY_S:
+        _hashes.clear()
+        _venv_seen.clear()
+        _full_at = time.monotonic()
+    record = _deploy_record(checkout)
+    commit = str(record.get("commit") or "") if record else ""
+    found: set[str] = set()
+    if commit:
+        # The deployed commit, not HEAD: code that got past every check could
+        # commit its change, or move the branch, and HEAD would hold it.
+        head = _git(git, checkout, env, "rev-parse", "HEAD")
+        if head is not None and head.decode("ascii", errors="replace").strip() != commit:
+            found.add(f"<HEAD is not the deployed commit {commit[:12]}>")
+    commit = commit or "HEAD"
+    tracked = _tracked(git, checkout, env, commit)
     if tracked is None:
         return None
     entries = {n.lower() for n in INSTALL_CODE_ENTRIES} - {".git", ".venv"}
-    found = {name for name in LEFT_BY_RUNS if (checkout / name).exists()}
+    found |= {name for name in LEFT_BY_RUNS if (checkout / name).exists()}
     for path, sha in tracked.items():
         if path.split("/", 1)[0].lower() in entries and _differs(checkout / path, sha):
             found.add(path)
     folders = sorted(n for n in INSTALL_CODE_ENTRIES
                      if n.lower() in entries and n not in LEFT_BY_RUNS and (checkout / n).is_dir())
-    added = _untracked(git, checkout, env, folders, tracked)
+    added = _untracked(git, checkout, env, folders, tracked, commit)
     if added is None:
         return None
     found.update(added)
@@ -123,7 +159,102 @@ def _install_changes() -> list[str] | None:
                 entry.is_dir() and (entry / "__init__.py").is_file()):
             found.add(entry.name)
     found.update(_interpreter_changes())
+    if record:
+        found.update(_venv_changes(checkout, record.get("venv")))
     return sorted(found)
+
+
+def _deploy_record(checkout: Path) -> dict | None:
+    """The deploy's record (:data:`DEPLOY_RECORD`), or None: an install no
+    deploy recorded (a developer's checkout, one deployed before the record)
+    is compared with its HEAD, as before."""
+    import json
+
+    try:
+        data = json.loads((checkout / DEPLOY_RECORD).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        logger.warning("[install_drift] the deploy record cannot be read; HEAD is compared")
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _venv_files(venv: Path) -> dict[str, tuple[int, int]]:
+    """The server environment's files (bytecode caches aside): relative
+    path -> (size, mtime_ns)."""
+    import os
+
+    now: dict[str, tuple[int, int]] = {}
+    for folder, dirs, files in os.walk(venv):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            now[os.path.relpath(path, venv).replace("\\", "/")] = (st.st_size, st.st_mtime_ns)
+    return now
+
+
+def _venv_changes(checkout: Path, baseline: object) -> set[str]:
+    """Files of the server's environment (``.venv``) that are not as the
+    deploy recorded them: added (a ``.pth`` file there runs at the server's
+    start), removed, or with other bytes."""
+    venv = checkout / ".venv"
+    if not isinstance(baseline, dict) or not venv.is_dir():
+        return set()
+    changed: set[str] = set()
+    now = _venv_files(venv)
+    for rel, stat in now.items():
+        recorded = baseline.get(rel)
+        if not isinstance(recorded, list) or len(recorded) != 3:
+            changed.add(rel)
+            continue
+        seen = _venv_seen.get(rel)
+        if seen is not None and seen[0] == stat:
+            differs = seen[1]
+        else:
+            differs = _file_hash(venv / rel) != recorded[2]
+            _venv_seen[rel] = (stat, differs)
+        if differs:
+            changed.add(rel)
+    changed |= {rel for rel in baseline if rel not in now}
+    return {f".venv/{rel}" for rel in changed}
+
+
+def record_deploy(checkout: Path | None = None) -> Path:
+    """Write the deploy's record for *checkout* (this install's when None):
+    the commit HEAD is now and the server environment's files with their
+    hashes. The deploy runs this with the live install's own Python after
+    each pull. Blocking."""
+    import json
+    import os
+
+    from kazma_core.store_registry import install_checkout_root
+
+    checkout = checkout or install_checkout_root()
+    if checkout is None:
+        raise RuntimeError("no install checkout to record")
+    git = shutil.which("git")
+    head = _git(git, checkout, _git_env(), "rev-parse", "HEAD") if git else None
+    if head is None:
+        raise RuntimeError("git cannot say the deployed commit")
+    venv = checkout / ".venv"
+    files = _venv_files(venv) if venv.is_dir() else {}
+    record = {
+        "commit": head.decode("ascii", errors="replace").strip(),
+        "written": time.time(),
+        "venv": {rel: [size, mtime, _file_hash(venv / rel)]
+                 for rel, (size, mtime) in sorted(files.items())},
+    }
+    target = checkout / DEPLOY_RECORD
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record), encoding="utf-8")
+    os.replace(temporary, target)
+    return target
 
 
 def _git_env() -> dict[str, str]:
@@ -154,9 +285,10 @@ def _git(git: str, checkout: Path, env: dict[str, str], *args: str) -> bytes | N
     return done.stdout
 
 
-def _tracked(git: str, checkout: Path, env: dict[str, str]) -> dict[str, str] | None:
-    """Every file HEAD holds and its blob's id (submodules aside)."""
-    out = _git(git, checkout, env, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
+def _tracked(git: str, checkout: Path, env: dict[str, str],
+             commit: str = "HEAD") -> dict[str, str] | None:
+    """Every file *commit* holds and its blob's id (submodules aside)."""
+    out = _git(git, checkout, env, "ls-tree", "-r", "-z", "--full-tree", commit)
     if out is None:
         return None
     tracked: dict[str, str] = {}
@@ -193,13 +325,19 @@ def _differs(file: Path, sha: str) -> bool:
         data = os.readlink(file).encode("utf-8") if file.is_symlink() else file.read_bytes()
     except OSError:
         return True
-    differs = sha not in (_blob_id(data, len(sha)), _blob_id(data.replace(b"\r\n", b"\n"), len(sha)))
+    ids = {_blob_id(data, len(sha))}
+    if b"\0" not in data[:8000]:
+        # A text file, as git tells one (no NUL in its first 8000 bytes): the
+        # checkout may have written it with Windows line endings. A binary's
+        # bytes are compared as they are, so a \r put into one is seen.
+        ids.add(_blob_id(data.replace(b"\r\n", b"\n"), len(sha)))
+    differs = sha not in ids
     _hashes[str(file)] = (key, differs)
     return differs
 
 
 def _untracked(git: str, checkout: Path, env: dict[str, str], folders: list[str],
-               tracked: dict[str, str]) -> set[str] | None:
+               tracked: dict[str, str], commit: str = "HEAD") -> set[str] | None:
     """Files under the code folders HEAD does not hold, HEAD's own
     ``.gitignore`` aside: untracked ones, and any the index holds that HEAD
     does not."""
@@ -208,7 +346,8 @@ def _untracked(git: str, checkout: Path, env: dict[str, str], folders: list[str]
 
     if not folders:
         return set()
-    rules = _git(git, checkout, env, "show", "HEAD:.gitignore") if ".gitignore" in tracked else b""
+    rules = (_git(git, checkout, env, "show", f"{commit}:.gitignore") if ".gitignore" in tracked
+             else b"")
     handle, name = tempfile.mkstemp(prefix="kazma_drift_", suffix=".gitignore")
     try:
         with os.fdopen(handle, "wb") as out:
@@ -359,3 +498,11 @@ async def _look_soon() -> None:
     finally:
         with _lock:
             _scheduled = False
+
+
+if __name__ == "__main__":  # the deploy: python -P -m kazma_core.safety.install_drift --record
+    import sys
+
+    if sys.argv[1:] != ["--record"]:
+        raise SystemExit("usage: python -P -m kazma_core.safety.install_drift --record")
+    print(f"recorded {record_deploy()}")

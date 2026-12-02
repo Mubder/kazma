@@ -168,4 +168,6 @@ async def run_unit_tests(test_path: str) -> str:
         logger.error("Error running pytest on %s: %s", test_path, e)
         return f"Error running tests: {e}"
     finally:
-        await asyncio.to_thread(shutil.rmtree, scratch, ignore_errors=True)
+        from kazma_core.safety.install_guard_boot import remove_guard_folder
+
+        await asyncio.to_thread(remove_guard_folder, scratch)

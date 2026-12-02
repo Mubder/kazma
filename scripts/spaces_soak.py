@@ -1354,7 +1354,7 @@ def _run_child(work: Path, env: dict[str, str], mode: str, cycle: int, args: arg
                *, last_cycle: int) -> dict[str, Any]:
     out = work / f"cycle-{cycle:04d}.json"
     out.unlink(missing_ok=True)
-    command = [sys.executable, str(Path(__file__).resolve()), "--child", mode, "--cycle", str(cycle),
+    command = [sys.executable, "-P", str(Path(__file__).resolve()), "--child", mode, "--cycle", str(cycle),
                "--work-dir", str(work), "--last-cycle", str(last_cycle),
                "--recent-cycles", str(args.recent_cycles), "--people", str(args.people),
                "--shared", str(args.shared)]

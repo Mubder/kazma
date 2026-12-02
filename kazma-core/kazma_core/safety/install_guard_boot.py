@@ -35,7 +35,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["guard_bootstrap", "guard_site_folder", "guard_spec", "guarded_pytest_command"]
+__all__ = ["guard_bootstrap", "guard_site_folder", "guard_spec", "guarded_pytest_command",
+           "remove_guard_folder"]
 
 _BOOT = '''\
 # Kazma's install guard (safety/install_guard), before anything else runs.
@@ -150,9 +151,36 @@ def guard_bootstrap(spec: dict[str, object]) -> str:
 
 
 def _write_site(folder: Path, spec: dict[str, object]) -> None:
+    """The ``sitecustomize`` that carries the guard into a child, read-only:
+    a guarded process may not change it (the guard holds its folder as
+    install code, so a write, a mode change, a move or a delete of it or of
+    the folder holding it is refused), and nothing else is meant to."""
+    import stat
+
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "sitecustomize.py").write_text(guard_bootstrap(spec) + _NEXT_SITECUSTOMIZE,
-                                             encoding="utf-8")
+    site = folder / "sitecustomize.py"
+    site.write_text(guard_bootstrap(spec) + _NEXT_SITECUSTOMIZE, encoding="utf-8")
+    site.chmod(stat.S_IREAD)
+
+
+def remove_guard_folder(folder: str | Path) -> None:
+    """Remove a scratch folder that holds a guard's read-only
+    ``sitecustomize`` (its read-only flag cleared first); what cannot be
+    removed is said. Blocking."""
+    import shutil
+    import stat
+
+    def clear_and_retry(function, path, _info) -> None:  # type: ignore[no-untyped-def]
+        try:
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            function(path)
+        except OSError:
+            logger.warning("[install_guard] a scratch file could not be removed: %s", path)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=clear_and_retry)
+    else:  # pragma: no cover - 3.11
+        shutil.rmtree(folder, onerror=clear_and_retry)
 
 
 def guarded_pytest_command(

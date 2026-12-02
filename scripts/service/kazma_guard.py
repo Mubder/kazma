@@ -1119,7 +1119,7 @@ class Notifier:
             extra["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             proc = subprocess.run(
-                [self._python, "-c", _NOTIFY_LOOKUP],
+                [self._python, "-P", "-c", _NOTIFY_LOOKUP],
                 cwd=str(self._cwd), capture_output=True, text=True,
                 encoding="utf-8", errors="replace",
                 timeout=_NOTIFY_LOOKUP_TIMEOUT_S, check=False, **extra,

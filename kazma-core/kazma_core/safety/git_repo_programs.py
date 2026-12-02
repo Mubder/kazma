@@ -44,7 +44,7 @@ _PROGRAM_KEYS = (
     r"|merge\..+\.driver"
     r"|core\.(sshcommand|pager|editor|askpass|gitproxy|hookspath)"
     r"|pager\..+|gpg\.(.+\.)?program|credential\.(.+\.)?helper"
-    r"|sequence\.editor|interactive\.difffilter|alias\..+)$"
+    r"|sequence\.editor|interactive\.difffilter|alias\..+|hook\..+\.command)$"
 )
 #: The repository's own configuration scopes.
 _REPO_SCOPES = ("local", "worktree")

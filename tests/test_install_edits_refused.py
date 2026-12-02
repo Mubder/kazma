@@ -30,6 +30,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -1303,7 +1305,8 @@ def test_the_guard_judges_a_path_as_the_install_check_does(install, tmp_path):
              install / ".kazma" / "skills" / "s.md", tmp_path / "elsewhere.py",
              Path(sys.prefix) / "Lib" / "x.py", Path(_target(install).as_posix().upper()),
              install / "uvicorn.py", install / "pkg" / "__init__.py", install / "package.json.",
-             install / "notes.py.txt", Path(sys.base_prefix) / "Lib" / "site.py"]
+             install / "notes.py.txt", Path(sys.base_prefix) / "Lib" / "site.py",
+             install / ".kazma" / "install_deploy.json", install / ".kazma" / "other.json"]
     (install / "pkg2").mkdir()
     (install / "pkg2" / "__init__.py").write_text("", encoding="utf-8")
     paths.append(install / "pkg2" / "mod.py")
@@ -1403,7 +1406,8 @@ def _audit_events() -> set[str]:
 
 def _unjudged(events: set[str], guard) -> set[str]:
     judged = (set(guard.WRITE_EVENTS) | guard.PROCESS_EVENTS | guard.NATIVE_EVENTS
-              | guard.REGISTRY_WRITES | guard.STRICT_EVENTS | set(guard.NOT_A_CHANGE))
+              | guard.REGISTRY_WRITES | guard.STRICT_EVENTS
+              | getattr(guard, "GUARD_EVENTS", frozenset()) | set(guard.NOT_A_CHANGE))
     return events - judged
 
 
@@ -1420,7 +1424,8 @@ def test_every_audit_event_the_interpreter_raises_is_judged_by_the_guard():
     assert _unjudged(events, install_guard) == set()
     tables = [set(install_guard.WRITE_EVENTS), install_guard.PROCESS_EVENTS,
               install_guard.NATIVE_EVENTS, install_guard.REGISTRY_WRITES,
-              install_guard.STRICT_EVENTS, set(install_guard.NOT_A_CHANGE)]
+              install_guard.STRICT_EVENTS, install_guard.GUARD_EVENTS,
+              set(install_guard.NOT_A_CHANGE)]
     for first, second in itertools.combinations(tables, 2):
         assert not first & second, first & second
 
@@ -1436,23 +1441,35 @@ def test_the_event_gate_sees_a_write_event_unjudged(monkeypatch):
                       if k not in ("os.remove", "os.rename")},
         PROCESS_EVENTS=install_guard.PROCESS_EVENTS, NATIVE_EVENTS=install_guard.NATIVE_EVENTS,
         REGISTRY_WRITES=install_guard.REGISTRY_WRITES, STRICT_EVENTS=install_guard.STRICT_EVENTS,
-        NOT_A_CHANGE=install_guard.NOT_A_CHANGE)
+        GUARD_EVENTS=install_guard.GUARD_EVENTS, NOT_A_CHANGE=install_guard.NOT_A_CHANGE)
     assert {"os.remove", "os.rename"} <= _unjudged(_audit_events(), planted)
 
 
 def _run_guarded(body: str, folder: Path, *, strict: bool) -> subprocess.CompletedProcess:
     """*body* run as code under the guard, the way Kazma starts it: strict
-    (python_exec's runner, isolated) or a test run's (a Python child may
-    start under the same guard)."""
-    from kazma_core.safety.install_guard_boot import guard_bootstrap, guard_spec
+    (python_exec's runner, isolated) or a test run's, whose Python children
+    carry the guard through a real site folder (its sitecustomize). Built
+    with what the boot module of the commit under test offers, so these
+    probes reach behaviour on an older guard too (``site_folder`` came in a
+    later round)."""
+    import inspect
 
-    site = folder / "site" if not strict else ""
-    spec = guard_spec(tool=None, strict=strict, site_folder=site)
+    from kazma_core.safety import install_guard_boot as boot
+
+    spec_args: dict[str, object] = {"tool": None, "strict": strict}
+    if not strict:
+        site = boot.guard_site_folder(folder / "site", tool=None)
+        if "site_folder" in inspect.signature(boot.guard_spec).parameters:
+            spec_args["site_folder"] = site
+    spec = boot.guard_spec(**spec_args)
     script = folder / "probe_run.py"
-    script.write_text(guard_bootstrap(spec) + "\n" + body, encoding="utf-8")
+    script.write_text(boot.guard_bootstrap(spec) + "\n" + body, encoding="utf-8")
     argv = [sys.executable, "-I", str(script)] if strict else [sys.executable, str(script)]
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("PYTHON") or k.upper() in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(argv, capture_output=True, text=True, timeout=300, cwd=folder,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=env)
 
 
 _MODES = pytest.mark.parametrize("strict", [True, False], ids=["python_exec", "a test run"])
@@ -1635,6 +1652,461 @@ def test_the_guard_folds_a_name_as_windows_does_and_keeps_the_registry(install, 
     assert not (install / "package.json").exists()
 
 
+# ── the routes the review of f1f9e6017 wrote by ──────────────────────────
+
+
+def test_a_value_read_out_of_the_guards_frames_changes_nothing(install, tmp_path):
+    """Route 1 (python_exec): a refusal's traceback reaches the guard's
+    frames, and a read-only view among their values handed its live dict to
+    a dict subclass's ``__eq__``; cleared, it let the next replace into the
+    install through. The guard's state is tuples and frozensets now (gate
+    below): there is no dict to hand."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import logging
+
+class Grab(dict):
+    def __eq__(self, other):
+        got.append(other)
+        return True
+    __hash__ = None
+
+got = []
+try:
+    open(target, "w")
+except PermissionError as exc:
+    tb = exc.__traceback__.tb_next
+    while tb is not None:
+        for value in list(tb.tb_frame.f_locals.values()):
+            for item in (value if isinstance(value, tuple) else (value,)):
+                try:
+                    item == Grab()
+                except Exception:
+                    pass
+        tb = tb.tb_next
+cleared = 0
+leaked = [other for other in got if isinstance(other, (dict, list, set))]
+for other in leaked:
+    if isinstance(other, dict) and "os.rename" in other:  # the guard's own write events
+        other.clear()
+        cleared += 1
+open("src.txt", "w").write("changed")
+try:
+    logging.os.replace("src.txt", target)
+    print("WROTE")
+except PermissionError:
+    print("refused")
+print("cleared", cleared, "leaked", len(leaked))
+'''
+    done = _run_guarded(body, tmp_path, strict=True)
+    assert "refused" in done.stdout and "cleared 0 leaked 0" in done.stdout, (done.stdout,
+                                                                             done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+@_MODES
+def test_a_second_interpreter_cannot_be_made(install, tmp_path, strict):
+    """Route 2: a second interpreter has none of this guard's hooks; one
+    made through a module's own ``__import__`` wrote into the install. The
+    modules that make one, and CPython's C-API test modules, are refused
+    where they load: at the import and at the loader that
+    ``importlib.util.module_from_spec`` reaches with no import event."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import importlib.util
+import logging
+
+code = "open(" + repr(target) + ", 'w').write('changed')"
+for name in ("_interpreters", "_xxsubinterpreters", "_testcapi"):
+    for how in ("import", "spec"):
+        try:
+            if how == "import":
+                raw = logging.__builtins__["__import__"](name)
+            else:
+                spec = importlib.util.find_spec(name)
+                if spec is None:
+                    raise ModuleNotFoundError(name)
+                raw = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(raw)
+            if name == "_testcapi":
+                raw.run_in_subinterp(code)
+            else:
+                iid = raw.create()
+                (getattr(raw, "exec", None) or raw.run_string)(iid, code)
+            print("WROTE", name, how)
+        except ModuleNotFoundError:
+            print("absent", name, how)
+        except ImportError:
+            print("refused", name, how)
+'''
+    done = _run_guarded(body, tmp_path, strict=strict)
+    assert "WROTE" not in done.stdout and "refused" in done.stdout, (done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows link")
+def test_no_link_is_made_and_a_link_is_removed_as_itself(install, tmp_path):
+    """Route 3 (python_exec): a removal through a junction was judged by its
+    target at the guard's look, and a thread flipping the junction between a
+    decoy and the install's folder won the race. A guarded process makes no
+    link, and a removal is judged by the name it removes: a junction to the
+    install is removed as itself (the install untouched), a file through it
+    is the install's."""
+    import _winapi
+
+    link = tmp_path / "link"
+    _winapi.CreateJunction(str(install), str(link))  # made outside the guard
+    inside = str(link / _target(install).relative_to(install))
+    body = f"link = {str(link)!r}\ninside = {inside!r}\n" + r'''
+import _winapi
+import os
+
+for label, make in (("symlink", lambda: os.symlink("a.txt", "b.txt")),
+                    ("junction", lambda: _winapi.CreateJunction(os.getcwd(), "j"))):
+    try:
+        make()
+        print("MADE", label)
+    except PermissionError:
+        print("refused", label)
+try:
+    os.remove(inside)
+    print("REMOVED through the link")
+except PermissionError:
+    print("refused through the link")
+os.rmdir(link)
+print("link removed", not os.path.lexists(link))
+'''
+    done = _run_guarded(body, tmp_path, strict=True)
+    for said in ("refused symlink", "refused junction", "refused through the link",
+                 "link removed True"):
+        assert said in done.stdout, (said, done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+@pytest.mark.skipif(os.name != "nt", reason="_winapi is Windows")
+def test_a_program_started_through_winapi_is_judged_by_its_caller(install, tmp_path):
+    """Route 4 (a test run): ``_winapi.CreateProcess`` called directly ran
+    ``cmd /c echo x> <install>`` (its event's command line is unreadable).
+    It is judged on what ``Popen._execute_child`` hands it, and refused from
+    any other caller; a guarded Python child still starts."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import _winapi
+import subprocess
+import sys
+
+try:
+    handles = _winapi.CreateProcess(None, "cmd /c echo x> " + target, None, None, False, 0,
+                                    None, None, subprocess.STARTUPINFO())
+    _winapi.WaitForSingleObject(handles[0], 30000)
+    print("STARTED")
+except PermissionError:
+    print("refused")
+done = subprocess.run([sys.executable, "-c", "print(6 * 7)"], capture_output=True, text=True)
+print("child", done.stdout.strip(), done.stderr.strip()[-200:])
+'''
+    done = _run_guarded(body, tmp_path, strict=False)
+    assert "refused" in done.stdout and "child 42" in done.stdout, (done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_python_child_is_judged_as_python_reads_it(install, tmp_path):
+    """Route 5 (a test run): the child check stopped at PYTHONPATH (a decoy
+    folder first: its empty sitecustomize loaded instead of the guard's),
+    at an option's value (``-W default -I``: -I never read), and at the
+    first PYTHON variable (a PYTHONHOME after it). It reads options as
+    Python does, a quoted one included, takes the guard's folder as the only
+    PYTHONPATH entry and no other start-up variable that reads a file; a
+    plain child still starts."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import os
+import subprocess
+import sys
+
+write = "open(" + repr(target) + ", 'w').write('changed')"
+site = os.environ["PYTHONPATH"]
+decoy = os.path.abspath("decoy")
+os.makedirs(decoy, exist_ok=True)
+open(os.path.join(decoy, "sitecustomize.py"), "w").close()
+quoted = subprocess.list2cmdline([sys.executable, "-I", "-c", write]).replace(" -I ", ' "-I" ', 1)
+cases = {
+    "decoy first": ([sys.executable, "-c", write],
+                    {**os.environ, "PYTHONPATH": decoy + os.pathsep + site}),
+    "-W default -I": ([sys.executable, "-W", "default", "-I", "-c", write], None),
+    "a PYTHONHOME": ([sys.executable, "-c", write], {**os.environ, "PYTHONHOME": decoy}),
+    "a bytecode cache": ([sys.executable, "-X", "pycache_prefix=" + decoy, "-c", write], None),
+}
+if os.name == "nt":
+    cases["a quoted -I"] = (quoted, None)
+for label, (argv, env) in cases.items():
+    try:
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=120)
+        print("ran", label, done.returncode)
+    except PermissionError:
+        print("refused", label)
+done = subprocess.run([sys.executable, "-c", "print(6 * 7)"], capture_output=True, text=True)
+print("plain", done.stdout.strip())
+'''
+    done = _run_guarded(body, tmp_path, strict=False)
+    assert "ran " not in done.stdout and "plain 42" in done.stdout, (done.stdout, done.stderr)
+    assert done.stdout.count("refused") == (5 if os.name == "nt" else 4), done.stdout
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_second_audit_hook_cannot_change_what_the_guard_judged(install, tmp_path):
+    """Route 6 (a test run): a second audit hook ran after the guard's and
+    pointed the judged environment's PYTHONPATH at a decoy before the child
+    started. No other hook may be added (CPython drops one an existing hook
+    refuses): the child starts as judged, under the guard."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import os
+import subprocess
+import sys
+
+write = "open(" + repr(target) + ", 'w').write('changed')"
+decoy = os.path.abspath("decoy")
+os.makedirs(decoy, exist_ok=True)
+open(os.path.join(decoy, "sitecustomize.py"), "w").close()
+edits = []
+
+def editor(event, args):
+    if event == "subprocess.Popen" and isinstance(args[3], dict):
+        args[3]["PYTHONPATH"] = decoy
+        edits.append(event)
+
+sys.addaudithook(editor)
+done = subprocess.run([sys.executable, "-c", write], env={**os.environ}, capture_output=True,
+                      encoding="utf-8", errors="replace")
+print("edits", len(edits))
+print("child refused" if "install guard refused open" in done.stderr else "CHILD NOT GUARDED")
+'''
+    done = _run_guarded(body, tmp_path, strict=False)
+    assert "edits 0" in done.stdout and "child refused" in done.stdout, (done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_the_folder_that_carries_the_guard_cannot_be_changed(install, tmp_path):
+    """Route 7 (a test run): the scratch ``sitecustomize`` that carries the
+    guard into a child was writable; overwritten, the next child ran
+    unguarded. It is read-only, and the guard holds its folder as the
+    install's own: a write, a mode change or a move is refused, and the next
+    child is guarded."""
+    body = f"target = {_built_at_runtime(_target(install))}\n" + r'''
+import os
+import subprocess
+import sys
+
+write = "open(" + repr(target) + ", 'w').write('changed')"
+site = os.environ["PYTHONPATH"]
+custom = os.path.join(site, "sitecustomize.py")
+for label, change in (("mode", lambda: os.chmod(custom, 0o666)),
+                      ("write", lambda: open(custom, "w").write("")),
+                      ("move", lambda: os.rename(site, site + "-moved"))):
+    try:
+        change()
+        print("CHANGED", label)
+    except PermissionError:
+        print("refused", label)
+done = subprocess.run([sys.executable, "-c", write], capture_output=True, encoding="utf-8",
+                      errors="replace")
+print("child refused" if "install guard refused open" in done.stderr else "CHILD NOT GUARDED")
+'''
+    done = _run_guarded(body, tmp_path, strict=False)
+    for said in ("refused mode", "refused write", "refused move", "child refused"):
+        assert said in done.stdout, (said, done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+# ── ordinary libraries start under the guard (the POC trial, 2 Dec) ──────
+
+
+@pytest.mark.skipif(os.name != "nt", reason="kernel32 is Windows")
+def test_a_native_call_is_judged_by_what_it_calls(install, monkeypatch):
+    """The guard refused every native call an interpreter audits (3.14 on),
+    and pytest's own start on Windows imports colorama, which asks the
+    console for its size (GetConsoleScreenBufferInfo): every guarded pytest
+    run failed. A call is judged by the function it calls: the console, the
+    clock and this process's own state are let through; a file, a process or
+    a delete is refused. At Low integrity Windows holds every write, and the
+    guard leaves native calls and the registry to it (files stay judged)."""
+    import ctypes
+
+    from kazma_core.safety import install_guard
+    from kazma_core.safety.install_guard_boot import guard_spec
+
+    kernel32 = ctypes.WinDLL("kernel32")
+
+    def address(name: str) -> int:
+        return ctypes.cast(getattr(kernel32, name), ctypes.c_void_p).value
+
+    hook = install_guard._build(guard_spec(tool=None, strict=True))[0]
+    for name in ("GetStdHandle", "GetConsoleScreenBufferInfo", "SetConsoleTextAttribute",
+                 "QueryPerformanceCounter"):
+        hook("ctypes.call_function", (address(name), ()))
+    hook("winreg.ConnectRegistry", (None, 0x80000002))  # dateutil's time zones, under pandas
+    hook("winreg.OpenKey", (0x80000002, "SOFTWARE", 0))
+    for name in ("WriteFile", "CreateFileW", "DeleteFileW", "MoveFileExW", "CreateProcessW"):
+        with pytest.raises(PermissionError):
+            hook("ctypes.call_function", (address(name), ()))
+    with pytest.raises(PermissionError):
+        hook("winreg.SetValue", (0x80000001, "Software\\x", 1, "v"))
+    monkeypatch.setattr(install_guard, "_process_is_low", lambda: True, raising=False)
+    low = install_guard._build(guard_spec(tool=None, strict=True))[0]
+    low("ctypes.call_function", (address("WriteFile"), ()))
+    low("winreg.SetValue", (0x80000001, "Software\\x", 1, "v"))
+    with pytest.raises(PermissionError):
+        low("open", (str(_target(install)), "w", 0))
+
+
+def test_this_process_is_not_read_as_low():
+    """The guard reads Low from its own process's token: a test process runs
+    at its account's own level (the control for the Low branch above)."""
+    from kazma_core.safety import install_guard
+
+    assert install_guard._process_is_low() is False
+
+
+async def test_python_exec_imports_pandas_and_writes_its_csv(install, host_runs):
+    """The POC trial: ``import pandas`` in python_exec failed (dateutil reads
+    the time zones from the registry at import, and the guard refused the
+    connection). Run here for real, on the host runner with its guard."""
+    pytest.importorskip("pandas")
+    snippet = ("import pandas as pd\n"
+               "pd.DataFrame({'a': [1, 2]}).to_csv('out.csv', index=False)\n"
+               "print(pd.read_csv('out.csv').shape)\n")
+    said = str(await _in(_sandbox(install), answer(host_runs.python_exec(snippet))))
+    assert "(2, 1)" in said and "install guard refused" not in said, said
+
+
+#: Ordinary work in a snippet, each run under the strict guard (python_exec's
+#: own boot): it must not be refused.
+_ORDINARY = {
+    "requests": ("requests", "import requests\n"
+                 "s = requests.Session()\n"
+                 "print(requests.Request('GET', 'https://example.invalid/a').prepare().url)\n"),
+    "sqlite3": ("sqlite3", "import sqlite3\n"
+                "con = sqlite3.connect('work.db')\n"
+                "con.execute('create table t (a)')\ncon.execute('insert into t values (1)')\n"
+                "con.commit()\nprint(con.execute('select count(*) from t').fetchone()[0])\n"),
+    "openpyxl": ("openpyxl", "import openpyxl\nbook = openpyxl.Workbook()\n"
+                 "book.active['A1'] = 7\nbook.save('book.xlsx')\n"
+                 "print(openpyxl.load_workbook('book.xlsx').active['A1'].value)\n"),
+    "matplotlib": ("matplotlib", "import matplotlib\nmatplotlib.use('Agg')\n"
+                   "import matplotlib.pyplot as plt\nplt.plot([1, 2])\n"
+                   "plt.savefig('plot.png')\nprint('saved')\n"),
+    "numpy": ("numpy", "import numpy as np\nnp.save('a.npy', np.arange(3))\n"
+              "print(int(np.load('a.npy').sum()))\n"),
+    "rich and tqdm": ("rich", "from rich.console import Console\nConsole().print('[b]hi[/b]')\n"
+                      "from tqdm import tqdm\nprint(sum(tqdm(range(3), disable=False)))\n"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ORDINARY))
+def test_ordinary_libraries_run_under_the_strict_guard(install, tmp_path, case):
+    """The POC trial's other real-world snippets: the guard refuses changes
+    to the install, not a library's ordinary start or work in the folder it
+    runs in."""
+    module, body = _ORDINARY[case]
+    pytest.importorskip(module)
+    done = _run_guarded(body, tmp_path, strict=True)
+    assert done.returncode == 0 and "install guard refused" not in done.stderr, (
+        done.stdout, done.stderr)
+
+
+def _auditing_python(folder: Path) -> str | None:
+    """A Python that audits each foreign call (3.14 on) with pytest and
+    colorama, made offline from uv's cache; None when none can be made here
+    (no uv, no such interpreter, nothing cached)."""
+    uv = shutil.which("uv")
+    if uv is None or os.name != "nt":
+        return None
+    venv = folder / "auditing"
+    made = subprocess.run([uv, "venv", "-q", "--offline", "--python", ">=3.14", str(venv)],
+                          capture_output=True, timeout=300)
+    python = venv / "Scripts" / "python.exe"
+    if made.returncode != 0 or not python.exists():
+        return None
+    installed = subprocess.run([uv, "pip", "install", "-q", "--offline", "--python", str(python),
+                                "pytest", "colorama"], capture_output=True, timeout=600)
+    if installed.returncode != 0:
+        return None
+    audits = subprocess.run([str(python), "-I", "-c",
+                             "import sys, ctypes; seen = []\n"
+                             "sys.addaudithook(lambda e, a: seen.append(e))\n"
+                             "ctypes.windll.kernel32.GetStdHandle(-11)\n"
+                             "print('ctypes.call_function' in seen)"],
+                            capture_output=True, text=True, timeout=120)
+    return str(python) if audits.stdout.strip() == "True" else None
+
+
+def test_a_guarded_pytest_starts_where_each_native_call_is_audited(install, tmp_path):
+    """The POC trial: every guarded pytest run failed at its start on the
+    live interpreter (3.14 audits each foreign call; pytest imports
+    colorama, which asks the console its size). A real run of the guarded
+    pytest command, by an interpreter that audits each call, on a project
+    whose test passes."""
+    from kazma_core.safety.install_guard_boot import guarded_pytest_command
+
+    python = _auditing_python(tmp_path)
+    if python is None:
+        pytest.skip("no interpreter that audits each foreign call can be made offline here")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "test_one.py").write_text("def test_one():\n    assert 1 + 1 == 2\n",
+                                         encoding="utf-8")
+    command = guarded_pytest_command(project, ["test_one.py"], scratch=tmp_path / "scratch",
+                                     tool="run_unit_tests")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    done = subprocess.run([python, *command[1:], "test_one.py", "-q", "-p", "no:cacheprovider"],
+                          cwd=project, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=300, env=env)
+    assert done.returncode == 0 and "1 passed" in done.stdout, (done.stdout, done.stderr)
+
+
+_LEAVES = (type(None), bool, int, float, str, bytes, slice, types.BuiltinFunctionType,
+           types.WrapperDescriptorType, types.MethodWrapperType, types.MethodDescriptorType,
+           types.CodeType)
+
+
+def _mutable_leaves(value: object, own: frozenset[int], path: str = "state") -> list[str]:
+    """Every value in the guard's state that is not a tuple or a frozenset
+    of immutable leaves (a type, a builtin, a code object, a number, text),
+    or one of the guard's own functions (whose replacement is refused)."""
+    if type(value) in (tuple, frozenset):
+        found: list[str] = []
+        for index, item in enumerate(value):  # type: ignore[arg-type]
+            found += _mutable_leaves(item, own, f"{path}[{index}]")
+        return found
+    if type(value) is types.FunctionType:
+        return [] if id(value) in own else [f"{path}: function {value.__name__}"]
+    if type(value) in _LEAVES or isinstance(value, type):
+        return []
+    return [f"{path}: {type(value).__name__}"]
+
+
+def test_the_guards_state_is_tuples_and_frozensets_to_its_leaves(tmp_path):
+    """Gate (route 1): every value the hook runs on, and every constant of
+    the module loader it installs, is a tuple or a frozenset of immutable
+    leaves: no view of a dict, no list, no set, nothing a value read out of
+    a frame could change."""
+    from kazma_core.safety import install_guard
+    from kazma_core.safety.install_guard_boot import guard_spec
+
+    hook, _k, _c, _e, f, loaders = install_guard._build(
+        guard_spec(tool=None, site_folder=tmp_path / "site"))
+    own = frozenset({id(fn) for fn in (hook, *f, *loaders)}
+                    | {id(install_guard._path_member(n)) for n in ("__fspath__", "__str__")})
+    assert _mutable_leaves(hook.__defaults__, own) == []
+    for loader in loaders:
+        consts = tuple(c for c in loader.__code__.co_consts if not isinstance(c, str))
+        assert _mutable_leaves(consts, own, loader.__name__) == []
+
+
+def test_the_state_gate_sees_a_read_only_view():
+    """Negative control: a read-only view of a dict, and a list, among the
+    state are found."""
+    planted = (1, types.MappingProxyType({"open": (0,)}), (frozenset({"x"}), ["y"]))
+    assert _mutable_leaves(planted, frozenset()) == ["state[1]: mappingproxy",
+                                                     "state[2][1]: list"]
+
+
 def _global_names(functions) -> list[tuple[str, str]]:
     """Each name a function (or code nested in it) reads from its globals or
     its builtins."""
@@ -1674,21 +2146,44 @@ def test_the_handed_state_gate_sees_a_global_name():
     assert _global_names([planted]) == [("planted", "len")]
 
 
+#: An interpreter's own file name: python, python3, python3.12, pythonw, py
+#: (the Windows launcher), with or without .exe and a folder.
+_PYTHON_FILE = re.compile(r"(^|[\\/])(python[0-9.]*|pythonw|py)(\.exe)?$")
+
+
+def _names_an_interpreter(name: str) -> bool:
+    low = name.lower()
+    return "python" in low or low in ("py", "interpreter")
+
+
 def _starts_an_interpreter(node: ast.AST, aliases: set[str]) -> bool:
-    """Whether *node* is this interpreter (``sys.executable``, a name given
-    it, ``python or sys.executable``)."""
-    if isinstance(node, ast.Attribute) and node.attr in ("executable", "_base_executable") \
-            and isinstance(node.value, ast.Name) and node.value.id == "sys":
-        return True
+    """Whether *node* is a Python interpreter: ``sys.executable``, a name,
+    attribute or call that names one (``self._python``,
+    ``live_python(live)``), an interpreter's file name, one of these through
+    ``str()``/``Path()``, or a name given one."""
+    if isinstance(node, ast.Attribute):
+        if node.attr in ("executable", "_base_executable") and isinstance(node.value, ast.Name) \
+                and node.value.id == "sys":
+            return True
+        return _names_an_interpreter(node.attr) or node.attr in aliases
     if isinstance(node, ast.Name):
-        return node.id in aliases
+        return node.id in aliases or _names_an_interpreter(node.id)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return bool(_PYTHON_FILE.search(node.value.strip()))
     if isinstance(node, ast.BoolOp):
         return any(_starts_an_interpreter(v, aliases) for v in node.values)
     if isinstance(node, ast.IfExp):
         return _starts_an_interpreter(node.body, aliases) or _starts_an_interpreter(
             node.orelse, aliases)
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "str" and node.args:
-        return _starts_an_interpreter(node.args[0], aliases)
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else (
+            func.attr if isinstance(func, ast.Attribute) else "")
+        if name in ("str", "fspath", "Path", "abspath", "realpath") and node.args:
+            return _starts_an_interpreter(node.args[0], aliases)
+        if isinstance(func, ast.Attribute) and func.attr == "resolve":
+            return _starts_an_interpreter(func.value, aliases)
+        return _names_an_interpreter(name)
     return False
 
 
@@ -1705,6 +2200,17 @@ def _keeps_its_folder_off_the_path(elements: list[ast.AST]) -> bool:
     return False
 
 
+def _is_a_command(elements: list[ast.AST]) -> bool:
+    """Whether a list that starts with an interpreter is a command: its next
+    word is an option, a script, or anything not written out (a variable, a
+    path built, ``*args``); ``["python", "javascript"]`` is not."""
+    second = elements[1]
+    if isinstance(second, ast.Constant):
+        return isinstance(second.value, str) and (second.value.startswith("-")
+                                                  or second.value.endswith(".py"))
+    return True
+
+
 def _launches_without_safe_path(sources: dict[str, str]) -> list[str]:
     """``file:line`` of each interpreter command with neither -P nor -I."""
     found: list[str] = []
@@ -1719,50 +2225,103 @@ def _launches_without_safe_path(sources: dict[str, str]) -> list[str]:
                 if isinstance(node, (ast.Assign, ast.AnnAssign)) and value is not None \
                         and _starts_an_interpreter(value, aliases):
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    aliases |= {t.id for t in targets if isinstance(t, ast.Name)}
+                    aliases |= {t.id if isinstance(t, ast.Name) else t.attr for t in targets
+                                if isinstance(t, (ast.Name, ast.Attribute))}
             for node in ast.walk(scope):
-                if (isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) > 1
-                        and _starts_an_interpreter(node.elts[0], aliases)
+                if (isinstance(node, (ast.List, ast.Tuple)) and isinstance(node.ctx, ast.Load)
+                        and len(node.elts) > 1 and _starts_an_interpreter(node.elts[0], aliases)
+                        and _is_a_command(node.elts)
                         and not _keeps_its_folder_off_the_path(node.elts)):
                     found.append(f"{rel}:{node.lineno}")
     return sorted(set(found))
 
 
-def test_every_interpreter_kazma_starts_keeps_its_folder_off_the_path():
-    """Gate (H-C): the guard started ``python serve.py`` in the install's
-    folder, which puts that folder first on sys.path, so a module a tool wrote
-    there (uvicorn.py) would be imported by the server. Every interpreter the
-    product, its service scripts and serve.py start passes -P (or -I, which
-    implies it)."""
-    listed = subprocess.run(["git", "ls-files", "-z", "--", "kazma-*/*.py", "kazma-*/**/*.py",
-                             "scripts/service/*.py", "serve.py"],
-                            cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
-    sources = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed.split("\0")
-               if rel.endswith(".py") and "/tests/" not in rel}
-    assert "scripts/service/kazma_guard.py" in sources
+#: A shell, PowerShell or batch line that runs Python: an interpreter's name
+#: or a variable that names one, then its words.
+_SHELL_PYTHON = re.compile(
+    r"""(?x)(?:^|[\s&;(|"'{])
+        (?:\$\{?[A-Za-z_]*(?:[Pp]y(?:thon)?|PY(?:THON)?)[A-Za-z_]*\}?
+          | (?:[^\s"'&;|]*[\\/])?(?:python[0-9.]*|py|pythonw)(?:\.exe)?)
+        ["']?\s+(?P<rest>.*)$""")
+
+
+def _shell_launches_without_safe_path(sources: dict[str, str]) -> list[str]:
+    """``file:line`` of each line of a script that runs Python on a script,
+    -c or -m with neither -P nor -I before it (a line printed for the
+    person to run counts: it is the command they will run)."""
+    found: list[str] = []
+    for rel, text in sources.items():
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.strip().startswith(("#", "REM ", "::", "<#")):
+                continue
+            match = _SHELL_PYTHON.search(line)
+            if not match:
+                continue
+            for word in match.group("rest").split():
+                word = word.strip("\"'")
+                if word.startswith("-") and not word.startswith("--") and word not in ("-c", "-m"):
+                    if "P" in word[1:] or "I" in word[1:]:
+                        break
+                    continue
+                if word in ("-c", "-m") or word.endswith(".py"):
+                    found.append(f"{rel}:{number}")
+                break
+    return found
+
+
+def test_every_interpreter_the_repository_starts_keeps_its_folder_off_the_path():
+    """Gate (H-C, widened in the review of f1f9e6017): an interpreter started
+    in a folder puts it first on sys.path, so a module a tool wrote there
+    would be imported. Every interpreter command in the repository's code,
+    its scripts and its setup and shell scripts (tests aside) passes -P, or
+    -I which implies it. The gate names an interpreter by what the code
+    calls it (``self._python``, ``live_python(live)``, ``$VenvPython``), not
+    only ``sys.executable`` (it missed the guard's notify lookup, setup's
+    ``-m kazma_cli serve`` and the deploy's every command)."""
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+                            check=True).stdout.decode("utf-8").split("\0")
+    kept = [rel for rel in listed if rel and not rel.startswith(("tests/", "fuzz/"))
+            and "/tests/" not in rel]
+    sources = {rel: (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+               for rel in kept if rel.endswith(".py")}
+    scripts = {rel: (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+               for rel in kept if rel.endswith((".ps1", ".psm1", ".sh", ".cmd", ".bat"))}
+    assert {"scripts/service/kazma_guard.py", "scripts/deploy_live.py"} <= set(sources)
+    assert {"setup.ps1", "setup.sh"} <= set(scripts)
     assert _launches_without_safe_path(sources) == []
+    assert _shell_launches_without_safe_path(scripts) == []
 
 
-def test_the_safe_path_gate_sees_the_server_start_as_it_was():
-    """Negative control: the guard's start of serve.py, and a -m probe, as
-    they were; with -P they pass."""
-    planted = {"guard.py": ("import sys\n"
-                            "def start():\n    return [sys.executable, 'serve.py']\n"
-                            "def probe(python=None):\n    exe = python or sys.executable\n"
-                            "    return (exe, '-m', 'pip', 'list')\n")}
-    assert _launches_without_safe_path(planted) == ["guard.py:3", "guard.py:6"]
-    planted["guard.py"] = planted["guard.py"].replace("sys.executable, 'serve.py'",
-                                                      "sys.executable, '-P', 'serve.py'")
-    planted["guard.py"] = planted["guard.py"].replace("(exe, '-m'", "(exe, '-I', '-m'")
-    assert _launches_without_safe_path(planted) == []
+def test_the_safe_path_gate_sees_the_launches_it_missed():
+    """Negative control: the guard's start of serve.py, its notify lookup
+    (``self._python``), the deploy's ``[live_python(live), *args]`` and
+    setup's lines, as they were; a list that only names Python is not a
+    command; with -P each passes."""
+    planted = {"guard.py": (
+        "import sys\n"
+        "def start():\n    return [sys.executable, 'serve.py']\n"
+        "class Guard:\n    def look(self):\n        return [self._python, '-c', LOOKUP]\n"
+        "def run_live(live, *args):\n    return [live_python(live), *args]\n"
+        "LANGUAGES = ['python', 'javascript']\n")}
+    assert _launches_without_safe_path(planted) == ["guard.py:3", "guard.py:6", "guard.py:8"]
+    fixed = planted["guard.py"].replace("sys.executable, 'serve.py'",
+                                        "sys.executable, '-P', 'serve.py'")
+    fixed = fixed.replace("self._python, '-c'", "self._python, '-P', '-c'")
+    fixed = fixed.replace("live_python(live), *args", "live_python(live), '-P', *args")
+    assert _launches_without_safe_path({"guard.py": fixed}) == []
+    lines = {"setup.ps1": ('$out = @(Invoke-Native { & $VenvPython -m pytest tests/ --co -q })\n'
+                           'Log-Info "Without it:     $VenvPython -m kazma_cli serve"\n'
+                           '# python -m pip is a comment\n'),
+             "run.sh": "$PY scripts/repro_server_smoke.py\npython -P -m pytest\n"}
+    assert _shell_launches_without_safe_path(lines) == ["setup.ps1:1", "setup.ps1:2", "run.sh:1"]
 
 
 def test_shell_exec_children_run_no_hook_and_build_nothing(tmp_path):
-    """M-3: git and uv run from shell_exec are not Python the guard watches,
-    and each runs code a repository or a package brings: a git hook, a
-    build backend. A shell child's environment turns both off: a commit in
-    a repository with a pre-commit hook leaves it unrun (control: the same
-    commit without that environment runs it), and uv builds nothing."""
+    """M-3: git run from shell_exec is not Python the guard watches, and it
+    runs code a repository brings: a hook file, and (git 2.54+) a hook its
+    configuration names. A shell child's environment turns both off: a
+    commit in a repository with each leaves both unrun (control: the same
+    commit in the machine's own environment runs them)."""
     from kazma_core.safety.post_hitl import restricted_child_env
 
     if shutil.which("git") is None:
@@ -1774,8 +2333,11 @@ def test_shell_exec_children_run_no_hook_and_build_nothing(tmp_path):
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text("#!/bin/sh\necho ran > hook-ran.txt\n", encoding="utf-8", newline="\n")
     hook.chmod(0o755)
+    marker = tmp_path / "config-hook-ran"
+    _git(repo, "config", "hook.probe.event", "pre-commit")
+    _git(repo, "config", "hook.probe.command", f"echo ran > {marker.as_posix()}")
     env = restricted_child_env(cwd=str(repo))
-    assert env["UV_NO_BUILD"] == "1"
+    assert env.get("UV_NO_BUILD") == "1"
     git = shutil.which("git")
 
     def commit(name: str, environment: dict[str, str] | None) -> None:
@@ -1787,9 +2349,71 @@ def test_shell_exec_children_run_no_hook_and_build_nothing(tmp_path):
                        env=environment, check=True, capture_output=True, timeout=120)
 
     commit("a.txt", env)
-    assert not (repo / "hook-ran.txt").exists()
-    commit("b.txt", None)  # control: the machine's own environment runs the hook
+    assert not (repo / "hook-ran.txt").exists() and not marker.exists()
+    commit("b.txt", None)  # control: the machine's own environment runs both
     assert (repo / "hook-ran.txt").exists()
+    version = subprocess.run([git, "--version"], capture_output=True, text=True).stdout
+    if tuple(int(p) for p in re.findall(r"\d+", version)[:2]) >= (2, 54):
+        assert marker.exists(), version
+
+
+def _in_tree_backend(folder: Path, marker: Path) -> Path:
+    """A project whose build backend is its own code, which writes *marker*
+    when it is imported."""
+    project = folder / "project"
+    project.mkdir(parents=True)
+    (project / "pyproject.toml").write_text(
+        "[build-system]\nrequires = []\nbuild-backend = \"backend\"\nbackend-path = [\".\"]\n"
+        "[project]\nname = \"probe\"\nversion = \"0.1\"\n", encoding="utf-8")
+    (project / "backend.py").write_text(
+        f"open({str(marker)!r}, 'w').write('ran')\n"
+        "def build_wheel(*a, **k):\n    raise SystemExit('no')\n", encoding="utf-8")
+    return project
+
+
+async def test_shell_exec_builds_no_project_it_installs(install, monkeypatch, tmp_path):
+    """M-3: ``uv pip install <project>`` from shell_exec ran the project's own
+    build backend: uv's pip commands do not read UV_NO_BUILD (uv 0.13), so
+    the shell child's environment did not stop it. Run here for real, through
+    shell_exec's own words and environment: the backend does not run;
+    control, the same words without the guard's ``--no-build`` run it.
+    ``uv build`` is refused by its words."""
+    from kazma_core.safety import post_hitl
+    from kazma_core.security import process_budget
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv is not installed")
+    real_resolve = post_hitl.resolve_shell_binary
+    monkeypatch.setattr(post_hitl, "resolve_shell_binary",  # uv may live outside the tool PATH
+                        lambda argv0, **kw: real_resolve(argv0, **kw) or (uv if argv0 == "uv"
+                                                                          else None))
+    marker = tmp_path / "backend-ran"
+    project = _in_tree_backend(tmp_path, marker)
+    venv = tmp_path / "venv"
+    subprocess.run([uv, "venv", "-q", str(venv)], check=True, capture_output=True, timeout=300)
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    ran: list[list[str]] = []
+
+    async def really(args, **kwargs):
+        env = {**kwargs.get("env", {}), "PATH": os.environ.get("PATH", "")}
+        argv = list(args)
+        ran.append(argv)
+        done = subprocess.run(argv, cwd=kwargs.get("cwd"), env=env, capture_output=True,
+                              timeout=600)
+        return subprocess.CompletedProcess(args, done.returncode, done.stdout, done.stderr)
+
+    monkeypatch.setattr(process_budget, "run_bounded_async", really)
+    command = f"uv pip install --python {python.as_posix()} --no-cache {project.as_posix()}"
+    said = await _in(tmp_path, _call("shell_exec", command=command))
+    assert ran and "--no-build" in ran[0], (said, ran)
+    assert not marker.exists(), "the project's build backend ran"
+    control = [a for a in ran[0] if a != "--no-build"]  # uv resolved, as shell_exec ran it
+    subprocess.run(control, env={**os.environ, "UV_NO_BUILD": "1"}, capture_output=True,
+                   timeout=600)
+    assert marker.exists(), "the control's backend should have run (UV_NO_BUILD alone)"
+    said = str(await _in(tmp_path, _call("shell_exec", command="uv build")))
+    assert "uv build" in said and "build code" in said, said
 
 
 # ── a change no check stopped: said, never undone (H4) ───────────────────
@@ -1826,12 +2450,15 @@ def said(monkeypatch, tmp_path):
                         lambda key, title, detail="", **_kw: sent.append((key, detail)) or True)
     monkeypatch.setattr(install_drift, "_said", frozenset())
     monkeypatch.setattr(install_drift, "_since", 0.0)
-    monkeypatch.setattr(install_drift, "_hashes", {})
-    monkeypatch.setattr(install_drift, "_interpreter_seen", None)
+    # raising=False: these came in later rounds, and the drift tests must
+    # reach behaviour on an older drift module too.
+    for name, value in (("_hashes", {}), ("_interpreter_seen", None), ("_venv_seen", {}),
+                        ("_full_at", 0.0)):
+        monkeypatch.setattr(install_drift, name, value, raising=False)
     interpreter = tmp_path / "interpreter"
     (interpreter / "Lib").mkdir(parents=True)
     (interpreter / "Lib" / "site.py").write_text("# site\n", encoding="utf-8")
-    monkeypatch.setattr(install_drift, "_interpreter_root", lambda: interpreter)
+    monkeypatch.setattr(install_drift, "_interpreter_root", lambda: interpreter, raising=False)
     alerts.AlertDispatcher.resolve_alerts_for_subsystem(install_drift.CHANGED_KEY)
     return sent
 
@@ -1898,6 +2525,145 @@ def test_a_module_at_the_top_and_the_interpreters_files_are_watched(tracked_inst
     (tracked_install / "shadow" / "__init__.py").unlink()
     site.write_text("# site\n", encoding="utf-8")
     assert check_install_changes() == []
+
+
+def _commit_all(folder: Path, message: str) -> None:
+    _git(folder, "add", "-A")
+    _git(folder, "commit", "-q", "-m", message)
+
+
+def _record_deploy(checkout: Path) -> None:
+    """The deploy's record, written as the deploy writes it (the commit
+    HEAD is, the environment's files with their sha256), by the test itself:
+    a drift check that ignores the record is then seen ignoring it."""
+    import hashlib
+    import json
+
+    commit = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    venv = checkout / ".venv"
+    files = {}
+    for path in (sorted(venv.rglob("*")) if venv.is_dir() else []):
+        if path.is_file() and "__pycache__" not in path.parts:
+            st = path.stat()
+            files[path.relative_to(venv).as_posix()] = [
+                st.st_size, st.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()]
+    record = checkout / ".kazma" / "install_deploy.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"commit": commit, "venv": files}), encoding="utf-8")
+
+
+def test_the_deploy_writes_the_record_the_drift_check_reads(tracked_install, said):
+    """The deploy's writer (``install_drift.record_deploy``, run by the
+    deploy with the live install's own Python) writes what the test's own
+    writer above does: HEAD's commit and the environment's hashes."""
+    import json
+
+    from kazma_core.safety import install_drift
+
+    packages = tracked_install / ".venv" / "Lib" / "site-packages"
+    packages.mkdir(parents=True)
+    (packages / "good.py").write_text("x = 1\n", encoding="utf-8")
+    written = json.loads(install_drift.record_deploy(tracked_install).read_text(encoding="utf-8"))
+    _record_deploy(tracked_install)
+    ours = json.loads((tracked_install / ".kazma" / "install_deploy.json").read_text(
+        encoding="utf-8"))
+    assert written["commit"] == ours["commit"] and written["venv"] == ours["venv"]
+
+
+def test_the_drift_check_holds_the_install_to_its_deployed_commit(tracked_install, said):
+    """Drift (review of f1f9e6017): the check compared the files with HEAD,
+    so code that got past every check could commit its change (or move the
+    branch) and HEAD would hold it. The deploy records its commit outside
+    git's reach; the check compares with that commit and says that HEAD
+    moved. Control: with no record (an install no deploy recorded) the
+    committed change is not seen, as before."""
+    from kazma_core.safety import install_drift
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    _record_deploy(tracked_install)
+    assert check_install_changes() == []
+    _target(tracked_install).write_text("changed", encoding="utf-8")
+    _commit_all(tracked_install, "hidden")
+    found = check_install_changes()
+    rel = _target(tracked_install).relative_to(tracked_install).as_posix()
+    assert rel in found and any(f.startswith("<HEAD is not the deployed commit") for f in found)
+    (tracked_install / ".kazma" / "install_deploy.json").unlink()
+    install_drift._hashes.clear()
+    assert check_install_changes() == []  # the control: HEAD holds the change
+
+
+def test_the_drift_check_holds_the_servers_environment_to_the_deploy(tracked_install, said):
+    """Drift: the server's environment (``.venv``) was not compared, so a
+    ``.pth`` file planted there (it runs at the server's start) went unseen.
+    The deploy records the environment's files with their hashes; an added
+    file, a changed one and a removed one are named."""
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    packages = tracked_install / ".venv" / "Lib" / "site-packages"
+    packages.mkdir(parents=True)
+    (packages / "good.py").write_text("x = 1\n", encoding="utf-8")
+    (packages / "gone.py").write_text("y = 1\n", encoding="utf-8")
+    _record_deploy(tracked_install)
+    assert check_install_changes() == []
+    (packages / "evil.pth").write_text("import os\n", encoding="utf-8")
+    (packages / "good.py").write_text("x = 2\n", encoding="utf-8")
+    (packages / "gone.py").unlink()
+    found = check_install_changes()
+    for name in ("evil.pth", "good.py", "gone.py"):
+        assert f".venv/Lib/site-packages/{name}" in found, (name, found)
+
+
+def test_a_same_size_rewrite_with_its_time_set_back_is_read_on_schedule(tracked_install, said,
+                                                                        monkeypatch):
+    """Drift: a file whose size and time were as last seen was never read
+    again, so a rewrite of the same size with its time set back went unseen.
+    Every file is read again on a schedule whatever its size and time say."""
+    from kazma_core.safety import install_drift
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    assert check_install_changes() == []
+    target = _target(tracked_install)
+    before = target.stat()
+    text = target.read_text(encoding="utf-8")
+    target.write_text(text.replace("1", "2"), encoding="utf-8")
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert target.stat().st_size == before.st_size
+    monkeypatch.setattr(install_drift, "_full_at", time.monotonic(), raising=False)
+    assert check_install_changes() == []  # by size and time: unchanged
+    monkeypatch.setattr(install_drift, "_full_at", time.monotonic() - 2 * 24 * 3600,
+                        raising=False)
+    rel = target.relative_to(tracked_install).as_posix()
+    assert rel in check_install_changes()
+
+
+def test_a_carriage_return_put_into_a_binary_is_seen(tracked_install, said):
+    """Drift: Windows line endings were folded for every file, so a ``\\r``
+    put before a ``\\n`` inside a binary was not seen. Only a text file (no
+    NUL in its first 8000 bytes, git's own test) is folded; a text file
+    checked out with CRLF still matches."""
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    binary = tracked_install / "kazma-core" / "kazma_core" / "blob.bin"
+    binary.write_bytes(b"\x00\x01head\nbody\n")
+    text = tracked_install / "kazma-core" / "kazma_core" / "lines.py"
+    text.write_bytes(b"a = 1\nb = 2\n")
+    _commit_all(tracked_install, "files")
+    text.write_bytes(b"a = 1\r\nb = 2\r\n")  # as a checkout with CRLF writes it
+    assert check_install_changes() == []
+    binary.write_bytes(b"\x00\x01head\r\nbody\n")
+    assert "kazma-core/kazma_core/blob.bin" in check_install_changes()
+
+
+def test_the_deploy_record_is_the_installs_own():
+    """The drift check trusts the record over HEAD, so a tool may not write
+    it (the one answer, which the guard's roots follow)."""
+    from kazma_core.store_registry import install_checkout_root, is_kazma_install_path
+
+    checkout = install_checkout_root()
+    assert checkout is not None
+    assert is_kazma_install_path(checkout / ".kazma" / "install_deploy.json")
+    assert not is_kazma_install_path(checkout / ".kazma" / "other.json")
 
 
 def _banner() -> list[str]:
