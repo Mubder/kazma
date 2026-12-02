@@ -154,6 +154,18 @@ _BLOCKED_BUILTINS: tuple[str, ...] = ("exec", "eval", "compile", "breakpoint")
 # the snippet that writes `import os` or `exec(...)` itself, and that is
 # still refused.
 _SANDBOX_RUNNER = '''\
+{guard}
+# The output is read as UTF-8 (_format_output). Run with -I, the child
+# ignores PYTHONIOENCODING and wrote the console's code page: a refusal's
+# Arabic, and a snippet's own non-ASCII output, came back as escapes.
+import sys as _sys_io
+for _stream in (_sys_io.stdout, _sys_io.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except (AttributeError, ValueError):
+        pass
+del _sys_io, _stream
+
 # Auto-injected by kazma code_exec: the snippet runs with its own builtins.
 import builtins as _b
 
@@ -190,14 +202,16 @@ exec(_snippet_code, _snippet_globals)
 '''
 
 
-def _build_sandbox_script(code: str, *, network: bool = False) -> str:
+def _build_sandbox_script(code: str, *, network: bool = False, guard: str = "") -> str:
     """The file ``python_exec`` runs: the runner with *code* embedded.
     *network*: the person's code may use the network (Spaces S4-05b), so the
-    network modules are not blocked.
+    network modules are not blocked. *guard*: the install guard's boot
+    (``safety/install_guard_boot``), first thing, for a run on the host.
 
     Tracebacks name ``snippet.py`` with the snippet's own line numbers.
     """
     return _SANDBOX_RUNNER.format(
+        guard=guard,
         blocked=sorted(_blocked_roots(network)),
         blocked_calls=_BLOCKED_BUILTINS,
         source=code,
@@ -994,6 +1008,22 @@ async def _refuse_host_install_write(code: str) -> None:
         raise RefusedBeforeEffect(refused)
 
 
+async def _run_on_host(code: str, code_file: Path, tmp_dir: str, timeout: int) -> str:
+    """Run *code* on this machine: refused first when its text does more than
+    read a path in Kazma's install, then run with the install guard in its
+    process (``safety/install_guard``, strict: what the text cannot see -- a
+    path built at runtime, a process, a native call -- is refused as it
+    happens; review of the install block's follow-ups, H4)."""
+    from kazma_core.safety.install_guard_boot import guard_bootstrap, guard_spec
+
+    await _refuse_host_install_write(code)
+    spec = await asyncio.to_thread(guard_spec, tool="python_exec", strict=True)
+    boot = await asyncio.to_thread(guard_bootstrap, spec)
+    await asyncio.to_thread(code_file.write_text, _build_sandbox_script(code, guard=boot),
+                            encoding="utf-8")
+    return await _run_local_subprocess(code_file, tmp_dir, timeout)
+
+
 async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
     """Execute Python code in a sandboxed environment.
 
@@ -1084,8 +1114,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 logger.warning(
                     "[code_exec] Docker jail unavailable (%s) — local fallback", exc
                 )
-                await _refuse_host_install_write(code)
-                local = await _run_local_subprocess(code_file, tmp_dir, timeout)
+                local = await _run_on_host(code, code_file, tmp_dir, timeout)
                 return f"[sandbox: local-fallback reason={exc}]\n{local}"
 
         if no_local:
@@ -1095,8 +1124,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 "but Docker is unavailable. Host-local python_exec is disabled."
             )
 
-        await _refuse_host_install_write(code)
-        return await _run_local_subprocess(code_file, tmp_dir, timeout)
+        return await _run_on_host(code, code_file, tmp_dir, timeout)
 
     finally:
         try:

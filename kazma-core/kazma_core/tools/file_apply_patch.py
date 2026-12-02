@@ -300,23 +300,26 @@ def _nearby_tests(paths: list[str]) -> list[str]:
 
 def _run_pytest(test_files: list[str], cwd: Path) -> str:
     import subprocess
-    import sys
+    import tempfile
 
+    from kazma_core.safety.install_guard_boot import guarded_pytest_command
     from kazma_core.security.child_env import tool_child_env
     from kazma_core.security.process_budget import OutputLimitExceeded, run_bounded
 
-    import tempfile
-
-    from kazma_core.safety.install_edits import pytest_isolation_args
-
-    # Held to the workspace and out of the install: from the default
-    # workspace inside Kazma's checkout, or one that is the install's folder,
-    # pytest would take the install's pyproject.toml (its addopts and
-    # plugins), write its cache there and load the install's conftest.py
-    # (safety/install_edits).
+    # With the install guard in its process (the tests are code nobody
+    # reviewed: a write into the install, a process or a native call is
+    # refused as it happens), held to the workspace and out of the install's
+    # configuration and conftest.py: from the default workspace inside
+    # Kazma's checkout, or one that is the install's folder, pytest would
+    # take the install's pyproject.toml, write its cache there and load its
+    # conftest.py (safety/install_guard_boot, safety/install_edits).
     with tempfile.TemporaryDirectory(prefix="kazma_patch_tests_") as scratch:
-        isolation = pytest_isolation_args(cwd, test_files, scratch=scratch)
-        cmd = [sys.executable, "-m", "pytest", "-q", "--tb=line", *isolation, *test_files]
+        try:
+            guarded = guarded_pytest_command(cwd, test_files, scratch=scratch,
+                                             tool="file_apply_patch_set")
+        except OSError as exc:
+            return f"TESTS ERROR: {exc}"
+        cmd = [*guarded, "-q", "--tb=line", *test_files]
         try:
             proc = run_bounded(
                 cmd,

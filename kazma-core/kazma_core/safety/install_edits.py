@@ -55,8 +55,9 @@ host, where no such boundary exists, a path in the install a snippet spells
 -- absolute, a device or local UNC spelling, ``~`` or relative to the
 workspace it runs in -- may only be read (``safety/python_writes``, default
 deny: a known reader, a comparison, a print, data); any other use is refused.
-A path the code builds at runtime is not seen, which is why a production
-install never runs it on the host.
+A path the code builds at runtime is not seen by the text; the install guard
+in the snippet's process (``safety/install_guard``) refuses the write itself,
+and a production install never runs code on the host.
 
 ``tests/test_install_edits_refused.py`` holds the doors, with the gate over
 every writing tool and its negative controls.
@@ -77,6 +78,7 @@ __all__ = [
     "INSTALL_EDITS_KEY",
     "NOT_INSTALL_DOORS",
     "collected_install_refusal",
+    "install_changes_approved",
     "install_edits_allowed",
     "install_refusal",
     "preflight_install_refusal",
@@ -105,19 +107,22 @@ INSTALL_DOORS: dict[str, str] = {
     "file_write": "the path policy's write mode (workspace/path_policy.check_path_access)",
     "file_append": "the path policy's write mode",
     "file_apply_patch": "the path policy's write mode",
-    "file_apply_patch_set": "the path policy's write mode for every file; its test run is held "
-                            "to the workspace (pytest_isolation_args)",
+    "file_apply_patch_set": "the path policy's write mode for every file; its test run has the "
+                            "install guard and is held to the workspace "
+                            "(install_guard_boot.guarded_pytest_command)",
     "file_delete": "the path policy's write mode",
     "format_code": "the path policy's write mode; ruff runs in the workspace, with no cache",
     "shell_exec": "safety/shell_paths: a program other than a plain reader may not name a value "
                   "in the install, create a file there, move a folder holding it, run in it, "
-                  "or reach it by walking up (git, uv, pytest, ruff, mypy, npm)",
+                  "or reach it by walking up (git, uv, pytest, ruff, mypy, npm); pytest and "
+                  "mypy run with the install guard (safety/install_guard)",
     "python_exec": "on the host: a path in the install a snippet does more than read "
-                   "(safety/python_writes); in its container or on E2B the read-only "
+                   "(safety/python_writes), and at run time the install guard "
+                   "(safety/install_guard); in its container or on E2B the read-only "
                    "workspace is the boundary",
     "run_unit_tests": "its test path in the install or holding it (collected_install_refusal); "
-                      "pytest reads none of the install's configuration or conftest "
-                      "(pytest_isolation_args)",
+                      "pytest runs with the install guard and reads none of the install's "
+                      "configuration or conftest (install_guard_boot.guarded_pytest_command)",
     "git_commit": "the repository git reaches from the workspace is the install's",
     "git_push": "the repository git reaches from the workspace is the install's",
     "git_pull": "the repository git reaches from the workspace is the install's",
@@ -202,6 +207,14 @@ def _card_approved_call(tool: str | None) -> bool:
     if tool is not None:
         return approved == tool
     return approved in _PATH_POLICY_DOORS or approved.startswith("mcp__")
+
+
+def install_changes_approved(tool: str | None) -> bool:
+    """Whether the call running now may change the install: the owner's
+    switch is on and a human approved this very call of *tool* on its own
+    chat card (:func:`install_refusal`'s rule; the install guard asks it for
+    the process the call starts). Blocking (the settings store)."""
+    return install_edits_allowed() and _card_approved_call(tool)
 
 
 def _graph_ran_unasked(tool: str | None) -> bool:
@@ -565,14 +578,14 @@ def _as_local_path(token: str, workspace: Path | None) -> Path | object | None:
     share of this machine that cannot be mapped to a drive; None for another
     machine's share, which is never resolved (resolving it would sign in to
     that host)."""
-    from kazma_core.safety.local_paths import REMOTE, UNMAPPED
+    from kazma_core.safety.local_paths import NOT_A_FILE, REMOTE, UNMAPPED
     from kazma_core.workspace.remote_paths import remote_path_reason
 
     text = token.strip()
     local = _local_form(text)
     if local == UNMAPPED:
         return _UNMAPPED
-    if local == REMOTE:
+    if local in (REMOTE, NOT_A_FILE):
         return None
     if local is not None:
         text = local

@@ -160,7 +160,32 @@ location rule, migration exporter, importer) — the bundle silently left
   module a blocked module imports is blocked or in
   `code_exec._BUILT_ON_BUT_HARMLESS`). Not seen by the text: a path built at
   runtime from parts it does not spell, code the snippet writes and then
-  imports. Reads stay open. The refusal is in English and Arabic and says the work
+  imports. Reads stay open. **The second line, at run time: the install
+  guard** (`safety/install_guard`, review H4: every runner of code the model
+  wrote on the host went past the text checks). A PEP 578 audit hook, the
+  first thing the process runs: `python_exec`'s runner on the host (strict),
+  every pytest run Kazma starts (`install_guard_boot.guarded_pytest_command`:
+  `run_unit_tests`, the patch set's run, the certifier; the gate on pytest
+  runs requires it), pytest and mypy through `shell_exec` (a
+  `sitecustomize` on `PYTHONPATH`). It refuses as it happens: a change to the
+  install's code (open to write, create, delete, rename, either end of a link
+  or junction, mode, times, a copy or archive into it, `CreateFile` with write
+  access) by any spelling `local_paths` maps, a device or share of this
+  machine it cannot map, a move or delete of a folder holding it; starting or
+  signalling a process; a call into native code (`ctypes` calls, SQLite
+  extensions, loading `_cffi_backend` or pywin32); in strict mode tracing and
+  the garbage collector's walks. Loading a library is allowed (on Windows
+  `import ctypes` loads kernel32, and numpy adds its DLL folder). Its path
+  decision (`_PathJudge`, on the roots the parent hands it) is held to
+  `is_kazma_install_path`'s answers (gate), and every audit event the
+  interpreter raises, read from the standard library's source and its
+  binaries, is classified in it (gate; it found `_winapi.CopyFile2`). The
+  owner's switch: a call approved on its own card gets no roots. Not stopped
+  by the guard: a native extension module the code loads (its calls are not
+  audited) and an attack on the interpreter from inside (tracing and the
+  collector are refused only in `python_exec`; a test run keeps them for
+  coverage and debuggers). An ACL on the install's code is the boundary for
+  those: the owner's decision. The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's
   language from the catalog. A workspace that is the install's folder (live's,
   until it moves) keeps working on what is not code. **The owner's switch** `safety.install_edits_allowed` (Settings ->
@@ -182,7 +207,9 @@ location rule, migration exporter, importer) — the bundle silently left
   entry in `INSTALL_CODE_ENTRIES`; the graph's `user_text`; each with a
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
-  likewise). Not covered: a path a program builds at runtime on the host; a
+  likewise). Not covered: what the guard does not stop (above); a program
+  `shell_exec` runs that is not Python or not guarded (a git hook, uv's
+  build of a local package); a
   name that reaches this machine only through DNS or the hosts file (an
   alias the check does not resolve, never contacting the network); an MCP tool
   whose path or write the MCP gate does not read as one

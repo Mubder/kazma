@@ -40,12 +40,16 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["REMOTE", "UNMAPPED", "MachineNames", "local_form", "machine_names"]
+__all__ = ["NOT_A_FILE", "REMOTE", "UNMAPPED", "MachineNames", "local_form", "machine_names"]
 
 #: Another machine's share: not this machine's file.
 REMOTE = "remote"
 #: A device or share of this machine that cannot be mapped to a drive.
 UNMAPPED = "unmapped"
+#: A device that is no file: the null device, the console, a pipe or a
+#: mailslot (pytest writes to ``\\.\nul``).
+NOT_A_FILE = "not-a-file"
+_NOT_FILES = re.compile(r"(nul|con|conin\$|conout\$|(pipe|mailslot)\\.*)", re.IGNORECASE | re.DOTALL)
 
 _ADMIN_SHARE = re.compile(r"[A-Za-z]\$")
 _DRIVE = re.compile(r"[A-Za-z]:(\\|$)")
@@ -160,7 +164,8 @@ def local_form(text: str, names: MachineNames) -> str | None:
     """The drive path *text* names on this machine when it is a device or
     network spelling; :data:`REMOTE` for another machine's share;
     :data:`UNMAPPED` for this machine's device or share that cannot be
-    mapped; None for a path that is neither. Opens nothing on the network."""
+    mapped; :data:`NOT_A_FILE` for the null device, the console or a pipe;
+    None for a path that is neither. Opens nothing on the network."""
     flat = text.replace("/", "\\")
     upper = flat.upper()
     for prefix in ("\\\\?\\UNC\\", "\\\\.\\UNC\\", "\\??\\UNC\\"):
@@ -171,10 +176,14 @@ def local_form(text: str, names: MachineNames) -> str | None:
         for prefix in ("\\\\?\\", "\\\\.\\", "\\??\\"):
             if flat.startswith(prefix):
                 device = flat[len(prefix):]
-                if _DRIVE.match(device):
-                    return device[0].upper() + device[1:]
                 if any(part in (".", "..") for part in device.split("\\")):
-                    return UNMAPPED  # never handed to Windows to walk
+                    # Never handed to Windows to walk: \\.\pipe\..\C:\x is a
+                    # file once Windows folds the "..".
+                    return UNMAPPED
+                if _NOT_FILES.fullmatch(device):
+                    return NOT_A_FILE
+                if _DRIVE.match(device) and len(device) > 2:
+                    return device[0].upper() + device[1:]
                 if _VOLUME.match(device.split("\\", 1)[0]) or _LOCAL_DISK_DEVICE.match(device):
                     return _volume_path(device, names)
                 return UNMAPPED  # a pipe, a disk, the network redirector, ...

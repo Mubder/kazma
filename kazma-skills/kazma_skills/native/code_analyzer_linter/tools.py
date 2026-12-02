@@ -120,11 +120,8 @@ async def run_unit_tests(test_path: str) -> str:
     # the tests it imports, nor a folder holding the install's code (its tests
     # and conftest.py would run). What pytest would reach above the workspace
     # is cut off below (pytest_isolation_args).
-    from kazma_core.safety.install_edits import (
-        collected_install_refusal,
-        pytest_isolation_args,
-        refuse_install_path,
-    )
+    from kazma_core.safety.install_edits import collected_install_refusal, refuse_install_path
+    from kazma_core.safety.install_guard_boot import guarded_pytest_command
 
     workspace = await asyncio.to_thread(_get_workspace)
     for place in (workspace, p):
@@ -135,14 +132,6 @@ async def run_unit_tests(test_path: str) -> str:
     if collected:
         raise RefusedBeforeEffect(collected)
 
-    pytest_path = shutil.which("pytest")
-    if not pytest_path:
-        # Fallback: run via python module if pytest is in sys.executable context
-        import sys
-        cmd = [sys.executable, "-m", "pytest", str(p), "-v"]
-    else:
-        cmd = [pytest_path, str(p), "-v"]
-
     # A test run leaves nothing in the project: pytest's temporary folders
     # go to a fresh folder outside it, removed after, and no cache is
     # written. A run named ``kazma`` used to put ``.pytest_tmp_run_skills_tests``
@@ -150,14 +139,16 @@ async def run_unit_tests(test_path: str) -> str:
     # by the sandbox, broke the deploy's image build.
     scratch = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_tests_")
     basetemp = os.path.join(scratch, "basetemp")
-    # Held to the workspace and out of the install: from the default
-    # workspace inside Kazma's checkout, or one that is the install's folder,
-    # pytest would take the install's pyproject.toml (its addopts and
-    # plugins) and load the install's conftest.py.
-    isolation = await asyncio.to_thread(pytest_isolation_args, workspace, [p], scratch=scratch)
-    cmd.extend(["--basetemp", basetemp, *isolation])
 
     try:
+        # This interpreter's pytest, with the install guard in its process
+        # (the tests are code the model may have written: a write into the
+        # install, a process or a native call is refused as it happens), held
+        # to the workspace and out of the install's configuration and
+        # conftest.py (safety/install_guard_boot, install_edits).
+        guarded = await asyncio.to_thread(guarded_pytest_command, workspace, [p],
+                                          scratch=scratch, tool="run_unit_tests")
+        cmd = [*guarded, str(p), "-v", "--basetemp", basetemp]
         # Limit test suite execution to 60 seconds to prevent hanging
         # In the workspace, like shell_exec: the server's own working
         # directory is the Kazma install, and relative imports and fixtures

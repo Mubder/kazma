@@ -33,7 +33,9 @@ deleted.
 
 Not seen here: a path built at runtime from parts the text does not spell
 (``chr``, ``base64``, a folder's listing), and code the snippet writes and
-then imports. Nothing here runs the snippet.
+then imports. The install guard in the snippet's process
+(``safety/install_guard``) refuses those writes as they happen. Nothing here
+runs the snippet.
 """
 
 from __future__ import annotations
