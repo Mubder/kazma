@@ -20,6 +20,9 @@
   request is priced at its own model's list price (`--prices` can only
   raise one). A local gateway is refused whatever its path; a refused hub
   check no longer stops a run.
+- The real-use run (`memory_real_use.py`) caps the private Kazma's own
+  model calls as it goes: past `--stop-usd` the private install is stopped,
+  and the run says so and exits 3.
 
 ## The background bound's review fixes (2026-12-03)
 

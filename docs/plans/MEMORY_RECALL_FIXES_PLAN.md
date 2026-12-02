@@ -1093,6 +1093,12 @@ These replace the spend line of item 5 and the models of item 1 above.
    decide; the harness's `written` step is built); B1b (the deep pass's
    level stays `default`; the live DeepSeek deep pass's level is
    unmeasured); B1's 60 s against 300 s measure beyond the run already
-   made; C5's dev answer runs.
+   made; C5's dev answer runs; the real-use runs (`scripts/memory_real_use.py`,
+   later, needing a budget of their own: not part of A1 or D1). A real-use
+   run needs a required `--stop-usd` that caps the private Kazma's own
+   calls too (`ChildCap` reads its ledger as the run goes and kills its
+   process tree past the stop; a stop reached exits 3), and every model it
+   uses in `PRICES` and `THINKING_IN_LIMIT` from a measurement; DeepSeek has
+   the owner's standing yes for credit, and still a hard stop.
 5. `can_turn_off_reasoning` stays False for Google's endpoint, so a turn on
    Gemini sends no reasoning level and turns do not change.

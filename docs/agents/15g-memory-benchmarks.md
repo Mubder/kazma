@@ -750,3 +750,16 @@
   cap cannot hold by request. `tests/conftest.py` undoes the guard after
   every test. Gates: `tests/test_bench_spend_third_review.py` (each model
   at its own price; every function building a `Chat` opens its cap).
+- **A real-use run caps the private Kazma too** (2026-12-03, the fourth
+  review). `scripts/memory_real_use.py` drives a private install in a child
+  process; its turns' tokens were read from its ledger only afterwards.
+  `ChildCap` reads the child's ledger as the run goes (`ledger_usd`, each
+  call at the model's list price) and kills the child's process tree once
+  the stage total (the languages run, this one's ledger, the judge's spend)
+  passes the required `--stop-usd`; a stop reached is written as
+  `*_stopped.json` and exits 3 (`write_report`). The private Kazma's model,
+  like the judge's, must be in `PRICES` and `THINKING_IN_LIMIT`. Real-use
+  runs are not part of A1 or D1: they need a budget of their own. The
+  process guard refuses every unmarked loopback method but GET and HEAD.
+  Gate: `tests/test_bench_spend_fourth_review.py` (a sleeping child and its
+  own child killed past the stop; under it, they run).

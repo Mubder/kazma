@@ -38,7 +38,8 @@ closed:
   failover client) sent free. :func:`guard_process` puts one choke point
   on httpx's own transports for the whole process: a request that did not
   come through a spend transport is refused, to any address but a
-  loopback one, and to a loopback one too when it is a POST.
+  loopback one, and to a loopback one too unless it is a GET or HEAD
+  (the fourth review: any other method; the third: a POST).
 
 The third review (2 Dec, on 5059b61f3): a run with no stop sends no model
 call at all (``--stop-usd`` is required wherever a model is called, and a
@@ -368,14 +369,14 @@ def is_model_call(request: httpx.Request) -> bool:
 def unreserved_refusal(request: httpx.Request) -> str:
     """Why the process guard refuses *request* ("" to let it go): one that
     no spend transport reserved, to any address but a loopback one, and any
-    POST to a loopback one (a local gateway in front of a paid provider
-    takes any path: the third review)."""
+    but a GET or HEAD to a loopback one (a local gateway in front of a paid
+    provider takes any path and, the fourth review, any method)."""
     if request.extensions.get(_RESERVED):
         return ""
     if not _loopback(request.url.host):
         return f"a request to {request.url.host} came through no spend transport"
-    if request.method.upper() == "POST":
-        return "a POST to a loopback address came through no spend transport"
+    if request.method.upper() not in ("GET", "HEAD"):
+        return f"a {request.method.upper()} to a loopback address came through no spend transport"
     return ""
 
 

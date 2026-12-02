@@ -155,7 +155,7 @@ def _chat_without_its_cap(file: str, source: str) -> list[str]:
             continue
         called = {(n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", ""))
                   for n in ast.walk(fn) if isinstance(n, ast.Call)}
-        if "Chat" in called and "open_spend_cap" not in called and fn.name != "_chat":
+        if "Chat" in called and "open_spend_cap" not in called:
             found.append(f"{file}:{fn.name}")
     return found
 
