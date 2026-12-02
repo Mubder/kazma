@@ -1,0 +1,122 @@
+"""What happens when a plaintext secret meets the vault (Spaces S1-33).
+
+A settings row -- or ``kazma.yaml`` -- can still hold a secret as plaintext:
+saved while the vault was off, or left by a writer that failed. Moving it
+into the vault, on read and at boot, is a migration, not a save, and it
+meets whatever copies the vault already holds. Four review rounds each found
+one more ordering that lost the newer value or moved it into the wrong
+space (2026-12-02); this module is the rule, once, as a pure function.
+``SecretVault.migrate_plaintext`` applies it inside one transaction, and
+``tests/test_plaintext_meets_vault.py`` enumerates every combination of its
+inputs. AGENTS.md section 70 (4) has it as a table.
+
+* **Candidates**: the plaintext and every copy that opens. A copy that does
+  not open holds nothing (the vault applies that only while its key is
+  proven by another row: a wrong ``KAZMA_VAULT_KEY`` reads every row as
+  unreadable, and the plaintext must not overwrite them all).
+* **Dates**: each candidate carries a real one -- the plaintext its settings
+  row's ``updated_at``; a copy a save wrote, its write time; a copy a
+  migration wrote, the plaintext's date it carried. An unknown date ranks
+  below every known one.
+* **Winner**: the newest; on a tie, a copy a save wrote, then a copy a
+  migration wrote, then the plaintext.
+* **Writes**: the winner goes into every copy that does not hold its value
+  (a different value, or one that does not open). With no copy at all, into
+  the one it creates. A copy already holding the winning value is left.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+logger = logging.getLogger(__name__)
+
+#: The order among candidates of one date (higher wins).
+SAVED = 2
+MIGRATED_COPY = 1
+PLAINTEXT = 0
+
+_EARLIEST = datetime.min.replace(tzinfo=UTC)
+
+
+def instant(when: object) -> datetime | None:
+    """*when* (an ISO date string or a datetime) as an aware instant, or
+    None when it is missing or does not parse: an unknown date."""
+    if isinstance(when, datetime):
+        moment = when
+    else:
+        text = str(when or "").strip()
+        if not text:
+            return None
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def rank(date: datetime | None, kind: int) -> tuple[bool, datetime, int]:
+    """The order of a candidate: a known date over an unknown one, the newer
+    date, then *kind* (:data:`SAVED` over :data:`MIGRATED_COPY` over
+    :data:`PLAINTEXT`)."""
+    return (date is not None, date or _EARLIEST, kind)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A value that may win: the plaintext, or a copy that opens."""
+
+    value: str
+    date: datetime | None
+    kind: int
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One vault row of the name's owner: *value* None when it does not open."""
+
+    scope: str | None
+    value: str | None
+    date: datetime | None
+    migrated: bool
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The winner, and the copies (by scope) that take its value."""
+
+    winner: Candidate
+    writes: tuple[str | None, ...]
+
+    @property
+    def from_plaintext(self) -> bool:
+        return self.winner.kind == PLAINTEXT
+
+
+@dataclass(frozen=True)
+class Move:
+    """What ``SecretVault.migrate_plaintext`` did: *outcome* ``moved`` (the
+    plaintext won), ``kept`` (a vault copy won) or ``skipped`` (nothing
+    written, the plaintext stays); *whose* ``"install"`` or the space whose
+    copies they are; *writes* the copies (by scope) that took the winner."""
+
+    outcome: str
+    whose: str
+    writes: tuple[str | None, ...]
+
+
+def decide(plaintext: Candidate, copies: list[Copy], create_at: str | None) -> Decision:
+    """Apply the rule (module docstring) to *plaintext* and the owner's
+    *copies*. *create_at* is the scope of the copy made when there is none.
+    Pure: reads and writes nothing."""
+    if plaintext.kind != PLAINTEXT:
+        raise ValueError("the plaintext candidate must be of kind PLAINTEXT")
+    candidates = [plaintext, *(
+        Candidate(c.value, c.date, MIGRATED_COPY if c.migrated else SAVED)
+        for c in copies if c.value is not None)]
+    winner = max(candidates, key=lambda c: rank(c.date, c.kind))
+    if not copies:
+        return Decision(winner, (create_at,))
+    return Decision(winner, tuple(c.scope for c in copies if c.value != winner.value))

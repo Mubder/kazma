@@ -197,154 +197,6 @@ def test_the_same_value_saved_again_settles_the_copies(vault) -> None:
         assert vault.owners_copies_hold(GITHUB, "a-newer-value") is False
 
 
-def _settings(tmp_path, monkeypatch):
-    from kazma_core.config_store import ConfigStore
-
-    monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
-    return ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(tmp_path / "none.yaml"))
-
-
-def _plant_plaintext(settings, key: str, value: str) -> None:
-    """A settings row still holding its secret as plaintext (FA-271's leftover)."""
-    import json
-
-    with settings._lock:
-        conn = settings._get_conn()
-        conn.execute("INSERT OR REPLACE INTO settings (key, value, category, updated_at) VALUES (?, ?, ?, ?)",
-                     (key, json.dumps(value), "connectors", "2026-07-29T00:00:00+00:00"))
-        conn.commit()
-        settings._invalidate_key(key)
-
-
-@pytest.mark.parametrize("how", ["read", "boot"])
-def test_a_plaintext_migration_never_gives_the_newer_copy_an_older_value(vault, tmp_path, monkeypatch, how) -> None:
-    """The review's case (2026-12-02): a leftover plaintext row and the row
-    with no tenant hold an older token, the ``default`` row a newer one. The
-    migration, read or at boot with no tenant bound, is not a save: the
-    newer copy stays, and no older token comes back."""
-    from kazma_core.config_store import is_vault_ref
-
-    with _as_before():
-        vault.store(GITHUB, "the-older-token")
-        vault.store(GITHUB, "the-newer-token", tenant_id=OWNER_SPACE_ID)
-    settings = _settings(tmp_path, monkeypatch)
-    try:
-        _plant_plaintext(settings, "connectors.github.oauth_token", "the-older-token")
-        if how == "read":
-            # The vault held the secret: the read answers the vault's copy, as the pointer reads it.
-            assert settings.get("connectors.github.oauth_token") == vault_mod.retrieve_scoped(GITHUB, vault)
-        else:
-            assert settings.move_plaintext_secrets()[0] == ["connectors.github.oauth_token"]
-        with settings._lock:
-            raw = settings._get_conn().execute(
-                "SELECT value FROM settings WHERE key = ?", ("connectors.github.oauth_token",)).fetchone()
-        assert is_vault_ref(__import__("json").loads(raw["value"]))  # the row was still moved
-        assert _values(vault, GITHUB)[OWNER_SPACE_ID] == "the-newer-token"
-        with tenant_scope(OWNER_SPACE_ID):
-            assert vault.retrieve(GITHUB) == "the-newer-token"
-    finally:
-        settings.close()
-
-
-def test_control_a_migration_that_settles_hands_the_older_token_back(vault) -> None:
-    """The migration's write as a save (3dc977bb3): the copies disagree, so
-    it wrote the row with no tenant and gave ``default`` the older token."""
-    from kazma_core.config_store import _store_config_secret
-
-    with _as_before():
-        vault.store(GITHUB, "the-older-token")
-        vault.store(GITHUB, "the-newer-token", tenant_id=OWNER_SPACE_ID)
-    _store_config_secret(vault, GITHUB, "the-older-token")  # settle=True, no tenant bound
-    assert _values(vault, GITHUB)[OWNER_SPACE_ID] == "the-older-token"
-
-
-def test_the_boot_move_then_the_settling_keeps_the_newer_token(vault, tmp_path, monkeypatch) -> None:
-    """The recheck's case (M1): no row with no tenant, ``default`` NEWER, a
-    plaintext row OLDER. The boot's move wrote OLDER with today's date into
-    the row with no tenant, and ``kazma spaces migrate`` (``settle_copies``)
-    then took it as the newest and gave ``default`` OLDER."""
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store(GITHUB, "the-newer-token")
-    settings = _settings(tmp_path, monkeypatch)
-    try:
-        _plant_plaintext(settings, "connectors.github.oauth_token", "the-older-token")
-        settings.move_plaintext_secrets()
-    finally:
-        settings.close()
-    vault.settle_copies()
-    assert _values(vault, GITHUB) == {OWNER_SPACE_ID: "the-newer-token"}
-
-
-def test_a_migrated_row_ranks_below_every_real_write(vault) -> None:
-    """A name with a copy per tenant while Spaces is off: the migration
-    writes the row with no tenant (the owner's other row is no twin yet), its
-    date the day it moved. Once settled, the real write wins whatever the
-    dates say."""
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store("note", "saved-for-real")
-    assert vault.store_migrated("note", "left-in-plaintext") is True
-    assert vault.copies_that_disagree()[0]["wins"]["tenant_id"] == OWNER_SPACE_ID
-    assert vault.settle_copies() == ["note"]
-    assert _values(vault, "note") == {None: "saved-for-real", OWNER_SPACE_ID: "saved-for-real"}
-
-
-def test_control_the_ranking_of_before_takes_the_migrated_row(vault) -> None:
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store("note", "saved-for-real")
-    vault.store_migrated("note", "left-in-plaintext")
-    with mock.patch.object(vault_mod, "_is_migrated", lambda metadata: False):
-        vault.settle_copies()
-    assert _values(vault, "note")[OWNER_SPACE_ID] == "left-in-plaintext"
-
-
-def test_a_real_write_takes_the_migrated_mark_off(vault) -> None:
-    import json
-
-    assert vault.store_migrated(GITHUB, "moved-at-boot") is True
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store(GITHUB, "saved-in-a-request")  # gives the row with no tenant its value
-    marks = {r["tenant_id"]: json.loads(r["metadata"] or "{}").get(vault_mod.MIGRATED)
-             for r in vault._conn.execute("SELECT tenant_id, metadata FROM secrets WHERE name = ?", (GITHUB,))}
-    assert marks == {None: None, OWNER_SPACE_ID: None}
-
-
-def test_a_migration_never_overwrites_a_held_value_in_a_request(vault, tmp_path, monkeypatch) -> None:
-    """The recheck's L2: read in a request of the owner's space, ``default``
-    holding NEWER; the read's lazy move wrote OLDER over it."""
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store(GITHUB, "the-newer-token")
-    settings = _settings(tmp_path, monkeypatch)
-    try:
-        _plant_plaintext(settings, "connectors.github.oauth_token", "the-older-token")
-        with tenant_scope(OWNER_SPACE_ID):
-            assert settings.get("connectors.github.oauth_token") == "the-newer-token"
-    finally:
-        settings.close()
-    assert _values(vault, GITHUB) == {OWNER_SPACE_ID: "the-newer-token"}
-
-
-def test_the_boot_move_of_a_stored_structure_is_a_migration_too(vault, tmp_path, monkeypatch) -> None:
-    """The recheck's L3: a structure under ``connectors.x.`` with a
-    credential leaf (legacy ``connectors.x.credentials``) is re-written by
-    ``set()``; its leaf has the owner's other copy even with Spaces off, and
-    the save gave ``default`` the plaintext value."""
-    from kazma_core import config_store
-
-    leaf = "connectors.x.credentials.password"
-    vname = config_store._secret_vault_name(leaf, "x") or config_store._vault_secret_name(leaf)
-    assert vname.startswith("cfg:connectors.x.") and vault_mod._owners_twin(vname, None) == OWNER_SPACE_ID
-    with tenant_scope(OWNER_SPACE_ID):
-        vault.store(vname, "the-newer-password")
-    settings = _settings(tmp_path, monkeypatch)
-    try:
-        _plant_plaintext(settings, "connectors.x.credentials", {"username": "me", "password": "the-older-password"})
-        moved, left = settings.move_plaintext_secrets()
-        assert "connectors.x.credentials" in moved and left == []
-    finally:
-        settings.close()
-    assert _values(vault, vname) == {OWNER_SPACE_ID: "the-newer-password"}
-
-
 def test_control_as_before_the_same_value_saved_again_left_the_split(vault) -> None:
     from kazma_core.config_store import _store_config_secret
 
@@ -444,7 +296,7 @@ NOT_READERS = {
 #: The calls that write a secret: a comparison with a constant still counts
 #: when one of these follows it (``if read(n) == "1": return`` then
 #: ``store(n, "1")``).
-_SECRET_WRITES = frozenset({"store", "store_migrated", "store_install_scoped", "vault_store", "_raw_store",
+_SECRET_WRITES = frozenset({"store", "migrate_plaintext", "store_install_scoped", "vault_store", "_raw_store",
                             "_store_config_secret"})
 
 
@@ -531,6 +383,8 @@ def _readers() -> frozenset[str]:
 UNCHANGED_SKIPS_DECLARED = {
     ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "if not isinstance(vault, SecretVault):"):
         "a stand-in vault (tests): every product caller passes _try_get_vault()'s SecretVault",
+    ("kazma-core/kazma_core/config_store.py", "_migrate_config_secret", "if not isinstance(vault, SecretVault):"):
+        "a stand-in vault (tests): a SecretVault's migration is migrate_plaintext's rule",
     ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "tenant_scope(None)"):
         "a stand-in vault's install name: written with no tenant, one row, no twin",
     ("kazma-skills/kazma_skills/native/email_manager/refreshed_grants.py", "_holds", "cred(env_key, vault_key)"):
@@ -575,7 +429,8 @@ def _unchanged_skips(files: dict[str, str], readers: frozenset[str] | None = Non
         tree = ast.parse(source)
         parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
-        def visit(node: ast.AST, function: str, bound: set[str], writes: list[int]) -> None:
+        def visit(node: ast.AST, function: str, bound: set[str], writes: list[int],
+                  rel: str = rel, parents: dict = parents) -> None:
             for child in ast.iter_child_nodes(node):
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                     visit(child, getattr(child, "name", function), set(),
@@ -599,7 +454,7 @@ def _unchanged_skips(files: dict[str, str], readers: frozenset[str] | None = Non
                         asks = top is not child and any(
                             _asks(v) for v in top.values if child not in set(ast.walk(v)))
                         out.append((rel, function, child.lineno, asks))
-                visit(child, function, bound, writes)
+                visit(child, function, bound, writes, rel, parents)
 
         visit(tree, "<module>", set(), [])
     return out
@@ -715,75 +570,17 @@ def test_control_a_real_ask_passes_a_status_check_passes_and_a_nested_function_r
         ("kazma-core/kazma_core/planted.py", "inner", 3, False)]
 
 
-# ── Gate: who writes as a migration ─────────────────────────────────────
-
-#: Every call that writes a secret as a migration (``settle=False``, or
-#: ``store_migrated``): (file, function) -> why it is one.
-MIGRATION_WRITERS = {
-    ("kazma-core/kazma_core/config_store.py", "_store_config_secret"):
-        "the one door: settle=False goes to store_migrated",
-    ("kazma-core/kazma_core/config_store.py", "_resolve_vault_value"):
-        "the lazy migration of a leftover plaintext row on read",
-    ("kazma-core/kazma_core/config_store.py", "move_plaintext_secrets"):
-        "the boot's move of a stored structure's plaintext leaves",
-}
-
-
-def _migration_writes(files: dict[str, str]) -> set[tuple[str, str]]:
-    found = set()
-    for rel, source in files.items():
-        def visit(node: ast.AST, function: str) -> None:
-            for child in ast.iter_child_nodes(node):
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    visit(child, child.name)
-                    continue
-                if isinstance(child, ast.Call) and (
-                        _call_name(child) == "store_migrated"
-                        or any(k.arg == "settle" and isinstance(k.value, ast.Constant) and k.value.value is False
-                               for k in child.keywords)):
-                    found.add((rel, function))
-                visit(child, function)
-
-        visit(ast.parse(source), "<module>")
-    return found
-
-
-def _migration_files() -> dict[str, str]:
-    files = {}
-    for folder in ("kazma-core", "kazma-ui", "kazma-gateway", "kazma-cli", "kazma-skills", "kazma-tui"):
-        for path in (REPO / folder).rglob("*.py"):
-            if "tests" in path.parts:
-                continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if "settle" in text or "store_migrated" in text:
-                files[path.relative_to(REPO).as_posix()] = text
-    return files
-
-
-def test_every_migration_write_is_declared() -> None:
-    """A migration's write never settles the owner's copies and never
-    overwrites a held value: a save passed as one would lose a real change."""
-    assert _migration_writes(_migration_files()) == set(MIGRATION_WRITERS)
-
-
-def test_control_a_planted_migration_write_is_found() -> None:
-    planted = {"kazma-ui/kazma_ui/planted.py": (
-        "def save(store, key, value):\n    store.set(key, value, settle=False)\n"
-        "def save_too(vault, name, value):\n    vault.store_migrated(name, value)\n")}
-    assert _migration_writes({**_migration_files(), **planted}) - set(MIGRATION_WRITERS) == {
-        ("kazma-ui/kazma_ui/planted.py", "save"), ("kazma-ui/kazma_ui/planted.py", "save_too")}
-
-
 # ── Gate: every writer of a secret row is declared ──────────────────────
 
 #: Each method of the vault that writes a row of ``secrets``, with why the
 #: owner's copies stay one value through it.
 WRITERS = {
-    "store": "gives the owner's other copy the value written (_owners_twin, _give_twin); store_migrated "
-             "calls it only where neither copy holds a value",
-    "_give_twin": "that copy's own write; takes a migrated copy's mark off (a real value now)",
+    "store": "gives the owner's other copy the value written (_owners_twin, _give_twin)",
+    "_put_copy": "migrate_plaintext's write: the one rule's winner into each of the owner's copies that "
+                 "lacks it, in one transaction with the check (tests/test_plaintext_meets_vault.py)",
+    "_give_twin": "that copy's own write; a migrated copy holding the value becomes a save's, dated now",
     "_reseal": "seals a row again: its own value, or the one settle_copies or _give_twin gives every copy",
-    "settle_copies": "gives every copy the winning copy's value (a real write ranks above a migrated one)",
+    "settle_copies": "gives every copy the winning copy's value, date and mark (newest real date wins)",
     "delete": "deletes the owner's other copy with it",
     "_write_install_scoped": "an install name: every copy the same value",
     "store_install_once": "an install name, refused otherwise: one row",

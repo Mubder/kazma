@@ -13,11 +13,19 @@
   Other secrets with Spaces off keep a copy per tenant, as before. Copies
   already split are settled by `kazma spaces migrate`. Saving the same
   token again through Settings, which used to be skipped as unchanged, now
-  also settles the two copies. Moving a leftover plaintext setting into the
-  vault (on read or at start, inside a stored structure too) is not a
-  save: it is written only where the vault holds no copy of that secret
-  yet, and `kazma spaces migrate` never picks a moved copy over a real
-  save, so an older token can't overwrite a newer one.
+  also settles the two copies.
+- A secret still stored as plain text in the settings (saved while the
+  vault was off, say) now moves into the vault by one rule, on read and
+  at start. The newest value wins, judged by when each copy was really
+  saved: a copy that can't be opened holds nothing, and a value saved while
+  the vault was off beats an older vault copy. The value moves only into
+  its owner's copies, and only during the owner's own work or work for no
+  one. A member reading the setting no longer moves the owner's token into
+  the member's space, and never sees the owner's plain-text value. If no
+  vault entry opens with the vault key, nothing is overwritten and a
+  warning says so. `kazma spaces migrate` and the install-key
+  consolidation keep each copy's real date. One secret that fails to move
+  at start no longer stops the others.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every

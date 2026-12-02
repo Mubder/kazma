@@ -59,21 +59,49 @@
     fixed point -- `vault_retrieve`, `cred`, `_read_vault`, `_vault_get`,
     ...; a name bound from one counts; a comparison with a constant counts
     when a secret write follows it), walked in the AST, asks it in the same
-    `and` for real (not negated, not compared with False) or is declared. A
-    plaintext migration (a leftover settings row moved on read, or at boot,
-    a structure's leaves included) is not a save:
-    `_store_config_secret(..., settle=False)` goes to
-    `SecretVault.store_migrated`, which writes only where neither the
-    caller's row nor the owner's other copy holds a value (a held value is
-    kept, a different one said at WARNING) and marks the row it writes
-    `MIGRATED`: `settle_copies` ranks a marked row below every real write
-    (its date is the day it moved), and a real write takes the mark off.
-    Every migration write is declared (`MIGRATION_WRITERS`). Two writes of
-    the same name at once (an X token refresh with Spaces off, or with no
-    tenant bound) are last-writer-wins across both rows: each is under the
-    vault's lock and in one transaction, both copies end on one of the two
-    fresh values, and no older value comes back. Accepted, not serialised
-    further.
+    `and` for real (not negated, not compared with False) or is declared.
+    Two writes of the same name at once (an X token refresh with Spaces
+    off, or with no tenant bound) are last-writer-wins across both rows:
+    each is under the vault's lock and in one transaction, both copies end
+    on one of the two fresh values, and no older value comes back. Accepted,
+    not serialised further.
+  - **A plaintext secret meets the vault: one rule** (2026-12-02). A
+    settings row, or a `kazma.yaml` value, still holding a secret as
+    plaintext moves into the vault on read and at boot. That is a
+    migration, not a save, and four review rounds each found one more
+    ordering it got wrong, so the rule is written once
+    (`security/plaintext_meets_vault.py`, applied by
+    `SecretVault.migrate_plaintext`; the settings store's one door is
+    `config_store._migrate_config_secret`):
+
+    | Question | Rule |
+    |---|---|
+    | Whose copies | An install name (`INSTALL_SCOPED_SECRETS`, or the install's kind once enforced): every row of it. A name that carries a space: that space's row. Any other: the owner's two rows (no tenant, `default`, N19). Never the calling work's space. |
+    | Who may move it | Work with no space bound, or the owner's own. Any other space, or an older-mode tenant: nothing moves, the plaintext stays, and a member's read of a space's secret answers the member's own vault read, never the owner's plaintext. |
+    | Each candidate's date | The plaintext: its settings row's `updated_at` (a YAML value or a garbled date: unknown). A save's copy: its write time. A migrated copy: the plaintext date it carried (`MIGRATED` mark). Unknown ranks lowest. |
+    | What counts | Values that open. A copy that does not open holds nothing, while another row proves the vault's key; if none opens (a wrong `KAZMA_VAULT_KEY`), nothing is written and a WARNING says so. |
+    | Who wins | The newest date; on a tie a save's copy, then a migrated copy, then the plaintext. |
+    | What is written | The winner into every copy that does not hold it (a different value, or one that does not open), or into a first copy when there is none, carrying its own date and, when it came from a plaintext, the mark. One `BEGIN IMMEDIATE` with the check. |
+    | The settings row | Becomes the pointer once the copies hold the winner; the read answers what the pointer reads. Left as plaintext when nothing moved. |
+
+    Dates are real everywhere: `settle_copies` and
+    `consolidate_install_scoped` carry the winning copy's date and mark
+    (they stamped today, so a plaintext saved in between lost); a save over
+    a migrated copy makes it a save's copy dated now, also when the value
+    is the same (`owners_copies_hold` answers False, and the install writer
+    rewrites it). The boot move takes key by key: one that fails is listed
+    as left and never stops the rest. Tests: `tests/test_plaintext_meets_vault.py`
+    enumerates every combination (plaintext absent or dated four ways; each
+    owner row absent, not opening, a save's at two dates, migrated with a
+    date or none; Spaces off for no one, the owner and another tenant;
+    enforced for the owner, a member and no one; an install name and the
+    owner's; read and boot: 2,880 cases) against four invariants (the
+    newest real value wins everywhere; nothing moves into another space;
+    nothing readable is lost; a copy that does not open never blocks a
+    working value), with f2dc415a9's rule as the control and the review's
+    six probes by name. `MIGRATION_WRITERS` there declares every call that
+    passes a `migration=` other than None or calls the migration's own
+    functions, read from git-listed files.
   - Gates: `tests/test_vault_space_scope.py` (the old read as each control),
     `tests/_vault_space_cases.py`.
 - **A space's files live in its own folder (S1-19, 2026-11-19).** Guards

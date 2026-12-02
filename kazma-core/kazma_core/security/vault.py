@@ -279,28 +279,56 @@ class SpaceSecretsRefused(ValueError):
 STORED_BY = "stored_by"
 
 #: The metadata mark of a row a plaintext migration wrote
-#: (:meth:`SecretVault.store_migrated`): its date is the day it moved, not
-#: when its value was saved, so :meth:`SecretVault.settle_copies` ranks it
-#: below every real write. A real write of the row, or of its owner's other
-#: copy, takes the mark off (the S1-33 review, 2026-12-02).
+#: (:meth:`SecretVault.migrate_plaintext`): it holds the date the plaintext
+#: carried -- its settings row's ``updated_at`` -- or "" when that is unknown.
+#: Every copy is ranked by a real date (:func:`_row_date`): a save's copy by
+#: its write time, a migrated one by this. A save of the row, or of the
+#: owner's other copy, takes the mark off (the S1-33 review, 2026-12-02).
 MIGRATED = "migrated_from_plaintext"
 
 
-def _is_migrated(metadata: Any) -> bool:
-    try:
-        return bool(json.loads(metadata or "{}").get(MIGRATED))
-    except (ValueError, AttributeError):
-        return False
-
-
-def _unmarked(metadata: Any) -> str:
-    """*metadata* without :data:`MIGRATED` (unreadable metadata: as it is)."""
+def _metadata(metadata: Any) -> dict[str, Any]:
     try:
         meta = json.loads(metadata or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _is_migrated(metadata: Any) -> bool:
+    return MIGRATED in _metadata(metadata)
+
+
+def _with_mark(metadata: Any, mark: str | None) -> str:
+    """*metadata* with the :data:`MIGRATED` mark *mark*, or without one (None)."""
+    meta = _metadata(metadata)
+    if mark is None:
         meta.pop(MIGRATED, None)
-        return json.dumps(meta)
-    except (ValueError, AttributeError):
-        return metadata
+    else:
+        meta[MIGRATED] = mark
+    return json.dumps(meta)
+
+
+def _row_date(row: Any) -> Any:
+    """The real date of a vault row: a migrated copy's plaintext date (None
+    when unknown), else its write time (``updated_at``)."""
+    from kazma_core.security.plaintext_meets_vault import instant
+
+    meta = _metadata(row["metadata"])
+    return instant(meta[MIGRATED]) if MIGRATED in meta else instant(row["updated_at"])
+
+
+def _row_rank(row: Any) -> tuple[Any, ...]:
+    """A row's place among the copies of one secret (``plaintext_meets_vault.rank``)."""
+    from kazma_core.security.plaintext_meets_vault import MIGRATED_COPY, SAVED, rank
+
+    return rank(_row_date(row), MIGRATED_COPY if _is_migrated(row["metadata"]) else SAVED)
+
+
+def _mark_of(row: Any) -> str | None:
+    """The :data:`MIGRATED` mark *row* carries, or None (a save's copy)."""
+    meta = _metadata(row["metadata"])
+    return str(meta[MIGRATED]) if MIGRATED in meta else None
 
 
 def secret_scope(name: str) -> tuple[str, str | None]:
@@ -1102,49 +1130,153 @@ class SecretVault:
                         "secret (Spaces S1-33)", name, twin or "global")
         return sid
 
-    def store_migrated(self, name: str, value: str, category: str = "config") -> bool:
-        """Move a leftover plaintext *value* of *name* into the vault: a
-        migration (``ConfigStore`` on read and at boot), not a save. True
-        when a row was written.
+    def migrate_plaintext(self, name: str, value: str, *, saved_at: Any = None,
+                          category: str = "config") -> Any:
+        """Move a plaintext *value* of *name* -- a settings row's, or
+        ``kazma.yaml``'s, saved at *saved_at* (None: unknown) -- into the
+        vault: a migration, not a save. Returns a
+        :class:`~kazma_core.security.plaintext_meets_vault.Move`: ``moved``
+        (the plaintext won and its copies hold it), ``kept`` (a vault copy
+        won), or ``skipped`` (nothing written: the plaintext stays).
 
-        A plaintext row's value may be older than the vault's: it is written
-        only where neither the row the calling work writes nor the owner's
-        other copy of it (:func:`_owners_twin`) holds a value, so an older
-        token never lands on, or beside, a newer one; a value already held is
-        kept, said at WARNING when it differs. The row it writes is marked
-        :data:`MIGRATED`: its date is the day it moved, so
-        :meth:`settle_copies` ranks it below every real write (it took the
-        newest date and handed an older token to the owner's newer copy, the
-        S1-33 review, 2026-12-02). An install name has one value everywhere,
-        written as before (:meth:`store`)."""
-        from cryptography.exceptions import InvalidTag
+        The rule is :mod:`kazma_core.security.plaintext_meets_vault`'s, once
+        (AGENTS.md section 70 (4)):
+
+        * the copies are those of the name's own owner
+          (:meth:`_plaintext_copies`): every row of an install name, the two
+          rows of the owner's space (no tenant, ``default``), or the row of
+          the space a name carries -- never the calling work's space;
+        * only work with no space bound, or the owner's own, moves it: any
+          other space (or tenant) is ``skipped``, so a member's read never
+          moves the owner's plaintext into the member's space;
+        * the newest real date wins (a copy that does not open holds
+          nothing), and the winner goes into every copy that does not hold
+          it, carrying its own date and, when it came from a plaintext, the
+          :data:`MIGRATED` mark;
+        * while no row opens with this vault's key a copy that does not open
+          is left as it is and nothing is written (``skipped``): a wrong
+          ``KAZMA_VAULT_KEY`` must not let the plaintext overwrite them all.
+
+        The check and the writes are one ``BEGIN IMMEDIATE`` transaction:
+        the server and the CLI can both migrate."""
+        from kazma_core.security.plaintext_meets_vault import (
+            PLAINTEXT,
+            SAVED,
+            Candidate,
+            Copy,
+            Move,
+            decide,
+            instant,
+        )
 
         refuse_write("vault", name)
-        install_wide, tid = self._write_target(name, None)
-        if install_wide:
-            self.store(name, value, category=category)
-            return True
-        twin = _owners_twin(name, tid)
-        scopes = [tid] if twin is _NO_TWIN else [tid, twin]
-        with self._lock:  # re-entrant: the check and the write are one step
-            marks = ",".join("?" for _ in scopes)
-            held = self._conn.execute(
-                "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE name = ? AND "
-                f"COALESCE(tenant_id, '__global__') IN ({marks})",  # noqa: S608 -- placeholders only
-                (name, *[s if s is not None else "__global__" for s in scopes])).fetchall()
-            if not held:
-                self.store(name, value, category=category, metadata={MIGRATED: True})
+        whose, scopes, create_at = self._plaintext_copies(name)
+        caller = _callers_space(None)
+        if caller is not None and caller != (_owner_space() if whose == "install" else whose):
+            logger.info("[Vault] '%s': a plaintext copy was left where it is: the work reading it is not "
+                        "its owner's (%s)", name, whose)
+            return Move("skipped", whose, ())
+        plaintext = Candidate(value, instant(saved_at), PLAINTEXT)
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            done = False
+            try:
+                copies = [Copy(row["tenant_id"], self._value_or_none(row), _row_date(row),
+                               _is_migrated(row["metadata"])) for row in self._copy_rows(name, scopes)]
+                blind = any(c.value is None for c in copies) and not any(c.value is not None for c in copies) \
+                    and not self._install_key_opens(name)
+                decision = None if blind else decide(plaintext, copies, create_at)
+                if decision is not None:
+                    winner = decision.winner
+                    mark = None if winner.kind == SAVED else (winner.date.isoformat() if winner.date else "")
+                    written_at = winner.date.isoformat() if winner.date else now
+                    for scope in decision.writes:
+                        self._put_copy(name, winner.value, scope, category, written_at, mark)
+                self._conn.execute("COMMIT")
+                done = True
+            finally:
+                if not done:
+                    self._conn.execute("ROLLBACK")
+                    self._space_keys.clear()  # a key made in the step is gone
+        if decision is None:
+            logger.warning("[Vault] '%s': its copies do not open and no other row opens with this vault's key "
+                           "(is KAZMA_VAULT_KEY right?): the plaintext copy was left where it is", name)
+            return Move("skipped", whose, ())
+        unreadable = sum(1 for c in copies if c.value is None)
+        if unreadable:
+            logger.warning("[Vault] '%s': %d copy(ies) that did not open with this vault's key now hold the "
+                           "newest value", name, unreadable)
+        if not decision.from_plaintext and decision.winner.value != value:
+            logger.warning("[Vault] '%s': a plaintext copy older than the vault's was not moved in; the vault's "
+                           "copy is kept", name)
+        return Move("moved" if decision.from_plaintext else "kept", whose, decision.writes)
+
+    def _plaintext_copies(self, name: str) -> tuple[str, list[str | None] | None, str | None]:
+        """Whose a plaintext *name* is and where its copies are:
+        ``(whose, scopes, create_at)``. *whose* is ``"install"`` or a space;
+        *scopes* the rows' tenants (None: every row of the name, the
+        install's); *create_at* the scope of the copy made when there is
+        none. An install name as :meth:`store` writes one (one value
+        everywhere); a name that carries a space, that space's row; any other
+        the owner's, whose rows are the one with no tenant and ``default``
+        (N19) -- whatever space the calling work is in."""
+        if (_enforced() and secret_scope(name)[0] == "install") or is_install_scoped_secret(name):
+            return "install", None, None
+        owner = _owner_space()
+        space = secret_scope(name)[1] or owner
+        if name.startswith(_SPACE_NAME_PREFIX):
+            return space, [None], None
+        if space == owner:
+            return owner, [None, owner], None
+        return space, [space], space
+
+    def _copy_rows(self, name: str, scopes: list[str | None] | None) -> list[Any]:
+        """The rows of *name* in *scopes* (None: every row). Caller holds the lock."""
+        query = ("SELECT id, name, tenant_id, key_id, encrypted_value, nonce, metadata, updated_at, category "
+                 "FROM secrets WHERE name = ?")
+        if scopes is None:
+            return self._conn.execute(query + " ORDER BY rowid", (name,)).fetchall()
+        marks = ",".join("?" for _ in scopes)
+        return self._conn.execute(
+            query + f" AND COALESCE(tenant_id, '__global__') IN ({marks}) ORDER BY rowid",  # noqa: S608 -- placeholders only
+            (name, *[s if s is not None else "__global__" for s in scopes])).fetchall()
+
+    def _value_or_none(self, row: Any) -> str | None:
+        """The row's value, or None when it does not open."""
+        from cryptography.exceptions import InvalidTag
+
+        try:
+            return self._open_row(row)
+        except (InvalidTag, ValueError):
+            return None
+
+    def _install_key_opens(self, name: str) -> bool:
+        """Whether a row of another name opens with the install's vault key:
+        proof the key is the right one. Caller holds the lock."""
+        for row in self._conn.execute(
+            "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets "
+            "WHERE key_id IS NULL AND name != ? ORDER BY rowid DESC LIMIT 25", (name,)
+        ).fetchall():
+            if self._value_or_none(row) is not None:
                 return True
-            differs = False
-            for row in held:
-                try:
-                    differs = differs or self._open_row(row) != value
-                except (InvalidTag, ValueError):
-                    differs = True
-        if differs:
-            logger.warning("[Vault] '%s': a leftover plaintext copy was not moved into the vault, which "
-                           "already holds this secret; the vault's copy is kept", name)
         return False
+
+    def _put_copy(self, name: str, value: str, scope: str | None, category: str,
+                  written_at: str, mark: str | None) -> None:
+        """Write the copy (*name*, *scope*) as *value*, dated *written_at*,
+        with the :data:`MIGRATED` mark *mark* (None: a save's). Caller holds
+        the lock and the open transaction."""
+        meta = _with_mark(self._stamped_metadata(name, None, scope), mark)
+        self._conn.execute(
+            "DELETE FROM secrets WHERE name = ? AND COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')",
+            (name, scope))
+        ct, nonce, key_id = self._seal(name, value, scope)
+        self._conn.execute(
+            """INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, created_at, updated_at, key_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (_secrets.token_hex(16), name, ct, nonce, category, meta, scope,
+             datetime.now(UTC).isoformat(), written_at, key_id))
 
     def _write_target(self, name: str, tenant_id: str | None) -> tuple[bool, str | None]:
         """Where :meth:`store` writes *name*: ``(True, None)`` for the
@@ -1170,28 +1302,30 @@ class SecretVault:
         value it reads back unchanged asks this too
         (``config_store._store_config_secret``): the same value saved again
         never reached :meth:`store`, so the copies stayed split (the S1-33
-        review, 2026-12-02). A write the vault would refuse is not this
+        review, 2026-12-02). And False while the row the write lands in, or
+        the other copy, is one a plaintext migration wrote
+        (:data:`MIGRATED`): a save of the same value makes it a save's copy,
+        dated now -- skipped, it kept the plaintext's older date and lost to
+        an older save at settling. A write the vault would refuse is not this
         check's to answer: True, and the write itself raises."""
-        from cryptography.exceptions import InvalidTag
-
         from kazma_core.spaces.scope import NoSpaceBound
 
         try:
             install_wide, tid = self._write_target(name, tenant_id)
         except (NoSpaceBound, VaultScopeError):
             return True
-        twin = _NO_TWIN if install_wide else _owners_twin(name, tid)
-        if twin is _NO_TWIN:
+        if install_wide:
             return True
+        twin = _owners_twin(name, tid)
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE name = ? AND "
-                "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')", (name, twin)).fetchall()
-            for row in rows:
-                try:
-                    if self._open_row(row) != value:
-                        return False
-                except (InvalidTag, ValueError):  # a copy that does not open takes the value
+            own = self._copy_rows(name, [tid])
+            if any(_is_migrated(row["metadata"]) for row in own):
+                return False
+            if twin is _NO_TWIN:
+                return True
+            for row in self._copy_rows(name, [twin]):
+                # A copy that does not open, or a migrated one, takes the value too.
+                if _is_migrated(row["metadata"]) or self._value_or_none(row) != value:
                     return False
         return True
 
@@ -1200,30 +1334,20 @@ class SecretVault:
         :func:`_owners_twin`) *value*, when it holds another one. A copy that
         is not there is not made. Its row, category and record of who stored
         it stay; it is sealed as every owner's row is, with the install's
-        vault key. True when it changed. Caller holds the lock and the open
-        transaction of the write."""
-        from cryptography.exceptions import InvalidTag
-
-        rows = self._conn.execute(
-            "SELECT id, name, tenant_id, key_id, encrypted_value, nonce, metadata FROM secrets WHERE name = ? AND "
-            "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__') ORDER BY rowid",
-            (name, twin)).fetchall()
-        # A migrated copy now holds a value a real write gave it: no longer migrated.
-        self._conn.executemany("UPDATE secrets SET metadata = ? WHERE id = ?",
-                               [(_unmarked(r["metadata"]), r["id"]) for r in rows if _is_migrated(r["metadata"])])
-        stale = []
-        for row in rows:
-            try:
-                if self._open_row(row) == value:
-                    continue
-            except (InvalidTag, ValueError):  # a copy that does not open takes the value too
-                pass
-            stale.append(row)
-        if not stale:
-            return False
-        self._reseal("", stale, None, value=value)
-        self._conn.executemany("UPDATE secrets SET updated_at = ? WHERE id = ?", [(now, r["id"]) for r in stale])
-        return True
+        vault key. True when it changed. A copy a plaintext migration wrote
+        (:data:`MIGRATED`) holding the same value becomes a save's copy,
+        dated *now*: it holds what a save wrote. Caller holds the lock and
+        the open transaction of the write."""
+        rows = self._copy_rows(name, [twin])
+        # A copy that does not open takes the value too.
+        stale = [row for row in rows if self._value_or_none(row) != value]
+        stale_ids = {row["id"] for row in stale}
+        restamped = [row for row in rows if row["id"] in stale_ids or _is_migrated(row["metadata"])]
+        if stale:
+            self._reseal("", stale, None, value=value)
+        self._conn.executemany("UPDATE secrets SET updated_at = ?, metadata = ? WHERE id = ?",
+                               [(now, _with_mark(r["metadata"], None), r["id"]) for r in restamped])
+        return bool(stale)
 
     def _stamped_metadata(self, name: str, metadata: dict[str, Any] | None, tenant: str | None) -> str:
         """*metadata* as stored, with who stored a space's secret
@@ -1428,34 +1552,41 @@ class SecretVault:
 
     def _write_install_scoped(
         self, name: str, value: str, category: str, metadata: dict[str, Any] | None,
+        *, stamp: tuple[str, str | None] | None = None,
     ) -> tuple[int, str]:
-        """(rows written, id of the global row) -- see :meth:`store_install_scoped`."""
-        from cryptography.exceptions import InvalidTag
+        """(rows written, id of the global row) -- see :meth:`store_install_scoped`.
 
+        A save (*stamp* None) dates what it writes now, and rewrites a copy
+        a plaintext migration wrote (:data:`MIGRATED`) even when it holds the
+        same value: it holds a save's value from now on. *stamp* --
+        ``(updated_at, mark)`` -- is a copy's own date and mark carried to
+        the others (:meth:`consolidate_install_scoped`): a copy brought into
+        line today is not a save made today."""
         with self._lock:
-            meta = self._stamped_metadata(name, metadata, None)
+            meta = _with_mark(self._stamped_metadata(name, metadata, None), stamp[1] if stamp else None)
             rows = self._conn.execute(
-                "SELECT id, name, tenant_id, key_id, encrypted_value, nonce FROM secrets "
+                "SELECT id, name, tenant_id, key_id, encrypted_value, nonce, metadata FROM secrets "
                 "WHERE name = ? ORDER BY rowid DESC",
                 (name,),
             ).fetchall()
             newest: dict[str | None, str | None] = {}
             ids: dict[str | None, str] = {}
+            marked: set[str | None] = set()
             for row in rows:
                 if row["tenant_id"] in newest:
                     continue
                 ids[row["tenant_id"]] = row["id"]
-                try:
-                    newest[row["tenant_id"]] = self._open_row(row)
-                except (InvalidTag, ValueError):
-                    newest[row["tenant_id"]] = None  # unreadable: rewrite it
+                newest[row["tenant_id"]] = self._value_or_none(row)  # unreadable: rewrite it
+                if _is_migrated(row["metadata"]):
+                    marked.add(row["tenant_id"])
             scopes = [None, *sorted(t for t in newest if t is not None)]
-            stale = [s for s in scopes if s not in newest or newest[s] != value]
+            stale = [s for s in scopes if s not in newest or newest[s] != value
+                     or (stamp is None and s in marked)]
             if None not in stale and json.loads(meta).get(STORED_BY, "") != self._stored_by(name, None)[1]:
                 stale.append(None)  # connected again by another person: theirs from now on
             if not stale:
                 return 0, ids[None]
-            now = datetime.now(UTC).isoformat()
+            now = stamp[0] if stamp else datetime.now(UTC).isoformat()
             self._conn.execute("BEGIN")
             committed = False
             try:
@@ -1470,7 +1601,8 @@ class SecretVault:
                     self._conn.execute(
                         """INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, created_at, updated_at, key_id)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (ids[scope], name, ct, nonce, category, meta, scope, now, now, key_id),
+                        (ids[scope], name, ct, nonce, category, meta, scope,
+                         datetime.now(UTC).isoformat(), now, key_id),
                     )
                 self._conn.execute("COMMIT")
                 committed = True
@@ -1495,16 +1627,17 @@ class SecretVault:
         configured one. Mail tokens gained stray tenant copies the same way.
 
         For each install-scoped name with a tenant-scoped row, the winning copy
-        (per :data:`INSTALL_SCOPED_SECRETS`: the NEWEST in any scope, or the
-        GLOBAL one when there is one) is stored at install scope with
-        :meth:`store_install_scoped`. Returns the names changed. Idempotent:
-        once every copy agrees there is nothing to do.
+        (per :data:`INSTALL_SCOPED_SECRETS`: the NEWEST in any scope by its
+        real date -- :func:`_row_rank` -- or the GLOBAL one when there is one)
+        is stored at install scope, carrying its own date and mark. Returns
+        the names changed. Idempotent: once every copy agrees there is
+        nothing to do.
         """
         from cryptography.exceptions import InvalidTag
 
         with self._lock:
             rows = self._conn.execute(
-                "SELECT rowid, name, tenant_id, category, updated_at, "
+                "SELECT rowid, name, tenant_id, category, updated_at, metadata, "
                 "key_id, encrypted_value, nonce FROM secrets"
             ).fetchall()
         by_name: dict[str, list[Any]] = {}
@@ -1518,7 +1651,7 @@ class SecretVault:
             pool = group
             if _install_scope_rule(name) == "global":
                 pool = [r for r in group if r["tenant_id"] is None] or group
-            latest = max(pool, key=lambda r: (r["updated_at"] or "", r["rowid"]))
+            latest = max(pool, key=lambda r: (_row_rank(r), r["rowid"]))
             try:
                 value = self._open_row(latest)
             except (InvalidTag, ValueError):
@@ -1529,7 +1662,10 @@ class SecretVault:
                     name,
                 )
                 continue
-            if self.store_install_scoped(name, value, category=latest["category"] or "config"):
+            refuse_write("vault", name)
+            written, _id = self._write_install_scoped(name, value, latest["category"] or "config", None,
+                                                      stamp=(latest["updated_at"], _mark_of(latest)))
+            if written:
                 changed.append(name)
         if changed:
             logger.info(
@@ -1791,15 +1927,14 @@ class SecretVault:
 
     @staticmethod
     def _winning_copy(name: str, whose: str, rows: list[Any]) -> Any:
-        """The copy the others take: the newest real write, or the global one
-        for the install's names whose rule says so (as
-        ``consolidate_install_scoped``). A copy a plaintext migration wrote
-        (:data:`MIGRATED`) ranks below every real write whatever its date:
-        that date is the day it moved, not when its value was saved."""
+        """The copy the others take: the one with the newest real date
+        (:func:`_row_rank`: a save's write time, a migrated copy's plaintext
+        date, unknown lowest), or the global one for the install's names
+        whose rule says so (as ``consolidate_install_scoped``)."""
         pool = rows
         if whose == "install" and _install_scope_rule(name) == "global":
             pool = [r for r in rows if r["tenant_id"] is None] or rows
-        return max(pool, key=lambda r: (not _is_migrated(r["metadata"]), r["updated_at"] or "", r["n"]))
+        return max(pool, key=lambda r: (_row_rank(r), r["n"]))
 
     def _digests(self, rows: list[Any]) -> list[str | None]:
         """One digest per row (None: the row does not open). Never a value."""
@@ -1861,7 +1996,6 @@ class SecretVault:
             self._conn.execute("BEGIN IMMEDIATE")
             done = False
             try:
-                now = datetime.now(UTC).isoformat()
                 for (name, whose), rows in sorted(self._copy_groups().items()):
                     if len(rows) < 2 or len(set(self._digests(rows))) < 2:
                         continue
@@ -1878,9 +2012,11 @@ class SecretVault:
                             continue
                         space = sealing_space(name, row["tenant_id"]) or ""
                         self._reseal(space, [row], row["key_id"], value=value)
-                        meta = row["metadata"] if _is_migrated(winner["metadata"]) else _unmarked(row["metadata"])
+                        # The winner's value with its real date and mark: a
+                        # copy settled today is not a save made today.
                         self._conn.execute(
-                            "UPDATE secrets SET updated_at = ?, metadata = ? WHERE id = ?", (now, meta, row["id"]))
+                            "UPDATE secrets SET updated_at = ?, metadata = ? WHERE id = ?",
+                            (winner["updated_at"], _with_mark(row["metadata"], _mark_of(winner)), row["id"]))
                     settled.append(name)
                 self._conn.execute("COMMIT")
                 done = True
