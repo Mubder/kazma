@@ -2821,6 +2821,10 @@
       html += '<optgroup label="' + escapeHtml(g.label) + '">';
       g.models.forEach(function(o) {
         var label = o.model + (o.ref === _modelOptions.default ? ' · ' + ti('model_default_mark', 'default') : '');
+        // The default kept although its provider's location does not serve
+        // it (models/options.py `served`): listed, so the picker is not
+        // blank, and said.
+        if (o.served === false) label += ' · ' + ti('model_not_served_mark', "not served at this provider's location");
         html += '<option value="' + escapeHtml(o.ref) + '">' + escapeHtml(label) + '</option>';
       });
       html += '</optgroup>';

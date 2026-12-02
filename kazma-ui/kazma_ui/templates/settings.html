@@ -381,7 +381,7 @@
                                 <template x-for="g in modelDetailGroups()" :key="'dg-' + g.provider">
                                     <optgroup :label="g.label">
                                         <template x-for="m in g.models" :key="'d-' + m.ref">
-                                            <option :value="m.ref" x-text="m.model" :selected="m.ref === defaultModelRef"></option>
+                                            <option :value="m.ref" x-text="modelOptionLabel(m)" :selected="m.ref === defaultModelRef"></option>
                                         </template>
                                     </optgroup>
                                 </template>

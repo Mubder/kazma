@@ -481,7 +481,12 @@ export function sidebarComponent() {
                         byProvider[o.provider] = { label: o.provider_label || o.provider, models: [] };
                         groups.push(byProvider[o.provider]);
                     }
-                    byProvider[o.provider].models.push({ ref: o.ref, model: o.model });
+                    // The default kept although its provider's location does
+                    // not serve it (models/options.py `served`) is marked.
+                    const mark = o.served === false && typeof window.kazmaT === 'function'
+                        ? ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location")
+                        : '';
+                    byProvider[o.provider].models.push({ ref: o.ref, model: o.model, label: o.model + mark });
                 });
                 this.modelOptions = groups;
                 if (data && data.default) {

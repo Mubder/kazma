@@ -35,6 +35,8 @@ class UniversalModelRegistry:
         seen: set[str] = set()
         try:
             from kazma_core.model_registry import get_model_registry
+            from kazma_core.providers import row_serves
+
             registry = get_model_registry()
 
             # 1. Saved model profiles (highest priority)
@@ -66,7 +68,10 @@ class UniversalModelRegistry:
                 if visible:
                     p_models = visible
                 elif discovered or manual:
-                    p_models = list(dict.fromkeys(discovered + manual))
+                    # Only what the row's location serves (providers.row_serves:
+                    # no 3.x model of a regional Google Agent Platform row, no
+                    # retired one), as get_visible_models filters the chosen.
+                    p_models = [m for m in dict.fromkeys(discovered + manual) if row_serves(provider, str(m))]
                 else:
                     p_models = []
 

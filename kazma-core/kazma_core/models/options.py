@@ -19,24 +19,50 @@ __all__ = ["model_options"]
 
 def _offered(registry: Any, row: dict[str, Any]) -> list[str]:
     """A provider's chat models: those the owner picked, else every model it
-    lists or found."""
+    lists or found, each one its location serves
+    (:func:`kazma_core.providers.row_serves`: a Google Agent Platform row in
+    one region offers no 3.x model, and none offers a retired one)."""
     from kazma_core.models.modality import chat_models
+    from kazma_core.providers import row_serves
 
     name = str(row.get("name") or "")
     visible = registry.get_visible_models(name) or []
     if visible:
         return chat_models(visible)
     found = registry.get_discovered_models(name) or []
-    return chat_models([*(row.get("models") or []), *found])
+    return chat_models([m for m in [*(row.get("models") or []), *found] if row_serves(row, str(m))])
+
+
+def _active_not_served(registry: Any, row: dict[str, Any], offered: list[str]) -> str:
+    """The active model when it is *row*'s, is not in *offered*, and the
+    row's location does not serve it; else "".
+
+    Chat still sends it (the default is what the owner chose), so the
+    picker lists it, marked, rather than showing an empty choice: a Google
+    Agent Platform row moved to ``us-central1`` with ``gemini-3.8-flash``
+    active left every picker blank (review of 4aaef44d1)."""
+    from kazma_core.providers import row_serves
+
+    name = str(row.get("name") or "")
+    owned = getattr(registry, "_active_model_if_owned_by", None)
+    active = str(owned(name) if callable(owned) else "").strip()
+    if not active or active in offered or row_serves(row, active):
+        return ""
+    return active
 
 
 def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     """``{"default": ref, "options": [...]}``. Each option: ``ref``,
-    ``provider``, ``provider_label``, ``model``, ``local``, and (with
-    *details*) ``context_window``, ``vision``, ``tools``, ``priced``.
+    ``provider``, ``provider_label``, ``model``, ``local``, ``served``, and
+    (with *details*) ``context_window``, ``vision``, ``tools``, ``priced``.
     Only providers that can answer a chat are offered: switched on, not a
-    speech service, with what their sign-in needs. Blocking (settings and
-    the vault): off the event loop."""
+    speech service, with what their sign-in needs.
+
+    ``served`` is False for one option only: the active model of a row
+    whose location does not serve it (:func:`_active_not_served`), listed
+    so the picker shows the default, and marked by every page that words
+    it ("not served at this location"). Blocking (settings and the vault):
+    off the event loop."""
     from kazma_core.model_details import details_for
     from kazma_core.model_refs import format_ref
     from kazma_core.models.modality import row_is_speech
@@ -55,10 +81,13 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
             continue
         preset = str(row.get("preset") or "").strip().lower()
         local = is_local_preset(preset or name) or url_is_local(str(row.get("base_url") or ""))
-        for model in _offered(registry, row):
+        offered = _offered(registry, row)
+        unserved = _active_not_served(registry, row, offered)
+        for model in [*offered, *([unserved] if unserved else [])]:
             option: dict[str, Any] = {
                 "ref": format_ref(name, model), "provider": name,
                 "provider_label": str(row.get("display_name") or name), "model": model, "local": local,
+                "served": model != unserved,
             }
             if details:
                 known = details_for(name, model, preset=preset, store=getattr(registry, "_config_store", None))

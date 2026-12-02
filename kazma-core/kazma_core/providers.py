@@ -54,6 +54,7 @@ __all__ = [
     "catalog",
     "default_location",
     "default_model_for",
+    "default_model_for_row",
     "env_key_for",
     "get_base_url",
     "get_preset",
@@ -403,6 +404,19 @@ def vertex_key_needs_global(model: str) -> bool:
     return any(google_model_id(m) == wanted and not regional for m, regional in AGENT_PLATFORM_MODELS)
 
 
+def default_model_for_row(entry: Mapping[str, Any] | None, name: str = "") -> str:
+    """The default model for a provider row: for a Google Agent Platform
+    row, the first starter its location serves
+    (:func:`vertex_key_default_model`); else :func:`default_model_for` of
+    *name* (or the row's own). The preset's default, ``gemini-3.1-flash-lite``,
+    answers at ``global`` alone: a row in one region handed it got a 404
+    (review of 4aaef44d1)."""
+    row = entry or {}
+    if is_vertex_key(row):
+        return vertex_key_default_model(str(row.get("location") or "") or default_location(row))
+    return default_model_for(str(name or row.get("name") or ""))
+
+
 def default_location(entry: Mapping[str, Any]) -> str:
     """The location a row without one is called at: ``global`` for a Google
     Agent Platform row (its preset's default), ``us-central1`` for Vertex AI
@@ -467,6 +481,11 @@ def vertex_key_from_environment() -> tuple[str, str, str]:
     loop over every provider, a sweep), read empty strings: a Google Agent
     Platform row never makes such work fail, and never lends it the
     owner's values. In-memory reads only.
+
+    A provider row's call takes the key and project from here, never the
+    location (:func:`vertex_key_call`: the row's own, ``global`` when
+    blank). The location is for the bench scripts' ``--provider
+    vertex-key``, which have no row.
     """
     from kazma_core.spaces.connected_accounts import owners_environment
     from kazma_core.spaces.scope import NoSpaceBound
@@ -509,8 +528,7 @@ class VertexKeyCall:
     """What one call to a Google Agent Platform row sends.
 
     ``from_environment`` names the fields the owner's ``VERTEX_*`` filled
-    (``api_key``, ``project_id``, ``location``); empty when the row had
-    them all. ``environment_print`` is a short digest of those values, for
+    (``api_key``, ``project_id``); empty when the row had them both. ``environment_print`` is a short digest of those values, for
     keeping a client built with them apart from one built without
     (never the values themselves).
     """
@@ -527,8 +545,9 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
     """The key, project, location and address a call to *entry* uses.
 
     *api_key* is the key the caller resolved (a typed one, the row's current
-    one); else the row's. A blank is filled from the owner's environment
-    (:func:`vertex_key_from_environment`: the owner's space only). The key
+    one); else the row's. A blank key or project is filled from the owner's
+    environment (:func:`vertex_key_from_environment`: the owner's space
+    only); the location is always the row's, ``global`` when blank. The key
     the caller passed counts as the environment's when the row holds none
     and it is ``VERTEX_API_KEY`` itself (the registry resolved it there).
     Reads only: *entry* is never changed.
@@ -536,7 +555,7 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
     import hashlib
 
     row = entry or {}
-    env_key, env_project, env_location = vertex_key_from_environment()
+    env_key, env_project, _env_location = vertex_key_from_environment()
     row_key = str(row.get("api_key") or "").strip()
     row_holds_key = bool(row_key or row.get("api_keys"))
     key = str(api_key or "").strip() or row_key
@@ -551,12 +570,12 @@ def vertex_key_call(entry: Mapping[str, Any] | None, api_key: str = "") -> Verte
         project = env_project
         used.append("project_id")
         taken.append(env_project)
-    location = str(row.get("location") or "").strip()
-    if not location and env_location:
-        location = env_location
-        used.append("location")
-        taken.append(env_location)
-    location = location or "global"
+    # The row's own location, else global: what the save writes
+    # (:func:`prepare_vertex_key_entry`) and what Settings shows. Never
+    # ``VERTEX_LOCATION``: every row is saved or read with a location, so a
+    # call filled from it was one a check of the same values could not make
+    # (review of 4aaef44d1). The bench scripts still read it.
+    location = str(row.get("location") or "").strip() or "global"
     stamp = ""
     if taken:
         stamp = hashlib.sha256("\x00".join([*used, *taken]).encode("utf-8")).hexdigest()[:16]

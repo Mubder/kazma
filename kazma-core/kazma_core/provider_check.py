@@ -426,25 +426,32 @@ def _vertex_model_missing(model: str, location: str, at_global: str) -> tuple[st
 
 
 async def _vertex_model_at_global(entry: dict[str, Any], model: str, kwargs: dict[str, Any],
-                                  timeout: float) -> str:
+                                  timeout: float, *, api_key: str, project: str) -> str:
     """One more short message to *model* at ``global``, for a check that got
     a 404 in one region: ``answered``, ``not_found`` or ``failed``.
 
     *entry* is read, never written: the copy sent has ``location`` set to
-    ``global`` and nothing else changed (the same key and project, built by
-    the same ``build_client``). Whatever the answer, the row keeps its
-    location and model.
+    ``global`` and nothing else changed, built by the same ``build_client``
+    with the key the first call sent (*api_key*) and the global address of
+    its project. Whatever the answer, the row keeps its location and model.
+
+    A stored key is bound to its address, and the check's *entry* may carry
+    none (the saved row's Test): built from the entry with no address, the
+    config read as a local server's, the key became ``not-needed``, and
+    every retry through Settings answered "could not be checked" (review
+    of 4aaef44d1).
     """
     import httpx
 
     from kazma_core.bounded_cancel import wait_for_bounded
     from kazma_core.llm_provider import LLMConfig, LLMError
     from kazma_core.provider_adapters import build_client
+    from kazma_core.providers import vertex_key_base_url
     from kazma_core.retry import _extract_http_status_code
 
     there = {**entry, "location": "global"}
     config = LLMConfig.from_dict({
-        "base_url": "", "api_key": str(entry.get("api_key") or ""), "model": model,
+        "base_url": vertex_key_base_url(project, "global"), "api_key": api_key, "model": model,
         "extra_headers": entry.get("secret_headers") or {},
     })
     client = await asyncio.to_thread(build_client, str(entry["name"]), config, there)
@@ -455,10 +462,17 @@ async def _vertex_model_at_global(entry: dict[str, Any], model: str, kwargs: dic
             what="provider check at global",
         )
     except TimeoutError:
+        logger.warning("[provider-check] the same model at global did not answer within %ss", int(timeout))
         return "failed"
     except (LLMError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
         status = _extract_http_status_code(exc if isinstance(exc, Exception) else Exception(str(exc)))
-        return "not_found" if status == 404 else "failed"
+        if status == 404:
+            return "not_found"
+        # The answer says it could not be checked; the log says why (the
+        # kind and status only: the text may hold Google's echo of the key).
+        logger.warning("[provider-check] the same model at global failed: %s (HTTP %s)",
+                       type(exc).__name__, status)
+        return "failed"
     finally:
         closer = getattr(client, "close", None)
         if callable(closer):
@@ -605,7 +619,10 @@ async def check_model(
     # never written into *entry*). build_client builds the same address.
     vertex = vertex_key_call(entry, api_key=str(entry.get("api_key") or "")) if is_vertex_key(entry) else None
     config = LLMConfig.from_dict({
-        "base_url": str(entry.get("base_url") or ""),
+        # An Agent Platform row's address is the one built from its project
+        # and location: with none, the config read as a local server's and
+        # its key became "not-needed" (review of 4aaef44d1).
+        "base_url": (vertex.base_url if vertex is not None else "") or str(entry.get("base_url") or ""),
         "api_key": str(entry.get("api_key") or ""),
         "model": model,
         # The row's own settings, as chat sends them (providers stage 2).
@@ -656,7 +673,12 @@ async def check_model(
                 # A 404 in one region: the model is either not served there
                 # or not served at all. The same model at global, once, says
                 # which; the row keeps its location and model either way.
-                found = await _vertex_model_at_global(entry, model, kwargs, timeout)
+                # The key this call sent (typed, stored or the owner's, as
+                # resolved for it): the try at global sends it too.
+                sent_key = str(getattr(client, "_direct_api_key", "")
+                               or getattr(getattr(client, "config", None), "api_key", "") or "")
+                found = await _vertex_model_at_global(
+                    entry, model, kwargs, timeout, api_key=sent_key, project=vertex.project_id)
                 failed["global_check"] = found
                 failed["error_code"], failed["error"] = _vertex_model_missing(model, vertex.location, found)
         return failed

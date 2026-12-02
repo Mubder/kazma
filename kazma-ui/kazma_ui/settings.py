@@ -558,7 +558,7 @@ class SettingsRouterBuilder:
                                     store=config_store)
                 rows.append({
                     "ref": o["ref"], "provider": o["provider"], "provider_label": o["provider_label"], "model": o["model"],
-                    "local": o["local"], **known.as_dict(),
+                    "local": o["local"], "served": o.get("served", True), **known.as_dict(),
                     "override": overrides.get(o["ref"].lower()) or overrides.get(o["model"].lower()) or {},
                     # Calls in the last 30 days: the card lists these first,
                     # with the default and the models you changed.

@@ -2128,6 +2128,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُبدَّل النموذج: {error}",
         "en": "Model not switched: {error}",
     },
+    "common.ui.model_not_served_here": {
+        "ar": "لا يُقدَّم في موقع هذا المزوّد",
+        "en": "not served at this provider's location",
+    },
     "common.ui.st_install_started": {
         "ar": "بدأ تثبيت sentence-transformers في الخلفية",
         "en": "Installation of sentence-transformers started asynchronously",

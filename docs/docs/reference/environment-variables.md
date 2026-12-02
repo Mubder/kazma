@@ -675,13 +675,13 @@ Which remotes `kazma update` trusts at all is `KAZMA_UPDATE_REMOTE_ALLOWLIST`, i
 
 ## Google Agent Platform
 
-The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill what a Google Agent Platform provider row leaves blank. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
+The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill a key or project a Google Agent Platform provider row leaves blank. A row is always called at its own location (`global` unless a region was chosen), so `VERTEX_LOCATION` is read only by the benchmark scripts' `--provider vertex-key`, which have no row. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
 
 | Variable | Purpose |
 |----------|---------|
 | `VERTEX_API_KEY` | API key for Google Agent Platform (Vertex AI), billed to the owner's Google Cloud credits. |
 | `VERTEX_PROJECT_ID` | Google Cloud project the key is billed to. The address is built from this and the location. |
-| `VERTEX_LOCATION` | Location in that address. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
+| `VERTEX_LOCATION` | Location in the benchmark scripts' address (`--provider vertex-key`); a provider row uses its own. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
 
 ---
 

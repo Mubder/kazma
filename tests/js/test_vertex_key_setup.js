@@ -19,6 +19,8 @@ const CATALOG = {
     "{model} is not served at {location}, but it answered at global. Set the location to global, or choose another model.",
   "settings.provider_check.agent_model_nowhere":
     "Google does not serve {model} at {location} or at global (HTTP 404). It may be retired or misspelled: choose another model.",
+  // The Arabic words, so a label read from the catalog is told from the English fallback.
+  "common.ui.model_not_served_here": "لا يُقدَّم",
 };
 const sandbox = {
   console, URL,
@@ -92,6 +94,15 @@ ok("the guided setup fills {model}", setupWords.indexOf("google/gemini-3.8-flash
 // checks above read the value the page passed, not the catalog's text.
 const bare = hub.providerCheckError(Object.assign({}, result, { location: "" }), null);
 ok("control: an answer with no location leaves nothing to fill", bare.indexOf("us-central1") === -1, bare);
+
+// ── The default kept although its location does not serve it is marked ──
+const kept = hub.modelOptionLabel({ model: "google/gemini-3.8-flash", served: false });
+ok("the Settings list marks a default its location does not serve",
+  kept.indexOf("google/gemini-3.8-flash") === 0 && kept.indexOf(CATALOG["common.ui.model_not_served_here"]) !== -1, kept);
+ok("control: a served model is its name alone",
+  hub.modelOptionLabel({ model: "google/gemini-2.5-pro", served: true }) === "google/gemini-2.5-pro");
+ok("control: a row from before `served` existed is its name alone",
+  hub.modelOptionLabel({ model: "deepseek-chat" }) === "deepseek-chat");
 
 if (fail) { console.error(fail + " failed"); process.exit(1); }
 console.log("all passed");
