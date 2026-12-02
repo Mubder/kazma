@@ -14,11 +14,15 @@ follow-ups, H4):
   cadence (the server);
 - on every maintenance pass (``worker_bootstrap._MAINTENANCE_SWEEPS``).
 
-What counts: a tracked file of the install's code that git sees modified,
-deleted or replaced, a file added under its code folders (git's own
-``.gitignore`` aside), and a folder a test or lint run leaves at its top
-(``.pytest_cache``, ``.ruff_cache``, ...). Git is asked without taking its
-index lock and with no fsmonitor. The server's environment (``.venv``) is not
+What counts: a file of the install's code whose bytes are not HEAD's blob
+(hashed here: git's own view can be hidden by an exclude, a skip-worktree flag
+or a clean filter, and a filter would run its command in the server), a file
+under its code folders HEAD does not hold (HEAD's own ``.gitignore`` aside), a
+module or package at its top git does not track, a folder a test or lint run
+leaves there (``.pytest_cache``, ``.ruff_cache``, ...), and a file of the base
+interpreter's tree that changed since this process first looked. Git is
+asked only what HEAD holds, with no global or system configuration, no
+index lock and no fsmonitor. The server's environment (``.venv``) is not
 compared.
 
 A change is one alert (``install.changed``, its words in the catalog in both
@@ -31,6 +35,7 @@ it is the owner's call.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import shutil
 import subprocess
@@ -65,13 +70,28 @@ _since = 0.0
 _cadence_seen = False
 _scheduled = False
 _last_check = 0.0
+#: path -> ((size, mtime_ns, blob id), differs): a file not read again while unchanged.
+_hashes: dict[str, tuple[tuple[int, int, str], bool]] = {}
+#: The base interpreter's files as first seen: relative path -> ((size, mtime_ns), sha256).
+_interpreter_seen: dict[str, tuple[tuple[int, int], str]] | None = None
 
 
 def _install_changes() -> list[str] | None:
     """The install's code files that differ from its commit, relative to the
     checkout, sorted; [] for none; None when it cannot be told (no checkout,
-    no git, git failed). Blocking: async callers use ``asyncio.to_thread``."""
-    from kazma_core.store_registry import INSTALL_CODE_ENTRIES, install_checkout_root
+    no git, git failed). Blocking: async callers use ``asyncio.to_thread``.
+
+    Git's own view is not trusted: a global or repository exclude, a
+    skip-worktree flag or a clean filter can hide a change from
+    ``git status``, and a filter would run its command in this process. So
+    git only lists what HEAD holds (``ls-tree``, with no global or system
+    configuration) and this module hashes the files itself; the only ignore
+    rules are HEAD's own ``.gitignore``."""
+    from kazma_core.store_registry import (
+        IMPORTABLE_SUFFIXES,
+        INSTALL_CODE_ENTRIES,
+        install_checkout_root,
+    )
 
     checkout = install_checkout_root()
     if checkout is None or not (checkout / ".git").exists():
@@ -80,50 +100,177 @@ def _install_changes() -> list[str] | None:
     if git is None:
         logger.warning("[install_drift] git is not on PATH; changes to the install cannot be seen")
         return None
+    env = _git_env()
+    tracked = _tracked(git, checkout, env)
+    if tracked is None:
+        return None
+    entries = {n.lower() for n in INSTALL_CODE_ENTRIES} - {".git", ".venv"}
     found = {name for name in LEFT_BY_RUNS if (checkout / name).exists()}
-    entries = sorted(n for n in INSTALL_CODE_ENTRIES
-                     if n not in LEFT_BY_RUNS and n not in (".git", ".venv")
-                     and (checkout / n).exists())
-    if entries:
-        listed = _git_status(git, checkout, entries)
-        if listed is None:
-            return None
-        found.update(listed)
+    for path, sha in tracked.items():
+        if path.split("/", 1)[0].lower() in entries and _differs(checkout / path, sha):
+            found.add(path)
+    folders = sorted(n for n in INSTALL_CODE_ENTRIES
+                     if n.lower() in entries and n not in LEFT_BY_RUNS and (checkout / n).is_dir())
+    added = _untracked(git, checkout, env, folders, tracked)
+    if added is None:
+        return None
+    found.update(added)
+    top = {p.split("/", 1)[0] for p in tracked}
+    for entry in checkout.iterdir():
+        if entry.name in top:
+            continue
+        if (entry.is_file() and entry.name.lower().endswith(IMPORTABLE_SUFFIXES)) or (
+                entry.is_dir() and (entry / "__init__.py").is_file()):
+            found.add(entry.name)
+    found.update(_interpreter_changes())
     return sorted(found)
 
 
-def _git_status(git: str, checkout: Path, entries: list[str]) -> list[str] | None:
+def _git_env() -> dict[str, str]:
+    """git with no global or system configuration, no lock, no pager."""
+    import os
+
     from kazma_core.security.child_env import tool_child_env
 
-    env = tool_child_env({"GIT_OPTIONAL_LOCKS": "0"})
+    return tool_child_env({"GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_GLOBAL": os.devnull,
+                           "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+                           "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"})
+
+
+def _git(git: str, checkout: Path, env: dict[str, str], *args: str) -> bytes | None:
     try:
         done = subprocess.run(  # nosec B603 - fixed argv, no shell
             [git, "-C", str(checkout), "--no-optional-locks", "-c", "core.fsmonitor=false",
-             "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z",
-             "--untracked-files=all", "--", *entries],
+             "-c", "core.quotepath=false", *args],
             capture_output=True, timeout=120, check=False, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.warning("[install_drift] git status could not run: %s", type(exc).__name__)
+        logger.warning("[install_drift] git %s could not run: %s", args[0], type(exc).__name__)
         return None
     if done.returncode != 0:
-        logger.warning("[install_drift] git status failed (exit %s)", done.returncode)
+        logger.warning("[install_drift] git %s failed (exit %s)", args[0], done.returncode)
         return None
-    found: list[str] = []
-    parts = done.stdout.decode("utf-8", errors="replace").split("\0")
-    index = 0
-    while index < len(parts):
-        part = parts[index]
-        index += 1
-        if len(part) < 4:
-            continue
-        found.append(part[3:])
-        if part[0] in "RC":  # a rename's or a copy's first name follows
-            if index < len(parts) and parts[index]:
-                found.append(parts[index])
-            index += 1
+    return done.stdout
+
+
+def _tracked(git: str, checkout: Path, env: dict[str, str]) -> dict[str, str] | None:
+    """Every file HEAD holds and its blob's id (submodules aside)."""
+    out = _git(git, checkout, env, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
+    if out is None:
+        return None
+    tracked: dict[str, str] = {}
+    for record in out.decode("utf-8", errors="replace").split("\0"):
+        meta, _, path = record.partition("\t")
+        fields = meta.split()
+        if len(fields) == 3 and fields[1] == "blob" and path:
+            tracked[path] = fields[2]
+    return tracked
+
+
+def _blob_id(data: bytes, length: int) -> str:
+    algorithm = "sha256" if length == 64 else "sha1"
+    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data,
+                       usedforsecurity=False).hexdigest()
+
+
+def _differs(file: Path, sha: str) -> bool:
+    """Whether *file* is not HEAD's blob *sha*: missing, or its bytes (with
+    Windows line endings folded, as the checkout writes them) hash to
+    another blob. A file whose size and time are as last seen is not read
+    again."""
+    import os
+
+    try:
+        st = os.lstat(file)
+    except OSError:
+        return True
+    key = (st.st_size, st.st_mtime_ns, sha)
+    cached = _hashes.get(str(file))
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        data = os.readlink(file).encode("utf-8") if file.is_symlink() else file.read_bytes()
+    except OSError:
+        return True
+    differs = sha not in (_blob_id(data, len(sha)), _blob_id(data.replace(b"\r\n", b"\n"), len(sha)))
+    _hashes[str(file)] = (key, differs)
+    return differs
+
+
+def _untracked(git: str, checkout: Path, env: dict[str, str], folders: list[str],
+               tracked: dict[str, str]) -> set[str] | None:
+    """Files under the code folders HEAD does not hold, HEAD's own
+    ``.gitignore`` aside: untracked ones, and any the index holds that HEAD
+    does not."""
+    import os
+    import tempfile
+
+    if not folders:
+        return set()
+    rules = _git(git, checkout, env, "show", "HEAD:.gitignore") if ".gitignore" in tracked else b""
+    handle, name = tempfile.mkstemp(prefix="kazma_drift_", suffix=".gitignore")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(rules or b"")
+        others = _git(git, checkout, env, "ls-files", "-z", "--others", "--directory",
+                      "--no-empty-directory",
+                      f"--exclude-from={name}", "--", *folders)
+        indexed = _git(git, checkout, env, "ls-files", "-z", "--", *folders)
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            logger.warning("[install_drift] a temporary file was left: %s", name)
+    if others is None or indexed is None:
+        return None
+    found = {p for p in others.decode("utf-8", errors="replace").split("\0") if p}
+    found |= {p for p in indexed.decode("utf-8", errors="replace").split("\0")
+              if p and p not in tracked}
     return found
+
+
+def _interpreter_root() -> Path:
+    import sys
+
+    return Path(sys.base_prefix).resolve()
+
+
+def _interpreter_changes() -> set[str]:
+    """Files of the base interpreter's tree (its standard library, which the
+    server runs) that changed since this process first looked: none are
+    reported on that first look, which is taken as the baseline."""
+    import os
+
+    global _interpreter_seen
+    root = _interpreter_root()
+    now: dict[str, tuple[int, int]] = {}
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            now[os.path.relpath(path, root)] = (st.st_size, st.st_mtime_ns)
+    if _interpreter_seen is None:
+        _interpreter_seen = {rel: (stat, _file_hash(root / rel)) for rel, stat in now.items()}
+        return set()
+    changed: set[str] = set()
+    for rel, stat in now.items():
+        seen = _interpreter_seen.get(rel)
+        if seen is None or (seen[0] != stat and seen[1] != _file_hash(root / rel)):
+            changed.add(rel)
+    changed |= {rel for rel in _interpreter_seen if rel not in now}
+    return {f"<interpreter {root}>/{rel}" for rel in changed}
+
+
+def _file_hash(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def _check_install_changes() -> list[str] | None:

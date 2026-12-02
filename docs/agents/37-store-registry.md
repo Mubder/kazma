@@ -217,10 +217,15 @@ location rule, migration exporter, importer) — the bundle silently left
   `INSTALL_DOORS` finishes (`agent/effect_journal.execute_effect`, the one
   place every mutating tool of the chat graph and the swarm passes; a look a
   minute at most, in a process that runs the maintenance cadence) and on
-  every maintenance pass (`install changes` in `_MAINTENANCE_SWEEPS`), git
-  is asked (no index lock, no fsmonitor) for the install's code files that
-  differ from the commit -- modified, deleted, replaced, or added under a
-  code folder -- and the caches a run leaves at the top are looked for. A
+  every maintenance pass (`install changes` in `_MAINTENANCE_SWEEPS`), the
+  install's code files are hashed here against what `git ls-tree HEAD`
+  holds (git asked with no global or system configuration, no index lock, no
+  fsmonitor: an exclude, a skip-worktree flag or a clean filter hid a change
+  from `git status`, and a filter ran its command in the server; M-2), with
+  files HEAD does not hold under a code folder (HEAD's own `.gitignore`
+  aside), a module or package git does not track at the top, the caches a
+  run leaves there, and the base interpreter's files changed since the
+  first look. A
   change is one alert (install.changed, in the catalog, both copies
   regenerated) and a Dashboard problem naming the files, said again when the
   files change, closed by install.restored when the tree is clean. The

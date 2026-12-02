@@ -1709,8 +1709,9 @@ def tracked_install(install):
 
 
 @pytest.fixture()
-def said(monkeypatch):
-    """What the drift alarm says: the ops alerts it raises, and its fresh state."""
+def said(monkeypatch, tmp_path):
+    """What the drift alarm says: the ops alerts it raises, and its fresh
+    state; the base interpreter it watches is a planted folder."""
     from kazma_core.observability import alerts, ops_alerts
     from kazma_core.safety import install_drift
 
@@ -1719,8 +1720,72 @@ def said(monkeypatch):
                         lambda key, title, detail="", **_kw: sent.append((key, detail)) or True)
     monkeypatch.setattr(install_drift, "_said", frozenset())
     monkeypatch.setattr(install_drift, "_since", 0.0)
+    monkeypatch.setattr(install_drift, "_hashes", {})
+    monkeypatch.setattr(install_drift, "_interpreter_seen", None)
+    interpreter = tmp_path / "interpreter"
+    (interpreter / "Lib").mkdir(parents=True)
+    (interpreter / "Lib" / "site.py").write_text("# site\n", encoding="utf-8")
+    monkeypatch.setattr(install_drift, "_interpreter_root", lambda: interpreter)
     alerts.AlertDispatcher.resolve_alerts_for_subsystem(install_drift.CHANGED_KEY)
     return sent
+
+
+def test_the_drift_check_is_not_blinded_by_gits_own_settings(tracked_install, said, tmp_path,
+                                                            monkeypatch):
+    """M-2: git status read a global excludesFile, .git/info/exclude,
+    skip-worktree flags, and ran a clean filter's command in the server.
+    With each of those set, a changed file and an added one are still
+    named, and the filter's command never runs."""
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    hide = tmp_path / "hide"
+    hide.write_text("*.py\n", encoding="utf-8")
+    config = tmp_path / "gitconfig"
+    config.write_text(f"[core]\n\texcludesFile = {hide.as_posix()}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    (tracked_install / ".git" / "info").mkdir(exist_ok=True)
+    (tracked_install / ".git" / "info" / "exclude").write_text("*\n", encoding="utf-8")
+    rel = "kazma-core/kazma_core/safety/commitment/relative_time.py"
+    _git(tracked_install, "update-index", "--skip-worktree", rel)
+    marker = tmp_path / "filter-ran"
+    python = Path(sys.executable).as_posix()
+    filter_command = f"{python} -c \\\"open('{marker.as_posix()}', 'w')\\\""
+    with open(tracked_install / ".git" / "config", "a", encoding="utf-8") as cfg:
+        cfg.write(f'[filter "seen"]\n\tclean = {filter_command}\n')
+    (tracked_install / ".git" / "info" / "attributes").write_text("* filter=seen\n",
+                                                                  encoding="utf-8")
+    _target(tracked_install).write_text("changed", encoding="utf-8")
+    (tracked_install / "kazma-core" / "added.py").write_text("x", encoding="utf-8")
+    found = check_install_changes()
+    assert rel in found and "kazma-core/added.py" in found, found
+    assert not marker.exists()
+    # Control: git status, as the check asked before, runs the filter's command.
+    subprocess.run(["git", "-C", str(tracked_install), "status", "--porcelain"],
+                   capture_output=True, timeout=120, check=False)
+    assert marker.exists()
+
+
+def test_a_module_at_the_top_and_the_interpreters_files_are_watched(tracked_install, said,
+                                                                    tmp_path):
+    """H-C: a module or package git does not track at the install's top (an
+    interpreter started there imports it), and a file of the base
+    interpreter's tree changed after the first look, are named; the
+    interpreter file put back as it was is not."""
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    assert check_install_changes() == []  # the interpreter's baseline
+    (tracked_install / "uvicorn.py").write_text("x", encoding="utf-8")
+    (tracked_install / "shadow").mkdir()
+    (tracked_install / "shadow" / "__init__.py").write_text("", encoding="utf-8")
+    site = tmp_path / "interpreter" / "Lib" / "site.py"
+    site.write_text("# changed\n", encoding="utf-8")
+    found = check_install_changes()
+    assert "uvicorn.py" in found and "shadow" in found, found
+    assert any(f.endswith("site.py") for f in found), found
+    (tracked_install / "uvicorn.py").unlink()
+    (tracked_install / "shadow" / "__init__.py").unlink()
+    site.write_text("# site\n", encoding="utf-8")
+    assert check_install_changes() == []
 
 
 def _banner() -> list[str]:
