@@ -212,13 +212,11 @@ async def synthesize_from_digests(
             client, model, frozen_failover = route
         else:
             from kazma_core.model_registry import get_model_registry
-            reg = get_model_registry()
-            client = reg.get_client()
+
+            # The turn's model and its client, together (research_planner's
+            # _llm_json says why): the client asks for its own model.
+            client = await asyncio.to_thread(get_model_registry().get_client)
             model = None
-            try:
-                model = (reg.get_active_profile() or {}).get('model')
-            except Exception:
-                pass
             frozen_failover = None
         messages = [
             {"role": "system", "content": system},

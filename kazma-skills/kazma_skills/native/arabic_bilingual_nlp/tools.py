@@ -38,9 +38,12 @@ async def _translate_with_model(text: str, target: str) -> str:
     from kazma_core.agent.resilient_chat import resilient_chat
     from kazma_core.model_registry import get_model_registry
 
-    registry = get_model_registry()
-    client = await asyncio.to_thread(registry.get_client)
-    profile = await asyncio.to_thread(registry.get_active_profile)
+    # The turn's model and its client, together: get_client() builds the
+    # client for the chat's pin (else the person's or install's default), and
+    # the call asks it for its own model. The active profile's name sent to a
+    # pinned provider's client asked a chat's local model for the install's
+    # (kazma_core.runtime.running_model, 2026-12-02).
+    client = await asyncio.to_thread(get_model_registry().get_client)
     source = "en" if target == "ar" else "ar"
     messages = [
         {"role": "system", "content": (
@@ -52,7 +55,7 @@ async def _translate_with_model(text: str, target: str) -> str:
     ]
     try:
         result = await resilient_chat(client, messages=messages, tools=None,
-                                      model=(profile or {}).get("model") or None, max_attempts=2,
+                                      model=None, max_attempts=2,
                                       max_tokens=min(8000, max(256, len(text) * 2)),
                                       label="arabic-translate", reasoning="off")
     except Exception as exc:  # noqa: BLE001 - every model failure is the tool's answer

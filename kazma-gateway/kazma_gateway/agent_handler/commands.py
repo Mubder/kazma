@@ -2268,11 +2268,18 @@ async def _build_slash_ctx(
                 snapshot = await graph.aget_state(config)
                 values = getattr(snapshot, "values", None) or {}
                 ctx["history"] = [m for m in (values.get("messages") or []) if isinstance(m, dict)]
+            # This chat's own model (/model), so the report names the model
+            # the chat runs on and sizes its window, never the install's.
+            from kazma_core.chat_model_choice import chat_model_for
+
+            ctx["chat_model"] = await asyncio.to_thread(chat_model_for, thread_id)
 
         elif head_cmd in ("/config", "/personality"):
-            model = await asyncio.to_thread(_active_model_name)
-            if model:
-                ctx["model"] = model
+            running = await asyncio.to_thread(_chat_running_model, thread_id)
+            if running.model:
+                ctx["model"] = running.ref
+            if not running.is_default and running.default_model:
+                ctx["default_model"] = _ref_of(running.default_provider, running.default_model)
             if head_cmd == "/config":
                 switcher = _mcp_switcher(asyncio.get_running_loop())
                 if switcher is not None:
@@ -2324,14 +2331,27 @@ def _mcp_switcher(loop: asyncio.AbstractEventLoop) -> Any:
     return switch
 
 
-def _active_model_name() -> str:
-    """The model the next turn uses: the active profile's (a settings read).
+def _chat_running_model(thread_id: str) -> Any:
+    """The model this chat's next turn runs on -- its own ``/model``, else
+    the default -- with the install's default beside it
+    (``runtime.running_model``). Blocking: call it in a thread.
 
-    ``ModelRegistry._active_model`` is empty until a profile is chosen, and
-    ``/config show`` then said "default"."""
-    from kazma_core.model_registry import get_model_registry
+    It read the active profile, so ``/config`` named the install's model in a
+    chat that ``/model`` had set to another (the web chat's twin of that
+    told a local model it was deepseek-flash, live 2026-12-02). An empty
+    profile model once made ``/config show`` say "default"; the running
+    model is the install's then, named."""
+    from kazma_core.chat_model_choice import chat_model_for
+    from kazma_core.runtime.running_model import running_model
 
-    return str(get_model_registry().get_active_profile().get("model") or "")
+    return running_model(chat_ref=chat_model_for(thread_id))
+
+
+def _ref_of(provider: str, model: str) -> str:
+    """``provider:model`` (``kazma_core.model_refs.format_ref``)."""
+    from kazma_core.model_refs import format_ref
+
+    return format_ref(provider, model)
 
 
 

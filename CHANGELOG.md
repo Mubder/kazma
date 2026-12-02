@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## A chat asked which model it is names the model it runs on (2026-12-03)
+
+- A web chat set to a local Ollama model answered "I'm running on
+  deepseek-flash": the `context_info` tool read the install's default, not
+  the model the turn ran on (the one the reply's footer showed). The tool,
+  `config_read`'s `model` and `provider`, and the chat apps' `/context` and
+  `/config` now name the model the turn or chat runs on, and the install's
+  default beside it when it is another (EN and AR words in the catalog).
+- Deep research's planner and report, and the Arabic translation tool, ask
+  the turn's client for its own model; they asked a chat's local model for
+  the install's by name. The computer-use planner picks its kind by the
+  turn's model.
+
 ## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
 
 - The task ledger and draft stores follow the data folder: a store made

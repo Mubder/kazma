@@ -6,6 +6,7 @@ and cheap installs still work.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -117,13 +118,15 @@ async def _llm_json(system: str, user: str, *, max_tokens: int = 1200, work_id: 
         client, model, frozen_failover = route
     else:
         from kazma_core.model_registry import get_model_registry
-        reg = get_model_registry()
-        client = reg.get_client()
+
+        # The turn's model and its client, together: get_client() builds the
+        # client for the chat's pin (else the person's or install's default),
+        # and the call asks it for its own model. The active profile's name
+        # sent to a pinned provider's client asked a chat's local Ollama for
+        # deepseek-flash (runtime/running_model, 2026-12-02). Off the loop:
+        # the registry reads settings.
+        client = await asyncio.to_thread(get_model_registry().get_client)
         model = None
-        try:
-            model = (reg.get_active_profile() or {}).get('model')
-        except Exception:
-            pass
         frozen_failover = None
     messages = [
         {"role": "system", "content": system},

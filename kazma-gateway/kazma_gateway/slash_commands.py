@@ -393,7 +393,9 @@ def _cmd_context(text: str, ctx: dict[str, Any]) -> str:
 
     parts = (text or "").strip().lower().split()
     detailed = len(parts) > 1 and parts[1] in ("details", "detail", "detailed")
-    return context_report(history, detailed=detailed)
+    # The model this chat runs on (its own /model, else the default), never
+    # the install's alone (kazma_core.runtime.running_model).
+    return context_report(history, detailed=detailed, chat_ref=ctx.get("chat_model") or None)
 
 
 def _cmd_status(ctx: dict[str, Any]) -> str:
@@ -770,6 +772,8 @@ def _config_show(ctx: dict[str, Any]) -> str:
         f"{'Setting':<20} {'Value':<30}",
         f"{'───────':<20} {'─────':<30}",
         f"{'Model':<20} {model:<30}",
+        # The install's default, when this chat runs on another (its /model).
+        *([f"{'Install default':<20} {ctx['default_model']:<30}"] if ctx.get("default_model") else []),
         f"{'Personality':<20} {personality:<30}",
         f"{'Memory':<20} {'enabled' if memory_enabled else 'disabled':<30}",
         f"{'MCP servers':<20} {', '.join(tools) if tools else '(none)':<30}",
@@ -782,7 +786,8 @@ def _config_model(parts: list, ctx: dict[str, Any]) -> str:
     """Show or switch the active model (``switch_model_from_chat``)."""
     if len(parts) < 3:
         current = _resolve_current_model(_load_config(), ctx)
-        return f"🧠 Current model: **{current}**\n\nUsage: `/config model <name>`"
+        default = f"\nInstall default: **{ctx['default_model']}**" if ctx.get("default_model") else ""
+        return f"🧠 Current model: **{current}**{default}\n\nUsage: `/config model <name>`"
     return switch_model_from_chat(parts[2])  # model names are case-sensitive
 
 
@@ -961,8 +966,14 @@ def _config_usage() -> str:
 
 
 def _resolve_current_model(config: dict[str, Any], ctx: dict[str, Any]) -> str:
-    """Resolve the current model from ctx or config."""
-    return ctx.get("model") or config.get("llm", {}).get("model") or config.get("models", {}).get("default", "unknown")
+    """The model this chat runs on, as the gateway read it (``ctx["model"]``:
+    ``runtime.running_model``, the chat's own ``/model`` else the default).
+
+    It fell back to the YAML's ``llm.model`` / ``models.default``: the
+    install's model, shown in a chat set to another. A model that could not
+    be read is said so (§46). *config* keeps the callers' shape."""
+    del config
+    return str(ctx.get("model") or "") or "(could not be read)"
 
 
 def _resolve_personality(config: dict[str, Any]) -> str:
