@@ -2131,6 +2131,22 @@ def load_speakers(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     return json.loads(Path(path or SPEAKERS_PATH).read_text(encoding="utf-8"))
 
 
+def speakers_as_of(cases: dict[str, Any], version: int) -> dict[str, Any]:
+    """The case set as its *version* held it: without the sessions,
+    questions and facts a later version added (``added``, by version). A
+    rebaseline for a new version measures the old questions on these
+    (``scripts/memory_bench.py``: none may score below the old lock; the
+    stage 2 review's M1, where v2's lock hid a drop on q29)."""
+    later = [part for v, part in (cases.get("added") or {}).items() if int(v) > int(version)]
+    if not later:
+        return cases
+    drop = {kind: {i for part in later for i in part.get(kind) or ()} for kind in ("sessions", "questions", "facts")}
+    return {**cases, "version": int(version),
+            "sessions": [s for s in cases["sessions"] if s["id"] not in drop["sessions"]],
+            "questions": [q for q in cases["questions"] if q["id"] not in drop["questions"]],
+            "facts": [f for f in cases["facts"] if f["id"] not in drop["facts"]]}
+
+
 def speakers_room(cases: dict[str, Any]) -> Any:
     """The case set's shared space, as ``speakers.room`` would read it."""
     from types import MappingProxyType

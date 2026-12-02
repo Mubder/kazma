@@ -500,18 +500,33 @@ four injected were noise.
   its ranking text (the one helper every episode candidate's text comes
   from, the local lane, the Postgres-primary lane and the mirror top-up's
   words test; the name from `_entry_names`, the map facts are ranked by);
-  and `recall._turn_meaning` judges a turn's meaning against the question
-  without the members it names (`speakers.Room.without_names`), in every
-  place the episode lane encodes the question -- so the name is weighed by
-  words alone. Measured on the speakers set v2 (bge-m3's recorded vectors):
-  the name alone moved nothing (the greetings' lift 0.17-0.21 against her
-  turn's 0.07); with the meaning half her turn ranks first in both
-  languages, and over the set hit rate 0.973 -> 1.0, MRR 0.917 -> 0.951,
-  precision 0.572 -> 0.608, nothing lost. Every name a member is called by
-  in the map was measured too, and lost precision (q28). Facts keep the
-  whole question (`_whose_facts` chooses whose they are). A personal space
-  holds no author and names no member: it reads as before (dataset v5's
-  locked scores). Gates: `tests/test_memory_member_authorship_rank.py` (every
-  episode candidate's text by the helper, every episode-lane encode through
-  `_turn_meaning`, facts and turns from one name map; each with its negative
-  control), the pair `member_name_left_out_of_turn_meaning`.
+  and `recall._member_meaning`, for a question that names a member: her own
+  turns also judged by meaning without the members' names
+  (`speakers.Room.without_names`), the higher of the two, and -- only when
+  the question asks what she said (`question_shape.asks_what_someone_said`:
+  say/tell/mention, قال/ذكر/كتب...) -- every other turn by the lower of the
+  two, so a greeting keeps no meaning from her name. The candidates and the
+  background keep the whole question. Measured on the speakers set
+  (bge-m3's recorded vectors, no model): the name alone moved nothing (the
+  greetings' lift 0.17-0.21 against her turn's 0.07); judging every turn
+  without the name (stage 2 as first built) lost q29 on v1's own cases --
+  the asker's own turn about another birthday came in -- and v2's
+  rebaseline hid it (the stage 2 review's M1); the lower of the two for
+  every question lost q14 (another member's statement about him). As
+  built: no v1 question below its v1 score (q13 precision 0.5 -> 1.0, q37 rr
+  0.5 -> 1.0), and on v2 her turn first in both languages (q38 rr 0.17 ->
+  0.33, the facts above it; q39 missed -> first), hit 0.973 -> 1.0, MRR
+  0.917 -> 0.966, precision 0.572 -> 0.617. Every name a member is called by
+  in the ranking map (the review's L4) was measured with facts and turns and
+  with turns only: both lost q28's precision on v1 (1.0 -> 0.4, 0.5), so the
+  map keeps the name; a question naming her by another name is still hers
+  (`named_in` reads every name). A personal space holds no author and names
+  no member: it reads as before (dataset v5's locked scores). Gates:
+  `tests/test_memory_member_authorship_rank.py` (every episode candidate's
+  text by the helper, every function that builds them applies
+  `_member_meaning`, facts and turns from one name map, no v1 question
+  below its score before C2; each with its negative control),
+  `tests/test_memory_speakers_lock.py` (a rebaseline measures the old lock's
+  version on its own cases first, `benchmark.speakers_as_of`), the pairs
+  `member_name_left_out_of_turn_meaning`, `asks_what_a_member_said`,
+  `asks_about_a_member_not_her_words`.

@@ -173,7 +173,10 @@
     that say her name, in English and in Arabic, and what she said (q38,
     q39); the new texts' bge-m3 vectors were appended to the file, every
     earlier vector kept byte for byte, and the ratchet re-locked with
-    `--rebaseline`.
+    `--rebaseline`. The set records what each version added (`added`), and
+    a rebaseline first measures the old lock's version on its own cases
+    (`benchmark.speakers_as_of`): a score below the old lock refuses it (the
+    stage 2 review's M1: v2's first lock hid q29's drop).
   - **A line says who said it** (finding 23, §15 G (1)): another member's
     turn is named when its line is made (`recall._who`), so one with no
     answer, a follow-up joined to a turn, and what `memory_search` and

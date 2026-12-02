@@ -38,7 +38,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -304,7 +304,7 @@ def recall(
     from the space of the work bound now (``scope.space_named_or_bound``:
     the owner's while Spaces is not enforced, as before)."""
     from kazma_core.memory import speakers
-    from kazma_core.memory.question_shape import asks_for_all
+    from kazma_core.memory.question_shape import asks_for_all, asks_what_someone_said
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tenant_id = space_named_or_bound(tenant_id)
@@ -329,7 +329,8 @@ def recall(
         (lambda said_by, sample: people.line_author(said_by, asker, sample)) if people.shared else None)
     named = people.named_in(query) if people.shared else set()
     plain = " ".join(query.split())
-    meaning = _TURN_MEANING.set((plain, people.without_names(plain, named)) if named else None)
+    meaning = _TURN_MEANING.set((plain, people.without_names(plain, named), frozenset(named),
+                                 asks_what_someone_said(plain)) if named else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
@@ -899,27 +900,52 @@ def _episode_ranking_text(user_text: Any, assistant_text: Any, summary_text: Any
     return f"{text} {name}" if name else text
 
 
-#: A question that names a member, and the same question without the
-#: members' names, for this recall only (finding 24): ``(question, without)``.
-_TURN_MEANING: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
+#: A question that names a member, the same question without the members'
+#: names, the accounts it names, and whether it asks what was said, for this
+#: recall only (finding 24): ``(question, without, accounts, said)``.
+_TURN_MEANING: contextvars.ContextVar[tuple[str, str, frozenset[str], bool] | None] = contextvars.ContextVar(
     "kazma_recall_turn_meaning", default=None)
 
 
-def _turn_meaning(query: str) -> str:
-    """The text a turn's meaning is judged against for *query* (finding 24,
-    step C2): in a shared space, a question that names a member without the
-    names it says (``speakers.Room.without_names``). A member's name is in
-    the meaning of every turn that says it -- "Thanks, Layla!" sat nearer to
-    "What did Layla say about the concert?" than Layla's own turn about the
-    concert, which does not say her name (bge-m3, the speakers set v2) --
-    so for turns the name is weighed by words alone: the name a turn says,
-    and its author's (:func:`_episode_ranking_text`). Facts keep the whole
-    question (``_whose_facts`` chooses whose they are). Any other question,
-    and a personal space's, is judged as it is."""
+def _member_meaning(query: str, sims: dict[str, float], metadata: Mapping[str, Any],
+                    similar: Callable[[list[str], list[float]], Mapping[str, float]]) -> None:
+    """A named member's own turns also judged by meaning without her name
+    (finding 24, step C2; the stage 2 review's M1). A member's name is in
+    the meaning of every turn that says it -- "Thanks, Layla!" sits nearer
+    to "What did Layla say about the concert?" than Layla's own turn about
+    the concert, which does not say her name (bge-m3, the speakers set v2).
+    So for a shared space's question that names a member, each candidate
+    turn *she* wrote (*metadata*: id -> the episode's metadata) takes the
+    higher of its similarity to the question and to the question without
+    the members' names (``speakers.Room.without_names``; *similar* reads the
+    candidates' similarity to a vector). A question that asks what she said
+    (``question_shape.asks_what_someone_said``) wants her words, so every
+    other turn takes the lower of the two: a greeting that says her name
+    keeps no meaning from it. Any other question about her ("When is Omar's
+    birthday?") is answered by anyone's statement, and other turns keep the
+    whole question -- the lower of the two dropped Sara's own "Omar's
+    birthday is on 14 March" there (q14), and judged without the name for
+    every turn "When is Layla's birthday?" brought the asker's own turn
+    about another member's birthday (q29). The candidates and the
+    background keep the whole question. A personal space names no member,
+    and reads as it always did."""
     held = _TURN_MEANING.get()
-    if held is not None and " ".join(str(query or "").split()) == held[0]:
-        return held[1]
-    return query
+    if held is None or " ".join(str(query or "").split()) != held[0]:
+        return
+    from kazma_core.memory.episode_text import read_metadata
+
+    _question, without, named, said = held
+    own = {eid for eid, meta in metadata.items() if str(read_metadata(meta).get("said_by") or "") in named}
+    if not own and not said:
+        return
+    qvec = _encode_query(without)
+    if not qvec:
+        return
+    wanted = list(metadata) if said else sorted(own)
+    for eid, sim in (similar(wanted, qvec) or {}).items():
+        if sim is None or sims.get(eid) is None:
+            continue
+        sims[eid] = float(max(sims[eid], sim) if eid in own else min(sims[eid], sim))
 
 
 #: A shared space's turn author (``said_by``, an account, or None) and a
@@ -1424,7 +1450,7 @@ def _pg_primary_episodes(
     """
     from kazma_core.memory.state_backend import search_state_episodes
 
-    qvec = _encode_query(_turn_meaning(query))
+    qvec = _encode_query(query)
     backend = _available_vector_backend() if qvec else None
     dense_pairs = (
         _backend_search(
@@ -1475,6 +1501,16 @@ def _pg_primary_episodes(
             sims.update(lookup(qvec, unscored, tenant_id=tenant_id, kind="episode") or {})
         except Exception:
             logger.debug("[recall] vector index similarity lookup failed", exc_info=True)
+    if callable(lookup):
+
+        def _similar(own: list[str], vector: list[float]) -> Mapping[str, float]:
+            try:
+                return lookup(vector, own, tenant_id=tenant_id, kind="episode") or {}
+            except Exception:
+                logger.debug("[recall] vector index similarity lookup failed", exc_info=True)
+                return {}
+
+        _member_meaning(query, sims, {eid: row.get("metadata_json") for eid, row in rows.items()}, _similar)
     by_meaning = {str(eid) for eid, _sim in dense_pairs}
     candidates: list[_Candidate] = []
     for eid in dict.fromkeys([*(str(e) for e, _s in dense_pairs), *rows]):
@@ -3530,7 +3566,7 @@ def _rank_episodes_by_evidence(
     sims = {h.id: h.score for h in dense}
     missing = [i for i in ids if i not in sims]
     if missing:
-        qvec = _encode_query(_turn_meaning(query))
+        qvec = _encode_query(query)
         if qvec:
             sims.update(_similarities(conn, missing, qvec))
     rows = {
@@ -3541,6 +3577,8 @@ def _rank_episodes_by_evidence(
             ids,
         )
     }
+    _member_meaning(query, sims, {eid: row[5] for eid, row in rows.items()},
+                    lambda own, qvec: _similarities(conn, own, qvec))
     by_meaning = {h.id for h in dense}
     reading = _reranking()
     candidates = [
@@ -3583,7 +3621,7 @@ def _episode_passages(conn: sqlite3.Connection, query: str, tenant_id: str | Non
 
     if not passages.in_use():
         return {}
-    qvec = _encode_query(_turn_meaning(query))
+    qvec = _encode_query(query)
     if not qvec:
         return {}
     from kazma_core.memory.vector_engine import VectorEngine
@@ -4164,7 +4202,7 @@ def _episode_dense(
                 return []
     if not getattr(backend, "available", False):
         return []
-    qvec = _encode_query(_turn_meaning(query))
+    qvec = _encode_query(query)
     if not qvec:
         return []
     # Every recallable tier: fresh turns, the active buffer, and archived.

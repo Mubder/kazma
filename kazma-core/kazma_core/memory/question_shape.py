@@ -29,7 +29,8 @@ from typing import Any
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_what_was_said", "earlier_user_texts", "is_follow_up", "standalone_query", "turns_in_context"]
+__all__ = ["asks_for_all", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts", "is_follow_up",
+           "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
 _OPENERS_EN = re.compile(
@@ -154,6 +155,32 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
 
     terms = [t for t in content_terms(str(question or "")) if t not in time_words]
     return not terms or all(t in _talk_terms() for t in terms)
+
+
+#: Words that ask for someone's own words: "What did Layla say about the
+#: concert?", "شنو قالت ليلى عن الحفلة؟". English, and Gulf and MSA Arabic
+#: (folded). Not "تذكر" or "يذكر": "do you remember" as much as "she
+#: mentions".
+_SAID_WORDS = (
+    "say says said saying tell tells told mention mentions mentioned write writes wrote written ask asks asked "
+    "reply replies replied suggest suggests suggested share shares shared "
+    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها ذكر ذكرت كتب كتبت يكتب تكتب حكى حكت يحكي "
+    "تحكي سأل سألت يسأل تسأل اقترح اقترحت رد ردت شارك شاركت"
+)
+_SAID: frozenset[str] | None = None
+
+
+def asks_what_someone_said(question: str | None) -> bool:
+    """Whether *question* asks for someone's own words -- it holds a word of
+    saying (:data:`_SAID_WORDS`): "What did Layla say about the concert?",
+    "شنو قالت ليلى عن الحفلة؟". "When is Omar's birthday?" asks about Omar,
+    and anyone's statement answers it. Read word by word, folded."""
+    global _SAID
+    from kazma_core.documents.arabic import fold_for_search
+
+    if _SAID is None:
+        _SAID = frozenset(fold_for_search(w).lower() for w in _SAID_WORDS.split())
+    return any(w in _SAID for w in re.findall(r"\w+", fold_for_search(str(question or "")).lower()))
 
 
 def _talk_terms() -> frozenset[str]:

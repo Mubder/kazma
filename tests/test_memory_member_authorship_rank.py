@@ -9,23 +9,24 @@ Arabic her turn was not shown at all. Episode ranking read only a turn's
 text and its meaning, and a member rarely says her own name, while every
 greeting says it -- in its words and in its meaning.
 
-The plan's fix -- the author's name in a turn's ranking text, as a member's
-fact is ranked by her name -- was built and measured on the speakers set
-(v2, bge-m3's recorded vectors) and moved nothing by itself: Layla's turn
-gained the name's word, but the greetings' meaning stayed far nearer the
-question (lift 0.17-0.21 against 0.07). So for a question that names a
-member, a turn's meaning is judged against the question without the names
-it says (``recall._turn_meaning``, ``speakers.Room.without_names``): the
-name is weighed by words alone -- the name a turn says, and its author's
-(``recall._episode_ranking_text``). Then her own turn ranks first in both
-languages, and the speakers set loses nothing (``tests/test_memory_speakers
-.py``'s ratchet, re-locked for v2).
+Two halves (``recall._episode_ranking_text``, ``recall._member_meaning``):
+the author's name in a turn's ranking text, as a member's fact is ranked by
+her name; and, for a question that names a member, her own turns also
+judged by meaning without the names (the higher of the two), and -- only
+when it asks what she said (``question_shape.asks_what_someone_said``) --
+every other turn by the lower of the two. The name alone moved nothing on
+bge-m3; judging every turn without the name lost q29 (the stage 2 review's
+M1: the asker's own turn about another birthday came in), and the lower of
+the two for every question lost q14 (another member's statement about him).
+So no question of the set's first version scores below what it scored
+before C2, and the ratchet's rebaseline refuses one that does
+(``scripts/memory_bench.py``).
 
 Gates, each with its negative control: every episode candidate's text is
-made by the one helper; every place the episode lane encodes the question
-goes through ``_turn_meaning`` (facts and summaries declared); facts and
-turns take their ranking names from the one map. A personal space reads as
-before (dataset v5's locked scores, ``tests/test_memory_speakers.py``).
+made by the one helper; every function that builds episode candidates
+applies ``_member_meaning``; facts and turns take their ranking names from
+the one map. A personal space reads as before (dataset v5's locked scores,
+``tests/test_memory_speakers.py``).
 """
 
 from __future__ import annotations
@@ -91,15 +92,14 @@ def _turns_shown(question_id: str) -> tuple[list[str], list[str]]:
 
 def _before_c2(monkeypatch, *, meaning: bool = False, names: bool = False) -> None:
     """Recall as it ranked before C2, or with one half of it (*names*: the
-    author's name in the ranking text; *meaning*: the question without the
-    names)."""
+    author's name in the ranking text; *meaning*: the member's meaning)."""
     from kazma_core.memory import recall
 
     if not names:
         monkeypatch.setattr(recall, "_episode_ranking_text",
                             lambda u, a, s, m: " ".join(str(t) for t in (u, a, s) if t))
     if not meaning:
-        monkeypatch.setattr(recall, "_turn_meaning", lambda q: q)
+        monkeypatch.setattr(recall, "_member_meaning", lambda *args, **kwargs: None)
 
 
 @pytest.mark.parametrize("lang", sorted(CASES))
@@ -149,9 +149,85 @@ def test_a_personal_space_reads_as_before():
 
     personal = Room(space="p", shared=False, members={"a": Member(account="a", name="Layla")})
     assert personal.without_names("What did Layla say?", {"a"}) == "What did Layla say?"
-    # Outside a shared space's recall no name map and no meaning text are held.
+    # Outside a shared space's recall no name map and no meaning are held.
     assert recall._episode_ranking_text("q", "a", "", {"said_by": "a"}) == "q a"
-    assert recall._turn_meaning("What did Layla say?") == "What did Layla say?"
+    sims = {"e1": 0.4}
+    recall._member_meaning("What did Layla say?", sims, {"e1": {"said_by": "a"}}, lambda ids, v: {"e1": 0.9})
+    assert sims == {"e1": 0.4}
+
+
+#: The questions of the speakers set's first version, and its cases.
+_V2_SESSIONS = {"e01", "e02", "e03", "e04", "r01", "r02", "r03", "r04"}
+_V2_QUESTIONS = {"q38", "q39"}
+
+
+def _first_version(cases: dict[str, Any]) -> dict[str, Any]:
+    return {**cases, "sessions": [s for s in cases["sessions"] if s["id"] not in _V2_SESSIONS],
+            "questions": [q for q in cases["questions"] if q["id"] not in _V2_QUESTIONS]}
+
+
+def _per_question(cases: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    from kazma_core.memory.benchmark import run_speaker_benchmark
+
+    report = run_speaker_benchmark(cases, keep_results=True)
+    return {r["id"]: {k: r.get(k) for k in ("hit", "rr", "precision")} for r in report["results"]}
+
+
+def _lower(now: dict[str, dict[str, Any]], was: dict[str, dict[str, Any]]) -> dict[str, tuple[Any, Any]]:
+    return {qid: (was[qid], got) for qid, got in now.items()
+            if any((got.get(k) or 0) < (was[qid].get(k) or 0) for k in ("hit", "rr", "precision"))}
+
+
+def test_no_question_of_the_first_version_scores_lower_than_before_c2(replayed, monkeypatch):
+    """The stage 2 review's M1: judged without the name for every turn,
+    q29 ("متى عيد ميلاد ليلى؟") fell from precision 1.0 to 0.667 on the first
+    version's own data -- the asker's own turn about another birthday came
+    in -- and the rebaseline for v2 hid it."""
+    from kazma_core.memory.benchmark import load_speakers
+
+    cases = _first_version(load_speakers())
+    now = _per_question(cases)
+    with monkeypatch.context() as m:
+        _before_c2(m)
+        was = _per_question(cases)
+    assert _lower(now, was) == {}
+    # q29 keeps the first version's own score (9c0dcec0f: 0.667).
+    assert now["q29"]["precision"] == 1.0
+    # It moved some: q13 and q37 rank better.
+    assert now["q37"]["rr"] > was["q37"]["rr"]
+
+
+def test_control_judging_every_turn_without_the_name_loses_q29(replayed, monkeypatch):
+    from kazma_core.memory import recall
+    from kazma_core.memory.benchmark import load_speakers
+
+    cases = _first_version(load_speakers())
+    with monkeypatch.context() as m:
+        _before_c2(m)
+        was = _per_question(cases)
+
+    def every_turn(query, sims, metadata, similar):
+        held = recall._TURN_MEANING.get()
+        if held is None:
+            return
+        qvec = recall._encode_query(held[1])
+        sims.update({eid: float(sim) for eid, sim in (similar(list(metadata), qvec) or {}).items()
+                     if sim is not None and sims.get(eid) is not None})
+
+    monkeypatch.setattr(recall, "_member_meaning", every_turn)
+    assert "q29" in _lower(_per_question(cases), was)
+
+
+@pytest.mark.parametrize(("question", "said"), [
+    ("What did Layla say about the concert?", True), ("شنو قالت ليلى عن الحفلة؟", True),
+    ("What did Omar tell you about the trip?", True), ("ايش كتبت سارة عن الرحلة؟", True),
+    ("When is Omar's birthday?", False), ("متى عيد ميلاد عمر؟", False),
+    ("Do you remember Layla's car?", False), ("تذكر سيارة ليلى؟", False),
+])
+def test_a_question_that_asks_what_someone_said(question, said):
+    from kazma_core.memory.question_shape import asks_what_someone_said
+
+    assert asks_what_someone_said(question) is said
 
 
 def test_a_turns_ranking_text_carries_its_authors_name_only_in_a_shared_space():
@@ -174,9 +250,6 @@ NOT_TURNS = {
     "_belief_candidate": "a fact: ranked by _format_belief_text, a member's under her name (_entry_names)",
     "_recall_summaries": "a summary: written by Kazma, no member's turn",
 }
-#: Where the question is encoded whole: facts (``_whose_facts`` chooses
-#: whose they are, and a fact is embedded as "user ...") and summaries.
-WHOLE_QUESTION = {"_pg_primary_beliefs", "_recall_beliefs", "_belief_dense_scored", "_recall_summaries"}
 
 
 def _calls(fn: ast.AST, name: str) -> list[ast.Call]:
@@ -195,21 +268,19 @@ def _made_by_helper(value: ast.AST, fn: ast.AST) -> bool:
 
 
 def _unranked_turns(source: str) -> list[str]:
-    """Functions that build a candidate whose text the helper did not make,
-    or encode the question for turns past ``_turn_meaning``."""
+    """Functions that build an episode candidate whose text the helper did
+    not make, or that judge its meaning without ``_member_meaning``."""
     found = []
     for fn in ast.walk(ast.parse(source)):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name in NOT_TURNS:
             continue
-        for call in _calls(fn, "_Candidate"):
+        built = _calls(fn, "_Candidate")
+        for call in built:
             text = next((k.value for k in call.keywords if k.arg == "text"), None)
-            if fn.name not in NOT_TURNS and (text is None or not _made_by_helper(text, fn)):
+            if text is None or not _made_by_helper(text, fn):
                 found.append(f"{fn.name}:{call.lineno}:text")
-        for call in _calls(fn, "_encode_query"):
-            arg = call.args[0] if call.args else None
-            through = isinstance(arg, ast.Call) and getattr(arg.func, "id", None) == "_turn_meaning"
-            if fn.name not in WHOLE_QUESTION and fn.name != "_encode_query" and not through:
-                found.append(f"{fn.name}:{call.lineno}:meaning")
+        if built and not _calls(fn, "_member_meaning"):
+            found.append(f"{fn.name}:meaning")
     return found
 
 
@@ -222,13 +293,17 @@ def test_negative_control_a_turn_ranked_past_the_helper_is_found():
                "    qvec = _encode_query(query)\n"
                "    return [_Candidate(id=r[0], text=' '.join(r[1:4]), created_at=0.0, similarity=None,\n"
                "                       by_meaning=False) for r in rows]\n")
-    assert _unranked_turns(planted) == ["_new_lane:3:text", "_new_lane:2:meaning"]
+    assert _unranked_turns(planted) == ["_new_lane:3:text", "_new_lane:meaning"]
 
 
 def test_the_declared_functions_are_there():
     names = {fn.name for fn in ast.walk(ast.parse(RECALL.read_text(encoding="utf-8")))
              if isinstance(fn, ast.FunctionDef)}
-    assert set(NOT_TURNS) | WHOLE_QUESTION <= names
+    assert set(NOT_TURNS) | {"_rank_episodes_by_evidence", "_pg_primary_episodes"} <= names
+    # Both episode lanes build candidates and apply the member's meaning.
+    lanes = {fn.name for fn in ast.walk(ast.parse(RECALL.read_text(encoding="utf-8")))
+             if isinstance(fn, ast.FunctionDef) and _calls(fn, "_member_meaning")}
+    assert {"_rank_episodes_by_evidence", "_pg_primary_episodes"} <= lanes
 
 
 def _name_maps(source: str) -> dict[str, Any]:

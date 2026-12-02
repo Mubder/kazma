@@ -3387,16 +3387,36 @@ def _speakers_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[st
     """The speakers case set's part of the lock (Spaces S1-11), and why it is
     refused: a ratchet on the same case set (no score falls; no line shown
     as the asker's that is another member's), reset only by ``--rebaseline``
-    when the case set's version changes."""
-    from kazma_core.memory.benchmark import SpeakerReplay, load_speakers, run_speaker_benchmark, speaker_scores
+    when the case set's version changes. A rebaseline first measures the
+    old lock's version on its own cases (``benchmark.speakers_as_of``): a
+    score that falls there is refused, so new cases never hide a drop on
+    the old questions (the stage 2 review's M1)."""
+    from kazma_core.memory.benchmark import (
+        SpeakerReplay,
+        load_speakers,
+        run_speaker_benchmark,
+        speaker_scores,
+        speakers_as_of,
+    )
 
     replay = SpeakerReplay(VECTORS, SPEAKER_VECTORS)
     a, b = _patched(replay, replay.model)
+    cases = load_speakers()
+    then_version = old.get("version")
     with a, b:
-        now = speaker_scores(run_speaker_benchmark())
+        now = speaker_scores(run_speaker_benchmark(cases))
+        then = (speaker_scores(run_speaker_benchmark(speakers_as_of(cases, int(then_version))))
+                if fresh and old.get("scores") and then_version is not None else None)
     was = {} if fresh else (old.get("scores") or {})
     problems = [f"speakers {k}: {now.get(k)} < {v}" for k, v in sorted(was.items())
                 if k != "overall.misattributed" and now.get(k, -1.0) < v]
+    if then is not None:
+        problems += [f"speakers v{then_version} {k}, on its own cases: {then.get(k)} < {v}"
+                     for k, v in sorted((old.get("scores") or {}).items())
+                     if k != "overall.misattributed" and then.get(k, -1.0) < v]
+        if then.get("overall.misattributed", 0.0) > float((old.get("scores") or {}).get("overall.misattributed", 0.0)):
+            problems.append(f"speakers v{then_version}: a line on its own cases shows another member's fact as "
+                            "the asker's")
     if now.get("overall.misattributed", 0.0) > was.get("overall.misattributed", now.get("overall.misattributed")):
         problems.append(f"speakers: {now['overall.misattributed']} line(s) now show another member's fact as "
                         "the asker's")

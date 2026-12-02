@@ -413,6 +413,12 @@ def _unknown_author_in_its_language(text: str) -> bool:
     return label == (UNKNOWN_AUTHOR_AR if is_rtl_dominant(text) else UNKNOWN_AUTHOR_EN)
 
 
+def _asks_what_someone_said(text: str) -> bool:
+    from kazma_core.memory.question_shape import asks_what_someone_said
+
+    return asks_what_someone_said(text)
+
+
 def _member_name_left_out(text: str) -> bool:
     """Whether a question about what a member said is judged for turns
     without her name (finding 24, ``speakers.Room.without_names``): the
@@ -1070,6 +1076,12 @@ PAIRS: list[Pair] = [
     # name (finding 24): every greeting that says it is not near it.
     Pair("unknown_author_label", (M + "memory/speakers.py",),
          "The trip leaves on the ninth.", "الرحلة تطلع يوم تسعة.", _unknown_author_in_its_language, True),
+    # A question that asks for someone's own words, and one that asks about
+    # them (finding 24; the stage 2 review's M1).
+    Pair("asks_what_a_member_said", (M + "memory/question_shape.py",),
+         "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _asks_what_someone_said, True),
+    Pair("asks_about_a_member_not_her_words", (M + "memory/question_shape.py",),
+         "When is Omar's birthday?", "متى عيد ميلاد عمر؟", _asks_what_someone_said, False),
     Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
     # "and" before a short place holds it in Arabic as in English (§57; the

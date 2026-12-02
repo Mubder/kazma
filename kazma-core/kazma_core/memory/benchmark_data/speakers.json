@@ -1,5 +1,6 @@
 {
  "version": 2,
+ "added": {"2": {"sessions": ["e01", "e02", "e03", "e04", "r01", "r02", "r03", "r04"], "questions": ["q38", "q39"], "facts": []}},
  "note": "Spaces R3 study (docs/plans/SPACES_R3_MEMORY_STUDY.md): three members of one shared space. A fact's 'about' is '@<member>' for a fact about that member, else an ordinary subject. Scored apart from the memory benchmark's dataset v5. Version 2 (2026-12-02, finding 24, step C2 of docs/plans/MEMORY_RECALL_FIXES_PLAN.md): a member's own turn about a thing and three later greetings by others that name her, in English and in Arabic, and a question about what she said (q38, q39).",
  "members": {
   "sara": {"account": "u5a7a01c2d3e4", "name": "Sara", "aliases": ["سارة", "ساره"]},
