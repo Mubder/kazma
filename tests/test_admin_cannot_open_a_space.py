@@ -163,15 +163,19 @@ def test_settings_cannot_write_the_identity_store_once_enforced(client, enforced
         _registry().get_tool("config_save").func(key=identity.REGISTRY_KEY, value="{}")
 
 
-def test_without_spaces_the_writers_refuse_only_the_identity_keys() -> None:
+def test_without_spaces_the_writers_refuse_only_the_identity_keys_and_credentials() -> None:
     """Before Spaces is enforced the writers keep every key they wrote,
-    except Kazma's record of who is who and its switch (S1-30), refused in
-    every mode."""
+    except Kazma's record of who is who and its switch (S1-30), and, since
+    the review of the Low-integrity trial (2 Dec 2026, H2), a credential, a
+    security setting and a tool hook: refused in every mode (each has its own
+    page or ``kazma setup``)."""
     from kazma_core.settings_scope import install_writer_refusal
 
     assert install_writer_refusal(identity.REGISTRY_KEY)
     assert install_writer_refusal(identity.ENFORCED_KEY)
-    for key in ("account.tokens", "platform.users", "connectors.x.bearer_token", "agent.name"):
+    for key in ("account.tokens", "platform.users", "security.tool_integrity", "agent.hooks.pre_tool"):
+        assert install_writer_refusal(key), key
+    for key in ("connectors.x.bearer_token", "agent.name"):
         assert install_writer_refusal(key) is None, key
 
 

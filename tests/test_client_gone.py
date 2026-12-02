@@ -150,10 +150,15 @@ def test_a_whole_request_still_answers(app):
 
 def test_the_layer_is_outside_everything_that_could_raise_to_the_catch_all(app):
     classes = [m.cls for m in app.user_middleware]
+    from kazma_ui.lower_integrity_peers import LowerIntegrityPeersMiddleware
     from kazma_ui.proxy_headers import ForwardedHeadersMiddleware
 
-    # Only the layer that rewrites the client's address is outside it.
-    assert classes[:2] == [ForwardedHeadersMiddleware, ClientGoneMiddleware]
+    # Only the layer that rewrites the client's address is outside it, and,
+    # inside that, the one that refuses a loopback peer below Kazma's
+    # integrity level (review of the Low-integrity trial, 2 Dec 2026): it
+    # reads the TCP peer the outer layer recorded, not the rewritten client.
+    # It never raises: a 403 to a client that went away is dropped there.
+    assert classes[:3] == [ForwardedHeadersMiddleware, LowerIntegrityPeersMiddleware, ClientGoneMiddleware]
 
 
 # -- what stays loud -------------------------------------------------------------

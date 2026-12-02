@@ -21,8 +21,10 @@ from the answer the rest of Kazma uses for that property:
 * ``check_permission_escalation`` -- calls in product code that run a shell
   or evaluate code, against the reviewed list below.
 * ``check_tool_integrity`` -- whether Kazma's tools run at Windows' Low
-  integrity level, the folders labelled for them, and a probe that Windows
-  refuses a Low child a write up (:mod:`kazma_core.security.low_integrity`).
+  integrity level (the switch and this machine's marker agree), the folders
+  labelled for them, the secrets they must not read, and a probe that
+  Windows refuses a Low child a write up and a read of each secret
+  (:mod:`kazma_core.security.low_integrity`).
 
 Until 2026-10-02 four checks passed on a keyword found anywhere (any YAML
 file mentioning "sandbox", any Python file mentioning "permission",
@@ -91,13 +93,11 @@ _CONFIG_SUFFIXES = frozenset({".yaml", ".yml", ".toml", ".json", ".ini", ".cfg",
 
 #: Calls in product code that run a shell or evaluate code, reviewed: why
 #: each is needed and what keeps it safe. Keyed by (file, function, call).
-_REVIEWED_SITES: dict[tuple[str, str, str], str] = {
-    ("kazma-core/kazma_core/agent/tool_hooks.py", "_run_command_sync", "kazma_core.security.process_budget.run_bounded(shell=True)"): (
-        "an operator's tool hook (agent.hooks.*), a command line the operator wrote and "
-        "the agent cannot write (safety.protected_config); it runs without the server's "
-        "secrets (tool_child_env)"
-    ),
-}
+#: None today: the one there was, an operator's tool hook line, runs as an
+#: explicit ``cmd /c`` / ``sh -c`` argument list since 2 Dec 2026, so it can
+#: start at Low integrity (agent.tool_hooks._run_command_sync says why it is
+#: a shell and what keeps it safe).
+_REVIEWED_SITES: dict[tuple[str, str, str], str] = {}
 
 #: Calls that always go through a shell or evaluate their argument.
 _ALWAYS_RISKY = frozenset({
@@ -788,10 +788,10 @@ class SecurityHardeningRunner:
         from kazma_core.security import low_integrity as li
 
         state = li.status()
-        result = li.probe() if state.supported else None
+        result = li.probe(state.secrets) if state.supported else None
         passed, message, fix = li.report_words(state, result)
         return HardeningCheck(name="check_tool_integrity", passed=passed,
-                              severity="high" if state.on is not False else "info",
+                              severity="high" if state.on is not False or state.armed else "info",
                               message=message, recommendation=fix)
 
     async def check_secret_file_access(self) -> HardeningCheck:

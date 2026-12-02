@@ -493,6 +493,13 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
     "setup_record.json": DataDirEntry(
         "what kazma setup postgres installed: the database service and its WAL archive", "machine",
         reason="names this machine's service, ports and folders", config=True),
+    "tool_integrity.json": DataDirEntry(
+        "whether this machine's tools run at Low integrity, and every label and grant "
+        "kazma setup integrity made, with what each path held before (its exact undo)",
+        "machine",
+        reason="true of this machine's own files and folders only: a label or a grant "
+               "means nothing on another machine",
+        backed_up=False),
     "install_id": DataDirEntry(
         "this install's identity", "machine",
         reason="two installs must never share one: shared-store peers and the "
@@ -925,6 +932,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "settings_snapshot.yaml": _install("the install's settings, for a start without the database"),
     "setup_record.json": _install("what setup installed on this machine"),
     "install_id": _install("the install's identity"),
+    "tool_integrity.json": _install("the machine's record of its tool integrity labels"),
     "outage_pages.json": _install("the install's own outage pages"),
     "pg_tables_seen.json": _install("the install's own Postgres tables"),
     "space_doors.json": _install("function names and counts of the install's own code: no space's content"),

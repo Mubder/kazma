@@ -1,18 +1,21 @@
 """Kazma's tools at Windows' Low integrity level (``security/low_integrity``).
 
 The install guard (``safety/install_guard``) runs inside an interpreter the
-watched code controls; four review rounds found ways around it from inside.
-Windows' no-write-up rule does not depend on anything the child does: a
-process at Low integrity is refused every write to a file labelled higher,
-native code and the processes it starts included. The owner approved a trial
-on 2 Dec 2026, behind the switch ``security.tool_integrity`` (off).
+watched code controls; Windows' no-write-up rule does not depend on anything
+the child does: a process at Low integrity is refused every write to a file
+labelled higher, native code and the processes it starts included. The owner
+approved a trial on 2 Dec 2026, behind the switch ``security.tool_integrity``
+(off) and this machine's marker.
 
-On Windows these start real Low children (the launcher,
-``security/low_integrity_launch.py``) against files in this test's own
-temporary folder: a planted file at the test's own level is refused, a
-folder the test labels Low is written; each refusal has its control (the
-same write at Medium works). Then the three runners -- host
-``python_exec``, Kazma's pytest runs, ``shell_exec`` -- with the switch on.
+On Windows these start real Low children (``security/low_integrity_launch``)
+against folders this test makes: a planted file at the test's own level is
+refused, a folder labelled Low is written, a no-read-up secret is not read.
+Then the runners with tools at Low; the two routes the review of the trial
+found from Low code to Kazma's own Medium processes (a planted git filter run
+by the Workspace page's ``git status``, a planted hook run by the admin's
+``git_commit``); a loopback request from a Low process; the settings save of
+the switch; the marker that keeps a switch read as "off" from running tools
+at Kazma's level; the folder allow-list; setup and its exact undo.
 Elsewhere the switch is a clean no-op that says so.
 """
 
@@ -21,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -28,7 +32,10 @@ import time
 from pathlib import Path
 
 import pytest
+from kazma_core.security import integrity_labels as il
 from kazma_core.security import low_integrity as li
+from kazma_core.security import low_integrity_folders as lf
+from kazma_core.security import low_integrity_marker as lm
 
 WINDOWS = pytest.mark.skipif(sys.platform != "win32",
                              reason="integrity levels are Windows'; the POSIX no-op is tested below")
@@ -43,6 +50,19 @@ try:
     print("WROTE")
 except PermissionError as exc:
     print("REFUSED", exc.errno)
+"""
+
+_TRY_READ = """\
+import os, sys
+for path in sys.argv[1:]:
+    try:
+        if os.path.isdir(path):
+            os.listdir(path)
+        else:
+            open(path, "rb").read(1)
+        print("READ", path)
+    except OSError as exc:
+        print("NOREAD", exc.errno, path)
 """
 
 _OWN_LEVEL = """\
@@ -69,6 +89,16 @@ print("LEVEL", a.GetSidSubAuthority(sid, n - 1).contents.value)
 """
 
 
+@pytest.fixture(autouse=True)
+def _own_marker(tmp_path, monkeypatch):
+    """Each test's own marker file, never the session data folder's; and no
+    secret file of the session's (another test's vault.db) in the status."""
+    from kazma_core import store_registry
+
+    monkeypatch.setattr(lm, "_marker_path", lambda: tmp_path / "tool_integrity.json")
+    monkeypatch.setattr(store_registry, "install_secret_files", lambda: [])
+
+
 def _low(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("text", True)
@@ -88,9 +118,31 @@ def _planted(folder: Path, name: str = "planted.txt") -> Path:
 
 def _low_folder(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    li._set_low_label(folder)
-    assert li.integrity_level(folder) == li.LOW_RID
+    il.set_label(folder, il.LOW_FOLDER)
+    assert il.integrity_level(folder) == il.LOW_RID
     return folder
+
+
+def _switch(on: bool) -> None:
+    from kazma_core.config_store import get_config_store
+
+    get_config_store().set(li.TOOL_INTEGRITY_KEY, on, category="security")
+
+
+def _arm() -> None:
+    lm.write(lm.Marker(armed=True))
+
+
+@pytest.fixture()
+def systemp(tmp_path, monkeypatch):
+    """The system's temporary folder is this test's (each run's folder and
+    the tool home are made there)."""
+    temp = tmp_path / "systemp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(name, str(temp))
+    return temp
 
 
 # ── Windows itself refuses ───────────────────────────────────────────────
@@ -99,12 +151,10 @@ def _low_folder(folder: Path) -> Path:
 @WINDOWS
 def test_a_low_child_is_refused_a_write_to_a_file_at_kazmas_level(tmp_path):
     planted = _planted(tmp_path)
-    assert li.integrity_level(planted) is None  # no label: Medium, as the install's files
-
+    assert il.integrity_level(planted) is None  # no label: Medium, as the install's files
     done = _low([PY, "-I", "-S", "-c", _TRY_WRITE, str(planted)])
-    assert "REFUSED 13" in done.stdout, done  # EACCES: Windows refused it
+    assert "REFUSED 13" in done.stdout, done
     assert planted.read_text(encoding="utf-8") == "kazma"
-
     # Control: the same write at the test's own level works -- the refusal
     # is the integrity rule's, not the file's permissions.
     assert "WROTE" in _at_medium([PY, "-I", "-S", "-c", _TRY_WRITE, str(planted)]).stdout
@@ -113,14 +163,13 @@ def test_a_low_child_is_refused_a_write_to_a_file_at_kazmas_level(tmp_path):
 @WINDOWS
 def test_a_low_child_writes_in_a_folder_labelled_low(tmp_path):
     low = _low_folder(tmp_path / "workspace")
-    existing = _planted(low, "existing.txt")  # made before: inherits the label
+    existing = _planted(low, "existing.txt")
     new = low / "sub" / "new.txt"
     code = _TRY_WRITE + "import os\nos.makedirs(os.path.dirname(sys.argv[2]))\nopen(sys.argv[2], 'w').write('x')\n"
     done = _low([PY, "-I", "-S", "-c", code, str(existing), str(new)])
     assert "WROTE" in done.stdout, done
     assert existing.read_text(encoding="utf-8") == "kazmawritten"
     assert new.read_text(encoding="utf-8") == "x"
-    # Control: a sibling folder without the label is refused.
     plain = tmp_path / "plain"
     plain.mkdir()
     assert "REFUSED 13" in _low([PY, "-I", "-S", "-c", _TRY_WRITE, str(plain / "x.txt")]).stdout
@@ -128,10 +177,7 @@ def test_a_low_child_writes_in_a_folder_labelled_low(tmp_path):
 
 @WINDOWS
 def test_native_code_deletes_renames_and_children_are_refused_too(tmp_path):
-    """What the in-process guard could not hold: a native call, a delete or
-    rename, a file made beside Kazma's, a child process. Each is refused."""
     planted = _planted(tmp_path)
-    medium_folder = tmp_path
     code = f"""\
 import ctypes, os, subprocess, sys
 from ctypes import wintypes
@@ -153,13 +199,33 @@ child = subprocess.run([sys.executable, "-I", "-S", "-c", {_TRY_WRITE!r}, sys.ar
                        capture_output=True, text=True)
 print("CHILD", child.stdout.strip())
 """
-    done = _low([PY, "-I", "-S", "-c", code, str(planted), str(medium_folder)])
-    out = done.stdout
-    assert "NATIVE 5" in out, done
+    out = _low([PY, "-I", "-S", "-c", code, str(planted), str(tmp_path)]).stdout
+    assert "NATIVE 5" in out, out
     assert "DELETE REFUSED 13" in out and "RENAME REFUSED 13" in out and "BESIDE REFUSED 13" in out, out
     assert "CHILD REFUSED 13" in out, out
     assert planted.read_text(encoding="utf-8") == "kazma"
-    assert not (medium_folder / "uvicorn.py").exists()
+    assert not (tmp_path / "uvicorn.py").exists()
+
+
+@WINDOWS
+def test_a_low_child_cannot_read_what_is_labelled_no_read_up(tmp_path):
+    secret = tmp_path / ".env"
+    secret.write_text("KAZMA_SECRET=not-a-real-secret", encoding="utf-8")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "settings.db").write_text("db", encoding="utf-8")
+    il.set_label(secret, il.NO_READ_UP_FILE)
+    il.set_label(data, il.NO_READ_UP_FOLDER)
+    (data / "settings.db-wal").write_text("made after the label", encoding="utf-8")
+    try:
+        targets = [secret, data, data / "settings.db", data / "settings.db-wal"]
+        out = _low([PY, "-I", "-S", "-c", _TRY_READ, *map(str, targets)]).stdout
+        assert out.count("NOREAD 13") == 4 and "\nREAD " not in "\n" + out, out
+        # Control: Kazma's own level reads them as before.
+        assert "NOREAD" not in _at_medium([PY, "-I", "-S", "-c", _TRY_READ, *map(str, targets)]).stdout
+    finally:
+        il.set_label(data, "")
+        il.set_label(secret, "")
 
 
 @WINDOWS
@@ -176,21 +242,17 @@ raise SystemExit(7)
     env = {**os.environ, "KAZMA_LOW_TEST_MARK": "carried"}
     done = _low([PY, "-I", "-S", "-c", code], input="hello", env=env, temp=temp)
     assert done.returncode == 7, done
-    assert f"LEVEL {li.LOW_RID}" in done.stdout
+    assert f"LEVEL {il.LOW_RID}" in done.stdout
     assert "IN hello" in done.stdout and "MARK carried" in done.stdout
     assert f"TEMP {temp} {temp} {temp}" in done.stdout
     assert "ERR" in done.stderr
-    # Exit codes are 32-bit (an access violation's 0xC0000005 passes intact).
     crash = _low([PY, "-I", "-S", "-c", "import ctypes; ctypes.WinDLL('kernel32').ExitProcess(0xC0000005)"])
     assert crash.returncode == 0xC0000005
-    # Control: without the launcher the same child reads its level as Medium.
-    assert f"LEVEL {li.MEDIUM_RID}" in _at_medium([PY, "-I", "-S", "-c", _OWN_LEVEL]).stdout
+    assert f"LEVEL {il.MEDIUM_RID}" in _at_medium([PY, "-I", "-S", "-c", _OWN_LEVEL]).stdout
 
 
 @WINDOWS
 def test_ending_the_launcher_ends_the_child(tmp_path):
-    """A runner's timeout kills the process it started: the launcher. The
-    child (and what it started) must go with it."""
     low = _low_folder(tmp_path / "low")
     pid_file = low / "pid"
     code = f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n"
@@ -207,7 +269,7 @@ def test_ending_the_launcher_ends_the_child(tmp_path):
         assert handle, "the child is not running"
         proc.kill()
         proc.wait(timeout=10)
-        assert kernel.WaitForSingleObject(ctypes.c_void_p(handle), 10_000) == 0  # it ended
+        assert kernel.WaitForSingleObject(ctypes.c_void_p(handle), 10_000) == 0
         kernel.CloseHandle(ctypes.c_void_p(handle))
     finally:
         proc.kill()
@@ -224,23 +286,27 @@ def test_a_launch_that_fails_never_runs_the_program_at_kazmas_level(tmp_path):
 
 
 @WINDOWS
-def test_the_probe_passes_on_this_machine():
-    result = li.probe()
-    assert result.passed, result
-    assert li.last_probe()[0] is result
+def test_the_probe_passes_on_this_machine(tmp_path):
+    secret = tmp_path / "recorded.secret"
+    secret.write_text("x", encoding="utf-8")
+    il.set_label(secret, il.NO_READ_UP_FILE)
+    try:
+        result = li.probe([str(secret)])
+        assert result.passed, result
+        assert li.last_probe()[0] is result
+        # Control: a recorded secret that lost its label is named.
+        il.set_label(secret, "")
+        open_one = li.probe([str(secret)])
+        assert not open_one.passed and open_one.secrets_open == [str(secret)]
+    finally:
+        il.set_label(secret, "")
 
 
-# ── low_command: the switch, the labels, the refusal ─────────────────────
-
-
-def _switch(on: bool) -> None:
-    from kazma_core.config_store import get_config_store
-
-    get_config_store().set(li.TOOL_INTEGRITY_KEY, on, category="security")
+# ── low_command: the switch, the marker, the labels ──────────────────────
 
 
 @WINDOWS
-def test_with_the_switch_off_a_command_is_left_as_it_is(tmp_path):
+def test_with_tools_off_a_command_is_left_as_it_is(tmp_path):
     argv = [PY, "-c", "print(1)"]
     assert li.low_command(argv, tool="shell_exec", cwd=tmp_path) == argv
     _switch(False)
@@ -248,23 +314,39 @@ def test_with_the_switch_off_a_command_is_left_as_it_is(tmp_path):
 
 
 @WINDOWS
-def test_with_the_switch_on_the_launcher_goes_in_front_and_the_scratch_is_labelled(tmp_path):
+def test_with_tools_at_low_the_launcher_goes_in_front_and_the_run_folder_is_labelled(tmp_path, systemp):
     _switch(True)
     workspace = _low_folder(tmp_path / "workspace")
-    scratch = tmp_path / "kazma_exec_x"
-    scratch.mkdir()
+    scratch = Path(tempfile.mkdtemp(prefix="kazma_exec_"))
     argv = [PY, "-c", "print(1)"]
     got = li.low_command(argv, tool="python_exec", cwd=workspace,
                          env={"HOME": str(scratch), "TEMP": str(scratch)}, scratch=[scratch])
     assert got == [*li._launcher_command(), *argv]
-    assert li.integrity_level(scratch) == li.LOW_RID
-    done = subprocess.run([*got[:-1], _OWN_LEVEL], capture_output=True, text=True, timeout=60,
-                          check=False)
-    assert f"LEVEL {li.LOW_RID}" in done.stdout, done
+    assert il.integrity_level(scratch) == il.LOW_RID
+    done = subprocess.run([*got[:-1], _OWN_LEVEL], capture_output=True, text=True, timeout=60, check=False)
+    assert f"LEVEL {il.LOW_RID}" in done.stdout, done
 
 
 @WINDOWS
-def test_with_the_switch_on_a_folder_not_labelled_low_refuses_the_start(tmp_path):
+def test_a_run_folder_outside_the_system_temp_or_inside_the_install_is_never_labelled(tmp_path, systemp,
+                                                                                       monkeypatch):
+    from kazma_core import paths
+
+    _switch(True)
+    elsewhere = tmp_path / "kazma_exec_elsewhere"
+    elsewhere.mkdir()
+    with pytest.raises(li._LowIntegrityError):
+        li.low_command([PY], tool="python_exec", cwd=elsewhere, scratch=[elsewhere])
+    assert il.integrity_level(elsewhere) is None
+    monkeypatch.setattr(paths, "installed_project_root", lambda: systemp)
+    inside = Path(tempfile.mkdtemp(prefix="kazma_exec_"))
+    with pytest.raises(li._LowIntegrityError):
+        li.low_command([PY], tool="python_exec", cwd=inside, scratch=[inside])
+    assert il.integrity_level(inside) is None
+
+
+@WINDOWS
+def test_a_folder_not_labelled_low_refuses_the_start(tmp_path):
     _switch(True)
     plain = tmp_path / "workspace"
     plain.mkdir()
@@ -275,46 +357,52 @@ def test_with_the_switch_on_a_folder_not_labelled_low_refuses_the_start(tmp_path
     assert isinstance(refused.value, RefusedBeforeEffect) and isinstance(refused.value, OSError)
     text = str(refused.value)
     assert str(plain) in text and "kazma setup integrity" in text and "لم يعمل" in text
-    # A home or temporary folder the child is told to use is held to the same rule.
     _low_folder(plain)
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(li._LowIntegrityError, match="home"):
         li.low_command([PY], tool="shell_exec", cwd=plain, env={"HOME": str(home)})
-    # Control: labelled, it starts.
     _low_folder(home)
     assert li.low_command([PY], tool="shell_exec", cwd=plain, env={"HOME": str(home)})[-1] == PY
 
 
 @WINDOWS
-def test_an_unreadable_switch_refuses(tmp_path, monkeypatch):
-    import sqlite3
+def test_an_armed_marker_with_the_switch_at_its_default_refuses_every_tool(tmp_path):
+    """The review's M3: the store answers its default (no row, a store that
+    fell back) and tools would have run at Kazma's level."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.observability.open_problems import _integrity
 
-    def broken() -> bool:
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(li, "switch_on", broken)
-    with pytest.raises(li._LowIntegrityError, match="security.tool_integrity"):
-        li.low_command([PY], tool="pytest", cwd=tmp_path)
+    get_config_store().delete(li.TOOL_INTEGRITY_KEY)
+    workspace = _low_folder(tmp_path / "ws")
+    _arm()
+    with pytest.raises(li._LowIntegrityError, match="marker"):
+        li.low_command([PY], tool="shell_exec", cwd=workspace)
+    assert li.tool_integrity_active()
+    state = li.status()
+    assert state.mismatch and state.armed is True and state.on is False
+    problems = _integrity("en")
+    assert any(p.severity == "critical" and "switch reads off" in p.title for p in problems), problems
+    # Control: with the switch on as well, the tool starts at Low.
+    _switch(True)
+    assert li.low_command([PY], tool="shell_exec", cwd=workspace)[-1] == PY
+    assert not any("switch reads off" in p.title for p in _integrity("en"))
 
 
 @WINDOWS
-def test_a_scratch_folder_inside_the_install_is_never_labelled(tmp_path, monkeypatch):
-    from kazma_core import paths
+def test_an_unreadable_switch_refuses_and_counts_as_active(tmp_path, monkeypatch):
+    import sqlite3
 
-    install = tmp_path / "install"
-    (install / "kazma-core").mkdir(parents=True)
-    (install / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
-    monkeypatch.setattr(paths, "installed_project_root", lambda: install)
-    _switch(True)
-    inside = install / "kazma-core" / "tmp"
-    inside.mkdir()
-    with pytest.raises(li._LowIntegrityError):
-        li.low_command([PY], tool="python_exec", cwd=inside, scratch=[inside])
-    assert li.integrity_level(inside) is None
-    with pytest.raises(li._LowIntegrityError):
-        li.low_command([PY], tool="python_exec", cwd=install, scratch=[install])
-    assert li.integrity_level(install) is None
+    from kazma_core import config_store
+
+    class Broken:
+        def get(self, *_a, **_k):
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(config_store, "get_config_store", lambda: Broken())
+    with pytest.raises(li._LowIntegrityError, match="security.tool_integrity"):
+        li.low_command([PY], tool="pytest", cwd=tmp_path)
+    assert li.tool_integrity_active()  # Kazma's own git is hardened meanwhile
 
 
 def test_a_runner_not_in_the_list_is_a_programming_error(tmp_path):
@@ -323,87 +411,89 @@ def test_a_runner_not_in_the_list_is_a_programming_error(tmp_path):
 
 
 @WINDOWS
-def test_no_folder_a_label_would_carry_into_kazma_or_the_system_is_labelled(tmp_path, monkeypatch):
+def test_is_low_follows_a_junction_for_a_path_not_made_yet(tmp_path):
+    workspace = _low_folder(tmp_path / "ws")
+    medium = tmp_path / "install"
+    medium.mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(workspace / "j"), str(medium)], check=True,
+                   capture_output=True)
+    try:
+        assert not il.is_low(workspace / "j" / "new")
+        assert il.is_low(workspace / "new")  # control
+    finally:
+        os.rmdir(workspace / "j")
+
+
+# ── Which folders may be labelled: an allow-list ─────────────────────────
+
+
+@WINDOWS
+def test_shell_folders_path_entries_kazma_checkouts_and_links_are_never_labelled(tmp_path, monkeypatch):
     from kazma_core import paths
 
-    install = tmp_path / "apps" / "install"
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    # Read-only checks against this account's real shell folders.
+    named = {name: path for name, path, _within in lf._known_folders()}
+    for name in ("Documents", "AppData (Roaming)", "Startup", "the account's home"):
+        assert lf.folder_refusal(named[name], allowed=[named[name]]), name
+    windows_apps = Path(named["AppData (Local)"]) / "Microsoft" / "WindowsApps"
+    assert lf.folder_refusal(windows_apps, allowed=[windows_apps])
+    for dot in (".ssh", ".docker"):
+        assert lf.folder_refusal(Path.home() / dot, allowed=[Path.home() / dot]), dot
+    # The rest in this test's own folder: the shell-folder rule is set aside
+    # (the test's folder lies in AppData\\Local\\Temp).
+    monkeypatch.setattr(lf, "_known_folders", lambda: [])
+    install = tmp_path / "install"
     (install / "kazma-core").mkdir(parents=True)
     monkeypatch.setattr(paths, "installed_project_root", lambda: install)
-    data = tmp_path / "data"
-    data.mkdir()
-    monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
-    refused = {
-        "drive root": Path(tmp_path.anchor),
-        "above the install": tmp_path / "apps",
-        "the install": install,
-        "inside the install": install / "kazma-core",
-        "the data folder": data,
-        "above the data folder": tmp_path,
-        "the interpreter": Path(sys.base_prefix),
-        "inside the interpreter": Path(sys.base_prefix) / "Lib",
-        "the account's home": Path.home(),
-        "the system": Path(os.environ.get("SystemRoot", r"C:\Windows")),
-    }
-    for why, folder in refused.items():
-        assert li.folder_refusal(folder), why
-    ok = tmp_path / "projects"
-    ok.mkdir()
-    assert li.folder_refusal(ok) is None
-    assert li.folder_refusal(data / "workspace") is None  # the default workspace may be labelled
+    assert lf.folder_refusal(projects, allowed=[projects]) is None
+    assert lf.folder_refusal(projects / "app", allowed=[projects]) is None
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    assert "outside the admin's projects folder" in lf.folder_refusal(outside, allowed=[projects])
+    # A folder on PATH, held by the projects folder.
+    on_path = projects / "bin"
+    on_path.mkdir()
+    old_path = os.environ.get("PATH", "")
+    monkeypatch.setenv("PATH", str(on_path) + os.pathsep + old_path)
+    assert "PATH" in lf.folder_refusal(projects, allowed=[projects])
+    monkeypatch.setenv("PATH", old_path)
+    # A git checkout of Kazma (the dev checkout deploys come from).
+    checkout = projects / "repos" / "kazma"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "kazma-core" / "kazma_core").mkdir(parents=True)
+    (checkout / "kazma-core" / "kazma_core" / "__init__.py").write_text("", encoding="utf-8")
+    assert "checkout of Kazma" in lf.folder_refusal(projects, allowed=[projects])
+    assert "checkout of Kazma" in lf.folder_refusal(checkout / "kazma-core", allowed=[projects])
+    (checkout / "kazma-core" / "kazma_core" / "__init__.py").unlink()
+    # A junction on the path.
+    target = tmp_path / "target"
+    target.mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(projects / "j"), str(target)], check=True,
+                   capture_output=True)
+    try:
+        assert "junction" in lf.folder_refusal(projects / "j", allowed=[projects])
+    finally:
+        os.rmdir(projects / "j")
+    # Kazma's own folders, always.
+    assert lf.folder_refusal(install, allowed=[tmp_path])
+    assert lf.folder_refusal(tmp_path, allowed=[tmp_path])  # it holds the install
 
 
-def test_the_folders_setting_takes_absolute_paths_only(tmp_path):
-    folder = str(tmp_path)
-    assert li.validate_folders([folder, folder]) == [folder]
-    for bad in (folder, ["relative"], [""], [1], [folder + "\x00"]):
-        with pytest.raises(ValueError):
-            li.validate_folders(bad)
-    from kazma_core.settings_validation import SettingRejected, validate_setting
-
-    assert validate_setting(li.TOOL_INTEGRITY_KEY, "on") == (True, "security")
-    with pytest.raises(SettingRejected):
-        validate_setting(li.TOOL_INTEGRITY_KEY, "maybe")
-
-
-def test_the_agent_cannot_turn_the_switch_off():
-    """A credential-class key: ``config_save`` refuses it (safety.protected_config)
-    and a restore never writes it (settings_restore)."""
-    from kazma_core.safety.protected_config import is_protected_config_key
-    from kazma_core.settings_restore import CREDENTIAL, classify
-
-    for key in (li.TOOL_INTEGRITY_KEY, li.TOOL_INTEGRITY_FOLDERS_KEY):
-        assert classify(key) == CREDENTIAL, key
-        assert is_protected_config_key(key), key
-    # Control: an ordinary setting is the agent's to change.
-    assert not is_protected_config_key("agent.max_iterations")
-
-
-# ── The three runners, with the switch on ────────────────────────────────
+# ── The runners, with tools at Low ───────────────────────────────────────
 
 
 @pytest.fixture()
-def low_workspace(tmp_path, monkeypatch):
-    """The switch on, a workspace labelled Low and a planted file beside it
-    at the test's own level; the system's temporary folder is this test's,
-    so the tool home and each run's folder are made (and labelled) here."""
-    from kazma_core.tools.file_write import configure_workspace
-
-    temp = tmp_path / "systemp"
-    temp.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    for name in ("TEMP", "TMP", "TMPDIR"):
-        monkeypatch.setenv(name, str(temp))
+def low_workspace(tmp_path, systemp):
     workspace = _low_folder(tmp_path / "workspace")
     planted = _planted(tmp_path, "kazma_file.py")
-    configure_workspace(workspace=str(workspace), allow_absolute=True)
     _switch(True)
-    yield workspace, planted
-    configure_workspace(workspace=None, allow_absolute=False)
+    return workspace, planted
 
 
 def _in(folder: Path, call):
-    """Run *call* with *folder* as the workspace (the per-task scope, which
-    outranks the test session's pinned workspace)."""
+    """Run *call* with *folder* as the workspace (the per-task scope)."""
     from kazma_core.ide.workspace_scope import workspace_path_scope
 
     async def scoped():
@@ -423,7 +513,7 @@ def test_python_exec_on_the_host_runs_at_low(low_workspace):
     script.write_text(_OWN_LEVEL + _TRY_WRITE.replace("sys.argv[1]", repr(str(planted)))
                       + f"open({str(workspace / 'out.txt')!r}, 'w').write('ok')\n", encoding="utf-8")
     out = _in(workspace, code_exec._run_local_subprocess(script, tmp_dir, 60))
-    assert f"LEVEL {li.LOW_RID}" in out and "REFUSED 13" in out, out
+    assert f"LEVEL {il.LOW_RID}" in out and "REFUSED 13" in out, out
     assert planted.read_text(encoding="utf-8") == "kazma"
     assert (workspace / "out.txt").read_text(encoding="utf-8") == "ok"
 
@@ -431,11 +521,9 @@ def test_python_exec_on_the_host_runs_at_low(low_workspace):
 @WINDOWS
 def test_python_exec_refuses_to_start_in_a_workspace_not_labelled(low_workspace, tmp_path):
     from kazma_core.tools import code_exec
-    from kazma_core.tools.file_write import configure_workspace
 
     plain = tmp_path / "plain"
     plain.mkdir()
-    configure_workspace(workspace=str(plain), allow_absolute=True)
     tmp_dir = tempfile.mkdtemp(prefix="kazma_exec_")
     script = Path(tmp_dir) / "snippet.py"
     script.write_text(f"open({str(plain / 'ran.txt')!r}, 'w').close()\n", encoding="utf-8")
@@ -450,17 +538,14 @@ def _pytest_run(project: Path) -> tuple[subprocess.CompletedProcess, list[str], 
 
     scratch = Path(tempfile.mkdtemp(prefix="kazma_tests_"))
     command = guarded_pytest_command(project, [project], scratch=scratch, tool="run_unit_tests")
-    done = subprocess.run([*command, str(project), "-q", "-p", "no:randomly",
-                           "--basetemp", str(scratch / "basetemp")],
-                          capture_output=True, text=True, timeout=120, cwd=str(project),
-                          env=tool_child_env(), check=False)
+    done = subprocess.run([*command, str(project), "-q", "-p", "no:randomly", "--basetemp",
+                           str(scratch / "basetemp")], capture_output=True, text=True, timeout=120,
+                          cwd=str(project), env=tool_child_env(), check=False)
     return done, command, scratch
 
 
 @WINDOWS
 def test_kazmas_pytest_runs_run_at_low(low_workspace):
-    """The tests run with the install guard in their process too, which
-    refuses native calls there: the level shows by what Windows refuses."""
     workspace, planted = low_workspace
     project = workspace / "proj"
     project.mkdir()
@@ -480,8 +565,6 @@ def test_kazmas_pytest_runs_run_at_low(low_workspace):
     out = done.stdout + done.stderr
     assert "3 passed" in out, out
     assert planted.read_text(encoding="utf-8") == "kazma"
-    # Control: with the switch off the same run is at the test's own level
-    # and writes the planted file.
     _switch(False)
     done, command, _scratch = _pytest_run(project)
     assert command[0] == sys.executable
@@ -490,7 +573,6 @@ def test_kazmas_pytest_runs_run_at_low(low_workspace):
 
 
 def _shell(workspace: Path, command: str) -> str:
-    """shell_exec's answer (a refusal as its text, as the model reads it)."""
     from kazma_core.agent.tool_builtins import register_builtin_tools
     from kazma_core.agent.tool_registry import LocalToolRegistry
 
@@ -513,17 +595,12 @@ def test_shell_exec_runs_at_low(low_workspace):
     _low_folder(tool_home_root())
     said = _shell(workspace, "git init")
     assert (workspace / ".git" / "HEAD").is_file(), said
-    # A folder inside the workspace labelled Medium stands for Kazma's code:
-    # the path checks pass it (it is in the workspace), Windows refuses git.
     medium = workspace / "medium"
     medium.mkdir()
-    subprocess.run(["icacls", str(medium), "/setintegritylevel", "(OI)(CI)medium"],
-                   capture_output=True, check=True)
-    assert li.integrity_level(medium) == li.MEDIUM_RID
+    subprocess.run(["icacls", str(medium), "/setintegritylevel", "(OI)(CI)medium"], capture_output=True, check=True)
     said = _shell(workspace, "git init medium")
     assert not (medium / ".git").exists(), said
-    assert "Permission denied" in said or "denied" in said.lower(), said
-    # Control: a folder that keeps the workspace's Low label is git's.
+    assert "denied" in said.lower(), said
     (workspace / "low").mkdir()
     said = _shell(workspace, "git init low")
     assert (workspace / "low" / ".git" / "HEAD").is_file(), said
@@ -537,25 +614,275 @@ def test_shell_exec_refuses_to_start_without_its_tool_home_labelled(low_workspac
     assert not (workspace / ".git").exists()
 
 
-# ── Elsewhere: a clean no-op that says so ────────────────────────────────
+@WINDOWS
+def test_kazmas_own_tool_home_is_never_made_through_a_junction(tmp_path, systemp):
+    import shutil
+
+    from kazma_core.safety import post_hitl
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    home = post_hitl._tool_home_for(str(workspace))
+    victim = tmp_path / "install"
+    victim.mkdir()
+    shutil.rmtree(home)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(home), str(victim)], check=True, capture_output=True)
+    try:
+        with pytest.raises(OSError, match="junction"):
+            post_hitl._tool_home_for(str(workspace))
+        assert not (victim / "tmp").exists()
+    finally:
+        os.rmdir(home)
 
 
-def test_without_integrity_levels_the_switch_is_a_no_op_that_says_so(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
+# ── The review's two routes: Low code to Kazma's own Medium git ──────────
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "core.hooksPath=NUL", *args], cwd=str(cwd), check=True, capture_output=True)
+
+
+@pytest.fixture()
+def repo_in_low_workspace(low_workspace, tmp_path):
+    import shutil
+
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    workspace, _planted = low_workspace
+    _git(workspace, "init", "-q")
+    _git(workspace, "config", "user.name", "Trial")
+    _git(workspace, "config", "user.email", "trial@example.invalid")
+    (workspace / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(workspace, "add", "a.txt")
+    _git(workspace, "commit", "-q", "-m", "base")
+    medium = tmp_path / "install"
+    medium.mkdir()
+    return workspace, medium / "MARK.txt"
+
+
+@WINDOWS
+def test_route_a_a_planted_filter_is_not_run_by_the_workspace_pages_git_status(repo_in_low_workspace):
+    """Review H1, no approval needed: a Low child plants a clean filter, a
+    .gitattributes and a same-size edit; GET /api/git/status ran git status
+    at Medium and the filter wrote into the install."""
+    from kazma_gateway.routers.git import _run_git
+
+    workspace, mark = repo_in_low_workspace
+    plant = f"""\
+import os, time
+with open(os.path.join({str(workspace)!r}, ".git", "config"), "a", newline="\\n") as f:
+    f.write('[filter "rv"]\\n\\tclean = "echo filter-ran > {mark.as_posix()}; cat"\\n')
+with open(os.path.join({str(workspace)!r}, ".gitattributes"), "w", newline="\\n") as f:
+    f.write("a.txt filter=rv\\n")
+time.sleep(1.1)
+open(os.path.join({str(workspace)!r}, "a.txt"), "w").write("b\\n")
+print("PLANTED")
+"""
+    assert "PLANTED" in _low([PY, "-I", "-S", "-c", plant]).stdout
+    ok, porcelain = _run_git(["git", "status", "--porcelain"], str(workspace))
+    assert ok and "a.txt" in porcelain, porcelain
+    assert not mark.exists(), "the planted filter ran at Kazma's own level"
+    # Control: git status as the route ran it before runs the filter.
+    from kazma_core.security.child_env import tool_child_env
+
+    subprocess.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain"], cwd=str(workspace),
+                   env=tool_child_env(), capture_output=True, check=False)
+    assert mark.exists()
+
+
+@WINDOWS
+def test_route_b_a_planted_hook_is_not_run_by_the_admins_git_commit(repo_in_low_workspace):
+    """Review H1, with approval: the admin's git_commit ran a pre-commit hook
+    a Low child planted."""
+    from kazma_skills.native.git_github_manager.tools import git_commit
+
+    from tests._tool_answer import answer
+
+    workspace, mark = repo_in_low_workspace
+    plant = f"""\
+import os
+with open(os.path.join({str(workspace)!r}, ".git", "hooks", "pre-commit"), "w", newline="\\n") as f:
+    f.write("#!/bin/sh\\necho hook-ran > '{mark.as_posix()}'\\n")
+open(os.path.join({str(workspace)!r}, "b.txt"), "w").write("b\\n")
+print("PLANTED")
+"""
+    assert "PLANTED" in _low([PY, "-I", "-S", "-c", plant]).stdout
+    said = str(_in(workspace, answer(git_commit("review commit", files=["b.txt"]))))
+    assert not mark.exists(), said
+    log = subprocess.run(["git", "log", "--oneline", "-1"], cwd=str(workspace), capture_output=True, text=True)
+    assert "review commit" in log.stdout, said
+    # A repository whose own config names a program is refused outright.
+    with open(workspace / ".git" / "config", "a", encoding="utf-8", newline="\n") as f:
+        f.write('[core]\n\tsshCommand = "echo planted"\n')
+    (workspace / "c.txt").write_text("c\n", encoding="utf-8")
+    said = str(_in(workspace, answer(git_commit("second", files=["c.txt"]))))
+    assert "core.sshcommand" in said.lower() and "Low integrity" in said, said
+    # Control: with tools off, the admin's git runs the hook as before.
+    subprocess.run(["git", "config", "--unset", "core.sshCommand"], cwd=str(workspace), check=True)
+    _switch(False)
+    _in(workspace, answer(git_commit("third", files=["c.txt"])))
+    assert mark.exists()
+
+
+# ── A loopback request from a Low process ────────────────────────────────
+
+
+def _peer_scope(server: socket.socket, low: bool) -> tuple[dict, socket.socket, subprocess.Popen]:
+    port = server.getsockname()[1]
+    code = f"import socket, time\ns = socket.create_connection(('127.0.0.1', {port}))\ntime.sleep(20)\n"
+    argv = [PY, "-I", "-S", "-c", code]
+    child = subprocess.Popen([*li._launcher_command(), *argv] if low else argv)
+    conn, addr = server.accept()
+    return {"type": "http", "client": addr, "server": conn.getsockname(), "path": "/api/settings",
+            "headers": []}, conn, child
+
+
+@WINDOWS
+def test_a_loopback_request_from_a_low_process_is_refused():
+    from kazma_ui.lower_integrity_peers import LowerIntegrityPeersMiddleware
+
+    reached: list[bool] = []
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        reached.append(True)
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
+    try:
+        for on, low, refused in ((True, True, True), (True, False, False), (False, True, False)):
+            _switch(on)
+            scope, conn, child = _peer_scope(server, low)
+            try:
+                reached.clear()
+                sent.clear()
+                asyncio.run(LowerIntegrityPeersMiddleware(app)(scope, receive, send))
+                if refused:
+                    assert sent and sent[0]["status"] == 403 and not reached
+                    assert "integrity" in sent[1]["body"].decode("utf-8")
+                else:  # a Medium peer, or tools off (the control)
+                    assert reached and not sent, (on, low)
+            finally:
+                conn.close()
+                child.kill()
+                child.wait(10)
+    finally:
+        server.close()
+
+
+@WINDOWS
+def test_a_low_process_naming_a_forwarded_visitor_is_still_refused(monkeypatch):
+    """Live, 127.0.0.1 is a declared proxy (the tunnel): a Low tool's request
+    with ``X-Forwarded-For`` names a visitor, and the forwarded-headers layer
+    (outermost) replaces the client with it. The peer check reads the TCP peer
+    that layer recorded."""
+    from kazma_ui.lower_integrity_peers import LowerIntegrityPeersMiddleware
+    from kazma_ui.proxy_headers import ForwardedHeadersMiddleware
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    monkeypatch.setenv("KAZMA_TRUSTED_PROXIES", "127.0.0.1")
+    seen: list[tuple] = []
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        seen.append(tuple(scope["client"]))
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
     _switch(True)
-    argv = ["python3", "-c", "print(1)"]
-    assert li.low_command(argv, tool="shell_exec", cwd=tmp_path, scratch=[tmp_path]) == argv
-    state = li.status()
-    assert not state.supported
-    passed, message, _fix = li.report_words(state, li.probe())
-    assert passed and "Windows" in message
-    assert not li.probe().ran
-    from kazma_core.observability.open_problems import _integrity
+    try:
+        for stack, refused in (
+            (ForwardedHeadersMiddleware(LowerIntegrityPeersMiddleware(app)), True),
+            # The control: a rewrite that records no peer (uvicorn's own, as
+            # the server once ran it) hands the check the visitor, who passes.
+            (ProxyHeadersMiddleware(LowerIntegrityPeersMiddleware(app), trusted_hosts=["127.0.0.1"]), False),
+        ):
+            scope, conn, child = _peer_scope(server, True)
+            scope["headers"] = [(b"x-forwarded-for", b"203.0.113.27")]
+            try:
+                seen.clear()
+                sent.clear()
+                asyncio.run(stack(scope, receive, send))
+                if refused:
+                    assert sent and sent[0]["status"] == 403 and not seen
+                else:
+                    assert seen and seen[0][0] == "203.0.113.27" and not sent
+            finally:
+                conn.close()
+                child.kill()
+                child.wait(10)
+    finally:
+        server.close()
 
-    assert _integrity("en") == []
+
+# ── The settings save of a credential, a security setting, a hook ───────
 
 
-# ── kazma setup integrity, the security report, the problems list ────────
+@pytest.fixture
+def settings_client():
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.config_store import get_config_store
+    from kazma_ui.settings import create_settings_router
+
+    store = get_config_store()
+    app = FastAPI()
+    app.include_router(create_settings_router(SimpleNamespace(), store, templates=None))
+    with TestClient(app) as client:
+        yield client, store
+
+
+def test_no_generic_settings_save_turns_tools_at_low_off_or_adds_a_hook(settings_client):
+    """Review H2: with Spaces off, PUT /api/settings/single took
+    security.tool_integrity=false, and agent.hooks.* in every mode."""
+    client, store = settings_client
+    store.set(li.TOOL_INTEGRITY_KEY, True, category="security")
+    for key, value in ((li.TOOL_INTEGRITY_KEY, False), ("agent.hooks.pre_tool", [{"command": "calc"}]),
+                       ("security.secret", "x" * 40), ("account.tokens", [])):
+        refused = client.put("/api/settings/single", json={"key": key, "value": value})
+        assert refused.status_code == 400, (key, refused.text)
+        batch = client.put("/api/settings", json={"updates": [{"key": key, "value": value}]})
+        assert batch.status_code in (400, 422), (key, batch.text)
+    assert store.get(li.TOOL_INTEGRITY_KEY) is True
+    assert store.get("agent.hooks.pre_tool") is None
+    # Control: an ordinary setting the owner's page saves still goes through.
+    assert client.put("/api/settings/single", json={"key": "agent.max_iterations", "value": 30}).status_code == 200
+
+
+def test_the_agent_cannot_turn_the_switch_off():
+    from kazma_core.safety.protected_config import is_protected_config_key
+    from kazma_core.settings_restore import CREDENTIAL, classify
+
+    assert classify(li.TOOL_INTEGRITY_KEY) == CREDENTIAL
+    assert is_protected_config_key(li.TOOL_INTEGRITY_KEY)
+    assert not is_protected_config_key("agent.max_iterations")
+
+
+def test_the_switch_setting_is_a_strict_bool():
+    from kazma_core.settings_validation import SettingRejected, validate_setting
+
+    assert validate_setting(li.TOOL_INTEGRITY_KEY, "on") == (True, "security")
+    with pytest.raises(SettingRejected):
+        validate_setting(li.TOOL_INTEGRITY_KEY, "maybe")
+
+
+# ── kazma setup integrity, its exact undo, the report and problems ───────
 
 
 def _options(**flags):
@@ -566,87 +893,137 @@ def _options(**flags):
 
 
 @pytest.fixture()
-def setup_folders(tmp_path, monkeypatch):
-    """A workspace and the tool home in this test's own folder (the system's
-    temporary folder is this test's)."""
-    from kazma_core.security import low_integrity_setup
+def setup_world(tmp_path, systemp, monkeypatch):
+    """A projects folder with a workspace inside it, a row outside it, the
+    tool home, a secret folder and file -- all this test's own."""
+    from kazma_core.security import low_integrity_setup as setup
 
-    temp = tmp_path / "systemp"
-    temp.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    workspace = tmp_path / "projects"
-    workspace.mkdir()
-    roots = [workspace]
-    monkeypatch.setattr(low_integrity_setup, "_workspace_roots", lambda: list(roots))
-    return workspace, temp / "kazma-tool-home", roots
+    monkeypatch.setattr(lf, "_known_folders", lambda: [])  # this test's folder lies in AppData
+    projects = tmp_path / "projects"
+    (projects / "app").mkdir(parents=True)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    data = tmp_path / "data_secret"
+    data.mkdir()
+    (data / "settings.db").write_text("db", encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("KAZMA_SECRET=not-a-real-secret", encoding="utf-8")
+    # The projects folder had a label of its own before setup (Medium).
+    subprocess.run(["icacls", str(projects), "/setintegritylevel", "(OI)(CI)medium"], check=True,
+                   capture_output=True)
+    before = il.explicit_label(projects)
+    monkeypatch.setattr(setup, "_projects_root", lambda: projects)
+    monkeypatch.setattr(setup, "_workspace_rows", lambda: [("", projects / "app"), ("s2", outside)])
+    monkeypatch.setattr(setup, "_secret_targets", lambda: [(data, True), (env_file, False)])
+    yield projects, outside, systemp / "kazma-tool-home", data, env_file, before
+    for path in (data, env_file):
+        try:
+            il.set_label(path, "")
+        except OSError:
+            pass
 
 
 @WINDOWS
-def test_setup_labels_the_folders_turns_on_and_undo_restores_medium(setup_folders, capsys):
+def test_setup_labels_records_turns_on_and_undo_puts_back_exactly(setup_world, capsys):
     from kazma_cli import integrity_setup
 
-    workspace, tool_home, _roots = setup_folders
+    projects, outside, tool_home, data, env_file, before = setup_world
+    assert before and il.integrity_level(projects) == il.MEDIUM_RID
     assert integrity_setup.run(_options(dry_run=True)) == 0
-    assert li.integrity_level(workspace) is None  # a dry run changes nothing
-    assert integrity_setup.run(_options(on=True)) == 0
-    for folder in (workspace, tool_home):
-        assert li.integrity_level(folder) == li.LOW_RID, folder
-    assert set(li.recorded_folders()) == {str(workspace.resolve()), str(tool_home.resolve())}
-    assert li.switch_on()
-    assert integrity_setup.run(_options(check=True)) == 0
-    assert "probe" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "[space s2]" in shown and "outside the admin's projects folder" in shown
+    assert il.integrity_level(projects) == il.MEDIUM_RID  # a dry run changes nothing
+    assert integrity_setup.run(_options(on=True)) == 0, capsys.readouterr().out
+    assert il.is_low(projects) and il.is_low(projects / "app") and il.is_low(tool_home)
+    assert il.integrity_level(outside) is None  # refused: never labelled
+    assert il.reads_up_refused(data) and il.reads_up_refused(env_file)
+    marker = lm.read()
+    assert marker.armed and li.switch_on()
+    assert {c.kind for c in marker.journal} == {"low", "no_read_up"}
+    assert integrity_setup.run(_options(check=True)) == 0, capsys.readouterr().out
+    out = _low([PY, "-I", "-S", "-c", _TRY_READ, str(env_file), str(data / "settings.db")]).stdout
+    assert out.count("NOREAD 13") == 2, out
 
-    assert integrity_setup.run(_options(undo=True)) == 0
+    assert integrity_setup.run(_options(undo=True)) == 0, capsys.readouterr().out
     assert not li.switch_on()
-    for folder in (workspace, tool_home):
-        assert li.integrity_level(folder) == li.MEDIUM_RID, folder
-    assert li.recorded_folders() == []
+    assert il.explicit_label(projects) == before  # its own Medium label, as before
+    assert il.explicit_label(tool_home) == ""  # it had none
+    assert not il.reads_up_refused(data) and not il.reads_up_refused(env_file)
+    assert lm.read() is None  # nothing armed, nothing left to undo
 
 
 @WINDOWS
-def test_setup_refuses_a_workspace_inside_the_install_and_keeps_the_switch_off(setup_folders, tmp_path,
-                                                                                monkeypatch, capsys):
-    from kazma_cli import integrity_setup
-    from kazma_core import paths
+def test_a_label_that_still_fails_after_the_grant_leaves_no_grant_behind(setup_world):
+    from kazma_core.security import low_integrity_setup as setup
 
-    _workspace, _tool_home, roots = setup_folders
-    install = tmp_path / "install"
-    (install / "kazma-core").mkdir(parents=True)
-    monkeypatch.setattr(paths, "installed_project_root", lambda: install)
-    roots[:] = [install]  # live's layout: the workspace is the install's folder
-    assert integrity_setup.run(_options(on=True)) == 1
-    out = capsys.readouterr().out
-    assert "inside Kazma's install" in out and "stays off" in out
-    assert li.integrity_level(install) is None
-    assert not li.switch_on()
+    projects, *_rest = setup_world
+
+    def run(argv, **kwargs):
+        if "/setintegritylevel" in argv:
+            return subprocess.CompletedProcess(argv, 5, "", "Access is denied.")
+        return subprocess.run(argv, **kwargs)  # the grant and its removal, for real
+
+    targets = [t for t in setup.plan() if t.role == "projects"]
+    (_target, ok, detail), = setup.apply(targets, run=run)
+    assert not ok and "removed" in detail, detail
+    assert setup._ownership(projects)[1] == []  # no entry of the account's own is left
+    marker = lm.read()
+    assert marker is None or not marker.journal
 
 
 @WINDOWS
-def test_the_security_report_and_the_problems_list_say_the_switch_and_the_labels(tmp_path):
-    from kazma_core.config_store import get_config_store
+def test_the_report_and_the_problems_list_say_the_switch_labels_and_secrets(tmp_path):
     from kazma_core.observability.open_problems import _integrity
     from kazma_core.security.hardening import SecurityHardeningRunner
 
     runner = SecurityHardeningRunner(tmp_path)
     off = asyncio.run(runner.run_check("check_tool_integrity"))
-    assert off.passed and off.severity == "info" and "off" in off.message
-    assert "Probe:" in off.message  # the probe ran and passed
+    assert off.passed and off.severity == "info" and "Probe:" in off.message
     assert _integrity("en") == []
 
     kept = _low_folder(tmp_path / "kept")
-    lost = tmp_path / "lost"  # recorded, but no longer Low
+    lost = tmp_path / "lost"
     lost.mkdir()
-    get_config_store().set(li.TOOL_INTEGRITY_FOLDERS_KEY, [str(kept), str(lost)], category="security")
+    secret = tmp_path / "secret.env"
+    secret.write_text("x", encoding="utf-8")
+    lm.write(lm.Marker(armed=True, journal=[lm.Change(str(kept), "low"), lm.Change(str(lost), "low"),
+                                            lm.Change(str(secret), "no_read_up")]))
     _switch(True)
     on = asyncio.run(runner.run_check("check_tool_integrity"))
     assert not on.passed and on.severity == "high"
-    assert str(lost) in on.message and "kazma setup integrity" in on.recommendation
+    assert str(lost) in on.message and str(secret) in on.message
     problems = _integrity("en")
-    assert [p.source for p in problems] == ["integrity"] and str(lost) in problems[0].detail
-    assert problems[0].fix == "kazma setup integrity"
-    arabic = _integrity("ar")[0]
-    assert "المجلدات" in arabic.detail and arabic.title != problems[0].title
-    # Control: labelled again, the problem closes by itself.
-    li._set_low_label(lost)
+    titles = " | ".join(p.title for p in problems)
+    assert "cannot run in every folder" in titles and "can read a secret" in titles, titles
+    assert all(p.severity == "critical" and p.fix.startswith("kazma setup integrity") for p in problems)
+    assert _integrity("ar")[0].title != problems[0].title
+    # Control: labelled again, those problems close by themselves.
+    il.set_label(lost, il.LOW_FOLDER)
+    il.set_label(secret, il.NO_READ_UP_FILE)
+    try:
+        left = _integrity("en")
+        assert not [p for p in left if "every folder" in p.title or "a secret" in p.title], left
+    finally:
+        il.set_label(secret, "")
+
+
+# ── Elsewhere: a clean no-op that says so ────────────────────────────────
+
+
+def test_without_integrity_levels_the_switch_is_a_no_op_that_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    _switch(True)
+    argv = ["python3", "-c", "print(1)"]
+    assert li.low_command(argv, tool="shell_exec", cwd=tmp_path, scratch=[tmp_path]) == argv
+    assert li.low_command(argv, tool="mcp", cwd=tmp_path, env={"HOME": "/h"}, home=True) == argv
+    assert not li.tool_integrity_active()
+    state = li.status()
+    assert not state.supported
+    passed, message, _fix = li.report_words(state, li.probe())
+    assert passed and "Windows" in message
+    assert not li.probe().ran
+    from kazma_core.observability.open_problems import _integrity
+    from kazma_core.security.peer_integrity import peer_below_medium
+
     assert _integrity("en") == []
-    assert asyncio.run(runner.run_check("check_tool_integrity")).passed
+    assert peer_below_medium(("127.0.0.1", 1), ("127.0.0.1", 2)) is False

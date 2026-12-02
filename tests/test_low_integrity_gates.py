@@ -1,24 +1,34 @@
-"""Gate: every place Kazma starts code it did not write goes through the
-Low-integrity launcher when the owner's switch is on (``security/low_integrity``).
+"""Gate: every process Kazma starts is classified for tools at Low integrity
+(``security/low_integrity``).
 
-The class: a process that runs code nobody reviewed (a snippet, a project's
-tests, a program the model named). Kazma marks each such start by putting its
-install guard into the child (``guard_bootstrap``, ``guard_site_folder``) or
-by starting the guarded pytest command (``guarded_pytest_command``) or the
-snippet command (``_sandbox_argv``). The gate reads every product module that
-git lists, finds each function holding one of those marks, and requires it to
-be either
+Kazma's tools may run at Windows' Low integrity level, and then write the
+workspaces, the projects folder and the tool home. Windows refuses them
+every write up, but a process Kazma's server starts at its own level
+(Medium) that reads those folders can be steered by what a Low process
+planted there: a git hook or filter, an ``.npmrc``, a junction (review of
+the trial, 2 Dec 2026, H1: the Workspace page's ``git status`` ran a planted
+clean filter; the admin's ``git_commit`` ran a planted hook). The first gate
+found starts only by the install guard's marks and could not see that class.
 
-* a runner (``low_integrity.RUNNERS``) whose process start takes the command
-  :func:`low_integrity.low_command` returned -- assigned once, before any
-  start, and passed as the start's command (or returned, for the command
-  builder); or
-* declared below with the runner it hands its start to, or as a builder that
-  starts nothing.
+This one reads every product module git lists, finds every function that
+starts a process (``subprocess``, ``asyncio.create_subprocess_*``, the
+process budget, ``run_off_loop``, git_read's runners), and requires each to
+be one of:
 
-A new start of untrusted code fails here until it goes through the module.
-Negative controls: a planted function with the mark and a bare ``Popen``; the
-real runners' source with their ``low_command`` line taken out, and with its
+* a runner (``low_integrity.RUNNERS``), whose process start takes the
+  command :func:`low_command` returned (assigned
+  once, before any start, and passed as the start's command, or returned);
+* hardened git: the function (or one it is nested in) runs git through
+  ``safety/git_read`` or ``security/git_auth.git_command_env``;
+* a hand-off to a runner, a process primitive whose callers are classified,
+  or a start declared below as touching a workspace safely, each with why;
+* declared as reaching no workspace, by module or function, with why -- and
+  then it may name no workspace source (``_get_workspace``,
+  ``resolve_active_root``, a projects folder, a working folder ...).
+
+A new start fails here until it is one of these. Controls: a planted start
+of git in a workspace; a planted function declared "no workspace" that reads
+one; each real runner with its ``low_command`` line taken out and with its
 result left unused.
 """
 
@@ -34,26 +44,111 @@ from kazma_core.security.low_integrity import RUNNERS
 
 REPO = Path(__file__).resolve().parents[1]
 PRODUCT = re.compile(r"kazma-(core|ui|gateway|tui|cli|skills)/kazma_[a-z]+/.+\.py$")
-#: What marks a start of code Kazma did not write.
-MARKS = frozenset({"guard_bootstrap", "guard_site_folder", "guarded_pytest_command", "_sandbox_argv"})
-#: Calls that start a process.
-STARTS = frozenset({"create_subprocess_exec", "Popen", "run", "run_bounded", "run_bounded_async",
-                    "run_off_loop", "start_process_async", "check_output", "call", "check_call"})
+_SUBPROCESS_ATTRS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
+#: Names that start a process however they are reached.
+_STARTERS = frozenset({"Popen", "create_subprocess_exec", "create_subprocess_shell", "run_bounded",
+                       "run_bounded_async", "run_off_loop", "start_process_async", "_start_process",
+                       "run_git", "run_read"})
+#: A function, or one it is nested in, naming one of these runs hardened git.
+_HARDENED = frozenset({"run_read", "run_git", "read_config_env", "read_env", "git_command_env",
+                       "get_commit_env"})
+#: Where a workspace (a folder Low tools may write) comes from.
+_WORKSPACE_SOURCES = frozenset({"_get_workspace", "resolve_active_root", "workspace_path_scope",
+                                "resolve_tool_path", "resolve_in_scope", "projects_folder",
+                                "new_project_dir", "get_active_cwd", "working_dir", "roots_by_space",
+                                "list_workspaces", "tool_home_root", "_tool_home_for"})
 
-#: Places with a mark that are not runners: (file, function) -> what makes
-#: their start go through a runner.
-HANDS_OFF: dict[tuple[str, str], str] = {
-    ("kazma-core/kazma_core/tools/code_exec.py", "_run_on_host"):
-        "puts the guard into the snippet's file, then starts it with _run_local_subprocess (a runner)",
-    ("kazma-core/kazma_core/safety/install_guard_boot.py", "_write_site"):
-        "writes the guard's sitecustomize; starts nothing",
-    ("kazma-core/kazma_core/tools/file_apply_patch.py", "_run_pytest"):
-        "starts guarded_pytest_command's command (the pytest runner)",
-    ("kazma-core/kazma_core/security/certification.py", "KazmaCertification._has_test_files._run_pytest"):
-        "starts guarded_pytest_command's command (the pytest runner)",
-    ("kazma-skills/kazma_skills/native/code_analyzer_linter/tools.py", "run_unit_tests"):
-        "starts guarded_pytest_command's command (the pytest runner)",
+_C = "kazma-core/kazma_core/"
+_S = "kazma-skills/kazma_skills/native/"
+
+#: Process primitives: they start what their callers hand them, and each
+#: caller is classified here.
+PRIMITIVES: dict[tuple[str, str], str] = {
+    (_C + "security/process_budget.py", "_start_process"): "the process budget",
+    (_C + "security/process_budget.py", "start_process_async"): "the process budget",
+    (_C + "security/process_budget.py", "run_bounded"): "the process budget",
+    (_C + "security/process_budget.py", "run_bounded_async"): "the process budget",
+    (_S + "_subprocess.py", "run_off_loop"): "the skills' process budget",
+    (_C + "safety/git_read.py", "run_git"):
+        "git_read's own runner: every caller hands it a hardened argv and environment",
 }
+
+#: Starts that hand their command to a runner.
+HANDS_OFF: dict[tuple[str, str], str] = {
+    (_C + "tools/file_apply_patch.py", "_run_pytest"): "guarded_pytest_command (the pytest runner)",
+    (_C + "security/certification.py", "KazmaCertification._has_test_files._run_pytest"):
+        "guarded_pytest_command (the pytest runner)",
+    (_S + "code_analyzer_linter/tools.py", "run_unit_tests"): "guarded_pytest_command (the pytest runner)",
+}
+
+#: Starts at Kazma's own level that touch a workspace and are safe, and why.
+WORKSPACE_DECLARED: dict[tuple[str, str], str] = {
+    ("kazma-cli/kazma_cli/workspace_setup.py", "run"):
+        "the guard's reload; the projects folder is a setting it writes, never the reload's "
+        "folder or argument",
+    (_C + "code_index/ripgrep.py", "_rg"):
+        "ripgrep reads files and ignore rules; nothing a project holds names a program to it "
+        "(its config file comes only from RIPGREP_CONFIG_PATH, the server's environment)",
+    (_C + "tools/code_exec.py", "_run_docker_jail"):
+        "the Docker CLI mounts the workspace read-only into the jail; the CLI reads none of its files",
+    (_C + "tools/code_exec.py", "_run_docker_jail._run_docker_sync"): "as _run_docker_jail",
+    (_C + "tools/code_exec.py", "_kill_jail"): "docker kill of the jail by name; no workspace",
+    (_S + "environment_bootstrapper/tools.py", "install_python_packages"):
+        "Kazma's own environment, written at Kazma's level: run in the system's temporary "
+        "folder with uv --no-config / pip --isolated, so nothing of the workspace reaches it",
+    (_S + "git_github_manager/tools.py", "_rebase_onto_remote"):
+        "git with the environment its caller built with git_command_env",
+    (_S + "git_github_manager/tools.py", "_fetched_commit"):
+        "git with the environment its caller built with git_command_env",
+    (_S + "git_github_manager/tools.py", "_merge_upstream"):
+        "git with the environment its caller built with git_command_env",
+}
+
+#: Modules (or one function) whose starts reach no workspace, and why.
+NOT_A_WORKSPACE: dict[str, str] = {
+    "kazma-cli/kazma_cli/main.py": "the docs site's own build",
+    "kazma-cli/kazma_cli/maintenance.py": "the guard",
+    "kazma-cli/kazma_cli/port_setup.py": "the guard's reload",
+    "kazma-cli/kazma_cli/update.py": "Kazma's own install and images",
+    _C + "backup/restic_repo.py": "restic on Kazma's backups",
+    _C + "backup/restore.py": "Kazma's own restore",
+    _C + "backup/restore_drill.py": "pg_restore of Kazma's database",
+    _C + "backup/universal.py": "rclone of Kazma's backups",
+    _C + "documents/binaries.py": "a document copy in Kazma's own run folder",
+    _C + "documents/malware.py": "ClamAV on a document copy in Kazma's run folder",
+    _C + "documents/registry.py": "version probes of Kazma's document programs",
+    _C + "documents/renderers/__init__.py": "version probes of Kazma's document programs",
+    _C + "documents/sandbox.py": "document workers in Kazma's own run folders",
+    _C + "documents/worker_broker.py": "the document broker's containers",
+    _C + "engine_move.py": "Docker, moving Kazma's containers",
+    _C + "google_llm.py": "gcloud, the provider's project",
+    _C + "guard_dependencies.py": "Docker, the guard's dependencies",
+    _C + "migration/pg_bridge.py": "Kazma's database tools",
+    _C + "models/discovery.py": "ollama pull",
+    _C + "observability/failover_drill.py": "Kazma's own drill",
+    _C + "observability/watch_setup.py": "the outside observer's setup",
+    _C + "safety/install_drift.py": "git of Kazma's own install, never a workspace",
+    _C + "security/file_access.py": "icacls and whoami on Kazma's own files",
+    _C + "security/low_integrity.py": "the probe, in its own fresh temporary folder",
+    _C + "security/service_exposure.py": "Docker, Kazma's containers",
+    _C + "system/installer.py": "Kazma's own install",
+    _C + "system/runtime_manager.py": "Kazma's own runtime",
+    _C + "telemetry.py": "nvidia-smi",
+    _C + "tools/repository_metrics.py": "git of Kazma's own repository",
+    _C + "version.py": "git of Kazma's own repository",
+    _C + "web_acquire/artifact_storage.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/browser_cgroup.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/browser_driver.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/dns_worker.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/parser.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/search_http.py": "Kazma's own web acquisition scripts",
+    _C + "web_acquire/search_sdk.py": "Kazma's own web acquisition scripts",
+    "kazma-ui/kazma_ui/health.py": "the health checks' own probes",
+    "kazma-ui/kazma_ui/settings.py": "the server's restart",
+}
+
+
+# ── Reading the source ───────────────────────────────────────────────────
 
 
 def _product_files() -> list[str]:
@@ -62,7 +157,7 @@ def _product_files() -> list[str]:
     return sorted(f for f in listed if PRODUCT.match(f) and (REPO / f).is_file())
 
 
-def _name(node: ast.AST) -> str:
+def _name(node: ast.AST | None) -> str:
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
@@ -80,37 +175,66 @@ def _own_nodes(function: ast.AST):
             stack.extend(ast.iter_child_nodes(node))
 
 
-def _functions(tree: ast.AST) -> dict[str, ast.AST]:
-    """Every function by its qualified name (classes and enclosing functions)."""
-    found: dict[str, ast.AST] = {}
+def _functions(tree: ast.AST) -> dict[str, tuple[ast.AST, list[ast.AST]]]:
+    """Every function by its qualified name, with the functions it is nested in."""
+    found: dict[str, tuple[ast.AST, list[ast.AST]]] = {}
 
-    def walk(node: ast.AST, prefix: str) -> None:
+    def walk(node: ast.AST, prefix: str, outer: list[ast.AST]) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 name = f"{prefix}{child.name}"
-                if not isinstance(child, ast.ClassDef):
-                    found[name] = child
-                walk(child, name + ".")
+                if isinstance(child, ast.ClassDef):
+                    walk(child, name + ".", outer)
+                else:
+                    found[name] = (child, outer)
+                    walk(child, name + ".", [*outer, child])
             else:
-                walk(child, prefix)
+                walk(child, prefix, outer)
 
-    walk(tree, "")
+    walk(tree, "", [])
     return found
 
 
-def marked_sites(sources: dict[str, str]) -> set[tuple[str, str]]:
-    """``(file, function)`` of each function whose own body names a mark."""
-    sites: set[tuple[str, str]] = set()
+def is_start(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Attribute) and func.attr in _SUBPROCESS_ATTRS and _name(func.value) == "subprocess":
+        return True
+    if _name(func) in _STARTERS:
+        return True
+    if _name(func) == "to_thread" and call.args:
+        first = call.args[0]
+        if isinstance(first, ast.Attribute) and first.attr in _SUBPROCESS_ATTRS and _name(first.value) == "subprocess":
+            return True
+        return _name(first) in _STARTERS
+    return False
+
+
+def starts_by_function(sources: dict[str, str]) -> dict[tuple[str, str], tuple[ast.AST, list[ast.AST]]]:
+    """``(file, function) -> (function node, enclosing functions)`` of every
+    function whose own body starts a process."""
+    out = {}
     for path, source in sources.items():
-        for name, function in _functions(ast.parse(source)).items():
-            if any(_name(node) in MARKS for node in _own_nodes(function)
-                   if isinstance(node, (ast.Name, ast.Attribute))):
-                sites.add((path, name))
-    return sites
+        for name, (function, outer) in _functions(ast.parse(source)).items():
+            if any(isinstance(n, ast.Call) and is_start(n) for n in _own_nodes(function)):
+                out[(path, name)] = (function, outer)
+    return out
 
 
-def _low_command_call(node: ast.AST) -> ast.Call | None:
-    """``low_command(...)``, or ``asyncio.to_thread(low_command, ...)``."""
+def _names_in(nodes) -> set[str]:
+    return {_name(n) for n in nodes if isinstance(n, (ast.Name, ast.Attribute))}
+
+
+def _runner(reference: str) -> tuple[str, str]:
+    module, function = reference.split(":")
+    folder = {"kazma_core": "kazma-core", "kazma_skills": "kazma-skills",
+              "kazma_gateway": "kazma-gateway", "kazma_ui": "kazma-ui"}[module.split(".")[0]]
+    return f"{folder}/{module.replace('.', '/')}.py", function
+
+
+def _low_call(node: ast.AST | None) -> ast.Call | None:
+    """``low_command(...)``, or the same through ``asyncio.to_thread``."""
+    if isinstance(node, ast.Await):
+        node = node.value
     if not isinstance(node, ast.Call):
         return None
     if _name(node.func) == "low_command":
@@ -121,141 +245,181 @@ def _low_command_call(node: ast.AST) -> ast.Call | None:
 
 
 def flow_problems(function: ast.AST, tool: str) -> list[str]:
-    """What keeps *function*'s process start from taking low_command's
-    command; empty when it does."""
-    calls: list[tuple[int, ast.Call, ast.AST]] = []
-    for node in _own_nodes(function):
-        value = getattr(node, "value", None)
-        if isinstance(value, ast.Await):
-            value = value.value
-        call = _low_command_call(value) if isinstance(node, (ast.Assign, ast.Return)) else None
-        if call is not None:
-            calls.append((node.lineno, call, node))
-    if len(calls) != 1:
-        return [f"{len(calls)} low_command calls (one expected, assigned or returned)"]
-    line, call, holder = calls[0]
+    """What keeps *function*'s process starts (its own and its nested
+    functions') from taking the command low_command returned; empty when
+    they all do."""
+    holders = [node for node in _own_nodes(function)
+               if isinstance(node, (ast.Assign, ast.Return)) and _low_call(node.value) is not None]
+    if len(holders) != 1:
+        return [f"{len(holders)} low_command calls (one expected, assigned or returned)"]
+    holder = holders[0]
+    call = _low_call(holder.value)
     tools = [k.value for k in call.keywords if k.arg == "tool"]
     if not (tools and isinstance(tools[0], ast.Constant) and tools[0].value == tool):
         return [f"low_command is not called with tool={tool!r}"]
     if isinstance(holder, ast.Return):
         return []
-    targets = holder.targets
-    if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+    target = holder.targets[0] if len(holder.targets) == 1 else None
+    if isinstance(target, ast.Tuple) and target.elts:
+        target = target.elts[0]
+    if not isinstance(target, ast.Name):
         return ["low_command's command is not assigned to one name"]
-    command = targets[0].id
+    command = target.id
+    # A hardened git read (safety/git_read) before the runner's own start is
+    # not the runner's start.
+    starts = [n for n in ast.walk(function) if isinstance(n, ast.Call) and is_start(n)
+              and _name(n.func) not in ("run_read", "run_git")
+              and not (_name(n.func) == "to_thread" and n.args and _name(n.args[0]) in ("run_read", "run_git"))]
     problems: list[str] = []
-    starts = [node for node in _own_nodes(function)
-              if isinstance(node, ast.Call) and _name(node.func) in STARTS
-              and not (isinstance(node.func, ast.Attribute) and _name(node.func.value) in ("loop", "runner"))]
     if not starts:
         problems.append("no process start")
     for start in starts:
-        if start.lineno < line:
+        if start.lineno < holder.lineno:
             problems.append(f"a process starts before low_command (line {start.lineno})")
             continue
-        first = start.args[0] if start.args else None
+        args = start.args[1:] if _name(start.func) == "to_thread" else start.args
+        first = args[0] if args else None
         if isinstance(first, ast.Starred):
             first = first.value
         if _name(first) != command:
             problems.append(f"the start at line {start.lineno} does not take {command!r}")
-    for node in _own_nodes(function):
-        if (isinstance(node, ast.Assign) and node is not holder and node.lineno > line
-                and any(isinstance(t, ast.Name) and t.id == command for t in node.targets)):
-            problems.append(f"{command!r} is replaced at line {node.lineno}")
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign) and node is not holder and node.lineno > holder.lineno:
+            names = [t for t in node.targets if isinstance(t, ast.Name)]
+            names += [e for t in node.targets if isinstance(t, ast.Tuple) for e in t.elts if isinstance(e, ast.Name)]
+            if any(n.id == command for n in names):
+                problems.append(f"{command!r} is replaced at line {node.lineno}")
     return problems
 
 
-def _runner(reference: str) -> tuple[str, str]:
-    module, function = reference.split(":")
-    package = module.split(".")[0]
-    folder = {"kazma_core": "kazma-core", "kazma_skills": "kazma-skills"}[package]
-    return f"{folder}/{module.replace('.', '/')}.py", function
+def classify(key: tuple[str, str], function: ast.AST, outer: list[ast.AST],
+             runners: dict[tuple[str, str], str]) -> str | None:
+    """The class of a start function, or None when it is unclassified (or
+    declared "no workspace" while it reads a workspace)."""
+    path, name = key
+    for runner_key in runners:
+        if runner_key[0] == path and (name == runner_key[1] or name.startswith(runner_key[1] + ".")):
+            return "runner"
+    names = _names_in(_own_nodes(function))
+    for enclosing in outer:
+        names |= _names_in(_own_nodes(enclosing))
+    if names & _HARDENED:
+        return "hardened git"
+    if key in HANDS_OFF:
+        return "hands off"
+    if key in PRIMITIVES:
+        return "primitive"
+    if key in WORKSPACE_DECLARED:
+        return "declared"
+    if path in NOT_A_WORKSPACE or f"{path}::{name}" in NOT_A_WORKSPACE:
+        return None if names & _WORKSPACE_SOURCES else "no workspace"
+    return None
 
 
-def _source(path: str) -> str:
-    return (REPO / path).read_text(encoding="utf-8")
+def _sources() -> dict[str, str]:
+    return {path: (REPO / path).read_text(encoding="utf-8") for path in _product_files()}
+
+
+def _runner_keys() -> dict[tuple[str, str], str]:
+    return {_runner(ref): tool for tool, ref in RUNNERS.items()}
 
 
 # ── The gate ─────────────────────────────────────────────────────────────
 
 
-def test_every_start_of_code_kazma_did_not_write_is_a_runner_or_hands_off_to_one():
-    sources = {path: _source(path) for path in _product_files()}
-    sites = marked_sites(sources)
-    runners = {_runner(ref) for ref in RUNNERS.values()}
-    unknown = sorted(sites - runners - set(HANDS_OFF))
-    assert not unknown, (
-        "These functions start code Kazma did not write without going through "
-        "security/low_integrity.low_command (add the call, or declare the runner they "
-        f"hand their start to in HANDS_OFF): {unknown}")
-    stale = sorted(set(HANDS_OFF) - sites)
-    assert not stale, f"HANDS_OFF names places that no longer start such code: {stale}"
-    assert runners <= sites, f"a runner lost its mark: {sorted(runners - sites)}"
+def test_every_process_start_is_a_runner_hardened_or_declared():
+    starts = starts_by_function(_sources())
+    runners = _runner_keys()
+    unclassified = sorted(f"{p}::{n}" for (p, n), (fn, outer) in starts.items()
+                          if classify((p, n), fn, outer, runners) is None)
+    assert not unclassified, (
+        "These functions start a process at Kazma's own level that is neither a Low-integrity "
+        "runner (security/low_integrity.RUNNERS), nor hardened git (safety/git_read, "
+        "git_auth.git_command_env), nor declared here with why -- or a 'no workspace' module "
+        f"names a workspace source: {unclassified}")
+
+
+def test_every_declaration_names_a_real_start():
+    starts = starts_by_function(_sources())
+    declared = set(PRIMITIVES) | set(HANDS_OFF) | set(WORKSPACE_DECLARED)
+    stale = sorted(f"{p}::{n}" for p, n in declared if (p, n) not in starts)
+    modules = {p for p, _n in starts}
+    stale += sorted(m for m in NOT_A_WORKSPACE if "::" not in m and m not in modules)
+    assert not stale, f"declared starts that no longer start a process: {stale}"
 
 
 @pytest.mark.parametrize("tool", sorted(RUNNERS))
 def test_each_runner_starts_the_command_low_command_returned(tool):
     path, name = _runner(RUNNERS[tool])
-    function = _functions(ast.parse(_source(path)))[name]
+    function, _outer = _functions(ast.parse((REPO / path).read_text(encoding="utf-8")))[name]
     assert flow_problems(function, tool) == []
 
 
 def test_the_hand_offs_reach_a_runner():
-    for (path, name), why in HANDS_OFF.items():
-        function = _functions(ast.parse(_source(path)))[name]
-        calls = [node for node in _own_nodes(function) if isinstance(node, ast.Call)]
-        called = {_name(node.func) for node in calls}
-        # ``asyncio.to_thread(guarded_pytest_command, ...)`` calls it too.
-        called |= {_name(node.args[0]) for node in calls if _name(node.func) == "to_thread" and node.args}
-        if "starts nothing" in why:
-            assert not called & STARTS, (path, name)
-        elif "guarded_pytest_command" in why:
-            assert "guarded_pytest_command" in called, (path, name)
-        else:
-            assert "_run_local_subprocess" in called, (path, name)
+    for (path, name), _why in HANDS_OFF.items():
+        function, _outer = _functions(ast.parse((REPO / path).read_text(encoding="utf-8")))[name]
+        calls = [n for n in _own_nodes(function) if isinstance(n, ast.Call)]
+        called = {_name(n.func) for n in calls}
+        called |= {_name(n.args[0]) for n in calls if _name(n.func) == "to_thread" and n.args}
+        assert "guarded_pytest_command" in called, (path, name)
 
 
 # ── Negative controls ────────────────────────────────────────────────────
 
-_PLANTED = '''
+_PLANTED_GIT = '''
 import subprocess
-from kazma_core.safety.install_guard_boot import guard_site_folder
+from kazma_core.tools.file_write import _get_workspace
 
-def run_their_code(folder, argv):
-    guard_site_folder(folder, tool="new_tool")
-    return subprocess.Popen(argv)
+def show_status():
+    return subprocess.run(["git", "status"], cwd=str(_get_workspace()), capture_output=True)
+'''
+
+_PLANTED_DECLARED = '''
+import subprocess
+from kazma_core.workspace.binding import resolve_active_root
+
+def run_tool():
+    return subprocess.run(["npm", "install"], cwd=str(resolve_active_root()))
 '''
 
 
-def test_control_a_new_start_of_untrusted_code_is_found():
-    sites = marked_sites({"kazma-core/kazma_core/tools/new_tool.py": _PLANTED})
-    assert ("kazma-core/kazma_core/tools/new_tool.py", "run_their_code") in sites
-    runners = {_runner(ref) for ref in RUNNERS.values()}
-    assert sites - runners - set(HANDS_OFF)
+def test_control_a_new_start_in_a_workspace_is_caught():
+    path = "kazma-core/kazma_core/tools/new_tool.py"
+    starts = starts_by_function({path: _PLANTED_GIT})
+    (key, (function, outer)), = starts.items()
+    assert key == (path, "show_status")
+    assert classify(key, function, outer, _runner_keys()) is None
+
+
+def test_control_a_no_workspace_module_that_reads_one_is_caught(monkeypatch):
+    path = _C + "telemetry.py"  # declared "no workspace"
+    starts = starts_by_function({path: _PLANTED_DECLARED})
+    (key, (function, outer)), = starts.items()
+    assert classify(key, function, outer, _runner_keys()) is None
+    # ... and the same function body without the workspace source passes.
+    clean = _PLANTED_DECLARED.replace("cwd=str(resolve_active_root())", "cwd=None")
+    (key, (function, outer)), = starts_by_function({path: clean}).items()
+    assert classify(key, function, outer, _runner_keys()) == "no workspace"
 
 
 @pytest.mark.parametrize("tool", sorted(RUNNERS))
 def test_control_a_runner_without_its_low_command_line_fails(tool):
     path, name = _runner(RUNNERS[tool])
-    source = _source(path)
+    source = (REPO / path).read_text(encoding="utf-8")
     lines = source.splitlines()
-    tree = ast.parse(source)
-    function = _functions(tree)[name]
+    function, _outer = _functions(ast.parse(source))[name]
     holder = next(node for node in _own_nodes(function)
-                  if isinstance(node, (ast.Assign, ast.Return))
-                  and _low_command_call(node.value.value if isinstance(node.value, ast.Await)
-                                        else node.value) is not None)
+                  if isinstance(node, (ast.Assign, ast.Return)) and _low_call(node.value) is not None)
     indent = re.match(r"\s*", lines[holder.lineno - 1]).group(0)
-    # Taken out: the command is never passed through the module.
     cut = lines[:holder.lineno - 1] + [f"{indent}pass"] * (holder.end_lineno - holder.lineno + 1) \
         + lines[holder.end_lineno:]
     if isinstance(holder, ast.Return):
         cut[holder.lineno - 1] = f"{indent}return []"
-    assert flow_problems(_functions(ast.parse("\n".join(cut)))[name], tool)
+    assert flow_problems(_functions(ast.parse("\n".join(cut)))[name][0], tool)
     if isinstance(holder, ast.Return):
         return
-    # Left unused: its result goes to another name.
-    target = holder.targets[0].id
+    target = holder.targets[0]
+    first = target.elts[0].id if isinstance(target, ast.Tuple) else target.id
     unused = list(lines)
-    unused[holder.lineno - 1] = unused[holder.lineno - 1].replace(f"{target} =", "_ignored =", 1)
-    assert flow_problems(_functions(ast.parse("\n".join(unused)))[name], tool)
+    unused[holder.lineno - 1] = re.sub(rf"\b{first}\b", "_ignored", unused[holder.lineno - 1], count=1)
+    assert flow_problems(_functions(ast.parse("\n".join(unused)))[name][0], tool)

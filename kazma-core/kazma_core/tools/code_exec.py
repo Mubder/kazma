@@ -730,7 +730,7 @@ async def _run_local_subprocess(code_file: Path, tmp_dir: str, timeout: int) -> 
 
     argv = await asyncio.to_thread(low_command, argv, tool="python_exec", cwd=exec_cwd,
                                    env=child_env, scratch=[tmp_dir])
-    not_started ="[Exit code: 125 — the snippet could not be started]"
+    not_started = "[Exit code: 125 — the snippet could not be started]"
     try:
         proc = await asyncio.create_subprocess_exec(*argv, **subprocess_kwargs)
 

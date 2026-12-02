@@ -231,16 +231,19 @@ def _run_command_sync(
 ) -> subprocess.CompletedProcess[str]:
     """Run one operator-configured tool hook.
 
-    NOTE ON ``shell=True`` BELOW — this is the only ``shell=True`` in the tree
-    and it is deliberate (audit O8).
+    NOTE ON THE SHELL BELOW — deliberate (audit O8). A string runs as
+    ``cmd /c <line>`` (``sh -c`` off Windows): an explicit argument list, not
+    ``shell=True``, so it can start at Low integrity like every other tool
+    child (2 Dec 2026).
 
     Hook commands come from the operator's own settings, not from the model:
     ``_parse_command`` first tries ``shlex.split`` and returns a **list**,
-    which takes the ``shell=False`` branch. The string branch is reached only
-    when the operator wrote something ``shlex`` cannot parse — typically a
-    genuine shell pipeline they intended. Treating that as a shell command is
-    the expected behaviour for a hook, in the same way editor and git hooks
-    work.
+    which runs as it is. The string branch is reached only when the operator
+    wrote something ``shlex`` cannot parse — typically a genuine shell
+    pipeline they intended. Treating that as a shell command is the expected
+    behaviour for a hook, in the same way editor and git hooks work. Since
+    2 Dec 2026 neither the agent nor a generic settings save can write
+    ``agent.hooks.*`` (safety.protected_config, settings_scope).
 
     This is NOT a model-reachable path. Model-driven execution goes through
     ``shell_exec`` in ``tool_builtins``, which parses with ``shlex``, enforces
@@ -252,36 +255,41 @@ def _run_command_sync(
     2026-09-30 AUD-007). A hook that needs one names it in
     ``KAZMA_CHILD_ENV_ALLOW``.
     """
+    import shutil
+    import tempfile
+
     from kazma_core.security.child_env import tool_child_env
 
     env = tool_child_env()
     from kazma_core.security.process_budget import run_bounded
 
-    if isinstance(command, str):
+    if isinstance(command, str):  # the operator's shell line (see docstring)
+        command = ([os.environ.get("COMSPEC", "cmd.exe"), "/c", command] if os.name == "nt"
+                   else ["/bin/sh", "-c", command])
+    # At Low integrity while Kazma's tools run there (security/low_integrity):
+    # the hook runs in the workspace, where cmd.exe finds a program by name
+    # in the working folder first, and Low tools can write it (review of
+    # the trial, 2 Dec 2026, H1).
+    scratch = tempfile.mkdtemp(prefix="kazma_hook_")
+    try:
+        from kazma_core.security.low_integrity import low_command
+
+        argv = low_command(command, tool="hooks", cwd=cwd, scratch=[scratch],
+                           temp=os.path.join(scratch, "tmp"))
         return run_bounded(  # operator-authored hook, see docstring
-            command,
+            argv,
             input=stdin,
             capture_output=True,
             text=True,
             timeout=timeout,
-            shell=True,
+            shell=False,
             cwd=cwd,
             env=env,
             encoding="utf-8",
             errors="replace",
         )
-    return run_bounded(
-        command,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        shell=False,
-        cwd=cwd,
-        env=env,
-        encoding="utf-8",
-        errors="replace",
-    )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _parse_stdout_json(stdout: str) -> dict[str, Any] | None:

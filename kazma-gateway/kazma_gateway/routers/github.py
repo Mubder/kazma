@@ -25,7 +25,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from kazma_core.errors import described_error, refusal_message, safe_error, validation_error
 from kazma_core.http_tls import shared_ssl_context
-from kazma_core.security.child_env import tool_child_env
 
 logger = logging.getLogger(__name__)
 
@@ -341,17 +340,14 @@ async def github_status() -> JSONResponse:
     # invocation on a cold/networked filesystem can block for seconds and this
     # handler shares the loop with every SSE and WebSocket stream (audit F-06).
     try:
-        res = await asyncio.to_thread(
-            lambda: subprocess.run(
-                ["git", "config", "--get", "remote.origin.url"],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                timeout=5,
-                env=tool_child_env(),
-            )
+        # git's hardened read (safety/git_read): a workspace Kazma's
+        # Low-integrity tools may have written runs no program of its own.
+        from kazma_core.safety.git_read import run_read
+
+        code, out, _err = await asyncio.to_thread(
+            run_read, ["config", "--get", "remote.origin.url"], cwd, timeout=5,
         )
-        remote_url = res.stdout.strip() if res.returncode == 0 else ""
+        remote_url = out.strip() if code == 0 else ""
     except Exception as exc:
         logger.error("[github/status] Failed to fetch remote origin: %s", exc)
         remote_url = ""
@@ -1329,13 +1325,12 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
             root = str(ws.get("root_path", ""))
             if not Path(root).joinpath(".git").exists():
                 continue
-            res = await asyncio.to_thread(
-                subprocess.run,
-                ["git", "config", "--get", "remote.origin.url"],
-                cwd=root, capture_output=True, text=True, timeout=5,
-                env=tool_child_env(),
+            from kazma_core.safety.git_read import run_read
+
+            code, out, _err = await asyncio.to_thread(
+                run_read, ["config", "--get", "remote.origin.url"], root, timeout=5,
             )
-            if res.returncode == 0 and full_name in res.stdout:
+            if code == 0 and full_name in out:
                 await asyncio.to_thread(store.set_active_workspace, ws["id"])
                 return JSONResponse({"status": "ok", "message": "Already open locally.", "path": root, "workspace_id": ws["id"]}, status_code=200)
     except Exception as exc:
@@ -1377,11 +1372,18 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
         # S1-20: no machine credential outside the owner's space.
         clone_env = git_auth.clone_env(gh_token)
 
+        # At Low integrity while Kazma's tools run there, from the projects
+        # folder they can write: a junction one of them put at the new
+        # folder's name then leads nowhere (security/low_integrity).
+        from kazma_core.security.low_integrity import low_command
+
+        argv = await asyncio.to_thread(low_command, ["git", "clone", "--depth", "1", url, str(repo_dir)],
+                                       tool="clone_web", cwd=str(repo_dir.parent))
         # to_thread: a sync clone would freeze the shared event loop for up
         # to the 120s timeout (mirrors agent_handler/commands.py).
         await asyncio.to_thread(
             subprocess.run,
-            ["git", "clone", "--depth", "1", url, str(repo_dir)],
+            argv, cwd=str(repo_dir.parent),
             check=True, capture_output=True, text=True, timeout=120,
             env=clone_env,
         )

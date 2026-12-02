@@ -342,18 +342,24 @@ def run(args: list[str]) -> int:
     folder.add_argument("--dry-run", action="store_true", help="print the plan; run nothing")
     from kazma_cli.install import add_install_parser
     from kazma_cli.integrity_setup import add_integrity_parser
+    from kazma_cli.policy_setup import add_policy_parser
     from kazma_cli.port_setup import add_port_parser
     from kazma_cli.workspace_setup import add_workspace_parser
 
     add_install_parser(sub)
     add_port_parser(sub)
     add_integrity_parser(sub)
+    add_policy_parser(sub)
     add_workspace_parser(sub)
     options = parser.parse_args(args)
     if options.what == "integrity":
         from kazma_cli import integrity_setup
 
         return integrity_setup.run(options)
+    if options.what == "policy":
+        from kazma_cli import policy_setup
+
+        return policy_setup.run(options)
     if options.what == "port":
         from kazma_cli import port_setup
 

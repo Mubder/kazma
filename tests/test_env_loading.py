@@ -204,6 +204,10 @@ def test_the_cli_skips_the_folder_for_mcp_and_ask(argv, include_cwd, monkeypatch
 
 #: Entry points that must NOT load `.env`, and why.
 ENV_FREE_ENTRY_POINTS: dict[str, str] = {
+    "kazma-core/kazma_core/security/low_integrity_launch.py": (
+        "the Low-integrity launcher: it hands the child the environment its runner built "
+        "(tool_child_env, secret-free); loading .env would give a Low tool Kazma's secrets"
+    ),
     "scripts/postgres_suite.py": (
         "lists the tests each Postgres CI job must run and reads their JUnit report; "
         "it reads no Kazma setting (its one import is the XML parser for untrusted input)"

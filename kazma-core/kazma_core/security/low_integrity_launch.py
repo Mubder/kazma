@@ -62,6 +62,8 @@ _STARTF_USESTDHANDLES = 0x100
 _EXTENDED_STARTUPINFO_PRESENT = 0x80000
 _CREATE_SUSPENDED = 0x4
 _CREATE_UNICODE_ENVIRONMENT = 0x400
+#: No console window of its own: it writes to the handles it is given.
+_CREATE_NO_WINDOW = 0x08000000
 _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002
 _DUPLICATE_SAME_ACCESS = 0x2
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
@@ -279,7 +281,8 @@ def _start_low(argv: list[str]) -> tuple[int, int]:
             info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError = handles
             info.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
             line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
-            flags = _EXTENDED_STARTUPINFO_PRESENT | _CREATE_SUSPENDED | _CREATE_UNICODE_ENVIRONMENT
+            flags = (_EXTENDED_STARTUPINFO_PRESENT | _CREATE_SUSPENDED | _CREATE_UNICODE_ENVIRONMENT
+                     | _CREATE_NO_WINDOW)
             if not advapi.CreateProcessAsUserW(token, None, line, None, None, True, flags, None, None,
                                                ctypes.byref(info), ctypes.byref(pi)):
                 raise _fail(f"could not start {argv[0]} at Low integrity")
@@ -311,34 +314,54 @@ def _start_low(argv: list[str]) -> tuple[int, int]:
         kernel.CloseHandle(token)
 
 
-def _parse(args: list[str]) -> tuple[str | None, list[str]]:
-    temp = None
+def _parse(args: list[str]) -> tuple[dict[str, str], list[str]]:
+    options: dict[str, str] = {}
     while args and args[0] != "--":
-        if args[0] == "--temp" and len(args) > 1:
-            temp, args = args[1], args[2:]
+        if args[0] in ("--temp", "--home") and len(args) > 1:
+            options[args[0][2:]], args = args[1], args[2:]
         else:
             raise _LaunchError(f"unknown option {args[0]!r}")
     if len(args) < 2:
         raise _LaunchError("no program after --")
-    return temp, args[1:]
+    return options, args[1:]
+
+
+def _child_variables(options: dict[str, str]) -> dict[str, str]:
+    """What the child's environment gets from ``--home`` (its profile, its
+    AppData, its temporary folder and npm's cache, all in that folder) and
+    ``--temp`` (its temporary folder, which wins)."""
+    import os
+
+    out: dict[str, str] = {}
+    home = options.get("home")
+    if home:
+        local = os.path.join(home, "AppData", "Local")
+        out.update({"HOME": home, "USERPROFILE": home, "APPDATA": os.path.join(home, "AppData", "Roaming"),
+                    "LOCALAPPDATA": local, "npm_config_cache": os.path.join(local, "npm-cache")})
+        for name in ("TEMP", "TMP", "TMPDIR"):
+            out[name] = os.path.join(home, "tmp")
+    if options.get("temp"):
+        for name in ("TEMP", "TMP", "TMPDIR"):
+            out[name] = options["temp"]
+    return out
 
 
 def main(args: list[str]) -> int:
-    """Run the program in *args* (``[--temp DIR] -- PROGRAM ARG...``) at Low
-    integrity; its exit code, or :data:`NOT_STARTED`."""
+    """Run the program in *args* (``[--temp DIR] [--home DIR] -- PROGRAM
+    ARG...``) at Low integrity; its exit code, or :data:`NOT_STARTED`."""
     if sys.platform != "win32":
         sys.stderr.write("kazma low-integrity launcher: Windows only\n")
         return NOT_STARTED
-    # A Ctrl+C reaches the child in the same console; this process waits for
-    # its exit code instead of dying first.
+    # The child has no console of its own (CREATE_NO_WINDOW); a Ctrl+C at
+    # this console ends nothing here: the runner ends this process, and the
+    # child's job with it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        temp, argv = _parse(list(args))
+        options, argv = _parse(list(args))
         kernel, _advapi = _api()
-        if temp:
-            for name in ("TEMP", "TMP", "TMPDIR"):
-                if not kernel.SetEnvironmentVariableW(name, temp):
-                    raise _fail("could not set the child's temporary folder")
+        for name, value in _child_variables(options).items():
+            if not kernel.SetEnvironmentVariableW(name, value):
+                raise _fail(f"could not set the child's {name}")
         process, job = _start_low(argv)
     except _LaunchError as exc:
         sys.stderr.write(f"kazma low-integrity launcher: not started: {exc}\n")

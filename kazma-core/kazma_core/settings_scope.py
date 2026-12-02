@@ -151,8 +151,8 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("safety.", INSTALL, "approval and safety settings"),
     _ScopeRule("security.", INSTALL, "the sign-in secret, the disclosure key, the execution policy"),
     _ScopeRule("security.tool_integrity", INSTALL,
-               "whether this machine's tools run at Windows' Low integrity level, and the folders "
-               "labelled for them (security.low_integrity): the machine's, one for the install"),
+               "whether this machine's tools run at Windows' Low integrity level "
+               "(security.low_integrity): the machine's, one for the install"),
     _ScopeRule("shortcuts", INSTALL, "keyboard shortcuts (one for the install)"),
     _ScopeRule("skills.", INSTALL, "skills switched on or off"),
     _ScopeRule("storage.", INSTALL, "where the stores live"),
@@ -252,6 +252,20 @@ def echo_view(grouped: dict[str, dict[str, object]]) -> dict[str, dict[str, obje
 #: written only by their own code, in every mode (S1-30's check of the docs'
 #: claim that nothing in the product turns Spaces on before its switch).
 _IDENTITY_KEYS = ("identity.",)
+#: Written by no generic save, in every mode (:func:`install_writer_refusal`).
+_GENERIC_REFUSED = ("security.", "agent.hooks.", "agent.hooks")
+
+
+def _never_generic(key: str) -> bool:
+    """Whether *key* is never written through a generic save, in every mode
+    (review of the Low-integrity trial, 2 Dec 2026, H2): a credential, a
+    security setting and a tool hook (a command run at Kazma's own level on
+    every tool call). ``kazma setup``, the owner's own pages (the second
+    factor, the account) and the dedicated routes write them; with Spaces
+    off, ``security.tool_integrity=false`` went through."""
+    from kazma_core.settings_restore import CREDENTIAL, classify
+
+    return key.startswith(_GENERIC_REFUSED) or classify(key) == CREDENTIAL
 
 
 def install_writer_refusal(key: str) -> str | None:
@@ -263,23 +277,28 @@ def install_writer_refusal(key: str) -> str | None:
     checks that must pass first, and the store would take a person into a
     space with no record. Once Spaces is enforced, also a key that is a
     space's or a person's (each is changed on its own page, in its own space
-    or account) and every key that is not a setting."""
+    or account) and every key that is not a setting. A credential, a
+    security setting and a tool hook in every mode (:func:`_never_generic`)."""
+    from kazma_core.settings_restore import SETTING, classify
     from kazma_core.spaces.scope import spaces_enforced
 
     if key.startswith(_IDENTITY_KEYS):
         return (f"'{key}' is Kazma's own record of who is who, written only by its own code, "
                 "never as a setting.")
-    if not spaces_enforced():
+    enforced = spaces_enforced()
+    if enforced:
+        scope = _scope_of_key(key)
+        if scope == SPACE:
+            return (f"'{key}' belongs to a space: it is changed in that space, on its own page "
+                    "(Settings -> This space), never as an install setting.")
+        if scope == ACCOUNT:
+            return (f"'{key}' belongs to a person: it is changed in their own account "
+                    "(Settings -> My account), never as an install setting.")
+    if _never_generic(key):
+        return (f"'{key}' is a credential, a security setting or a tool hook: it is changed with "
+                "`kazma setup` or on its own page, never through a generic settings save.")
+    if not enforced:
         return None
-    scope = _scope_of_key(key)
-    if scope == SPACE:
-        return (f"'{key}' belongs to a space: it is changed in that space, on its own page "
-                "(Settings -> This space), never as an install setting.")
-    if scope == ACCOUNT:
-        return (f"'{key}' belongs to a person: it is changed in their own account "
-                "(Settings -> My account), never as an install setting.")
-    from kazma_core.settings_restore import SETTING, classify
-
     kind = classify(key)
     if kind != SETTING:
         # Kazma's own record -- the identity store and its record of resets,

@@ -187,8 +187,21 @@ def _tool_home_for(cwd: str) -> Path:
     """
     resolved = os.path.normcase(os.path.abspath(cwd or "."))
     key = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
-    home = tool_home_root() / key
-    (home / "tmp").mkdir(parents=True, exist_ok=True)
+    root = tool_home_root()
+    home = root / key
+    # Made here at Kazma's own level, inside a folder Kazma's Low-integrity
+    # tools can write: never through a junction or a link one of them put
+    # in its place (review of the Low-integrity trial, 2 Dec 2026). Each
+    # level is made, then read back as a real folder.
+    from kazma_core.security.low_integrity_folders import is_reparse_point
+
+    for place in (root, home, home / "tmp"):
+        try:
+            os.mkdir(place)
+        except FileExistsError:
+            pass
+        if is_reparse_point(place) or not place.is_dir():
+            raise OSError(f"{place} is a junction, a link or not a folder")
     return home
 
 

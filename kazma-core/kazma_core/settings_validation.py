@@ -574,11 +574,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY, validate_runbooks
     from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
-    from kazma_core.security.low_integrity import (
-        TOOL_INTEGRITY_FOLDERS_KEY,
-        TOOL_INTEGRITY_KEY,
-        validate_folders,
-    )
+    from kazma_core.security.low_integrity import TOOL_INTEGRITY_KEY
     from kazma_core.a2a_protocol import ENABLED_KEY as A2A_ENABLED_KEY
     from kazma_core.support.problem_report import REPORT_URL_KEY
     from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
@@ -594,7 +590,6 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         INSTALL_EDITS_KEY: (_strict_bool, "safety"),
         # Tools at Windows' Low integrity level (security.low_integrity).
         TOOL_INTEGRITY_KEY: (_strict_bool, "security"),
-        TOOL_INTEGRITY_FOLDERS_KEY: (validate_folders, "security"),
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
         RETENTION_KEY: (_checkpoint_retention, "system"),

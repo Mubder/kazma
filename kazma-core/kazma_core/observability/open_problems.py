@@ -12,8 +12,9 @@ resolved leaves by itself:
 * unmet install requirements (``install_requirements``);
 * open dependency advisories (``security.advisory_watch``);
 * the outside observer's open incident (``observability.outside_watch``).
-* tools at Low integrity that lost a folder's label or failed the probe
-  (``security.low_integrity``).
+* tools at Low integrity: the switch read off while this machine's marker
+  is armed, a folder that lost its label, a secret Low tools can read, a
+  failed probe (``security.low_integrity``).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -137,19 +138,29 @@ def _observer(language: str) -> list[Problem]:
 
 
 def _integrity(language: str) -> list[Problem]:
-    """Tools at Low integrity (``security.low_integrity``) while the switch
-    is on: a folder setup labelled that is no longer Low (tools working
-    there are refused), or the last security report's probe that failed."""
+    """Tools at Low integrity (``security.low_integrity``): this machine's
+    marker armed while the switch reads off, absent or unreadable (tools are
+    refused, and something turned the switch off behind setup's back); a
+    folder setup labelled that is no longer Low (tools working there are
+    refused); a secret Low tools can read; the last probe that failed."""
     from kazma_core.security import low_integrity as li
 
     state = li.status()
-    if not state.supported or state.on is False:
+    if not state.supported or (state.on is False and state.armed is False):
         return []
     out: list[Problem] = []
+    _passed, detail, _fix = li.report_words(state, None, language)
+    if state.mismatch:
+        out.append(Problem(_pid("integrity", "mismatch"), "integrity",
+                           li.words("integrity.problem.mismatch_title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity --check"))
     if state.on is None or state.unmarked:
-        _passed, detail, _fix = li.report_words(state, None, language)
         out.append(Problem(_pid("integrity", "labels", *state.unmarked), "integrity",
                            li.words("integrity.problem.title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    if state.secrets_open:
+        out.append(Problem(_pid("integrity", "secrets", *state.secrets_open), "integrity",
+                           li.words("integrity.problem.secrets_title", language), detail, None,
                            "/settings?tab=system", "critical", fix="kazma setup integrity"))
     result, at = li.last_probe()
     if result is not None and not result.passed:

@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## Tools at Low integrity: what their review found, closed (2026-12-02)
+
+- Kazma's own processes no longer follow what a Low tool planted in a
+  workspace. Every git Kazma runs there is hardened: the Workspace page's
+  git status and the GitHub reads use the hardened read; the git tools,
+  while tools may be at Low, run with no hook, pager, editor or signing
+  program, and refuse a repository whose own configuration names a program
+  (an ssh command and a credential helper now included). npm, ruff, the
+  operator's tool hooks, clones and new projects in the projects folder, and
+  an MCP server started from a workspace, now start at Low too.
+  `install_python_packages` no longer reads the workspace's uv or pip
+  configuration.
+- A loopback request from a process below Kazma's own integrity level is
+  refused (403) while tools may be at Low; the document broker always
+  refuses one.
+- `kazma setup integrity` labels Kazma's data folder, its secret files and
+  the container engine's client keys so a Low tool cannot read them. The
+  report and the problems list flag a secret it still can.
+- Generic settings saves (the Settings API and the agent's config_save)
+  refuse credential, `security.*` and `agent.hooks.*` keys in every mode; no
+  page saved them that way. The two execution policies the production
+  checklist set through the API (`security.workspace_roots`,
+  `security.execution.container_required`) are set with the new
+  `kazma setup policy`, through the same check, both together or neither.
+- This machine's marker, written by setup outside the settings store, stops
+  every tool when the switch reads off on a machine set up for Low tools (a
+  restore, a store that fell back), with a critical problem.
+- Setup labels only the admin's projects folder and the tool home (an
+  allow-list, refusing shell folders, PATH folders, Kazma checkouts and
+  junctions), records every label and grant with what was there before, and
+  its undo puts back exactly that.
+- The gate now reads every process start in the product: each is a
+  Low-integrity runner, hardened git, or declared with why.
+
 ## Kazma's tools at Windows' Low integrity level: a trial, off by default (2026-12-02)
 
 - New switch `security.tool_integrity` (off). On Windows, with it on, every

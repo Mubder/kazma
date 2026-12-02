@@ -107,6 +107,10 @@ TRUSTED_PROXIES_ENV_VAR = "KAZMA_TRUSTED_PROXIES"
 #: ``request.client`` is the forwarded client, not the peer. Read it through
 #: :func:`_peer_host`.
 TCP_PEER_SCOPE_KEY = "kazma.tcp_peer"
+#: The same layer records the whole TCP peer address (host, port) here: a
+#: forwarded client's port is not the connection's, and the peer's port is what
+#: finds its process (``kazma_ui.lower_integrity_peers``).
+TCP_PEER_ADDR_SCOPE_KEY = "kazma.tcp_peer_addr"
 
 
 def trusted_proxies() -> frozenset[str]:

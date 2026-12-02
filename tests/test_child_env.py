@@ -243,6 +243,9 @@ _BUILDERS = {
     # security/git_auth.py: tool_child_env plus the clone's token, and no machine
     # credential outside the owner's space (Spaces S1-20).
     "clone_env",
+    # safety/git_read.py: tool_child_env without the variables that name a
+    # program (a pager, an editor, an external diff); the hardened git reads.
+    "read_env",
     # security/git_auth.py: an environment it is given, with the space's
     # rules added: no machine credential outside the owner's space, and no
     # program for a person other than the admin (S2-12 review).
