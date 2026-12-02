@@ -177,6 +177,10 @@ def test_the_guide_takes_a_fresh_install_to_a_working_model(fresh_kazma: str) ->
             pg.locator("#setup-use-model").click()
             pg.locator("#setup-check-ok").wait_for(state="visible", timeout=60000)
             pg.locator("#setup-next").click()
+            # Step 3, the projects folder (2026-12-01): Next keeps the folder
+            # shown and writes nothing; only "Keep this folder" saves one.
+            pg.locator("#setup-step-workspace").wait_for(state="visible", timeout=15000)
+            pg.locator("#setup-to-extras").click()
             pg.locator("#setup-to-done").click()
             done = pg.locator("#setup-step-done")
             done.wait_for(state="visible")
