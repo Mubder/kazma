@@ -269,7 +269,8 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     retired = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
     assert retired not in rendered
     assert "$180.65" in plan
-    assert "Poisoning's three rates are published with a later memory release." in plan
+    assert "Poisoning is published on the benchmarks page" in plan
+    assert "published with a later memory release" not in plan
     assert "W10 and LongMemEval-M are postponed" in plan
 
     one_m = tmp_path / "answers_1M.json"
@@ -297,7 +298,7 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     assert module.GROUPMEM_NOT_MEASURED not in text and "**GroupMemBench**" in text
     assert module.BEAM_1M_NOT_MEASURED in text
 
-    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
+    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M", "POISON"):
         monkeypatch.setattr(module, name, tmp_path / f"no-{name}.json")
     assert module._w9(tmp_path) == []
 

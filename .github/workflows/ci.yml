@@ -955,6 +955,7 @@ jobs:
             tests/e2e/test_settings_restore_browser.py \
             tests/e2e/test_soft_nav_into_chat.py \
             tests/e2e/test_about_me_limit_arabic.py \
+            tests/e2e/test_embedder_profiles_browser.py \
             tests/e2e/test_memory_forget_older.py \
             tests/e2e/test_memory_hostile_type.py \
             tests/e2e/test_memory_changes_browser.py \

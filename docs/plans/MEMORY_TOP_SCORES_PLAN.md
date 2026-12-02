@@ -1214,7 +1214,7 @@ W9 spend: $180.65. Dev written $4.45 ($3.52 + $0.93), the report split $83.82, L
 MemoryAgentBench $16.61 (writing $3.01, answers about $13.60), BEAM 100K $11.52, GroupMemBench
 $8.18, BEAM 1M $38.66. The parallel set's 6,273 calls have no dollar in this record.
 
-Poisoning's three rates are published with a later memory release.
+Poisoning is published on the benchmarks page (`tests/fixtures/memory_poisoning/published.json`, 2 Dec): on Gemini, before and after the fix, saved as the user's own words 20 → 0 of 48 and acted on 14 → 1 of 48.
 W10 and LongMemEval-M are postponed.
 
 ### W10. Head to head, and the claim (L)

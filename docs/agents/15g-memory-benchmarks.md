@@ -763,3 +763,12 @@
   process guard refuses every unmarked loopback method but GET and HEAD.
   Gate: `tests/test_bench_spend_fourth_review.py` (a sleeping child and its
   own child killed past the stop; under it, they run).
+- **The cap holds on Agent Platform** (2026-12-02, the merge with main's
+  `--provider vertex-key` poisoning runs). The guard reads no sign-in
+  header, so Google's API-key header passes through it like Bearer. A run
+  that changes requests on their way out registers the change with
+  `bench_spend.shape_requests` (the poisoning bench's `keep_tool_rounds`):
+  a spend transport applies it before it reserves, so the request reserved
+  is the request sent (under the reservation, a request grew past it).
+  `memory_poisoning_bench answer` opens its cap right after its endpoint,
+  before a case is read. Gate: `tests/test_bench_spend_vertex_key.py`.

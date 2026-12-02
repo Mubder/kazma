@@ -620,7 +620,7 @@ def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_was_not_measured(tmp
     monkeypatch.setattr(page, "BEAM_1M", tmp_path / "no-1m.json")
     quiet = "\n".join(page._w9(page.LONGMEMEVAL))
     assert note in quiet and "**BEAM " not in quiet and _RETIRED_1M not in quiet
-    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
+    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M", "POISON"):
         monkeypatch.setattr(page, name, tmp_path / f"no-{name}.json")
     assert page._w9(tmp_path) == []
 

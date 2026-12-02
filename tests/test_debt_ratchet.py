@@ -125,7 +125,11 @@ STRUCTURAL_BASELINE = {
     # 511 since 2026-11-27 (merged with self-check): self-check's gap-page reader and the hardening
     # payload are private. detect_install_type gained its caller.
     # 507 since 2026-11-28 (merged with kazma receipt): receipt calls list_by_thread, which had no other caller.
-    "module_local_public_symbols": 506,
+    # 506 since 2026-12-01 (Standard or Light): the embedder comparison's thresholds measure calls
+    # topic_drift.is_interrogative_checkin, as the product's own gate.
+    # 505 since 2026-12-02: one fewer once recall lanes A-B were merged with main (the vertex-key
+    # poisoning bench beside the spend guard).
+    "module_local_public_symbols": 505,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

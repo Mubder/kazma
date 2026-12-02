@@ -14,12 +14,16 @@ if [[ "${DEBUG:-0}" == "1" ]]; then
 fi
 
 # Options: --mode express|full|custom, -y/--yes (install without the question),
-# --port N (Kazma's page port; a first install asks, Enter keeps 9090).
+# --port N (Kazma's page port; a first install asks, Enter keeps 9090),
+# --workspace-folder FOLDER (Kazma's projects folder, where it creates and
+# clones your projects, outside Kazma's install; asked once, Enter keeps
+# ~/kazma-workspace; `kazma setup workspace FOLDER` changes it later).
 # Anything after -- goes to `kazma setup install` as it is, for example
 #   ./setup.sh --mode express -y -- --without meaning_search
 MODE=""
 YES=0
 PORT=""
+WORKSPACE_FOLDER=""
 INSTALL_EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -29,7 +33,9 @@ while [[ $# -gt 0 ]]; do
         -y|--yes) YES=1; shift ;;
         --port) PORT="${2:-}"; shift 2 ;;
         --port=*) PORT="${1#*=}"; shift ;;
-        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, -- <install options>)"; exit 2 ;;
+        --workspace-folder) WORKSPACE_FOLDER="${2:-}"; shift 2 ;;
+        --workspace-folder=*) WORKSPACE_FOLDER="${1#*=}"; shift ;;
+        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, --workspace-folder FOLDER, -- <install options>)"; exit 2 ;;
     esac
 done
 case "$MODE" in ""|express|full|custom) ;; *) echo "--mode is express, full or custom (not '$MODE')"; exit 2 ;; esac
@@ -202,6 +208,13 @@ echo -e "  ${DIM}tell it, and works in English and Arabic. Open source (MIT), bu
 echo
 echo -e "  ${DIM}This installs uv and a Python when they are missing, Kazma's packages, then${NC}"
 echo -e "  ${DIM}asks how to install Kazma: Express, Full or Custom.${NC}"
+echo
+# The projects folder (kazma_core.workspace.projects_folder.EXPLANATION, both
+# languages): `kazma setup install` asks for it below, once.
+echo -e "  Kazma's workspace is the folder where it creates and clones your projects."
+echo -e "  It must be outside Kazma's own install (default: ~/kazma-workspace)."
+echo -e "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
+echo -e "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
 
 # ── 1. Environmental Guardrails ─────────────────────────────────────────────
 
@@ -402,6 +415,7 @@ log_header "4. Install (Express, Full or Custom)"
 INSTALL_ARGS=(-m kazma_cli setup install)
 [[ -n "$MODE" ]] && INSTALL_ARGS+=(--mode "$MODE")
 [[ -n "$PORT" ]] && INSTALL_ARGS+=(--port "$PORT")
+[[ -n "$WORKSPACE_FOLDER" ]] && INSTALL_ARGS+=(--workspace-folder "$WORKSPACE_FOLDER")
 if [[ "$YES" == "1" ]]; then
     INSTALL_ARGS+=(-y)
 elif [[ ! -t 0 ]]; then

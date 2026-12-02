@@ -11,7 +11,7 @@ description: Every KAZMA_* variable the code reads, where, and its default. Gene
 > `python scripts/generate_env_reference.py` after adding or removing a variable;
 > `tests/test_env_reference.py` fails while this page is stale.
 
-**297** variables are read by the product code; **297** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
+**298** variables are read by the product code; **298** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
 the undocumented count is on a ratchet that may only go down.
 
 | Variable | Default in code | Read in | Described |
@@ -37,7 +37,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_CHAOS_ENABLED` | `""` | `kazma_core.chaos.__init__`, `kazma_ui.routes_chaos` | yes |
 | `KAZMA_CHECKPOINT_RETENTION_DAYS` | (none) | `kazma_core.checkpoint_retention` | yes |
 | `KAZMA_CHILD_ENV_ALLOW` | (none) | `kazma_core.security.child_env` | yes |
-| `KAZMA_CLONE_DIR` | `""` | `kazma_gateway.agent_handler.commands`, `kazma_gateway.routers.github`, `kazma_gateway.routers.workspaces` | yes |
+| `KAZMA_CLONE_DIR` | `""` | `kazma_core.workspace.projects_folder`, `kazma_gateway.routers.workspaces` | yes |
 | `KAZMA_CLONE_HOSTS` | `""` | `kazma_gateway.routers.github` | yes |
 | `KAZMA_CLOUD_PROFILE` | (none) | `kazma_core.security.boot_guard`, `kazma_core.security.cloud_profile` | yes |
 | `KAZMA_CODE_EXEC_ALLOW_LOCAL` | (none) | `kazma_core.tools.code_exec` | yes |
@@ -86,7 +86,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_E2B_API_KEY` | (none) | `kazma_core.sandbox.e2b` | yes |
 | `KAZMA_EMBEDDER_PREWARM` | `""` | `kazma_ui.app` | yes |
 | `KAZMA_EMBED_ALLOW_DOWNLOAD` | `""` | `kazma_core.memory.embedder` | yes |
-| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.health`, `kazma_core.settings_manager` | yes |
+| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` +1 | yes |
 | `KAZMA_EMBED_BASE_URL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.health` | yes |
 | `KAZMA_EMBED_DIM` | `""` | `kazma_core.memory.embedder` | yes |
 | `KAZMA_EMBED_FLEET` | `""` | `kazma_core.memory.embedder` | yes |
@@ -305,6 +305,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_VOICE_DUPLEX` | (none) | `kazma_core.voice.livekit` | yes |
 | `KAZMA_WATCHER_STALE_SECONDS` | (none) | `kazma_core.safety.bus_bridge` | yes |
 | `KAZMA_WORKSPACE` | `""` | `kazma_core.spaces.project_folder`, `kazma_core.stores.workspaces`, `kazma_core.tools.research_pipeline` +2 | yes |
+| `KAZMA_WORKSPACE_HOME` | (none) | `kazma_core.workspace.projects_folder` | yes |
 | `KAZMA_WORKSPACE_ROOT` | `""` | `kazma_core.workspace.root_policy`, `kazma_gateway.routers.workspaces` | yes |
 | `KAZMA_WS_EXTRA_ORIGINS` | (none) | `kazma_ui.auth` | yes |
 | `KAZMA_WS_ORIGIN_CHECK` | `""` | `kazma_ui.auth` | yes |

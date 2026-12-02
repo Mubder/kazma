@@ -196,6 +196,11 @@ def resolve_entity(
     # embedded every entity name of the tenant to compare against.
     v2 = (cfg or {}).get("v2") or {}
     threshold = float(v2.get("entity_vector_merge_threshold", 0.12))
+    # Set on bge-m3's scale; read on the running model's (2026-12: the Light
+    # model's names sit 1.6 times closer, so its 0.12 is bge-m3's 0.19).
+    from kazma_core.memory.embedder import scaled_unit_l2
+
+    threshold = scaled_unit_l2(threshold)
     if query_vector:
         try:
             best_id, best_dist = _nearest_entity(conn, tenant_id, query_vector, candidate_vectors)

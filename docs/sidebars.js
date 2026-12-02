@@ -38,6 +38,8 @@ const sidebars = {
         'guide/time-travel-and-replay',
         'guide/running-work',
         'guide/spaces',
+        'guide/your-workspace',
+        'guide/your-workspace-ar',
         'guide/security-and-safety',
         'guide/windows-smart-app-control',
         'guide/windows-smart-app-control-ar',

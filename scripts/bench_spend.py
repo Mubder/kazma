@@ -48,6 +48,13 @@ refused, not a list of paths (``/v1/chat/completions/`` and Ollama's
 ``/api/chat`` passed it); a refused request that is no model call (a hub
 check, telemetry) is counted apart (``refused_other``), logged and does
 not stop the run; a guarded process reads Hugging Face's files offline.
+
+A run that changes its requests on their way out (the poisoning bench's
+Agent Platform tool rounds, ``memory_poisoning_bench.keep_tool_rounds``)
+registers the change here (:func:`shape_requests`): a spend transport
+applies it before it reserves, so what is reserved is what is sent (the
+merge with main, 2 Dec: the change sat under the reservation, and a
+request grew past it).
 """
 
 from __future__ import annotations
@@ -56,7 +63,7 @@ import contextlib
 import ipaddress
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -76,6 +83,23 @@ _PREFIXES = ("openai/", "google/", "models/")
 _OFFLINE = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
 #: The keys of a model call's JSON body.
 _MODEL_KEYS = ("model", "messages", "contents", "prompt", "input")
+#: Changes a run makes to each request before it goes out, by name
+#: (:func:`shape_requests`).
+_SHAPERS: dict[str, Callable[[httpx.Request], httpx.Request]] = {}
+
+
+def shape_requests(name: str, shaper: Callable[[httpx.Request], httpx.Request]) -> None:
+    """Apply *shaper* to every request a spend transport sends, before its
+    reservation: the request reserved is the request sent. One per *name*;
+    a shaper returns the request unchanged when it has nothing to change,
+    and changing a shaped request again changes nothing."""
+    _SHAPERS[name] = shaper
+
+
+def _shaped(request: httpx.Request) -> httpx.Request:
+    for shaper in list(_SHAPERS.values()):
+        request = shaper(request)
+    return request
 
 
 class SpendRefusedError(httpx.ConnectError):
@@ -258,6 +282,7 @@ class AsyncSpendTransport(httpx.AsyncBaseTransport):
         self.inner, self.cap = inner, cap
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        request = _shaped(request)
         held = _reserve(self.cap, request)
         try:
             response = await self.inner.handle_async_request(request)
@@ -289,6 +314,7 @@ class SpendTransport(httpx.BaseTransport):
         self.inner, self.cap = inner, cap
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        request = _shaped(request)
         held = _reserve(self.cap, request)
         try:
             response = self.inner.handle_request(request)

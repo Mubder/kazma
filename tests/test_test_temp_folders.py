@@ -71,15 +71,19 @@ def _run_twice(tmp_path, **env) -> list[str]:
     return sorted(p.name for p in temp.iterdir() if p.name.startswith("kazma-test-"))
 
 
-def test_two_runs_leave_one_runs_folders(tmp_path):
+def test_two_runs_leave_one_runs_folders(tmp_path, request):
+    # One folder per kind the root conftest makes (the projects folder joined
+    # on 2026-12-01 and was swept by no one until it was named there).
+    kinds = len(_root_conftest(request.config)._TEST_TEMP_KINDS)
     left = _run_twice(tmp_path)
-    assert len(left) == 5, left
+    assert len(left) == kinds, left
     assert len({name.split("-")[-2] for name in left}) == 1, left  # one process id
 
 
-def test_control_kept_they_pile_up(tmp_path):
+def test_control_kept_they_pile_up(tmp_path, request):
     """Negative control: with the sweep off both runs' folders stay."""
-    assert len(_run_twice(tmp_path, KAZMA_TEST_KEEP_TEMP="1")) == 10
+    kinds = len(_root_conftest(request.config)._TEST_TEMP_KINDS)
+    assert len(_run_twice(tmp_path, KAZMA_TEST_KEEP_TEMP="1")) == 2 * kinds
 
 
 def test_the_runner_removes_only_ended_runs_folders(tmp_path, monkeypatch):

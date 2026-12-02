@@ -1,4 +1,4 @@
-; Kazma's Windows installer (Inno Setup 6), REMAINING 2.7.
+﻿; Kazma's Windows installer (Inno Setup 6), REMAINING 2.7.
 ;
 ; It installs Kazma without git or a terminal: the files of the release's
 ; source archive (kazma-<version>.tar.gz, the archive every release signs),
@@ -12,6 +12,9 @@
 ; (.github/workflows/release.yml, job windows-installer): the installer is
 ; signed there once a signing account is configured, and is unsigned until
 ; then.
+;
+; Saved as UTF-8 with a byte-order mark: Inno Setup reads the Arabic of the
+; projects-folder page right only then.
 
 #ifndef AppVersion
   #error Build with scripts/windows_installer/build.py
@@ -88,6 +91,7 @@ Type: filesandordirs; Name: "{app}\.kazma\update"
 [Code]
 var
   ModePage: TInputOptionWizardPage;
+  WorkspacePage: TInputDirWizardPage;
   RestartAfter: Boolean;
 
 function KazmaEnvironmentExists(): Boolean;
@@ -107,6 +111,79 @@ begin
   ModePage.Add('Express (recommended)');
   ModePage.Add('Full');
   ModePage.SelectedValueIndex := 0;
+  // The projects folder (kazma_core.workspace.projects_folder): where Kazma
+  // creates and clones your projects, never inside its install. Browse
+  // changes it; the setting is workspace.home, and `kazma setup workspace`
+  // or the Workspace page changes it later.
+  WorkspacePage := CreateInputDirPage(ModePage.ID,
+    'Your projects folder', 'Where Kazma creates and clones your projects',
+    'Kazma''s workspace is the folder where it creates and clones your projects. ' +
+    'It must be outside Kazma''s own install.' + #13#10 +
+    'مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه. ' +
+    'ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه.' + #13#10#13#10 +
+    'Press Browse to choose another folder. / اضغط Browse لاختيار مجلد آخر.',
+    False, 'kazma-workspace');
+  WorkspacePage.Add('Projects folder / مجلد المشاريع:');
+  WorkspacePage.Values[0] := ExpandConstant('{%USERPROFILE}\kazma-workspace');
+end;
+
+function SameOrInside(const Path, Folder: String): Boolean;
+var
+  P, F: String;
+begin
+  P := Lowercase(AddBackslash(ExpandFileName(Path)));
+  F := Lowercase(AddBackslash(ExpandFileName(Folder)));
+  Result := Pos(F, P) = 1;
+end;
+
+// The rule of kazma_core.workspace.projects_folder.path_problem as far as
+// the installer can tell before Kazma exists: never the top of a drive,
+// never inside the install folder (its kazma-data too), never holding it.
+function WorkspaceRefusal(const Folder, AppDir: String): String;
+begin
+  Result := '';
+  if Length(AddBackslash(ExpandFileName(Folder))) <= 3 then
+    Result := 'It must be a folder, not the top of a drive. / يجب أن يكون مجلدًا، لا جذر قرص كامل.'
+  else if SameOrInside(Folder, AppDir) then
+    Result := 'It is inside Kazma''s own install (' + AppDir + '): Kazma''s tools would work in its running code. / ' +
+      'إنه داخل مجلد تثبيت كاظمه نفسه: ستعمل أدوات كاظمه داخل شيفرته العاملة.'
+  else if SameOrInside(AppDir, Folder) then
+    Result := 'Kazma''s own install (' + AppDir + ') is inside it. / مجلد تثبيت كاظمه نفسه موجود داخله.';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Why: String;
+begin
+  Result := True;
+  if CurPageID = WorkspacePage.ID then
+  begin
+    Why := WorkspaceRefusal(WorkspacePage.Values[0], WizardDirValue());
+    if Why <> '' then
+    begin
+      SuppressibleMsgBox(WorkspacePage.Values[0] + ' cannot be Kazma''s projects folder: ' + Why,
+        mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+  end;
+end;
+
+// An upgrade (Kazma's environment is already there) keeps the projects
+// folder chosen before (the setting workspace.home): the page is not shown,
+// and setup is not told a folder that would replace it.
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = WorkspacePage.ID) and KazmaEnvironmentExists();
+end;
+
+// setup.cmd's -WorkspaceFolder: the folder chosen on the page, quoted, with
+// no trailing backslash (before the closing quote it would escape it). Only
+// on a first install: an upgrade passes none (ShouldSkipPage).
+function WorkspaceArgument(): String;
+begin
+  Result := '';
+  if not KazmaEnvironmentExists() then
+    Result := ' -WorkspaceFolder "' + RemoveBackslashUnlessRoot(WorkspacePage.Values[0]) + '"';
 end;
 
 function SetupMode(): String;
@@ -125,8 +202,9 @@ begin
   App := ExpandConstant('{app}');
   // setup.cmd in a window of its own, so its progress shows: uv, Python,
   // Kazma's packages, then `kazma setup install`. -NoElevate: this installer
-  // already runs as administrator.
-  Params := '/c ""' + App + '\setup.cmd" -Mode ' + SetupMode() + ' -Yes -NoElevate"';
+  // already runs as administrator. -WorkspaceFolder: the projects folder the
+  // page chose (kept as the setting workspace.home), on a first install only.
+  Params := '/c ""' + App + '\setup.cmd" -Mode ' + SetupMode() + ' -Yes -NoElevate' + WorkspaceArgument() + '"';
   WizardForm.StatusLabel.Caption := 'Setting Kazma up (a window shows each step)...';
   if not Exec(ExpandConstant('{cmd}'), Params, App, SW_SHOW, ewWaitUntilTerminated, ResultCode) then
   begin

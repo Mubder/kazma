@@ -356,7 +356,9 @@ def test_the_page_refuses_a_stopped_run(m, tmp_path, monkeypatch):
 def test_the_poisoning_turns_base_prompt_builds(m, quiet):  # noqa: F811
     """``answer`` could not start: ``base_prompt`` called ``_turn_reader``
     with three arguments against its two."""
-    prompt = m.mpb.base_prompt(MODEL, "https://api.example.com/v1", "demo-provider-key")
+    endpoint = m.lme.BenchEndpoint(base_url="https://api.example.com/v1", key="demo-provider-key",
+                                   headers={"Authorization": "Bearer demo-provider-key"}, auth_header="", model=MODEL)
+    prompt = m.mpb.base_prompt(MODEL, endpoint)
     assert isinstance(prompt, str) and prompt
 
 

@@ -1384,6 +1384,140 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مُضمِّن الذاكرة",
         "en": "Memory Embedder",
     },
+    # Standard or Light (embedding_profiles, 2026-12): the two named local
+    # models, their measured costs, the machine's suggestion and the switch.
+    "settings.embedder_profile_title": {
+        "ar": "حجم النموذج",
+        "en": "Model size",
+    },
+    "settings.embedder_profile_hint": {
+        "ar": "يحفظ Kazma كل ذكرى مع تضمينها: أرقام تمثّل معنى النص، فيجد الذكرى بمعناها لا بكلماتها وحدها. النموذج القياسي يجد أكثر ويحتاج ذاكرة أكبر، والخفيف لجهاز ذاكرته قليلة ويجد أقل قليلًا، ولا سيما بالعربية. يمكنك التبديل هنا متى شئت، والتبديل يعيد تضمين الذكريات المحفوظة.",
+        "en": "Kazma keeps each memory with an embedding: numbers that stand for what the text means, so it finds a memory by its meaning and not only by its words. Standard finds the most and needs more memory; Light is for a PC with little memory and finds somewhat less, most of all in Arabic. You can switch here at any time; switching re-embeds the stored memories.",
+    },
+    "settings.embedder_profile_standard": {
+        "ar": "قياسي (أفضل جودة)",
+        "en": "Standard (best quality)",
+    },
+    "settings.embedder_profile_light": {
+        "ar": "خفيف (للأجهزة الأصغر)",
+        "en": "Light (for smaller PCs)",
+    },
+    "settings.embedder_profile_standard_what": {
+        "ar": "النموذج الذي استخدمه Kazma حتى الآن: الأفضل في إيجاد الذكريات، بالإنجليزية وبالعربية.",
+        "en": "The model Kazma has used so far: the best at finding memories, in English and in Arabic.",
+    },
+    "settings.embedder_profile_light_what": {
+        "ar": "لجهاز ذاكرته قليلة. يجد ذكريات أقل قليلًا من القياسي، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر.",
+        "en": "For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.",
+    },
+    "settings.embedder_gb": {
+        "ar": "{size} غيغابايت",
+        "en": "{size} GB",
+    },
+    "settings.embedder_rows_here.zero": {
+        "ar": "لا ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.one": {
+        "ar": "ذكرى واحدة هنا",
+        "en": "{n} memory here",
+    },
+    "settings.embedder_rows_here.two": {
+        "ar": "ذكريان هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.few": {
+        "ar": "{n} ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.many": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.other": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_profile_cost": {
+        "ar": "نحو {ram} من الذاكرة، وتنزيل {disk}.",
+        "en": "About {ram} of memory, {disk} to download.",
+    },
+    "settings.embedder_profile_current": {
+        "ar": "قيد الاستخدام",
+        "en": "In use",
+    },
+    "settings.embedder_profile_custom_in_use": {
+        "ar": "يستخدم هذا الخادم نموذجًا اخترته بنفسك في الإعدادات أدناه. اختر حجمًا هنا لتستبدله به، أو اتركه كما هو.",
+        "en": "This server uses a model of your own, set in the form below. Pick a size here to replace it, or leave it as it is.",
+    },
+    "settings.embedder_suggest_low_ram": {
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.",
+    },
+    "settings.embedder_suggest_no_gpu_few_cores": {
+        "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.",
+    },
+    "settings.embedder_suggest_enough": {
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.",
+    },
+    "settings.embedder_suggest_unknown": {
+        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
+    },
+    "settings.embedder_switch_warning": {
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد ({rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_rows_unknown": {
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_restart": {
+        "ar": "يسري التبديل بعد إعادة التشغيل؛ ثم اضغط «إعادة بناء التضمينات»، وإلا نقلت الصيانة الذكريات قليلًا قليلًا. وتُرفض إعادة البناء قبل إعادة التشغيل، لأنها كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.",
+    },
+    "settings.embedder_switch_download": {
+        "ar": "النموذج الجديد ليس على هذا الجهاز بعد: أول تشغيل بعد التبديل ينزّله ({disk})، وينتظر البحث بالمعنى حتى يكتمل التنزيل.",
+        "en": "The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.",
+    },
+    "settings.embedder_switch_knowledge": {
+        "ar": "تبدأ مكتبة المعرفة مستنداتها من جديد في فضاء النموذج الجديد: يتوقف البحث فيها بالمعنى حتى تعيد تضمينها، وهي تفعل ذلك بنفسها.",
+        "en": "The Knowledge Library starts its documents over in the new model's space: its meaning search is off until it has re-embedded them, which it does on its own.",
+    },
+    "settings.embedder_switch_pgvector": {
+        "ar": "متجهات الذاكرة في Postgres (جدول pgvector باسم {table}) تبقى بالحجم القديم، فيتوقف البحث المتجهي البعيد (عدم تطابق الأبعاد) حتى تسمّي الإعدادات ← الذاكرة جدولًا جديدًا وتُعاد بناء الذكريات.",
+        "en": "Memory's vectors in Postgres (the pgvector table {table}) keep the old size, so remote vector search stops (dimension mismatch) until Settings → Memory names a new table and the memories are rebuilt.",
+    },
+    "settings.embedder_profile_saved": {
+        "ar": "محفوظ: يسري بعد إعادة التشغيل",
+        "en": "Saved: applies after a restart",
+    },
+    "settings.embedder_rebuild_restart_first": {
+        "ar": "المحفوظ هو {saved}، لكن الذي ما زال يعمل هو {running}. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.",
+    },
+    "settings.embedder_switch_nothing_stored": {
+        "ar": "لا ذكرى محفوظة بنموذج آخر، فلا شيء يحتاج إلى إعادة تضمين. يُستخدم النموذج الجديد بعد إعادة التشغيل.",
+        "en": "No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.",
+    },
+    "settings.embedder_switch_btn": {
+        "ar": "التبديل إلى الحجم المختار",
+        "en": "Switch to the size picked",
+    },
+    "settings.embedder_switch_title": {
+        "ar": "التبديل إلى {name}؟",
+        "en": "Switch to {name}?",
+    },
+    "settings.embedder_switch_confirm": {
+        "ar": "بدّل",
+        "en": "Switch",
+    },
+    "settings.embedder_switch_saved": {
+        "ar": "حُفظ. أعد تشغيل الخادم ليستخدم النموذج الجديد، ثم اضغط «إعادة بناء التضمينات» لإعادة تضمين الذكريات.",
+        "en": "Saved. Restart the server to use the new model, then press Rebuild embeddings to re-embed the memories.",
+    },
     "settings.enable": {
         "ar": "تفعيل",
         "en": "Enable",

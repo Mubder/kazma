@@ -517,7 +517,8 @@ def migrate_legacy_user_home() -> bool:
             "[paths] Dual Kazma homes detected: legacy=%s and project=%s. "
             "Runtime uses the project home only. Safe to archive/delete "
             "legacy after confirming hub/skills live under the project path. "
-            "Clone dir ~/kazma-repos is separate (Switch Repo clones).",
+            "The projects folder (workspace.home, default ~/kazma-workspace) is "
+            "separate: clones land there.",
             legacy,
             target,
         )

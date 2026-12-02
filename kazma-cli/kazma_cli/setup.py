@@ -342,14 +342,20 @@ def run(args: list[str]) -> int:
     folder.add_argument("--dry-run", action="store_true", help="print the plan; run nothing")
     from kazma_cli.install import add_install_parser
     from kazma_cli.port_setup import add_port_parser
+    from kazma_cli.workspace_setup import add_workspace_parser
 
     add_install_parser(sub)
     add_port_parser(sub)
+    add_workspace_parser(sub)
     options = parser.parse_args(args)
     if options.what == "port":
         from kazma_cli import port_setup
 
         return port_setup.run(options)
+    if options.what == "workspace":
+        from kazma_cli import workspace_setup
+
+        return workspace_setup.run(options)
     if options.what == "system":
         return _setup_system(options)
     if options.what == "engine":
