@@ -413,9 +413,29 @@ an install with one account behaves as before.
     table access method, a cast or an operator class no extension made.
     Kazma's two functions (`kazma_space_id()` and the audit guard) are
     compared with `KAZMA_PG_FUNCTIONS` (PL/pgSQL, body, invoker, settings,
-    owner), and `apply` makes either again. A fresh database's objects are
-    held to `KAZMA_OBJECTS` both ways (a Postgres test), and each case has a
-    planted control showing a space's transaction moved before the look.
+    owner), and `apply` makes either again. `KAZMA_OBJECTS` holds each by
+    its name: one of those names printed otherwise is said apart, with what
+    this Kazma makes (an older Kazma, or a hand), never as foreign. Kazma's
+    policy is compared exactly as printed (`_printed_policy`), and the look
+    makes it again. A statistics object or a publication on a rule's table
+    is said; storage options and a replica identity are notes. A fresh
+    database is held to `KAZMA_OBJECTS` both ways, an install upgraded from
+    v0.21.2 (`tests/fixtures/second_lock_upgrade_v0.21.2.sql`) reads clean,
+    pgvector's table as memory makes it reads clean (marker `pgvector`),
+    and each case has a planted control showing a space's transaction moved
+    before the look.
+  - **The names Kazma's statements resolve** (the fifth review): they run
+    on a path of `public`, where Postgres prefers a function or an operator
+    whose argument types match more closely than its own. Every function,
+    procedure, aggregate and operator in `public` is a finding unless it is
+    one of Kazma's two or a member of a named extension
+    (`_NAMED_EXTENSIONS`: `vector`) owned by a superuser
+    (`_trusted_members`: Kazma's login owns its database and can make a
+    trusted extension and add its own objects to it). The same trust rule
+    holds for casts, operator classes and pgvector's type, method and class.
+    At the source, Kazma's lock keys name Postgres' own whole
+    (`pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s,
+    0::bigint))`; gate `tests/test_row_security_rules.py`).
   - **The rules' catalog reads are pinned** (`row_security._owner_conninfo`,
     `CATALOG_PATH`): their connections start with `search_path=pg_catalog,
     pg_temp`, a store's cursor gets it for the block (`_pinned_path`), every

@@ -93,7 +93,7 @@ def ensure_schema(cur: Any, statements: str | Iterable[str], *, vector_table: st
     """
 
     items = split_statements(statements) if isinstance(statements, str) else [s.strip() for s in statements]
-    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (SCHEMA_LOCK_KEY,))
+    cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))", (SCHEMA_LOCK_KEY,))
     sent: list[str] = []
     made: list[str] = []
     for statement in items:

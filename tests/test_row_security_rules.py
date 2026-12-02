@@ -145,16 +145,21 @@ def test_policies_are_to_public_and_call_the_raising_function() -> None:
 
 
 def test_a_stored_policy_reads_as_the_rule() -> None:
+    """Exactly as Postgres prints it back on the pinned catalog path (the
+    fifth review: a comparison that folded case, quotes and spaces let a
+    policy of another meaning pass)."""
     rule = row_security.RULES["kazma_swarm_tasks"]
     stored = ("(COALESCE(NULLIF((metadata ->> 'tenant_id'::text), ''::text), 'default'::text) = "
-              "( SELECT kazma_space_id() AS kazma_space_id))")  # PostgreSQL 18 prints it so
+              "( SELECT public.kazma_space_id() AS kazma_space_id))")  # PostgreSQL 18, the path pinned
     assert row_security._same_expression(stored, rule)
-    # As a reader whose search path lacks public prints it (step 2 review L2).
-    assert row_security._same_expression(stored.replace("SELECT kazma_space_id()", "SELECT public.kazma_space_id()"),
-                                         rule)
-    # Controls: another column, a widened match, nothing.
+    # Printed on a path that names public, the function loses its schema: the
+    # rules never read it so (their path is pinned), and it is not the rule's.
+    assert not row_security._same_expression(stored.replace("public.kazma_space_id()", "kazma_space_id()"), rule)
+    # Controls: another column, a widened match, folded case, a space for an empty text, nothing.
     assert not row_security._same_expression(stored.replace("tenant_id", "owner_id"), rule)
     assert not row_security._same_expression(stored[:-1] + " OR true)", rule)
+    assert not row_security._same_expression(stored.replace("'default'", "'DeFault'"), rule)
+    assert not row_security._same_expression(stored.replace("''::text), 'default'", "' '::text), 'default'"), rule)
     assert not row_security._same_expression(None, rule)
 
 
@@ -625,3 +630,61 @@ def test_the_gate_sees_two_columns_alike() -> None:
            '                      "FROM pg_policy WHERE polrelid = to_regclass(%s)", (table,))\n')
     assert _reads_naming_two_alike(old) == (1, ["2: pg_get_expr"])
     assert _output_names("SELECT p.oid::regprocedure::text, count(*), a.b AS c FROM x") == ["oid", "count", "c"]
+
+
+# ── Postgres' own, named whole (S4-01 step 6, the fifth review) ─────────
+
+_LOCK_CALL = re.compile(r"(?<![\w.])(pg_(?:try_)?advisory_\w+|hashtext\w*)\s*\(")
+
+
+def _unqualified_lock_calls(sources: dict[str, str]) -> list[str]:
+    """Calls in the SQL strings of *sources* to Postgres' advisory locks or
+    text hashes that do not name ``pg_catalog``. Kazma's statements run on
+    a path of ``public``: a function there whose argument types match the
+    call more closely (``hashtextextended(text, integer)`` for a literal
+    ``0``) answered such a call in Postgres' place."""
+    import io
+    import tokenize
+
+    found: list[str] = []
+    for rel, source in sources.items():
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        except (tokenize.TokenError, SyntaxError):
+            continue
+        for tok in tokens:
+            if tok.type == tokenize.STRING or tok.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                if tok.type == tokenize.STRING and tok.string.lstrip("rbuRBUfF").startswith(('"""', "'''")):
+                    continue  # a docstring
+                for call in _LOCK_CALL.finditer(tok.string):
+                    found.append(f"{rel}:{tok.start[0]} {call.group(1)}")
+    return found
+
+
+def test_kazmas_lock_keys_name_postgres_own_functions() -> None:
+    import subprocess
+
+    listed = subprocess.run(["git", "ls-files", "--", "kazma-*/kazma_*/*.py"], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout.split()
+    sources = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+               if "/tests/" not in rel and (ROOT / rel).exists()}
+    assert _unqualified_lock_calls(sources) == []
+
+
+def test_the_lock_key_gate_finds_a_planted_call() -> None:
+    planted = {"kazma-core/kazma_core/x.py": (
+        'cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))\n'
+        'cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))")\n'
+        '# a comment naming hashtextextended(x) is no call\n')}
+    assert _unqualified_lock_calls(planted) == ["kazma-core/kazma_core/x.py:1 pg_advisory_xact_lock",
+                                                "kazma-core/kazma_core/x.py:1 hashtextextended"]
+
+
+def test_every_rules_policy_has_its_printed_form() -> None:
+    """The policy is compared exactly as Postgres prints it back: every
+    rule's row space has a printed form (a new kind of space adds one)."""
+    for table, rule in {**row_security.RULES, "kazma_memory_vectors": row_security._VECTOR_RULE}.items():
+        if rule.kind == "space":
+            text = row_security._printed_policy(rule)
+            assert text.startswith("(COALESCE(NULLIF(") and "public.kazma_space_id()" in text, (table, text)
+    assert row_security._printed_space(row_security.RULES["kazma_swarm_tasks"]) == "(metadata ->> 'tenant_id'::text)"

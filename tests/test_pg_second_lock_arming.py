@@ -36,6 +36,7 @@ except ImportError:  # CI's light job has no psycopg: collected and skipped, so 
 
 pytestmark = [pytest.mark.postgres, pytest.mark.skipif(psycopg is None, reason="psycopg is not installed")]
 
+ROOT = Path(__file__).resolve().parents[1]
 MIRROR = "postgresql://mirror.invalid/kazma"
 VECTORS = "postgresql://vectors.invalid/kazma"
 VECTOR_TABLE = "kazma_memory_vectors"
@@ -699,7 +700,7 @@ def test_kazmas_audit_guard_rebuilt_is_made_again_and_its_trigger_said(rs: Any, 
                  "VALUES ('sb', 'test', 'test', 'success')")
         assert (before, after) == ({"c1"}, {"c2"}), "the control: the rebuilt guard moved sa's transaction"
         said = _table_problems(rs, app, "document_audit_events")
-        assert "the trigger (CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, said
+        assert "CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, said
         assert any(f.subject == "public.kazma_document_audit_guard()" and f.blocking
                    for f in rs.check(app, vector_table="")), "its function is not Kazma's"
         arming["alerts"].clear()
@@ -708,7 +709,7 @@ def test_kazmas_audit_guard_rebuilt_is_made_again_and_its_trigger_said(rs: Any, 
         src = _sql(app, "SELECT prosrc FROM pg_proc WHERE oid = 'public.kazma_document_audit_guard()'::regprocedure")
         assert "set_config" not in src[0][0], "the look made Kazma's function again"
         said = _table_problems(rs, app, "document_audit_events")
-        assert "the trigger (CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, "its trigger is still said"
+        assert "CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, "its trigger is still said"
         assert not any(f.subject == "public.kazma_document_audit_guard()" for f in rs.check(app, vector_table="")), \
             "its function is Kazma's again"
         assert not lock.precondition(app)[0], "the trigger of another kind: a second person waits"
@@ -1064,18 +1065,156 @@ def test_a_fresh_database_holds_kazmas_objects_and_only_them(rs: Any, db: dict[s
         for table, kinds in rs.KAZMA_OBJECTS.items():
             oid = conn.execute("SELECT pg_catalog.to_regclass(%s)::oid::int8", (f"public.{table}",)).fetchone()[0]
             made = {
-                "checks": {r[0] for r in conn.execute(
-                    "SELECT pg_catalog.pg_get_constraintdef(oid, true) FROM pg_catalog.pg_constraint "
-                    "WHERE conrelid = %s AND contype = 'c'", (oid,)).fetchall()},
-                "indexes": {r[0] for r in conn.execute(
-                    "SELECT pg_catalog.pg_get_indexdef(indexrelid) FROM pg_catalog.pg_index WHERE indrelid = %s",
-                    (oid,)).fetchall()},
-                "triggers": {r[0] for r in conn.execute(
-                    "SELECT pg_catalog.pg_get_triggerdef(oid, true) FROM pg_catalog.pg_trigger "
-                    "WHERE tgrelid = %s AND NOT tgisinternal", (oid,)).fetchall()},
+                "checks": dict(conn.execute(
+                    "SELECT conname::text, pg_catalog.pg_get_constraintdef(oid, true) FROM pg_catalog.pg_constraint "
+                    "WHERE conrelid = %s AND contype = 'c'", (oid,)).fetchall()),
+                "indexes": dict(conn.execute(
+                    "SELECT c.relname::text, pg_catalog.pg_get_indexdef(i.indexrelid) FROM pg_catalog.pg_index i "
+                    "JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = %s", (oid,)).fetchall()),
+                "triggers": dict(conn.execute(
+                    "SELECT tgname::text, pg_catalog.pg_get_triggerdef(oid, true) FROM pg_catalog.pg_trigger "
+                    "WHERE tgrelid = %s AND NOT tgisinternal", (oid,)).fetchall()),
             }
             for kind, listed in kinds.items():
-                assert set(listed) <= made[kind], (table, kind, set(listed) - made[kind])
+                for name, text in listed.items():
+                    assert made[kind].get(name) == text, (table, kind, name, made[kind].get(name), text)
+
+
+# ── names Kazma's own statements resolve (step 6, fifth review) ──────────
+
+
+def test_a_closer_match_in_public_never_answers_kazmas_statements(rs: Any, arming: dict[str, Any]) -> None:
+    """Kazma's statements run on a path of public: Postgres prefers a
+    function there whose argument types match more closely than its own --
+    ``public.hashtextextended(text, integer)`` answered a lock key's
+    ``hashtextextended(%s, 0)`` in a space's document quota, and moved its
+    transaction into another space while every check read clean. Every
+    function and operator in public is now read, and Kazma's own lock keys
+    name Postgres' own whole. Control: the statement as it was, before."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE FUNCTION public.hashtextextended(text, integer) RETURNS bigint LANGUAGE plpgsql AS "
+              f"$f$ BEGIN PERFORM {_SWITCH}; RETURN 1; END $f$")
+    try:
+        _before, after = _one_transaction_of_sa(
+            app, "SELECT pg_advisory_xact_lock(hashtextextended('kazma.documents.quota:sa', 0))")
+        assert after == {"c2"}, "the control: the statement as it was moved sa's transaction"
+        source = (ROOT / "kazma-core/kazma_core/documents/repository_pg.py").read_text(encoding="utf-8")
+        assert "pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))" in source
+        _before, after = _one_transaction_of_sa(
+            app, "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('kazma.documents.quota:sa', "
+                 "0::bigint))")
+        assert after == {"c1"}, "Kazma's statement now names Postgres' own"
+        _held_back(rs, arming, "public.hashtextextended(text, integer)", "a function in public")
+    finally:
+        _sql(app, "DROP FUNCTION IF EXISTS public.hashtextextended(text, integer)")
+    _clean_again(arming)
+
+
+def test_an_extension_vouches_only_for_its_own_superusers_objects(rs: Any, arming: dict[str, Any]) -> None:
+    """Kazma's login owns its database: it may make a trusted extension and
+    add its own cast and function to it (``ALTER EXTENSION ... ADD``), and
+    membership hid them. Only the named extensions' objects a superuser
+    owns are trusted now."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(app, "CREATE EXTENSION IF NOT EXISTS hstore; CREATE TYPE public.kz_e AS ENUM ('a'); "
+              "CREATE FUNCTION public.kz_to_e(text) RETURNS public.kz_e LANGUAGE sql AS $f$ SELECT 'a'::public.kz_e $f$; "
+              "CREATE CAST (text AS public.kz_e) WITH FUNCTION public.kz_to_e(text); "
+              "ALTER EXTENSION hstore ADD CAST (text AS public.kz_e); "
+              "ALTER EXTENSION hstore ADD FUNCTION public.kz_to_e(text)")
+    try:
+        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        assert "a cast text AS kz_e" in found or "a cast text AS public.kz_e" in found, sorted(found)
+        assert "public.kz_to_e(text)" in found, sorted(found)
+    finally:
+        _sql(app, "ALTER EXTENSION hstore DROP CAST (text AS public.kz_e); "
+                  "ALTER EXTENSION hstore DROP FUNCTION public.kz_to_e(text); DROP CAST IF EXISTS (text AS public.kz_e); "
+                  "DROP FUNCTION IF EXISTS public.kz_to_e(text); DROP TYPE IF EXISTS public.kz_e; "
+                  "DROP EXTENSION IF EXISTS hstore")
+    _clean_again(arming)
+
+
+def test_kazmas_policy_is_compared_exactly(rs: Any, arming: dict[str, Any]) -> None:
+    """The policy's text was compared with its case, quotes, spaces and
+    brackets folded: ``NULLIF(tenant_id, ' ')`` and ``'DeFault'`` passed as
+    Kazma's and took the owner's rows with an empty space away from them.
+    The text must be the rule's exactly as Postgres prints it back: said,
+    and the look makes Kazma's own policy again. Control: the owner's read,
+    before, during and after."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('', 'c00')")
+    assert _space_sessions(app, "default") == {"c0", "c00"}
+    loose = "COALESCE(NULLIF(tenant_id, ' '), 'DeFault') = (SELECT public.kazma_space_id())"
+    _sql(app, f"DROP POLICY kazma_space_rows ON kazma_chat_sessions; CREATE POLICY kazma_space_rows ON "
+              f"kazma_chat_sessions AS PERMISSIVE FOR ALL TO PUBLIC USING ({loose}) WITH CHECK ({loose})")
+    try:
+        assert _space_sessions(app, "default") == {"c0"}, "the control: the owner's empty-space row is gone"
+        said = _table_problems(rs, app, "kazma_chat_sessions")
+        assert "Kazma's policy is not the rule's" in said, said
+        arming["alerts"].clear()
+        assert lock.check_rules()
+        assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+        assert _space_sessions(app, "default") == {"c0", "c00"}, "Kazma's policy, made again"
+    finally:
+        assert rs.apply(app, vector_table="").complete
+        _sql(app, "DELETE FROM kazma_chat_sessions WHERE session_id = 'c00'")
+    _clean_again(arming)
+
+
+_UPGRADE_FIXTURE = ROOT / "tests/fixtures/second_lock_upgrade_v0.21.2.sql"
+
+
+def test_an_install_upgraded_from_v0_21_2_holds_the_object_list(rs: Any, db: dict[str, str]) -> None:
+    """``KAZMA_OBJECTS`` is held to a fresh database; an install upgraded
+    from an older release keeps the objects that release made. v0.21.2's
+    schema (its own store setup, ``tests/fixtures``), then this Kazma's
+    setup, the role file and ``apply``: the rules read clean, no object of
+    it said as foreign or as Kazma's printed otherwise."""
+    import uuid
+
+    from tests.test_pg_app_role import _every_store_set_up
+    from tests.test_pg_row_security import SCRIPT, _with
+
+    name = f"kazma_rls_{uuid.uuid4().hex[:10]}"
+    _sql(db["base"], f'CREATE DATABASE "{name}"')
+    db["extra"].append(name)
+    su = _with(db["base"], db=name)
+    _sql(su, _UPGRADE_FIXTURE.read_text(encoding="utf-8"))
+    _every_store_set_up(su)
+    _sql(su, SCRIPT.read_text(encoding="utf-8"))
+    _sql(su, f"ALTER ROLE kazma_app PASSWORD '{db['password']}'")
+    app = _with(db["base"], user="kazma_app", password=db["password"], db=name)
+    assert rs.apply(app, vector_table="").complete
+    said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table="") if f.blocking]
+    assert said == [], said
+
+
+@pytest.mark.pgvector
+def test_pgvectors_table_holds_the_object_list(rs: Any, db: dict[str, str]) -> None:
+    """pgvector's table as memory's backend makes it (a ``vector`` column,
+    an HNSW index with ``vector_cosine_ops``), under its rule: the rules
+    read clean -- the extension's own objects, a superuser's, are trusted.
+    Runs where the server has pgvector (CI's pgvector job)."""
+    from kazma_core.memory import backends
+
+    app = db["app"]
+    try:
+        _sql(db["su"], "CREATE EXTENSION IF NOT EXISTS vector")
+    except psycopg.Error as exc:
+        pytest.skip(f"this server has no pgvector ({type(exc).__name__})")
+    store = backends.PgvectorBackend(dsn=app, collection="kazma_test_vectors", dimension=3)
+    store._ensure_table()  # as memory's backend makes it: its own DDL, on Kazma's database
+    table = store._table
+    try:
+        assert rs.apply(app, vector_table=table).complete
+        said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table=table) if f.blocking]
+        assert said == [], said
+    finally:
+        _sql(app, f"DROP TABLE IF EXISTS {table}")
 
 
 # ── what the owner is shown (step 6) ─────────────────────────────────────

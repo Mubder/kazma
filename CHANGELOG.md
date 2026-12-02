@@ -39,8 +39,10 @@
   with what Kazma makes, and anything else, or anything attached from
   another table, holds a second person back. It reads Postgres' catalog
   only from Postgres' own schema, also reads event triggers and look-alike
-  tables, and Kazma remakes its own functions when they differ. The
-  Dashboard names what each such problem is about.
+  tables, and Kazma remakes its own functions when they differ. Functions
+  and operators in the public schema are read too: only Kazma's own and
+  pgvector's may be there. The Dashboard names what each such problem is
+  about.
 - A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
   Spaces is on with people besides the owner, is an alert and an open
   problem, never a silent "off". So is a start that cannot read either; it

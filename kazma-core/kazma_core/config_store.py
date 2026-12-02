@@ -2507,7 +2507,7 @@ class ConfigStore(_ChangeNotices):
                             # first lessons). Every process's update of the
                             # key now waits for the one before it.
                             cur.execute(
-                                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
                                 (_ATOMIC_UPDATE_LOCK_PREFIX + key,),
                             )
                             cur.execute(
