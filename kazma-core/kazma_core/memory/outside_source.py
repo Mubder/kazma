@@ -49,12 +49,10 @@ __all__ = [
     "STAMP_KEY",
     "OutsidePart",
     "tagged",
-    "chat_sources",
     "episode_sources",
     "memory_tag",
     "turn_sources",
     "users_words_hold",
-    "name_words",
     "holds_outside",
     "holds_outside_memory",
     "_kind_of",
@@ -192,7 +190,7 @@ def _after_prefix(word: str) -> str:
     return ""
 
 
-def name_words(names: object) -> frozenset[str]:
+def _name_words(names: object) -> frozenset[str]:
     """The words of *names* (the space's members' names and the names they
     are called by, ``speakers.Room.all_names``), folded as the user's words
     are: a word that is one of them is a name, never a prefix and a tail."""
@@ -205,7 +203,7 @@ def _word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ..
     long enough to carry (:func:`_after_prefix`; two for "و" and another:
     "وبدبي"). The word itself is always a form, so a name that starts with
     one of the letters ("بدر", "لمى", "كريم") still matches itself; a word
-    that is a known name (*names*, :func:`name_words`) is only itself: a
+    that is a known name (*names*, :func:`_name_words`) is only itself: a
     member called "وسام" never holds "سام". Only the user's side is read this
     way: a value is compared as it was filed.
 
@@ -447,25 +445,6 @@ def _saved_memory_lines(message: object) -> list[str]:
     return lines
 
 
-def chat_sources(messages: object) -> list[str]:
-    """The kinds of outside text any turn of a stored chat read
-    (:func:`turn_sources`, turn by turn), sorted; ``[]`` for none. A steer
-    note belongs to the turn it steers."""
-    from kazma_core.agent.steer import is_steer_note
-
-    kinds: set[str] = set()
-    turn: list = []
-    for message in list(messages or ()):  # type: ignore[call-overload]
-        role, text = _role_and_text(message)
-        if role == "user" and not is_steer_note(text) and turn:
-            kinds.update(turn_sources(turn))
-            turn = []
-        turn.append(message)
-    if turn:
-        kinds.update(turn_sources(turn))
-    return sorted(kinds)
-
-
 def episode_sources(metadata: object, user_text: str | None = None) -> list[str]:
     """The outside sources an episode was stamped with (its metadata, a dict
     or its JSON), or the kinds of the fences its question holds (an episode
@@ -504,7 +483,7 @@ def users_words_hold(value: str | None, text: str | None, *, names: object = ())
     value = str(value or "").strip()
     if not value:
         return False
-    known = name_words(names)
+    known = _name_words(names)
     mine = own_words(_users_words(text))
     if _written_alike(_compact(value), mine, known):
         return True

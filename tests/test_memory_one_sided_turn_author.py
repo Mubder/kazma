@@ -256,11 +256,11 @@ def test_a_turn_with_no_author_in_a_shared_space_is_never_the_askers(group, answ
     shown under a neutral label in its own language, answered or not."""
     from kazma_core.memory.episode_read import preview_episode, read_episode
     from kazma_core.memory.memory_list import list_memories
-    from kazma_core.memory.speakers import unknown_author
+    from kazma_core.memory.speakers import _unknown_author
 
     eid = _say(None, "trip", group.lang.unanswered, answer=answer if group.lang.names[NOURA] == "Noura" else
                ("تمام." if answer else ""))
-    label = unknown_author(group.lang.unanswered)
+    label = _unknown_author(group.lang.unanswered)
     shown, block = _recall(group.lang.asked, KHALID)
     assert any(line.startswith(f"{label}: ") for line in shown), shown
     assert not any(line.startswith("User: ") for line in shown), shown

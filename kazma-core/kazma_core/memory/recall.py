@@ -1496,21 +1496,15 @@ def _pg_primary_episodes(
     dense_pairs = [(eid, sim) for eid, sim in dense_pairs if str(eid) not in gone]
     lookup = getattr(backend, "similarities", None)
     unscored = [eid for eid in rows if eid not in sims]
-    if unscored and qvec and callable(lookup):
+    if callable(lookup):
         try:
-            sims.update(lookup(qvec, unscored, tenant_id=tenant_id, kind="episode") or {})
+            if unscored and qvec:
+                sims.update(lookup(qvec, unscored, tenant_id=tenant_id, kind="episode") or {})
+            # A named member's own turns, judged without her name too (finding 24).
+            _member_meaning(query, sims, {eid: row.get("metadata_json") for eid, row in rows.items()},
+                            lambda own, vector: lookup(vector, own, tenant_id=tenant_id, kind="episode") or {})
         except Exception:
             logger.debug("[recall] vector index similarity lookup failed", exc_info=True)
-    if callable(lookup):
-
-        def _similar(own: list[str], vector: list[float]) -> Mapping[str, float]:
-            try:
-                return lookup(vector, own, tenant_id=tenant_id, kind="episode") or {}
-            except Exception:
-                logger.debug("[recall] vector index similarity lookup failed", exc_info=True)
-                return {}
-
-        _member_meaning(query, sims, {eid: row.get("metadata_json") for eid, row in rows.items()}, _similar)
     by_meaning = {str(eid) for eid, _sim in dense_pairs}
     candidates: list[_Candidate] = []
     for eid in dict.fromkeys([*(str(e) for e, _s in dense_pairs), *rows]):

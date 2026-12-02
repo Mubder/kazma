@@ -363,7 +363,7 @@ class Room:
         if not self.shared:
             return None
         if not said_by:
-            return unknown_author(sample)
+            return _unknown_author(sample)
         return self.shown_author(said_by, asker)
 
     def ranking_names(self) -> dict[str, str]:
@@ -412,7 +412,7 @@ UNKNOWN_AUTHOR_EN = "Unknown member"
 UNKNOWN_AUTHOR_AR = "عضو غير معروف"
 
 
-def unknown_author(sample: str = "") -> str:
+def _unknown_author(sample: str = "") -> str:
     """:data:`UNKNOWN_AUTHOR_EN`, or ``_AR`` for a line mostly in Arabic."""
     from kazma_core.documents.arabic import is_rtl_dominant
 
