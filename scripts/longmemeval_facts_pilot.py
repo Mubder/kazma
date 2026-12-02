@@ -39,6 +39,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -55,6 +56,8 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 import longmemeval_bench as bench  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 PILOT = bench.FIXTURES / "facts_pilot.json"
 #: Questions a type, out of dev's 53 multi-session, 53 temporal, 31
@@ -220,6 +223,12 @@ class Spend:
         self.prices, self.stop, self.usd, self.reserved = prices, stop, 0.0, 0.0
         #: Requests never sent: their worst case would have passed the stop.
         self.refused = 0
+        #: Requests that cost more than their reservation: the run stops.
+        self.overruns = 0
+        #: The models these prices are for (``CachedModel`` names its own):
+        #: a request naming another is not priced at them (the second review
+        #: of 2 Dec).
+        self.models: set[str] = set()
         self._lock = threading.Lock()
 
     def worst(self, messages: Any, max_tokens: int) -> float:
@@ -250,16 +259,31 @@ class Spend:
             elif billed_unknown:
                 self.usd += amount
 
-    def request_worst(self, model: str, chars: int, max_tokens: int) -> float:
+    def request_worst(self, model: str, chars: int, max_tokens: int) -> float | None:
         """One HTTP request's worst case (``bench_spend``): its body's
-        characters as prompt tokens and its whole output limit."""
+        characters as prompt tokens and its whole output limit. None (never
+        sent in a capped run) for a model these prices are not for, or one
+        whose thinking is not held by its limit (``bench.THINKING_IN_LIMIT``):
+        a price is never guessed."""
+        from bench_spend import price_name
+
         if self.prices is None:
             return 0.0
+        name = price_name(model)
+        if (self.models and name not in {price_name(m) for m in self.models}) or name not in bench.THINKING_IN_LIMIT:
+            return None
         _hit, miss, out = self.prices
         return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
 
     def settle_request(self, amount: float, model: str, usage: Any, *, billed_unknown: bool) -> None:
-        """One HTTP request settled (``bench_spend``)."""
+        """One HTTP request settled (``bench_spend``). One that cost more
+        than its reservation is said and stops the run."""
+        cost = self.cost(usage)
+        if cost > amount * (1 + 1e-9) + 1e-12:
+            logger.warning("facts pilot spend: a request cost $%.6f, over its reservation of $%.6f: the run stops",
+                           cost, amount)
+            with self._lock:
+                self.overruns += 1
         self.settle(amount, usage, billed_unknown=billed_unknown)
 
     def cost(self, usage: Any) -> float:
@@ -281,13 +305,20 @@ class Spend:
         return self.stop is not None and self.usd + self.reserved >= self.stop
 
     @property
+    def said(self) -> str:
+        """What was spent against the stop, for a log line: holds with no
+        stop too (a run stopped by a request over its reservation)."""
+        return f"${self.usd:.2f} of ${self.stop:.2f}" if self.stop is not None else f"${self.usd:.2f} (no stop)"
+
+    @property
     def stopped(self) -> bool:
         """Whether the run stops here: the spend reached its stop, or a call
         was refused at it. A refused call can leave the spend short of the
         stop (its worst case did not fit), and the product reads a refused
         deep pass as an outage: a run that waited only for ``reached``
-        retried each round with sleeps and counted it failed (2 Dec)."""
-        return self.refused > 0 or self.reached
+        retried each round with sleeps and counted it failed (2 Dec). A
+        request that cost more than its reservation stops it too."""
+        return self.refused > 0 or self.overruns > 0 or self.reached
 
 
 #: The provider's content-filter refusals the running task met (an
@@ -351,6 +382,10 @@ class CachedModel:
             if path.name.startswith("replies-") else path.with_name("calls-" + path.name)
         self.provider_name = getattr(provider, "provider_name", "qwen")
         self.config = provider.config
+        # These prices are for this model: a request naming another is not
+        # priced at them (bench_spend refuses it in a capped run).
+        if getattr(self.config, "model", ""):
+            self.spend.models.add(str(self.config.model))
         self.lock = threading.Lock()
         self.replies: dict[str, str] = {}
         self.usage = {"calls": 0, "cached_replies": 0, "prompt": 0, "cached": 0, "completion": 0, "reasoning": 0}
@@ -385,25 +420,30 @@ class CachedModel:
             if entry is not None:
                 entry.update(content=self.replies[key], key=key)
             return LLMResponse(content=self.replies[key], model=self.config.model)
-        from bench_spend import cap_provider, refused_by_cap
+        from bench_spend import cap_provider, guard_process, refused_by_cap
 
         # Kazma's provider is capped by request (bench_spend): its resends of
         # a cut-off answer and its retries each reserve first and settle to
         # their own usage (the review of 2 Dec). A client with no HTTP of
         # Kazma's (a test's double) is reserved per call here instead.
         worst = 0.0
-        if not await cap_provider(self.provider, self.spend):
+        if await cap_provider(self.provider, self.spend):
+            if self.spend.stop is not None:
+                # One choke point for the process: a client built after this
+                # one (a rebuilt provider, a registry client) is refused too.
+                guard_process(self.spend)
+        else:
             worst = self.spend.worst(messages,
                                      int(kw.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
             if not self.spend.reserve(worst):
                 self.spend.refused += 1
-                raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
+                raise SpendLimitError(f"{self.spend.said} spent")
         started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
             if refused_by_cap(exc):
-                raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent") from exc
+                raise SpendLimitError(f"{self.spend.said} spent") from exc
             if worst:
                 # A failure the client calls transient (a timeout, a dropped
                 # connection, a 5xx) may have been billed: charged its
@@ -545,7 +585,7 @@ async def _one_question(qid: str, item: dict[str, Any], folder: Path, gate: asyn
                 if spend.stopped:
                     # The product's task reads the refusal as an outage: the
                     # question stays unwritten, never counted as failed.
-                    raise SpendLimitError(f"{qid}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                    raise SpendLimitError(f"{qid}: {spend.said} spent")
                 await asyncio.sleep(20 * (attempt + 1))
             else:
                 stats["deep_failed"] += 1

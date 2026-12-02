@@ -500,7 +500,7 @@ async def write_channel(name: str, messages: list[dict[str, Any]], slug: str,
                 stats["deep"] += 1
                 break
             if spend.stopped:
-                raise pilot.SpendLimitError(f"{name}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                raise pilot.SpendLimitError(f"{name}: {spend.said} spent")
             await asyncio.sleep(20 * (attempt + 1))
         else:
             stats["deep_failed"] += 1
@@ -1041,7 +1041,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     for write in writes:
         for account, count in (write.get("by_member") or {}).items():
             members[account] = members.get(account, 0) + int(count)
-    out.write_text(bench.dump_result({
+    code = bench.write_answer_run(out, {
         "source": SOURCE, "attribution": ATTRIBUTION, "questions": len(asked), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
         "conditions": list(conditions), "provider": endpoint.label,
@@ -1066,10 +1066,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                 "and scores only.",
         "usage": usage_of(cache, [q["id"] for q in asked], conditions), "spend": bench.say_spend(), **summary,
         "results": [compact(row, conditions) for row in results],
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps(summary["overall"], indent=1))
     print("unanswered", summary["unanswered"])
-    return 0
+    return code
 
 
 def compact(row: dict[str, Any], conditions: tuple[str, ...]) -> dict[str, Any]:

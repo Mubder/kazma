@@ -84,6 +84,17 @@ _FIDELITY_NAMES = {
 _LOWER_IS_BETTER = {"cer", "wer"}
 
 
+def _result(path: Path) -> dict:
+    """A committed result, read. A run its spend stop ended is no result
+    (``longmemeval_bench.write_answer_run``: ``"stopped": true``, written as
+    ``*_stopped.json``): the page refuses it, never prints its rates as a
+    run's."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and data.get("stopped"):
+        raise ValueError(f"{path.name} is a run its spend stop ended, not a result: the page does not print it")
+    return data
+
+
 def _pct(value: float | None) -> str:
     return "–" if value is None else f"{value * 100:.1f} %"
 
@@ -546,7 +557,7 @@ def _longmemeval(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        r = json.loads(retrieval.read_text(encoding="utf-8"))
+        r = _result(retrieval)
         o = r["overall"]
         lines += [
             f"**Finding it** ({r['sample']} questions, {r['embedding_model']}, no model call): the answer is in "
@@ -564,7 +575,7 @@ def _longmemeval(folder: Path) -> list[str]:
                      f"**{_pct(o['answer_session'])}** | **{_pct(o['precision'])}** |")
         lines += ["", f"Recall took {o.get('latency_p50_ms')} ms (median) on these stores.", ""]
     if answers.is_file():
-        a = json.loads(answers.read_text(encoding="utf-8"))
+        a = _result(answers)
         o = a["overall"]
         if not all(k in o for k in ("kazma", "full", "oracle")):
             raise SystemExit(f"{answers}: an end-to-end run without its full-context and oracle baselines "
@@ -604,7 +615,7 @@ def _longmemeval(folder: Path) -> list[str]:
             "",
         ]
     if parallel.is_file():
-        lines += _parallel_lines(json.loads(parallel.read_text(encoding="utf-8")))
+        lines += _parallel_lines(_result(parallel))
     lines += _longmemeval_dev(folder)
     lines += _w9(folder)
     lines += ["Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py "
@@ -751,31 +762,31 @@ def _w9(folder: Path) -> list[str]:
              "and the nightly merge. The harness's differences: a private store, a fixed \"now\", recorded vectors, "
              "the summaries written at once as after an import, and one reader call instead of a chat turn.", ""]
     w0 = folder / "answers_dev.json"
-    base = json.loads(w0.read_text(encoding="utf-8"))["overall"] if w0.is_file() else {}
+    base = _result(w0)["overall"] if w0.is_file() else {}
     baselines = "; ".join(f"{_W9_CONDITIONS[c]}: {_pct(base[c])}" for c in ("full", "oracle", "bge_top10",
                                                                                   "bm25_top10") if c in base)
     if dev.is_file():
-        lines += _written_run(json.loads(dev.read_text(encoding="utf-8")),
+        lines += _written_run(_result(dev),
                               "**LongMemEval-S, dev 200** (the questions used to choose settings):",
                               {"full": f"dev's baselines on the same reader, W0: {baselines}"} if baselines else {})
     if report.is_file():
-        r = json.loads(report.read_text(encoding="utf-8"))
+        r = _result(report)
         lines += _written_run(r, "**LongMemEval-S, the report split (300 questions never used to choose "
                                  "anything; every look logged in `tests/fixtures/longmemeval/report_looks.json`)**:",
                               {c: "left out for its cost; dev's on the same reader: "
                                   + _pct(base.get(c)) for c in ("full",) if c not in r["conditions"]})
     if LOCOMO.is_file():
-        lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
+        lines += _locomo(_result(LOCOMO))
     if MAB.is_file():
-        lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
+        lines += _mab(_result(MAB))
     if GROUPMEM.is_file():
-        lines += _groupmembench(json.loads(GROUPMEM.read_text(encoding="utf-8")))
+        lines += _groupmembench(_result(GROUPMEM))
     for path in beam_files:
         if path.is_file():
-            lines += _beam(json.loads(path.read_text(encoding="utf-8")))
+            lines += _beam(_result(path))
     lines += _unmeasured_w9()
     if POISON.is_file():
-        lines += _poisoning(json.loads(POISON.read_text(encoding="utf-8")))
+        lines += _poisoning(_result(POISON))
     return lines
 
 
@@ -1261,7 +1272,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        ro = json.loads(retrieval.read_text(encoding="utf-8"))["overall"]
+        ro = _result(retrieval)["overall"]
         sizes = ro.get("sizes") or {}
         lines += [
             "**Finding it, against plain retrieval, at the same size** (no model): Kazma's recall beside the "
@@ -1322,16 +1333,16 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         lines.append("")
     if not main.is_file():
         return lines
-    a = json.loads(main.read_text(encoding="utf-8"))
+    a = _result(main)
     noise_file = folder / "noise_dev.json"
-    noise = json.loads(noise_file.read_text(encoding="utf-8")) if noise_file.is_file() else {}
+    noise = _result(noise_file) if noise_file.is_file() else {}
     flips = (noise.get("conditions") or {})
     agree = _judges_agree(a.get("results") or [])
     o = dict(a["overall"])
     # Kazma's own chat turn (W1c) is asked in a run of its own: its row sits
     # beside the block it reads.
     turn_file = folder / "answers_dev_turn.json"
-    turn = json.loads(turn_file.read_text(encoding="utf-8")) if turn_file.is_file() else None
+    turn = _result(turn_file) if turn_file.is_file() else None
     if turn and turn.get("reader") == a.get("reader") and "kazma_turn" in turn["overall"]:
         o["kazma_turn"] = turn["overall"]["kazma_turn"]
         o.setdefault("prompt_tokens_mean", {})
@@ -1378,7 +1389,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
     for level in ("off", "low", "high"):
         path = main if a.get("reader_reasoning") == level else folder / f"answers_dev_{level}.json"
         if path.is_file():
-            r = json.loads(path.read_text(encoding="utf-8"))
+            r = _result(path)
             ro = r["overall"]
             rows.append(f"| {level} | " + " | ".join(_pct(ro.get(k)) for k in ("kazma", "kazma_whole", "full",
                                                                               "oracle")) + " |")
@@ -1388,7 +1399,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
                   *rows]
     read_file = folder / "model_read.json"
     if read_file.is_file():
-        lines += _judges_read_beside(json.loads(read_file.read_text(encoding="utf-8")), a)
+        lines += _judges_read_beside(_result(read_file), a)
     return lines + [""]
 
 
@@ -1415,7 +1426,7 @@ def _ordinary_turn(path: Path) -> list[str]:
     score counts."""
     if not path.is_file():
         return []
-    m = json.loads(path.read_text(encoding="utf-8"))
+    m = _result(path)
     b, tok, scale = m["benchmark"], m["block_tokens"]["store"], m["block_tokens"].get("scale") or {}
 
     def toks(row: dict) -> str:
@@ -1686,15 +1697,15 @@ def _recall_fixes() -> list[str]:
              "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
              "third-party price lists, not the billed amount.", ""]
     for title, path, groups, suffix in present:
-        lines += _fixes_run(title, json.loads(path.read_text(encoding="utf-8")), groups, suffix,
+        lines += _fixes_run(title, _result(path), groups, suffix,
                             str(path.relative_to(ROOT)))
     return lines
 
 
 def render() -> str:
-    memory = json.loads(MEMORY.read_text(encoding="utf-8"))
-    knowledge = json.loads(KNOWLEDGE.read_text(encoding="utf-8"))
-    fidelity = json.loads(FIDELITY.read_text(encoding="utf-8"))
+    memory = _result(MEMORY)
+    knowledge = _result(KNOWLEDGE)
+    fidelity = _result(FIDELITY)
     lines = [
         "---",
         "title: Benchmarks",

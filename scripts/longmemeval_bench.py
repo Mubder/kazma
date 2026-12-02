@@ -1091,6 +1091,14 @@ PRICES: dict[str, tuple[float, float, float]] = {
     "gemini-2.5-flash-lite": (0.01, 0.10, 0.40),
     "gemini-2.5-flash": (0.03, 0.30, 2.50),
 }
+#: The priced models whose thinking counts inside ``max_tokens``, so a
+#: request's worst case (its whole output limit) holds its reasoning too.
+#: Measured on Agent Platform, 2 Dec: a gemini-3.8-flash judge given 10
+#: tokens came back cut inside its thinking with no message, and A1 dev's
+#: gemini-2.5-flash-lite reader peaked at exactly its 16,384 limit with its
+#: reasoning counted. A priced model not named here is treated as thinking
+#: without bound and is refused in a capped run (the second review of 2 Dec).
+THINKING_IN_LIMIT = frozenset(PRICES)
 
 
 class SpendCap:
@@ -1114,6 +1122,8 @@ class SpendCap:
         self.stop, self.usd, self.calls, self.reserved = stop, 0.0, 0, 0.0
         #: Requests never sent: their worst case would have passed the stop.
         self.refused = 0
+        #: Requests that cost more than their reservation: the run stops.
+        self.overruns = 0
         self._lock = threading.Lock()
 
     def worst(self, model: str, prompt_chars: int, max_tokens: int) -> float:
@@ -1150,25 +1160,39 @@ class SpendCap:
                 self.usd += amount
                 self.calls += 1
 
-    def request_worst(self, model: str, chars: int, max_tokens: int) -> float:
-        """One HTTP request's worst case (``bench_spend``)."""
-        return self.worst(model, chars, max_tokens)
+    def request_worst(self, model: str, chars: int, max_tokens: int) -> float | None:
+        """One HTTP request's worst case (``bench_spend``); None for a model
+        with no price, or one whose thinking is not held by its limit."""
+        name = bench_spend.price_name(model)
+        if self.price(name) is None or name not in THINKING_IN_LIMIT:
+            return None
+        return self.worst(name, chars, max_tokens)
 
     def settle_request(self, amount: float, model: str, usage: dict[str, Any] | None, *,
                        billed_unknown: bool) -> None:
-        """One HTTP request settled (``bench_spend``)."""
+        """One HTTP request settled (``bench_spend``). One that cost more
+        than its reservation is said and stops the run: its worst case did
+        not hold, so no later one can be trusted to."""
+        cost = self.cost(model, usage)[0] if usage else 0.0
+        if cost > amount * (1 + 1e-9) + 1e-12:
+            logger.warning("bench spend: a request of %s cost $%.6f, over its reservation of $%.6f: the run stops",
+                           bench_spend.price_name(model), cost, amount)
+            with self._lock:
+                self.overruns += 1
         self.settle(amount, model, usage, billed_unknown=billed_unknown)
 
     @staticmethod
     def price(model: str) -> tuple[float, float, float] | None:
-        return PRICES.get(str(model or "").removeprefix("google/"))
+        return PRICES.get(bench_spend.price_name(model))
 
     def check(self, models: list[str | None]) -> str:
         """Why the run cannot be capped ("" when it can)."""
         if self.stop is None:
             return ""
-        unknown = [m for m in models if m and self.price(m) is None]
-        return f"--stop-usd needs a price for {', '.join(unknown)} (longmemeval_bench.PRICES)" if unknown else ""
+        unknown = [m for m in models if m and (self.price(m) is None
+                                               or bench_spend.price_name(m) not in THINKING_IN_LIMIT)]
+        return (f"--stop-usd needs a price, and thinking held by the output limit, for {', '.join(unknown)} "
+                "(longmemeval_bench.PRICES, THINKING_IN_LIMIT)") if unknown else ""
 
     def cost(self, model: str, usage: dict[str, Any] | None) -> tuple[float, int]:
         """What *usage* of *model* cost, and the calls it holds; (0, 0) for
@@ -1202,10 +1226,18 @@ class SpendCap:
         return self.stop is not None and self.usd + self.reserved >= self.stop
 
     @property
+    def said(self) -> str:
+        """What was spent against the stop, for a log line: holds with no
+        stop too (a run stopped by a request over its reservation)."""
+        return f"${self.usd:.2f} of ${self.stop:.2f}" if self.stop is not None else f"${self.usd:.2f} (no stop)"
+
+    @property
     def stopped(self) -> bool:
-        """Whether the run stops here: the spend reached its stop, or a
-        request was refused at it (its worst case did not fit)."""
-        return self.refused > 0 or self.reached
+        """Whether the run stops here: the spend reached its stop, a
+        request was refused (its worst case did not fit, its model had no
+        price, it came through no spend transport), or one cost more than
+        its reservation."""
+        return self.refused > 0 or self.overruns > 0 or self.reached
 
 
 #: The answer run's cap (``--stop-usd``); none unless a command sets one.
@@ -1237,22 +1269,50 @@ def add_spend_cap(parser: argparse.ArgumentParser) -> None:
 
 
 def open_spend_cap(stop: float | None, models: list[str | None]) -> bool:
-    """Set the run's cap; False (said) when a named model has no price."""
+    """Set the run's cap; False (said) when a named model has no price.
+    A capped run also guards the whole process (``bench_spend.guard_process``):
+    a request no spend transport reserved is never sent, whatever client
+    sends it."""
     SPEND.__init__(stop)
     why = SPEND.check(models)
     if why:
         print(why, file=sys.stderr)
         return False
+    if stop is not None:
+        bench_spend.guard_process(SPEND)
     return True
 
 
 def say_spend() -> dict[str, Any]:
-    """The run's spend line for its result and its log."""
+    """The run's spend line for its result and its log: whether it stopped
+    (and why), what it spent, at list prices from each request's usage."""
     out = {"calls_priced": SPEND.calls, "usd_list_price": round(SPEND.usd, 4), "stop_usd": SPEND.stop,
-           "stop": "hard: each call reserved its worst case before it was sent"}
+           "stop": "hard: each request reserved its worst case before it was sent",
+           "stopped": SPEND.stopped, "refused": SPEND.refused, "overruns": SPEND.overruns}
     print(f"spend this run: ${SPEND.usd:.2f} over {SPEND.calls} priced calls at list prices"
-          + (f" (hard stop ${SPEND.stop:.2f})" if SPEND.stop is not None else ""), flush=True)
+          + (f" (hard stop ${SPEND.stop:.2f})" if SPEND.stop is not None else "")
+          + (f"; STOPPED ({SPEND.refused} refused, {SPEND.overruns} over their reservation)"
+             if SPEND.stopped else ""), flush=True)
     return out
+
+
+def write_answer_run(out: Path, payload: dict[str, Any]) -> int:
+    """An answer run's result written, and its exit code. A run its stop
+    ended is not a finished run (the second review of 2 Dec: it wrote the
+    normal result and returned 0): it says ``"stopped": true`` and its
+    spend, is written beside the result as ``*_stopped.json`` (never over
+    it; the page refuses one) and exits 3."""
+    stopped = SPEND.stopped
+    if stopped:
+        payload = {**payload, "stopped": True, "spend": say_spend()}
+        out = out.with_name(f"{out.stem}_stopped{out.suffix}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(dump_result(payload), encoding="utf-8", newline="\n")
+    if stopped:
+        print(f"STOPPED at the spend limit: the partial result is {out.name}, not the run's result",
+              file=sys.stderr)
+        return 3
+    return 0
 
 
 def add_bench_provider(parser: argparse.ArgumentParser) -> None:
@@ -1730,7 +1790,7 @@ def turn_stopped() -> bool:
     has reached it. Said once a run."""
     if not SPEND.stopped:
         return False
-    print(f"  stopped at the spend limit: ${SPEND.usd:.2f} of ${SPEND.stop:.2f}", flush=True)
+    print(f"  stopped at the spend limit: {SPEND.said}", flush=True)
     return True
 
 
@@ -2103,7 +2163,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
         out = out.with_name(f"{out.stem}_{run}{out.suffix}")
     # One compact row a question: the report split's 300 stay under a result
     # file's size (tests/test_longmemeval_harness.py).
-    out.write_text(dump_result({
+    code = write_answer_run(out, {
         "source": SOURCE, "split": split, "run": run, "sample": len(items),
         **({"ids_from": ids.name} if ids is not None else {}), "reader": model,
         "reader_reasoning": reasoning, "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
@@ -2121,12 +2181,12 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                 "read tools, at most three tool rounds); "
                 "LongMemEval's judge prompts score each answer. Scores and token counts only.",
         "usage": usage, **summary, "results": results,
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps(summary["overall"], indent=1))
     for t, row in summary["types"].items():
         print(f"  {t:<26} {row}")
     print("usage", usage)
-    return 0
+    return code
 
 
 def run_summary(results: list[dict[str, Any]], conditions: tuple[str, ...], *, judge2: str | None,

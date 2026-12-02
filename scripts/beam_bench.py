@@ -612,7 +612,7 @@ async def write_conversation(conv: dict[str, Any], tier: str, folder: Path, spen
                 stats["deep"] += 1
                 break
             if spend.stopped:
-                raise pilot.SpendLimitError(f"{tier} conv {cid}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                raise pilot.SpendLimitError(f"{tier} conv {cid}: {spend.said} spent")
             await asyncio.sleep(20 * (attempt + 1))
         else:
             stats["deep_failed"] += 1
@@ -1166,10 +1166,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "usage": usage_of(cache, [q["id"] for q in asked], conditions), "spend": bench.say_spend(), **summary,
         "results": [compact(r, conditions, judge2=bool(judge2)) for r in results],
     })
-    out.write_text(bench.dump_result(payload), encoding="utf-8", newline="\n")
+    code = bench.write_answer_run(out, payload)
     print(json.dumps(summary["overall"], indent=1))
     print("unanswered", summary["unanswered"])
-    return 0
+    return code
 
 
 def _cmd_sample(args: argparse.Namespace) -> int:

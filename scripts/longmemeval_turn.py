@@ -289,7 +289,27 @@ def _at_the_questions_time(now: float, client: Any) -> Iterator[None]:
         kwargs.setdefault("now", now)
         return product_list(**kwargs)
 
+    from kazma_core.agent import nonstop
+
+    product_nonstop = nonstop.get_nonstop_config
+
+    def no_failover(*args: Any, **kwargs: Any) -> Any:
+        # The reader is the turn's one model: a failover chain would call
+        # the registry's other clients (the second review of 2 Dec).
+        import copy
+
+        held = copy.deepcopy(product_nonstop(*args, **kwargs))
+        held.failover.enabled = False
+        return held
+
+    # The reader for every model call: no route to the registry's client
+    # (KAZMA_MODEL or KAZMA_PROVIDER would give one), no live client in its
+    # place, no failover. In a capped run the process guard refuses any of
+    # them anyway (bench_spend.guard_process); here none is asked.
     with mock.patch.object(recall_module, "recall", recall_then), \
+            mock.patch("kazma_core.models.selection.resolve_supervisor_route",
+                       lambda *_a, **_kw: (None, None, None)), \
+            mock.patch.object(nonstop, "get_nonstop_config", no_failover), \
             mock.patch.object(recall_module, "_memory_zone", lambda: ZoneInfo("UTC")), \
             mock.patch.object(memory_list_module, "list_memories", list_then), \
             mock.patch("kazma_core.cultural_context_enrichment.daily_prompt_note",

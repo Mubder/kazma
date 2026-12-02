@@ -705,3 +705,29 @@
   between a release and its charge, a priced `LockedSpend` returns, every
   `--prices` script checks its stop), `tests/test_longmemeval_facts_pilot.py`
   (a refused call stops the run; every write loop stops on `stopped`).
+- **A capped run fails closed** (2026-12-03, the second review). A request
+  naming a model with no price was sent free; the routing prefix
+  (`openai/`, `google/`, `models/`) is dropped before the lookup
+  (`bench_spend.price_name`), and a model still unpriced, one a write's
+  spend is not for (`Spend.models`), or one whose thinking is not held by
+  its output limit (`THINKING_IN_LIMIT`, measured) is refused before it is
+  sent; a price is never guessed. A client built after the cap (the
+  provider's own rebuild inside a call, a key switch, the registry's routed
+  or failover client) escaped it: a capped run (`open_spend_cap` with a
+  stop, a capped `CachedModel`) puts one choke point on httpx's own
+  transports (`bench_spend.guard_process`), refusing any request no spend
+  transport reserved, to any address but a loopback one and to a loopback
+  one when it is a model call. The refusal is an `httpx.ConnectError`, so a
+  client that falls back on one (the embedder's files, read from their
+  cache) does. Inside the question's time the turn asks the reader alone:
+  no supervisor route, no live client in its place, failover off. A request
+  that cost more than its reservation is logged at WARNING and stops the
+  run (`overruns`). A stopped run is no result: `write_answer_run` writes it
+  as `*_stopped.json` with `"stopped": true` and its spend, never over the
+  result, and exits 3; the page refuses a stopped file
+  (`benchmarks_page._result`). The poisoning bench's `answer` is capped
+  (`--stop-usd` required unless `--no-probe`) and its `base_prompt` builds.
+  Gates: `tests/test_bench_spend_second_review.py` (the five-request probe;
+  a later client, a rebuilt provider, a locked route and failover refused or
+  never asked; every answer result through `write_answer_run`; every turn
+  client in a script capped).

@@ -185,7 +185,7 @@ async def write_instance(inst: dict[str, Any], folder: Path, spend: Any) -> dict
                 stats["deep"] += 1
                 break
             if spend.stopped:
-                raise pilot.SpendLimitError(f"{inst['id']}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                raise pilot.SpendLimitError(f"{inst['id']}: {spend.said} spent")
             await asyncio.sleep(20 * (attempt + 1))
         else:
             stats["deep_failed"] += 1
@@ -477,7 +477,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                                      "p95": sizes[min(len(sizes) - 1, round(0.95 * (len(sizes) - 1)))] if sizes else 0}
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(bench.dump_result({
+    code = bench.write_answer_run(out, {
         "source": SOURCE, "attribution": ATTRIBUTION, "instances": len(items), "questions": len(results),
         "reader": args.model, "reader_reasoning": args.reasoning, "scored_by": "substring exact match",
         "conditions": list(conditions), "provider": endpoint.label,
@@ -494,9 +494,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "results": [{"id": r["id"], "set": r["set"], "block_tokens": r["block_tokens"], "proxies": r["proxies"],
                      "kazma_answer_in_shown": r["kazma_answer_in_shown"], **{c: r[c] for c in conditions}}
                     for r in results],
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps(summary["overall"], indent=1))
-    return 0
+    return code
 
 
 def _cmd_sample(args: argparse.Namespace) -> int:

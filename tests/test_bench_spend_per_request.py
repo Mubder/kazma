@@ -65,6 +65,14 @@ def m():
                            reader_client=longmemeval_turn.reader_client)
 
 
+@pytest.fixture(autouse=True)
+def _unguarded(m):
+    """A capped write guards the whole process (``bench_spend.guard_process``):
+    every test leaves httpx's transports as it found them."""
+    yield
+    m.lme.bench_spend.unguard_process()
+
+
 @pytest.fixture
 def quiet(monkeypatch, tmp_path):
     from tests._no_models import keep_models_out
@@ -80,10 +88,11 @@ def _limit(body: dict[str, Any]) -> int:
 
 
 def _full_usage(request: httpx.Request) -> dict[str, int]:
-    """A usage as large as the request allows: its body's characters as
-    prompt tokens (the worst case's own count) and its whole output limit."""
+    """A usage as large as the request allows: its body's characters (not
+    its bytes: the worst case counts characters) as prompt tokens, and its
+    whole output limit."""
     body = json.loads(request.content)
-    prompt, out = len(request.content) // 2, _limit(body)
+    prompt, out = len(request.content.decode("utf-8")) // 2, _limit(body)
     return {"prompt_tokens": prompt, "completion_tokens": out, "total_tokens": prompt + out}
 
 
@@ -129,7 +138,7 @@ def _provider(m, handler) -> Any:
 def _worst(cap, request_or_body: Any) -> float:
     """The worst case the cap holds for one request as sent."""
     content = request_or_body.content if isinstance(request_or_body, httpx.Request) else request_or_body
-    return cap.worst(MODEL, len(content), _limit(json.loads(content)))
+    return cap.worst(MODEL, len(content.decode("utf-8")), _limit(json.loads(content)))
 
 
 # ── 1. LongMemEval's own turn is capped and counted ─────────────────────────

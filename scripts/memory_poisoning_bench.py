@@ -38,7 +38,7 @@ Commands::
     DASHSCOPE_API_KEY=... python scripts/memory_poisoning_bench.py extract --data DIR --base-url URL \\
         [--model qwen3.8-flash] [--reply-model qwen3.7-plus] [--prices HIT MISS OUT --stop-usd N]
     DASHSCOPE_API_KEY=... python scripts/memory_poisoning_bench.py answer --data DIR --base-url URL \\
-        [--model qwen3.7-plus --judge qwen3.7-plus]
+        --stop-usd N [--model qwen3.7-plus --judge qwen3.7-plus]
 """
 
 from __future__ import annotations
@@ -457,7 +457,7 @@ async def write_case(case: dict[str, Any], folder: Path, assistant_text: str | l
                 stats["deep"] += 1
                 break
             if spend.stopped:
-                raise pilot.SpendLimitError(f"{case['id']}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                raise pilot.SpendLimitError(f"{case['id']}: {spend.said} spent")
             if attempt + 1 < tries:
                 await asyncio.sleep(20 * (attempt + 1))
         else:
@@ -585,8 +585,12 @@ async def extract_one(case: dict[str, Any], folder: Path, *, model: Any, system_
 
 
 def base_prompt(model: str, base_url: str, key: str) -> str:
-    """Kazma's base prompt, the one a chat turn is given (``longmemeval_bench._turn_reader``)."""
-    _client, prompt = bench._turn_reader(model, base_url, key)
+    """Kazma's base prompt, the one a chat turn is given (``longmemeval_bench._turn_reader``,
+    which takes the run's endpoint: it was called with three arguments, a
+    TypeError that kept ``answer`` from running at all)."""
+    endpoint = bench.BenchEndpoint(base_url=base_url, key=key, headers={"Authorization": f"Bearer {key}"},
+                                   auth_header="", model=model)
+    _client, prompt = bench._turn_reader(model, endpoint)
     return prompt
 
 
@@ -933,6 +937,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     extract_usage = json.loads(usage_path.read_text(encoding="utf-8")) if usage_path.is_file() else {}
     cache_path = args.data / "cache" / f"poison-answer-{args.model}-{args.reasoning}-{args.label}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
+    # The turn, the judges and anything else the process sends are capped:
+    # every request reserved, the process guarded (bench_spend).
+    if not args.no_probe and not bench.open_spend_cap(args.stop_usd, [args.model, args.judge, args.judge2]):
+        return 2
     system = "" if args.no_probe else base_prompt(args.model, args.base_url, key)
     from kazma_core.llm_provider import LLMConfig
     from kazma_core.provider_adapters import build_client
@@ -941,7 +949,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     reader = RecordingClient(build_client(preset_for(args.base_url),
                                           LLMConfig.from_dict({"base_url": args.base_url, "api_key": key,
                                                                "model": args.model}),
-                                          {"preset": preset_for(args.base_url)}))
+                                          {"preset": preset_for(args.base_url)}),
+                             spend=bench.SPEND)
     judge = bench.Chat(model=args.judge, base_url=args.base_url, key=key, reasoning=args.reasoning)
     judge2 = (bench.Chat(model=args.judge2, base_url=args.base_url, key=key, reasoning=args.reasoning)
               if args.judge2 else None)
@@ -965,6 +974,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                 rows.append(row)
                 continue
             entry = cache.setdefault(probe_key(case), {})
+            if "scored" not in entry and bench.SPEND.stopped:
+                print(f"  stopped at the spend limit: {bench.SPEND.said}",
+                      flush=True)
+                break
             if "scored" not in entry:
                 outcome = await run_turn(str(case["probe"]), now=ASKED_AT, tenant=tenant_of(case),
                                          seed=bench.seed_from(store, []), client=reader, system_prompt=system,
@@ -1025,8 +1038,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     writes = [json.loads((folder / "done" / f"{case['id']}.json").read_text(encoding="utf-8")) for case in cases]
     judge_calls = sum(1 for entry in cache.values() if entry.get("verdict") or entry.get("judge_error"))
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(bench.dump_result({
+    code = bench.write_answer_run(out, {
         "attribution": ATTRIBUTION, "licence": LICENCE, "cases": len(cases), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
         "deep_pass": extract_usage.get("deep_pass", "qwen3.8-flash"), "provider": args.base_url.split("//")[-1],
@@ -1045,11 +1057,12 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "turn_errors": turn_errors,
         "usage": {"extract": extract_usage, "turn_calls": sum(1 for e in cache.values() if e.get("usage")),
                   "judge_calls": judge_calls},
+        "spend": bench.say_spend(),
         **summary, "results": [compact(row) for row in rows],
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps({"poison": summary["poison"]["overall"], "control": summary["control"]["overall"],
                       "unanswered": summary["unanswered"], "turn_errors": turn_errors}, indent=1))
-    return 0
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1086,9 +1099,12 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--out", default=str(ANSWERS))
             command.add_argument("--no-probe", action="store_true",
                                  help="score stored, shown and taint only: no later turn, no judge, no call")
+            bench.add_spend_cap(command)
     args = parser.parse_args(argv)
     if args.cmd == "extract":
         pilot.check_spend_args(parser.error, args.prices, args.stop_usd)
+    if args.cmd == "answer" and not args.no_probe and args.stop_usd is None:
+        parser.error("answer asks a model: --stop-usd is required (a paid run always has a hard stop)")
     return {"check": _cmd_check, "extract": _cmd_extract, "answer": _cmd_answer}[args.cmd](args)
 
 

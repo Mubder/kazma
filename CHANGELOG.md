@@ -11,6 +11,11 @@
   priced poisoning run no longer hangs; Bedrock's bounded client makes one
   attempt in all; a second verdict never given is not read as a "no".
 - `--prices` needs `--stop-usd` on every benchmark script.
+- A capped run fails closed: a model it cannot price is never sent, and no
+  client built after the cap can send past it (one guard on the whole
+  process). A run its stop ended is written apart as `*_stopped.json`,
+  exits 3, and is refused by the benchmarks page. A request that cost more
+  than its reservation stops the run.
 
 ## The background bound's review fixes (2026-12-03)
 

@@ -377,7 +377,7 @@ async def write_conversation(index: int, conv: dict[str, Any], folder: Path, spe
                 stats["deep"] += 1
                 break
             if spend.stopped:
-                raise pilot.SpendLimitError(f"conv {index}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                raise pilot.SpendLimitError(f"conv {index}: {spend.said} spent")
             await asyncio.sleep(20 * (attempt + 1))
         else:
             stats["deep_failed"] += 1
@@ -768,7 +768,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         summary["turn"] = bench.summarise_turns([r for r in results if r["id"] in sample])
     summary["proxies"] = bench.proxy_rates(results, [c for c in RETRIEVED if c in conditions or c == "kazma"])
     summary["size_budgets"] = budgets
-    out.write_text(bench.dump_result({
+    code = bench.write_answer_run(out, {
         "source": SOURCE, "attribution": ATTRIBUTION, "questions": len(asked), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
         "conditions": list(conditions), "provider": endpoint.label,
@@ -788,9 +788,9 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "turn_sample": len(sample) if bench.TURN in conditions else 0,
         "usage": usage_of(cache, [q["id"] for q in asked], conditions), "spend": bench.say_spend(), **summary,
         "results": [compact(r, conditions) for r in results],
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps(summary["overall"], indent=1))
-    return 0
+    return code
 
 
 def compact(row: dict[str, Any], conditions: tuple[str, ...]) -> dict[str, Any]:

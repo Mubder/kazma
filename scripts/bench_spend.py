@@ -21,16 +21,33 @@ read from its own answer:
   have been billed: charged its reservation. A 4xx (a refusal, a rate
   limit) and a connection never made were not billed: released.
 
-*cap* is a spend with ``request_worst(model, chars, max_tokens)``,
-``reserve(amount)`` and ``settle_request(amount, model, usage,
-billed_unknown=...)`` (``longmemeval_bench.SpendCap``,
-``longmemeval_facts_pilot.Spend``).
+*cap* is a spend with ``request_worst(model, chars, max_tokens)`` (None
+for a model it cannot price), ``reserve(amount)``, ``settle_request(amount,
+model, usage, billed_unknown=...)``, ``stop``, ``usd`` and ``refused``
+(``longmemeval_bench.SpendCap``, ``longmemeval_facts_pilot.Spend``).
+
+The second review (2 Dec, on 239783e61) found two ways round it, both now
+closed:
+
+* a request naming a model the cap has no price for was sent free (its
+  worst case and its cost were 0): in a run with a stop it is refused
+  before it is sent. A name's routing prefix (``openai/``, ``google/``,
+  ``models/``) is dropped before the lookup; a price is never guessed;
+* the guard sat on one client, so a client built after it (a provider
+  rebuilt by a reconfigure or a key switch, the registry's routed or
+  failover client) sent free. :func:`guard_process` puts one choke point
+  on httpx's own transports for the whole process: a request that did not
+  come through a spend transport is refused, to any address but a
+  loopback one, and to a loopback one too when it is a model call.
 """
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -41,8 +58,42 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_TOKENS = 65_536
 
 
-class SpendRefusedError(RuntimeError):
-    """A request not sent: its worst case would pass the run's stop."""
+#: The mark a spend transport leaves on a request it reserved.
+_RESERVED = "kazma_spend_reserved"
+#: Routing prefixes a model name may carry before its own name.
+_PREFIXES = ("openai/", "google/", "models/")
+#: Paths of a model call: refused at a loopback address too, when unreserved
+#: (a local gateway in front of a paid provider).
+_MODEL_PATHS = ("/chat/completions", "/completions", "/messages", "/responses", "/embeddings",
+                ":generatecontent", ":streamgeneratecontent")
+
+
+class SpendRefusedError(httpx.ConnectError):
+    """A request not sent: its worst case would pass the run's stop, its
+    model has no price, or it did not come through a spend transport. To
+    its caller it is a connection never made (nothing was billed): a client
+    that falls back on a connection error (the embedder's model files, read
+    from their cache) does so."""
+
+
+def price_name(model: str) -> str:
+    """*model* as the price list names it: its routing prefixes dropped
+    (``openai/google/gemini-2.5-flash-lite`` is ``gemini-2.5-flash-lite``)."""
+    name = str(model or "").strip()
+    while True:
+        for prefix in _PREFIXES:
+            if name.lower().startswith(prefix):
+                name = name[len(prefix):]
+                break
+        else:
+            return name
+
+
+def _refuse(cap: Any, why: str, request: httpx.Request | None = None) -> SpendRefusedError:
+    refused = getattr(cap, "refused", None)
+    if isinstance(refused, int):
+        cap.refused = refused + 1
+    return SpendRefusedError(why, request=request)
 
 
 def refused_by_cap(exc: BaseException | None) -> bool:
@@ -132,12 +183,16 @@ class _Held:
 
 def _reserve(cap: Any, request: httpx.Request) -> _Held:
     model, limit, text = _request_body(request)
-    amount = float(cap.request_worst(model, len(text), limit))
-    if not cap.reserve(amount):
-        refused = getattr(cap, "refused", None)
-        if isinstance(refused, int):
-            cap.refused = refused + 1
-        raise SpendRefusedError(f"stopped at the spend limit: ${cap.usd:.2f} of ${cap.stop:.2f}")
+    worst = cap.request_worst(model, len(text), limit)
+    if worst is None:
+        if getattr(cap, "stop", None) is not None:
+            raise _refuse(cap, f"no price for the model this request names ({price_name(model) or 'none'}): "
+                               "a capped run sends nothing it cannot price", request)
+        worst = 0.0
+    amount = float(worst)
+    if getattr(cap, "stopped", False) or not cap.reserve(amount):
+        raise _refuse(cap, f"stopped at the spend limit: {cap.said}", request)
+    request.extensions[_RESERVED] = True
     return _Held(cap, model, amount)
 
 
@@ -272,3 +327,79 @@ async def cap_provider(provider: Any, cap: Any) -> bool:
         return False
     cap_http_client(http, cap)
     return True
+
+
+# ── The process's one choke point ───────────────────────────────────────────
+
+_GUARD: dict[str, Any] = {"cap": None, "installed": None}
+
+
+def _loopback(host: str) -> bool:
+    host = (host or "").strip("[]").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def unreserved_refusal(request: httpx.Request) -> str:
+    """Why the process guard refuses *request* ("" to let it go): one that
+    no spend transport reserved, to any address but a loopback one, or to a
+    loopback one when its path is a model call's."""
+    if request.extensions.get(_RESERVED):
+        return ""
+    path = request.url.path.lower()
+    if not _loopback(request.url.host):
+        return f"a request to {request.url.host} came through no spend transport"
+    if any(path.endswith(tail) for tail in _MODEL_PATHS):
+        return "a model call to a loopback address came through no spend transport"
+    return ""
+
+
+def guard_process(cap: Any) -> None:
+    """In a capped run: every request the process sends through httpx is
+    checked at httpx's own transports (:func:`unreserved_refusal`), whatever
+    client sends it and whenever that client was built. A refusal is counted
+    on *cap*. Installed once; a later call names the run's cap."""
+    _GUARD["cap"] = cap
+    if _GUARD["installed"] is not None:
+        return
+    sync_send, async_send = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
+
+    def handle_request(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        why = unreserved_refusal(request)
+        if why and _GUARD["cap"] is not None:
+            logger.warning("bench spend guard: refused: %s", why)
+            raise _refuse(_GUARD["cap"], why, request)
+        return sync_send(self, request)
+
+    async def handle_async_request(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        why = unreserved_refusal(request)
+        if why and _GUARD["cap"] is not None:
+            logger.warning("bench spend guard: refused: %s", why)
+            raise _refuse(_GUARD["cap"], why, request)
+        return await async_send(self, request)
+
+    httpx.HTTPTransport.handle_request = handle_request  # type: ignore[method-assign]
+    httpx.AsyncHTTPTransport.handle_async_request = handle_async_request  # type: ignore[method-assign]
+    _GUARD["installed"] = (sync_send, async_send)
+
+
+def unguard_process() -> None:
+    """httpx's transports as they were (a test's undo)."""
+    held = _GUARD["installed"]
+    if held is not None:
+        httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request = held  # type: ignore[method-assign]
+    _GUARD.update(cap=None, installed=None)
+
+
+@contextlib.contextmanager
+def process_guarded(cap: Any) -> Iterator[None]:
+    """:func:`guard_process` for the block, then undone."""
+    guard_process(cap)
+    try:
+        yield
+    finally:
+        unguard_process()

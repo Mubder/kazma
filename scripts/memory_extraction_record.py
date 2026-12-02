@@ -96,8 +96,7 @@ class _Capped:
             return await self.inner.chat(messages, **kwargs)
         except Exception as exc:
             if refused_by_cap(exc):
-                raise RuntimeError(f"stopped at the spend limit: ${bench.SPEND.usd:.2f} of "
-                                   f"${bench.SPEND.stop:.2f}") from exc
+                raise RuntimeError(f"stopped at the spend limit: {bench.SPEND.said}") from exc
             raise
 
 
@@ -155,15 +154,18 @@ def main(argv: list[str] | None = None) -> int:
     named = mock.patch("kazma_core.model_registry.get_model_registry", lambda *a, **k: registry)         if args.provider else contextlib.nullcontext()
     with named, deep_pass_bound(level=args.level):
         recording = record_to(args.out, limit=args.limit, askings=args.askings)
+    stopped = False
     if args.provider:
         import longmemeval_bench as bench
 
         bench.say_spend()
+        stopped = bench.SPEND.stopped
     replies = sum(len(v) if isinstance(v, list) else 1 for v in recording["replies"].values())
     print(f"{args.out}: {replies} replies from {recording['model']} for {len(recording['replies'])} turns "
           f"(extraction dataset {recording['extraction_version']}); "
           + ("complete" if recording.get("complete") else "not complete: run it again to go on"))
-    return 0
+    # A run its stop ended is not finished: said by its exit code too.
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":
