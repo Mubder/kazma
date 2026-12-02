@@ -140,7 +140,31 @@ def server_env(home: Path, data: Path, port: int, checkout: Path = REPO) -> dict
     env = scrubbed_env(home, data, port)
     env["PYTHONPATH"] = os.pathsep.join(str(checkout / p) for p in PACKAGES)
     env["KAZMA_WORKSPACE"] = str(home / "workspace")
+    # No sign-in of this machine's reaches the install (the review of
+    # 6287371b4): Google's default credentials (APPDATA's gcloud folder),
+    # AWS's (the home's .aws) and any other tool's under the home are read
+    # from the private home instead, empty. The embedding model is still
+    # read from this machine's cache, named outright.
+    env["HF_HOME"] = hf_home()
+    private = str(home)
+    for name in ("HOME", "USERPROFILE"):
+        env[name] = private
+    env["APPDATA"] = str(home / "AppData" / "Roaming")
+    env["CLOUDSDK_CONFIG"] = str(home / "gcloud")
     return env
+
+
+def hf_home() -> str:
+    """This machine's Hugging Face folder (where the embedding model is
+    cached), as the hub reads it."""
+    held = os.environ.get("HF_HOME")
+    if held:
+        return held
+    try:
+        from huggingface_hub import constants
+    except ImportError:
+        return str(Path.home() / ".cache" / "huggingface")
+    return str(constants.HF_HOME)
 
 
 #: What a kept store holds: the memory databases only. The data folder's
@@ -258,14 +282,21 @@ class ChildCap:
     request that cost more than its worst case (counted, and the run stops
     at the first: at most the overruns of the requests in flight then).
 
-    The child's own ledger is a cross-check that fails closed: a ledger
-    that cannot be read, a row whose model has no price, more calls or more
-    cost in it than the proxy saw (a call that went round the proxy), or a
-    finished turn that left no row stops the run. A watcher reads it every
-    *poll_s* seconds for the child's whole life, its start-up and its
-    shutdown's drain included: a call that went round the proxy is bounded
-    by what the child sends in one poll. A run stopped kills the child's
-    process tree (``child_tree.ChildTree``), says why, and exits 3.
+    Nothing goes round the proxy: the child's start-up hook refuses every
+    connection and every name lookup that is not this machine's, whatever
+    client makes it (httpx, boto3's urllib3, aiohttp, urllib, websockets;
+    the review of 6287371b4), and the child reads no sign-in of this
+    machine's (``server_env``). So the bound is the proxy's: the spend
+    passes the stop only by the overruns above.
+
+    The child's own ledger is a second line that fails closed: a ledger
+    that cannot be read, a row whose model has no price, more calls in it
+    than the proxy sent on or refused, more cost than it counted, or a
+    finished turn that left no row stops the run (a path that writes no
+    ledger row, a summary or a compaction, is held by the proxy alone). A
+    watcher reads it every *poll_s* seconds for the child's whole life, its
+    start-up and its shutdown's drain included. A run stopped kills the
+    child's process tree (``child_tree.ChildTree``), says why, and exits 3.
     """
 
     def __init__(self, stop: float, share: Any, poll_s: float = 1.0) -> None:
@@ -278,7 +309,8 @@ class ChildCap:
         self.child: Any = None
         #: Readings taken (:meth:`check`).
         self.readings = 0
-        #: The proxy's count when this language's child started.
+        #: The proxy's count (requests sent on or refused, and their cost)
+        #: when this language's child started.
         self._start = (0, 0.0)
         self._lock = threading.Lock()
 
@@ -319,11 +351,11 @@ class ChildCap:
             usd = ledger_usd(rows)
         except LedgerError as exc:
             return str(exc)
-        requests = self.share.requests - self._start[0]
+        requests = self.share.requests + self.share.unsent - self._start[0]
         proxied = self.share.usd - self._start[1]
         if len(rows) > requests:
-            return (f"the private install's ledger holds {len(rows)} calls and the spend proxy saw {requests}: "
-                    "a call went round the proxy")
+            return (f"the private install's ledger holds {len(rows)} calls and the spend proxy saw {requests} "
+                    "(sent on or refused): a call went round the proxy")
         if usd > proxied * 1.01 + 1e-4:
             return (f"the private install's ledger holds ${usd:.4f} of calls and the spend proxy counted "
                     f"${proxied:.4f}: a call went round the proxy")
@@ -376,7 +408,7 @@ class ChildCap:
 
         @contextlib.contextmanager
         def watch() -> Any:
-            self._start = (self.share.requests, self.share.usd)
+            self._start = (self.share.requests + self.share.unsent, self.share.usd)
             self.child = child
             done = threading.Event()
 
@@ -588,9 +620,11 @@ def run_language(language: Language, *, model: str, key: str, judge: lme.Chat, p
                 steps_run = _run_steps(language, browser, judge, judged, steps, transcript, cap, data)
                 page_errors = list(browser.errors)
             except (Exception, SystemExit):
-                # The cap killed the private Kazma: the language ends here,
+                # The run is past its stop (the cap killed the private Kazma,
+                # or the proxy refused a call before the watcher's next
+                # reading, the review of 6287371b4): the language ends here,
                 # said as stopped; any other failure is the run's.
-                if cap is None or not cap.stopped:
+                if cap is None or not cap.over():
                     raise
             finally:
                 if browser is not None:
@@ -718,42 +752,53 @@ def main(argv: list[str] | None = None) -> int:
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=checkout, capture_output=True,
                             text=True, check=False).stdout.strip()
     transcript: list[dict[str, Any]] | None = [] if args.transcript is not None else None
-    results = []
-    with SpendProxy([address], share) as proxy, \
-            tempfile.TemporaryDirectory(prefix="kazma-real-use-", ignore_cleanup_errors=True) as tmp, \
-            sync_playwright() as playwright:
-        for language in SUITE:
-            if language.lang not in wanted:
-                continue
-            # A language starts a fresh private Kazma: never past the stop.
-            if cap.over():
-                cap.halt(f"the spend reached its stop before {language.lang} ({lme.SPEND.said})")
-                break
-            results.append(run_language(language, model=args.model, key=key, judge=judge,
-                                        playwright=playwright, workdir=Path(tmp), reasoning=args.reasoning,
-                                        transcript=transcript, provider=args.provider,
-                                        base_url=args.base_url, checkout=checkout,
-                                        keep_memory=args.keep_memory, cap=cap, proxy=proxy))
-            if cap.stopped:
-                break
-        if args.transcript is not None:
-            args.transcript.mkdir(parents=True, exist_ok=True)
-            (args.transcript / "transcript.json").write_text(json.dumps(transcript, indent=1, ensure_ascii=False),
-                                                             encoding="utf-8")
-            for log in Path(tmp).glob("*.log"):
-                (args.transcript / log.name).write_bytes(log.read_bytes())
+    results: list[dict[str, Any]] = []
+
+    def report(stopped: bool) -> dict[str, Any]:
+        return {
+            "made_on": datetime.now(UTC).date().isoformat(), "commit": commit, "model": args.model,
+            "provider": args.provider, "judge": judge_model, "reasoning": args.reasoning,
+            "what": "Kazma's shipped path in a private install, driven in the browser by the sidebar; each "
+                    "answer judged with LongMemEval's prompts. Pass or fail per step, and tokens; no reply text.",
+            "passed": all(r["passed"] for r in results), "languages": results,
+            "spend": spend_line(cap, share, args.stop_usd, stopped),
+        }
+
+    try:
+        with SpendProxy([address], share) as proxy,                 tempfile.TemporaryDirectory(prefix="kazma-real-use-", ignore_cleanup_errors=True) as tmp,                 sync_playwright() as playwright:
+            for language in SUITE:
+                if language.lang not in wanted:
+                    continue
+                # A language starts a fresh private Kazma: never past the stop.
+                if cap.over():
+                    cap.halt(f"the spend reached its stop before {language.lang} ({lme.SPEND.said})")
+                    break
+                results.append(run_language(language, model=args.model, key=key, judge=judge,
+                                            playwright=playwright, workdir=Path(tmp), reasoning=args.reasoning,
+                                            transcript=transcript, provider=args.provider,
+                                            base_url=args.base_url, checkout=checkout,
+                                            keep_memory=args.keep_memory, cap=cap, proxy=proxy))
+                if cap.stopped:
+                    break
+            if args.transcript is not None:
+                args.transcript.mkdir(parents=True, exist_ok=True)
+                (args.transcript / "transcript.json").write_text(
+                    json.dumps(transcript, indent=1, ensure_ascii=False), encoding="utf-8")
+                for log in Path(tmp).glob("*.log"):
+                    (args.transcript / log.name).write_bytes(log.read_bytes())
+    except BaseException as exc:
+        # Every way out writes what was spent (the review of 6287371b4): a
+        # run past its stop is a stop, said and exit 3; anything else (a
+        # failure, Ctrl-C) is written as interrupted and raised on.
+        stopped = cap.over()
+        if stopped and not isinstance(exc, KeyboardInterrupt):
+            return write_report(args.out, report(True), stopped=True)
+        write_report(args.out, report(stopped), stopped=stopped, interrupted=type(exc).__name__)
+        raise
     # The judge's cap refusing, or the stop reached after the last check,
     # is a stop too (the fifth review).
     stopped = cap.over()
-    report = {
-        "made_on": datetime.now(UTC).date().isoformat(), "commit": commit, "model": args.model,
-        "provider": args.provider, "judge": judge_model, "reasoning": args.reasoning,
-        "what": "Kazma's shipped path in a private install, driven in the browser by the sidebar; each "
-                "answer judged with LongMemEval's prompts. Pass or fail per step, and tokens; no reply text.",
-        "passed": all(r["passed"] for r in results), "languages": results,
-        "spend": spend_line(cap, share, args.stop_usd, stopped),
-    }
-    return write_report(args.out, report, stopped=stopped)
+    return write_report(args.out, report(stopped), stopped=stopped)
 
 
 def spend_line(cap: ChildCap, share: Any, stop: float, stopped: bool) -> dict[str, Any]:
@@ -768,10 +813,19 @@ def spend_line(cap: ChildCap, share: Any, stop: float, stopped: bool) -> dict[st
     return out
 
 
-def write_report(out: Path, report: dict[str, Any], *, stopped: bool) -> int:
+def write_report(out: Path, report: dict[str, Any], *, stopped: bool, interrupted: str = "") -> int:
     """The run's report written, and its exit code. A run its stop ended is
     no result: it says ``"stopped": true``, is written beside the result as
-    ``*_stopped.json`` (never over it) and exits 3, like every bench run."""
+    ``*_stopped.json`` (never over it) and exits 3, like every bench run. A
+    run that ended another way (*interrupted*: what ended it) is written as
+    ``*_interrupted.json`` with what it spent; its caller raises on."""
+    if interrupted:
+        report = {**report, "interrupted": interrupted, "passed": False, "stopped": stopped}
+        out = out.with_name(f"{out.stem}_interrupted{out.suffix}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"INTERRUPTED ({interrupted}): the partial report is {out.name}", file=sys.stderr)
+        return 3
     if stopped:
         report = {**report, "stopped": True, "passed": False}
         out = out.with_name(f"{out.stem}_stopped{out.suffix}")

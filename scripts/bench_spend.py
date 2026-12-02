@@ -150,8 +150,53 @@ def refused_by_cap(exc: BaseException | None) -> bool:
     return False
 
 
-def _request_body(request: httpx.Request) -> tuple[str, int, str]:
-    """The model a request names, its output limit, and its body's text."""
+def _count(value: Any) -> int | None:
+    """*value* as a positive count, or None."""
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _output_limit(body: dict[str, Any]) -> int:
+    """The most output tokens *body* can be answered with: its output limit
+    under any of the names the providers read (Chat Completions, the
+    Responses API, Gemini's own ``generationConfig``), the default when it
+    names none, times the answers it asks for (``n``, ``candidateCount``:
+    each is billed; the review of 6287371b4)."""
+    config = body.get("generationConfig") or body.get("generation_config") or {}
+    config = config if isinstance(config, dict) else {}
+    limit = next((n for n in (_count(body.get("max_tokens")), _count(body.get("max_completion_tokens")),
+                              _count(body.get("max_output_tokens")), _count(config.get("maxOutputTokens")),
+                              _count(config.get("max_output_tokens"))) if n), DEFAULT_MAX_TOKENS)
+    answers = _count(body.get("n")) or _count(config.get("candidateCount")) or _count(config.get("candidate_count"))
+    return limit * (answers or 1)
+
+
+#: Keys whose value names a file the provider fetches and bills by its own
+#: size (an image, audio, a video or a document at an address).
+_FETCHED = ("image_url", "audio_url", "video_url", "file_uri", "fileUri", "file_url")
+
+
+def unbounded(body: Any) -> str:
+    """Why *body* cannot be bounded by its own characters ("" when it can):
+    a part the provider fetches from an address and bills by its size (the
+    review of 6287371b4). A file sent inline is in the body's characters."""
+    stack = [body]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            for key, value in item.items():
+                if key in _FETCHED:
+                    address = value.get("url") if isinstance(value, dict) else value
+                    if isinstance(address, str) and address.strip().lower().startswith(("http://", "https://")):
+                        return f"a part the provider fetches from an address ({key}): its size cannot be bounded"
+                stack.append(value)
+    return ""
+
+
+def _request_body(request: httpx.Request) -> tuple[str, int, str, dict[str, Any]]:
+    """The model a request names, its most output, its body's text, and the
+    body."""
     try:
         text = request.content.decode("utf-8", errors="replace")
     except httpx.RequestNotRead:
@@ -162,9 +207,7 @@ def _request_body(request: httpx.Request) -> tuple[str, int, str]:
         body = {}
     if not isinstance(body, dict):
         body = {}
-    limit = body.get("max_tokens") or body.get("max_completion_tokens")
-    limit = int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else DEFAULT_MAX_TOKENS
-    return str(body.get("model") or ""), limit, text
+    return str(body.get("model") or ""), _output_limit(body), text, body
 
 
 def _usage_of(text: str) -> dict[str, Any] | None:
@@ -224,9 +267,12 @@ class _Held:
 
 
 def _reserve(cap: Any, request: httpx.Request) -> _Held:
-    model, limit, text = _request_body(request)
+    model, limit, text, body = _request_body(request)
     if getattr(cap, "stop", None) is None:
         raise _refuse(cap, "a run with no spend stop sends no model call (--stop-usd is required)", request)
+    why = unbounded(body)
+    if why:
+        raise _refuse(cap, f"{why}: a capped run sends nothing it cannot bound", request)
     worst = cap.request_worst(model, len(text), limit)
     if worst is None:
         raise _refuse(cap, f"no price for the model this request names ({price_name(model) or 'none'}): "

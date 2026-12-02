@@ -758,21 +758,33 @@
   `PYTHONPATH`) sends every httpx request for the run's provider origin to
   the proxy, Kazma keeping the provider's own address, and the proxy sends
   it on through a `SpendTransport`, reserved against the run's one stop
-  (`longmemeval_bench.SPEND`, which the judge reserves on too). The bound:
-  the spend passes `--stop-usd` only by requests that cost more than their
-  worst case (counted; the run stops at the first). The child's ledger is a
-  cross-check that fails closed (`ChildCap.cross_check`): a ledger that
-  cannot be read, a row whose model has no price (each row at its own
-  model's price), more calls or more cost than the proxy saw, or a finished
-  turn that left no row stops the run; a call round the proxy is bounded
-  by what the child sends in one poll. The watch covers the child's whole
+  (`longmemeval_bench.SPEND`, which the judge reserves on too). Nothing
+  goes round it (the review of 6287371b4): the same hook adds an audit hook
+  that refuses every `socket.connect` and name lookup that is not loopback
+  (and, on Windows, the event loop's own `ConnectEx`), whatever client
+  makes it (boto3, Google's sign-in fallback, urllib, aiohttp), and the
+  child's home, `APPDATA`, `CLOUDSDK_CONFIG` and every `*_PROXY` variable
+  are its own or gone (`HF_HOME` still names this machine's model cache).
+  The bound: the spend passes `--stop-usd` only by requests that cost more
+  than their worst case (counted; the run stops at the first). A request's
+  worst case counts every output limit's name and `n`; one with a part the
+  provider fetches from an address is refused (`bench_spend.unbounded`).
+  The child's ledger is a second line that fails closed
+  (`ChildCap.cross_check`): a ledger that cannot be read, a row whose
+  model has no price (each row at its own model's price), more calls than
+  the proxy sent on or refused, more cost than it counted, or a finished
+  turn that left no row stops the run. The watch covers the child's whole
   life, its set-up call and its shutdown's drain included; a watcher that
   fails stops the run. A stop is checked after each language and before
   the next starts, and the judge's own refusal is one: every stop is
-  written as `*_stopped.json` and exits 3. The child's tree is killed whole
-  (`scripts/child_tree.py`: a Windows Job Object, started suspended; POSIX,
-  its process group; then suspend, kill, list again until none is left,
-  survivors said). The private Kazma's model, like the judge's, must be in
+  written as `*_stopped.json` and exits 3, also when it ends as an
+  exception (a set-up call refused before the next reading); any other
+  way out, Ctrl-C included, writes `*_interrupted.json` with the spend so
+  far. The child's tree is killed whole (`scripts/child_tree.py`: a
+  Windows Job Object, started suspended, its members listed and killed by
+  the job; POSIX, the process group recorded at the start, signalled only
+  while a member held is in it; no pid is ever looked up again, so a
+  reused pid is never touched; survivors said). The private Kazma's model, like the judge's, must be in
   `PRICES` and `THINKING_IN_LIMIT`, refused before Playwright loads.
   Real-use runs are not part of A1 or D1: they need a budget of their own.
   The process guard refuses every unmarked loopback method but GET and

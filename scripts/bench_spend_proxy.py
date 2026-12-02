@@ -64,6 +64,10 @@ class SpendShare:
         self.usd = 0.0
         #: Requests reserved and settled (one call's resends are several).
         self.requests = 0
+        #: Requests the child sent that were answered without being sent on
+        #: (a refusal: the stop, an origin, no model call): the child's
+        #: ledger may hold an error row for each (the review of 6287371b4).
+        self.unsent = 0
         self._lock = threading.Lock()
 
     @property
@@ -176,7 +180,10 @@ class SpendProxy:
     def child_env(self, env: dict[str, str]) -> dict[str, str]:
         """*env* with the start-up hook first on its path and this proxy
         named: what the child is started with."""
-        out = dict(env)
+        # A proxy of this machine's (HTTP_PROXY and its kin) would be picked
+        # by the child's client from the provider's address before the hook
+        # sends it here, the key with it (the review of 6287371b4): none.
+        out = {k: v for k, v in env.items() if not k.upper().endswith("_PROXY")}
         held = out.get("PYTHONPATH", "")
         out["PYTHONPATH"] = str(HOOK) + (os.pathsep + held if held else "")
         out["REAL_USE_SPEND_PROXY"] = self.url
@@ -184,10 +191,13 @@ class SpendProxy:
         return out
 
     def _refuse(self, handler: http.server.BaseHTTPRequestHandler, status: int, why: str, *,
-                counted: bool = True) -> None:
+                counted: bool = True, sent_on: bool = False) -> None:
         if counted:
             with self._lock:
                 self.refused += 1
+        if not sent_on:
+            with self.share._lock:  # noqa: SLF001 - the share's own count, under its lock
+                self.share.unsent += 1
         logger.warning("bench spend proxy: %d for %s %s: %s", status, handler.command,
                        handler.path.split("?", 1)[0], why)
         body = json.dumps({"error": {"message": why, "type": "bench_spend_refused"}}).encode("utf-8")
@@ -206,6 +216,11 @@ class SpendProxy:
         if origin not in self.origins:
             self._refuse(handler, 403, "an origin this run does not send to")
             return
+        # The path is a path: ``@host/...`` after the origin would name
+        # another host (the review of 6287371b4).
+        if not handler.path.startswith("/") or handler.path.startswith("//"):
+            self._refuse(handler, 403, "a request path that is not a path")
+            return
         body = _read_body(handler)
         method = handler.command.upper()
         headers = [(k, v) for k, v in handler.headers.items() if k.lower() not in _HOP]
@@ -213,6 +228,9 @@ class SpendProxy:
         reading = method in ("GET", "HEAD") and not body
         client = self.reader if reading else self.client
         request = client.build_request(method, origin + handler.path, headers=headers, content=body)
+        if origin_of(str(request.url)) != origin:
+            self._refuse(handler, 403, "a request that would leave the run's origin")
+            return
         if not reading and not bench_spend.is_model_call(request):
             self._refuse(handler, 403, "a request with a body that is no model call")
             return
@@ -222,7 +240,10 @@ class SpendProxy:
             self._refuse(handler, REFUSED_STATUS, "the benchmark run's spend stop", counted=False)
             return
         except httpx.HTTPError as exc:
-            self._refuse(handler, 502, f"the provider could not be reached ({type(exc).__name__})", counted=False)
+            # Settled by the spend transport (charged when it may have been
+            # billed): counted on the share as a request already.
+            self._refuse(handler, 502, f"the provider could not be reached ({type(exc).__name__})", counted=False,
+                         sent_on=True)
             return
         if not reading:
             with self._lock:

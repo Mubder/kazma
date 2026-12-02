@@ -26,6 +26,14 @@
   (a gap stops the run), and past `--stop-usd` the private install's whole
   process tree is stopped. Every stop, the judge's included, is said and
   exits 3.
+- The private install reaches nothing but this machine (every connection
+  and name lookup elsewhere is refused, whatever client makes it), reads no
+  sign-in or proxy of this machine's, and a stop is killed by its own
+  process tree, never by a process id looked up again. A run that ends any
+  other way, Ctrl-C included, still writes what it spent.
+- A benchmark request that asks for several answers, names its output
+  limit another way, or has the provider fetch a file by address is
+  reserved for all of it, or refused.
 - The poisoning bench on Google Agent Platform (`--provider vertex-key`)
   is held the same way: its answer run needs `--stop-usd`, an unpriced
   model is refused before a case is read, and each request is reserved as

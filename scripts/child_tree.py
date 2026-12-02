@@ -10,11 +10,21 @@ starts the interpreter as its own child).
 On Windows the child starts suspended, is put in a Job Object that kills
 every process in it when it is closed (``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``)
 and is then resumed: nothing it starts can run outside the job, whatever
-becomes of its parent. On POSIX the child leads its own session and its
-process group is killed. On both, every process seen in the tree is
-remembered, and the kill goes on (suspend, kill, list again, wait) until
-none is left or its deadline passes; what survives is returned, and the
-caller stops the run.
+becomes of its parent. The job is the truth: its members are listed from it
+(``QueryInformationJobObject``) and killed by it (``TerminateJobObject``),
+never by a pid looked up again. On POSIX the child leads its own session:
+its process group, recorded at the start, is killed only while a member
+seen in it (each held as the ``psutil.Process`` it was, which refuses a
+reused pid) is still in it, and each member is killed by its own object.
+
+The review of 6287371b4 (2 Dec) found the tree looked up by pid at every
+reading: once the root had exited and Windows gave its pid to another
+process, that process's children were taken into the tree and killed. No
+pid is looked up again: the root is the object taken at the start.
+
+The kill goes on (suspend, kill, list again, wait) until none is left or
+its deadline passes; what survives is returned, and the caller stops the
+run.
 """
 
 from __future__ import annotations
@@ -30,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 #: ``CREATE_SUSPENDED``: the child's first thread waits until it is in its job.
 SUSPENDED = 0x00000004 if os.name == "nt" else 0
+#: The most job members one listing reads.
+_MAX_MEMBERS = 4096
 
 
 class _Job:
@@ -57,10 +69,17 @@ class _Job:
                         ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                         ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
+        class Members(ctypes.Structure):
+            _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD), ("NumberOfProcessIdsInList", wintypes.DWORD),
+                        ("ProcessIdList", ctypes.c_size_t * _MAX_MEMBERS)]
+
+        self._members_type = Members
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.CreateJobObjectW.restype = wintypes.HANDLE
         kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        kernel32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
+                                                       wintypes.DWORD, wintypes.LPVOID]
         kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -81,6 +100,18 @@ class _Job:
 
         if not self._kernel32.AssignProcessToJobObject(self.handle, process_handle):
             raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+
+    def members(self) -> list[int]:
+        """The pids of the processes in the job now (JobObjectBasicProcessIdList)."""
+        import ctypes
+
+        if not self.handle:
+            return []
+        listing = self._members_type()
+        if not self._kernel32.QueryInformationJobObject(self.handle, 3, ctypes.byref(listing),
+                                                        ctypes.sizeof(listing), None):
+            raise OSError(ctypes.get_last_error(), "QueryInformationJobObject failed")
+        return [int(listing.ProcessIdList[i]) for i in range(listing.NumberOfProcessIdsInList)]
 
     def terminate(self) -> None:
         if self.handle:
@@ -111,10 +142,19 @@ class ChildTree:
     raised: an uncapped tree never runs."""
 
     def __init__(self, proc: subprocess.Popen, *, suspended: bool = False) -> None:
+        import psutil
+
         self.proc = proc
         self.pid = proc.pid
         self.known: dict[int, Any] = {}
         self.job: _Job | None = None
+        self.pgid: int | None = None
+        # The root as it is now: psutil refuses this object once its pid is
+        # another process's (it holds the creation time).
+        try:
+            self.root: Any = psutil.Process(proc.pid)
+        except psutil.Error:
+            self.root = None
         if os.name == "nt":
             try:
                 self.job = _Job()
@@ -126,30 +166,56 @@ class ChildTree:
                 if self.job is not None:
                     self.job.close()
                 raise
+        else:
+            try:
+                self.pgid = os.getpgid(proc.pid)
+            except OSError:
+                self.pgid = None
         self.snapshot()
 
     def snapshot(self) -> None:
         """Remember every process now in the tree (a parent that dies leaves
-        its children; they are still killed)."""
+        its children; they are still killed). On Windows the job lists them;
+        elsewhere they are found from objects already held, never from a
+        pid looked up again."""
         import psutil
 
-        try:
-            root = psutil.Process(self.pid)
-            found = [root, *root.children(recursive=True)]
-        except psutil.Error:
-            found = []
-        for known in list(self.known.values()):
+        if self.job is not None:
+            for pid in self._job_members():
+                if pid not in self.known:
+                    try:
+                        self.known[pid] = psutil.Process(pid)
+                    except psutil.Error:
+                        pass
+            return
+        held = [p for p in [self.root, *self.known.values()] if p is not None]
+        found = []
+        for proc in held:
             try:
-                found.extend(known.children(recursive=True))
+                if proc.is_running():
+                    found.append(proc)
+                    found.extend(proc.children(recursive=True))
             except psutil.Error:
                 pass
         for proc in found:
             self.known.setdefault(proc.pid, proc)
 
+    def _job_members(self) -> list[int]:
+        try:
+            return self.job.members() if self.job is not None else []
+        except OSError:
+            logger.warning("child tree: the job's members could not be listed")
+            return []
+
     def alive(self) -> list[Any]:
-        """The processes of the tree still running."""
+        """The processes of the tree still running: on Windows the job's
+        members, elsewhere the processes held that still run."""
         import psutil
 
+        if self.job is not None:
+            self.snapshot()
+            members = set(self._job_members())
+            return [p for pid, p in self.known.items() if pid in members]
         out = []
         for proc in list(self.known.values()):
             try:
@@ -159,21 +225,34 @@ class ChildTree:
                 pass
         return out
 
+    def _group_alive(self) -> bool:
+        """Whether the recorded process group still holds a member of ours
+        (only then is it ours to signal)."""
+        if self.pgid is None:
+            return False
+        for proc in self.alive():
+            try:
+                if os.getpgid(proc.pid) == self.pgid:
+                    return True
+            except OSError:
+                pass
+        return False
+
     def kill(self, timeout_s: float = 15.0) -> list[int]:
         """Kill the whole tree and wait for it; the pids that survived
         *timeout_s* (none, when it worked)."""
+        if self.job is not None:
+            return self._kill_job(timeout_s)
         import psutil
 
-        if self.job is not None:
-            self.job.terminate()
-        elif os.name != "nt":
-            try:
-                os.killpg(os.getpgid(self.pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                pass
         deadline = time.monotonic() + timeout_s
         while True:
             self.snapshot()
+            if self._group_alive():
+                try:
+                    os.killpg(self.pgid, signal.SIGKILL)  # type: ignore[arg-type]
+                except OSError:
+                    pass
             procs = self.alive()
             if not procs:
                 return []
@@ -183,17 +262,54 @@ class ChildTree:
                         act()
                     except psutil.Error:
                         pass
-            _gone, left = psutil.wait_procs(procs, timeout=min(2.0, max(0.1, deadline - time.monotonic())))
+            _gone, _left = psutil.wait_procs(procs, timeout=min(2.0, max(0.1, deadline - time.monotonic())))
             if time.monotonic() >= deadline:
-                self.snapshot()
                 survivors = sorted(p.pid for p in self.alive())
                 if survivors:
                     logger.warning("child tree: %d process(es) survived the kill: %s", len(survivors), survivors)
                 return survivors
 
+    def _kill_job(self, timeout_s: float) -> list[int]:
+        """Windows: the job kills its members, and is listed until empty."""
+        import psutil
+
+        deadline = time.monotonic() + timeout_s
+        while True:
+            self.snapshot()
+            self.job.terminate()  # type: ignore[union-attr]
+            members = self._job_members()
+            if not members:
+                # A process leaves the job's list as it is terminated, and
+                # ends a moment later: wait for every one held (each by the
+                # object it was, so a reused pid is never waited on).
+                held = []
+                for proc in self.known.values():
+                    try:
+                        if proc.is_running():
+                            held.append(proc)
+                    except psutil.Error:
+                        pass
+                _gone, left = psutil.wait_procs(held, timeout=max(0.1, deadline - time.monotonic()))
+                for proc in left:
+                    try:
+                        proc.kill()
+                    except psutil.Error:
+                        pass
+                _gone, left = psutil.wait_procs(left, timeout=2.0)
+                survivors = sorted(p.pid for p in left)
+                if survivors:
+                    logger.warning("child tree: %d process(es) survived the kill: %s", len(survivors), survivors)
+                return survivors
+            if time.monotonic() >= deadline:
+                logger.warning("child tree: %d process(es) survived the kill: %s", len(members), members)
+                return sorted(members)
+            time.sleep(0.1)
+
     def close(self) -> None:
-        """Close the job: on Windows anything of the tree still running is
-        killed with it."""
+        """End the tree: on Windows the job is closed (anything of it still
+        running is killed with it); on POSIX what is left of it is killed."""
         if self.job is not None:
             self.job.close()
             self.job = None
+            return
+        self.kill(timeout_s=5.0)

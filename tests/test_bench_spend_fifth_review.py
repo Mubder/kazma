@@ -50,19 +50,28 @@ ORIGIN = "https://aiplatform.googleapis.com"
 PATH = GOOGLE.split(ORIGIN, 1)[1] + "/chat/completions"
 
 
+class Scripts:
+    """The scripts, each imported when a test first asks for it: a module
+    the code under test lacks fails that test, never errors every test (the
+    review of 6287371b4)."""
+
+    NAMES = {"lme": "longmemeval_bench", "real": "memory_real_use", "proxy": "bench_spend_proxy",
+             "tree": "child_tree", "drill": "upgrade_drill"}
+
+    def __getattr__(self, key: str):
+        name = self.NAMES[key]
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            module = importlib.import_module(name)
+        finally:
+            sys.path.pop(0)
+        setattr(self, key, module)
+        return module
+
+
 @pytest.fixture(scope="module")
 def m():
-    sys.path.insert(0, str(REPO / "scripts"))
-    try:
-        import bench_spend_proxy
-        import child_tree
-        import longmemeval_bench
-        import memory_real_use
-        import upgrade_drill
-    finally:
-        sys.path.pop(0)
-    return SimpleNamespace(lme=longmemeval_bench, real=memory_real_use, proxy=bench_spend_proxy,
-                           tree=child_tree, drill=upgrade_drill)
+    return Scripts()
 
 
 @pytest.fixture

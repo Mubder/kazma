@@ -53,6 +53,12 @@ def vertex(monkeypatch, m):
     monkeypatch.setenv("VERTEX_PROJECT_ID", "demo-project-123")
     monkeypatch.setenv("VERTEX_LOCATION", "global")
     monkeypatch.setattr(m.mpb, "_KEPT_HOSTS", set())
+    # keep_tool_rounds patches httpx's transports and registers a shaper:
+    # both undone after the test (testing-1; the review of 6287371b4).
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", httpx.HTTPTransport.handle_request)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request",
+                        httpx.AsyncHTTPTransport.handle_async_request)
+    monkeypatch.setattr(m.lme.bench_spend, "_SHAPERS", {})
 
 
 def _answer_args(tmp_path: Path, *extra: str) -> list[str]:
