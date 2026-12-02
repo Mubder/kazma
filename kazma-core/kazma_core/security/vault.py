@@ -1021,6 +1021,8 @@ class SecretVault:
         category: str = "general",
         metadata: dict[str, Any] | None = None,
         tenant_id: str | None = None,
+        *,
+        settle: bool = True,
     ) -> str:
         """Store (or update) a secret in the vault.
 
@@ -1030,6 +1032,13 @@ class SecretVault:
             category: A grouping tag (e.g. "llm", "database", "payment").
             metadata: Optional non-sensitive metadata dict.
             tenant_id: Optional tenant override. Defaults to ContextVar.
+            settle: Give the owner's other copy (:func:`_owners_twin`) the
+                value written. False writes this row alone: a migration
+                moving a leftover plaintext value is not a save, and must
+                not hand an older value to a newer copy (the S1-33 review,
+                2026-12-02); a split it leaves is the switch-on check's
+                ``vault_copies`` and ``kazma spaces migrate`` settles it to
+                the newest copy.
 
         Returns:
             The secret ID.
@@ -1046,7 +1055,7 @@ class SecretVault:
             return self._write_install_scoped(name, value, category, metadata)[1]
         now = datetime.now(UTC).isoformat()
         sid = _secrets.token_hex(16)
-        twin = _owners_twin(name, tid)
+        twin = _owners_twin(name, tid) if settle else _NO_TWIN
 
         with self._lock:
             meta = self._stamped_metadata(name, metadata, tid)

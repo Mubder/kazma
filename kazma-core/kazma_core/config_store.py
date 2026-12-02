@@ -331,7 +331,7 @@ def _vault_ref_for_key(key: str) -> str:
     return f"{_VAULT_REF_PREFIX}{_vault_secret_name(key)}"
 
 
-def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
+def _store_config_secret(vault: Any, vname: str, value: str, *, settle: bool = True) -> bool:
     """Put a ConfigStore secret in the vault. True if the vault changed.
 
     The one way this module writes a secret. ConfigStore has no tenant
@@ -345,6 +345,11 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     another value (:meth:`SecretVault.owners_copies_hold`): the write gives
     it this one, so the same value saved again settles the two copies
     (Spaces S1-33's review, 2026-12-02).
+
+    *settle* False is a migration's write (a leftover plaintext row moved on
+    read or at boot): not a save, so it never settles the owner's copies --
+    the row the caller's scope reads is written alone, as before, and an
+    older plaintext value never reaches the owner's newer copy.
     """
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
@@ -359,8 +364,17 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
                 return False
             vault.store(vname, value, category="config")
         return True
-    if vault.retrieve(vname) == value and (
-            not isinstance(vault, SecretVault) or vault.owners_copies_hold(vname, value)):
+    if not isinstance(vault, SecretVault):
+        if vault.retrieve(vname) == value:
+            return False
+        vault.store(vname, value, category="config")
+        return True
+    if not settle:
+        if vault.retrieve(vname) == value:
+            return False
+        vault.store(vname, value, category="config", settle=False)
+        return True
+    if vault.retrieve(vname) == value and vault.owners_copies_hold(vname, value):
         return False
     vault.store(vname, value, category="config")
     return True
@@ -1697,7 +1711,7 @@ class ConfigStore(_ChangeNotices):
                     # key, in every pg_dump since July (2026-11, FA-271). Once
                     # the pointer is written, reads resolve it and never come
                     # here again (the old flood loop was this branch re-running).
-                    _store_config_secret(vault, vname, val)
+                    _store_config_secret(vault, vname, val, settle=False)  # a migration, not a save
                     self._write_db_value(key, f"{_VAULT_REF_PREFIX}{vname}", category="security")
                     logger.info("[ConfigStore] Moved sensitive key %s into the vault", key)
                     return val

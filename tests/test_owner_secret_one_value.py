@@ -186,12 +186,74 @@ def test_the_same_value_saved_again_settles_the_copies(vault) -> None:
 
     _plant_split(vault, GITHUB)
     with tenant_scope(OWNER_SPACE_ID):
-        assert vault.owners_copies_hold(GITHUB, "the-july-value") is False
-        assert _store_config_secret(vault, GITHUB, "the-july-value") is True
-        assert vault.owners_copies_hold(GITHUB, "the-july-value") is True
-        assert _store_config_secret(vault, GITHUB, "the-july-value") is False  # now nothing to write
+        _store_config_secret(vault, GITHUB, "the-july-value")
+    # Before: {None: September, default: July} -- the save never wrote.
     assert _values(vault, GITHUB) == {None: "the-july-value", OWNER_SPACE_ID: "the-july-value"}
     assert vault.copies_that_disagree() == []
+    with tenant_scope(OWNER_SPACE_ID):
+        assert vault.owners_copies_hold(GITHUB, "the-july-value") is True
+        assert _store_config_secret(vault, GITHUB, "the-july-value") is False  # now nothing to write
+        assert vault.owners_copies_hold(GITHUB, "a-newer-value") is False
+
+
+def _settings(tmp_path, monkeypatch):
+    from kazma_core.config_store import ConfigStore
+
+    monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
+    return ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(tmp_path / "none.yaml"))
+
+
+def _plant_plaintext(settings, key: str, value: str) -> None:
+    """A settings row still holding its secret as plaintext (FA-271's leftover)."""
+    import json
+
+    with settings._lock:
+        conn = settings._get_conn()
+        conn.execute("INSERT OR REPLACE INTO settings (key, value, category, updated_at) VALUES (?, ?, ?, ?)",
+                     (key, json.dumps(value), "connectors", "2026-07-29T00:00:00+00:00"))
+        conn.commit()
+        settings._invalidate_key(key)
+
+
+@pytest.mark.parametrize("how", ["read", "boot"])
+def test_a_plaintext_migration_never_gives_the_newer_copy_an_older_value(vault, tmp_path, monkeypatch, how) -> None:
+    """The review's case (2026-12-02): a leftover plaintext row and the row
+    with no tenant hold an older token, the ``default`` row a newer one. The
+    migration, read or at boot with no tenant bound, is not a save: the
+    newer copy stays, and no older token comes back."""
+    from kazma_core.config_store import is_vault_ref
+
+    with _as_before():
+        vault.store(GITHUB, "the-older-token")
+        vault.store(GITHUB, "the-newer-token", tenant_id=OWNER_SPACE_ID)
+    settings = _settings(tmp_path, monkeypatch)
+    try:
+        _plant_plaintext(settings, "connectors.github.oauth_token", "the-older-token")
+        if how == "read":
+            assert settings.get("connectors.github.oauth_token") == "the-older-token"
+        else:
+            assert settings.move_plaintext_secrets()[0] == ["connectors.github.oauth_token"]
+        with settings._lock:
+            raw = settings._get_conn().execute(
+                "SELECT value FROM settings WHERE key = ?", ("connectors.github.oauth_token",)).fetchone()
+        assert is_vault_ref(__import__("json").loads(raw["value"]))  # the row was still moved
+        assert _values(vault, GITHUB)[OWNER_SPACE_ID] == "the-newer-token"
+        with tenant_scope(OWNER_SPACE_ID):
+            assert vault.retrieve(GITHUB) == "the-newer-token"
+    finally:
+        settings.close()
+
+
+def test_control_a_migration_that_settles_hands_the_older_token_back(vault) -> None:
+    """The migration's write as a save (3dc977bb3): the copies disagree, so
+    it wrote the row with no tenant and gave ``default`` the older token."""
+    from kazma_core.config_store import _store_config_secret
+
+    with _as_before():
+        vault.store(GITHUB, "the-older-token")
+        vault.store(GITHUB, "the-newer-token", tenant_id=OWNER_SPACE_ID)
+    _store_config_secret(vault, GITHUB, "the-older-token")  # settle=True, no tenant bound
+    assert _values(vault, GITHUB)[OWNER_SPACE_ID] == "the-older-token"
 
 
 def test_control_as_before_the_same_value_saved_again_left_the_split(vault) -> None:
@@ -283,32 +345,81 @@ def test_control_the_twin_rule_of_before_named_one_for_an_install_name(monkeypat
 
 # ── Gate: a write skipped for an unchanged value asks the owner's copy ──
 
-#: Comparisons of a value read back from the vault that need not ask
-#: ``owners_copies_hold``: (file, function, what the line before holds) -> why.
+#: What reads a secret back: the vault's own reads and the product's wrappers.
+_READERS = frozenset({"retrieve", "retrieve_scoped", "vault_retrieve", "cred", "_read_vault"})
+
+#: Comparisons of a value read back that need not ask ``owners_copies_hold``:
+#: (file, function, text of the comparison or the line before it) -> why.
 UNCHANGED_SKIPS_DECLARED = {
+    ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "if not isinstance(vault, SecretVault):"):
+        "a stand-in vault (tests): every product caller passes _try_get_vault()'s SecretVault",
     ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "tenant_scope(None)"):
         "a stand-in vault's install name: written with no tenant, one row, no twin",
+    ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "if not settle:"):
+        "a migration's write: never settles the owner's copies (an older plaintext value must not "
+        "reach a newer copy); the split is vault_copies' and spaces migrate settles it to the newest",
+    ("kazma-skills/kazma_skills/native/email_manager/refreshed_grants.py", "_holds", "cred(env_key, vault_key)"):
+        "whether this place still holds a grant, not a skipped write; the mailbox's and calendar's "
+        "tokens are one row each (install names, or the owner's space by name: no twin)",
+    ("kazma-skills/kazma_skills/native/email_manager/refreshed_grants.py", "_keep_microsoft_mail",
+     "email.microsoft.oauth_address"):
+        "the owner's mailbox address: its name carries the owner's space (secret_scope), one row, no twin",
 }
 
-_READ_BACK = re.compile(r"\.retrieve\([^)]*\)\s*(?:==|!=)")
+
+def _calls_reader(node: ast.AST) -> bool:
+    return any(isinstance(n, ast.Call)
+               and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) in _READERS
+               for n in ast.walk(node))
+
+
+def _asks(node: ast.AST) -> bool:
+    """A real, un-negated call of ``owners_copies_hold`` in *node*."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return False
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "owners_copies_hold":
+        return True
+    return any(_asks(child) for child in ast.iter_child_nodes(node))
 
 
 def _unchanged_skips(files: dict[str, str]) -> list[tuple[str, str, int, bool]]:
-    """``(file, function, line, asks)`` for every comparison of a value read
-    back from the vault; *asks* when the same statement asks
-    ``owners_copies_hold``."""
+    """``(file, innermost function, line, asks)`` for every ``==``/``!=``
+    with a value read back from the vault on either side -- the read itself,
+    or a name the function bound from one -- and something not a constant on
+    another. *asks* when the comparison is one
+    operand of an ``and`` whose other operands call ``owners_copies_hold``
+    for real (not negated, not a string). Each comparison once."""
     out = []
     for rel, source in files.items():
-        for top in ast.walk(ast.parse(source)):
-            if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for node in ast.walk(top):
-                if not isinstance(node, (ast.If, ast.Return, ast.Assign)):
+        tree = ast.parse(source)
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+        def visit(node: ast.AST, function: str, bound: set[str]) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    visit(child, getattr(child, "name", function), set())
                     continue
-                test = node.test if isinstance(node, ast.If) else node.value
-                text = ast.get_source_segment(source, test) or ""
-                if test is not None and _READ_BACK.search(text):
-                    out.append((rel, top.name, node.lineno, "owners_copies_hold" in text))
+                if isinstance(child, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and child.value is not None \
+                        and _calls_reader(child.value):
+                    targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+                    bound |= {t.id for t in targets if isinstance(t, ast.Name)}
+                if isinstance(child, ast.Compare) and any(isinstance(o, (ast.Eq, ast.NotEq)) for o in child.ops):
+                    sides = [child.left, *child.comparators]
+                    read = [side for side in sides if _calls_reader(side) or any(
+                        isinstance(n, ast.Name) and n.id in bound for n in ast.walk(side))]
+                    # A read compared with a constant (``state == "ok"``) checks
+                    # a status, never "is the value I would write already there".
+                    others = [side for side in sides if side not in read]
+                    if read and not (others and all(isinstance(side, ast.Constant) for side in others)):
+                        top, up = child, parents.get(child)
+                        while isinstance(up, ast.BoolOp) and isinstance(up.op, ast.And):
+                            top, up = up, parents.get(up)
+                        asks = top is not child and any(
+                            _asks(v) for v in top.values if child not in set(ast.walk(v)))
+                        out.append((rel, function, child.lineno, asks))
+                visit(child, function, bound)
+
+        visit(tree, "<module>", set())
     return out
 
 
@@ -319,7 +430,7 @@ def _product_vault_readers() -> dict[str, str]:
             if "tests" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
-            if _READ_BACK.search(text):
+            if any(f"{reader}(" in text for reader in _READERS):
                 files[path.relative_to(REPO).as_posix()] = text
     return files
 
@@ -329,11 +440,11 @@ def _undeclared_skips(files: dict[str, str]) -> list[str]:
     for rel, function, line, asks in _unchanged_skips(files):
         if asks:
             continue
-        before = files[rel].splitlines()[line - 2] if line >= 2 else ""
-        if any(r == rel and f == function and marker in before for r, f, marker in UNCHANGED_SKIPS_DECLARED):
+        lines = files[rel].splitlines()
+        near = "\n".join(lines[max(line - 2, 0):line])
+        if any(r == rel and f == function and marker in near for r, f, marker in UNCHANGED_SKIPS_DECLARED):
             continue
-        problems.append(f"{rel}:{line} {function} skips a write it reads back unchanged without "
-                        "asking owners_copies_hold")
+        problems.append(f"{rel}:{line} {function}")
     return problems
 
 
@@ -342,18 +453,57 @@ def test_every_write_skipped_as_unchanged_asks_the_owners_copy() -> None:
     assert _undeclared_skips(files) == []
     found = {(rel, fn, asks) for rel, fn, _, asks in _unchanged_skips(files)}
     assert ("kazma-core/kazma_core/config_store.py", "_store_config_secret", True) in found
+    # The email sites the first gate missed (a wrapper, the read on the right).
+    assert {("kazma-skills/kazma_skills/native/email_manager/refreshed_grants.py", fn, False)
+            for fn in ("_holds", "_keep_microsoft_mail")} <= found
 
 
-def test_control_a_planted_skip_that_does_not_ask_is_found() -> None:
-    planted = {"kazma-core/kazma_core/planted.py": (
-        "def save(vault, name, value):\n"
-        "    if vault.retrieve(name) == value:\n"
-        "        return False\n"
-        "    vault.store(name, value)\n"
-        "    return True\n")}
-    assert _undeclared_skips({**_product_vault_readers(), **planted}) == [
-        "kazma-core/kazma_core/planted.py:2 save skips a write it reads back unchanged without "
-        "asking owners_copies_hold"]
+def test_every_declared_skip_is_still_there() -> None:
+    files = _product_vault_readers()
+    sites = _unchanged_skips(files)
+    for rel, function, marker in UNCHANGED_SKIPS_DECLARED:
+        lines = files[rel].splitlines()
+        assert any(r == rel and f == function and not asks
+                   and marker in "\n".join(lines[max(line - 2, 0):line])
+                   for r, f, line, asks in sites), (rel, function, marker)
+
+
+#: Each form the first gate missed: (planted source, the comparison's line).
+_PLANTS = {
+    "read then compare": ("def save(vault, name, value):\n    if vault.retrieve(name) == value:\n        return False\n", 2),
+    "reversed": ("def save(vault, name, value):\n    if value != vault.retrieve(name):\n        vault.store(name, value)\n", 2),
+    "vault_retrieve": ("def save(name, value):\n    if vault_retrieve(name) == value:\n        return\n", 2),
+    "cred": ("def save(name, value):\n    return cred('ENV', name) == value\n", 2),
+    "_read_vault": ("def save(name, value):\n    same = _read_vault(name) == value\n", 2),
+    "retrieve_scoped": ("def save(name, value, v):\n    if retrieve_scoped(name, v) == value:\n        return\n", 2),
+    "nested parentheses": ("def save(vault, value):\n    if vault.retrieve(name_of(key(1))) == value:\n        return\n", 2),
+    "bound first": ("def save(vault, name, value):\n    old = vault.retrieve(name)\n    if old == value:\n        return\n", 3),
+    "outside if/return/assign": ("def save(vault, name, value):\n    assert vault.retrieve(name) != value\n", 2),
+    "inverted ask": ("def save(vault, name, value):\n"
+                     "    if vault.retrieve(name) == value and not vault.owners_copies_hold(name, value):\n"
+                     "        return\n", 2),
+    "ask named in a string": ("def save(vault, name, value):\n"
+                              "    if vault.retrieve(name) == value and 'owners_copies_hold':\n        return\n", 2),
+    "unrelated ask": ("def save(vault, name, value):\n    vault.owners_copies_hold(name, value)\n"
+                      "    if vault.retrieve(name) == value:\n        return\n", 3),
+}
+
+
+@pytest.mark.parametrize("form", sorted(_PLANTS))
+def test_control_each_planted_form_is_found(form) -> None:
+    source, line = _PLANTS[form]
+    planted = {"kazma-core/kazma_core/planted.py": source}
+    assert _undeclared_skips({**_product_vault_readers(), **planted}) == [f"kazma-core/kazma_core/planted.py:{line} save"]
+
+
+def test_control_a_real_ask_passes_and_a_nested_function_reports_once() -> None:
+    asks = ("def save(vault, name, value):\n"
+            "    if vault.retrieve(name) == value and vault.owners_copies_hold(name, value):\n        return\n")
+    nested = ("def outer(vault, value):\n    def inner(name):\n"
+              "        return vault.retrieve(name) == value\n    return inner\n")
+    assert _undeclared_skips({"kazma-core/kazma_core/planted.py": asks}) == []
+    assert _unchanged_skips({"kazma-core/kazma_core/planted.py": nested}) == [
+        ("kazma-core/kazma_core/planted.py", "inner", 3, False)]
 
 
 # ── Gate: every writer of a secret row is declared ──────────────────────
@@ -361,7 +511,8 @@ def test_control_a_planted_skip_that_does_not_ask_is_found() -> None:
 #: Each method of the vault that writes a row of ``secrets``, with why the
 #: owner's copies stay one value through it.
 WRITERS = {
-    "store": "gives the owner's other copy the value written (_owners_twin, _give_twin)",
+    "store": "gives the owner's other copy the value written (_owners_twin, _give_twin); settle=False, a "
+             "migration's write, leaves it as it is (never an older value onto it)",
     "_give_twin": "that copy's own write",
     "_reseal": "seals a row again: its own value, or the one settle_copies or _give_twin gives every copy",
     "settle_copies": "gives every copy the winning copy's value",

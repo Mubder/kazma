@@ -53,8 +53,16 @@
     caller that skips writing a value it reads back unchanged also asks
     `SecretVault.owners_copies_hold` (the settings store's
     `_store_config_secret`: the same July token saved again never reached
-    `store`, so the copies stayed split); gate: every product comparison of
-    a value read back from the vault asks it or is declared. Two writes of
+    `store`, so the copies stayed split); gate: every `==`/`!=` with a
+    value read back from the vault on either side (`retrieve`,
+    `retrieve_scoped` and the wrappers `vault_retrieve`, `cred`,
+    `_read_vault`, or a name bound from one), walked in the AST, asks it in
+    the same `and` for real or is declared. A plaintext migration (a
+    leftover settings row moved on read or at boot) is not a save:
+    `_store_config_secret(..., settle=False)` and `store(..., settle=False)`
+    write that row alone, so an older plaintext value never reaches the
+    owner's newer copy; the split it may leave is `vault_copies`', and
+    `kazma spaces migrate` settles it to the newest copy. Two writes of
     the same name at once (an X token refresh with Spaces off, or with no
     tenant bound) are last-writer-wins across both rows: each is under the
     vault's lock and in one transaction, both copies end on one of the two
@@ -353,8 +361,9 @@
     backup leaving the machine (`universal.plain_copy_configured`, N10: the
     offsite switch with a provider or remote to go to, or a provider -- the
     switch alone is not a copy, `kazma.yaml` ships it on with neither; the
-    universal backup's `_offsite_config()["enabled"]` is that answer too, so
-    no reader of the config gets the switch alone; every reader of the stored
+    universal backup's `_offsite_config()["enabled"]` is that answer too
+    (both ask `_universal_copy_settings`, the one rule), so no reader of the
+    config gets the switch alone; every reader of the stored
     switch is declared in `tests/test_plain_copies_refused.py`), the
     owner's API token for the deploy check (N15), a key per space
     (`space_keys.report`), and for the switch alone no account left by the

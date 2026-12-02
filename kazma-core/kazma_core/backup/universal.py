@@ -115,23 +115,39 @@ def _offsite_config() -> dict[str, Any]:
     ``kazma.yaml`` ships it on with neither, and a reader of the switch alone
     said a fresh install sent a copy away (2026-12-02). No reader of this
     config can get the switch-alone answer.
+
+    Settings that cannot be read send nothing, said: ``unreadable`` is True,
+    a WARNING names it, and the backup's skip says so (it said "no offsite
+    provider configured" after a DEBUG line).
     """
     cfg: dict[str, Any] = {
         "enabled": False, "provider": "", "rclone_remote": "", "keep": DEFAULT_OFFSITE_KEEP,
+        "unreadable": False,
     }
     try:
         from kazma_core.config_store import get_config_store
 
         store = get_config_store()
-        cfg["provider"] = str(store.get("backups.offsite.provider") or "").strip()
-        cfg["rclone_remote"] = str(store.get("backups.offsite.rclone_remote") or "").strip()
-        enabled = store.get("backups.offsite.enabled")
-        switched_on = bool(enabled) if enabled is not None else True
-        cfg["enabled"] = switched_on and bool(cfg["provider"] or cfg["rclone_remote"])
+        cfg["provider"], cfg["rclone_remote"], cfg["enabled"] = _universal_copy_settings(store)
         cfg["keep"] = offsite_keep(store.get(OFFSITE_KEEP_KEY))
-    except Exception:
-        logger.debug("[universal-backup] offsite config read failed", exc_info=True)
+    except Exception as exc:
+        cfg.update(enabled=False, unreadable=True)
+        logger.warning("[universal-backup] the offsite settings could not be read (%s): no offsite copy "
+                       "is sent this time", type(exc).__name__)
     return cfg
+
+
+def _universal_copy_settings(store: Any) -> tuple[str, str, bool]:
+    """``(provider, rclone remote, whether the universal backup's copy
+    goes)`` as *store* holds them. The one rule (AGENTS.md section 35): the
+    switch on (unset: on) AND a native provider or an rclone remote -- the
+    switch alone is not a copy. Read by :func:`_offsite_config` and
+    :func:`plain_copy_configured`. Raises what the store raises."""
+    provider = str(store.get("backups.offsite.provider") or "").strip()
+    remote = str(store.get("backups.offsite.rclone_remote") or "").strip()
+    enabled = store.get("backups.offsite.enabled")
+    switched_on = bool(enabled) if enabled is not None else True
+    return provider, remote, switched_on and bool(provider or remote)
 
 
 #: The setting that says how many offsite copies Kazma keeps.
@@ -584,12 +600,7 @@ def plain_copy_configured() -> bool:
     Raises when the settings cannot be read: unknown is never "no"."""
     from kazma_core.config_store import get_config_store
 
-    store = get_config_store()
-    provider = str(store.get("backups.offsite.provider") or "").strip()
-    remote = str(store.get("backups.offsite.rclone_remote") or "").strip()
-    enabled = store.get("backups.offsite.enabled")
-    switched_on = bool(enabled) if enabled is not None else True
-    universal_copy = switched_on and bool(provider or remote)
+    provider, _remote, universal_copy = _universal_copy_settings(get_config_store())
     return universal_copy or bool(provider)
 
 
@@ -630,6 +641,8 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
     import asyncio
 
     cfg = _offsite_config()
+    if cfg.get("unreadable"):
+        return {"skipped": "the offsite settings could not be read"}
     if not cfg["enabled"]:
         nowhere = not (cfg["provider"] or cfg["rclone_remote"])
         return {"skipped": "no offsite provider configured" if nowhere else "offsite sync disabled"}

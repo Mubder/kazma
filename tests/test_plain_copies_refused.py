@@ -215,6 +215,22 @@ def test_control_the_config_of_before_told_the_planted_reader_a_copy_left(offsit
     assert _copy_leaves() is True
 
 
+def test_offsite_settings_that_cannot_be_read_send_nothing_and_say_so(monkeypatch, caplog) -> None:
+    """A failed settings read was "off" after a DEBUG line, and the skip said
+    "no offsite provider configured"."""
+    import logging
+
+    from kazma_core.backup import universal
+
+    def unreadable():
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", unreadable)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.backup.universal"):
+        assert universal._offsite_sync(Path("unused")) == {"skipped": "the offsite settings could not be read"}
+    assert any(r.levelno == logging.WARNING and "could not be read" in r.getMessage() for r in caplog.records)
+
+
 # ── Gate: every plain upload asks the rule first ──────────────────────────
 
 #: Functions (file, outermost function) that send files and need not ask.
@@ -277,10 +293,9 @@ def _product_files() -> dict[str, str]:
 #: Every function that reads the offsite switch, with why its reading is
 #: true: the switch alone is not a copy (shipped on with nowhere to go).
 SWITCH_READERS = {
-    ("kazma-core/kazma_core/backup/universal.py", "_offsite_config"):
-        "its ``enabled`` is the switch AND a provider or remote: every reader of the config gets that",
-    ("kazma-core/kazma_core/backup/universal.py", "plain_copy_configured"):
-        "the one answer: the switch AND a provider or remote, or a provider (the WAL copy)",
+    ("kazma-core/kazma_core/backup/universal.py", "_universal_copy_settings"):
+        "the one rule: the switch AND a provider or remote; _offsite_config's ``enabled`` and "
+        "plain_copy_configured (which adds a provider alone: the WAL copy) both ask it",
     ("kazma-ui/kazma_ui/settings.py", "api_get_offsite_config"):
         "Settings -> Backup shows the switch as stored; it says nothing about a copy",
 }

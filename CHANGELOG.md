@@ -13,14 +13,19 @@
   Other secrets with Spaces off keep a copy per tenant, as before. Copies
   already split are settled by `kazma spaces migrate`. Saving the same
   token again through Settings, which used to be skipped as unchanged, now
-  also settles the two copies.
+  also settles the two copies. Moving a leftover plaintext setting into the
+  vault (on read or at start) is not a save and never touches the other
+  copy, so an older token can't overwrite a newer one.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every
   fresh install, and the cloud profile said a backup copy left the machine.
   A plain copy now counts only when it has somewhere to go. The backup's
   own offsite settings give the same answer, so a fresh install's backup
-  skips the upload with "no offsite provider configured".
+  skips the upload with "no offsite provider configured". Offsite settings
+  that can't be read now log a warning, and the backup says "the offsite
+  settings could not be read" instead of treating the copy as switched off
+  without saying so.
 
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
