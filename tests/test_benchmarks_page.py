@@ -303,6 +303,36 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     assert module._w9(tmp_path) == []
 
 
+def test_the_recall_fixes_runs_print_their_spend_and_the_noise(tmp_path, monkeypatch) -> None:
+    """Each run's spend, at list price over its calls, and the plan's total
+    against the owner's budget; a run's noise file prints its flips and its
+    spend; and the page says what A1 measures. Control: a run whose result
+    holds no spend prints none."""
+    import json
+
+    module = _page_module()
+    row = {"n": 2, "kazma": 0.5, "kazma_n": 2}
+    run = {"reader": "r", "reader_reasoning": "default", "judge": "j", "conditions": ["kazma"],
+           "overall": dict(row), "types": {}, "results": [{"id": "a", "kazma": True}, {"id": "b", "kazma": False}],
+           "spend": {"usd_list_price": 1.1381, "calls": 5633, "stop_usd": 4.0}}
+    noise = {**run, "results": [{"id": "a", "kazma": False}, {"id": "b", "kazma": False}],
+             "spend": {"usd_list_price": 0.0907, "calls_priced": 1200, "stop_usd": 0.5}}
+    path = tmp_path / "answers_dev_x.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    (tmp_path / "answers_dev_x-noise.json").write_text(json.dumps(noise), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("Dev", path, "types", ""),))
+    text = "\n".join(module._recall_fixes())
+    assert "Spend: $1.14 at list price over 5,633 model calls (its hard stop $4.00)." in text
+    assert "1 of 2 answers on Kazma's recall flip" in text and "$0.09 at list price over 1,200" in text
+    assert f"${module.RECALL_FIXES_SPENT[0]:.2f} of the owner's ${module.RECALL_FIXES_SPENT[1]:.0f}" in text
+    assert "before lanes A, B and C" in text
+    del run["spend"]
+    path.write_text(json.dumps(run), encoding="utf-8")
+    (tmp_path / "answers_dev_x-noise.json").unlink()
+    assert "Spend:" not in "\n".join(module._recall_fixes())
+
+
 def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monkeypatch) -> None:
     """The recall fixes plan's A0: a run's equal-size columns, Kazma's own
     turn on its sample and the free proxies are printed from its result
@@ -314,6 +344,10 @@ def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monke
     import pytest
 
     module = _page_module()
+    # The control: with no result file the section is absent (A1's files
+    # are committed now, so the control names one that is not there).
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("LoCoMo (original answers)", tmp_path / "none.json",
+                                                       "categories", "_original"),))
     assert module._recall_fixes() == []
     run = {"reader": "gemini-2.5-flash-lite", "reader_reasoning": "default", "judge": "gemini-2.5-flash-lite",
            "judge2": "gemini-3.1-flash-lite", "judges_agree": 0.9, "judges_agree_n": 3000,

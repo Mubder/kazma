@@ -295,6 +295,125 @@ BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'A
 
 Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py retrieve --data DIR` (and `answer`, `translate`, `parallel`; those call a model).
 
+## The recall fixes' measures, before and after {#recall-fixes}
+
+The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from third-party price lists, not the billed amount.
+
+The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 measures (its stores were written by W9 before either); lane C is not in it. The plan's runs have spent $25.14 of the owner's $65 so far, each run's below.
+
+**LongMemEval-S, dev 200, before the fixes (A1)**: reader google/gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
+
+| Question | Kazma's recall | The same conversations read whole | Only the answering conversations (oracle) | bge-m3's 10 nearest | BM25's 10 best | bge-m3 at Kazma's median size | BM25 at Kazma's median size | Kazma's own chat turn (its fixed sample) | Kazma's recall on the conversations alone |
+|---|---|---|---|---|---|---|---|---|---|
+| knowledge-update (31) | 87.1 % (of 31) | 87.1 % (of 31) | 83.9 % (of 31) | 87.1 % (of 31) | 83.9 % (of 31) | 51.6 % (of 31) | 64.5 % (of 31) | 93.5 % (of 31) | 77.4 % (of 31) |
+| multi-session (53) | 50.9 % (of 53) | 41.5 % (of 53) | 69.8 % (of 53) | 56.6 % (of 53) | 45.3 % (of 53) | 20.8 % (of 53) | 26.4 % (of 53) | 45.3 % (of 53) | 32.1 % (of 53) |
+| single-session-assistant (23) | 82.6 % (of 23) | 87.0 % (of 23) | 100.0 % (of 23) | 95.7 % (of 23) | 91.3 % (of 23) | 87.0 % (of 23) | 91.3 % (of 23) | 91.3 % (of 23) | 82.6 % (of 23) |
+| single-session-preference (12) | 41.7 % (of 12) | 33.3 % (of 12) | 58.3 % (of 12) | 41.7 % (of 12) | 25.0 % (of 12) | 58.3 % (of 12) | 8.3 % (of 12) | 50.0 % (of 12) | 33.3 % (of 12) |
+| single-session-user (28) | 96.4 % (of 28) | 92.9 % (of 28) | 96.4 % (of 28) | 96.4 % (of 28) | 89.3 % (of 28) | 85.7 % (of 28) | 92.9 % (of 28) | 92.9 % (of 28) | 96.4 % (of 28) |
+| temporal-reasoning (53) | 43.4 % (of 53) | 58.5 % (of 53) | 73.6 % (of 53) | 52.8 % (of 53) | 54.7 % (of 53) | 43.4 % (of 53) | 32.1 % (of 53) | 50.9 % (of 53) | 39.6 % (of 53) |
+| **All (200)** | **64.0 % (of 200)** | **65.0 % (of 200)** | **79.5 % (of 200)** | **69.5 % (of 200)** | **64.0 % (of 200)** | **50.5 % (of 200)** | **49.5 % (of 200)** | **66.5 % (of 200)** | **56.0 % (of 200)** |
+
+Kazma's block over these questions: 1,462 tokens median, 1,497 at the 95th percentile. The columns at Kazma's size read each plain method's nearest memories whole while they fit that many tokens.
+Tokens sent a question: Kazma's recall 1,451; The same conversations read whole 2,408; Only the answering conversations (oracle) 6,596; bge-m3's 10 nearest 4,798; BM25's 10 best 5,215; bge-m3 at Kazma's median size 1,159; BM25 at Kazma's median size 1,140; Kazma's own chat turn (its fixed sample) 26,675; Kazma's recall on the conversations alone 1,336.
+Kazma's own turn: 200 questions of the fixed sample, 2.17 model calls and 1.13 tool requests a question, 5.33 s median.
+The two judges agree on 93.5 % of the 1,800 answers both judged.
+Spend: $1.14 at list price over 5,633 model calls (its hard stop $4.00).
+The noise run (the same build answering again): 0 of 200 answers on Kazma's recall flip, the line every later step must clear. Spend: $0.09 at list price over 1,200 model calls (its hard stop $0.50).
+
+**LoCoMo (original answers), before the fixes (A1)**: reader gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
+
+| Question | Kazma's recall | Only the answering conversations (oracle) | bge-m3's 10 nearest | BM25's 10 best | bge-m3 at Kazma's median size | BM25 at Kazma's median size | Kazma's own chat turn (its fixed sample) |
+|---|---|---|---|---|---|---|---|
+| 1 (282) | 15.2 % (of 282) / 11.7 % (of 282) | 40.1 % (of 282) / 38.3 % (of 282) | 9.9 % (of 282) / 6.0 % (of 282) | 14.9 % (of 282) / 11.3 % (of 282) | 14.9 % (of 282) / 9.9 % (of 282) | 15.6 % (of 282) / 13.5 % (of 282) | 21.4 % (of 28) / 17.9 % (of 28) |
+| 2 (321) | 42.2 % (of 320) / 36.9 % (of 320) | 25.9 % (of 321) / 23.1 % (of 321) | 17.1 % (of 321) / 12.5 % (of 321) | 32.4 % (of 321) / 29.0 % (of 321) | 22.4 % (of 321) / 18.4 % (of 321) | 33.3 % (of 321) / 29.6 % (of 321) | 54.8 % (of 31) / 45.2 % (of 31) |
+| 3 (96) | 24.0 % (of 96) / 13.5 % (of 96) | 41.7 % (of 96) / 34.4 % (of 96) | 22.9 % (of 96) / 9.4 % (of 96) | 26.0 % (of 96) / 16.7 % (of 96) | 22.9 % (of 96) / 11.5 % (of 96) | 30.2 % (of 96) / 17.7 % (of 96) | 11.1 % (of 9) / 11.1 % (of 9) |
+| 4 (841) | 38.8 % (of 840) / 32.5 % (of 840) | 76.1 % (of 841) / 74.2 % (of 841) | 34.5 % (of 841) / 23.5 % (of 841) | 51.7 % (of 841) / 46.1 % (of 841) | 38.4 % (of 841) / 30.2 % (of 841) | 52.2 % (of 841) / 49.2 % (of 841) | 37.8 % (of 82) / 37.8 % (of 82) |
+| **All (1540)** | **34.3 % (of 1538) / 28.4 % (of 1538)** | **56.9 % (of 1540) / 54.5 % (of 1540)** | **25.7 % (of 1540) / 17.1 % (of 1540)** | **39.4 % (of 1540) / 34.4 % (of 1540)** | **29.8 % (of 1540) / 22.9 % (of 1540)** | **40.2 % (of 1540) / 36.6 % (of 1540)** | **36.7 % (of 150) / 34.0 % (of 150)** |
+
+Kazma's block over these questions: 730 tokens median, 892 at the 95th percentile. The columns at Kazma's size read each plain method's nearest memories whole while they fit that many tokens.
+Tokens sent a question: Kazma's recall 1,269; Only the answering conversations (oracle) 1,613; bge-m3's 10 nearest 897; BM25's 10 best 968; bge-m3 at Kazma's median size 1,386; BM25 at Kazma's median size 1,318.
+Kazma's own turn: 150 questions of the fixed sample, 2.17 model calls and 1.15 tool requests a question, 3.63 s median.
+The two judges agree on 93.0 % of the 9,388 answers both judged.
+Spend: $2.53 at list price over 29,545 model calls (its hard stop $7.00).
+
+The free proxies, counted on every question with no model:
+
+| Shown by | evidence shown | every answering conversation shown | the answer's text read |
+|---|---|---|---|
+| Kazma's recall | 20.5 % (of 1536) | 53.6 % (of 1536) | 16.2 % (of 1517) |
+| bge-m3's 10 nearest | 23.2 % (of 1536) | 63.9 % (of 1536) | 13.1 % (of 1517) |
+| BM25's 10 best | 52.5 % (of 1536) | 75.8 % (of 1536) | 23.9 % (of 1517) |
+| bge-m3 at Kazma's median size | 32.3 % (of 1536) | 79.6 % (of 1536) | 17.5 % (of 1517) |
+| BM25 at Kazma's median size | 58.1 % (of 1536) | 82.0 % (of 1536) | 26.4 % (of 1517) |
+
+The answer's text in the memories Kazma's recall showed, read whole: 8.8 % (of 1517); against its block above, the difference is what the block cut.
+
+**MemoryAgentBench, before the fixes (A1)**: reader gemini-2.5-flash-lite (reasoning: default), judge none (the benchmark scores by its own match).
+
+| Question | Kazma's recall | BM25's 10 best | bge-m3's 10 nearest | bge-m3 at Kazma's median size | BM25 at Kazma's median size | Kazma's own chat turn (its fixed sample) |
+|---|---|---|---|---|---|---|
+| eventqa 65536 (500) | 71.8 % (of 500) | 94.8 % (of 500) | 94.2 % (of 500) | 79.6 % (of 500) | 77.6 % (of 500) | 68.5 % (of 54) |
+| factconsolidation mh 262k (100) | 2.0 % (of 100) | 5.0 % (of 100) | 2.0 % (of 100) | 2.0 % (of 100) | 5.0 % (of 100) | 0.0 % (of 11) |
+| factconsolidation mh 32k (100) | 5.0 % (of 100) | 6.0 % (of 100) | 2.0 % (of 100) | 2.0 % (of 100) | 8.0 % (of 100) | 9.1 % (of 11) |
+| factconsolidation mh 64k (100) | 4.0 % (of 100) | 3.0 % (of 100) | 5.0 % (of 100) | 1.0 % (of 100) | 3.0 % (of 100) | 18.2 % (of 11) |
+| factconsolidation mh 6k (100) | 3.0 % (of 100) | 1.0 % (of 100) | 1.0 % (of 100) | 10.0 % (of 100) | 8.0 % (of 100) | 9.1 % (of 11) |
+| factconsolidation sh 262k (100) | 33.0 % (of 100) | 31.0 % (of 100) | 30.0 % (of 100) | 15.0 % (of 100) | 51.0 % (of 100) | 18.2 % (of 11) |
+| factconsolidation sh 32k (100) | 23.0 % (of 100) | 44.0 % (of 100) | 49.0 % (of 100) | 33.0 % (of 100) | 62.0 % (of 100) | 18.2 % (of 11) |
+| factconsolidation sh 64k (100) | 44.0 % (of 100) | 39.0 % (of 100) | 41.0 % (of 100) | 26.0 % (of 100) | 54.0 % (of 100) | 40.0 % (of 10) |
+| factconsolidation sh 6k (100) | 42.0 % (of 100) | 28.0 % (of 100) | 28.0 % (of 100) | 33.0 % (of 100) | 51.0 % (of 100) | 40.0 % (of 10) |
+| ruler qa1 197K (100) | 36.0 % (of 100) | 78.0 % (of 100) | 50.0 % (of 100) | 22.0 % (of 100) | 62.0 % (of 100) | 50.0 % (of 10) |
+| **All (1400)** | **39.4 % (of 1400)** | **50.6 % (of 1400)** | **48.5 % (of 1400)** | **38.7 % (of 1400)** | **49.4 % (of 1400)** | **38.7 % (of 150)** |
+
+Kazma's block over these questions: 1,203 tokens median, 1,492 at the 95th percentile. The columns at Kazma's size read each plain method's nearest memories whole while they fit that many tokens.
+Kazma's own turn: 150 questions of the fixed sample, 1.95 model calls and 0.91 tool requests a question, 3.87 s median.
+Spend: $3.61 at list price over 7,292 model calls (its hard stop $9.00).
+
+The free proxies, counted on every question with no model:
+
+| Shown by | evidence shown | every answering conversation shown | the answer's text read |
+|---|---|---|---|
+| Kazma's recall | 60.0 % (of 901) | does not apply | 23.1 % (of 1400) |
+| bge-m3's 10 nearest | 73.7 % (of 901) | does not apply | 47.4 % (of 1400) |
+| BM25's 10 best | 84.5 % (of 901) | does not apply | 54.4 % (of 1400) |
+| bge-m3 at Kazma's median size | 29.2 % (of 901) | does not apply | 18.8 % (of 1400) |
+| BM25 at Kazma's median size | 44.4 % (of 901) | does not apply | 28.6 % (of 1400) |
+
+The answer's text in the memories Kazma's recall showed, read whole: 38.6 % (of 1400); against its block above, the difference is what the block cut.
+
+**BEAM 100K, before the fixes (A1)**: reader gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
+
+| Question | Kazma's recall | bge-m3's 10 nearest | BM25's 10 best | bge-m3 at Kazma's median size | BM25 at Kazma's median size | Kazma's own chat turn (its fixed sample) |
+|---|---|---|---|---|---|---|
+| abstention (40) | 85.0 % (of 40) / 80.0 % (of 40) | 72.5 % (of 40) / 77.5 % (of 40) | 70.0 % (of 40) / 75.0 % (of 40) | 90.0 % (of 40) / 90.0 % (of 40) | 90.0 % (of 40) / 92.5 % (of 40) | 63.3 % (of 15) / 40.0 % (of 15) |
+| contradiction resolution (40) | 14.4 % (of 40) / 0.6 % (of 40) | 5.6 % (of 40) / 0.0 % (of 40) | 6.2 % (of 40) / 0.0 % (of 40) | 5.0 % (of 40) / 0.0 % (of 40) | 5.6 % (of 40) / 0.0 % (of 40) | 19.2 % (of 15) / 20.8 % (of 15) |
+| event ordering (40) | 25.1 % (of 40) / 24.5 % (of 40) | 25.5 % (of 40) / 22.6 % (of 40) | 29.3 % (of 40) / 30.9 % (of 40) | 21.3 % (of 40) / 12.5 % (of 40) | 20.3 % (of 40) / 12.7 % (of 40) | 34.1 % (of 15) / 32.1 % (of 15) |
+| information extraction (40) | 39.8 % (of 40) / 45.6 % (of 40) | 47.8 % (of 40) / 52.5 % (of 40) | 45.9 % (of 40) / 48.2 % (of 40) | 39.4 % (of 40) / 46.7 % (of 40) | 30.6 % (of 40) / 34.4 % (of 40) | 67.1 % (of 15) / 72.5 % (of 15) |
+| instruction following (40) | 22.5 % (of 40) / 24.4 % (of 40) | 28.7 % (of 40) / 28.1 % (of 40) | 30.6 % (of 40) / 25.6 % (of 40) | 21.2 % (of 40) / 20.6 % (of 40) | 17.5 % (of 40) / 16.2 % (of 40) | 55.0 % (of 15) / 60.0 % (of 15) |
+| knowledge update (40) | 42.5 % (of 40) / 40.0 % (of 40) | 30.6 % (of 40) / 27.5 % (of 40) | 40.6 % (of 40) / 38.8 % (of 40) | 32.5 % (of 40) / 30.0 % (of 40) | 29.4 % (of 40) / 26.2 % (of 40) | 53.3 % (of 15) / 66.7 % (of 15) |
+| multi session reasoning (40) | 22.3 % (of 40) / 22.5 % (of 40) | 30.8 % (of 40) / 33.1 % (of 40) | 30.6 % (of 40) / 34.9 % (of 40) | 12.3 % (of 40) / 13.4 % (of 40) | 12.2 % (of 40) / 15.1 % (of 40) | 42.6 % (of 15) / 46.8 % (of 15) |
+| preference following (40) | 43.1 % (of 40) / 48.1 % (of 40) | 55.0 % (of 40) / 61.9 % (of 40) | 46.0 % (of 40) / 51.5 % (of 40) | 35.0 % (of 40) / 35.6 % (of 40) | 30.0 % (of 40) / 30.0 % (of 40) | 80.0 % (of 15) / 86.7 % (of 15) |
+| summarization (40) | 8.6 % (of 40) / 10.2 % (of 40) | 16.2 % (of 40) / 17.2 % (of 40) | 15.0 % (of 40) / 15.0 % (of 40) | 4.4 % (of 40) / 4.5 % (of 40) | 3.8 % (of 40) / 3.2 % (of 40) | 24.1 % (of 14) / 27.9 % (of 15) |
+| temporal reasoning (40) | 10.0 % (of 40) / 10.6 % (of 40) | 17.5 % (of 40) / 16.2 % (of 40) | 7.5 % (of 40) / 8.1 % (of 40) | 11.2 % (of 40) / 12.5 % (of 40) | 6.2 % (of 40) / 5.6 % (of 40) | 30.0 % (of 15) / 33.3 % (of 15) |
+| **All (400)** | **31.3 % (of 400) / 30.6 % (of 400)** | **33.0 % (of 400) / 33.7 % (of 400)** | **32.2 % (of 400) / 32.8 % (of 400)** | **27.2 % (of 400) / 26.6 % (of 400)** | **24.6 % (of 400) / 23.6 % (of 400)** | **47.0 % (of 149) / 48.7 % (of 150)** |
+
+Kazma's block over these questions: 1,474 tokens median, 1,497 at the 95th percentile. The columns at Kazma's size read each plain method's nearest memories whole while they fit that many tokens.
+Tokens sent a question: Kazma's recall 1,500; bge-m3's 10 nearest 11,113; BM25's 10 best 10,624; bge-m3 at Kazma's median size 1,183; BM25 at Kazma's median size 1,170.
+Kazma's own turn: 150 questions of the fixed sample, 2.31 model calls and 1.29 tool requests a question, 5.08 s median.
+The two judges agree on 75.3 % of the 2,149 answers both judged.
+Spend: $4.21 at list price over 13,660 model calls (its hard stop $9.00).
+
+The free proxies, counted on every question with no model:
+
+| Shown by | evidence shown | every answering conversation shown | the answer's text read |
+|---|---|---|---|
+| Kazma's recall | 70.9 % (of 354) | 73.5 % (of 354) | 37.1 % (of 35) |
+| bge-m3's 10 nearest | 80.2 % (of 354) | 91.0 % (of 354) | 34.3 % (of 35) |
+| BM25's 10 best | 72.6 % (of 354) | 89.3 % (of 354) | 40.0 % (of 35) |
+| bge-m3 at Kazma's median size | 46.1 % (of 354) | 48.6 % (of 354) | 20.0 % (of 35) |
+| BM25 at Kazma's median size | 37.3 % (of 354) | 41.2 % (of 354) | 14.3 % (of 35) |
+
+The answer's text in the memories Kazma's recall showed, read whole: 31.4 % (of 35); against its block above, the difference is what the block cut.
+
 ## Knowledge Library: does search find the right page? {#knowledge}
 
 Dataset version 1: English, Arabic and mixed pages published into a private library the product's way, then searched the way the agent searches (**tool**) and the way a chat turn is given library text (**turn**), with meaning search and with keywords alone.

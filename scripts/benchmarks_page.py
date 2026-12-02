@@ -1552,6 +1552,16 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
     ("BEAM 100K, after the fixes (D1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_d1.json",
      "abilities", ""),
 )
+#: What the recall fixes plan's runs have spent at list price so far, and
+#: the owner's budget for them (the plan's section 6). Kept with the plan:
+#: updated when a run's spend is reported.
+RECALL_FIXES_SPENT = (25.14, 65.0)
+#: What A1, the before, measures.
+A1_MEASURES = (
+    "The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries "
+    "lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 "
+    "measures (its stores were written by W9 before either); lane C is not in it."
+)
 _FIXES_NAMES = {
     "kazma": "Kazma's recall",
     "kazma_whole": "The same conversations read whole",
@@ -1654,8 +1664,33 @@ def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> lis
         if isinstance(agree_n, bool) or not isinstance(agree_n, int):
             raise SystemExit(f"{where}: judges_agree is printed with no count of the answers both judges judged")
         lines.append(f"The two judges agree on {_pct(agree)} of the {agree_n:,} answers both judged.")
+    lines += _fixes_spend(a)
     lines += _fixes_proxies(a.get("proxies") or {}, where)
     return [*lines, ""]
+
+
+def _fixes_spend(a: dict) -> list[str]:
+    """A run's spend, at list price from each call's usage, and its stop."""
+    spend = a.get("spend") or {}
+    usd = spend.get("usd_list_price")
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)):
+        return []
+    calls = spend.get("calls_priced", spend.get("calls")) or 0
+    stop = spend.get("stop_usd")
+    return [f"Spend: ${usd:.2f} at list price over {int(calls):,} model calls"
+            + (f" (its hard stop ${stop:.2f})" if isinstance(stop, (int, float)) and stop else "") + "."]
+
+
+def _fixes_noise(main: dict, noise: dict) -> str:
+    """The same questions answered again by the same build: what it spent,
+    and how many answers flip on Kazma's recall."""
+    first = {r.get("id"): r for r in main.get("results") or [] if isinstance(r, dict)}
+    again = {r.get("id"): r for r in noise.get("results") or [] if isinstance(r, dict)}
+    both = [i for i in first if i in again and "kazma" in first[i] and "kazma" in again[i]]
+    flips = sum(1 for i in both if bool(first[i]["kazma"]) != bool(again[i]["kazma"]))
+    spend = _fixes_spend(noise)
+    return (f"The noise run (the same build answering again): {flips} of {len(both)} answers on Kazma's recall "
+            "flip, the line every later step must clear." + (f" {spend[0]}" if spend else ""))
 
 
 def _recall_fixes() -> list[str]:
@@ -1669,10 +1704,16 @@ def _recall_fixes() -> list[str]:
              "read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this "
              "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
              "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
-             "third-party price lists, not the billed amount.", ""]
+             "third-party price lists, not the billed amount.", "",
+             f"{A1_MEASURES} The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
+             f"${RECALL_FIXES_SPENT[1]:.0f} so far, each run's below.", ""]
     for title, path, groups, suffix in present:
-        lines += _fixes_run(title, _result(path), groups, suffix,
-                            str(path.relative_to(ROOT)))
+        result = _result(path)
+        run = _fixes_run(title, result, groups, suffix, str(path.relative_to(ROOT)))
+        noise = path.with_name(f"{path.stem}-noise{path.suffix}")
+        if noise.is_file():
+            run.insert(len(run) - 1, _fixes_noise(result, _result(noise)))
+        lines += run
     return lines
 
 

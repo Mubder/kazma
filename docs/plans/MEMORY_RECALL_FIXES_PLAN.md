@@ -279,6 +279,58 @@ the baselines' ten rounds:
 
 The same work cost about $45 at W9's Qwen prices.
 
+**Ran 2 Dec.** The dev main run ran from `4cb68e4c4`; the rest ran from a
+worktree pinned at `5059b61f3`, with Hugging Face read offline, one run at
+a time. `4cb68e4c4` is an ancestor of `5059b61f3`, and nothing under
+`kazma_core/memory` or `kazma_core/agent` changed between them.
+
+**A1 measures the code from before lanes A, B and C.** The pinned build
+carries lane A's benchmark harness and lane B's bound on memory's
+background calls. Neither touches what A1 measures: recall and the answer,
+read from stores that W9 wrote before either existed. Lane C is not in it.
+The stores are W9's, written on Qwen. Reader
+`gemini-2.5-flash-lite`; judges `gemini-2.5-flash-lite` and
+`gemini-3.1-flash-lite`, on Google Agent Platform (`global`).
+
+Spend, from every call's usage at list price:
+
+| Run | Calls | Spend | The plan's runs so far, of the owner's $65 |
+|---|---|---|---|
+| Before A1 (the plan's earlier runs) | | $13.55 | $13.55 |
+| Dev main | 5,633 | $1.1381 | $14.69 |
+| Dev noise | 1,200 | $0.0907 | $14.79 |
+| LoCoMo | 29,545 | $2.5302 | $17.32 |
+| MemoryAgentBench | 7,292 | $3.6118 | $20.93 |
+| BEAM 100K | 13,660 | $4.2087 | $25.14 |
+| **A1** | **57,330** | **$11.58** | **$25.14 of $65** |
+
+The dev main run's own cap counted $0.67: it missed Kazma's turns. The
+$1.14 was re-counted from every call's usage in its cache, and that gap is
+why the spend guard holds per request now (`scripts/bench_spend.py`). No
+run stopped, and no request was refused or went over its reservation.
+
+The stop rule holds: 0 of 200 dev answers flip between the main and noise
+runs, both for Kazma's block (128 right both times) and for the
+conversations alone (112). At temperature 0 the reader repeats itself, so
+the noise line every later dev step must clear is 0 flips.
+
+The results are `tests/fixtures/longmemeval/answers_dev_a1.json` (and
+`answers_dev_a1-noise.json`), `tests/fixtures/locomo/answers_a1.json`,
+`tests/fixtures/memoryagentbench/answers_a1.json` and
+`tests/fixtures/beam/answers_100K_a1.json`. The benchmarks page prints them.
+Rates at the first judge (LoCoMo's on its original answers):
+
+| Set | Kazma | Kazma's turn | Oracle | bm25 top 10 | bge top 10 | bm25 p50 | bge p50 |
+|---|---|---|---|---|---|---|---|
+| Dev | 0.640 | 0.665 | 0.795 | 0.640 | 0.695 | 0.495 | 0.505 |
+| LoCoMo | 0.343 | 0.367 | 0.569 | 0.394 | 0.257 | 0.402 | 0.298 |
+| MemoryAgentBench | 0.394 | 0.387 | | 0.506 | 0.485 | 0.494 | 0.387 |
+| BEAM 100K | 0.313 | 0.470 | | 0.322 | 0.330 | 0.246 | 0.272 |
+
+Dev also scored 0.650 with the same conversations read whole and 0.560 on
+the conversations alone. BEAM's turn sample left 1 of 150 questions
+unanswered.
+
 ### B1. Background model calls are cut at 60 seconds (M)
 
 **What it costs a person.** Take a message long enough, or full enough,
