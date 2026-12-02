@@ -462,6 +462,10 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
 # message, a list -- done with the owner's account, often in public.
 # GitHub follow and unfollow (2026-11-30): outward, in the owner's name.
 # One card lists every login. YOLO and a grant cannot skip it.
+# A forget by text (memory_forget_mentions, 2026-12-02, the recall fixes'
+# review): final, and every memory holding the words goes -- a YOLO window,
+# a task grant, the card's own "allow for this chat" or HITL turned off ran
+# it with no card.
 ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "x_post",
     "x_delete_post",
@@ -474,6 +478,7 @@ ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "vault_retrieve",
     "vault_store",
     "vault_delete",
+    "memory_forget_mentions",
 })
 
 # Backward-compatible alias used throughout the codebase / tests.
