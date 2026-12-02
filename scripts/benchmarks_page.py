@@ -84,6 +84,17 @@ _FIDELITY_NAMES = {
 _LOWER_IS_BETTER = {"cer", "wer"}
 
 
+def _result(path: Path) -> dict:
+    """A committed result, read. A run its spend stop ended is no result
+    (``longmemeval_bench.write_answer_run``: ``"stopped": true``, written as
+    ``*_stopped.json``): the page refuses it, never prints its rates as a
+    run's."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and data.get("stopped"):
+        raise ValueError(f"{path.name} is a run its spend stop ended, not a result: the page does not print it")
+    return data
+
+
 def _pct(value: float | None) -> str:
     return "–" if value is None else f"{value * 100:.1f} %"
 
@@ -546,7 +557,7 @@ def _longmemeval(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        r = json.loads(retrieval.read_text(encoding="utf-8"))
+        r = _result(retrieval)
         o = r["overall"]
         lines += [
             f"**Finding it** ({r['sample']} questions, {r['embedding_model']}, no model call): the answer is in "
@@ -564,7 +575,7 @@ def _longmemeval(folder: Path) -> list[str]:
                      f"**{_pct(o['answer_session'])}** | **{_pct(o['precision'])}** |")
         lines += ["", f"Recall took {o.get('latency_p50_ms')} ms (median) on these stores.", ""]
     if answers.is_file():
-        a = json.loads(answers.read_text(encoding="utf-8"))
+        a = _result(answers)
         o = a["overall"]
         if not all(k in o for k in ("kazma", "full", "oracle")):
             raise SystemExit(f"{answers}: an end-to-end run without its full-context and oracle baselines "
@@ -604,7 +615,7 @@ def _longmemeval(folder: Path) -> list[str]:
             "",
         ]
     if parallel.is_file():
-        lines += _parallel_lines(json.loads(parallel.read_text(encoding="utf-8")))
+        lines += _parallel_lines(_result(parallel))
     lines += _longmemeval_dev(folder)
     lines += _w9(folder)
     lines += ["Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py "
@@ -749,31 +760,31 @@ def _w9(folder: Path) -> list[str]:
              "and the nightly merge. The harness's differences: a private store, a fixed \"now\", recorded vectors, "
              "the summaries written at once as after an import, and one reader call instead of a chat turn.", ""]
     w0 = folder / "answers_dev.json"
-    base = json.loads(w0.read_text(encoding="utf-8"))["overall"] if w0.is_file() else {}
+    base = _result(w0)["overall"] if w0.is_file() else {}
     baselines = "; ".join(f"{_W9_CONDITIONS[c]}: {_pct(base[c])}" for c in ("full", "oracle", "bge_top10",
                                                                                   "bm25_top10") if c in base)
     if dev.is_file():
-        lines += _written_run(json.loads(dev.read_text(encoding="utf-8")),
+        lines += _written_run(_result(dev),
                               "**LongMemEval-S, dev 200** (the questions used to choose settings):",
                               {"full": f"dev's baselines on the same reader, W0: {baselines}"} if baselines else {})
     if report.is_file():
-        r = json.loads(report.read_text(encoding="utf-8"))
+        r = _result(report)
         lines += _written_run(r, "**LongMemEval-S, the report split (300 questions never used to choose "
                                  "anything; every look logged in `tests/fixtures/longmemeval/report_looks.json`)**:",
                               {c: "left out for its cost; dev's on the same reader: "
                                   + _pct(base.get(c)) for c in ("full",) if c not in r["conditions"]})
     if LOCOMO.is_file():
-        lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
+        lines += _locomo(_result(LOCOMO))
     if MAB.is_file():
-        lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
+        lines += _mab(_result(MAB))
     if GROUPMEM.is_file():
-        lines += _groupmembench(json.loads(GROUPMEM.read_text(encoding="utf-8")))
+        lines += _groupmembench(_result(GROUPMEM))
     for path in beam_files:
         if path.is_file():
-            lines += _beam(json.loads(path.read_text(encoding="utf-8")))
+            lines += _beam(_result(path))
     lines += _unmeasured_w9()
     if POISON.is_file():
-        lines += _poisoning(json.loads(POISON.read_text(encoding="utf-8")))
+        lines += _poisoning(_result(POISON))
     return lines
 
 
@@ -1235,7 +1246,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        ro = json.loads(retrieval.read_text(encoding="utf-8"))["overall"]
+        ro = _result(retrieval)["overall"]
         sizes = ro.get("sizes") or {}
         lines += [
             "**Finding it, against plain retrieval, at the same size** (no model): Kazma's recall beside the "
@@ -1296,16 +1307,16 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         lines.append("")
     if not main.is_file():
         return lines
-    a = json.loads(main.read_text(encoding="utf-8"))
+    a = _result(main)
     noise_file = folder / "noise_dev.json"
-    noise = json.loads(noise_file.read_text(encoding="utf-8")) if noise_file.is_file() else {}
+    noise = _result(noise_file) if noise_file.is_file() else {}
     flips = (noise.get("conditions") or {})
     agree = _judges_agree(a.get("results") or [])
     o = dict(a["overall"])
     # Kazma's own chat turn (W1c) is asked in a run of its own: its row sits
     # beside the block it reads.
     turn_file = folder / "answers_dev_turn.json"
-    turn = json.loads(turn_file.read_text(encoding="utf-8")) if turn_file.is_file() else None
+    turn = _result(turn_file) if turn_file.is_file() else None
     if turn and turn.get("reader") == a.get("reader") and "kazma_turn" in turn["overall"]:
         o["kazma_turn"] = turn["overall"]["kazma_turn"]
         o.setdefault("prompt_tokens_mean", {})
@@ -1352,7 +1363,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
     for level in ("off", "low", "high"):
         path = main if a.get("reader_reasoning") == level else folder / f"answers_dev_{level}.json"
         if path.is_file():
-            r = json.loads(path.read_text(encoding="utf-8"))
+            r = _result(path)
             ro = r["overall"]
             rows.append(f"| {level} | " + " | ".join(_pct(ro.get(k)) for k in ("kazma", "kazma_whole", "full",
                                                                               "oracle")) + " |")
@@ -1362,7 +1373,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
                   *rows]
     read_file = folder / "model_read.json"
     if read_file.is_file():
-        lines += _judges_read_beside(json.loads(read_file.read_text(encoding="utf-8")), a)
+        lines += _judges_read_beside(_result(read_file), a)
     return lines + [""]
 
 
@@ -1389,7 +1400,7 @@ def _ordinary_turn(path: Path) -> list[str]:
     score counts."""
     if not path.is_file():
         return []
-    m = json.loads(path.read_text(encoding="utf-8"))
+    m = _result(path)
     b, tok, scale = m["benchmark"], m["block_tokens"]["store"], m["block_tokens"].get("scale") or {}
 
     def toks(row: dict) -> str:
@@ -1515,10 +1526,160 @@ def _fidelity(data: dict) -> list[str]:
     return lines
 
 
+# ── The recall fixes plan's runs (docs/plans/MEMORY_RECALL_FIXES_PLAN.md) ────
+#
+# On the Gemini reader and judges. Nothing here is compared with W9's Qwen
+# numbers above (the plan's 2.2 item 1): each run is printed from its own
+# result file, every rate with the questions it is out of, and a file with a
+# rate and no count is refused (the plan's A0).
+
+#: (title, result file, the key its groups are under, the suffix of its rate
+#: keys): printed in this order when the file is committed.
+RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
+    ("LongMemEval-S, dev 200, before the fixes (A1)", LONGMEMEVAL / "answers_dev_a1.json", "types", ""),
+    ("LoCoMo (original answers), before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_a1.json", "categories", "_original"),
+    ("MemoryAgentBench, before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
+    ("BEAM 100K, before the fixes (A1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json",
+     "abilities", ""),
+    ("LongMemEval-S, the report split's one look, after the fixes (D1)", LONGMEMEVAL / "answers_report_d1.json",
+     "types", ""),
+    ("LoCoMo (original answers), after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_d1.json", "categories", "_original"),
+    ("MemoryAgentBench, after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_d1.json", "sets", ""),
+    ("BEAM 100K, after the fixes (D1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_d1.json",
+     "abilities", ""),
+)
+_FIXES_NAMES = {
+    "kazma": "Kazma's recall",
+    "kazma_whole": "The same conversations read whole",
+    "kazma_episodes": "Kazma's recall on the conversations alone",
+    "kazma_turn": "Kazma's own chat turn (its fixed sample)",
+    "full": "The whole history",
+    "oracle": "Only the answering conversations (oracle)",
+    "bge_top10": "bge-m3's 10 nearest",
+    "bm25_top10": "BM25's 10 best",
+    "bge_p50": "bge-m3 at Kazma's median size",
+    "bge_p95": "bge-m3 at Kazma's 95th-percentile size",
+    "bm25_p50": "BM25 at Kazma's median size",
+    "bm25_p95": "BM25 at Kazma's 95th-percentile size",
+}
+_PROXY_NAMES = (("evidence", "evidence shown"), ("every_session", "every answering conversation shown"),
+                ("answer_text", "the answer's text read"))
+
+
+def _fixes_cell(row: dict, c: str, suffix: str, where: str) -> str:
+    """One rate, the second judge's beside it, and the questions it is out of.
+    A rate with no count refuses the page (A0)."""
+    key = f"{c}{suffix}"
+    if row.get(key) is None:
+        return "–"
+    n = row.get(f"{c}_n")
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise SystemExit(f"{where}: {key} is printed with no count of the questions it is out of ({c}_n); "
+                         "run its harness's answer again")
+    cell = f"{_pct(row[key])} (of {n})"
+    second = row.get(f"{key}_judge2")
+    if second is not None:
+        n2 = row.get(f"{key}_judge2_n")
+        if isinstance(n2, bool) or not isinstance(n2, int):
+            raise SystemExit(f"{where}: {key}_judge2 is printed with no count of the second judge's verdicts "
+                             f"({key}_judge2_n); run its harness's answer again")
+        cell += f" / {_pct(second)} (of {n2})"
+    return cell
+
+
+def _fixes_proxies(proxies: dict, where: str) -> list[str]:
+    """The free proxies' table (no model): each retrieval condition, each
+    proxy with the questions it applies to."""
+    conditions = [c for c in _FIXES_NAMES if isinstance(proxies.get(c), dict)]
+    if not conditions:
+        return []
+    lines = ["", "The free proxies, counted on every question with no model:", "",
+             "| Shown by | " + " | ".join(n for _k, n in _PROXY_NAMES) + " |", "|---|---|---|---|"]
+    for c in conditions:
+        cells = []
+        for key, _name in _PROXY_NAMES:
+            rate, n = proxies[c].get(key), proxies[c].get(f"{key}_n")
+            if rate is not None and not isinstance(n, int):
+                raise SystemExit(f"{where}: the proxy {c}.{key} has no count of the questions it applies to")
+            cells.append("does not apply" if not n else f"{_pct(rate)} (of {n})")
+        lines.append(f"| {_FIXES_NAMES[c]} | " + " | ".join(cells) + " |")
+    if proxies.get("kazma_answer_in_shown") is not None:
+        n = proxies.get("kazma_answer_in_shown_n")
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise SystemExit(f"{where}: kazma_answer_in_shown has no count of the questions it applies to")
+        lines.append("")
+        lines.append(f"The answer's text in the memories Kazma's recall showed, read whole: "
+                     f"{_pct(proxies['kazma_answer_in_shown'])} (of {n}); "
+                     "against its block above, the difference is what the block cut.")
+    return lines
+
+
+def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> list[str]:
+    """One run of the recall fixes plan, from its result file."""
+    conditions = [c for c in a.get("conditions") or [] if c in _FIXES_NAMES]
+    conditions += [c for c in a.get("conditions") or [] if c not in conditions]
+    o = a.get("overall") or {}
+    lines = [f"**{title}**: reader {a.get('reader', '')} (reasoning: {a.get('reader_reasoning', '')}), "
+             f"judge {a.get('judge', '') or 'none (the benchmark scores by its own match)'}"
+             + (f", second judge {a['judge2']}" if a.get("judge2") else "") + ".", "",
+             "| Question | " + " | ".join(_FIXES_NAMES.get(c, c) for c in conditions) + " |",
+             "|---|" + "---|" * len(conditions)]
+    for name, row in sorted((a.get(groups) or {}).items()):
+        if isinstance(row, dict):
+            lines.append(f"| {str(name).replace('_', ' ')} ({row.get('n', 0)}) | "
+                         + " | ".join(_fixes_cell(row, c, suffix, where) for c in conditions) + " |")
+    lines.append(f"| **All ({o.get('n', 0)})** | "
+                 + " | ".join(f"**{_fixes_cell(o, c, suffix, where)}**" for c in conditions) + " |")
+    budgets = a.get("size_budgets") or {}
+    if budgets:
+        lines += ["", f"Kazma's block over these questions: {budgets.get('p50', 0):,} tokens median, "
+                      f"{budgets.get('p95', 0):,} at the 95th percentile. The columns at Kazma's size read each "
+                      "plain method's nearest memories whole while they fit that many tokens."]
+    tokens = a.get("prompt_tokens_mean") or o.get("prompt_tokens_mean") or {}
+    if tokens:
+        lines.append("Tokens sent a question: " + "; ".join(
+            f"{_FIXES_NAMES.get(c, c)} {int(tokens[c]):,}" for c in conditions if c in tokens) + ".")
+    turn = a.get("turn") or {}
+    if turn:
+        lines.append(f"Kazma's own turn: {turn.get('n', 0)} questions of the fixed sample, "
+                     f"{turn.get('calls_mean', 0)} model calls and {turn.get('tool_requests_mean', 0)} tool "
+                     f"requests a question, {turn.get('seconds_p50', 0)} s median.")
+    agree = a.get("judges_agree")
+    agree, agree_n = (agree.get("overall"), agree.get("n")) if isinstance(agree, dict) else (agree, a.get("judges_agree_n"))
+    if agree is not None:
+        if isinstance(agree_n, bool) or not isinstance(agree_n, int):
+            raise SystemExit(f"{where}: judges_agree is printed with no count of the answers both judges judged")
+        lines.append(f"The two judges agree on {_pct(agree)} of the {agree_n:,} answers both judged.")
+    lines += _fixes_proxies(a.get("proxies") or {}, where)
+    return [*lines, ""]
+
+
+def _recall_fixes() -> list[str]:
+    """The recall fixes plan's runs, each from its committed result file."""
+    present = [(title, path, groups, suffix) for title, path, groups, suffix in RECALL_FIXES_RUNS if path.is_file()]
+    if not present:
+        return []
+    lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
+             "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
+             "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
+             "read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this "
+             "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
+             "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
+             "third-party price lists, not the billed amount.", ""]
+    for title, path, groups, suffix in present:
+        lines += _fixes_run(title, _result(path), groups, suffix,
+                            str(path.relative_to(ROOT)))
+    return lines
+
+
 def render() -> str:
-    memory = json.loads(MEMORY.read_text(encoding="utf-8"))
-    knowledge = json.loads(KNOWLEDGE.read_text(encoding="utf-8"))
-    fidelity = json.loads(FIDELITY.read_text(encoding="utf-8"))
+    memory = _result(MEMORY)
+    knowledge = _result(KNOWLEDGE)
+    fidelity = _result(FIDELITY)
     lines = [
         "---",
         "title: Benchmarks",
@@ -1540,7 +1701,7 @@ def render() -> str:
         "public benchmark here, LongMemEval, carries its own baselines on the same reader.",
         "",
     ]
-    lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL)
+    lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL) + _recall_fixes()
               + _knowledge(knowledge) + _fidelity(fidelity))
     return "\n".join(lines).rstrip() + "\n"
 

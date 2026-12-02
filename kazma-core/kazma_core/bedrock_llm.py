@@ -69,6 +69,10 @@ _MODEL_COSTS: dict[str, tuple[float, float]] = {
 class BedrockProvider(LLMProvider):
     """AWS Bedrock client via the Converse API (SigV4-signed via boto3)."""
 
+    #: No reasoning switch: the Converse request carries none, so a call's
+    #: level (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
+
     def __init__(
         self,
         config: LLMConfig | None = None,
@@ -97,24 +101,52 @@ class BedrockProvider(LLMProvider):
         if len(self._credentials) == 1 and "aws_session_token" in self._credentials:
             self._credentials = {}  # a token alone is no credential
         self._client = None
+        # A call made in a background bound's own clients, by its read bound.
+        self._bounded: dict[float, Any] = {}
         logger.info("BedrockProvider initialized: model=%s region=%s",
                     self.config.model, self._region)
 
     def _get_client(self):
-        """Lazily build a boto3 bedrock-runtime client. Returns None on error."""
-        if self._client is not None:
+        """Lazily build a boto3 bedrock-runtime client. Returns None on error.
+
+        boto3 sets its read timeout per client, not per request: a call made
+        in a background bound (``call_bounds``, the recall fixes plan's B1)
+        gets a client of its own whose read timeout is that bound, kept per
+        bound. A person's call keeps the client it always had."""
+        from kazma_core.call_bounds import CONNECT_S, current_bound
+
+        bound = current_bound()
+        if bound is not None and bound.timeout_s is None:
+            bound = None  # a caller waits: the client it always had
+        if bound is None and self._client is not None:
             return self._client
+        if bound is not None and bound.timeout_s in self._bounded:
+            return self._bounded[bound.timeout_s]
         try:
             import boto3  # type: ignore
         except ImportError:
             logger.error("[Bedrock] boto3 not installed. Run: pip install boto3")
             return None
         try:
-            self._client = boto3.client(_SERVICE, region_name=self._region, **self._credentials)
+            if bound is None:
+                self._client = boto3.client(_SERVICE, region_name=self._region, **self._credentials)
+                return self._client
+            from botocore.config import Config  # type: ignore
+
+            # The bound only lengthens a wait (a configured timeout longer than
+            # it is kept), and one attempt: botocore retries a read timeout
+            # by default, which would multiply the bound (the review of B1).
+            client = boto3.client(
+                _SERVICE, region_name=self._region,
+                config=Config(read_timeout=max(float(bound.timeout_s), float(self.config.timeout)),
+                              connect_timeout=CONNECT_S, retries={"total_max_attempts": 1, "mode": "standard"}),
+                **self._credentials,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.error("[Bedrock] could not create boto3 client: %s", exc)
             return None
-        return self._client
+        self._bounded[bound.timeout_s] = client
+        return client
 
     # ── Format translation (OpenAI → Bedrock Converse) ───────────────
 
@@ -526,6 +558,7 @@ class BedrockProvider(LLMProvider):
     async def close(self) -> None:
         # boto3 clients hold no asyncio resources.
         self._client = None
+        self._bounded = {}
 
 
 def _safe_json(s: str) -> dict[str, Any]:

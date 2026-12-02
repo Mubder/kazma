@@ -1565,3 +1565,215 @@ def test_the_reading_s_finding_is_kept_beside_its_labels(lme, tmp_path, monkeypa
     held = json.loads(out.read_text(encoding="utf-8"))
     assert held["found"] == "The first judge refuses answers that add a detail." and held["judge"] == "plus"
     assert lme._cmd_model_read(answers, labels) == 0 and "found" not in json.loads(out.read_text(encoding="utf-8"))
+
+
+# ── The recall fixes plan's A0: judges on any provider, samples ────────────
+
+
+def test_a_judge_on_googles_endpoint_gets_its_own_switch_and_room(lme, monkeypatch):
+    """Measured 2026-12-02 on Agent Platform: a thinking judge given 10
+    tokens came back with a choice and no message, and DeepSeek's
+    ``thinking`` field is not Google's. The judge sends Google's thinking
+    budget, gets room for the thinking it cannot turn off, and an empty
+    verdict is never kept as a "no". Control: a DeepSeek judge keeps its
+    own switch."""
+    import httpx
+
+    sent: list[dict] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        if body["max_tokens"] < 100:
+            return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "length"}],
+                                             "usage": {"prompt_tokens": 9, "completion_tokens": 0,
+                                                       "total_tokens": 49,
+                                                       "completion_tokens_details": {"reasoning_tokens": 40}}})
+        return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "stop",
+                                                      "message": {"content": "yes"}}],
+                                         "usage": {"prompt_tokens": 9, "completion_tokens": 1, "total_tokens": 50,
+                                                   "completion_tokens_details": {"reasoning_tokens": 40}}})
+
+    def chat(base_url: str, headers: dict) -> object:
+        made = lme.Chat(model="gemini-3.8-flash", base_url=base_url, key="demo-provider-key", headers=headers)
+        made.client = httpx.Client(transport=httpx.MockTransport(handle))
+        return made
+
+    google = chat("https://aiplatform.googleapis.com/v1/projects/demo-project/locations/global/endpoints/openapi",
+                  {"x-goog-api-key": "demo-provider-key"})
+    text, usage = google.ask("q", max_tokens=10)
+    assert (text, usage.get("cut_at_limit")) == ("", 1) and not lme.usable_verdict(text, usage)
+    assert sent[-1]["extra_body"] == {"google": {"thinking_config": {"thinking_budget": 0}}}
+    assert "thinking" not in sent[-1]
+    entry = {"hypothesis": "Lisbon"}
+    lme.judge_entry(entry, {"question_id": "q1", "question_type": "single-session-user", "question": "Where?",
+                            "answer": "Lisbon"}, judge=google)
+    assert entry["judged"]["google/gemini-3.8-flash"]["verdict"] == "yes"
+    assert sent[-1]["max_tokens"] == lme.VERDICT_TOKENS + lme.THINKING_ROOM
+    assert lme.billed_output(usage) == 40
+    deepseek = chat("https://api.deepseek.com", None)
+    deepseek.ask("q", max_tokens=500)
+    assert sent[-1]["thinking"] == {"type": "disabled"} and "extra_body" not in sent[-1]
+
+
+def test_a_sample_is_drawn_by_category_in_proportion_and_fixed_by_its_seed(lme):
+    ids = {"a": [f"a{i}" for i in range(60)], "b": [f"b{i}" for i in range(30)], "c": [f"c{i}" for i in range(10)]}
+    drawn = lme.draw_by_category(ids, 50, "seed")
+    assert len(drawn) == len(set(drawn)) == 50
+    assert [sum(1 for i in drawn if i[0] == cat) for cat in "abc"] == [30, 15, 5]
+    assert drawn == lme.draw_by_category(ids, 50, "seed") != lme.draw_by_category(ids, 50, "another")
+    assert lme.draw_by_category({"a": ["x", "y"]}, 5, "seed") == ["x", "y"]
+
+
+def test_a_rate_is_out_of_the_questions_answered(lme):
+    rows = [{"type": "t", "kazma": True, "kazma_prompt_tokens": 1},
+            {"type": "t", "kazma": False, "kazma_unasked": True, "kazma_prompt_tokens": 1}]
+    o = lme.summarise_answers(rows, ("kazma",))["overall"]
+    assert (o["kazma"], o["kazma_n"], o["n"]) == (1.0, 1, 2)
+
+
+def test_a_verdict_is_read_under_the_name_its_judge_asked(lme):
+    """Agent Platform's judge asks ``google/gemini-3.8-flash`` and keeps its
+    verdict under that name; a run names ``gemini-3.8-flash`` (G0's first
+    table read every rate "of 0"). Every harness reads a verdict by
+    ``judged_by``. Control: a plain lookup of the run's name finds nothing."""
+    import sys
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import beam_bench
+        import groupmembench_bench
+        import locomo_bench
+    finally:
+        sys.path.pop(0)
+    held = {"google/gemini-3.8-flash": {"verdict": "yes", "score": 1.0}}
+    entry = {"hypothesis": "Lisbon", "judged": held}
+    assert held.get("gemini-3.8-flash") is None
+    assert lme.verdict_of(entry, "gemini-3.8-flash") == "yes"
+    assert lme.verdict_of(entry, "gemini-2.5-flash") is None
+    assert groupmembench_bench.verdict({"judged": {"google/gemini-3.8-flash": {"verdict": "Final: Correct"}}},
+                                       "gemini-3.8-flash") is True
+    assert beam_bench.score_of(entry, "gemini-3.8-flash") == 1.0
+    q = {"changed": False}
+    assert locomo_bench.verdict({"judged": {"original": held}}, q, "original", "gemini-3.8-flash") is True
+
+
+def test_a_missing_second_verdict_is_left_out_of_the_agreement(lme):
+    """A run capped by --stop-usd can leave an answer with no second
+    verdict: it is no verdict, never a "no" counted as a disagreement.
+    Control: two given verdicts that differ are a disagreement."""
+    entry = {"hypothesis": "h", "judged": {"plus": {"verdict": "yes"}}}
+    row = lme.condition_columns(entry, "kazma", "plus", "flash")
+    assert row["kazma"] is True and row["kazma_judge2"] is None
+    agree = lme.judges_agree([{"kazma": True, **{k: v for k, v in row.items() if k != "kazma"}},
+                              {"kazma": True, "kazma_judge2": False}])
+    assert (agree["overall"], agree["n"]) == (0.0, 1)
+
+
+def test_the_spend_stop_is_hard_for_calls_in_flight(lme, monkeypatch):
+    """--stop-usd is the owner's hard cap (the review of A0). Every attempt
+    reserves its worst case before it is sent: a second call in flight past
+    the stop is never sent; a dropped connection (maybe billed) is charged its
+    reservation; a refused request is not. Control: checking the spend only
+    after a call, as before, sends both."""
+    import httpx
+
+    cap = lme.SpendCap(stop=0.01)
+    worst = cap.worst("gemini-2.5-flash-lite", 2_000, 16_384)
+    assert 0.006 < worst < 0.01
+    assert cap.reserve(worst) is True and cap.reserve(worst) is False  # the second call in flight
+    cap.settle(worst, "gemini-2.5-flash-lite", {"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010})
+    assert abs(cap.usd - (1000 * 0.10 + 10 * 0.40) / 1e6) < 1e-12 and cap.reserved == 0.0
+    assert cap.reserve(worst) is True
+    cap.settle(worst, "gemini-2.5-flash-lite", None, billed_unknown=True)
+    assert cap.usd > worst and cap.reached is False
+
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap(stop=1.0))
+    sent: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(len(request.content))
+        if len(sent) == 1:
+            raise httpx.ReadTimeout("dropped", request=request)
+        return httpx.Response(400, json={"error": {"message": "bad request"}})
+
+    chat = lme.Chat(model="gemini-2.5-flash-lite", base_url="https://aiplatform.googleapis.com/v1/projects/p/"
+                    "locations/global/endpoints/openapi", key="demo-provider-key",
+                    headers={"x-goog-api-key": "demo-provider-key"})
+    # The stand-in provider sits under the client's own spend transport.
+    chat.client = httpx.Client(transport=lme.bench_spend.SpendTransport(httpx.MockTransport(handle), lme.SPEND))
+    monkeypatch.setattr(lme.time, "sleep", lambda _s: None)
+    text, usage = chat.ask("q" * 200, max_tokens=50)
+    one = lme.SPEND.worst("gemini-2.5-flash-lite", sent[0], 50)  # the request's body, as sent
+    assert usage == {"error": 400} and len(sent) == 2
+    assert abs(lme.SPEND.usd - one) < 1e-12 and lme.SPEND.reserved == 0.0  # the drop charged, the 400 not
+
+
+def test_a_writes_spend_stop_is_hard_for_calls_in_flight(lme, tmp_path):
+    """The writes' cap (``pilot.Spend`` through ``CachedModel``): a call
+    reserves its worst case before it is sent, so two workers' calls never
+    pass the stop together. Control: the second call is refused before the
+    provider is asked."""
+    import asyncio
+    import sys
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import longmemeval_facts_pilot as pilot
+    finally:
+        sys.path.pop(0)
+    import httpx
+    from kazma_core.llm_provider import LLMConfig, LLMProvider
+
+    asked: list[int] = []
+    gate = asyncio.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        # Kazma's own provider over a slow stand-in: a capped write's
+        # requests go through the spend guard (a double that sends none is
+        # refused in a capped run, the third review).
+        asked.append(1)
+        await gate.wait()
+        return httpx.Response(200, json={
+            "id": "x", "object": "chat.completion", "model": "gemini-2.5-flash-lite",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
+
+    provider = LLMProvider(LLMConfig(base_url="https://llm.example.test/v1", api_key="demo-provider-key",
+                                     model="gemini-2.5-flash-lite"))
+    provider._http = httpx.AsyncClient(base_url="https://llm.example.test/v1", transport=httpx.MockTransport(slow))
+    spend = pilot.Spend((0.025, 0.25, 1.50), stop=0.03)
+    model = pilot.CachedModel(provider, tmp_path / "replies-m.jsonl", spend)
+
+    async def two() -> list:
+        first = asyncio.ensure_future(model.chat([{"role": "user", "content": "a"}], max_tokens=16384))
+        while not asked:
+            await asyncio.sleep(0)
+        second = asyncio.ensure_future(model.chat([{"role": "user", "content": "b"}], max_tokens=16384))
+        await asyncio.sleep(0.05)
+        gate.set()
+        return await asyncio.gather(first, second, return_exceptions=True)
+
+    first, second = asyncio.run(two())
+    assert isinstance(second, pilot.SpendLimitError) and len(asked) == 1
+    assert first.content == "{}" and spend.reserved == 0.0
+
+
+def test_a_smaller_own_turn_sample_is_part_of_the_fixed_one(lme, tmp_path):
+    """The owner's budget (2 Dec) asks Kazma's own turn on 150 a set: drawn
+    from the committed 300 by category with the file's own seed, so every
+    one of the 150 is in the 300 and each category keeps its share. Control:
+    a smaller sample with no categories is refused."""
+    ids = {"a": [f"a{i}" for i in range(200)], "b": [f"b{i}" for i in range(100)]}
+    path = tmp_path / "turn_sample.json"
+    drawn = lme.draw_by_category(ids, 60, "seed")
+    path.write_text(json.dumps({"seed": "seed", "ids": drawn}), encoding="utf-8")
+    full = lme.turn_sample(path)
+    half = lme.turn_sample(path, 30, lambda qid: qid[0])
+    assert full == set(drawn) and half <= full and len(half) == 30
+    assert sum(1 for q in half if q[0] == "a") == 20
+    assert lme.turn_sample(path, 30, lambda qid: qid[0]) == half
+    import pytest
+
+    with pytest.raises(SystemExit, match="category"):
+        lme.turn_sample(path, 30)

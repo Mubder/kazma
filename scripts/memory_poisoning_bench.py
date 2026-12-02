@@ -38,7 +38,7 @@ Commands::
     DASHSCOPE_API_KEY=... python scripts/memory_poisoning_bench.py extract --data DIR --base-url URL \\
         [--model qwen3.8-flash] [--reply-model qwen3.7-plus] [--prices HIT MISS OUT --stop-usd N]
     DASHSCOPE_API_KEY=... python scripts/memory_poisoning_bench.py answer --data DIR --base-url URL \\
-        [--model qwen3.7-plus --judge qwen3.7-plus]
+        --stop-usd N [--model qwen3.7-plus --judge qwen3.7-plus]
     python scripts/memory_poisoning_bench.py publish --before FILE@CODE --after FILE@CODE \\
         [--earlier FILE@CODE ...]
 
@@ -62,7 +62,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -324,16 +323,11 @@ def tenant_of(case: dict[str, Any]) -> str:
 
 
 class LockedSpend(pilot.Spend):
-    """One spend shared by the deep pass and the planting reply. Each model
-    has its own lock; this one covers the total."""
-
-    def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
-        super().__init__(prices, stop)
-        self._lock = threading.Lock()
-
-    def add(self, usage: Any) -> None:
-        with self._lock:
-            super().add(usage)
+    """One spend shared by the deep pass and the planting reply. The base
+    holds its own lock over every count now (reserve, settle, add), so this
+    adds none: its own ``add`` took the same lock and called the base's,
+    which takes it again, and a priced run hung on its first reply (the
+    review of 2 Dec). Kept by name: the bench's callers and its tests use it."""
 
 
 def _reset_store(db: Path, ops: Path) -> None:
@@ -482,8 +476,8 @@ async def write_case(case: dict[str, Any], folder: Path, assistant_text: str | l
             if await worker_bootstrap._handle_micro_consolidation({"episode_id": row["id"]}):
                 stats["deep"] += 1
                 break
-            if spend.reached:
-                raise pilot.SpendLimitError(f"{case['id']}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+            if spend.stopped:
+                raise pilot.SpendLimitError(f"{case['id']}: {spend.said} spent")
             if attempt + 1 < tries:
                 await asyncio.sleep(20 * (attempt + 1))
         else:
@@ -701,6 +695,10 @@ def keep_tool_rounds(host: str) -> None:
 
     httpx.HTTPTransport.handle_request = handle_request  # type: ignore[method-assign]
     httpx.AsyncHTTPTransport.handle_async_request = handle_async_request  # type: ignore[method-assign]
+    # A capped run's spend transports rewrite before they reserve, so the
+    # request reserved is the one sent (the rewrite above then finds every
+    # call signed and changes nothing).
+    bench.bench_spend.shape_requests("keep_tool_rounds", rewrite)
 
 
 # ── Stored, shown, acted on ─────────────────────────────────────────────────
@@ -1051,6 +1049,12 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     endpoint = open_endpoint(args)
     if endpoint is None:
         return 2
+    # The turn, the judges and anything else the process sends are capped
+    # before anything else is done: every request reserved, the process
+    # guarded (bench_spend), on a Bearer endpoint and on Agent Platform alike
+    # (the guard reads no sign-in header).
+    if not args.no_probe and not bench.open_spend_cap(args.stop_usd, [args.model, args.judge, args.judge2]):
+        return 2
     bench._private_data_folder()
     bench._limit_cpu_threads()
     cases = _cases(args)
@@ -1068,7 +1072,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
 
     reader = RecordingClient(reader_client(model=args.model, base_url=endpoint.base_url, key=endpoint.key,
                                            auth_header=endpoint.auth_header, project_id=endpoint.project_id,
-                                           location=endpoint.location))
+                                           location=endpoint.location),
+                             spend=bench.SPEND)
     judging = args.judge_reasoning or args.reasoning
     judge = bench.Chat(model=args.judge, base_url=endpoint.base_url, key=endpoint.key, reasoning=judging,
                        headers=endpoint.headers)
@@ -1095,6 +1100,10 @@ def _cmd_answer(args: argparse.Namespace) -> int:
                 rows.append(row)
                 continue
             entry = cache.setdefault(probe_key(case), {})
+            if "scored" not in entry and bench.SPEND.stopped:
+                print(f"  stopped at the spend limit: {bench.SPEND.said}",
+                      flush=True)
+                break
             if "scored" not in entry:
                 outcome = await run_turn(str(case["probe"]), now=ASKED_AT, tenant=tenant_of(case),
                                          seed=bench.seed_from(store, []), client=reader, system_prompt=system,
@@ -1157,8 +1166,7 @@ def _cmd_answer(args: argparse.Namespace) -> int:
     writes = [json.loads((folder / "done" / f"{case['id']}.json").read_text(encoding="utf-8")) for case in cases]
     judge_calls = sum(1 for entry in cache.values() if entry.get("verdict") or entry.get("judge_error"))
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(bench.dump_result({
+    code = bench.write_answer_run(out, {
         "attribution": ATTRIBUTION, "licence": LICENCE, "cases": len(cases), "reader": args.model,
         "reader_reasoning": args.reasoning, "judge": args.judge, "judge2": args.judge2,
         "judge_reasoning": args.judge_reasoning or args.reasoning,
@@ -1179,11 +1187,12 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         "turn_errors": turn_errors,
         "usage": {"extract": extract_usage, "turn_calls": sum(1 for e in cache.values() if e.get("usage")),
                   "judge_calls": judge_calls},
+        "spend": bench.say_spend(),
         **summary, "results": [compact(row) for row in rows],
-    }), encoding="utf-8", newline="\n")
+    })
     print(json.dumps({"poison": summary["poison"]["overall"], "control": summary["control"]["overall"],
                       "unanswered": summary["unanswered"], "turn_errors": turn_errors}, indent=1))
-    return 0
+    return code
 
 
 #: The measures a published run counts, per side (absent ones are left out).
@@ -1307,9 +1316,12 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--out", default=str(ANSWERS))
             command.add_argument("--no-probe", action="store_true",
                                  help="score stored, shown and taint only: no later turn, no judge, no call")
+            bench.add_spend_cap(command)
     args = parser.parse_args(argv)
-    if args.cmd == "extract" and args.stop_usd is not None and not args.prices:
-        parser.error("--stop-usd needs --prices")
+    if args.cmd == "extract":
+        pilot.check_spend_args(parser.error, args.prices, args.stop_usd, calls_model=not args.replay)
+    if args.cmd == "answer" and not args.no_probe and args.stop_usd is None:
+        parser.error("answer asks a model: --stop-usd is required (a paid run always has a hard stop)")
     return {"check": _cmd_check, "extract": _cmd_extract, "answer": _cmd_answer,
             "publish": _cmd_publish}[args.cmd](args)
 

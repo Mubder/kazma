@@ -34,6 +34,20 @@ from kazma_core.agent import AgentConfig, KazmaAgent
 
 
 @pytest.fixture(autouse=True)
+def _bench_spend_guard_undone():
+    """A capped benchmark run guards the whole process
+    (``scripts/bench_spend.py``: httpx's own transports refuse what no spend
+    transport reserved, and Hugging Face is read offline). A test that opens
+    one never leaves it on for the next."""
+    import sys
+
+    yield
+    guard = sys.modules.get("bench_spend")
+    if guard is not None:
+        guard.unguard_process()
+
+
+@pytest.fixture(autouse=True)
 def _init_model_registry(tmp_path):
     """Initialize the ModelRegistry singleton for tests that create KazmaAgent."""
     from kazma_core.config_store import ConfigStore

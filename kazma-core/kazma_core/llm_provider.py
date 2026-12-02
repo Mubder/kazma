@@ -51,8 +51,9 @@ logger = logging.getLogger(__name__)
 #: ``"off"`` is the other value: thinking turned off.
 REASONING_EFFORTS = ("low", "high", "max")
 #: The body fields a reasoning switch adds: DeepSeek's ``thinking`` and
-#: ``reasoning_effort``, Qwen's ``enable_thinking``.
-_REASONING_FIELDS = ("thinking", "reasoning_effort", "enable_thinking")
+#: ``reasoning_effort``, Qwen's ``enable_thinking``, Google's
+#: ``reasoning_effort`` and ``extra_body`` (its thinking budget).
+_REASONING_FIELDS = ("thinking", "reasoning_effort", "enable_thinking", "extra_body")
 
 
 def is_deepseek_api(base_url: str) -> bool:
@@ -111,6 +112,32 @@ def _with_qwen_cache_marker(messages: list[dict[str, Any]], *, model: str,
         return messages
     marked = {**first, "content": [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]}
     return [marked, *messages[1:]]
+
+
+def _is_google_api(base_url: str) -> bool:
+    """True for Google's OpenAI-compatible endpoints: Agent Platform (Vertex
+    AI, ``aiplatform.googleapis.com`` and its regions) and AI Studio
+    (``generativelanguage.googleapis.com``)."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(str(base_url or "")).hostname or "").lower()
+    return (host == "aiplatform.googleapis.com" or host.endswith("-aiplatform.googleapis.com")
+            or host == "generativelanguage.googleapis.com")
+
+
+def _google_thinking(reasoning: str) -> dict[str, Any]:
+    """The body fields that ask a Gemini model on Google's OpenAI-compatible
+    endpoint for *reasoning* (the recall fixes plan's B1b, measured on Agent
+    Platform 2026-12-02): an effort is ``reasoning_effort`` (``low``,
+    ``high``, ``max``); ``off`` is a thinking budget of 0, which the 2.5
+    models and gemini-3.1-flash-lite honour and gemini-3.8-flash takes as its
+    lowest level (it refuses ``minimal`` and has no off). Google refuses
+    ``reasoning_effort: none``."""
+    if reasoning == "off":
+        return {"extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}}
+    if reasoning in REASONING_EFFORTS:
+        return {"reasoning_effort": reasoning}
+    return {}
 
 
 def _is_openai_api(base_url: str) -> bool:
@@ -732,6 +759,14 @@ class LLMProvider:
     - Any OpenAI-compatible API
     """
 
+    #: This style sends a call's reasoning level where its endpoint has a
+    #: switch Kazma knows (DeepSeek, Qwen, Google: ``_chat_payload``); a
+    #: background call's level comes from its work (``call_bounds``, the
+    #: recall fixes plan's B1b). A style with no switch says False, and the
+    #: gate holds every style to what it says
+    #: (``tests/test_background_call_bounds.py``).
+    reasoning_switch: bool = True
+
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig()
         # Safety net: normalize base_url even if LLMConfig.__post_init__ was bypassed
@@ -1081,11 +1116,16 @@ class LLMProvider:
             headers = {"Content-Type": "application/json", **_attribution_headers(base)}
             apply_auth_headers(headers, scheme, safe_key)
             add_row_headers(headers, self.config.extra_headers, scheme)
+            from kazma_core.call_bounds import bound_request
+
             self._http = httpx.AsyncClient(
                 base_url=base,
                 headers=headers,
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=await _shared_ssl_context(),
+                # A background call's own bound on each request it sends
+                # (call_bounds, the recall fixes plan's B1).
+                event_hooks={"request": [bound_request]},
             )
             self._baked_auth = self._auth_marker(safe_key)
         else:
@@ -1938,7 +1978,14 @@ class LLMProvider:
         response_format: dict[str, Any] | None = None,
         reasoning: str | None = None,
     ) -> dict[str, Any]:
-        """Build the OpenAI-compatible request body (hoist applied)."""
+        """Build the OpenAI-compatible request body (hoist applied).
+
+        *reasoning* left unset is the level of the background work this call
+        is made for (``call_bounds.call_reasoning``): none for a person's
+        call, so a turn's body is as it was."""
+        from kazma_core.call_bounds import call_reasoning
+
+        reasoning = call_reasoning(reasoning)
         wired = LLMProvider._strip_routing_prefix(
             model or self.config.model, self.config.base_url
         )
@@ -1983,6 +2030,10 @@ class LLMProvider:
             # field; its default is "high"): the chat's own level, chosen in
             # Settings (``agent/chat_reasoning.py``).
             payload["reasoning_effort"] = reasoning
+        elif reasoning is not None and _is_google_api(str(self.config.base_url or "")):
+            # Gemini's own thinking setting on Google's compatible endpoint
+            # (B1b): the deep pass's level, when it is not the model's own.
+            payload.update(_google_thinking(reasoning))
         return payload
 
     def _is_deepseek_endpoint(self) -> bool:

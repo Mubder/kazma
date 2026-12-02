@@ -541,11 +541,19 @@ def main(argv: list[str] | None = None) -> int:
     lme.add_argument("--out", type=Path)
     lme.add_argument("--variants", default=",".join(VARIANTS))
     lme.add_argument("--answer", metavar="MODEL", help="also answer each block with this DeepSeek model and judge it")
+    lme.add_argument("--stop-usd", type=float, default=None,
+                     help="with --answer: the hard stop at list prices (required: longmemeval_bench.open_spend_cap)")
     args = parser.parse_args(argv)
     names = [v.strip() for v in args.variants.split(",") if v.strip()]
     unknown = [v for v in names if v not in VARIANTS]
     if unknown:
         parser.error(f"unknown variants: {unknown}")
+    if args.cmd != "main" and args.answer:
+        # Answering calls a model: capped like every bench (the third review).
+        bench = _load_lme()
+
+        if not bench.open_spend_cap(args.stop_usd, [args.answer]):
+            return 2
     report = (_cmd_main(names) if args.cmd == "main"
               else _cmd_longmemeval(args.data, names, answer_with=args.answer))
     text = json.dumps(report, indent=1, ensure_ascii=False)

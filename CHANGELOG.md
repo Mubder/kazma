@@ -1,5 +1,109 @@
 # CHANGELOG
 
+## A paid benchmark run never sends past its stop (2026-12-03)
+
+- Every request a priced benchmark client sends reserves its worst case
+  first, the provider's own resends and retries included, and settles to
+  its own usage. Kazma's own turn on LongMemEval is capped and counted (the
+  dev run's turns had gone uncounted). A run stops at the first request
+  its stop refuses, instead of retrying and counting the question failed.
+- A 200 with no usage, a 5xx and a timeout after sending are charged; a
+  priced poisoning run no longer hangs; Bedrock's bounded client makes one
+  attempt in all; a second verdict never given is not read as a "no".
+- `--prices` needs `--stop-usd` on every benchmark script.
+- A capped run fails closed: a model it cannot price is never sent, and no
+  client built after the cap can send past it (one guard on the whole
+  process). A run its stop ended is written apart as `*_stopped.json`,
+  exits 3, and is refused by the benchmarks page. A request that cost more
+  than its reservation stops the run.
+- Every benchmark command that calls a model needs `--stop-usd`, and each
+  request is priced at its own model's list price (`--prices` can only
+  raise one). A local gateway is refused whatever its path; a refused hub
+  check no longer stops a run.
+- The real-use run (`memory_real_use.py`) caps the private Kazma's own
+  model calls: each goes through a spend proxy in the run and is reserved
+  before it is sent, the private install's ledger is checked against it
+  (a gap stops the run), and past `--stop-usd` the private install's whole
+  process tree is stopped. Every stop, the judge's included, is said and
+  exits 3.
+- The private install reaches nothing but this machine (every connection
+  and name lookup elsewhere is refused, whatever client makes it), reads no
+  sign-in or proxy of this machine's, and a stop is killed by its own
+  process tree, never by a process id looked up again. A run that ends any
+  other way, Ctrl-C included, still writes what it spent.
+- On this machine, too, the private install reaches only the run's spend
+  proxy, its own port and its own sockets: a local relay (a debugging
+  proxy, a LiteLLM gateway) holding its own key is refused, and no
+  registry proxy or gateway is read.
+- A turn that replays an Anthropic or Bedrock tool call (a read_url's
+  address among its arguments) is no longer refused as a file the provider
+  fetches; a Gemini tool answer's own file still is. What the private
+  install's fence refused is counted in the run's report.
+- A benchmark request that asks for several answers, names its output
+  limit another way, or has the provider fetch a file by address is
+  reserved for all of it, or refused.
+- The poisoning bench on Google Agent Platform (`--provider vertex-key`)
+  is held the same way: its answer run needs `--stop-usd`, an unpriced
+  model is refused before a case is read, and each request is reserved as
+  it is sent, its tool rounds' signatures included.
+
+## The background bound's review fixes (2026-12-03)
+
+- A swarm task's lesson step runs before the task's result returns, so it
+  keeps the client's own 60 s again; only the chat's lesson refiner, which
+  nobody waits on, gets the 300 s background bound.
+- The bound only ever lengthens a wait: a longer configured timeout is
+  kept. Bedrock's bounded client makes one attempt, so a bounded call is
+  not retried five times.
+- An output count that is missing, not a number or negative is counted as
+  missing usage again in X's model selection, never as zero.
+- The benchmarks' `--stop-usd` is a hard stop: each call reserves its worst
+  case before it is sent. The page prints each judge's rate with its own
+  count, and the judges' agreement leaves out a verdict that was never given.
+
+## The outside benchmarks say what each number rests on (2026-12-02)
+
+- LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer
+  runs ask each plain retrieval method at Kazma's own size too: its
+  nearest memories read whole while they fit Kazma's block at its median
+  and its 95th percentile. W9 read the baselines at three to seven times
+  Kazma's tokens, so no gap could say how much of it was size.
+- Every answer row carries the free proxies, with no model: an evidence
+  memory shown, every answering conversation shown, the answer's text read.
+  Each harness writes them alone with `proxies`.
+- Kazma's own chat turn runs on LoCoMo, MemoryAgentBench and BEAM 100K, on a
+  fixed sample of 300 questions each, drawn by category before any run.
+- A judge works on any provider the bench reaches: Google's endpoint gets
+  its own thinking setting and room for thinking it cannot turn off, and an
+  empty verdict is asked again instead of being kept as a "no". Every answer
+  run takes `--stop-usd` at list prices.
+- The benchmarks page has a section for the recall fixes' runs that prints
+  each rate with the questions it is out of, and refuses a rate without one.
+
+## Memory's background model calls are not cut at a person's 60 seconds (2026-12-02)
+
+- Every client bounded every call at 60 s. Memory's own calls (the deep
+  pass, the weekly summaries and roll-ups, the lesson refiner, the V1
+  backfill) are not streamed, so on a thinking model 60 s covered all of the
+  thinking, and the turns with the most in them lost their facts: W9 lost
+  250 of MemoryAgentBench's 1,461 chunks' deep passes, and GroupMemBench
+  crawled at about 230 messages an hour on timeouts. One table
+  (`kazma_core/call_bounds.py`) now gives each kind of background work its
+  bound, 300 s (16,384 tokens at 55 a second), and every client style
+  applies it to the request it sends. A call a person waits on keeps 60 s.
+- The same table carries the deep pass's reasoning level, and Google's
+  endpoint gets its own thinking setting. It stays at the model's own
+  default until the recall fixes plan's B1b measures a lower one.
+
+## Gemini's thinking is counted and billed (2026-12-02)
+
+- Google's endpoint reports a thinking model's reasoning beside its
+  completion, and bills it as output. Kazma counted the completion alone,
+  so every Gemini call's cost, ledger row and token budget left the
+  thinking out (gemini-3.8-flash thinks on every call). The one reading of
+  a call's tokens now counts it, and every place that summed the
+  completion itself asks that reading.
+
 ## Memory poisoning (2026-12-02)
 
 - **Security: memory poisoning fixed.** Text Kazma read from outside (web

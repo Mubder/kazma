@@ -1058,3 +1058,47 @@ day later.
 5. **Spend.** On these Gemini models the plan comes to roughly $250 to
    $300, or about $200 with gemini-2.5-flash-lite for the bulk writes. G0's
    small priced run confirms that before the big ones (section 4).
+
+### Decided by the owner (2 Dec 2026): the budget and the scope
+
+These replace the spend line of item 5 and the models of item 1 above.
+
+1. **Budget.** $65 for every run of this plan, the poisoning measurement's
+   $2.90 included. $100 is an absolute ceiling that only the owner opens,
+   and only if $65 truly is not enough. Every run has its own `--stop-usd`,
+   a hard stop (each call reserves its worst case before it is sent), and
+   the stops together never pass what is left. Spend is counted at list
+   prices from third-party price lists, not the billed amount; the measured
+   spend is used wherever there is one.
+2. **Models.** The reader is gemini-2.5-flash-lite; the first judge is
+   gemini-2.5-flash-lite; the second judge is gemini-3.1-flash-lite.
+   gemini-3.8-flash is used nowhere (it always thinks, about 18 times a
+   reader call's cost). Scores from this reader are not comparable to W9's
+   Qwen numbers: the comparison is before (A1) against after (D1) on the
+   same reader and judges, and the page says so. The writer, when a write
+   is funded, is gemini-3.1-flash-lite: G0 measured gemini-2.5-flash-lite
+   below it on the facts table beyond its noise.
+3. **Scope.** A0 and B1 (built); G0 (run: $2.49); A1's "before" and D1's
+   "after", on LongMemEval (dev, and the report split's one look at D1),
+   LoCoMo, MemoryAgentBench, BEAM 100K and the English and Arabic parallel
+   set. A1 and D1 read the same stores: the ones W9 wrote, their deep pass on
+   Qwen (qwen3.8-flash; 2.2 item 3). They make no writer call and are priced
+   as the reader and the two judges only, and the page says the before and
+   the after share one set of stores. Cuts: LoCoMo's whole conversation is not asked, the
+   equal-size columns are at Kazma's median size only, and Kazma's own turn
+   is asked on 150 questions a set.
+4. **Not run now, each needing a budget of its own:** D2 (BEAM 1M and
+   GroupMemBench stay "not measured" on the page; GroupMemBench is planned
+   for just before Spaces is switched on, BEAM 1M is for the Fable audit to
+   decide; the harness's `written` step is built); B1b (the deep pass's
+   level stays `default`; the live DeepSeek deep pass's level is
+   unmeasured); B1's 60 s against 300 s measure beyond the run already
+   made; C5's dev answer runs; the real-use runs (`scripts/memory_real_use.py`,
+   later, needing a budget of their own: not part of A1 or D1). A real-use
+   run needs a required `--stop-usd` that caps the private Kazma's own
+   calls too (`ChildCap` reads its ledger as the run goes and kills its
+   process tree past the stop; a stop reached exits 3), and every model it
+   uses in `PRICES` and `THINKING_IN_LIMIT` from a measurement; DeepSeek has
+   the owner's standing yes for credit, and still a hard stop.
+5. `can_turn_off_reasoning` stays False for Google's endpoint, so a turn on
+   Gemini sends no reasoning level and turns do not change.

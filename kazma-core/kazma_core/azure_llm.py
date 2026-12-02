@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from kazma_core.llm_provider import LLMConfig, LLMError, LLMProvider
+from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,10 @@ _DEFAULT_API_VERSION = "2024-10-21"
 
 class AzureProvider(LLMProvider):
     """OpenAI-compatible Azure OpenAI client (api-key header + api-version)."""
+
+    #: No reasoning switch Kazma knows on Azure's deployments: a call's level
+    #: (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
 
     def __init__(self, config: LLMConfig | None = None) -> None:
         super().__init__(config)
@@ -92,6 +97,8 @@ class AzureProvider(LLMProvider):
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 params={"api-version": self._api_version},
                 verify=shared_ssl_context(),
+                # A background call's own bound (call_bounds, B1).
+                event_hooks={"request": [bound_request]},
             )
         return self._http
 

@@ -63,7 +63,7 @@ def test_the_report_split_is_refused_without_a_look(scripts, tmp_path, which):
 def test_a_look_is_logged_before_the_work(scripts, tmp_path):
     pilot, _written, looks, reached = scripts
     pilot.main(["extract", "--data", str(tmp_path), "--base-url", "http://x", "--questions", "report",
-                "--label", "w9", "--look", "W9: the report split, once"])
+                "--label", "w9", "--look", "W9: the report split, once", "--stop-usd", "1"])
     held = json.loads(looks.read_text(encoding="utf-8"))["looks"]
     assert [(h["reason"], h["command"]) for h in held] == [("W9: the report split, once",
                                                             "facts-pilot extract --label w9")]
@@ -72,5 +72,5 @@ def test_a_look_is_logged_before_the_work(scripts, tmp_path):
 
 def test_control_dev_needs_no_look_and_logs_nothing(scripts, tmp_path):
     pilot, _written, looks, reached = scripts
-    pilot.main(["extract", "--data", str(tmp_path), "--base-url", "http://x", "--questions", "dev"])
+    pilot.main(["extract", "--data", str(tmp_path), "--base-url", "http://x", "--questions", "dev", "--stop-usd", "1"])
     assert reached == ["work"] and not looks.exists()

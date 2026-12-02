@@ -405,14 +405,22 @@ async def ledgered_chat(client: Any, messages: Any, *, work: str, **kwargs: Any)
     cache's share, :func:`token_counts`); a call that raised gets an
     ``error`` row and its exception goes on. A cancelled call writes no row
     (nothing is known of it).
+
+    ``work`` also gives the call its bound and reasoning level
+    (``kazma_core.call_bounds``, the recall fixes plan's B1): background
+    work is not cut at a person's 60 seconds. A ``work`` the table does not
+    hold is refused before any call (``UnknownWork``).
     """
+    from kazma_core.call_bounds import bound_call, bound_for
     from kazma_core.safety.hitl import get_current_thread_id
 
+    bound_for(work)  # an unknown work is refused before the call, with no row
     thread_id = get_current_thread_id() or f"memory:{work}"
     started = time.monotonic()
     answered = False
     try:
-        response = await client.chat(messages, **kwargs)
+        with bound_call(work):
+            response = await client.chat(messages, **kwargs)
         answered = True
     finally:
         # The failure's row, while the exception goes on (no handler

@@ -1992,12 +1992,12 @@ def write_scores(report: dict[str, Any]) -> dict[str, float]:
 
 #: The usage a recording adds up from the model's answers (the provider's
 #: own counts; ``cost_usd`` is Kazma's price, unknown without one).
-_USAGE_COUNTS = ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+_USAGE_COUNTS = ("prompt_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
 
 
 def _empty_usage() -> dict[str, Any]:
-    return {"calls": 0, **{k: 0 for k in _USAGE_COUNTS}, "reasoning_tokens": 0, "cost_usd": 0.0,
-            "cost_known": True}
+    return {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0, "reasoning_tokens": 0, "cost_usd": 0.0, "cost_known": True}
 
 
 class _CapturingClient:
@@ -2022,6 +2022,11 @@ class _CapturingClient:
         self.usage["calls"] += 1
         for k in _USAGE_COUNTS:
             self.usage[k] += int(given.get(k) or 0)
+        # The output as billed (token_counts, the one reading): Google's
+        # endpoint counts a thinking model's reasoning beside the completion.
+        from kazma_core.token_usage import token_counts
+
+        self.usage["completion_tokens"] += token_counts(given).completion
         self.usage["reasoning_tokens"] += int(reasoning or 0)
         self.usage["cost_usd"] = round(self.usage["cost_usd"] + float(getattr(raw, "cost_usd", 0.0) or 0.0), 8)
         self.usage["cost_known"] = bool(self.usage["cost_known"] and getattr(raw, "cost_known", False))
