@@ -727,8 +727,10 @@ instrument:
 * **The words.** MSA's function words are stopwords (measured and left
   out: عدد, به, بها each lost a question; إذا showed one more chunk in the
   Knowledge benchmark's words-only lane). A question's Arabic word also
-  meets the memory's word without the one-letter preposition (ب, ل) or the
-  "my" it was asked with, by `word_search`'s rule for "my"; every caller of
+  meets the memory's word without the one-letter preposition ل or the
+  "my" it was asked with, by `word_search`'s rule for "my" (ب stays on: in
+  Gulf Arabic it is also the future, "بنبات" is no "نبات"; measured without
+  it, every number read the same -- the stage 2 second review); every caller of
   `coverage` passes the question as written, except a fact's, whose "my"
   its own tables read (with both, the fact kinds' told set showed a fact
   in another sense more often). One way only: read on the memory's side

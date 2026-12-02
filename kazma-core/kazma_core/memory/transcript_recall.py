@@ -398,9 +398,11 @@ class _Reader:
         review's L1). A chat whose messages cannot be placed is read whole;
         one that cannot be read is taken to have read some. *stored*: the
         chat as it is stored, which numbers its turns (:func:`_user_counts`);
-        without it every stamped turn of the chat counts."""
+        a chat that cannot be numbered as its memories are is tagged (said at
+        WARNING), never left untagged."""
         import json
 
+        from kazma_core.memory.consolidator import extract_turn_texts
         from kazma_core.memory.outside_source import turn_sources
 
         try:
@@ -414,11 +416,17 @@ class _Reader:
         turns = _turns_shown(items, _readable(kept), window, counts)
         if any(turn_sources(turn) for _number, turn in turns):
             return True
+        if counts is None:
+            # The chat cannot be numbered as its memories are: the safe side
+            # is the tag, which asks (the stage 2 second review's Low).
+            logger.warning("[transcript-recall] a past chat's turns could not be numbered as its memories are: "
+                           "its excerpt is tagged as from outside")
+            return True
         # By the number the turn's episode is kept under, never its question:
-        # one asked twice is two turns (the stage 2 re-review's Low). Turns
-        # that cannot be numbered are the whole chat's.
-        numbers = {number for number, _turn in turns if number is not None} if counts is not None else None
-        return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i], numbers)
+        # one asked twice is two turns (the stage 2 re-review's Low).
+        shown = {number: extract_turn_texts(turn)[0] for number, turn in turns if number is not None}
+        return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i], shown,
+                                  counts[-1] if counts else 0)
 
     def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
         """(the terms it holds, a snippet, where the snippet stands in the
@@ -458,15 +466,30 @@ class _Reader:
         return self._copied
 
 
-def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: set[int] | None) -> bool:
-    """Whether the episode of one of *turns* (their numbers, as the episodes
+def _same_question(kept: object, asked: str) -> bool:
+    """Whether an episode's question (*kept*) is the stored turn's (*asked*):
+    their first 80 characters, spaces read as one (a steer's words follow the
+    question, and a long one is cut)."""
+    def head(text: object) -> str:
+        return " ".join(str(text or "").split())[:80]
+
+    return head(kept) == head(asked)
+
+
+def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: dict[int, str], counted: int) -> bool:
+    """Whether the excerpt must be tagged by the chat's memories: the episode
+    of one of *turns* (number -> its question, the number as the episodes
     are kept: ``consolidator.user_turn_index``) of the chat (*sessions*: its
     session and thread ids, which its turns' episodes are kept under) was
     stamped as having read outside text when it was written
-    (``outside_source.STAMPED_SQL``); *turns* None: any of the chat's. A
-    memory database that cannot be read is said, and the chat is taken to
-    have read some: the tag costs a card, its absence would hide a page."""
-    if not sessions or turns is not None and not turns:
+    (``outside_source.STAMPED_SQL``) -- or the chat's numbering and its
+    memories' disagree: a shown turn's number holds another question, or a
+    stamped memory's number is past the *counted* turns the stored chat
+    holds. A disagreement is said at WARNING and tagged, the side that asks
+    (the stage 2 second review's Low). A memory database that cannot be
+    read is said, and the chat is taken to have read some: the tag costs a
+    card, its absence would hide a page."""
+    if not sessions or not turns:
         return False
     import sqlite3
 
@@ -481,8 +504,8 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: set[int] | No
         conn = connect_read_only(path)
         try:
             rows = conn.execute(
-                f"SELECT turn_number FROM episodes WHERE tenant_id = ? "  # nosec B608 - '?' placeholders and a constant only
-                f"AND session_id IN ({','.join('?' * len(sessions))}) AND {STAMPED_SQL}",
+                f"SELECT turn_number, user_text, CASE WHEN {STAMPED_SQL} THEN 1 ELSE 0 END "  # nosec B608 - '?' placeholders and a constant only
+                f"FROM episodes WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))})",
                 (tenant_id, *sessions),
             ).fetchall()
         finally:
@@ -491,7 +514,14 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: set[int] | No
         logger.warning("[transcript-recall] could not read whether a past chat read outside text: "
                        "its excerpt is tagged as from outside", exc_info=True)
         return True
-    return any(turns is None or row[0] in turns for row in rows)
+    if any(stamped and number in turns for number, _question, stamped in rows):
+        return True
+    if any(number in turns and not _same_question(question, turns[number]) for number, question, _s in rows) or any(
+            stamped and number > counted for number, _question, stamped in rows):
+        logger.warning("[transcript-recall] a past chat's turns and its memories are numbered differently: "
+                       "its excerpt is tagged as from outside")
+        return True
+    return False
 
 
 def _without_system(messages: str) -> str:

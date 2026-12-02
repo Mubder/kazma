@@ -546,8 +546,45 @@ def test_a_question_asked_twice_is_two_turns(chats):
     chats.stamp("gw-telegram-5", ["page"], turn=1, question=question)
     from kazma_core.memory import transcript_recall
 
-    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {2}) is False
-    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {1}) is True
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {2: question}, 2) is False
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {1: question}, 2) is True
+
+
+def test_a_chat_numbered_unlike_its_memories_is_tagged(chats, caplog):
+    """The stage 2 second review's Low: where the stored chat's count and the
+    memories' cannot be matched, the safe side is the tag, which asks. Here
+    the stored chat lost its second turn (memory kept it as number 2); the
+    user's third turn, which read a page (memory's number 3, stamped), is
+    the stored chat's second: number 2 holds another question, so the
+    excerpt is tagged and it is said."""
+    import logging
+
+    first, second, third = ("Hello, how are you today?", "What is the weather like this week?",
+                            "When does the museum open? " + _OWN_EN)
+    chat = [{"role": "user", "content": first}, {"role": "assistant", "content": "Fine, thanks."},
+            {"role": "user", "content": third}, {"role": "assistant", "content": "At nine. " * 12}]
+    chats.add("gw-telegram-6", "museum", chat)
+    chats.stamp("gw-telegram-6", [], turn=1, question=first)
+    chats.stamp("gw-telegram-6", [], turn=2, question=second)
+    chats.stamp("gw-telegram-6", ["page"], turn=3, question=third)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert _hit(chats, "When does the museum open?").get("outside") is True
+    assert any("numbered differently" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+
+def test_a_chat_that_cannot_be_numbered_is_tagged(chats, caplog):
+    """The kept messages cannot be placed in the stored chat: tagged, said."""
+    import json
+    import logging
+
+    from kazma_core.memory import transcript_recall
+
+    kept = json.dumps([{"role": "user", "content": "My own words."}, {"role": "assistant", "content": "Noted."}])
+    stored = json.dumps([{"role": "user", "content": "Another chat altogether."}])
+    reader = transcript_recall._Reader(["words"], "default")
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert reader._read_outside(kept, (0, 10), "gw-telegram-7", "", stored) is True
+    assert any("could not be numbered" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
 
 
 # ── A stored reply's "Memory used" part (the stage 2 review's L2) ──────────

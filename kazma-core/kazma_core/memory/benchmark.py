@@ -2134,15 +2134,18 @@ def load_speakers(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
 
 def speakers_as_of(cases: dict[str, Any], version: int) -> dict[str, Any]:
     """The case set as its *version* held it: without the sessions,
-    questions and facts a later version added (``added``, by version). A
+    questions, facts and members a later version added (``added``, by
+    version). A
     rebaseline for a new version measures the old questions on these
     (``scripts/memory_bench.py``: none may score below the old lock; the
     stage 2 review's M1, where v2's lock hid a drop on q29)."""
     later = [part for v, part in (cases.get("added") or {}).items() if int(v) > int(version)]
     if not later:
         return cases
-    drop = {kind: {i for part in later for i in part.get(kind) or ()} for kind in ("sessions", "questions", "facts")}
+    drop = {kind: {i for part in later for i in part.get(kind) or ()}
+            for kind in ("sessions", "questions", "facts", "members")}
     return {**cases, "version": int(version),
+            "members": {key: m for key, m in (cases.get("members") or {}).items() if key not in drop["members"]},
             "sessions": [s for s in cases["sessions"] if s["id"] not in drop["sessions"]],
             "questions": [q for q in cases["questions"] if q["id"] not in drop["questions"]],
             "facts": [f for f in cases["facts"] if f["id"] not in drop["facts"]]}
@@ -2181,8 +2184,12 @@ def speakers_case_digests(cases: dict[str, Any]) -> dict[str, str]:
 def speakers_edited(cases: dict[str, Any], lock: dict[str, Any]) -> list[str]:
     """The cases *lock* (the speakers part of the ratchet) was measured on
     that are not in *cases* as they were: edited in place, or gone; and its
-    scored questions that are gone. Empty for a lock that names none (one
-    made before digests were kept)."""
+    scored questions that are gone. Read against the set as the lock's own
+    version held it (:func:`speakers_as_of`), so a member, a session or a
+    question a later version added and recorded in ``added`` is no edit (the
+    stage 2 second review's Low). Empty for a lock that names none (one made
+    before digests were kept)."""
+    cases = speakers_as_of(cases, int(lock.get("version") or cases.get("version") or 1))
     now = speakers_case_digests(cases)
     out = [f"speakers case {key} was edited in place (a new version adds cases, never edits one)"
            for key, was in sorted((lock.get("cases") or {}).items()) if key in now and now[key] != was]

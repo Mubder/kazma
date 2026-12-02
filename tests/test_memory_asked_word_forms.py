@@ -83,6 +83,32 @@ def test_a_word_with_both_a_preposition_and_my() -> None:
     assert {"متحف", "متحفي", "لمتحف"} <= _asked_forms("لمتحفي")["لمتحفي"]
 
 
+@pytest.mark.parametrize(("question", "word", "not_a_form", "memory"), [
+    # Gulf Arabic's future: "we will stay the night", never a plant (the
+    # stage 2 second review's M2, from the replay's henna night).
+    ("وين بنبات ليلة العرس؟", "بنبات", "نبات", "زرعت نبات الصبار في الحديقة."),
+    ("بتسافر بكرة؟", "بكره", "كره", "عندي كره للسفر الطويل."),  # tomorrow, not hatred
+    ("شنو نوع بشرتي؟", "بشرتي", "شره", "الشره في الأكل عادة سيئة."),  # my skin, not greed
+])
+def test_a_word_that_begins_with_b_is_its_own(question, word, not_a_form, memory):
+    assert word in content_terms(question)
+    assert not_a_form not in _asked_forms(question).get(word, frozenset())
+    assert coverage([word], memory, asked=question) == 0.0
+
+
+def test_negative_control_b_read_as_a_preposition_makes_other_words(monkeypatch):
+    """The rule of d39047adb: ب taken off like ل."""
+    from kazma_core.memory import query_terms
+
+    monkeypatch.setattr(query_terms, "_ASKED_PREPOSITIONS", frozenset("بل"))
+    query_terms._asked_forms.cache_clear()
+    try:
+        assert "نبات" in query_terms._asked_forms("وين بنبات ليلة العرس؟")["بنبات"]
+        assert query_terms.coverage(["بنبات"], "زرعت نبات الصبار في الحديقة.", asked="وين بنبات ليلة العرس؟") == 1.0
+    finally:
+        query_terms._asked_forms.cache_clear()
+
+
 @pytest.mark.parametrize(("english", "msa"), [
     ("Can you remind me what you suggested?", "هل يمكنك أن تذكرني بما اقترحته؟"),
     ("How many tanks do I have?", "كم حوض لدي؟"),

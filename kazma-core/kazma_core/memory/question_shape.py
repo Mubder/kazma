@@ -157,16 +157,18 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
     return not terms or all(t in _talk_terms() for t in terms)
 
 
-#: Words of saying: "What did Layla say about the concert?", "شنو قالت ليلى
-#: عن الحفلة؟". English, and Gulf and MSA Arabic (folded). Not a word that
-#: as often says something else: "تذكر"/"يذكر" (remember), "ذكر" (male),
-#: "كتب" (books), "رد"/"ردت" (came back), "شارك"/"شاركت" (took part) (the
-#: stage 2 re-review's M2).
+#: Words of saying, the same in both languages: "say" and "tell", and
+#: "قال" and "حكى" in the forms whose speaker is the one named (folded).
+#: "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟". Not
+#: a word that as often does something else -- write, ask, reply, share,
+#: mention, suggest ("Did Omar write the report?", "Does Layla share the
+#: rent?"; "كتب" books, "رد" came back, "شارك" took part, "ذكر" male) -- nor
+#: a form that is also "I": "سألت عمر" and "ذكرت ليلى" are "I asked Omar",
+#: "I mentioned Layla" as often as hers (the stage 2 reviews' M2, §57: each
+#: word has its twin, and the pairs answer alike).
 _SAID_WORDS = (
-    "say says said saying tell tells told mention mentions mentioned write writes wrote written ask asks asked "
-    "reply replies replied suggest suggests suggested share shares shared "
-    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها ذكرت كتبت يكتب تكتب حكى حكت يحكي "
-    "تحكي سأل سألت يسأل تسأل اقترح اقترحت"
+    "say says said saying tell tells told "
+    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها حكى حكت يحكي تحكي"
 )
 #: What may stand between an English name and its word of saying ("did
 #: Layla ever say"), between an Arabic word of saying and the name after it

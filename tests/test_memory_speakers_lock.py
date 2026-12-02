@@ -141,3 +141,35 @@ def test_negative_control_an_old_case_edited_in_place_refuses_the_lock(bench, mo
                      f"speakers question {gone['id']} the lock scored is gone"]
     monkeypatch.setattr(benchmark, "load_speakers", lambda: edited)
     assert bench._speakers_lock(lock) == ({}, found)
+
+
+def _with_a_member_added(cases: dict, *, recorded: bool) -> dict:
+    """*cases* as a version 3 that adds a member (and nothing else edited)."""
+    import copy
+
+    later = copy.deepcopy(cases)
+    later["version"] = 3
+    later["members"]["hessa"] = {"account": "hessa", "name": "Hessa"}
+    later["added"]["3"] = {"sessions": [], "questions": [], "facts": [], **({"members": ["hessa"]} if recorded else {})}
+    return later
+
+
+def test_a_member_a_later_version_added_is_no_edit():
+    """The stage 2 second review's Low: the members' digest read every
+    member, so a version that added one refused the lock as "edited in
+    place". The lock is read against the set as its own version held it."""
+    from kazma_core.memory.benchmark import load_speakers, speakers_as_of, speakers_edited
+
+    lock = json.loads(THRESHOLDS.read_text(encoding="utf-8"))["speakers"]
+    later = _with_a_member_added(load_speakers(), recorded=True)
+    assert "hessa" not in speakers_as_of(later, lock["version"])["members"]
+    assert speakers_edited(later, lock) == []
+
+
+def test_negative_control_a_member_added_without_its_record_is_an_edit():
+    from kazma_core.memory.benchmark import load_speakers, speakers_edited
+
+    lock = json.loads(THRESHOLDS.read_text(encoding="utf-8"))["speakers"]
+    later = _with_a_member_added(load_speakers(), recorded=False)
+    assert speakers_edited(later, lock) == [
+        "speakers case members was edited in place (a new version adds cases, never edits one)"]

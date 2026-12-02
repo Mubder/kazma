@@ -1124,6 +1124,23 @@ PAIRS: list[Pair] = [
          "When did Omar come back from the trip?", "متى رد عمر من السفر؟", _asks_what_someone_said, False),
     Pair("books_not_wrote", (M + "memory/question_shape.py",),
          "Where are Layla's books?", "كتب ليلى وين؟", _asks_what_someone_said, False),
+    # The second review's M2: a verb that as often does something else is
+    # no one's words in either language, and an Arabic form that is also
+    # "I" reads no object as the speaker.
+    Pair("shares_the_rent_not_her_words", (M + "memory/question_shape.py",),
+         "Does Layla share the rent?", "هل تشارك ليلى الإيجار؟", _asks_what_someone_said, False),
+    Pair("wrote_a_report_not_his_words", (M + "memory/question_shape.py",),
+         "Did Omar write the report?", "هل كتب عمر التقرير؟", _asks_what_someone_said, False),
+    Pair("replied_to_the_landlord_not_her_words", (M + "memory/question_shape.py",),
+         "Did Layla reply to the landlord?", "هل ردت ليلى على المالك؟", _asks_what_someone_said, False),
+    Pair("asked_for_a_raise_not_his_words", (M + "memory/question_shape.py",),
+         "Did Omar ask for a raise?", "هل سأل عمر عن زيادة؟", _asks_what_someone_said, False),
+    Pair("i_asked_a_member", (M + "memory/question_shape.py",),
+         "Did I ask Omar about the trip?", "سألت عمر عن الرحلة؟", _asks_what_someone_said, False),
+    Pair("i_mentioned_a_member", (M + "memory/question_shape.py",),
+         "Did I mention Layla?", "ذكرت ليلى؟", _asks_what_someone_said, False),
+    Pair("what_a_member_told", (M + "memory/question_shape.py",),
+         "What did Sara tell you about the trip?", "ايش حكت سارة عن الرحلة؟", _asks_what_someone_said, True),
     Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
     # "and" before a place of four letters or more holds it in Arabic as in

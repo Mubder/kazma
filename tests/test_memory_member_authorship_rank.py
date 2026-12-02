@@ -225,6 +225,17 @@ NOT_HER_WORDS = [
 ]
 
 
+#: Each pair the same question (the stage 2 second review's M2, §57).
+NOT_SAYING = [
+    "Does Layla share the rent?", "هل تشارك ليلى الإيجار؟",
+    "Did Omar write the report?", "هل كتب عمر التقرير؟", "ايش كتبت سارة عن الرحلة؟",
+    "Did Layla reply to the landlord?", "هل ردت ليلى على المالك؟",
+    "Did Omar ask for a raise?", "هل سأل عمر عن زيادة؟",
+    "Did I ask Omar about the trip?", "سألت عمر عن الرحلة؟",
+    "Did I mention Layla?", "ذكرت ليلى؟",
+]
+
+
 def _names() -> set[str]:
     from kazma_core.memory.speakers import _words
 
@@ -233,12 +244,15 @@ def _names() -> set[str]:
 
 @pytest.mark.parametrize(("question", "said"), [
     ("What did Layla say about the concert?", True), ("شنو قالت ليلى عن الحفلة؟", True),
-    ("What did Omar tell you about the trip?", True), ("ايش كتبت سارة عن الرحلة؟", True),
-    ("Did Layla ever mention the concert?", True), ("شنو قالت لك ليلى؟", True), ("ليلى شنو قالت؟", True),
+    ("What did Omar tell you about the trip?", True), ("ايش حكت سارة عن الرحلة؟", True),
+    ("Did Layla ever say anything about the concert?", True), ("شنو قالت لك ليلى؟", True), ("ليلى شنو قالت؟", True),
     ("When is Omar's birthday?", False), ("متى عيد ميلاد عمر؟", False),
     ("Do you remember Layla's car?", False), ("تذكر سيارة ليلى؟", False),
     ("قل لي متى عيد ميلاد عمر", False), ("خبرني متى عيد ميلاد عمر", False), ("شنو قلت لليلى؟", False),
     *((question, False) for question in NOT_HER_WORDS),
+    # The second review's M2: a verb that as often does something else, and
+    # an Arabic form that is also "I", are no one's words in either language.
+    *((question, False) for question in NOT_SAYING),
 ])
 def test_a_question_that_asks_what_someone_said(question, said):
     from kazma_core.memory.question_shape import asks_what_someone_said

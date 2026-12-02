@@ -252,11 +252,16 @@ def coverage(
     return sum(weight(t) for t in held) / total if total else 0.0
 
 
-#: The one-letter prepositions a question's Arabic word may be written with
-#: -- "to", "by": "لمتحف" is "متحف" (C3, 2026-12-02). Only these two: the
-#: article's forms are ``normalised_word``'s, and a word that begins with و
-#: or ك is as often its own ("وصفة", "كتاب").
-_ASKED_PREPOSITIONS = frozenset("بل")
+#: The one-letter preposition a question's Arabic word may be written with
+#: -- "to": "لمتحف" is "متحف" (C3, 2026-12-02). The article's forms are
+#: ``normalised_word``'s; a word that begins with و or ك is as often its own
+#: ("وصفة", "كتاب"), and so is one that begins with ب: Gulf Arabic's future
+#: "بنبات" (we will stay the night) is no "نبات" (a plant) -- in the replay
+#: "وين بنبات ليلة العرس؟" brought a turn about plants and lost the henna
+#: night's (the stage 2 second review's M2) -- and "بكرة" (tomorrow) no
+#: "كره" (hatred), "بشرتي" (my skin) no "شره" (greed). Measured without ب:
+#: the parallel set and both locked sets read exactly as with it.
+_ASKED_PREPOSITIONS = frozenset("ل")
 
 
 @functools.lru_cache(maxsize=256)

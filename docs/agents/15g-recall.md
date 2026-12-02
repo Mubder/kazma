@@ -461,7 +461,11 @@ four injected were noise.
   the episode is kept under, never by its question's text: the stored chat
   numbers it as `consolidator.user_turn_index` does, a steer note and a
   forgotten or copied-out turn counted where they stood
-  (`transcript_recall._user_counts`; the stage 2 re-review). A stamped turn or summary carries
+  (`transcript_recall._user_counts`; the stage 2 re-review). Where the two
+  numberings disagree -- the chat cannot be numbered, a shown turn's number
+  holds another question, or a stamped memory's number is past the stored
+  chat's turns -- the excerpt is tagged, the side that asks, and it is said
+  at WARNING (the second review). A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
   shown as a labelled quotation (`quote_outside`, in the display builders).
@@ -508,11 +512,14 @@ four injected were noise.
   turns also judged by meaning without the members' names
   (`speakers.Room.without_names`), the higher of the two, and -- only when
   the question asks what she said (`question_shape.asks_what_someone_said`:
-  a word of saying whose subject is the named member -- "did Layla say",
-  "Omar told", "قالت ليلى", "وش قال لك عمر", "ليلى شنو قالت"; never "tell
-  me" said to Kazma, a possessive ("Omar's share") or a word that as often
-  says something else, رد/كتب/ذكر/شارك; the stage 2 re-review's M2, with
-  EN/AR pairs that expect True and False) -- every other turn by the lower
+  "say"/"tell" and "قال"/"حكى" only, the same words in both languages,
+  whose subject is the named member -- "did Layla say", "Omar told", "قالت
+  ليلى", "وش قال لك عمر", "ليلى شنو قالت"; never "tell me" said to Kazma, a
+  possessive ("Omar's share"), a verb that as often does something else
+  (write, ask, reply, share, mention, suggest; كتب, سأل, رد, شارك, ذكر,
+  اقترح) or an Arabic form that is also "I" ("سألت عمر" is "I asked
+  Omar"); the stage 2 reviews' M2, with EN/AR pairs that answer alike,
+  True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the
@@ -548,8 +555,10 @@ four injected were noise.
   question; إذا showed one more chunk in the Knowledge benchmark's
   words-only lane), and every caller of `query_terms.coverage` passes the
   question as written (`asked=`): a question's word also meets the memory's
-  word without the one-letter preposition (ب, ل) or the "my" it was asked
-  with (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
+  word without the one-letter preposition ل or the "my" it was asked
+  with (ب stays on: Gulf's future "بنبات" is no "نبات", "بكرة" no "كره";
+  without it every measure read the same; the stage 2 second review's M2)
+  (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
   rule that reads it: a name, a word whose ending is its own and an alef
   maqsura keep their last letter). Turns, summaries, Knowledge and the
   research rubric pass the question; a fact passes `asked=""`: its "my" is
