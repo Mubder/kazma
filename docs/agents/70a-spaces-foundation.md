@@ -393,6 +393,26 @@ an install with one account behaves as before.
     SECURITY DEFINER functions in any schema the space role may run
     (a column's default or a check calls one by OID); and a view or table
     the space role may reach in a schema other than `public`.
+  - **Only Kazma's own code runs with a space's statements** (the third
+    review; `row_security._code_reached`, `_not_kazmas`). From each rule's
+    table `check` walks `pg_depend` to every function a statement on it can
+    run without naming it: constraints, defaults and generated columns,
+    index expressions and operator classes, triggers, rules, policies,
+    column types with a domain's constraints and a type's own functions.
+    Anything but Kazma's two (`kazma_space_id()` and the audit guard,
+    `_OWN_IMPLICIT`), each as `KAZMA_PG_FUNCTIONS` writes it -- in
+    `public`, its body, SECURITY INVOKER, no setting of its own, owned by
+    the table's owner -- or an extension's or Postgres' compiled code, is a
+    blocking finding: such code runs as the space role and could change the
+    transaction's space or role. Kazma's trigger is held to its kind
+    (BEFORE UPDATE OR DELETE, FOR EACH ROW) and state (enabled). `apply`
+    makes the audit guard's function again when it is not Kazma's (as the
+    policy function's). Also read: an extension's view or table open to the
+    space role (membership says nothing of what it shows), a relation named
+    like a rule's table in Postgres' own schemas, and every enabled event
+    trigger. Planted controls on Postgres for each, and "put back" needs a
+    whole `apply` as well as a clean reading. The open problem carries what
+    it names (`OpenProblem.names`), shown beside the page's sentence.
   - **The space connection's start** (`row_security.space_conninfo`,
     `PINNED_OPTIONS`): `search_path=public` and `kazma.space=` empty come
     after the address's own options and before the role, so neither a

@@ -525,26 +525,125 @@ def _rewrite_rules(cur: Any, table: str) -> list[str]:
                                      "AND rulename <> '_RETURN' ORDER BY 1", (_quoted(table),))]
 
 
-#: Kazma's own triggers on the rules' tables: (table, trigger) -> its
-#: function, in the schema public (``documents.audit``).
-_OWN_TRIGGERS = {("document_audit_events", "document_audit_guard"): "kazma_document_audit_guard"}
+#: Kazma's own triggers on the rules' tables: (table, trigger) -> (its
+#: function, in the schema public; its ``tgtype``: BEFORE UPDATE OR DELETE,
+#: FOR EACH ROW -- ROW 1, BEFORE 2, DELETE 8, UPDATE 16) (``documents.audit``).
+_OWN_TRIGGERS = {("document_audit_events", "document_audit_guard"): ("kazma_document_audit_guard", 1 | 2 | 8 | 16)}
+
+#: The functions of Kazma's own that a space's statement may run without
+#: naming them: the policies' and the audit guard's. Each must be Kazma's
+#: as ``KAZMA_PG_FUNCTIONS`` writes it (:func:`_not_kazmas`).
+_OWN_IMPLICIT = (SPACE_FUNCTION, "kazma_document_audit_guard")
 
 
 def _stray_triggers(cur: Any, table: str) -> list[str]:
-    """The triggers on *table* that are not Kazma's own, or whose function
-    runs as its owner (SECURITY DEFINER: past every policy); Postgres' own
-    (a foreign key's) aside. A trigger's function runs without the right to
-    call it, so the definer is read here, whoever may run it."""
+    """The triggers on *table* that are not Kazma's own (by name, function,
+    kind and state), or whose function runs as its owner (SECURITY DEFINER:
+    past every policy); Postgres' own (a foreign key's) aside. A trigger's
+    function runs without the right to call it, so the definer is read
+    here, whoever may run it."""
     out: list[str] = []
-    for name, schema, function, definer in _rows(
+    for name, schema, function, definer, kind, enabled in _rows(
             cur, "SELECT t.tgname::text AS name, n.nspname::text AS schema, p.proname::text AS function, "
-                 "p.prosecdef FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
-                 "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                 "p.prosecdef, t.tgtype::int AS kind, t.tgenabled::text AS enabled FROM pg_trigger t "
+                 "JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace n ON n.oid = p.pronamespace "
                  "WHERE t.tgrelid = to_regclass(%s) AND NOT t.tgisinternal ORDER BY 1", (_quoted(table),)):
+        own = _OWN_TRIGGERS.get((table, name))
         if definer:
             out.append(f"{name} (its function {schema}.{function} runs as its owner)")
-        elif schema != "public" or _OWN_TRIGGERS.get((table, name)) != function:
+        elif own is None or schema != "public" or (function, kind, enabled) != (own[0], own[1], "O"):
             out.append(f"{name} ({schema}.{function}: not Kazma's)")
+    return out
+
+
+def _dollar_body(ddl: str) -> str:
+    """The body of one ``CREATE FUNCTION`` of ``KAZMA_PG_FUNCTIONS``, between
+    its dollar quotes."""
+    found = re.search(r"AS\s+(\$\w*\$)(.*?)\1", ddl, re.S)
+    return found.group(2).strip() if found else ""
+
+
+#: What a walk of the code a table runs follows, from one kind of object
+#: to the next (catalog table names).
+_CARRIES_CODE = ("pg_constraint", "pg_attrdef", "pg_trigger", "pg_rewrite", "pg_policy", "pg_operator",
+                 "pg_type", "pg_opclass", "pg_opfamily", "pg_amproc", "pg_amop")
+
+
+def _code_reached(cur: Any, table: str) -> dict[int, str]:
+    """Every function a statement on *table* can run without naming it, by
+    OID, with the path that reaches it: walked in ``pg_depend`` from the
+    table through what depends on it (constraints, defaults and generated
+    columns, indexes, triggers, rules, policies) and what it and they depend
+    on (column types, a domain's constraints, a type's own functions,
+    operators, operator classes and their support functions). Postgres' own
+    objects are pinned and never recorded, so they never appear."""
+    start = _one(cur, "SELECT to_regclass(%s)::oid::int8", (_quoted(table),))
+    if start is None:
+        return {}
+    todo: list[tuple[str, int, str]] = [("pg_class", int(start), table)]
+    seen: set[tuple[str, int]] = set()
+    reached: dict[int, str] = {}
+    while todo:
+        kind, oid, path = todo.pop()
+        if (kind, oid) in seen:
+            continue
+        seen.add((kind, oid))
+        for ref_kind, ref, what in _rows(
+                cur, "SELECT refclassid::regclass::text AS kind, refobjid::int8 AS ref, "
+                     "pg_describe_object(refclassid, refobjid, 0) AS what FROM pg_depend "
+                     "WHERE classid = %s::regclass AND objid = %s AND deptype <> 'e'", (kind, oid)):
+            step = f"{path} -> {what}"
+            if ref_kind == "pg_proc":
+                reached.setdefault(int(ref), step)
+            elif ref_kind in _CARRIES_CODE:
+                todo.append((ref_kind, int(ref), step))
+            elif ref_kind == "pg_class" and int(ref) != start and _one(
+                    cur, "SELECT relkind::text = 'c' FROM pg_class WHERE oid = %s", (ref,)):
+                todo.append(("pg_class", int(ref), step))  # a composite type's columns
+        if (kind == "pg_class" and oid == start) or kind in ("pg_type", "pg_opfamily"):
+            for dep_kind, dep, what in _rows(
+                    cur, "SELECT classid::regclass::text AS kind, objid::int8 AS dep, "
+                         "pg_describe_object(classid, objid, 0) AS what FROM pg_depend "
+                         "WHERE refclassid = %s::regclass AND refobjid = %s AND deptype <> 'e'", (kind, oid)):
+                step = f"{path} <- {what}"
+                if dep_kind in _CARRIES_CODE:
+                    todo.append((dep_kind, int(dep), step))
+                elif dep_kind == "pg_class" and kind == "pg_class" and _one(
+                        cur, "SELECT relkind::text = 'i' FROM pg_class WHERE oid = %s", (dep,)):
+                    todo.append(("pg_class", int(dep), step))  # an index: its expressions and classes
+    return reached
+
+
+def _not_kazmas(cur: Any, table: str, reached: dict[int, str]) -> list[str]:
+    """The functions of :func:`_code_reached` that are not allowed to run
+    with a space's statements: anything but Kazma's own two
+    (:data:`_OWN_IMPLICIT`) as ``KAZMA_PG_FUNCTIONS`` writes them -- in
+    ``public``, the same body, SECURITY INVOKER, no setting of their own,
+    owned by the table's owner -- and compiled code (C or internal) of
+    Postgres or of an extension, which only a superuser installs. Code a
+    space's statement runs could change the transaction's space or role
+    (S4-01 step 6, the third review)."""
+    if not reached:
+        return []
+    owner = _one(cur, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass(%s)", (_quoted(table),))
+    out: list[str] = []
+    for oid, path in sorted(reached.items(), key=lambda item: item[1]):
+        found = _rows(
+            cur, "SELECT n.nspname::text AS schema, p.proname::text AS name, l.lanname::text AS lang, p.prosrc, "
+                 "p.prosecdef, p.proconfig IS NULL AS unset, pg_get_userbyid(p.proowner) AS owner, "
+                 "n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS called, "
+                 "EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid "
+                 "AND d.deptype = 'e') AS packaged FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                 "JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = %s", (oid,))
+        if not found:
+            continue
+        schema, name, lang, src, definer, unset, its_owner, called, packaged = found[0]
+        if lang in ("c", "internal") and (schema == "pg_catalog" or packaged):
+            continue
+        if (schema == "public" and name in _OWN_IMPLICIT and not definer and unset and its_owner == owner
+                and str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[name])):
+            continue
+        out.append(f"{called} ({path})")
     return out
 
 
@@ -602,6 +701,12 @@ def _table_findings(cur: Any, table: str, rule: Rule, role: bool) -> list[Findin
     if triggers:
         out.append(Finding(table, f"triggers that are not Kazma's: {'; '.join(triggers)}",
                            "DROP TRIGGER as the owner, or make its function SECURITY INVOKER"))
+    foreign = _not_kazmas(cur, table, _code_reached(cur, table))
+    if foreign:
+        out.append(Finding(table, "code that runs with a space's statements and is not Kazma's (a constraint, "
+                                  f"a default, an index, a type, a trigger): {'; '.join(foreign)}",
+                           "drop it, or what calls it, as the owner: only Kazma's own code may run with a space's "
+                           "statements"))
     if role:
         columns = [f"{c} (PUBLIC)" for c in _column_rights(cur, table, public=True)]
         columns += [f"{c} ({SPACE_ROLE})" for c in _column_rights(cur, table, public=False)]
@@ -639,13 +744,18 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
                                                      f"(set by {', '.join(sorted({d[0] for d in defaults}))})",
                                "ALTER DEFAULT PRIVILEGES ... REVOKE as that role"))
         out += _other_schema_findings(cur)
-    tables =_rows(cur, "SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
-                        "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e') "
+    # An extension's view or table counts too: a superuser can add any
+    # object to an extension, and membership says nothing of what it shows.
+    tables = _rows(cur, "SELECT c.relname, c.relkind, EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid "
+                        "AND d.deptype = 'e') AS packaged FROM pg_class c JOIN pg_namespace n "
+                        "ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
                         "ORDER BY 1")
-    for name, kind in tables:
+    for name, kind, packaged in tables:
         if kind in ("v", "m"):
-            out.append(Finding(name, "a view runs as its owner and shows every space's rows",
+            if packaged and not (role and _table_rights(cur, name)):
+                continue  # an extension's own view the space role cannot read
+            out.append(Finding(name, "a view runs as its owner and shows every space's rows"
+                                     + (" (an extension's, open to the space role)" if packaged else ""),
                                "drop it, or move it out of Kazma's database"))
         elif name not in all_rules:
             held = _table_rights(cur, name) if role else set()
@@ -667,6 +777,18 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
     for name in sorted({row[0] for row in definers}):
         out.append(Finding(name, "a SECURITY DEFINER function runs as its owner and can show every space's rows",
                            "drop it, or make it SECURITY INVOKER"))
+    for (name,) in _rows(cur, "SELECT n.nspname::text || '.' || c.relname::text FROM pg_class c JOIN pg_namespace n "
+                              "ON n.oid = c.relnamespace WHERE n.nspname IN ('pg_catalog', 'information_schema') "
+                              "AND c.relname = ANY(%s::text[]) ORDER BY 1", (sorted(all_rules),)):
+        out.append(Finding(name, "a relation named like a table of the rules in Postgres' own schemas: Postgres' "
+                                 "catalog is searched before public, so a statement naming the table finds it first",
+                           "only a superuser makes one there: drop it as a superuser"))
+    for name, event in _rows(cur, "SELECT evtname::text, evtevent::text FROM pg_event_trigger "
+                                  "WHERE evtenabled <> 'D' ORDER BY 1"):
+        out.append(Finding(f"event trigger {name}", f"an event trigger ({event}) runs a superuser's code in Kazma's "
+                                                    "database; one at a sign-in can change what a space connection's "
+                                                    "start set",
+                           "DROP EVENT TRIGGER, or ALTER EVENT TRIGGER ... DISABLE, as a superuser"))
     return out
 
 
@@ -811,7 +933,27 @@ def _make_function(cur: Any) -> list[str]:
     if not _one(cur, "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (SPACE_ROLE, name)):
         cur.execute(f"GRANT EXECUTE ON FUNCTION {name} TO {SPACE_ROLE}")
         done.append(f"{SPACE_ROLE} may run {name}")
-    return done
+    return done + _make_guard(cur)
+
+
+def _make_guard(cur: Any) -> list[str]:
+    """The audit guard (the documents' trigger function, run with a space's
+    statements), made again as Kazma's when it is there and not: its body,
+    SECURITY INVOKER, no setting of its own. Only when this login owns it:
+    another role's stays a finding of ``check``. Its ``CREATE`` names no
+    schema, so the path is ``public`` for it."""
+    guard = "kazma_document_audit_guard"
+    found = _rows(cur, "SELECT prosrc, prosecdef, proconfig IS NULL AS unset, "
+                       "pg_get_userbyid(proowner) = session_user AS ours FROM pg_proc "
+                       "WHERE oid = to_regprocedure(%s)", (f"public.{guard}()",))
+    if not found:
+        return []
+    src, definer, unset, ours = found[0]
+    if not ours or (str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[guard]) and not definer and unset):
+        return []
+    cur.execute("SET LOCAL search_path TO public")
+    cur.execute(KAZMA_PG_FUNCTIONS[guard])
+    return [f"made {guard}() again"]
 
 
 def _public_may_run(cur: Any, name: str) -> bool:

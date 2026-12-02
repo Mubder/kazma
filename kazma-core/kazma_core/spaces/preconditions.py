@@ -610,8 +610,15 @@ def switch_on(*, by: str) -> None:
     _store().set(identity.ENFORCED_KEY, True, category="identity")
     identity.prime_enforcement()
     # With an account besides the owner's, everyone signs in from now on
-    # (S4-02): the sessions the peer address made for nothing end.
-    if identity.accounts_besides_owner():
+    # (S4-02): the sessions the peer address made for nothing end. Accounts
+    # that cannot be read count as there: the switch is already written.
+    try:
+        others = bool(identity.accounts_besides_owner())
+    except identity.IdentityUnavailable:
+        logger.warning("[spaces] whether others have accounts could not be read after the switch: the sessions "
+                       "the peer address made end")
+        others = True
+    if others:
         from kazma_core.security.web_sessions import end_peer_trust_sessions
 
         end_peer_trust_sessions()

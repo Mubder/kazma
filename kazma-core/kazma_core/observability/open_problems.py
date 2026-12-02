@@ -32,7 +32,7 @@ import hashlib
 import logging
 import sqlite3
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,9 @@ class Problem:
     #: web words it in the page's language (``problems_api``), the detail
     #: and fix above staying the English of the log and the digest.
     reason: str = ""
+    #: What it names (a table, a view, a role), when its source gives them:
+    #: data, shown beside the page's own sentence for :attr:`reason`.
+    names: list[str] = field(default_factory=list)
 
 
 def _pid(*parts: Any) -> str:
@@ -150,18 +153,18 @@ def _second_lock(language: str) -> list[Problem]:
     from kazma_core.db import second_lock
     from kazma_core.observability.alert_catalog import entry_for
 
-    found = second_lock.open_problem()
+    found: second_lock.OpenProblem | None = second_lock.open_problem()
     if found is None:
         return []
-    key, detail, since, fix, reason = found
+    key, since = found.key, found.since
     entry = entry_for(key)
     if entry is None:  # the catalog names every key second_lock raises (gate)
-        return [Problem(_pid("alert", key, since), "alert", key, detail, since, "/settings?tab=system", "critical",
-                        fix=fix, reason=reason)]
+        return [Problem(_pid("alert", key, since), "alert", key, found.what, since, "/settings?tab=system",
+                        "critical", fix=found.closes, reason=found.reason, names=list(found.names))]
     title = entry.title_ar if language == "ar" else entry.title
     severity = "critical" if entry.severity in ("error", "critical") else "warn"
-    return [Problem(_pid("alert", key, since), "alert", title, detail, since, entry.page, severity, fix=fix,
-                    reason=reason)]
+    return [Problem(_pid("alert", key, since), "alert", title, found.what, since, entry.page, severity,
+                    fix=found.closes, reason=found.reason, names=list(found.names))]
 
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock)

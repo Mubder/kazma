@@ -409,6 +409,12 @@ While it is armed:
   the schema `public` only, and no space until a statement sets one. A
   database's or a login's own defaults (`ALTER DATABASE ... SET`) do not
   change that.
+- **Only Kazma's own code runs with a space's statements.** The check
+  reads every function Kazma's tables run by themselves (a constraint, a
+  column's default, an index, a column's type, a trigger). Anything that is
+  not Kazma's keeps a second person waiting and is named on the Dashboard
+  until it is removed. So are an event trigger and a table in Postgres' own
+  schemas named like one of Kazma's.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
 

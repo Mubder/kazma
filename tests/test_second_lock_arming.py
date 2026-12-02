@@ -685,6 +685,81 @@ def test_a_look_says_put_back_only_when_the_rules_read_clean_again(record: Path,
     assert second_lock.open_problem() is None
 
 
+def test_a_look_says_put_back_only_when_apply_was_whole(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The third review (L-1): a clean second reading after an ``apply``
+    that left a table not taken, or something it could not mend, was said
+    as put back, and what ``apply`` could not do was dropped. Now "put
+    back" needs ``apply`` whole as well; else the alert and the open
+    problem, naming the table. Control: a whole ``apply`` and a clean
+    reading are said as put back."""
+    from kazma_core.db import row_security, second_lock
+
+    alerts: list[tuple[str, str]] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, _title, detail="", **_k: alerts.append((key, detail)) or True)
+    _armed_by_start(monkeypatch)
+    _removes(monkeypatch)
+    off = ["kazma_chat_sessions: row security is off"]
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied(
+        left=["kazma_chat_sessions"], unresolved=["schema public: the space role may not use the schema"]))
+    _readings(monkeypatch, off, [])
+    second_lock.check_rules()
+    assert [key for key, _ in alerts] == [second_lock.NOT_IN_PLACE_ALERT], alerts
+    assert "not taken in time" in alerts[0][1] and "may not use the schema" in alerts[0][1], alerts
+    assert not second_lock.precondition(_PG)[0], "a second person waits"
+    # The control: whole, and clean.
+    alerts.clear()
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied())
+    _readings(monkeypatch, off, [])
+    assert second_lock.check_rules() == off
+    assert [key for key, _ in alerts] == [second_lock.PUT_BACK_ALERT] and second_lock.open_problem() is None
+
+
+def test_the_dashboard_says_what_the_problem_names(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The third review: the page's own sentence for a reason replaced the
+    source's English, and with it which view or role was meant. The open
+    problem now carries what it names, as data, and ``/api/problems`` keeps
+    it beside the sentence in either language."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.db import row_security, second_lock
+    from kazma_core.observability import open_problems as op
+    from kazma_ui import i18n
+    from kazma_ui.problems_api import create_problems_router
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    _armed_by_start(monkeypatch)
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied())
+    _removes(monkeypatch)
+    view = ["every_session: a view runs as its owner and shows every space's rows"]
+    _readings(monkeypatch, view, view)
+    second_lock.check_rules()
+    assert second_lock.open_problem().names == ["every_session"]
+    monkeypatch.setattr(op, "_SOURCES", (op._second_lock,))
+    app = FastAPI()
+    app.include_router(create_problems_router())
+    client = TestClient(app)
+    for lang in ("en", "ar"):
+        monkeypatch.setattr(i18n, "current_language", lambda lang=lang: lang)
+        (problem,) = client.get("/api/problems").json()["problems"]
+        assert problem["detail"] == i18n.t("settings.people_pre_why.rules_missing", lang)
+        assert problem["names"] == ["every_session"], problem
+
+
+def test_a_record_kept_by_an_older_kazma_still_reads(record: Path) -> None:
+    """A record with no ``names`` (kept before they were) is a record, not
+    "unreadable": a start without the switch would say it as unknown."""
+    import json
+
+    from kazma_core.db import second_lock
+
+    second_lock._record(second_lock.Arming(armed=False, wanted=True, reason="off"), keep=True)
+    kept = json.loads(record.read_text(encoding="utf-8"))
+    kept.pop("names")
+    record.write_text(json.dumps(kept), encoding="utf-8")
+    assert second_lock.read_record(record).names == []
+
+
 def _registry(*others: str) -> dict:
     """The identity registry with the owner and *others*' accounts."""
     from kazma_core.spaces import scope
@@ -719,7 +794,7 @@ def test_a_start_without_the_switch_is_said_when_it_matters(record: Path, monkey
     assert "armed at the start before" in state.why
     found = second_lock.open_problem()
     assert found[0] == second_lock.NOT_ARMED_ALERT and second_lock.SWITCH in found[3]
-    assert found[-1] == "switch_gone", "the open problem gives its reason as a code"
+    assert found.reason == "switch_gone", "the open problem gives its reason as a code"
     holds, _detail, _fix, _, why = second_lock.precondition(_PG)
     assert not holds and why == "switch_gone"
     # The start after that: the record says off and Spaces is off -- quiet.
@@ -777,15 +852,15 @@ def test_a_start_that_cannot_read_the_switch_is_said_never_off(record: Path, mon
     assert alerts == [second_lock.NOT_ARMED_ALERT], "unknown is said, never a silent off"
     assert state.reason == "switch_unread" and "could not be read" in state.why
     found = second_lock.open_problem()
-    assert found[0] == second_lock.NOT_ARMED_ALERT and found[-1] == "switch_unread"
+    assert found.key == second_lock.NOT_ARMED_ALERT and found.reason == "switch_unread"
     assert not second_lock.precondition(_PG)[0]
     # Still unreadable at the look: still said.
     assert second_lock.check_rules() is None
-    assert second_lock.open_problem()[-1] == "switch_unread"
+    assert second_lock.open_problem().reason == "switch_unread"
     # The store answers, with people in Spaces: it is the switch gone.
     answers[0] = True
     second_lock.check_rules()
-    assert second_lock.open_problem()[-1] == "switch_gone"
+    assert second_lock.open_problem().reason == "switch_gone"
     assert second_lock.read_record(record).reason == "switch_gone"
     # Read again as unread, then answered with the owner alone: settled, the problem leaves.
     second_lock._changed(reason="switch_unread")

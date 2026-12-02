@@ -329,7 +329,17 @@
     check that cannot be made is missing. Each row says when it is asked
     (`ASKED_BOTH`, `ASKED_AT_SWITCH`, `ASKED_FOR_ACCOUNT`): one that can
     hold only once Spaces is on is never asked at the switch. A new
-    precondition is a row there and a break in the gate's `BREAKS`.
+    precondition is a row there and a break in the gate's `BREAKS`. Every
+    answer that does not hold gives its `reason` code (gate).
+  - **What the second lock's check cannot keep from a superuser**, and so
+    is out of reach for Kazma's login: an event trigger (`check` reads
+    `pg_event_trigger`: any enabled one is a finding); a relation named like
+    a rule's table in `pg_catalog` or `information_schema` (a finding);
+    `session_replication_role` and `session_preload_libraries` /
+    `local_preload_libraries` (superuser or the server's plugins folder);
+    C-language functions (accepted only as an extension's or Postgres' own
+    compiled code, which only a superuser installs). A superuser can change
+    anything here; the lock holds against Kazma's own login and its code.
   - **Who asks**: `people.create_person` for every new account (409
     `preconditions_missing`, each one named with its `reason` code when its
     check gives one; the People page words each by id and code in English

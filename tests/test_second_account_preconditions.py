@@ -296,10 +296,16 @@ def _reason_codes_named(source: str, function: str = "precondition") -> set[str]
     found = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
     names: set[str] = set()
     for node in ast.walk(found):
-        if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple) and len(node.value.elts) == 5:
-            last = node.value.elts[-1]
-            names |= {part.id for part in (last.values if isinstance(last, ast.BoolOp) else [last])
-                      if isinstance(part, ast.Name)}
+        if not isinstance(node, ast.Return):
+            continue
+        if isinstance(node.value, ast.Tuple) and len(node.value.elts) == 5:
+            code = node.value.elts[-1]
+        elif isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "OpenProblem"                 and len(node.value.args) >= 5:
+            code = node.value.args[4]  # OpenProblem(key, what, since, closes, reason, names)
+        else:
+            continue
+        names |= {part.id for part in (code.values if isinstance(code, ast.BoolOp) else [code])
+                  if isinstance(part, ast.Name)}
     return names
 
 
@@ -371,6 +377,8 @@ def test_every_precondition_and_second_lock_reason_is_worded_in_both_languages()
 def test_the_words_gate_finds_a_planted_reason() -> None:
     planted = "def precondition(url=None):\n    return (False, 'x', '', True, NEW_REASON)\n"
     assert _reason_codes_named(planted) == {"NEW_REASON"}
+    planted = "def open_problem():\n    return OpenProblem(KEY, 'x', 0.0, '', OTHER_REASON, [])\n"
+    assert _reason_codes_named(planted, "open_problem") == {"OTHER_REASON"}
     planted = ("def _check():\n    if x:\n        return True, 'ok', ''\n    return _helper()\n"
                "def _helper():\n    if y:\n        return False, 'no', 'fix it', True, 'new_code'\n"
                "    return False, 'no', 'fix it'\n")
@@ -434,6 +442,32 @@ def test_the_switch_turns_spaces_on_when_everything_holds(install) -> None:
     preconditions.switch_on(by="test")
     assert get_config_store().get(identity.ENFORCED_KEY) is True
     assert scope.spaces_enforced()
+
+
+def test_the_switch_ends_peer_sessions_when_the_accounts_cannot_be_read(install, monkeypatch) -> None:
+    """The third review (L-4): once the switch is written, accounts that
+    could not be read skipped the end of the sessions the peer address made.
+    Unknown counts as others present: they end. Control: read, the owner
+    alone, nothing ends."""
+    ended: list[bool] = []
+    monkeypatch.setattr("kazma_core.security.web_sessions.end_peer_trust_sessions", lambda: ended.append(True))
+    real = identity.accounts_besides_owner
+
+    def _accounts() -> list:
+        if scope.spaces_enforced():  # after the switch is written
+            raise identity.IdentityUnavailable("the settings store is not answering")
+        return real()
+
+    monkeypatch.setattr(identity, "accounts_besides_owner", _accounts)
+    preconditions.switch_on(by="test")
+    assert ended == [True]
+
+
+def test_control_the_owner_alone_ends_no_peer_session(install, monkeypatch) -> None:
+    ended: list[bool] = []
+    monkeypatch.setattr("kazma_core.security.web_sessions.end_peer_trust_sessions", lambda: ended.append(True))
+    preconditions.switch_on(by="test")
+    assert ended == []
 
 
 @pytest.mark.parametrize("label", list(SWITCH_BREAKS))
@@ -990,8 +1024,10 @@ _ACCOUNTS = ("list_accounts()", '["accounts"]', ".get(\"accounts\")", "accounts_
 def _own_accounts_answers(sources: dict[str, str]) -> list[str]:
     """Where product code asks "has anyone besides the owner an account"
     itself rather than ``identity.accounts_besides_owner``: a comprehension
-    over the accounts that leaves out ``OWNER_ACCOUNT_ID``, or a count of
-    the accounts compared. ``spaces/identity.py`` holds the one answer."""
+    or a ``for`` loop over the accounts that leaves out ``OWNER_ACCOUNT_ID``
+    (``!=``; in a loop ``==`` too, then skipped), a set of them less the
+    owner's, or a count of the accounts compared. ``spaces/identity.py``
+    holds the one answer."""
     found: list[str] = []
     for rel, source in sources.items():
         if rel.endswith("spaces/identity.py") or not any(a in source for a in _ACCOUNTS):
@@ -1005,8 +1041,8 @@ def _own_accounts_answers(sources: dict[str, str]) -> list[str]:
         def owner(part: ast.AST) -> bool:
             return getattr(part, "id", getattr(part, "attr", "")) == "OWNER_ACCOUNT_ID"
 
-        def leaves_out_the_owner(expr: ast.AST) -> bool:
-            return any(isinstance(sub, ast.Compare) and any(isinstance(op, ast.NotEq) for op in sub.ops)
+        def leaves_out_the_owner(expr: ast.AST, ops: tuple[type, ...] = (ast.NotEq,)) -> bool:
+            return any(isinstance(sub, ast.Compare) and any(isinstance(op, ops) for op in sub.ops)
                        and any(owner(part) for part in (sub.left, *sub.comparators)) for sub in ast.walk(expr))
 
         for node in ast.walk(ast.parse(source)):
@@ -1015,6 +1051,13 @@ def _own_accounts_answers(sources: dict[str, str]) -> list[str]:
                 asks = [*(i for g in node.generators for i in g.ifs), getattr(node, "elt", node)]
                 if over_accounts and any(leaves_out_the_owner(e) for e in asks):
                     found.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.For) and any(a in segment(node.iter) for a in _ACCOUNTS):
+                if any(leaves_out_the_owner(stmt, (ast.NotEq, ast.Eq)) for stmt in node.body):
+                    found.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) \
+                    and any(a in segment(node.left) for a in _ACCOUNTS) \
+                    and any(owner(sub) for sub in ast.walk(node.right)):
+                found.append(f"{rel}:{node.lineno}")
             elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Call) \
                     and getattr(node.left.func, "id", "") == "len":
                 text = segment(node)
@@ -1037,8 +1080,12 @@ def test_the_accounts_gate_finds_each_planted_copy() -> None:
             "a = [x for x in identity.list_accounts() if x.get('id') != OWNER_ACCOUNT_ID]\n"
             "b = any(x.get('id') != OWNER_ACCOUNT_ID for x in identity.list_accounts())\n"
             "c = sorted(x for x in identity.read_registry()[\"accounts\"] if x != OWNER_ACCOUNT_ID)\n"
-            "d = len(read_registry()[\"accounts\"]) > 1\n"),
+            "d = len(read_registry()[\"accounts\"]) > 1\n"
+            "for x in identity.list_accounts():\n"
+            "    if x.get('id') == OWNER_ACCOUNT_ID:\n"
+            "        continue\n"
+            "f = set(identity.read_registry()[\"accounts\"]) - {OWNER_ACCOUNT_ID}\n"),
         "kazma-core/kazma_core/spaces/identity.py": "e = [x for x in list_accounts() if x != OWNER_ACCOUNT_ID]\n",
     }
-    assert _own_accounts_answers(planted) == [f"kazma-core/kazma_core/x.py:{n}" for n in (1, 2, 3, 4)]
+    assert _own_accounts_answers(planted) == [f"kazma-core/kazma_core/x.py:{n}" for n in (1, 2, 3, 4, 5, 8)]
 

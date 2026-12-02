@@ -79,6 +79,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ __all__ = [
     "SWITCH",
     "Arming",
     "Budget",
+    "OpenProblem",
     "arm_at_start",
     "check_rules",
     "look_after_restore",
@@ -190,6 +192,13 @@ class Arming:
     #: Read from the record: the process that kept it (``pid``, ``started``,
     #: ``stamp``, ``process_start.own_fields``); empty in memory.
     writer: dict = field(default_factory=dict)
+    #: What the problem names (a table, a view, a function, a role): data the
+    #: page shows beside the catalog's sentence for :attr:`reason`.
+    names: list[str] = field(default_factory=list)
+
+
+#: A field a record kept by an older Kazma may lack.
+_OPTIONAL = ("writer", "names")
 
 
 _last = Arming()
@@ -263,11 +272,15 @@ def read_record(path: Path | str | None = None) -> Arming | None:
         data = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    names = {f.name for f in fields(Arming)} - {"writer"}
+    names = {f.name for f in fields(Arming)} - set(_OPTIONAL)
     if not isinstance(data, dict) or not all(name in data for name in names):
         raise ValueError(f"{target} is not the second lock's record")
     kept = {name: data[name] for name in names}
     kept["writer"] = {k: data[k] for k in ("pid", "started", "stamp") if k in data}
+    named = data.get("names", [])
+    if not isinstance(named, list):
+        raise ValueError(f"{target} is not the second lock's record")
+    kept["names"] = [str(n) for n in named]
     if not (isinstance(kept["armed"], bool) and isinstance(kept["wanted"], bool)
             and isinstance(kept["detail"], list) and all(isinstance(kept[n], (int, float)) for n in ("at", "since"))
             and all(isinstance(kept[n], str) for n in ("why", "disarmed", "reason", "rules_missing"))):
@@ -432,7 +445,7 @@ def _switch_gone(*, before_too: bool = True) -> tuple[str, str]:
 
 
 def _not_armed(reason: str, why: str, detail: Iterable[str] = (), *, keep: bool = True,
-               wanted_now: bool = True) -> Arming:
+               wanted_now: bool = True, names: Iterable[str] = ()) -> Arming:
     """Wanted and not armed: said at WARNING, and the alert (an open
     problem) -- an install that was armed and is not now looks like this
     (decision 3)."""
@@ -446,7 +459,8 @@ def _not_armed(reason: str, why: str, detail: Iterable[str] = (), *, keep: bool 
 
     detail = why + (f": {'; '.join(lines[:5])}" if lines else "")
     alert("spaces.second_lock_not_armed", "Spaces' second lock is not armed", detail, severity="error")
-    return _record(Arming(armed=False, wanted=wanted_now, why=why, detail=lines, reason=reason), keep=keep)
+    return _record(Arming(armed=False, wanted=wanted_now, why=why, detail=lines, reason=reason,
+                          names=sorted({str(n) for n in names})), keep=keep)
 
 
 def arm_at_start(url: str | None = None) -> Arming:
@@ -490,7 +504,7 @@ def _arm_now(url: str) -> Arming:
     done = row_security.apply(url)
     if not done.complete:
         return _not_armed(RULES, "its rules are not all in place", [
-            done.refused, *done.unresolved, *(f"{t}: not taken in time" for t in done.left)])
+            done.refused, *done.unresolved, *(f"{t}: not taken in time" for t in done.left)], names=done.left)
     if done.not_backfilled:
         return _not_armed(BACKFILL, "the checkpoints were not given their threads' spaces", [done.not_backfilled])
     proof = row_security.prove(url, _known_spaces())
@@ -498,7 +512,8 @@ def _arm_now(url: str) -> Arming:
         return _not_armed(PROOF, "the proof does not hold", [
             *(f"{f.subject}: {f.problem}" for f in proof.findings if f.blocking),
             *(f"{s.table}: {s.rows} row(s) of {s.space!r} ({s.why})" for s in proof.strays),
-            *proof.failed, *proof.copies])
+            *proof.failed, *proof.copies],
+            names=[*(f.subject for f in proof.findings if f.blocking), *(s.table for s in proof.strays)])
     budget = _connection_budget(url)
     if not budget.fits:
         return _not_armed(BUDGET, "its pools would not fit the server's connections", [
@@ -530,7 +545,7 @@ def spaces_switched_off() -> None:
     global _armed_on
     _armed_on = ""
     now = time.time()
-    _changed(armed=False, disarmed="Spaces was switched off", since=now, rules_missing="")
+    _changed(armed=False, disarmed="Spaces was switched off", since=now, rules_missing="", names=[])
     # An install that was armed and is not now is said (decision 3): the
     # alert, and the open problem until a start arms it again.
     from kazma_core.observability.ops_alerts import alert  # never raises
@@ -665,10 +680,14 @@ def check_rules() -> list[str] | None:
             _looked_at = time.monotonic()
 
 
-def _blocking(address: str) -> list[str]:
+def _blocking_findings(address: str) -> list:
     from kazma_core.db import row_security
 
-    return [f"{f.subject}: {f.problem}" for f in row_security.check(address) if f.blocking]
+    return [f for f in row_security.check(address) if f.blocking]
+
+
+def _blocking(address: str) -> list[str]:
+    return [f"{f.subject}: {f.problem}" for f in _blocking_findings(address)]
 
 
 def _put_back(reason: str, address: str) -> list[str]:
@@ -690,12 +709,13 @@ def _put_back(reason: str, address: str) -> list[str]:
         missing = _blocking(address)
         if not missing:
             if _last_arming().rules_missing:
-                _changed(rules_missing="")  # put back by hand since the last look
+                _changed(rules_missing="", names=[])  # put back by hand since the last look
             return []
         done = row_security.apply(address)
         gone = row_security.remove_opening(address)
         removed = gone.removed
-        left = _blocking(address)
+        still = _blocking_findings(address)
+        left = [f"{f.subject}: {f.problem}" for f in still]
     except _failures() as exc:  # said, as the alert, below -- unless the database is away
         if availability.is_outage(exc):
             raise
@@ -703,11 +723,11 @@ def _put_back(reason: str, address: str) -> list[str]:
 
         _not_in_place(reason, [described_error("the rules could not be read or put back", exc)])
         return [reason]
-    if not left and not done.not_backfilled:
+    if not left and done.complete and not done.not_backfilled:
         logger.warning("[spaces] the second lock's rules were missing or changed (%s: %d, e.g. %s; a restore of "
                        "the shared tables takes the rights, a hand edit the rest) and are put back%s", reason,
                        len(missing), missing[0], f"; removed: {'; '.join(removed)}" if removed else "")
-        _changed(rules_missing="")
+        _changed(rules_missing="", names=[])
         from kazma_core.observability.ops_alerts import alert  # never raises
 
         alert("spaces.second_lock_put_back", "Spaces' second lock's rules were put back",
@@ -717,18 +737,19 @@ def _put_back(reason: str, address: str) -> list[str]:
         return missing
     _not_in_place(reason, [done.refused, done.not_backfilled, *left, *done.unresolved,
                            *(f"{t}: not taken in time" for t in done.left), *gone.left,
-                           *(f"removed: {line}" for line in removed)])
+                           *(f"removed: {line}" for line in removed)],
+                  names=[*(f.subject for f in still), *done.left])
     return missing
 
 
-def _not_in_place(reason: str, detail: list[str]) -> None:
+def _not_in_place(reason: str, detail: list[str], *, names: Iterable[str] = ()) -> None:
     lines = [str(d) for d in detail if d]
     logger.warning("[spaces] the second lock's rules are not all in place and were not put back (%s): %s", reason,
                    "; ".join(lines))
     said = "; ".join(lines[:5]) or reason
     with _last_lock:
         since = _last.since if _last.rules_missing else time.time()
-    _changed(rules_missing=f"{reason}: {said}", since=since)
+    _changed(rules_missing=f"{reason}: {said}", since=since, names=sorted({str(n) for n in names}))
     from kazma_core.observability.ops_alerts import alert  # never raises
 
     alert("spaces.second_lock_not_in_place", "Spaces' second lock is not in place", said, severity="error")
@@ -737,10 +758,21 @@ def _not_in_place(reason: str, detail: list[str]) -> None:
 # ── what is open, and what a second person waits for ─────────────────────
 
 
-def open_problem() -> tuple[str, str, float, str, str] | None:
-    """This process's open problem with the lock, as (the alert's key, what,
-    since, what closes it, why as a code: the page words each in English and
-    Arabic, ``settings.people_pre_why.<code>``), or None: asked for and not armed at the start,
+class OpenProblem(NamedTuple):
+    """The lock's open problem: the alert's key, what (the log's English),
+    since, what closes it, why as a code (the page words each in English and
+    Arabic, ``settings.people_pre_why.<code>``) and what it names (data)."""
+
+    key: str
+    what: str
+    since: float
+    closes: str
+    reason: str
+    names: list[str]
+
+
+def open_problem() -> OpenProblem | None:
+    """This process's open problem with the lock (:class:`OpenProblem`), or None: asked for and not armed at the start,
     started without the switch over an armed record or with people in
     Spaces (review H2), disarmed while running, or armed with its rules not
     put back (decision 3). The Dashboard's list of open problems reads it
@@ -751,14 +783,16 @@ def open_problem() -> tuple[str, str, float, str, str] | None:
         return None
     if state.armed:
         if state.rules_missing:
-            return NOT_IN_PLACE_ALERT, state.rules_missing, state.since, _MISSING_CLOSES, RULES_MISSING
+            return OpenProblem(NOT_IN_PLACE_ALERT, state.rules_missing, state.since, _MISSING_CLOSES, RULES_MISSING,
+                               list(state.names))
         return None
     if state.disarmed:
-        return DISARMED_ALERT, f"{state.disarmed} while Kazma ran", state.since, _DISARMED_CLOSES, DISARMED
+        return OpenProblem(DISARMED_ALERT, f"{state.disarmed} while Kazma ran", state.since, _DISARMED_CLOSES,
+                           DISARMED, [])
     if state.wanted or state.reason in _WITHOUT_SWITCH:
         lines = "; ".join(state.detail[:5])
-        return (NOT_ARMED_ALERT, state.why + (f": {lines}" if lines else ""), state.since,
-                _CLOSES.get(state.reason, ARM_STEPS), state.reason or OFF)
+        return OpenProblem(NOT_ARMED_ALERT, state.why + (f": {lines}" if lines else ""), state.since,
+                           _CLOSES.get(state.reason, ARM_STEPS), state.reason or OFF, list(state.names))
     return None
 
 

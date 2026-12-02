@@ -28,8 +28,9 @@ def _word_reason(problem: dict, lang: str) -> None:
     """A problem whose source gives its reason as a code (Spaces' second
     lock) is said in the page's language: the catalog's sentence for the code
     (what is wrong and what closes it) replaces the source's English detail
-    and fix. A code the catalog lacks keeps the source's words (a gate holds
-    every code the second lock gives to the catalog)."""
+    and fix; what it names (a view, a table, a role) stays beside it, as
+    data (``names``). A code the catalog lacks keeps the source's words (a
+    gate holds every code the second lock gives to the catalog)."""
     from kazma_ui.i18n import TRANSLATIONS, t
 
     reason = str(problem.get("reason") or "")
