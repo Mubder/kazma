@@ -83,11 +83,28 @@ class CountingClient:
     """The reader, counted: every model call's tokens, the cache's share,
     reasoning, the responses that asked for tools and refused calls. The
     supervisor streams when the client streams (``llm_stream.invoke_llm_chat``),
-    so both ways in are counted, each call once."""
+    so both ways in are counted, each call once.
 
-    def __init__(self, inner: Any) -> None:
+    With *spend* (a run's cap, ``bench_spend``), every HTTP request the
+    reader sends reserves its worst case first, the provider's own resends
+    and retries included, and a turn's calls are capped however many its
+    supervisor makes (the review of 2 Dec: the turn was reserved as four
+    calls and the provider's resends under each were not reserved at all).
+    A reader that cannot be capped by request is refused in a run with a
+    stop: a capped run never sends what it cannot count."""
+
+    def __init__(self, inner: Any, spend: Any = None) -> None:
         self.inner = inner
+        self.spend = spend
         self.reset()
+
+    async def _capped(self) -> None:
+        if self.spend is None:
+            return
+        from bench_spend import cap_provider
+
+        if not await cap_provider(self.inner, self.spend) and getattr(self.spend, "stop", None) is not None:
+            raise RuntimeError("this reader sends no request a spend cap can hold (bench_spend.cap_provider)")
 
     def reset(self) -> None:
         self.usage: Counter[str] = Counter()
@@ -133,6 +150,7 @@ class CountingClient:
     async def chat(self, *args: Any, **kwargs: Any) -> Any:
         self._seen(kwargs, args)
         try:
+            await self._capped()
             response = await self.inner.chat(*args, **kwargs)
         except Exception as exc:
             self.errors.append(_failure(exc))
@@ -148,6 +166,7 @@ class CountingClient:
             return
         self._seen(kwargs, args)
         try:
+            await self._capped()
             async for delta in self.inner.chat_stream(*args, **kwargs):
                 if getattr(delta, "response", None) is not None:
                     self._note(delta.response)

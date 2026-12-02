@@ -611,7 +611,7 @@ async def write_conversation(conv: dict[str, Any], tier: str, folder: Path, spen
             if await worker_bootstrap._handle_micro_consolidation({"episode_id": row["id"]}):
                 stats["deep"] += 1
                 break
-            if spend.reached:
+            if spend.stopped:
                 raise pilot.SpendLimitError(f"{tier} conv {cid}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
             await asyncio.sleep(20 * (attempt + 1))
         else:
@@ -1296,8 +1296,8 @@ def main(argv: list[str] | None = None) -> int:
             bench.add_spend_cap(command)
             command.add_argument("--out", default=None, help="the result file (default: tests/fixtures/beam/)")
     args = parser.parse_args(argv)
-    if args.cmd in ("extract", "written") and args.stop_usd is not None and not args.prices:
-        parser.error("--stop-usd needs --prices")
+    if args.cmd in ("extract", "written"):
+        pilot.check_spend_args(parser.error, args.prices, args.stop_usd)
     return {"check": _cmd_check, "sample": _cmd_sample, "proxies": _cmd_proxies, "extract": _cmd_extract,
             "written": _cmd_written, "answer": _cmd_answer}[args.cmd](args)
 

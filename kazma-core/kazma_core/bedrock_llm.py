@@ -139,7 +139,7 @@ class BedrockProvider(LLMProvider):
             client = boto3.client(
                 _SERVICE, region_name=self._region,
                 config=Config(read_timeout=max(float(bound.timeout_s), float(self.config.timeout)),
-                              connect_timeout=CONNECT_S, retries={"max_attempts": 1, "mode": "standard"}),
+                              connect_timeout=CONNECT_S, retries={"total_max_attempts": 1, "mode": "standard"}),
                 **self._credentials,
             )
         except Exception as exc:  # noqa: BLE001

@@ -189,6 +189,17 @@ class PilotEmbedder(bench.CachedEmbedder):
         os.replace(tmp, self.extra)
 
 
+def check_spend_args(error: Any, prices: Any, stop_usd: float | None) -> None:
+    """A paid write names both its prices and its hard stop: a stop needs
+    prices to count against, and prices name a paid model, which never runs
+    without a stop (the owner's rule; the review of 2 Dec found ``written``
+    taking ``--prices`` alone). *error* is the parser's ``error``."""
+    if stop_usd is not None and not prices:
+        error("--stop-usd needs --prices")
+    if prices and stop_usd is None:
+        error("--prices needs --stop-usd: a paid run always has a hard stop")
+
+
 class SpendLimitError(RuntimeError):
     """The run's replies have cost the most it may spend."""
 
@@ -207,6 +218,8 @@ class Spend:
 
     def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
         self.prices, self.stop, self.usd, self.reserved = prices, stop, 0.0, 0.0
+        #: Requests never sent: their worst case would have passed the stop.
+        self.refused = 0
         self._lock = threading.Lock()
 
     def worst(self, messages: Any, max_tokens: int) -> float:
@@ -226,25 +239,55 @@ class Spend:
             return True
 
     def settle(self, amount: float, usage: Any = None, *, billed_unknown: bool = False) -> None:
+        """Release a reservation and charge what was billed in one step
+        under the lock (the review of 2 Dec: a reservation could slip into
+        the gap between the release and the charge)."""
+        cost = self.cost(usage)
         with self._lock:
             self.reserved = max(0.0, self.reserved - amount)
-            if not usage and billed_unknown:
+            if usage:
+                self.usd += cost
+            elif billed_unknown:
                 self.usd += amount
-        if usage:
-            self.add(usage)
 
-    def add(self, usage: Any) -> None:
+    def request_worst(self, model: str, chars: int, max_tokens: int) -> float:
+        """One HTTP request's worst case (``bench_spend``): its body's
+        characters as prompt tokens and its whole output limit."""
         if self.prices is None:
-            return
+            return 0.0
+        _hit, miss, out = self.prices
+        return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
+
+    def settle_request(self, amount: float, model: str, usage: Any, *, billed_unknown: bool) -> None:
+        """One HTTP request settled (``bench_spend``)."""
+        self.settle(amount, usage, billed_unknown=billed_unknown)
+
+    def cost(self, usage: Any) -> float:
+        """What *usage* cost at the prices (0 with none)."""
+        if self.prices is None or not usage:
+            return 0.0
         from kazma_core.token_usage import token_counts
 
         n, (hit, miss, out) = token_counts(usage), self.prices
+        return (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
+
+    def add(self, usage: Any) -> None:
+        cost = self.cost(usage)
         with self._lock:
-            self.usd += (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
+            self.usd += cost
 
     @property
     def reached(self) -> bool:
         return self.stop is not None and self.usd + self.reserved >= self.stop
+
+    @property
+    def stopped(self) -> bool:
+        """Whether the run stops here: the spend reached its stop, or a call
+        was refused at it. A refused call can leave the spend short of the
+        stop (its worst case did not fit), and the product reads a refused
+        deep pass as an outage: a run that waited only for ``reached``
+        retried each round with sleeps and counted it failed (2 Dec)."""
+        return self.refused > 0 or self.reached
 
 
 #: The provider's content-filter refusals the running task met (an
@@ -342,18 +385,31 @@ class CachedModel:
             if entry is not None:
                 entry.update(content=self.replies[key], key=key)
             return LLMResponse(content=self.replies[key], model=self.config.model)
-        worst = self.spend.worst(messages, int(kw.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
-        if not self.spend.reserve(worst):
-            raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
+        from bench_spend import cap_provider, refused_by_cap
+
+        # Kazma's provider is capped by request (bench_spend): its resends of
+        # a cut-off answer and its retries each reserve first and settle to
+        # their own usage (the review of 2 Dec). A client with no HTTP of
+        # Kazma's (a test's double) is reserved per call here instead.
+        worst = 0.0
+        if not await cap_provider(self.provider, self.spend):
+            worst = self.spend.worst(messages,
+                                     int(kw.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
+            if not self.spend.reserve(worst):
+                self.spend.refused += 1
+                raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
         started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
-            # A failure the client calls transient (a timeout, a dropped
-            # connection, a 5xx) may have been billed: charged its
-            # reservation. A rate limit was not billed.
-            self.spend.settle(worst, None, billed_unknown=bool(getattr(exc, "transient", False))
-                              and getattr(exc, "kind", "") != "rate_limit_exhausted")
+            if refused_by_cap(exc):
+                raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent") from exc
+            if worst:
+                # A failure the client calls transient (a timeout, a dropped
+                # connection, a 5xx) may have been billed: charged its
+                # reservation. A rate limit was not billed.
+                self.spend.settle(worst, None, billed_unknown=bool(getattr(exc, "transient", False))
+                                  and getattr(exc, "kind", "") != "rate_limit_exhausted")
             self._timed({"ok": False, "seconds": round(time.monotonic() - started, 2),
                          "kind": str(getattr(exc, "kind", "") or type(exc).__name__),
                          "transient": bool(getattr(exc, "transient", False))})
@@ -368,7 +424,8 @@ class CachedModel:
         self._timed({"ok": True, "seconds": round(time.monotonic() - started, 2), "prompt": counts.prompt,
                      "cached": counts.cached, "output": counts.completion,
                      "reasoning": int(details.get("reasoning_tokens") or 0) if isinstance(details, dict) else 0})
-        self.spend.settle(worst, usage)
+        if worst:
+            self.spend.settle(worst, usage)
         with self.lock:
             self.usage["calls"] += 1
             self.usage["prompt"] += counts.prompt
@@ -485,7 +542,7 @@ async def _one_question(qid: str, item: dict[str, Any], folder: Path, gate: asyn
                 if ok:
                     stats["deep"] += 1
                     break
-                if spend.reached:
+                if spend.stopped:
                     # The product's task reads the refusal as an outage: the
                     # question stays unwritten, never counted as failed.
                     raise SpendLimitError(f"{qid}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
@@ -717,8 +774,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "extract":
         bench.log_look(args.questions, args.look, f"facts-pilot extract --label {args.label}")
-        if args.stop_usd is not None and not args.prices:
-            p.error("--stop-usd needs --prices")
+        check_spend_args(p.error, args.prices, args.stop_usd)
         return _cmd_extract(args.data, args.model, args.base_url, args.key_env, args.workers, args.limit,
                             args.questions, args.label, Spend(tuple(args.prices) if args.prices else None,
                                                               args.stop_usd))

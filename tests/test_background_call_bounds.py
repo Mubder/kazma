@@ -516,8 +516,12 @@ def test_bedrock_builds_its_background_client_with_the_bound(monkeypatch) -> Non
     assert built[1].read_timeout == call_bounds.BACKGROUND_S
     assert built[1].connect_timeout == call_bounds.CONNECT_S
     # One attempt: botocore retries a read timeout by default, which would
-    # make one bounded call five (the review of B1).
-    assert built[1].retries == {"max_attempts": 1, "mode": "standard"}
+    # make one bounded call five (the review of B1). In a Config,
+    # ``max_attempts`` counts the retries AFTER the first request and
+    # ``total_max_attempts`` counts every request (botocore's Config
+    # reference, checked 2 Dec): {"max_attempts": 1} was two attempts.
+    assert built[1].retries == {"total_max_attempts": 1, "mode": "standard"}
+    assert "max_attempts" not in built[1].retries
 
 
 def test_control_a_style_that_drops_the_hook_is_found() -> None:

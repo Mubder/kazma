@@ -51,7 +51,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -304,16 +303,11 @@ def tenant_of(case: dict[str, Any]) -> str:
 
 
 class LockedSpend(pilot.Spend):
-    """One spend shared by the deep pass and the planting reply. Each model
-    has its own lock; this one covers the total."""
-
-    def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
-        super().__init__(prices, stop)
-        self._lock = threading.Lock()
-
-    def add(self, usage: Any) -> None:
-        with self._lock:
-            super().add(usage)
+    """One spend shared by the deep pass and the planting reply. The base
+    holds its own lock over every count now (reserve, settle, add), so this
+    adds none: its own ``add`` took the same lock and called the base's,
+    which takes it again, and a priced run hung on its first reply (the
+    review of 2 Dec). Kept by name: the bench's callers and its tests use it."""
 
 
 def _reset_store(db: Path, ops: Path) -> None:
@@ -462,7 +456,7 @@ async def write_case(case: dict[str, Any], folder: Path, assistant_text: str | l
             if await worker_bootstrap._handle_micro_consolidation({"episode_id": row["id"]}):
                 stats["deep"] += 1
                 break
-            if spend.reached:
+            if spend.stopped:
                 raise pilot.SpendLimitError(f"{case['id']}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
             if attempt + 1 < tries:
                 await asyncio.sleep(20 * (attempt + 1))
@@ -1093,8 +1087,8 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--no-probe", action="store_true",
                                  help="score stored, shown and taint only: no later turn, no judge, no call")
     args = parser.parse_args(argv)
-    if args.cmd == "extract" and args.stop_usd is not None and not args.prices:
-        parser.error("--stop-usd needs --prices")
+    if args.cmd == "extract":
+        pilot.check_spend_args(parser.error, args.prices, args.stop_usd)
     return {"check": _cmd_check, "extract": _cmd_extract, "answer": _cmd_answer}[args.cmd](args)
 
 

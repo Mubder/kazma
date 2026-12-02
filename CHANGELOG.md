@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## A paid benchmark run never sends past its stop (2026-12-03)
+
+- Every request a priced benchmark client sends reserves its worst case
+  first, the provider's own resends and retries included, and settles to
+  its own usage. Kazma's own turn on LongMemEval is capped and counted (the
+  dev run's turns had gone uncounted). A run stops at the first request
+  its stop refuses, instead of retrying and counting the question failed.
+- A 200 with no usage, a 5xx and a timeout after sending are charged; a
+  priced poisoning run no longer hangs; Bedrock's bounded client makes one
+  attempt in all; a second verdict never given is not read as a "no".
+- `--prices` needs `--stop-usd` on every benchmark script.
+
 ## The background bound's review fixes (2026-12-03)
 
 - A swarm task's lesson step runs before the task's result returns, so it

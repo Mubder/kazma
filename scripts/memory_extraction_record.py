@@ -76,8 +76,10 @@ def record_to(out: Path, *, limit: int, askings: int | None = None,
 
 class _Capped:
     """The named model's client, its calls priced at ``longmemeval_bench.PRICES``:
-    past the run's ``--stop-usd`` no call is made (the turn counts as the model
-    not answering, asked again by a later run)."""
+    every HTTP request it sends, its resends of a cut-off answer and its
+    retries included, reserves its worst case first (``bench_spend``, the
+    review of 2 Dec); past the run's ``--stop-usd`` no request is sent (the
+    turn counts as the model not answering, asked again by a later run)."""
 
     def __init__(self, inner: object) -> None:
         self.inner = inner
@@ -86,20 +88,17 @@ class _Capped:
 
     async def chat(self, messages: object, **kwargs: object) -> object:
         import longmemeval_bench as bench
+        from bench_spend import cap_provider, refused_by_cap
 
-        model = str(getattr(self.config, "model", ""))
-        worst = bench.SPEND.worst(model, len(json.dumps(messages, ensure_ascii=False)),
-                                  int(kwargs.get("max_tokens") or getattr(self.config, "max_tokens", 0) or 16384))
-        if not bench.SPEND.reserve(worst):
-            raise RuntimeError(f"stopped at the spend limit: ${bench.SPEND.usd:.2f} of ${bench.SPEND.stop:.2f}")
+        if not await cap_provider(self.inner, bench.SPEND):
+            raise RuntimeError("this model's client sends no request a spend cap can hold")
         try:
-            response = await self.inner.chat(messages, **kwargs)
+            return await self.inner.chat(messages, **kwargs)
         except Exception as exc:
-            bench.SPEND.settle(worst, model, None, billed_unknown=bool(getattr(exc, "transient", False))
-                               and getattr(exc, "kind", "") != "rate_limit_exhausted")
+            if refused_by_cap(exc):
+                raise RuntimeError(f"stopped at the spend limit: ${bench.SPEND.usd:.2f} of "
+                                   f"${bench.SPEND.stop:.2f}") from exc
             raise
-        bench.SPEND.settle(worst, model, getattr(response, "usage", None) or {})
-        return response
 
 
 def _named_model(provider: str, model: str) -> object:

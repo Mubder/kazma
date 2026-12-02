@@ -497,8 +497,7 @@ def main(argv: list[str] | None = None) -> int:
     bench.log_look(args.questions, args.look, f"written --facts {args.facts} --label {args.label}")
     if not args.base_url:
         p.error("--base-url is needed to write")
-    if args.stop_usd is not None and not args.prices:
-        p.error("--stop-usd needs --prices")
+    pilot.check_spend_args(p.error, args.prices, args.stop_usd)
     key = os.environ.get(args.key_env, "")
     if not key:
         print(f"set {args.key_env}", file=sys.stderr)

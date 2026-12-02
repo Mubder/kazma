@@ -140,7 +140,11 @@ PRICES = (0.1, 1.0, 10.0)
 REPLY_USD = (80 * 0.1 + 20 * 1.0 + 10 * 10.0) / 1_000_000
 
 
-def test_a_run_stops_at_its_spend_and_goes_on_from_there(pilot, private):
+def test_a_run_stops_at_its_spend_and_goes_on_from_there(pilot, private, monkeypatch):
+    # A call reserves its worst case before it is sent (the hard stop): a
+    # scripted reply's worst case is set to its own cost, so the stop at two
+    # replies admits exactly two.
+    monkeypatch.setattr(pilot.Spend, "worst", lambda self, messages, max_tokens: REPLY_USD)
     provider = _Model()
     with pytest.raises(pilot.SpendLimitError):
         _run(pilot, private, provider, spend=pilot.Spend(PRICES, 2 * REPLY_USD))
@@ -153,6 +157,51 @@ def test_a_run_stops_at_its_spend_and_goes_on_from_there(pilot, private):
     stats = _run(pilot, private, rest, spend=spend)
     assert rest.calls == 1 and (stats["deep"], stats["deep_failed"]) == (3, 0)
     assert spend.usd == pytest.approx(3 * REPLY_USD)
+
+
+def test_a_refused_call_stops_the_run_short_of_its_stop(pilot, private, monkeypatch):
+    """A call whose worst case does not fit is refused while the spend is
+    still short of the stop: the run stops there, the question unwritten.
+    On cfd34c3a2 the pilot stopped only once the spend reached the stop,
+    so the product's task (which reads the refusal as an outage) retried
+    each round with sleeps and the round was counted failed."""
+    monkeypatch.setattr(pilot.Spend, "worst", lambda self, messages, max_tokens: 1.5 * REPLY_USD)
+    slept: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def no_wait(seconds: float) -> None:
+        # The retries' waits (20 s and up) are recorded, not waited; the
+        # progress reporter's own (300 s) is left as it is.
+        if seconds >= 300:
+            await real_sleep(seconds)
+            return
+        slept.append(seconds)
+
+    monkeypatch.setattr(pilot.asyncio, "sleep", no_wait)
+    provider, spend = _Model(), pilot.Spend(PRICES, 2 * REPLY_USD)
+    with pytest.raises(pilot.SpendLimitError):
+        _run(pilot, private, provider, spend=spend)
+    assert provider.calls == 1 and spend.refused == 1 and not spend.reached
+    assert slept == [] and not (private / "done" / "pilot_q.json").exists()
+
+
+def _stops_only_when_reached(source: str) -> bool:
+    """Whether *source* stops a write only once the spend reached its stop
+    (``spend.reached``), not when a call was refused short of it."""
+    return "spend.reached" in source
+
+
+def test_every_write_stops_at_a_refused_call() -> None:
+    """The sibling gate: every bench's write loop stops on ``spend.stopped``."""
+    import subprocess
+
+    files = subprocess.run(["git", "ls-files", "scripts/*.py"], cwd=REPO, capture_output=True, text=True,
+                           check=True).stdout.split()
+    writers = [f for f in files if "SpendLimitError(" in (REPO / f).read_text(encoding="utf-8")]
+    assert len(writers) >= 6
+    assert [f for f in writers if _stops_only_when_reached((REPO / f).read_text(encoding="utf-8"))] == []
+    planted = "if spend.reached:\n    raise pilot.SpendLimitError('x')\n"
+    assert _stops_only_when_reached(planted)  # the control: the old test is found
 
 
 def test_control_with_no_limit_every_message_is_asked(pilot, private):

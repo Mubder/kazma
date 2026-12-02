@@ -677,3 +677,31 @@
   import. Gates: `tests/test_beam_bench.py` and
   `tests/test_groupmembench_bench.py` (an ended week's summary in the written
   store and in the asker's block; the facts store without it, the control).
+- **A paid benchmark run's stop holds for every request sent** (2026-12-03,
+  the review of the A0/B1 fixes). The stop leaked where a wrapper reserved
+  one call and the client under it sent more: LongMemEval's own turn
+  (`_answer_turns`) was never reserved nor counted (A1 dev's 433 turn calls,
+  $0.47 of its $1.14, were missing from its bill), and Kazma's provider
+  resends a cut-off answer with its limit doubled and retries rate limits
+  under the one reservation. Every priced client now sends through
+  `scripts/bench_spend.py`: each HTTP request reserves its worst case (its
+  body's characters as prompt tokens, uncached, and its whole output limit)
+  before it is sent and settles to its own usage; past the stop it is never
+  sent (`SpendRefusedError`, counted in `refused`). A 200 with no usage, a
+  5xx and a timeout after sending are charged their reservation; a 4xx and
+  a connection never made are released. `Chat` (readers and judges), the
+  turn's `CountingClient(spend=...)`, the writes' `CachedModel` and the
+  recorder's `_Capped` all use it, so a turn's calls are capped however many
+  its supervisor makes, and the product's resends stay as the product makes
+  them (measured, and reserved). A settle releases and charges in one hold
+  of the lock. A run stops on `spend.stopped` (reached, or any request
+  refused), never on `reached` alone: a refused deep pass reads as an outage
+  to the product, and a write waiting for `reached` slept through each
+  round and counted it failed. `--prices` needs `--stop-usd` on every
+  script (`pilot.check_spend_args`). A run's spend is reported from each
+  call's provider usage at list price. Gates:
+  `tests/test_bench_spend_per_request.py` (the turn capped and counted, a
+  resend past the stop never sent, a failed resend charged, no reservation
+  between a release and its charge, a priced `LockedSpend` returns, every
+  `--prices` script checks its stop), `tests/test_longmemeval_facts_pilot.py`
+  (a refused call stops the run; every write loop stops on `stopped`).

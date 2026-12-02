@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
-__all__ = ["cache_write_tokens", "token_counts"]
+__all__ = ["cache_write_tokens", "output_tokens", "token_counts"]
 
 
 class _TokenCounts(NamedTuple):

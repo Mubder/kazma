@@ -1692,7 +1692,7 @@ def test_the_spend_stop_is_hard_for_calls_in_flight(lme, monkeypatch):
     sent: list[int] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(1)
+        sent.append(len(request.content))
         if len(sent) == 1:
             raise httpx.ReadTimeout("dropped", request=request)
         return httpx.Response(400, json={"error": {"message": "bad request"}})
@@ -1700,10 +1700,11 @@ def test_the_spend_stop_is_hard_for_calls_in_flight(lme, monkeypatch):
     chat = lme.Chat(model="gemini-2.5-flash-lite", base_url="https://aiplatform.googleapis.com/v1/projects/p/"
                     "locations/global/endpoints/openapi", key="demo-provider-key",
                     headers={"x-goog-api-key": "demo-provider-key"})
-    chat.client = httpx.Client(transport=httpx.MockTransport(handle))
+    # The stand-in provider sits under the client's own spend transport.
+    chat.client = httpx.Client(transport=lme.bench_spend.SpendTransport(httpx.MockTransport(handle), lme.SPEND))
     monkeypatch.setattr(lme.time, "sleep", lambda _s: None)
     text, usage = chat.ask("q" * 200, max_tokens=50)
-    one = lme.SPEND.worst("gemini-2.5-flash-lite", 200, 50)
+    one = lme.SPEND.worst("gemini-2.5-flash-lite", sent[0], 50)  # the request's body, as sent
     assert usage == {"error": 400} and len(sent) == 2
     assert abs(lme.SPEND.usd - one) < 1e-12 and lme.SPEND.reserved == 0.0  # the drop charged, the 400 not
 
