@@ -43,15 +43,15 @@ os.environ.setdefault("RAYON_NUM_THREADS", "1")
 # log file location.
 import tempfile as _tempfile
 
-# Every test process makes five folders below (log, data, home, skills,
-# workspace), named with its process id. Nothing removed them: on 2026-11-14
+# Every test process makes six folders below (log, data, home, skills,
+# workspace, projects), named with its process id. Nothing removed them: on 2026-11-14
 # the temp folder held about 1,600 of each, 2.3 GB, from five days of runs.
 # A run first removes the folders of test processes that have ended; a
 # folder whose process still runs (a 72-hour soak under pytest) is kept, and
 # one whose id another process now has is kept too (the safe side). A run
 # under scripts/fast_test.py makes them in its own run folder, removed whole.
 # KAZMA_TEST_KEEP_TEMP=1 keeps every one. tests/test_test_temp_folders.py.
-_TEST_TEMP_KINDS = ("log", "data", "home", "skills-home", "workspace")
+_TEST_TEMP_KINDS = ("log", "data", "home", "skills-home", "workspace", "projects")
 
 
 def _test_temp(kind: str) -> str:
@@ -121,6 +121,10 @@ os.environ["KAZMA_SKILLS_HOME"] = _test_temp("skills-home")
 # relative file_write landed in the repository (and, in a live install, would
 # land in the install). A test that needs its own workspace still sets one.
 os.environ["KAZMA_WORKSPACE"] = _test_temp("workspace")
+# And the projects folder's default (2026-12-01): ~/kazma-workspace, the
+# real home's. A clone or a new project with no setting lands there, and the
+# workspace store seeds from it when KAZMA_WORKSPACE is cleared.
+os.environ["KAZMA_WORKSPACE_HOME"] = _test_temp("projects")
 # And the port of Kazma's page (2026-11-13). The terminal app's tests mount
 # the real app, whose polling asked KAZMA_PORT -- 9090 by default, the live
 # install's port on this machine: dozens of unauthenticated requests a run,

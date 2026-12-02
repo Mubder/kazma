@@ -10,7 +10,8 @@ and never another space's:
   not containing any of them (a folder holding Kazma holds its code and its
   data);
 * not inside or containing the owner's machine workspace (the owner's
-  space's workspace roots, ``KAZMA_WORKSPACE``);
+  space's workspace roots, ``KAZMA_WORKSPACE``, the owner's projects folder
+  ``workspace.home``);
 * not inside or containing another space's root.
 
 Compared by real path AND by identity (volume and file id,
@@ -77,6 +78,13 @@ def _roots_of_spaces(space_id: str) -> tuple[list[Path], list[Path]]:
     machine = (os.environ.get("KAZMA_WORKSPACE") or "").strip()
     if machine and space_id != OWNER_SPACE_ID:
         owners.append(Path(machine).expanduser())
+    if space_id != OWNER_SPACE_ID:
+        # The owner's projects folder, where the owner's clones and new
+        # projects land (``workspace.projects_folder``; the 538b42073 review,
+        # L5). A setting that cannot be read raises: "unreachable".
+        from kazma_core.workspace.projects_folder import projects_folder
+
+        owners.append(projects_folder(space=False))
     return owners, others
 
 

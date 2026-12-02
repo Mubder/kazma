@@ -5,6 +5,7 @@
 
 {% block content %}
 <div class="workspace-container" x-data="workspaceApp()" style="max-width:1400px;margin:0 auto;"
+     @kazma-workspace-changed.window="loadWorkspaces(); refreshAll()"
      data-github-oauth="{{ request.query_params.get('github_oauth', '') | e }}"
      data-github-oauth-reason="{{ request.query_params.get('github_oauth_reason', '') | e }}">
 
@@ -112,6 +113,7 @@
     .ws-roots-form .form-select { width: auto; }
     .ws-terminal-input { display: flex; gap: 8px; margin-top: 12px; }
     .ws-terminal-input .form-input { flex: 1; font-family: var(--font-mono); }
+    .ws-projects-folder { margin-bottom: 16px; }
   </style>
 
   <!-- ── Workspace Selector Bar ── -->
@@ -147,6 +149,12 @@
     </div>
   </div>
 
+  <!-- ── The projects folder: where Kazma creates and clones projects ── -->
+  <script src="/static/js/projects_folder.js?v={{ js_version() }}"></script>
+  <div class="ws-projects-folder">
+    {% include "components/projects_folder.html" %}
+  </div>
+
   <!-- ── Create Workspace Modal ── -->
   <div x-show="showCreateModal" class="modal-overlay" x-transition x-cloak data-dialog-guard x-effect="showCreateModal && KazmaDialogGuard.opened($el)"
              @click.self="KazmaDialogGuard.close($el, () => showCreateModal = false)"
@@ -164,14 +172,19 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="ws-new-path">{{ t('workspace.field_path') }}</label>
-          <input id="ws-new-path" type="text" class="form-input ws-mono" placeholder="{{ t('workspace.field_path_ph') }}" x-model="newWorkspacePath">
+          <input id="ws-new-path" type="text" class="form-input ws-mono" dir="ltr" placeholder="{{ t('workspace.field_path_ph') }}" x-model="newWorkspacePath">
+          <p class="form-hint">{{ t('workspace.new_project_hint') }}</p>
           <p class="form-hint">{{ t('workspace.folder_autocreate') }}</p>
         </div>
+        <label class="toggle-row">
+          <span class="toggle"><input type="checkbox" x-model="newWorkspaceGit"><span class="toggle-slider"></span></span>
+          <span>{{ t('workspace.init_git') }}</span>
+        </label>
       </div>
 
       <div class="modal-footer">
         <button class="btn btn-secondary" @click="showCreateModal = false">{{ t('workspace.cancel') }}</button>
-        <button class="btn btn-primary" @click="createWorkspace()" :disabled="!newWorkspaceName.trim() || !newWorkspacePath.trim()">{{ t('workspace.create_switch') }}</button>
+        <button class="btn btn-primary" @click="createWorkspace()" :disabled="!newWorkspaceName.trim()">{{ t('workspace.create_switch') }}</button>
       </div>
     </div>
   </div>
@@ -859,6 +872,9 @@ function workspaceApp() {
     showCreateModal: false,
     newWorkspaceName: '',
     newWorkspacePath: '',
+    // A new project with no path gets a folder of its own in the projects
+    // folder; git init makes it a repository from the start.
+    newWorkspaceGit: true,
     absoluteRoot: '',
     showFolderModal: false,
     selectedFolderPath: '',
@@ -1200,13 +1216,13 @@ function workspaceApp() {
     async createWorkspace() {
       const name = this.newWorkspaceName.trim();
       const path = this.newWorkspacePath.trim();
-      if (!name || !path) return;
+      if (!name) return;
 
       try {
         const resp = await fetch('/api/workspaces/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, path })
+          body: JSON.stringify({ name, path, init_git: !!this.newWorkspaceGit })
         });
         if (resp.ok) {
           const data = await resp.json();
@@ -1216,6 +1232,7 @@ function workspaceApp() {
           this.newWorkspaceName = '';
           this.newWorkspacePath = '';
           await this.switchWorkspace(ws.id);
+          window.dispatchEvent(new CustomEvent('kazma-workspace-changed'));
         } else {
           const err = await resp.json();
           KazmaStream.toast(t('workspace.toast_error', {msg: err.detail || t('workspace.toast_create_failed')}), 'error', 3000);

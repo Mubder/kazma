@@ -1109,9 +1109,13 @@ class SettingsRouterBuilder:
         @router.get("/api/settings/embedder")
         def api_get_embedder() -> dict[str, Any]:
             """Get embedder status: effective config, persisted override,
-            live singleton state, DB vector-space composition, presets."""
-            from kazma_core.memory.embedder import get_embedder_status
-            from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status
+            live singleton state, DB vector-space composition, the Standard
+            and Light profiles with what a switch re-embeds, the machine's
+            suggestion, presets."""
+            from kazma_core.memory.backends import get_backends_cfg, pgvector_table
+            from kazma_core.memory.embedder import get_embedder_status, local_model_downloaded
+            from kazma_core.memory.embedding_profiles import PROFILES, describe_profiles, suggest_profile
+            from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status, rebuild_counts
 
             status = get_embedder_status()
             store = _get_sm().get_embedder_settings()
@@ -1121,11 +1125,24 @@ class SettingsRouterBuilder:
                 db = embedding_version_counts()
             except Exception:
                 logger.debug("[Settings] embedder version counts failed", exc_info=True)
+            config = status.get("config", {})
+            # What a switch to each size re-embeds (the rebuild's own filter,
+            # read only) and whether its model must be downloaded first.
+            rows: dict[str, int | None] = {}
+            for name, profile in PROFILES.items():
+                counted = rebuild_counts(profile.model, profile.dim)
+                rows[name] = None if counted is None else sum(counted.values())
+            downloaded = {name: local_model_downloaded(p.model) for name, p in PROFILES.items()}
             return {
-                "config": status.get("config", {}),
+                "config": config,
                 "store": store,
                 "active": status.get("active"),
                 "db": db,
+                "profiles": describe_profiles(config, rows, active=status.get("active"), downloaded=downloaded),
+                "suggestion": suggest_profile(),
+                # Memory's vectors also kept in Postgres: that table keeps its
+                # size, and a switch stops it until it names a new table.
+                "pgvector_table": pgvector_table(get_backends_cfg()),
                 "rebuild": get_rebuild_status(),
                 "presets": [
                     {"model": "BAAI/bge-m3", "dim": 1024, "label": "BAAI/bge-m3 — multilingual (recommended)", "note": "multilingual_recommended", "multilingual": True},
@@ -1156,7 +1173,7 @@ class SettingsRouterBuilder:
             whose model version differs from the configured model)."""
             import asyncio
 
-            from kazma_core.memory.embedder import get_embedding_model_name
+            from kazma_core.memory.embedder import get_embedding_model_name, pending_model_switch
             from kazma_core.memory.reembed import (
                 REBUILD_STATUS_KEY,
                 get_rebuild_status,
@@ -1171,9 +1188,14 @@ class SettingsRouterBuilder:
             def _write(status: dict[str, Any]) -> None:
                 _get_sm()._cs.set(REBUILD_STATUS_KEY, status, category="embedding")
 
-            def _claim() -> str | None:
+            def _claim() -> str | dict[str, Any] | None:
                 if get_rebuild_status().get("state") == "running":
                     return None
+                # A saved model waiting for the restart: a rebuild now would
+                # re-embed with the running one (reembed.RestartFirst).
+                pending = pending_model_switch()
+                if pending is not None:
+                    return pending
                 name = get_embedding_model_name()
                 _write({
                     "state": "running",
@@ -1189,6 +1211,8 @@ class SettingsRouterBuilder:
             model = await asyncio.to_thread(_claim)
             if model is None:
                 return {"status": "already", "detail": "A rebuild is already running."}
+            if isinstance(model, dict):
+                return {"status": "restart_first", **model}
 
             def _progress(done: int, total: int) -> None:
                 _write({

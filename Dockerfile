@@ -75,7 +75,8 @@ RUN uv export --locked --no-emit-project --format requirements-txt \
 # Create non-root user for security (least-privilege)
 RUN groupadd -g 10001 kazma \
     && useradd -r -u 10001 -g kazma -m -d /home/kazma -s /bin/bash kazma \
-    && mkdir -p /app/kazma-data /home/kazma/.kazma/vector_memory /var/lib/clamav /var/log/clamav \
+    && mkdir -p /app/kazma-data /home/kazma/.kazma/vector_memory /home/kazma/kazma-workspace \
+        /var/lib/clamav /var/log/clamav \
     && chown -R kazma:kazma /app /home/kazma /var/lib/clamav /var/log/clamav \
     && chmod +x /app/scripts/docker-entrypoint.sh
 
@@ -85,6 +86,11 @@ EXPOSE 8000
 # The port the server below listens on, for every command run inside the
 # container (kazma tui, kazma ask): server_port() is the one answer.
 ENV KAZMA_PORT=8000
+# The projects folder (where Kazma creates and clones projects) is the
+# default ~/kazma-workspace, /home/kazma/kazma-workspace: never in the install
+# (/app) or its data folder (projects_folder.path_problem). The compose files
+# keep it on a volume of its own (kazma_projects); the setting workspace.home
+# still wins.
 
 # --host 0.0.0.0 is required inside Docker so the port mapping
 # (ports: 8000:8000) actually reaches the service. Docker's network

@@ -114,6 +114,9 @@ _ADMIN_WRITE_PREFIXES = (
     "/api/workspaces/create",
     "/api/workspaces/switch",
     "/api/workspaces/delete",
+    # The projects folder (where clones and new projects land) and the move
+    # that makes it the workspace (2026-12-01).
+    "/api/workspaces/projects-folder",
     "/api/workspace/select",
     # Folders outside the workspace every file tool may read and write.
     "/api/workspace/extra-roots",

@@ -231,12 +231,17 @@ def register_settings_routes(self: Any) -> None:
         return {"ok": True, "backends": reset_backends_to_local()}
     @self.app.post("/api/settings/memory/backends/rebuild", dependencies=[Depends(rate_limit("admin_ops", 10))])
     async def _settings_memory_rebuild():
-        """Kick off embedding rebuild (reuses reembed module)."""
+        """Kick off embedding rebuild (reuses reembed module); refused while a
+        saved model waits for the restart (``reembed.RestartFirst``)."""
         try:
             import asyncio
 
+            from kazma_core.memory.embedder import pending_model_switch
             from kazma_core.memory.reembed import rebuild_embeddings
 
+            pending = await asyncio.to_thread(pending_model_switch)
+            if pending is not None:
+                return {"ok": False, "code": "restart_first", **pending}
             spawn_background(asyncio.to_thread(rebuild_embeddings), name="memory-reembed")
             return {"ok": True, "started": True}
         except Exception as exc:

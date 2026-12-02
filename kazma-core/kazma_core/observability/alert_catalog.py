@@ -333,6 +333,10 @@ CATALOG: tuple[_Entry, ...] = (
     # feature working; a fallback that worked is an INFO line, never an alert.
     _ops("windows.feature_waits", "warn", "Kazma could not keep a feature working on this PC",
          "لم يتمكن كاظمه من إبقاء ميزة تعمل على هذا الجهاز", page=_SYSTEM),
+    # The workspace is inside Kazma's own install (kazma_core.workspace.projects_folder): said once
+    # at boot, with the one-click move on the Workspace page and in Settings -> System.
+    _ops("workspace.inside_install", "warn", "Kazma's workspace is inside its own install",
+         "مساحة عمل كاظمه داخل مجلد تثبيته", page="/workspace"),
     _ops("guard.gone", "critical", "Kazma is running without its guard", "يعمل كاظمه دون حارسه",
          condition="guard_gone", owner=False),
     _ops("resilience.firing_ledger", "warn", "The weekly report of what fired", "التقرير الأسبوعي لما عمل"),
