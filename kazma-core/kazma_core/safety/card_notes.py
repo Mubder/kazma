@@ -19,6 +19,13 @@ Notes (2026-11-11):
 * ``git_programs`` -- the repository configures programs git runs for this
   command: hooks, filter and diff drivers, an ssh command, a pager
   (``safety.git_repo_programs``).
+* ``forget_mentions_forms`` / ``forget_mentions_none`` -- a forget by text:
+  every form the memory holds ("عمر", "وعمر", "العمر"), each with what it
+  touches, what kind of form it is, and forgotten or kept; how to choose others (``memory.forget_by_text``; the
+  recall fixes' reviews, 2026-12-02: the forget is final, and the card named
+  the word alone). The note carries references to its examples, never their
+  text: the web renders them live; a chat app's card says where they are.
+  Its lines come from the ``forget_*`` texts.
 """
 
 from __future__ import annotations
@@ -41,7 +48,47 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
         "en": "This repository sets programs git runs for this command: {items}",
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
     },
+    "forget_mentions_forms": {
+        "en": "What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
+        "ar": "ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
+    },
+    "forget_mentions_none": {
+        "en": "Nothing would be forgotten now.",
+        "ar": "لن يُنسى شيء الآن.",
+    },
+    "forget_form_chosen": {"en": "✓ {form} — {count}, {kind}", "ar": "✓ {form} — {count}، {kind}"},
+    "forget_form_kept": {"en": "○ {form} — {count}, {kind}", "ar": "○ {form} — {count}، {kind}"},
+    "forget_form_none_now": {"en": "none now", "ar": "لا شيء الآن"},
+    "forget_kind_exact": {"en": "the words as written", "ar": "الكلمات كما كُتبت"},
+    "forget_kind_chosen": {"en": "chosen", "ar": "مختارة"},
+    "forget_kind_start": {"en": "a capital that starts a sentence", "ar": "حرف كبير في أول جملة"},
+    "forget_kind_case": {"en": "another case", "ar": "بحالة أحرف أخرى"},
+    "forget_kind_spelling": {"en": "another spelling", "ar": "بكتابة أخرى"},
+    "forget_kind_joined": {"en": "written joined or apart", "ar": "موصولة أو مفصولة"},
+    "forget_kind_prefixed": {"en": "with a prefix", "ar": "مع سابقة"},
+    "forget_kind_article": {"en": "with or without the article", "ar": "مع أل التعريف أو دونها"},
+    "forget_kind_attached": {"en": "inside a handle or beside digits", "ar": "داخل معرّف أو بجانب أرقام"},
+    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف يحفظه Kazma"},
+    "forget_kind_other_alphabet": {"en": "the name in the other alphabet", "ar": "الاسم بالحروف الأخرى"},
+    "forget_forms_more": {"en": "Forms not listed here: {more}.", "ar": "صيغ لم تُذكر هنا: {more}."},
+    "forget_own_only": {
+        "en": "In this shared space it forgets only your own messages and the facts about you; "
+              "the space's owner can forget the rest.",
+        "ar": "في هذه المساحة المشتركة تُنسى رسائلك أنت والحقائق عنك فقط؛ ويستطيع مالك المساحة نسيان الباقي.",
+    },
+    "forget_examples_web": {
+        "en": "Examples of each form are on this card in Kazma's web chat.",
+        "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
+    },
+    "forget_forms_choose": {
+        "en": "To forget other forms, deny, and tell Kazma which forms to forget.",
+        "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ Kazma أي الصيغ يُنسى.",
+    },
 }
+
+#: The notes of a forget by text: a header, then one line per form, then how
+#: to choose others (:func:`_forget_lines`).
+_FORGET_NOTES = ("forget_mentions_forms", "forget_mentions_none")
 
 
 def card_language(user_text: str | None) -> str:
@@ -52,11 +99,64 @@ def card_language(user_text: str | None) -> str:
     return lang if lang in ("ar", "en") else ""
 
 
+#: How long a forget by text's note may be in one language on a chat app's
+#: card: forms past it are counted with those not listed (Discord takes
+#: 2,000 characters a message, Telegram 4,096; the card names the call too).
+_FORGET_BUDGET = 1200
+
+
+def _forget_kind(form: dict[str, Any], lang: str) -> str:
+    """What a form is, in *lang*: its kind (``mention_match.KINDS``)."""
+    kind = str(form.get("kind") or "exact").replace(" ", "_")
+    return NOTE_TEXT.get(f"forget_kind_{kind}", NOTE_TEXT["forget_kind_chosen"])[lang]
+
+
+def _number(value: Any) -> int:
+    return int(value) if isinstance(value, int) or str(value or "").isdigit() else 0
+
+
+def _forget_lines(note: dict[str, Any], lang: str, *, budget: int = _FORGET_BUDGET) -> str:
+    """A forget by text's note in *lang* (one of "ar", "en") as a chat app
+    shows it: its header, each form on a line of its own -- forgotten or
+    kept, what kind of form, "may be a different word" where so -- the forms
+    not listed, whose memories in a shared space, where the examples are
+    (the web renders them live; a chat app's message keeps no memory's
+    words), and how to choose other forms. Within *budget* characters."""
+    lines = [NOTE_TEXT[str(note.get("code"))][lang].format(total=str(_number(note.get("total"))))]
+    forms = [f for f in note.get("forms") or [] if isinstance(f, dict)] if isinstance(note.get("forms"), list) else []
+    more = _number(note.get("more"))
+    used = len(lines[0])
+    for at, form in enumerate(forms):
+        count = _number(form.get("count"))
+        line = NOTE_TEXT["forget_form_chosen" if form.get("chosen") else "forget_form_kept"][lang].format(
+            form=str(form.get("form") or ""), kind=_forget_kind(form, lang),
+            count=str(count) if count else NOTE_TEXT["forget_form_none_now"][lang])
+        if used + len(line) > budget:
+            more += len(forms) - at
+            break
+        lines.append(line)
+        used += len(line) + 1
+    if more:
+        lines.append(NOTE_TEXT["forget_forms_more"][lang].format(more=more))
+    if note.get("own_only"):
+        lines.append(NOTE_TEXT["forget_own_only"][lang])
+    if forms:
+        lines.append(NOTE_TEXT["forget_examples_web"][lang])
+        lines.append(NOTE_TEXT["forget_forms_choose"][lang])
+    return "\n".join(lines)
+
+
 def _note_text(note: dict[str, Any], lang: str) -> str:
     """One note in *lang*: ``"ar"``, ``"en"``, or both (Arabic first) for ``""``."""
-    text = NOTE_TEXT.get(str(note.get("code") or ""))
+    code = str(note.get("code") or "")
+    text = NOTE_TEXT.get(code)
     if text is None:
         return ""
+    if code in _FORGET_NOTES:
+        if lang in ("ar", "en"):
+            return _forget_lines(note, lang)
+        half = _FORGET_BUDGET // 2
+        return f"{_forget_lines(note, 'ar', budget=half)}\n{_forget_lines(note, 'en', budget=half)}"
     items = note.get("items") or []
     values = {
         "host": str(note.get("host") or ""),

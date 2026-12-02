@@ -511,6 +511,9 @@ def gate_row_to_pending_item(row: Any) -> dict[str, Any]:
         # is decided from them (Spaces S2-05, kazma_ui.hitl_answerers).
         "asker": str(getattr(row, "asker", "") or payload.get("asker") or ""),
         "tools": [t for t in payload.get("tools") or () if isinstance(t, (dict, str))],
+        # The card's notes: a forget by text's forms, whose examples the
+        # pending list renders live (routes_direct.misc, forget_by_text).
+        "card_notes": [n for n in payload.get("card_notes") or () if isinstance(n, dict)],
     }
     if isinstance(payload.get("answered_by"), list):
         item["answered_by"] = list(payload["answered_by"])

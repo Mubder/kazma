@@ -451,6 +451,40 @@ def _write_audit(
 # ── public mutation entry point ──────────────────────────────────────────
 
 
+def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: str) -> tuple[str, str]:
+    """*sub* and *obj* following ``merged_into``, so beliefs land on the
+    canonical entity, not a retired id. This is the write-side fix for the
+    mubder→user re-orphan bug: extraction kept minting under 'mubder' after
+    the merge because nothing read merged_into. The object too: objects can
+    be entity ids (e.g. operator links), and a retired object id would leave
+    a dangling edge to a merged-away node. Best-effort; on any failure the id
+    is unchanged."""
+    from kazma_core.memory.entity_resolution import canonical_entity_id
+
+    try:
+        sub = canonical_entity_id(conn, sub, tenant_id=tenant_id)
+    except Exception:
+        pass
+    try:
+        obj = canonical_entity_id(conn, obj, tenant_id=tenant_id)
+    except Exception:
+        pass
+    return sub, obj
+
+
+def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
+                             turn: int | None, subject: str, predicate: str) -> dict[str, Any] | None:
+    """The write's refusal when a forget by text forgot this fact of this
+    turn (``forget.fact_kept_out``), else None."""
+    from kazma_core.memory.forget import fact_kept_out
+
+    if not fact_kept_out(conn, tenant_id=str(tenant_id or ""), session=session, turn=turn,
+                         subject=subject, predicate=predicate):
+        return None
+    logger.info("[belief_mutate] a forgotten fact of %r turn %r was not written again", session, turn)
+    return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
+
+
 def mutate_belief(
     primary_conn: sqlite3.Connection,
     subject: str,
@@ -581,24 +615,7 @@ def mutate_belief(
         return {"action": "noop", "belief_id": "", "superseded_id": None,
                 "rejected": "empty_subject"}
     sub = subject_id if subject_id else _slug(subject)
-    # Follow merged_into so beliefs land on the canonical entity, not a
-    # retired id. This is the write-side fix for the mubder→user re-orphan
-    # bug: extraction kept minting under 'mubder' after the merge because
-    # nothing read merged_into. Also applied to obj below (objects can be
-    # entity ids). Best-effort; on any failure the id is unchanged.
-    try:
-        from kazma_core.memory.entity_resolution import canonical_entity_id
-        sub = canonical_entity_id(primary_conn, sub, tenant_id=tenant_id)
-    except Exception:
-        pass
-    # Also follow merged_into for the object when it's an entity id. Objects
-    # can be entity ids (e.g. operator links), and a retired object id would
-    # otherwise leave a dangling edge to a merged-away node.
-    try:
-        from kazma_core.memory.entity_resolution import canonical_entity_id
-        obj = canonical_entity_id(primary_conn, obj, tenant_id=tenant_id)
-    except Exception:
-        pass
+    sub, obj = _canonical_ids(primary_conn, sub, obj, tenant_id=tenant_id)
     # Re-check after slugify (spaces → underscores)
     try:
         from kazma_core.memory.hygiene import is_blocked_belief_subject
@@ -635,6 +652,12 @@ def mutate_belief(
                 )
             except sqlite3.Error:
                 logger.debug("[belief_mutate] predicate names unreadable; keeping %r", pred)
+            # A fact a forget by text forgot is never learned again from the
+            # turn that taught it (§15 I; the recall fixes' review: the turn
+            # was kept, and the deep pass or a scan brought the fact back).
+            refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred)
+            if refused:
+                return refused
             ptype = _established_kind(primary_conn, tenant_id=tenant_id, subject=sub,
                                       predicate=pred, ptype=ptype)
             if ptype != "set":

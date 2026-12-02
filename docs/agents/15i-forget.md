@@ -61,6 +61,81 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   missing purge as negative controls; every table declared, a planted one
   fails), `tests/test_memory_forget_witnesses.py` (the audit's witnesses,
   inverted).
+- **A forget by text forgets the exact form; the person sees every other
+  one** (`memory/mention_match.py`, `memory/forget_by_text.py`; the recall
+  fixes' stage 2 reviews and xhigh review, 2026-12-02). It matched the
+  search fold's text as a substring ("forget سارة" forgot every "خسارة"),
+  then forgot every prefixed form by default: "سام" took "بسام" and "وسام",
+  "ريم" "كريم", "أمل" "بشكل كامل", "دينا" "لدينا اجتماع", "علي" "لعلي أشوفك
+  بكرة", "حسن" "لحسن الحظ", "عمر" "توفي بعمر ثمانين"; "Will" took "I will
+  go" -- for good. Now:
+  - **The exact form alone by default** (`Form.default`): the words as
+    written, marks, the stretch and the hamza forms of alef aside. Every
+    other form is listed with its kind (`mention_match.KINDS`): a prefix,
+    the article added or dropped ("للعنود", "للكويت": the "ل" drops the
+    alef), another spelling (ى/ي, the Persian ya "علی", ة/ه, Latin accents
+    "Jose"), joined or apart ("عبدالله"), another case class ("will" beside
+    "Will"; a capital mid-sentence -- a name, a codeword -- is one class,
+    "ZORBLAXQUINT" and "Zorblaxquint" alike), a capital that only starts a
+    sentence in prose ("^Will"), a handle or digits ("@omar_99", "Omar2"),
+    an id holding it among other words ("#omar_khaled"), the name in the
+    other alphabet (the name table only: `name_alphabets.forget_spellings`,
+    read with forget's own fold, never the search fold). Case separates
+    forms only of a word of letters: "BLUE-HERON-42" is no word.
+  - **Names and ids match exactly**: an id is the exact form when its
+    words are the needle's, case aside; anything else is a form of its own.
+    There is no list of "other words" (a closed one kept "علي" while
+    "Ali" was forgotten; a shipped frequency list would mix a share-alike
+    licence into the MIT package, the main session's call): every form,
+    the exact one included, shows up to three examples, each from another
+    memory (`forget_by_text.EXAMPLES`), so "بشكل كامل" reads as what it is
+    before anything is approved.
+  - **One scan, every column** (`forget_by_text.scan`): each store's rows
+    that may hold a form (`kazma_maybe`), then every column of each read in
+    Python -- SQLite's `OR` stopped at the first column that matched, and a
+    form only a later column held was never seen. Lessons are read without
+    the legacy migration (`self_improvement.lesson_items`; a write on a read
+    path), and forgotten by id (`forget_lessons`).
+  - **The card holds references, never text** (H3): each form with its
+    kind, count, ✓/○, and `(store, id, column, start, end)` references; the
+    web renders the examples when the card is shown
+    (`forget_by_text.render_examples` through `/api/pending-approvals`), so
+    the approval record and the checkpoint's interrupt keep no memory's
+    words. A chat app's card lists forms and counts only and says the
+    examples are on the web card: a message there is a copy Kazma cannot
+    take back. Both copies are declared (`memory_stores`: the
+    forget-by-text approval cards, and `ERASURE_HORIZON`). Twelve forms at
+    most, the rest counted, within a chat app's message
+    (`card_notes._FORGET_BUDGET`). Every chosen form is listed, "none now"
+    included.
+  - **What ran is what the card showed** (H4): the note's fingerprint
+    (`forget_by_text.fingerprint`: the chosen forms and every row they
+    reach, `fp:`, early in the payload as `forget_fp`) rides the resume
+    from the pending card (`commitment.resume`, never the answer). On
+    resume the worker makes the card again and asks again when it changed
+    (`graph_tool_worker._forget_changed`, three times at most); the
+    approved fingerprint reaches the tool through `forget.APPROVED_FORGET`,
+    beside `call_authority`, never a model argument; `forget_mentions`
+    checks it against a fresh scan before the journal and raises
+    `RefusedBeforeEffect` when it differs, then forgets by the ids found. A
+    call with no approved card forgets nothing.
+  - **A forgotten fact is not learned again from a kept turn**: each
+    forgotten fact's turn gets a keep-out in the ledger (`fact:<hash of its
+    subject and predicate>`, under every key of its chat, journaled), and
+    `mutate_belief` asks it first (`forget.fact_kept_out`). The turn itself
+    stays when it holds the words in a form not chosen.
+  - **A shared space** (N32): someone who does not own it forgets only
+    their own messages and the facts filed under them or said by them; the
+    card says so.
+  - **Three letters or digits, read loosely, in either language**
+    (`forget.mention_too_short`): "عمر", "Ali", "Sam"; "فِي" is two.
+  Gate: `tests/test_forget_means_gone.py` (the review's probes both ways,
+  every missed form, a name and its fact alike in both languages, a
+  generated EN/AR table, the card on every surface with no memory's words,
+  the fingerprint and the asking again, one scan and no write, the search
+  fold raising while a forget reads with the readers enumerated from
+  source; negative controls: a substring forget, a stale approval run, a
+  first-match read, the keep-out missing, a reader of the search fold).
 - **Forget converges, and a restore does not undo it** (Memory audits
   M08/M10, 2026-10-13; `memory/forget_journal.py`). Every forget, keep-out,
   "remember again" and summary forget is appended to the forget journal

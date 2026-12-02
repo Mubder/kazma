@@ -1,27 +1,52 @@
-"""Does a stored text mention what the user asked to forget? One answer.
+"""Does a stored text mention what the user asked to forget, and in which form? One answer.
 
-The memory framework audit's F5 (part D, 2026-11-21). ``forget_mentions``
-compared with SQLite's ``LIKE``: ASCII case only, so "Ahmad" missed "AHMAD"
-in Arabic-script neighbours, an Arabic word written with a taa marbuta missed
-the same word written with a haa, and a word with harakat missed it without.
-Here both sides are folded with ``documents.arabic.fold_for_search`` -- the
-fold the search indexes use (letter forms, marks, tatweel, digits, case) --
-and the folded text is searched for the folded needle.
+The memory framework audit's F5 (part D, 2026-11-21) gave "forget everything
+that mentions X" one matcher. It read the search fold's text as a substring,
+then (the stage 2 sixth review) whole words with every prefixed form forgotten
+by default -- and "forget سام" forgot "بسام" and "وسام", "ريم" "كريم", "أمل"
+"بشكل كامل", "جود" "عدم وجود", "دينا" "لدينا اجتماع", "علا" "فعلا", "علي"
+"لعلي أشوفك بكرة", "حمد" "بحمد الله", "حسن" "لحسن الحظ", "عمر" "توفي بعمر
+ثمانين"; "Will" forgot "I will go". A forget is final.
 
-An id (a fact's subject or predicate, an entity's id: a slug such as
-``blue_heron_42``) is matched by whole words: the needle's words, in order,
-among the id's (``_`` and every other non-letter separate them), so
-"BLUE-HERON-42" finds the entity Kazma named ``blue_heron_42`` and
-"diagnosed" the predicate ``diagnosed_with``, while "live" is not
-``lives_in``. Kazma's own
-ids for the person (``user``, a member's entry) and itself are never a
-mention: "forget everything that mentions user" is not "forget every fact
-about the user". A person's id is found by their name in either alphabet
-("خالد" finds ``khaled``); a text by the letters it is written in: "علي" is a
-name and "on".
+**Only the exact form is forgotten by default** (the recall fixes' xhigh
+review, 2026-12-02). Every place a text holds something that may be the
+needle is a :class:`Form` of it, and the approval card lists each with its
+own example:
 
-:func:`register` puts the three tests on a SQLite connection as functions, so
-a statement can ask them over every row of a table.
+* ``exact`` -- the needle as the person wrote it (marks, the stretch and the
+  hamza forms of alef aside: they are written or left out freely);
+* ``prefixed`` -- with "and"/"so" or a one-letter preposition ("وعمر",
+  "لعمر", "بسام": a prefix or a name of its own, the card shows which);
+* ``article`` -- with the article added or taken away ("العمر", "the age";
+  "للعنود", "to Al-Anoud", whose alef the "ل" drops; "عنود" for "العنود");
+* ``spelling`` -- another spelling of the same letters: ى/ي, the Persian ya
+  ("علی"), ة/ه ("رحمه" for "رحمة"), Latin accents ("Jose" for "José");
+* ``joined`` -- written with or without a space ("عبدالله", "عبد الله");
+* ``case`` -- another class of case: small letters ("will" for "Will"),
+  or a capital mid-sentence ("Will" for "will": a name, a codeword --
+  "ZORBLAXQUINT" and "Zorblaxquint" are one class); ``start`` -- a capital
+  that only starts a sentence of a text written in sentences ("^Will": "Will
+  you come?" may be the verb), so a capitalised word mid-sentence and one
+  at a sentence start are two forms;
+* ``attached`` -- inside a handle or a word with digits ("@omar_99", "Omar2");
+* ``id`` -- some words of a name or id Kazma keeps (``#omar_khaled``);
+* ``other alphabet`` -- the name in the other alphabet, by the name table
+  only (``name_alphabets.forget_spellings``: "عمر" for "Omar"), never by
+  letters, on a line of its own.
+
+No list says which forms are other words (a closed one was always
+incomplete, and kept "علي" while "Ali" was forgotten): every form, the exact
+one included, shows up to three examples of itself on the card, so "كامل" in
+"بشكل كامل" reads as what it is before anything is approved. Names and ids
+match exactly: an id is the needle when its words are the needle's, case
+aside (ids are written in small letters); anything less is a form of its
+own.
+
+Forget reads with its own folds, never the search fold (which joins ى/ي and
+ة/ه and is built to find more): :func:`loose` finds every candidate, keeping
+where each letter came from, and :func:`forget_fold` is a form's key, what
+the person chooses by. ``tests/test_forget_means_gone.py`` patches the search
+fold to raise while a forget by text reads.
 """
 
 from __future__ import annotations
@@ -29,98 +54,335 @@ from __future__ import annotations
 import functools
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
+from typing import NamedTuple
 
-__all__ = ["Needle", "register"]
+__all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "loose", "register"]
+
+#: The marks an Arabic word may or may not carry: harakat, tanwin, shadda,
+#: sukun, the dagger alef, Quranic marks.
+_ARABIC_MARKS = re.compile("[ؐ-ًؚ-ٰٟۖ-ۭ]")
+#: The stretch and the invisible joiners and direction marks.
+_INVISIBLE = frozenset("ـ​‌‍‎‏⁠﻿")
+_ALEF = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا"})
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+#: What :func:`loose` reads as one letter: every ya as ي, ta marbuta as ه,
+#: the Persian kaf as ك (alef, waw and ya hamza lose the hamza by NFKD).
+_LOOSE = str.maketrans({"ى": "ي", "ی": "ي", "ة": "ه", "ۀ": "ه", "ک": "ك", "ٱ": "ا"})
 
 
-def _fold(text: object) -> str:
-    from kazma_core.documents.arabic import fold_for_search
+def forget_fold(text: object) -> str:
+    """A form's key, what the person chooses by: the text as written, with
+    the compatibility forms joined (a presentation form is its letter), the
+    Arabic marks, the stretch and the invisible marks out, the hamza forms of
+    alef as alef, digits as ASCII digits and spaces as one. Case, Latin
+    accents, ى/ي/ی and ة/ه stay: each makes another form."""
+    plain = unicodedata.normalize("NFKC", str(text or ""))
+    plain = _ARABIC_MARKS.sub("", plain)
+    plain = "".join(ch for ch in plain if ch not in _INVISIBLE)
+    return " ".join(plain.translate(_ALEF).translate(_DIGITS).split())
 
-    return fold_for_search(str(text or ""))
+
+def loose(text: object) -> tuple[str, list[int]]:
+    """*text* read to find candidates, and for each letter of it where it came
+    from in *text*: every mark (Latin accents, harakat, the hamza) out, the
+    stretch out, ى/ی/ي as one, ة/ه as one, digits as ASCII, case folded.
+    Never a key: two forms it reads alike are two forms (:func:`forget_fold`)."""
+    out: list[str] = []
+    at: list[int] = []
+    for i, ch in enumerate(str(text or "")):
+        for part in unicodedata.normalize("NFKD", ch):
+            if unicodedata.combining(part) or part in _INVISIBLE:
+                continue
+            for folded in part.translate(_LOOSE).translate(_DIGITS).casefold():
+                out.append(folded)
+                at.append(i)
+    return "".join(out), at
 
 
-#: What separates the words of an id: anything but a letter, mark or digit
-#: (``_`` included).
+#: The fewest letters (or digits) a forget by text takes, read loosely, in
+#: either language: "عمر" as "Ali" and "Sam" (§57). "فِي" is two letters,
+#: as "ok".
+MIN_LETTERS = 3
+
+#: Every kind of form, the exact one first (the card's order).
+KINDS = ("exact", "start", "case", "spelling", "joined", "prefixed", "article", "attached", "id", "other alphabet")
+
+
+class Form(NamedTuple):
+    """One way a text writes the needle: its key (:func:`forget_fold` of the
+    words as written, ``^`` before an English word whose capital only starts
+    a sentence, ``#`` before a name or id Kazma keeps) and its kind
+    (:data:`KINDS`)."""
+
+    key: str
+    kind: str
+
+    @property
+    def default(self) -> bool:
+        """Forgotten unless the person says otherwise: the exact form alone."""
+        return self.kind == "exact"
+
+
+class Found(NamedTuple):
+    """A form, and where it is in the value as stored (``[start, end)``)."""
+
+    form: Form
+    start: int
+    end: int
+
+
+#: What separates the words of an id: anything but a letter, mark or digit.
 _ID_WORD_BREAK = re.compile(r"[\W_]+")
+#: A letter on either side ends a candidate; a digit, "_" or "@" does not
+#: (the candidate is then a form of its own, ``attached``).
+_NO_LETTER_BEFORE = r"(?<![^\W\d_])"
+_NO_LETTER_AFTER = r"(?![^\W\d_])"
+#: What is written before an Arabic word, read loosely: "and"/"so", then a
+#: one-letter preposition, the article, or both, or "ل" with the article's
+#: alef dropped ("للعمر").
+_AR_BEFORE = r"(?P<pre>[وف]?(?:[بك]?ال|لل|[بكل])?)"
+#: A sentence ends right before: ".", "!", "?" or "…" (and a closing quote
+#: or bracket), then space; or a line break.
+_SENTENCE_END = re.compile(r"(?:[.!?…][\"'”’)\]]*\s+|\n\s*)$")
+#: How far back a sentence end is looked for.
+_LOOK_BACK = 12
 
 
-def _words(text: str) -> tuple[str, ...]:
-    return tuple(w for w in _ID_WORD_BREAK.split(text) if w)
+def _starts_a_sentence(raw: str, at: int) -> bool:
+    """Whether a sentence starts at *at* in *raw*: nothing but space before
+    it, or the end of one."""
+    before = raw[:at]
+    return not before.strip() or bool(_SENTENCE_END.search(before[-_LOOK_BACK:]))
 
 
-def _slug(text: str) -> str:
-    from kazma_core.memory.entity_resolution import slug
-
-    try:
-        return slug(text)
-    except ValueError:  # a text with no letter or digit has no id
-        return ""
-
-
-@functools.lru_cache(maxsize=32768)
-def _holds_the_name(name: str, value: str) -> bool:
-    """Whether some words of the id *value*, side by side, are *name* in the
-    other alphabet (a name of two words may be three there: "عبدالله")."""
-    from kazma_core.memory.name_alphabets import same_name
-
-    if name.isascii() == value.isascii():
-        return False
-    have, most = [w for w in _ID_WORD_BREAK.split(value) if w], len(name.split()) + 2
-    return any(same_name(name, " ".join(have[i:j])) for i in range(len(have))
-               for j in range(i + 1, min(len(have), i + most) + 1))
+def _arabic(text: str) -> bool:
+    return any("؀" <= ch <= "ۿ" or "ﭐ" <= ch <= "﻿" for ch in text)
 
 
 @dataclass(frozen=True)
 class Needle:
-    """What the user asked to forget, folded once."""
+    """What the user asked to forget, and which of its forms to forget:
+    *chosen* (form keys), or None for the default (:attr:`Form.default`)."""
 
     text: str
+    #: Its exact form's key (:func:`forget_fold`).
+    key: str
+    #: It read loosely (:func:`loose`), its words one space apart.
     folded: str
-    #: Its words as an id (its slug's, folded).
-    words: tuple[str, ...]
+    chosen: frozenset[str] | None = None
+    #: A spelling in the other alphabet, searched as ``other alphabet``.
+    other: bool = False
 
     @classmethod
-    def of(cls, text: str) -> Needle:
-        raw = (text or "").strip()
-        slug = _slug(raw)
-        return cls(raw, _fold(raw), _words(_fold(slug)) if slug else ())
+    def of(cls, text: str, forms: object = None) -> Needle:
+        raw = " ".join(str(text or "").split())
+        chosen = None if forms is None else frozenset(
+            k for k in (_form_key(f) for f in (forms if isinstance(forms, (list, tuple, set, frozenset))
+                                               else [forms])) if k)
+        return cls(raw, forget_fold(raw), " ".join(loose(raw)[0].split()), chosen)
 
-    def in_text(self, value: object) -> bool:
-        """True when the text *value* mentions it (folded on both sides)."""
-        return bool(self.folded) and value is not None and self.folded in _fold(value)
+    def choosing(self, forms: object) -> Needle:
+        """This needle with *forms* chosen (None: the default)."""
+        return Needle.of(self.text, forms)
 
-    def in_id(self, value: object) -> bool:
-        """True when the id *value* holds its words, whole and in order."""
+    @property
+    def letters(self) -> int:
+        """How many letters and digits it has, read loosely (:data:`MIN_LETTERS`)."""
+        return len(re.findall(r"[^\W_]", self.folded))
+
+    @property
+    def is_arabic(self) -> bool:
+        return _arabic(self.folded)
+
+    @property
+    def words(self) -> tuple[str, ...]:
+        """Its words as an id has them (read loosely)."""
+        return tuple(w for w in _ID_WORD_BREAK.split(self.folded) if w)
+
+    @functools.cached_property
+    def pattern(self) -> re.Pattern[str] | None:
+        """Every candidate form, on :func:`loose` text. None for no text."""
+        words = self.folded.split()
+        if not words:
+            return None
+        # Between two words: space, or what an id writes there ("_").
+        if not self.is_arabic:
+            core = r"[\s\-_]*".join(re.escape(w) for w in words)
+            return re.compile(_NO_LETTER_BEFORE + r"(?P<pre>)(?P<word>" + core + ")" + _NO_LETTER_AFTER)
+        first, rest = words[0], words[1:]
+        if self._article:
+            # "العنود": with the article ("العنود", "بالعنود", "للعنود"), or
+            # without it ("عنود", a form of its own).
+            first = first[2:]
+        head = re.escape(first)
+        for compound in ("عبد", "ابو"):
+            if not rest and first.startswith(compound) and len(first) > len(compound) + 1:
+                head = re.escape(compound) + r"[\s_]*" + re.escape(first[len(compound):])
+        core = r"[\s_]*".join([head, *(re.escape(w) for w in rest)])
+        return re.compile(_NO_LETTER_BEFORE + _AR_BEFORE + r"(?P<word>" + core + ")" + _NO_LETTER_AFTER)
+
+    @functools.cached_property
+    def others(self) -> tuple[Needle, ...]:
+        """The needle in the other alphabet, by the name table only
+        (``name_alphabets.forget_spellings``)."""
+        if self.other:
+            return ()
+        from kazma_core.memory.name_alphabets import forget_spellings
+
+        return tuple(Needle(s, forget_fold(s), " ".join(loose(s)[0].split()), other=True)
+                     for s in forget_spellings(self.text))
+
+    def maybe(self, value: object) -> bool:
+        """Whether *value* may hold a form of it (a cheap first look)."""
+        if value is None or self.pattern is None:
+            return False
+        text = loose(value)[0]
+        return bool(self.pattern.search(text)) or any(o.pattern and o.pattern.search(text) for o in self.others)
+
+    def find(self, value: object, *, prose: bool = True) -> list[Found]:
+        """Every form of the needle the text *value* holds, in order, and
+        where each is in *value* (the other alphabet's after its own).
+        *prose*: the value is written in sentences (a turn, a summary, a
+        lesson), so a capital that starts a sentence is a form of its own; a
+        value that is not (a fact's value, a name) has no sentences."""
+        if value is None or self.pattern is None:
+            return []
+        raw = str(value)
+        text, at = loose(raw)
+        out = self._find(raw, text, at, prose)
+        for other in self.others:
+            out += [Found(Form(f.form.key, "other alphabet"), f.start, f.end)
+                    for f in other._find(raw, text, at, prose)]
+        return out
+
+    def _find(self, raw: str, text: str, at: list[int], prose: bool) -> list[Found]:
+        pattern = self.pattern
+        if pattern is None:
+            return []
+        out = []
+        for m in pattern.finditer(text):
+            start, end = m.start(), m.end()
+            attached = False
+            while start > 0 and (text[start - 1] in "_@" or text[start - 1].isdigit()
+                                 or (attached and text[start - 1].isalnum())):
+                start -= 1
+                attached = True
+            while end < len(text) and (text[end] == "_" or text[end].isalnum()):
+                end += 1
+                attached = True
+            first, last = at[start], at[end - 1] + 1
+            while last < len(raw) and unicodedata.combining(raw[last]):
+                last += 1
+            key = forget_fold(raw[first:last])
+            if attached:
+                kind = "exact" if key == self.key else "attached"
+            elif self.is_arabic:
+                kind = self._kind(key, m.group("pre") or "", m.group("word"))
+            else:
+                kind, key = self._latin(key, raw, first, prose)
+            out.append(Found(Form(key, kind), first, last))
+        return out
+
+    def _latin(self, key: str, raw: str, at: int, prose: bool) -> tuple[str, str]:
+        """``(kind, key)`` of a Latin form at *at* in *raw*. Case is a form's
+        only by its class: small letters ("will"), a capital mid-sentence
+        ("Will", "ZORBLAXQUINT": a name or a codeword), or a capital that
+        only starts a sentence ("^Will": "Will you come?"). The class the
+        needle is written in is the exact form, whatever else of its case.
+        Only for words of letters: a codeword with digits or marks
+        ("BLUE-HERON-42") is no word, and its case says nothing."""
+        if key.casefold() != self.key.casefold():
+            def flat(text: str) -> str:
+                return re.sub(r"[\s\-_]", "", text.casefold())
+
+            return ("joined" if flat(key) == flat(self.key) else "spelling"), key
+        if not all(ch.isalpha() or ch.isspace() for ch in self.key):
+            return "exact", self.key
+        if prose and key[:1].isupper() and _starts_a_sentence(raw, at):
+            return "start", "^" + key
+        if (key == key.lower()) == (self.key == self.key.lower()):
+            return "exact", self.key
+        return "case", key
+
+    def _kind(self, key: str, pre: str, word: str) -> str:
+        """What an Arabic form is beside the needle (:data:`KINDS`)."""
+        if key == self.key:
+            return "exact"
+        core = self.folded
+        has_article = pre.endswith(("ال", "لل"))
+        extra = pre[:-2] if pre.endswith("ال") else pre[:-1] if pre.endswith("لل") else pre
+        if self._article:
+            core = core[2:]
+            if not has_article:
+                return "article"
+        elif has_article:
+            return "article"
+        if extra:
+            return "prefixed"
+        return "joined" if word != core and word.replace(" ", "") == core.replace(" ", "") else "spelling"
+
+    @property
+    def _article(self) -> bool:
+        """Whether the needle is written with the article ("العنود")."""
+        first = self.folded.split()[0] if self.folded else ""
+        return self.is_arabic and first.startswith("ال") and len(first) > 3
+
+    def find_id(self, value: object, *, name: bool = False) -> list[Found]:
+        """The form of the needle the id *value* holds, if any: the exact form
+        when its words are the needle's (case aside: ids are written in small
+        letters), else ``#<id>`` -- ``spelling`` for the same letters read
+        loosely, ``id`` when the needle's words are some of its words, and,
+        for a name (*name*), ``other alphabet`` when it is the needle's name
+        in the other alphabet (the name table). Kazma's own ids for the
+        person and itself are never a mention (*name*)."""
         if value is None or not self.words:
-            return False
-        have = _words(_fold(value))
+            return []
+        raw = str(value)
+        if name:
+            from kazma_core.memory.entity_protection import is_core_entity
+
+            if is_core_entity(raw):
+                return []
+        have = tuple(w for w in _ID_WORD_BREAK.split(loose(raw)[0]) if w)
+        keyed = tuple(w for w in _ID_WORD_BREAK.split(forget_fold(raw).casefold()) if w)
+        mine = tuple(w for w in _ID_WORD_BREAK.split(self.key.casefold()) if w)
+        tag = "#" + forget_fold(raw)
+        if keyed == mine:
+            return [Found(Form(self.key, "exact"), 0, len(raw))]
+        if have == self.words:
+            return [Found(Form(tag, "spelling"), 0, len(raw))]
         n = len(self.words)
-        return any(have[i:i + n] == self.words for i in range(len(have) - n + 1))
+        if any(have[i:i + n] == self.words for i in range(len(have) - n + 1)):
+            return [Found(Form(tag, "id"), 0, len(raw))]
+        if name and not self.other:
+            from kazma_core.memory.name_alphabets import forget_same_name
 
-    def in_name(self, value: object) -> bool:
-        """:meth:`in_id`, except for Kazma's own ids for the person and itself
-        (``entity_protection.is_core_entity``): those name no one the user
-        wrote about."""
-        from kazma_core.memory.entity_protection import is_core_entity
+            if forget_same_name(self.text, raw):
+                return [Found(Form(tag, "other alphabet"), 0, len(raw))]
+        return []
 
-        if value is None or is_core_entity(str(value)):
-            return False
-        return self.in_id(value) or self._names(str(value))
+    def chooses(self, form: Form) -> bool:
+        """Whether *form* is forgotten: chosen by the person, or by default."""
+        return form.default if self.chosen is None else form.key in self.chosen
 
-    def _names(self, value: str) -> bool:
-        """Whether the id *value* holds the name the user wrote, as the other
-        alphabet writes it: "خالد" and the subject ``khaled_alotaibi``, "Khaled"
-        and ``خالد`` (``name_alphabets``). Facts told of خالد are filed under
-        ``khaled`` where that is who was meant (``belief_extractor._who_is_meant``),
-        and are his under either name when he is forgotten."""
-        return bool(self.words) and _holds_the_name(" ".join(self.words), value)
+    def in_text(self, value: object, *, prose: bool = True) -> bool:
+        """True when the text *value* holds a form of it that is forgotten."""
+        return any(self.chooses(f.form) for f in self.find(value, prose=prose))
+
+
+def _form_key(form: object) -> str:
+    """A chosen form as the person or the model wrote it, as a key."""
+    text = " ".join(str(form or "").split())
+    for mark in ("^", "#"):
+        if text.startswith(mark):
+            return mark + forget_fold(text[1:])
+    return forget_fold(text)
 
 
 def register(conn: sqlite3.Connection, needle: Needle) -> None:
-    """``kazma_mentions(text)``, ``kazma_mentions_id(id)`` and
-    ``kazma_mentions_name(id)`` on *conn*: 1 when the value mentions
-    *needle*, else 0."""
-    conn.create_function("kazma_mentions", 1, lambda v: int(needle.in_text(v)), deterministic=True)
-    conn.create_function("kazma_mentions_id", 1, lambda v: int(needle.in_id(v)), deterministic=True)
-    conn.create_function("kazma_mentions_name", 1, lambda v: int(needle.in_name(v)), deterministic=True)
+    """``kazma_maybe(value)`` on *conn*: 1 when the value may hold a form of
+    *needle* (:meth:`Needle.maybe`), the first look a scan's rows pass
+    before every column of them is read in Python."""
+    conn.create_function("kazma_maybe", 1, lambda v: int(needle.maybe(v)), deterministic=True)

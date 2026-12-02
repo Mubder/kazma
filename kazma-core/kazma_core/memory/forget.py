@@ -55,8 +55,13 @@ __all__ = [
     "forget_chat",
     "forget_episode",
     "finish_old_tombstones",
+    "APPROVED_FORGET",
+    "fact_kept_out",
     "forget_mentions",
+    "forget_mentions_note",
     "keep_turn_out",
+    "mention_too_short",
+    "mentions_inventory",
     "forgotten_in_chat",
     "forgotten_turns",
     "question_sha",
@@ -1394,9 +1399,57 @@ def forget_belief_source(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
             "chat": session, "turn": int(turn) if turn is not None else None}
 
 
-#: The shortest text :func:`forget_mentions` takes: shorter matches half the
-#: memory store ("ok", "the").
-MENTION_MIN_CHARS = 4
+def mention_too_short(text: str | None) -> int | None:
+    """``mention_match.MIN_LETTERS`` when *text* is too short to forget by
+    (``forget_by_text.mention_too_short``), else None."""
+    from kazma_core.memory.forget_by_text import mention_too_short as too_short
+
+    return too_short(text)
+
+
+def mentions_inventory(text: str, *, tenant_id: str, forms: object = None) -> dict[str, Any] | None:
+    """What a forget by text would forget, form by form, read only
+    (``forget_by_text.mentions_inventory``)."""
+    from kazma_core.memory.forget_by_text import mentions_inventory as inventory
+
+    return inventory(text, tenant_id=tenant_id, forms=forms)
+
+
+def forget_mentions_note(arguments: Any, *, tenant_id: str) -> dict[str, Any] | None:
+    """The approval card's note for a ``memory_forget_mentions`` call
+    (``forget_by_text.forget_mentions_note``)."""
+    from kazma_core.memory.forget_by_text import forget_mentions_note as note
+
+    return note(arguments, tenant_id=tenant_id)
+
+
+#: The approved fingerprint of the forget by text a call runs under: set by
+#: the chat graph for the one approved call (``graph_tool_worker``, beside
+#: ``call_authority``), never a model's argument. The tool refuses without it.
+APPROVED_FORGET: contextvars.ContextVar[str | None] = contextvars.ContextVar("approved_forget", default=None)
+
+
+def _fact_key(subject: str, predicate: str) -> str:
+    """The ledger's key for a forgotten fact of a turn: ``fact:`` and a hash
+    of its subject and predicate, never the words (``memory_forgotten``'s
+    ``question_sha``; a question's hash never starts so)."""
+    return "fact:" + hashlib.sha256(f"{subject}\x1f{predicate}".encode()).hexdigest()[:32]
+
+
+def fact_kept_out(conn: sqlite3.Connection, *, tenant_id: str, session: str | None, turn: int | None,
+                  subject: str, predicate: str) -> bool:
+    """Whether a forget by text forgot this fact of this turn: a writer that
+    learns it again from the turn (the deep pass, turn reconcile, a scan of
+    old chats) asks first and writes nothing (§15 I). The turn itself may be
+    kept: it held the name in a form the person did not choose."""
+    if not session or turn is None:
+        return False
+    return bool(_ledger_rows(
+        conn,
+        "SELECT 1 FROM memory_forgotten WHERE tenant_id IN (?, ?) AND session_key = ? AND turn_number = ? "
+        "AND question_sha = ? LIMIT 1",
+        (*ledger_reach(tenant_id), str(session), int(turn), _fact_key(subject, predicate)),
+    ))
 
 
 def inherit_ledger(source_key: str, new_key: str) -> dict[str, Any]:
@@ -1487,40 +1540,60 @@ def keep_turn_out(session_key: str, turn: int, question: str, *, tenant_id: str)
     return True
 
 
-def forget_mentions(text: str, *, tenant_id: str) -> dict[str, Any]:
+def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved: str | None = None) -> dict[str, Any]:
     """Forget everything of the tenant's memory that mentions *text*: the
-    user's "forget everything that mentions X".
+    user's "forget everything that mentions X" -- in the *forms* the person
+    chose ("عمر", "وعمر", ...; ``mention_match.Form``), or by default the
+    exact form alone (the approval card lists every other form with its own
+    example, ``forget_by_text``).
 
     The agent could only forget what ``memory_search`` showed it, and search
     ranks the few best matches: asked to forget every memory mentioning a
     codeword, it forgot the 2 of 7 it was shown and reported the job done
     (live 2026-10-19), and the next new chat answered with the codeword.
 
-    Since 2026-11-21 (the memory framework audit's F5, part D) it reads every
-    place memory keeps text, case and Arabic spelling folded on both sides
-    (:mod:`kazma_core.memory.mention_match`): the memories (each forgotten as
-    the Memory page's Forget does, :func:`forget_episode`), every fact holding
-    it in its subject, predicate or value -- current, ended or archived --
-    (emptied as a forgotten turn's facts are), the weekly summaries, the
-    entities named by it, their merges and groupings, every change or waiting
-    correction, the legacy tables, a queued turn and Kazma's lessons. It
-    compared the value of current facts with SQLite's ``LIKE`` and left an
-    ended fact's value in its row. "About me" is the user's own text: it is
-    searched and named in the answer (``about_me_holds_it``), never edited.
+    It reads every place memory keeps text in one scan
+    (``forget_by_text.scan``): the memories (each forgotten as the Memory
+    page's Forget does, :func:`forget_episode`), every fact holding it in its
+    subject, predicate or value -- current, ended or archived -- (emptied as a
+    forgotten turn's facts are), the weekly summaries, the entities named by
+    it, their merges and groupings, every change or waiting correction, the
+    legacy tables, a queued turn and Kazma's lessons. "About me" is the
+    user's own text: it is searched and named in the answer
+    (``about_me_holds_it``), never edited. A turn that taught a forgotten
+    fact and is kept (it holds the words in a form not chosen) gets a
+    keep-out for that fact (:func:`fact_kept_out`), so no writer learns it
+    from the turn again.
 
-    Journaled first (kind ``mentions``): the ids it forgets, never the text,
-    so a restore of an older memory database forgets them again.
+    *approved*: the fingerprint the person approved
+    (``forget_by_text.fingerprint``, on the card). Checked against this
+    scan before anything is journaled or changed: when the memory changed
+    since the card, nothing is forgotten (``RefusedBeforeEffect``). Then it
+    forgets by the ids found.
+
+    Journaled first (kind ``mentions``): the ids it forgets and the
+    keep-outs, never the text, so a restore of an older memory database
+    forgets them again.
     """
     from kazma_core.memory import forget_journal
+    from kazma_core.memory.forget_by_text import chosen_keys, fingerprint, mention_too_short, scan
     from kazma_core.memory.mention_match import Needle
 
-    needle = Needle.of(text)
-    if len(needle.text) < MENTION_MIN_CHARS or not needle.folded:
-        return {"ok": False, "error": "text_too_short", "min_chars": MENTION_MIN_CHARS}
+    shortest = mention_too_short(text)
+    needle = Needle.of(text, forms)
+    if shortest or needle.pattern is None:
+        return {"ok": False, "error": "text_too_short", "min_chars": shortest}
     caller = space_named_or_bound(tenant_id)
     conn = _open()
     try:
-        found = _mentions_found(conn, needle, tenant=caller)
+        seen = scan(needle, tenant=caller, conn=conn)
+        found: dict[str, Any] = seen.ids(needle)
+        if approved is not None and approved != fingerprint(found, chosen_keys(needle)):
+            from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+
+            raise RefusedBeforeEffect(
+                "Error: memory changed since the approval card was shown: nothing was forgotten. "
+                "Ask again to see the card as it is now.")
         from kazma_core.memory.topic_rollups import project_parts_of
 
         # the forgotten projects' parts, so a restore that loses their rows
@@ -1528,18 +1601,12 @@ def forget_mentions(text: str, *, tenant_id: str) -> dict[str, Any]:
         project_parts = project_parts_of(conn, found.get("summaries") or [], caller)
     finally:
         conn.close()
-    found["queue"] = _queued_mentions(needle, tenant=caller)
-    from kazma_core.skills.self_improvement import forget_text
-
-    lessons = forget_text(needle.text, tenant_id=caller)
-    about_me = found.pop("about_me")
-    protected = found.pop("protected_entities")
-    if not any(found.values()):
-        out: dict[str, Any] = {"ok": False, "error": "nothing_holds_it", "lessons_removed": lessons}
-        if lessons:
-            out = {"ok": True, "lessons_removed": lessons}
-        out["about_me_holds_it"] = about_me
-        return out
+    lessons_found = found.pop("lessons")
+    found["keep_out"] = _keep_outs(seen.sources, [*found["facts"], *found["archived"]], caller)
+    about_me = seen.about_me_holds(needle)
+    if not any(v for k, v in found.items() if k != "keep_out") and not lessons_found:
+        return {"ok": False, "error": "nothing_holds_it", "lessons_removed": 0, "about_me_holds_it": about_me,
+                "own_only": seen.own_only}
     seq = forget_journal.append("mentions", tenant_id=caller,
                                 detail=json.dumps({**_journal_detail(found, caller), "project_parts": project_parts}))
     memory_results = [forget_episode(eid, tenant_id=caller, by="user") for eid in found["episodes"]]
@@ -1550,6 +1617,9 @@ def forget_mentions(text: str, *, tenant_id: str) -> dict[str, Any]:
         conn.commit()
     finally:
         conn.close()
+    from kazma_core.skills.self_improvement import forget_lessons
+
+    lessons = forget_lessons(lessons_found, tenant_id=caller)
     logger.info("[forget] mentions: %d memor%s, %d fact(s), %d summar%s and %d entit%s forgotten for "
                 "tenant %s", len(found["episodes"]), "y" if len(found["episodes"]) == 1 else "ies",
                 len(found["facts"]) + len(found["archived"]), len(found["summaries"]),
@@ -1557,82 +1627,35 @@ def forget_mentions(text: str, *, tenant_id: str) -> dict[str, Any]:
                 "y" if len(found["entities"]) == 1 else "ies", caller)
     return {
         "ok": all(r.get("ok", True) for r in memory_results),
+        "forms": sorted(chosen_keys(needle)),
         "memories_forgotten": found["episodes"],
         "facts_invalidated": found["facts"],
         "archived_facts_forgotten": found["archived"],
         "summaries_forgotten": found["summaries"],
         "entities_removed": found["entities"],
-        "protected_entities_kept": protected,
+        "protected_entities_kept": seen.protected,
         "lessons_removed": lessons,
         "changes_forgotten": len(found["changes"]),
         "remote_pending": not applied["remote_deleted"],
         "about_me_holds_it": about_me,
+        "own_only": seen.own_only,
     }
 
 
-def _mentions_found(conn: sqlite3.Connection, needle: Any, *, tenant: str) -> dict[str, Any]:
-    """Where the tenant's memory holds *needle*: ids, read only."""
-    from kazma_core.memory.entity_protection import protection
-    from kazma_core.memory.mention_match import register
-
-    register(conn, needle)
-
-    def ids(sql: str, params: tuple[Any, ...] = ()) -> list[str]:
-        try:
-            return [str(r[0]) for r in conn.execute(sql, (tenant, *params)).fetchall()]
-        except sqlite3.OperationalError as exc:
-            if "no such table" in str(exc) or "no such column" in str(exc):
-                return []  # a database older than the table
-            raise
-
-    tombstoned = " AND ".join(f"{c} = ''" for c in _EMPTIED_FACT_COLUMNS)
-    found: dict[str, Any] = {
-        "episodes": ids(
-            "SELECT id FROM episodes WHERE COALESCE(tenant_id, 'default') = ? AND tier != ? "
-            "AND (kazma_mentions(user_text) OR kazma_mentions(assistant_text) "
-            "OR kazma_mentions(summary_text))", (FORGOTTEN_TIER,)),
-        "facts": ids(
-            f"SELECT id FROM beliefs WHERE COALESCE(tenant_id, 'default') = ? AND NOT ({tombstoned}) "  # nosec B608 - constants only
-            "AND (kazma_mentions(object) OR kazma_mentions_id(object) OR kazma_mentions_id(predicate) "
-            "OR kazma_mentions_name(subject))"),
-        "archived": ids(
-            "SELECT id FROM beliefs_archive WHERE COALESCE(tenant_id, 'default') = ? "
-            "AND json_valid(original_belief_json) "
-            "AND (kazma_mentions(json_extract(original_belief_json, '$.object')) "
-            "OR kazma_mentions_id(json_extract(original_belief_json, '$.object')) "
-            "OR kazma_mentions_id(json_extract(original_belief_json, '$.predicate')) "
-            "OR kazma_mentions_name(json_extract(original_belief_json, '$.subject')))"),
-        "summaries": ids(
-            "SELECT id FROM memory_summaries WHERE COALESCE(tenant_id, 'default') = ? AND status != 'forgotten' "
-            "AND (kazma_mentions(title) OR kazma_mentions(summary_text))"),
-        "changes": ids(
-            "SELECT id FROM memory_changes WHERE COALESCE(tenant_id, 'default') = ? "
-            "AND (kazma_mentions(old_value) OR kazma_mentions(new_value) "
-            "OR kazma_mentions_name(subject) OR kazma_mentions_id(predicate))"),
-        "groupings": ids(
-            "SELECT id FROM graph_associations WHERE COALESCE(tenant_id, 'default') = ? "
-            "AND (kazma_mentions_name(group_root) OR kazma_mentions_name(member) OR kazma_mentions(label))"),
-        "legacy_episodes": ids(
-            "SELECT id FROM episodes_archive WHERE COALESCE(tenant_id, 'default') = ? "
-            "AND (kazma_mentions(user_text) OR kazma_mentions(assistant_text) "
-            "OR kazma_mentions(summary_text))"),
-    }
-    named = ids(
-        "SELECT id FROM entities WHERE COALESCE(tenant_id, 'default') = ? "
-        "AND (kazma_mentions_name(id) OR kazma_mentions(name) OR kazma_mentions(aliases_json) "
-        "OR kazma_mentions_id(metadata_json))")
-    found["entities"] = [e for e in named if protection(conn, e, tenant_id=tenant) is None]
-    found["protected_entities"] = [e for e in named if e not in found["entities"]]
-    # The legacy entity archive has no tenant: the owner's, from before Spaces.
-    found["legacy_entities"] = [] if narrowed_to(tenant) is not None and not _owners_tenant(tenant) else [
-        str(r[0]) for r in _rows_or_none(
-            conn, "SELECT id FROM entities_archive WHERE kazma_mentions(name) OR kazma_mentions(aliases_json) "
-                  "OR kazma_mentions(metadata_json)")
-    ]
-    found["about_me"] = bool(ids(
-        "SELECT tenant_id FROM memory_profile WHERE tenant_id = ? AND kazma_mentions(about)")) or bool(ids(
-        "SELECT account FROM memory_member_profile WHERE tenant_id = ? AND kazma_mentions(about)"))
-    return found
+def _keep_outs(sources: dict[str, tuple[str, int, str, str]], fact_ids: list[str], tenant: str) -> list[list[Any]]:
+    """``[chat key, turn, fact key]`` for every forgotten fact a turn taught,
+    under every key of its chat (:func:`fact_kept_out`)."""
+    out: list[list[Any]] = []
+    for fid in fact_ids:
+        source = sources.get(fid)
+        if source is None:
+            continue
+        session, turn, subject, predicate = source
+        for key in dict.fromkeys([session, *(chat_keys(session) or [])]):
+            entry = [key, int(turn), _fact_key(subject, predicate)]
+            if entry not in out:
+                out.append(entry)
+    return out
 
 
 def _owners_tenant(tenant: str) -> bool:
@@ -1650,35 +1673,6 @@ def _rows_or_none(conn: sqlite3.Connection, sql: str) -> list[Any]:
         raise
 
 
-def _queued_mentions(needle: Any, *, tenant: str) -> list[str]:
-    """The tenant's queued turns (``post_turn_memory``) whose text holds *needle*."""
-    import os
-
-    from kazma_core.memory.mention_match import register
-    from kazma_core.paths import memory_ops_db
-
-    path = str(memory_ops_db())
-    if not os.path.exists(path):
-        return []
-    ops = sqlite3.connect(path, check_same_thread=False, timeout=30)
-    try:
-        register(ops, needle)
-        kinds = ",".join("?" for _ in _TURN_TEXT_TASKS)
-        return [str(r[0]) for r in ops.execute(
-            f"SELECT id FROM memory_task_queue WHERE task_type IN ({kinds}) AND json_valid(payload_json) "  # nosec B608 - placeholders only
-            "AND COALESCE(json_extract(payload_json, '$.tenant_id'), 'default') = ? "
-            "AND (kazma_mentions(json_extract(payload_json, '$.user_text')) "
-            "OR kazma_mentions(json_extract(payload_json, '$.assistant_text')))",
-            (*_TURN_TEXT_TASKS, tenant),
-        ).fetchall()]
-    except sqlite3.OperationalError as exc:
-        if "no such table" in str(exc):
-            return []
-        raise
-    finally:
-        ops.close()
-
-
 def _entity_sha(tenant: str, entity_id: str) -> str:
     """An entity's id, hashed for the journal: an id is its name made a slug,
     and the journal never holds the text it forgot."""
@@ -1692,9 +1686,10 @@ def _journal_detail(found: dict[str, Any], tenant: str) -> dict[str, Any]:
 
 
 def _apply_mentions(conn: sqlite3.Connection, *, tenant: str, found: dict[str, Any]) -> dict[str, Any]:
-    """Forget, by id, what :func:`_mentions_found` found (its memories aside:
-    the caller forgets each). Every step is re-runnable: the journal's replay
-    runs it again on a restored copy."""
+    """Forget, by id, what a forget by text found (``forget_by_text.scan``;
+    its memories aside: the caller forgets each), and write the keep-outs of
+    the facts it forgets (*found*'s ``keep_out``). Every step is re-runnable:
+    the journal's replay runs it again on a restored copy."""
     from kazma_core.memory.topic_summaries import forget_summary
 
     now = time.time()
@@ -1726,6 +1721,12 @@ def _apply_mentions(conn: sqlite3.Connection, *, tenant: str, found: dict[str, A
     for eid in found.get("entities") or []:
         _remove_entity(conn, tenant, str(eid))
     _scrub_legacy_ids(conn, list(found.get("legacy_episodes") or []), list(found.get("legacy_entities") or []))
+    keep_out = [k for k in found.get("keep_out") or [] if isinstance(k, list) and len(k) == 3]
+    if keep_out:
+        conn.executemany(
+            "INSERT OR IGNORE INTO memory_forgotten "
+            "(tenant_id, session_key, turn_number, question_sha, episode_id, forgotten_at) VALUES (?, ?, ?, ?, '', ?)",
+            [(tenant, str(key), int(turn), str(sha), now) for key, turn, sha in keep_out])
     purge_search_index(conn)
     conn.commit()
     _remirror_facts(conn, changed)
@@ -1809,7 +1810,9 @@ def replay_mentions(conn: sqlite3.Connection, entry: Any) -> None:
         detail = {}
     if not isinstance(detail, dict):
         detail = {}
-    found = {k: [str(x) for x in (v or [])] for k, v in detail.items() if isinstance(v, list)}
+    found: dict[str, Any] = {k: [str(x) for x in (v or [])] for k, v in detail.items()
+                             if isinstance(v, list) and k != "keep_out"}
+    found["keep_out"] = [k for k in detail.get("keep_out") or [] if isinstance(k, list) and len(k) == 3]
     for eid in found.get("episodes") or []:
         row = conn.execute("SELECT tier FROM episodes WHERE id = ? AND COALESCE(tenant_id, 'default') = ?",
                            (eid, tenant)).fetchone()

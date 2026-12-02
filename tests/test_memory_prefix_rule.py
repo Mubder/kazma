@@ -88,7 +88,11 @@ REGEX_DECLARED: dict[str, tuple[int, str]] = {
     _M + "pasted_text.py": (1, _PHRASES),
     _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),
     _M + "time_words.py": (8, _PHRASES + " (time words; '[بفو]?شهر' before the word month, '(?:و|ف)?' before 'ago')"),
-    _M + "query_terms.py": (5, "the one rule's own: the article and the one-letter prefix of proclitic()"),
+    _M + "query_terms.py": (6, "the one rule's own: the article and the one-letter prefix of proclitic() "
+                               "('and'/'so' alone too, the fifth review)"),
+    _M + "mention_match.py": (3, "a forget by text's forms: each prefixed form ('وعمر', 'العمر', 'للعنود') is a "
+                                 "form of its own, shown on the approval card and kept unless the person chooses "
+                                 "it (the recall fixes' xhigh review: only the exact form by default)"),
 }
 
 
@@ -333,6 +337,10 @@ def test_a_reader_of_the_shared_rule_passes_the_gate():
     ("رحت لمتحف الفن", "متحف", True),
     ("وبالقهوة", "قهوه", True),
     ("ساكن بدبي", "دبي", True),  # a place of the short list
+    ("ساكن بين الكويت ودبي", "دبي", True),  # "and" alone, as "and Dubai" (the fifth review)
+    ("زرت المتحف ومتحف الفن", "متحف", True),
+    ("وكرة القدم", "كره", False),  # "and" before three letters off the list
+    ("I lived between Kuwait and Dubai", "dubai", True),
     ("See you tomorrow", "morrow", False),
     ("I live in Dubai", "dubai", True),
 ])

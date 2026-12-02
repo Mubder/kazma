@@ -22,6 +22,18 @@ What the audit measured, and what each test here holds:
   replay asked the chat store for its keys; one failing entry held every
   forget behind it and memory health said nothing. Negative controls: each
   old behaviour, inline.
+- **A forget by text matched inside other words** (the stage 2 fifth review,
+  2026-12-02). A substring: "forget سارة" forgot every "خسارة" (a loss),
+  "علوم" every "معلومات", "Sara" every "Sarajevo", after a card that named
+  only the word -- and three-letter Arabic names ("عمر", "ريم", "نور") were
+  refused while "Omar" and "Reem" were taken. Then (the recall fixes' xhigh
+  review) every prefixed form was forgotten by default: "سام" took "بسام",
+  "علي" "لعلي أشوفك", "حسن" "لحسن الحظ", "Will" "I will go". Now the exact
+  form alone by default; every other form on the card, each with its kind,
+  count and references to its examples (rendered live, never stored); what
+  ran is what the card showed (a fingerprint, asked again when it changed);
+  and the search fold raises while a forget reads. Negative controls: the
+  substring rule, a stale approval, a first-match read, the search fold.
 """
 
 from __future__ import annotations
@@ -139,10 +151,18 @@ def test_it_reaches_ended_facts_summaries_and_entities(mem):
                    "VALUES ('assoc_1', 'default', 'user', ?, 1)", (NAME_SUBJECT,))
     mem.db.commit()
 
-    out = forget.forget_mentions(WORD.lower(), tenant_id="default")
+    # In capitals: a capital mid-sentence is one case class (a name, a
+    # codeword), whatever else of its case.
+    out = forget.forget_mentions(WORD.upper(), tenant_id="default")
 
     assert out["ok"] and first["belief_id"] in out["facts_invalidated"]
     assert sid in out["summaries_forgotten"] and out["entities_removed"] == [NAME_SUBJECT]
+    # The ids that hold it among other words are forms of their own, on the
+    # card and forgotten when chosen (names and ids match exactly).
+    note = forget.forget_mentions_note({"text": WORD}, tenant_id="default")
+    ids = {f["form"]: f["kind"] for f in note["forms"] if f["form"].startswith("#")}
+    assert ids == {"#" + NAME_SUBJECT: "id", "#" + NAME_PREDICATE: "id"}, ids
+    forget.forget_mentions(WORD, tenant_id="default", forms=sorted(ids))
     assert _everywhere(mem) == set()
     row = mem.db.execute("SELECT status, title FROM memory_summaries WHERE id = ?", (sid,)).fetchone()
     assert tuple(row) == ("forgotten", "")
@@ -169,21 +189,31 @@ def _tier(mem, eid: str) -> str:
 
 
 def test_an_arabic_word_is_found_in_two_spellings(mem):
+    """With its marks and its hamza it is the word; written with ه for ة it
+    is a form of its own (forget keeps ة and ه apart, the stage 2 sixth
+    review: "رحمه" is not "رحمة"), shown on the card and forgotten when the
+    person chooses it."""
     w = _arabic_world(mem)
     out = forget.forget_mentions("مدرسة الأمل", tenant_id="default")
     assert out["ok"]
-    assert _tier(mem, w["plain"]) == forget.FORGOTTEN_TIER
     assert _tier(mem, w["vowelled"]) == forget.FORGOTTEN_TIER
+    assert _tier(mem, w["plain"]) != forget.FORGOTTEN_TIER
     assert _tier(mem, w["other"]) != forget.FORGOTTEN_TIER
     row = mem.db.execute("SELECT object FROM beliefs WHERE id = ?", (w["fact"],)).fetchone()
     assert row[0] == ""
+    note = forget.forget_mentions_note({"text": "مدرسة الأمل"}, tenant_id="default")
+    kinds = {f["form"]: f["kind"] for f in note["forms"]}
+    assert kinds["مدرسه الامل"] == "spelling" and kinds["مدرسة الامل"] == "exact"
+    forget.forget_mentions("مدرسة الأمل", tenant_id="default", forms=["مدرسه الامل"])
+    assert _tier(mem, w["plain"]) == forget.FORGOTTEN_TIER
 
 
 def test_negative_control_a_fold_that_only_lowers_case_misses_them(mem, monkeypatch):
     from kazma_core.memory import mention_match
 
     w = _arabic_world(mem)
-    monkeypatch.setattr(mention_match, "_fold", lambda text: str(text or "").casefold())
+    monkeypatch.setattr(mention_match, "loose",
+                        lambda text: (str(text or "").casefold(), list(range(len(str(text or ""))))))
     forget.forget_mentions("مدرسة الأمل", tenant_id="default")
     assert _tier(mem, w["plain"]) != forget.FORGOTTEN_TIER
     assert _tier(mem, w["vowelled"]) != forget.FORGOTTEN_TIER
@@ -464,3 +494,697 @@ def test_the_journal_never_holds_what_was_forgotten(mem):
         conn.close()
     assert any(r[0] == "mentions" for r in rows)
     assert WORD.lower() not in json.dumps(rows).lower()
+
+
+# -- A forget by text: the exact form, every other form shown ---------------
+#    (the stage 2 reviews and the recall fixes' xhigh review, 2026-12-02)
+
+#: (text forgotten, a memory it forgets by default, a memory it keeps by
+#: default). The default is the exact form alone: a prefix, the article, a
+#: capital or a word that only holds the letters is another form, kept.
+PROBES = [
+    ("علي", "علي جاء أمس.", "لعلي أشوفك بكرة."),
+    ("علي", "علي جاء أمس.", "وضعت الكتاب على الطاولة."),
+    ("منى", "منى جات أمس.", "طلب مني الكتاب."),
+    ("هدى", "هدى جات أمس.", "هذا هدي النبي."),
+    ("سام", "سام جاء أمس.", "جاء بسام أمس."),
+    ("سام", "سام جاء أمس.", "وسام جاء أمس."),
+    ("ريم", "ريم جات أمس.", "كريم جاء أمس."),
+    ("أمل", "أمل جات أمس.", "خلصته بشكل كامل."),
+    ("جود", "جود جات أمس.", "عدم وجود الملف."),
+    ("دينا", "دينا جات أمس.", "لدينا اجتماع بكرة."),
+    ("علا", "علا جات أمس.", "فعلا هذا صحيح."),
+    ("حمد", "حمد جاء أمس.", "بحمد الله بخير."),
+    ("حسن", "حسن جاء أمس.", "لحسن الحظ وصلنا."),
+    ("عمر", "عمر جاء أمس.", "توفي بعمر ثمانين."),
+    ("عمر", "عمر جاء أمس.", "تعلمت هذا طول العمر."),
+    ("سارة", "سارة جات أمس.", "كانت خسارة كبيرة في السوق."),
+    ("علوم", "درست علوم في الجامعة.", "عندي معلومات عن الموضوع."),
+    ("رحمة", "رحمة جات أمس.", "رحمه الله."),
+    ("Will", "I met Will today.", "I will go tomorrow."),
+    ("May", "I met May today.", "You may go now."),
+    ("Rose", "I met Rose today.", "the rose is red."),
+    ("Sara", "I met Sara today.", "I went to Sarajevo last spring."),
+    ("Ali", "I told Ali about the trip.", "We met at the Alibaba store."),
+]
+
+
+def _two_memories(said: str, other: str) -> tuple[str, str]:
+    from kazma_core.memory.dual_write import mirror_episode
+
+    return (mirror_episode(session_id="w1", turn_number=1, user_text=said, assistant_text="Noted."),
+            mirror_episode(session_id="w2", turn_number=1, user_text=other, assistant_text="Noted."))
+
+
+@pytest.mark.parametrize(("text", "said", "other"), PROBES)
+def test_a_forget_by_text_forgets_the_exact_form_alone(mem, text, said, other):
+    named, unnamed = _two_memories(said, other)
+    out = forget.forget_mentions(text, tenant_id="default")
+    assert out["ok"] and out["memories_forgotten"] == [named]
+    assert _tier(mem, named) == forget.FORGOTTEN_TIER
+    assert _tier(mem, unnamed) != forget.FORGOTTEN_TIER
+
+
+def test_a_form_kept_by_default_is_forgotten_when_chosen(mem):
+    """The person chooses: "بعمر" ("at the age of") is kept by default and
+    forgotten when it is the form chosen -- and then only it."""
+    named, other = _two_memories("عمر جاء أمس.", "توفي بعمر ثمانين.")
+    out = forget.forget_mentions("عمر", tenant_id="default", forms=["بعمر"])
+    assert out["memories_forgotten"] == [other] and out["forms"] == ["بعمر"]
+    assert _tier(mem, named) != forget.FORGOTTEN_TIER
+
+
+def test_negative_control_the_search_fold_and_a_substring_forget_other_words(mem, monkeypatch):
+    """Read as before (the search fold, the text anywhere): "علي" forgot
+    "لعلي أشوفك", "سام" "بسام"."""
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory import mention_match
+
+    monkeypatch.setattr(mention_match.Needle, "chooses", lambda self, form: True)
+    for text, said, other in (PROBES[0], PROBES[4]):
+        _named, unnamed = _two_memories(said, other)
+        assert fold_for_search(text) in fold_for_search(other)
+        forget.forget_mentions(text, tenant_id="default")
+        assert _tier(mem, unnamed) == forget.FORGOTTEN_TIER, text
+
+
+#: (needle, a memory, the form the card must show for it, its kind): what a
+#: forget by text missed (the review's M2), now each a form on the card.
+MISSED = [
+    ("العنود", "قلت للعنود عن الرحلة.", "للعنود", "prefixed"),
+    ("الكويت", "رجعت للكويت أمس.", "للكويت", "prefixed"),
+    ("عبد الله", "عبدالله جاء أمس.", "عبدالله", "joined"),
+    ("عبدالله", "عبد الله جاء أمس.", "عبد الله", "joined"),
+    ("علي", "علی جاء أمس.", "علی", "spelling"),
+    ("José", "I met Jose today.", "Jose", "spelling"),
+    ("Omar", "write to @omar_99 now.", "@omar_99", "attached"),
+    ("Omar", "I met Omar2 today.", "Omar2", "attached"),
+    ("Will", "Will you come?", "^Will", "start"),
+    ("Will", "I will go.", "will", "case"),
+]
+
+
+@pytest.mark.parametrize(("text", "said", "form", "kind"), MISSED)
+def test_every_form_a_forget_missed_is_on_the_card(mem, text, said, form, kind):
+    """Kept by default, shown with its kind and count, forgotten when chosen."""
+    eid, _other = _two_memories(said, "nothing here.")
+    note = forget.forget_mentions_note({"text": text}, tenant_id="default")
+    forms = {f["form"]: f for f in note["forms"]}
+    assert form in forms, sorted(forms)
+    assert forms[form]["kind"] == kind and not forms[form]["chosen"] and forms[form]["count"] == 1
+    assert forget.forget_mentions(text, tenant_id="default")["error"] == "nothing_holds_it"
+    assert forget.forget_mentions(text, tenant_id="default", forms=[form])["memories_forgotten"] == [eid]
+
+
+#: Names in both alphabets, each written the ways both languages write it.
+NAMES = [("Omar", "عمر"), ("Reem", "ريم"), ("Noor", "نور"), ("Sara", "سارة"), ("Ali", "علي"), ("Layla", "ليلى"),
+         ("Sam", "سام"), ("Huda", "هدى")]
+
+
+def name_forms() -> list[tuple[str, str, str, str, bool]]:
+    """(English name, an English sentence, Arabic name, the Arabic sentence,
+    whether the default forgets it): the same form in both -- the name alone
+    (forgotten), with digits or a handle (a form of its own, kept), inside a
+    longer word (no form). No row holds one language to another answer."""
+    out = []
+    for en, ar in NAMES:
+        out += [
+            (en, f"I saw {en} yesterday.", ar, f"شفت {ar} أمس.", True),
+            (en, f"Ahmad, {en} and I came.", ar, f"جاء أحمد ثم {ar} أمس.", True),
+            (en, f"I wrote to {en}2 today.", ar, f"كتبت إلى {ar}2 اليوم.", False),
+            (en, f"I wrote to @{en.lower()}_x today.", ar, f"كتبت إلى @{ar}_x اليوم.", False),
+            (en, f"I saw {en}son yesterday.", ar, f"شفت {ar}ين أمس.", False),
+            (en, f"The x{en.lower()} came.", ar, f"جاء خ{ar}.", False),
+        ]
+    return out
+
+
+@pytest.mark.parametrize(("en", "en_said", "ar", "ar_said", "named"), name_forms())
+def test_each_form_of_a_name_reads_alike_in_both_languages(en, en_said, ar, ar_said, named):
+    from kazma_core.memory.mention_match import Needle
+
+    assert (Needle.of(en).in_text(en_said), Needle.of(ar).in_text(ar_said)) == (named, named)
+
+
+@pytest.mark.parametrize(("en", "ar"), [("Ali", "علي"), ("Omar", "عمر")])
+def test_a_name_and_its_fact_go_together_in_both_languages(mem, en, ar):
+    """"forget علي" forgets "علي جاء أمس" and the fact filed under علي, as
+    "forget Ali" forgets "I saw Ali" and the fact under ``ali`` (the review's
+    inverse problem: a closed list of other words kept the Arabic ones)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.dual_write import mirror_episode
+
+    said = {"en": mirror_episode(session_id="n1", turn_number=1, user_text=f"I saw {en} yesterday.",
+                                 assistant_text="Noted."),
+            "ar": mirror_episode(session_id="n2", turn_number=1, user_text=f"{ar} جاء أمس.", assistant_text="تم.")}
+    facts = {lang: mutate_belief(mem.db, name, "lives_in", "Doha", predicate_type="functional",
+                                 extraction_method="user_stated", source_session=f"f{lang}", source_turn=1)["belief_id"]
+             for lang, name in (("en", en), ("ar", ar))}
+    mem.db.commit()
+    for lang, text in (("en", en), ("ar", ar)):
+        out = forget.forget_mentions(text, tenant_id="default")
+        assert out["memories_forgotten"] == [said[lang]], lang
+        assert out["facts_invalidated"] == [facts[lang]], lang
+
+
+def test_a_forgotten_fact_is_not_learned_again_from_a_kept_turn(mem):
+    """"forget عمر": "I met Omar" and the fact filed under ``omar`` are the
+    name in the other alphabet, each its own line. Choose the fact alone, and
+    the turn that taught it is kept -- and no writer learns the fact from it
+    again (the review's M2: the turn had no ledger entry, and re-extraction
+    brought the fact back)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.dual_write import mirror_episode
+
+    turn = mirror_episode(session_id="o1", turn_number=3, user_text="I met Omar at work.", assistant_text="Noted.")
+    fact = mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
+                         extraction_method="user_stated", source_session="o1", source_turn=3)["belief_id"]
+    mem.db.commit()
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    forms = {f["form"]: (f["kind"], f["count"]) for f in note["forms"]}
+    # The exact form is listed though nothing holds it now ("0 now").
+    assert forms == {"عمر": ("exact", 0), "Omar": ("other alphabet", 1), "#omar": ("other alphabet", 1)}
+    assert note["total"] == 0
+    out = forget.forget_mentions("عمر", tenant_id="default", forms=["#omar"])
+    assert out["facts_invalidated"] == [fact] and out["memories_forgotten"] == []
+    assert _tier(mem, turn) != forget.FORGOTTEN_TIER
+
+    def learn() -> dict:
+        got = mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
+                            extraction_method="llm_inferred", source_session="o1", source_turn=3)
+        mem.db.commit()
+        return got
+
+    assert learn()["rejected"] == "forgotten"
+    # Another turn may say it again: the keep-out is the forgotten turn's.
+    again = mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
+                          extraction_method="user_stated", source_session="o1", source_turn=9)
+    assert again.get("belief_id") and not again.get("rejected")
+
+
+def test_negative_control_without_the_keep_out_the_fact_comes_back(mem, monkeypatch):
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.dual_write import mirror_episode
+
+    mirror_episode(session_id="o1", turn_number=3, user_text="I met Omar at work.", assistant_text="Noted.")
+    mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
+                  extraction_method="user_stated", source_session="o1", source_turn=3)
+    mem.db.commit()
+    monkeypatch.setattr(forget, "fact_kept_out", lambda *a, **k: False)
+    forget.forget_mentions("عمر", tenant_id="default", forms=["#omar"])
+    got = mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
+                        extraction_method="llm_inferred", source_session="o1", source_turn=3)
+    assert got.get("belief_id") and not got.get("rejected")
+
+
+@pytest.mark.parametrize(("short", "long_enough"), [("فِي", "علي"), ("مـن", "نور"), ("عَن", "ريم"), ("ok", "Ali")])
+def test_three_letters_read_loosely_in_either_language(short, long_enough):
+    """The shortest text, counted on its letters read loosely: "فِي" is two."""
+    assert forget.mention_too_short(short) == 3
+    assert forget.mention_too_short(long_enough) is None
+
+
+# -- The card: forms, counts and references; examples rendered live ---------
+
+
+def test_the_card_lists_every_form_and_holds_no_memorys_words(mem):
+    """The note names each form, its kind, what it reaches and whether it is
+    forgotten, and references its examples -- never their text: the approval
+    record (hitl_gates.db) and the checkpoint keep no memory's words."""
+    from kazma_core.safety.card_notes import note_lines
+
+    _two_memories("عمر جاء أمس مع الكابتن.", "توفي بعمر ثمانين في المستشفى.")
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    assert list(note)[0] == "fp" and note["fp"].startswith("fp:")
+    assert note["code"] == "forget_mentions_forms" and note["total"] == 1
+    forms = {f["form"]: f for f in note["forms"]}
+    assert forms["عمر"]["chosen"] and forms["عمر"]["count"] == 1 and forms["عمر"]["kind"] == "exact"
+    assert not forms["بعمر"]["chosen"] and forms["بعمر"]["kind"] == "prefixed"
+    held = json.dumps(note, ensure_ascii=False)
+    assert "الكابتن" not in held and "المستشفى" not in held
+    assert forms["عمر"]["refs"][0][:3][0] == "episodes"
+    [en] = note_lines([note], "en")
+    [ar] = note_lines([note], "ar")
+    assert en.startswith("What it forgets for good: 1.") and "✓ عمر — 1, the words as written" in en
+    assert "○ بعمر — 1, with a prefix" in en and "on this card in Kazma's web chat" in en
+    assert ar.startswith("ما سينساه نهائيًا: 1.") and "○ بعمر — 1، مع سابقة" in ar
+    assert "الكابتن" not in en + ar
+    chosen = forget.forget_mentions_note({"text": "عمر", "forms": ["بعمر"]}, tenant_id="default")
+    assert {f["form"]: f["chosen"] for f in chosen["forms"]} == {"بعمر": True, "عمر": False}
+
+
+def test_the_examples_are_read_when_the_card_is_shown(mem):
+    """``render_examples`` reads each reference now, around its form; a row
+    that no longer holds the form gives nothing."""
+    from kazma_core.memory.forget_by_text import render_examples
+
+    named, other = _two_memories("عمر جاء أمس مع الكابتن.", "توفي بعمر ثمانين في المستشفى.")
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    shown = render_examples(note, tenant_id="default")
+    assert shown == {"عمر": ["عمر جاء أمس مع الكابتن."], "بعمر": ["توفي بعمر ثمانين في المستشفى."]}
+    forget.forget_episode(other, tenant_id="default", by="user")
+    assert render_examples(note, tenant_id="default") == {"عمر": ["عمر جاء أمس مع الكابتن."]}
+
+
+def test_a_chosen_form_the_memory_no_longer_holds_is_listed(mem):
+    _two_memories("عمر جاء أمس.", "x")
+    note = forget.forget_mentions_note({"text": "عمر", "forms": ["عمر", "وعمر"]}, tenant_id="default")
+    forms = {f["form"]: f for f in note["forms"]}
+    assert forms["وعمر"]["chosen"] and forms["وعمر"]["count"] == 0
+    from kazma_core.safety.card_notes import note_lines
+
+    assert "✓ وعمر — none now" in note_lines([note], "en")[0]
+
+
+def test_every_form_shows_three_examples_from_three_memories(mem):
+    """No list says which forms are other words: each form, the exact one
+    included, shows up to three examples, each from another memory, so the
+    person sees "بشكل كامل" for "أمل" and "I will go" for "will" before
+    approving."""
+    from kazma_core.memory.forget_by_text import render_examples
+
+    for i in range(4):
+        _two_memories(f"أمل جات يوم {i}.", f"خلصته بشكل كامل يوم {i}.")
+    note = forget.forget_mentions_note({"text": "أمل"}, tenant_id="default")
+    forms = {f["form"]: f for f in note["forms"]}
+    for key in ("امل", "كامل"):
+        refs = forms[key]["refs"]
+        assert forms[key]["count"] == 4 and len(refs) == 3 and len({r[1] for r in refs}) == 3, key
+    shown = render_examples(note, tenant_id="default")
+    assert len(shown["امل"]) == 3 and all("أمل جات" in line for line in shown["امل"])
+    assert len(shown["كامل"]) == 3 and all("بشكل كامل" in line for line in shown["كامل"])
+    assert all("common" not in f for f in note["forms"])
+
+
+@pytest.mark.parametrize("lang", ["en", "ar", ""])
+def test_a_card_with_many_forms_fits_a_chat_app(mem, lang):
+    """Twelve forms at most, the rest counted; a chat app's card stays inside
+    Discord's 2,000 characters in either language and in both."""
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+
+    for i in range(20):
+        _two_memories(f"Omar{i} and omar_{i}x came.", "x")
+    note = forget.forget_mentions_note({"text": "Omar"}, tenant_id="default")
+    assert len(note["forms"]) == 12 and note["more"] > 0
+    card = {"tool": "memory_forget_mentions", "args": {"text": "Omar"}, "interrupt_id": "g1",
+            "card_notes": [note], "card_lang": lang}
+    text = _build_approval_prompt(card, "t", platform="discord")["text"]
+    assert len(text) < 2000, len(text)
+    assert ("صيغ لم تُذكر هنا" if lang == "ar" else "Forms not listed here") in text
+
+
+@pytest.mark.parametrize("platform", ["telegram", "discord", "slack"])
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_each_chat_apps_card_lists_every_form_and_no_example(mem, platform, lang):
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+
+    _two_memories("عمر جاء أمس مع الكابتن.", "توفي بعمر ثمانين.")
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    card = {"tool": "memory_forget_mentions", "args": {"text": "عمر"}, "interrupt_id": "g1",
+            "card_notes": [note], "card_lang": lang}
+    text = _build_approval_prompt(card, "t", platform=platform)["text"]
+    assert "✓ عمر — 1" in text and "○ بعمر — 1" in text
+    assert "الكابتن" not in text and "ثمانين" not in text
+    assert ("deny, and tell Kazma which forms" if lang == "en" else "أي الصيغ يُنسى") in text
+
+
+def test_the_pending_list_renders_the_examples(mem):
+    from kazma_ui.routes_direct.misc import _with_forget_examples
+
+    _two_memories("عمر جاء أمس مع الكابتن.", "x")
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    [item] = _with_forget_examples([{"thread_id": "t", "card_notes": [note]}])
+    assert item["card_notes"][0]["examples"] == {"عمر": ["عمر جاء أمس مع الكابتن."]}
+    assert "examples" not in note  # the stored card is not changed
+
+
+def test_a_shared_space_members_forget_reaches_their_own_memories(mem, monkeypatch):
+    """In a shared space someone who does not own it forgets their own
+    messages alone (N32), and the card says so."""
+    from kazma_core.memory import forget_by_text
+    from kazma_core.memory.dual_write import mirror_episode
+
+    mine = mirror_episode(session_id="s1", turn_number=1, user_text="I met Omar.", assistant_text="Noted.")
+    theirs = mirror_episode(session_id="s2", turn_number=1, user_text="I saw Omar.", assistant_text="Noted.")
+    for eid, who in ((mine, "acc_me"), (theirs, "acc_them")):
+        mem.db.execute("UPDATE episodes SET metadata_json = ? WHERE id = ?", (json.dumps({"said_by": who}), eid))
+    mem.db.commit()
+    monkeypatch.setattr(forget_by_text, "_own_account", lambda tenant: "acc_me")
+    note = forget.forget_mentions_note({"text": "Omar"}, tenant_id="default")
+    assert note["own_only"] and note["total"] == 1
+    from kazma_core.safety.card_notes import note_lines
+
+    assert "only your own messages" in note_lines([note], "en")[0]
+    assert forget.forget_mentions("Omar", tenant_id="default")["memories_forgotten"] == [mine]
+    assert _tier(mem, theirs) != forget.FORGOTTEN_TIER
+
+
+def test_who_may_forget_what_in_a_shared_space(monkeypatch):
+    """The owner and every personal space: everything; a member: their own."""
+    from kazma_core.memory import forget_by_text, speakers
+    from kazma_core.spaces import identity, scope
+
+    monkeypatch.setattr(scope, "bound_asker", lambda: "acc_me")
+    monkeypatch.setattr(speakers, "room", lambda space: speakers.Room(space=space, shared=space == "shared"))
+    monkeypatch.setattr(identity, "owns_space", lambda account, space: account == "acc_owner")
+    assert forget_by_text._own_account("personal") is None
+    assert forget_by_text._own_account("shared") == "acc_me"
+    monkeypatch.setattr(scope, "bound_asker", lambda: "acc_owner")
+    assert forget_by_text._own_account("shared") is None
+
+
+# -- What was approved is what runs (H4) ------------------------------------
+
+
+def test_a_forget_refuses_when_memory_changed_since_its_card(mem):
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.memory.dual_write import mirror_episode
+
+    first, _ = _two_memories("عمر جاء أمس.", "x")
+    shown = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")["fp"]
+    later = mirror_episode(session_id="w3", turn_number=1, user_text="عمر رجع.", assistant_text="Noted.")
+    with pytest.raises(RefusedBeforeEffect):
+        forget.forget_mentions("عمر", tenant_id="default", approved=shown)
+    assert _tier(mem, first) != forget.FORGOTTEN_TIER and _tier(mem, later) != forget.FORGOTTEN_TIER
+    fresh = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")["fp"]
+    out = forget.forget_mentions("عمر", tenant_id="default", approved=fresh)
+    assert sorted(out["memories_forgotten"]) == sorted([first, later])
+
+
+def test_the_tool_forgets_nothing_without_an_approved_card(mem):
+    """The fingerprint is set by the chat graph for the approved call, never
+    a model argument: a call without it forgets nothing."""
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+
+    named, _ = _two_memories("عمر جاء أمس.", "x")
+    tool = _forget_tool()
+    with pytest.raises(RefusedBeforeEffect):
+        tool("عمر")
+    assert _tier(mem, named) != forget.FORGOTTEN_TIER
+    token = forget.APPROVED_FORGET.set(forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")["fp"])
+    try:
+        assert json.loads(tool("عمر"))["memories_forgotten"] == [named]
+    finally:
+        forget.APPROVED_FORGET.reset(token)
+
+
+def _forget_tool():
+    """The tool's body (``tool_builtins.memory._forget_mentions``), run in this thread."""
+    import asyncio
+
+    from kazma_core.agent.tool_builtins.memory import register_memory_tools
+
+    class _Registry:
+        def __init__(self):
+            self.tools = {}
+
+        def register(self, **_kw):
+            def wrap(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return wrap
+
+    registry = _Registry()
+    register_memory_tools(registry)
+    return lambda text, forms=None: asyncio.run(registry.tools["memory_forget_mentions"](text, forms))
+
+
+def test_the_resume_carries_the_cards_fingerprint_never_the_answers():
+    from kazma_core.safety.commitment.resume import build_resume_command
+
+    card = {"kind": "security", "forget_fp": {"c1": "fp:shown"}}
+    cmd = build_resume_command(card, approved=True, extra={"forget_fp": {"c1": "fp:forged"}})
+    assert cmd.resume["forget_fp"] == {"c1": "fp:shown"}
+    assert "forget_fp" not in build_resume_command({"kind": "security"}, approved=True,
+                                                   extra={"forget_fp": {"c1": "fp:forged"}}).resume
+
+
+class _AskedError(Exception):
+    pass
+
+
+async def _resume_worker(monkeypatch, answers: list[dict]) -> tuple[list[dict], list[str | None]]:
+    """``tool_worker_node`` over one forget by text, with ``interrupt``
+    answering *answers* in turn (then raising, as a new pause does); returns
+    the cards and the fingerprint each run of the tool saw."""
+    import langgraph.types as lg_types
+    from kazma_core.agent.graph_tool_worker import tool_worker_node
+    from kazma_core.agent.state import PendingToolCall
+
+    cards: list[dict] = []
+    queue = list(answers)
+
+    def interrupt(payload):
+        cards.append(payload)
+        if not queue:
+            raise _AskedError
+        return queue.pop(0)
+
+    class _Exec:
+        def __init__(self):
+            self.saw: list[str | None] = []
+
+        async def execute(self, name, args):
+            self.saw.append(forget.APPROVED_FORGET.get())
+            return {"content": "ok", "is_error": False}
+
+    class _Tracer:
+        def trace_tool_execution(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(lg_types, "interrupt", interrupt)
+    executor = _Exec()
+    state = {
+        "thread_id": "t-forget",
+        "messages": [{"role": "assistant", "content": "", "tool_calls": [{
+            "id": "c1", "type": "function", "function": {"name": "memory_forget_mentions", "arguments": "{}"}}]}],
+        "tool_calls_pending": [PendingToolCall(id="c1", name="memory_forget_mentions", arguments={"text": "عمر"})],
+        "tool_calls_done": [], "tool_results": {}, "consecutive_tool_failures": 0,
+    }
+    try:
+        await tool_worker_node(state, tool_executor=executor, tracer=_Tracer(), hitl_config={"enabled": True})
+    except _AskedError:
+        pass
+    return cards, executor.saw
+
+
+@pytest.mark.asyncio
+async def test_a_changed_memory_asks_again_before_the_forget_runs(mem, monkeypatch):
+    _two_memories("عمر جاء أمس.", "x")
+    fresh = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")["fp"]
+    stale = {"approved": True, "forget_fp": {"c1": "fp:000000000000000000000000"}}
+    cards, saw = await _resume_worker(monkeypatch, [stale])
+    assert len(cards) == 2 and saw == []  # the card again; nothing ran
+    assert cards[1]["forget_fp"] == {"c1": fresh} and list(cards[1])[2] == "forget_fp"
+    cards, saw = await _resume_worker(monkeypatch, [stale, {"approved": True, "forget_fp": {"c1": fresh}}])
+    assert len(cards) == 2 and saw == [fresh]  # approved as it is now: it runs, with that fingerprint
+
+
+@pytest.mark.asyncio
+async def test_negative_control_without_the_check_a_stale_approval_runs(mem, monkeypatch):
+    from kazma_core.agent import graph_tool_worker
+
+    _two_memories("عمر جاء أمس.", "x")
+    monkeypatch.setattr(graph_tool_worker, "_forget_changed", lambda approval, fps: False)
+    stale = {"approved": True, "forget_fp": {"c1": "fp:000000000000000000000000"}}
+    cards, saw = await _resume_worker(monkeypatch, [stale])
+    assert len(cards) == 1 and saw == ["fp:000000000000000000000000"]
+
+
+# -- One scan, every column read, nothing written to read --------------------
+
+
+def test_every_column_of_a_row_is_read(mem):
+    """A fact whose subject holds one form and whose value another: both are
+    on the card (SQLite's OR stopped at the first column that matched, and
+    the later form was never seen -- the review's M1)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.forget_by_text import scan
+    from kazma_core.memory.mention_match import Needle
+
+    mutate_belief(mem.db, "omar", "friend_of", "وعمر الثاني", predicate_type="state",
+                  extraction_method="user_stated", source_session="c1", source_turn=1)
+    mem.db.commit()
+    needle = Needle.of("Omar")
+    found = scan(needle, tenant="default", conn=mem.db)
+    keys = {h.form.key for h in found.hits if h.store == "facts"}
+    assert keys == {"Omar", "وعمر"}, keys
+    first_match = set()
+    for column in ("subject", "predicate", "object"):  # the old first-match read, inline
+        hits = [h for h in found.hits if h.store == "facts" and h.column == column]
+        if hits:
+            first_match = {h.form.key for h in hits}
+            break
+    assert first_match == {"Omar"}  # control: the first column alone misses "وعمر"
+
+
+def test_the_card_reads_memory_once_and_writes_nothing(mem, monkeypatch):
+    """One scan for every form (each form was read again, the lesson lock
+    taken each time), and the lessons are read without the legacy migration
+    (a write on a read path)."""
+    from kazma_core.memory import forget_by_text
+    from kazma_core.skills import self_improvement
+
+    for said in ("عمر جاء.", "وعمر جاء.", "بعمر ثمانين.", "العمر طويل."):
+        _two_memories(said, "x")
+    calls = []
+    real = forget_by_text.scan
+    monkeypatch.setattr(forget_by_text, "scan", lambda *a, **k: calls.append(1) or real(*a, **k))
+
+    def no_write():
+        raise AssertionError("the card wrote: the legacy migration ran")
+
+    monkeypatch.setattr(self_improvement, "_migrate_legacy_evolution_if_present", no_write)
+    note = forget.forget_mentions_note({"text": "عمر"}, tenant_id="default")
+    assert len(note["forms"]) == 4 and calls == [1]
+    with pytest.raises(AssertionError, match="legacy migration"):  # control: the write path migrates
+        self_improvement.forget_lessons(["x"], tenant_id="default")
+
+
+# -- The gates: forget never reads with the search fold ---------------------
+
+#: What reads a forget by text: its matcher, its scan and card, and the
+#: functions that forget by them.
+FORGET_READERS = {
+    "kazma-core/kazma_core/memory/mention_match.py": None,  # the whole module
+    "kazma-core/kazma_core/memory/forget_by_text.py": None,
+    "kazma-core/kazma_core/memory/forget.py": {"forget_mentions", "mentions_inventory", "forget_mentions_note",
+                                               "mention_too_short", "_fact_key", "fact_kept_out", "_keep_outs"},
+    "kazma-core/kazma_core/memory/name_alphabets.py": {"_written", "_forget_arabic_words", "forget_spellings",
+                                                       "forget_same_name"},
+    "kazma-core/kazma_core/skills/self_improvement.py": {"lesson_items", "forget_lessons"},
+}
+#: The search side's reading of words: the fold and what is built on it.
+SEARCH_FOLD = {"fold_for_search", "query_terms", "proclitic", "content_terms", "normalised_word", "without_prefix",
+               "same_name", "same_spelling", "in_arabic", "is_a_name", "_names", "_arabic_words"}
+
+
+def _search_fold_reads(source: str, names: set[str] | None) -> list[str]:
+    import ast
+
+    tree = ast.parse(source)
+    nodes = [tree] if names is None else [n for n in ast.walk(tree) if isinstance(
+        n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+    found = []
+    for node in nodes:
+        for sub in ast.walk(node):
+            name = (sub.id if isinstance(sub, ast.Name) else sub.attr if isinstance(sub, ast.Attribute)
+                    else sub.module if isinstance(sub, ast.ImportFrom) else None)
+            if isinstance(sub, ast.ImportFrom):
+                found += [f"{sub.module}.{a.name}" for a in sub.names if a.name in SEARCH_FOLD or "query_terms" in (sub.module or "")]
+            elif name in SEARCH_FOLD:
+                found.append(name)
+    return found
+
+
+def test_forget_never_reads_with_the_search_fold():
+    """The search fold joins ى/ي and ة/ه and is built to find more; a
+    forget deletes. Its readers use ``mention_match``'s folds alone."""
+    found = {rel: hits for rel, names in FORGET_READERS.items()
+             if (hits := _search_fold_reads((REPO / rel).read_text(encoding="utf-8"), names))}
+    assert not found, f"a forget reads with the search fold: {found}"
+    import ast
+
+    for rel, names in FORGET_READERS.items():
+        if not names:
+            continue
+        defined = {n.name for n in ast.walk(ast.parse((REPO / rel).read_text(encoding="utf-8")))
+                   if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        assert names <= defined, f"{rel}: a reader is gone or renamed: {names - defined}"
+
+
+@pytest.mark.parametrize("planted", [
+    "from kazma_core.documents.arabic import fold_for_search\nx = fold_for_search(text)\n",
+    "def f(t):\n    from kazma_core.memory.query_terms import proclitic\n    return proclitic(t)\n",
+    "import kazma_core.memory.query_terms as qt\nx = qt.content_terms(text)\n",
+    "from kazma_core.memory.name_alphabets import same_name\nx = same_name(a, b)\n",
+])
+def test_negative_control_the_gate_sees_the_search_fold(planted):
+    assert _search_fold_reads(planted, None)
+
+
+def _search_fold_modules() -> list[str]:
+    """Every module of the product that names the search fold, from source."""
+    found = []
+    for path in sorted((REPO / "kazma-core" / "kazma_core").rglob("*.py")):
+        if "fold_for_search" in path.read_text(encoding="utf-8", errors="replace"):
+            rel = path.relative_to(REPO / "kazma-core").with_suffix("")
+            found.append(".".join(rel.parts).removesuffix(".__init__"))
+    return found
+
+
+def _fold_raises(monkeypatch) -> None:
+    """The search fold raises wherever a module holds it (the review's M3:
+    ``same_name`` read "هدي" as huda and "رحمه" as rahma through it); every
+    cache of the name table is emptied first, so a cached answer hides
+    nothing."""
+    import importlib
+
+    from kazma_core.memory import name_alphabets
+
+    def refuse(*_a, **_k):
+        raise AssertionError("a forget by text read the search fold")
+
+    modules = _search_fold_modules()
+    assert "kazma_core.documents.arabic" in modules and len(modules) > 5, modules
+    for name in modules:
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        if hasattr(module, "fold_for_search"):
+            monkeypatch.setattr(module, "fold_for_search", refuse)
+    for cached in (name_alphabets._names, name_alphabets._written, name_alphabets.in_arabic,
+                   name_alphabets._arabic_words):
+        cached.cache_clear()
+
+
+def test_a_forget_by_text_never_calls_the_search_fold(mem):
+    """Behavioural: with the fold raising, the card and the forget run, the
+    name in the other alphabet included (which went through it)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+
+    _two_memories("هدى جات. I met Huda.", "هذا هدي النبي.")
+    for subject in ("huda", "هدي", "rahma", "رحمه"):
+        mutate_belief(mem.db, subject, "lives_in", "Doha", predicate_type="functional",
+                      extraction_method="user_stated", source_session="c1", source_turn=1)
+    mem.db.commit()
+    import pytest as _pytest
+
+    mp = _pytest.MonkeyPatch()
+    try:
+        _fold_raises(mp)
+        note = forget.forget_mentions_note({"text": "هدى"}, tenant_id="default")
+        forms = {f["form"]: f["kind"] for f in note["forms"]}
+        assert forms.get("#huda") == "other alphabet" and forms.get("#هدي") == "spelling"
+        assert forget.forget_mentions_note({"text": "رحمة"}, tenant_id="default")["code"] == "forget_mentions_none"
+        out = forget.forget_mentions("هدى", tenant_id="default")
+        assert out["ok"] and out["facts_invalidated"] == []
+    finally:
+        mp.undo()
+
+
+def test_negative_control_a_reader_of_the_search_fold_is_caught(mem, monkeypatch):
+    from kazma_core.memory import name_alphabets
+    from kazma_core.memory.belief_mutation import mutate_belief
+
+    mutate_belief(mem.db, "huda", "lives_in", "Doha", predicate_type="functional",
+                  extraction_method="user_stated", source_session="c1", source_turn=1)
+    mem.db.commit()
+    monkeypatch.setattr(name_alphabets, "forget_same_name", name_alphabets.same_name)  # the old reading
+    _fold_raises(monkeypatch)
+    with pytest.raises(AssertionError, match="search fold"):
+        forget.forget_mentions_note({"text": "هدى"}, tenant_id="default")
+
+
+def test_the_web_card_never_reads_a_replacement_pattern():
+    """chat.js puts content into a card with a function replacer: a string
+    replacement reads "$&" and "$'" inside it (the review's nit)."""
+    import re
+
+    source = (REPO / "kazma-ui/kazma_ui/static/js/chat.js").read_text(encoding="utf-8")
+    start = source.index("function _hitlCardNoteHtml(")
+    body = source[start:source.index("function _hitlFillForgetExamples(", start)]
+    string_replacer = re.compile(r"\.replace\(mark(?: \+ mark)?,\s*'")
+    assert not string_replacer.search(body)
+    assert string_replacer.search(".replace(mark, '<bdi>' + escapeHtml(x) + '</bdi>')")  # control

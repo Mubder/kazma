@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from typing import Any
 
 from fastapi import Depends, Request, WebSocket
@@ -116,6 +117,34 @@ def _sampling_shown_here() -> bool:
     from kazma_core.spaces.tools import host_allowance
 
     return host_allowance().development
+
+
+def _with_forget_examples(items: list[Any]) -> list[Any]:
+    """*items* with each forget-by-text note's examples read now from this
+    space's memory (``forget_by_text.render_examples``): the card holds
+    references only, so the approval record and the checkpoint keep no
+    memory's words. A note that cannot be read keeps its forms and counts.
+    Blocking (the memory database)."""
+    from kazma_core.memory.forget_by_text import render_examples
+    from kazma_core.safety.hitl import get_current_tenant_id
+
+    out: list[Any] = []
+    for item in items:
+        notes = item.get("card_notes") if isinstance(item, dict) else None
+        if not isinstance(notes, list) or not any(
+                isinstance(n, dict) and n.get("code") == "forget_mentions_forms" for n in notes):
+            out.append(item)
+            continue
+        shown = []
+        for note in notes:
+            if isinstance(note, dict) and note.get("code") == "forget_mentions_forms":
+                try:
+                    note = {**note, "examples": render_examples(note, tenant_id=get_current_tenant_id())}
+                except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                    logger.warning("[HITL] a forget by text's examples could not be read", exc_info=True)
+            shown.append(note)
+        out.append({**item, "card_notes": shown})
+    return out
 
 
 def _is_own_bridge_gate(item: dict) -> bool:
@@ -1424,6 +1453,9 @@ def register_misc_routes(self: Any) -> None:
             from kazma_ui.hitl_answerers import answerable
 
             pending = await asyncio.to_thread(answerable, pending)
+            # A forget by text's examples, read now (its card holds
+            # references only: forget_by_text.render_examples).
+            pending = await asyncio.to_thread(_with_forget_examples, pending)
             pending = list(pending) + list(sampling)
             return _JSONResponse({"pending": pending, "count": len(pending)})
         except Exception:

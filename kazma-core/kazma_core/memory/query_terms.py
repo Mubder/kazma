@@ -306,10 +306,12 @@ def without_prefix(word: str, prefixes: Collection[str], names: Collection[str] 
 #: is found in: the article and what is written before it ("وبالقهوة"),
 #: before a word of three letters or more -- the article makes a noun of it
 #: -- and a bare one-letter prefix ("بقهوة", "لمتحف"), before a word that
-#: :func:`without_prefix`'s rule lets one come off. "forget كرة" no longer
-#: forgets the turns that say "بكرة" (the stage 2 fourth review).
+#: :func:`without_prefix`'s rule lets one come off -- "and" and "so" alone
+#: too ("ساكن بين الكويت ودبي" holds "دبي" as "and Dubai" holds "Dubai"; the
+#: fifth review). A memory's "بكرة" no longer holds a question's "كرة" (the
+#: fourth review).
 _AR_ARTICLE = "(?:[وف]?[بك]?ال|[وف]?لل)"
-_AR_LETTER = "(?:[وف]?[بكل])"
+_AR_LETTER = "(?:[وف]?[بكل]|[وف])"
 
 
 def proclitic(word: str) -> str:

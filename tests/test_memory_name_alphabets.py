@@ -381,8 +381,11 @@ def test_two_members_sisters_are_two_people(conn, monkeypatch, sister, names):
     ("khaled_alotaibi", "خالد", "خالد العتيبي نقل")])
 def test_forgetting_a_name_forgets_who_is_filed_under_the_other_spelling(tmp_path, monkeypatch, turn_kept, filed, asked, turn):
     """The review's M8: told of خالد, filed under ``khaled``; with the turn gone
-    "forget everything that mentions خالد" found nothing."""
-    from kazma_core.memory import forget
+    "forget everything that mentions خالد" found nothing. Now the facts filed
+    under the other alphabet are a form of their own on the card (the recall
+    fixes' review, M1: the name table, never the search fold), forgotten when
+    the person chooses it -- never by default, never another person's."""
+    from kazma_core.memory.forget_by_text import scan
     from kazma_core.memory.mention_match import Needle
 
     c = sqlite3.connect(":memory:")
@@ -396,8 +399,11 @@ def test_forgetting_a_name_forgets_who_is_filed_under_the_other_spelling(tmp_pat
         c.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, tier, created_at) "
                   "VALUES ('e1', 'default', 's', 1, ?, '', 'raw', 1)", (turn,))
     c.commit()
-    found = forget._mentions_found(c, Needle.of(asked), tenant="default")
-    assert sorted(found["facts"]) == ["blives_in", "bworks_at"]
+    found = scan(Needle.of(asked), tenant="default", conn=c)
+    forms = {h.form for h in found.hits if h.store == "facts"}
+    assert {(f.key, f.kind) for f in forms} == {("#" + filed, "other alphabet")}, forms
+    assert found.ids(Needle.of(asked))["facts"] == []
+    assert sorted(found.ids(Needle.of(asked, ["#" + filed]))["facts"]) == ["blives_in", "bworks_at"]
     c.close()
 
 
@@ -406,16 +412,16 @@ def test_forgetting_a_name_forgets_who_is_filed_under_the_other_spelling(tmp_pat
 def test_forgetting_a_name_never_takes_another_person(needle, subject):
     from kazma_core.memory.mention_match import Needle
 
-    assert not Needle.of(needle).in_name(subject)
+    assert not Needle.of(needle).find_id(subject, name=True)
 
 
 def test_control_an_id_is_matched_as_it_is_written_without_the_names(monkeypatch):
     from kazma_core.memory import mention_match
 
-    mention_match._holds_the_name.cache_clear()
-    monkeypatch.setattr(name_alphabets, "same_name", lambda one, other: False)
-    assert not mention_match.Needle.of("خالد").in_name("khaled")
-    mention_match._holds_the_name.cache_clear()
+    [found] = mention_match.Needle.of("خالد").find_id("khaled", name=True)
+    assert found.form == mention_match.Form("#khaled", "other alphabet")
+    monkeypatch.setattr(name_alphabets, "forget_same_name", lambda text, value: False)
+    assert not mention_match.Needle.of("خالد").find_id("khaled", name=True)
 
 
 def test_the_user_is_nobody_elses_spelling(conn):

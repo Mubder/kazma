@@ -146,6 +146,13 @@ def build_resume_command(
         rv["approved_ids"] = list(approved_ids)
     if extra:
         rv.update(extra)
+    # What a forget by text's card showed (its fingerprint, by call), from
+    # the pending card itself and never from the answer: the graph checks it
+    # against the card it makes on resume (graph_tool_worker._forget_changed).
+    shown = payload.get("forget_fp")
+    rv.pop("forget_fp", None)
+    if isinstance(shown, dict) and shown:
+        rv["forget_fp"] = {str(k): str(v) for k, v in shown.items()}
     return Command(resume=_keyed(rv, interrupt_id))
 
 

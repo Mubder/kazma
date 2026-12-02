@@ -109,13 +109,16 @@ four injected were noise.
   every memory of the tenant that holds it: Kazma's own later answers quoting
   it kept it, and a new chat recalled one. A plain word is never swept.
   **"Forget everything that mentions X"** is `memory_forget_mentions(text)`
-  (`forget.forget_mentions`, danger tier, 4+ characters): everything of the
-  tenant holding the text -- memories, facts current, ended or archived (in
-  their subject, predicate or value), weekly summaries, entities it names
-  with their merges and groupings, changes, legacy rows, queued turns --
-  matched by `memory/mention_match.py` (both sides folded as search folds:
-  case, Arabic letter forms and marks; an id also by its slug; Kazma's own
-  names for the person and itself never a mention). "About me" is searched
+  (`forget.forget_mentions`, danger tier, 3+ letters folded in either
+  language, `forget.mention_too_short`): everything of the tenant holding
+  the text -- memories, facts current, ended or archived (in their
+  subject, predicate or value), weekly summaries, entities it names with
+  their merges and groupings, changes, legacy rows, queued turns -- matched
+  by `memory/mention_match.py` with forget's own fold (never the search
+  fold: ى/ي and ة/ه stay apart), as whole words, form by form; the person
+  sees every form on the card and chooses (`forms`); §15 I has the rule.
+  An id is also found by its slug; Kazma's own names for the person and
+  itself are never a mention. "About me" is searched
   and named (`about_me_holds_it`), never edited. Journaled (kind
   `mentions`: ids only, an entity's id hashed). `memory_search`
   ranks the best few matches, so forgetting its hits one by one left 5 of 7
@@ -610,7 +613,9 @@ four injected were noise.
   these forms (not measured); on the memory's side they set the article
   before a word of three letters or more and a bare one-letter prefix only
   where the one rule would (`query_terms.proclitic`, also `word_search`'s
-  pattern): a memory's "بكرة" (tomorrow) no longer holds a question's "كرة"
+  pattern; "and"/"so" alone too, "ودبي" as "and Dubai", the fifth review;
+  the same pattern finds a forget by text): a memory's "بكرة" (tomorrow) no
+  longer holds a question's "كرة"
   (the fourth review's Low). Gates: `tests/test_memory_asked_word_forms.py`
   (every call of `coverage` passes `asked=`, read in its own scope from the
   source; `asked=""` only in a file declared with its measured reason;

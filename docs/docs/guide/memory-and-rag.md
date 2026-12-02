@@ -575,8 +575,8 @@ You decide what Kazma keeps:
   number), every memory that repeats it is forgotten too, Kazma's own earlier
   answers quoting it included; a plain word such as a city is not swept.
   "Forget everything that mentions BLUE-HERON-42" forgets every memory of a
-  conversation and every current fact that holds that text (four characters
-  at least; Latin letters in any case), not only the few a memory search
+  conversation and every current fact that holds that text as whole words
+  (three letters at least; Latin letters in any case), not only the few a memory search
   shows, and removes every lesson Kazma wrote for itself that holds it. Each
   of these asks for your approval first, and the message in which you ask to
   forget is not remembered either. A fact that had already ended keeps its
@@ -638,10 +638,25 @@ came from.
 **"Forget everything that mentions ..."** reads every place memory keeps
 text: conversations, facts (current, ended or archived), weekly summaries,
 entities and their groupings, changes waiting for you, work still queued and
-Kazma's lessons for itself. It matches in any case and folds Arabic spelling
-the way search does (ة and ه, أ and ا, with or without vowel marks). "About
-me" is your own text: Kazma tells you when it holds the words and never
-edits it. Forgetting a turn or a chat also takes back the lessons it taught.
+Kazma's lessons for itself. By default it forgets the words exactly as you
+wrote them -- with or without vowel marks, أ as ا -- and nothing else. Before
+you approve, the card lists every other form your memory holds, each with how
+much it would forget and what kind of form it is: for "سام", "بسام" and "وسام"
+(a prefix, or another name); for "عمر", "بعمر" and "العمر" ("at the age of",
+"the age"); for "Will", "will" and a "Will" that starts a sentence; "علی"
+with the Persian ya, "عبدالله" written joined, "@omar_99", and the name in
+the other alphabet. The web card shows up to three examples of each form,
+the words you typed included, read from your memory when you open it, so you
+see where a form is another word; a chat app's card lists the forms and counts, and the examples
+are on the web card. To forget other forms, deny and tell Kazma which ones:
+it asks again with them. If your memory changes before you approve, Kazma
+shows the card again instead of forgetting something you did not see. A
+fact it forgets is not learned again from the message that taught it. In a
+shared space you forget your own messages and the facts about you; the
+space's owner can forget the rest. A text needs three letters (or digits)
+in either language. "About me" is your own text: Kazma tells you when it
+holds the words and never edits it. Forgetting a turn or a chat also takes
+back the lessons it taught.
 
 ## Bring your history {#bring-your-history}
 

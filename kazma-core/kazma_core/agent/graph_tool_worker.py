@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import time
 from typing import Any
 
@@ -681,6 +683,60 @@ def _tc_is_git_write(tc: "PendingToolCall") -> bool:
         return is_git_write_command(cmd)
     except Exception:
         return False
+
+
+#: How many times a forget by text's card is shown again when the memory
+#: changed between the card and its approval.
+_FORGET_ASKS_AGAIN = 3
+
+
+async def _forget_card_note(tc: Any) -> dict[str, Any] | None:
+    """What a forget by text would forget, before it is approved: every form
+    with its count and references to its examples, and the fingerprint an
+    approval approves (``memory.forget_by_text``). None when it cannot be
+    read: the card goes on without it, and the tool then forgets nothing."""
+    from kazma_core.memory.forget import forget_mentions_note
+    from kazma_core.safety.hitl import get_current_tenant_id
+
+    try:
+        return await asyncio.to_thread(  # the memory database
+            forget_mentions_note, tc.get("arguments") or {}, tenant_id=get_current_tenant_id())
+    except (RuntimeError, ValueError, OSError, sqlite3.Error):
+        # No space bound, the members unreadable, the file gone.
+        logger.warning("[hitl] could not preview a forget by text for its card", exc_info=True)
+        return None
+
+
+def _forget_changed(approval: Any, fingerprints: dict[str, str]) -> bool:
+    """Whether a forget by text in this batch reaches other rows (or forms)
+    than the card the person approved: the fingerprint the resume carries
+    (``commitment.resume``, from the card) against the one made now."""
+    if not fingerprints:
+        return False
+    shown = approval.get("forget_fp") if isinstance(approval, dict) else None
+    shown = shown if isinstance(shown, dict) else {}
+    return any(str(shown.get(call) or "") != fp for call, fp in fingerprints.items())
+
+
+def _approved_forget(tc: Any, approval: Any) -> Any:
+    """Within: the fingerprint approved for this forget by text
+    (``forget.APPROVED_FORGET``, read by the tool); nothing for another call."""
+    if str(tc.get("name") or "") != "memory_forget_mentions":
+        return contextlib.nullcontext()
+    from kazma_core.memory.forget import APPROVED_FORGET
+
+    shown = approval.get("forget_fp") if isinstance(approval, dict) else None
+    approved = str((shown or {}).get(str(tc.get("id") or "")) or "") if isinstance(shown, dict) else ""
+
+    @contextlib.contextmanager
+    def bound() -> Any:
+        token = APPROVED_FORGET.set(approved or None)
+        try:
+            yield
+        finally:
+            APPROVED_FORGET.reset(token)
+
+    return bound()
 
 
 async def tool_worker_node(
@@ -1578,6 +1634,9 @@ async def tool_worker_node(
             from kazma_core.safety.git_repo_programs import git_card_note
 
             _card_notes: list[dict[str, Any]] = []
+            # Each forget by text's fingerprint, by call: what its card shows
+            # (forget_by_text.fingerprint). "" when no card could show it.
+            _forget_fps: dict[str, str] = {}
             for _tc in danger_tools:
                 _host = _outside_hosts.get(str(_tc.get("id") or ""))
                 if _host:
@@ -1588,9 +1647,18 @@ async def tool_worker_node(
                 _git_note = await git_card_note(str(_tc.get("name") or ""), _tc.get("arguments") or {})
                 if _git_note:
                     _card_notes.append(_git_note)
+                if str(_tc.get("name") or "") == "memory_forget_mentions":
+                    _forget_note = await _forget_card_note(_tc)
+                    _forget_fps[str(_tc.get("id") or "")] = str((_forget_note or {}).get("fp") or "")
+                    if _forget_note:
+                        _card_notes.append({**_forget_note, "call": str(_tc.get("id") or "")})
             approval_input = {
                 "type": "hitl_approval",
                 "kind": "security",  # self-describing (§4.3): every payload carries kind
+                # Early in the payload: the approval record cuts a long one
+                # (hitl_gates._PAYLOAD_MAX), and this is what an approval of
+                # a forget by text approves.
+                **({"forget_fp": _forget_fps} if _forget_fps else {}),
                 "tool": primary_tool,
                 "args": primary_args,
                 "tools": tools_payload,
@@ -1639,6 +1707,20 @@ async def tool_worker_node(
                 approval = interrupt(approval_input)
                 approval_mode = "human"
                 approved = isinstance(approval, dict) and approval.get("approved", False)
+                # A forget by text runs what its card showed (the recall
+                # fixes' review, H4): the card was made again above, on
+                # resume. When what its forms reach changed since the card
+                # the person approved, it asks again with the card as it is
+                # now; a memory that keeps changing is not forgotten.
+                _asked_again = 0
+                while approved and _forget_changed(approval, _forget_fps) and _asked_again < _FORGET_ASKS_AGAIN:
+                    _asked_again += 1
+                    approval = interrupt(approval_input)
+                    approved = isinstance(approval, dict) and approval.get("approved", False)
+                if approved and _forget_changed(approval, _forget_fps):
+                    approved = False
+                    approval = {"approved": False,
+                                "reason": "memory kept changing while the forget's card was shown"}
             # Optional selective ids; None/missing → all tools in the batch.
             if isinstance(approval, dict):
                 raw_ids = approval.get("approved_ids")
@@ -1687,8 +1769,9 @@ async def tool_worker_node(
                 allow = approved and (approved_ids is None or tc_id in approved_ids)
                 if allow:
                     logger.info("[ToolWorker] HITL approved: %s", tc["name"])
-                    # The approval covers this call, not the work it starts.
-                    with call_authority(_hitl_approved_ctx, tc["name"]):
+                    # The approval covers this call, not the work it starts;
+                    # a forget by text carries the fingerprint approved for it.
+                    with call_authority(_hitl_approved_ctx, tc["name"]), _approved_forget(tc, approval):
                         results.append(await _exec_one(tc))
                 else:
                     logger.info("[ToolWorker] HITL denied: %s", tc["name"])

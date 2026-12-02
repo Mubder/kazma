@@ -410,6 +410,15 @@ def _memory_mentions(case: tuple[str, str]) -> bool:
     return mentions(text, content_terms(word))
 
 
+def _forget_needle_in(case: tuple[str, str]) -> bool:
+    """Whether a forget by text of the first holds the memory text second
+    (``mention_match.Needle.in_text``)."""
+    from kazma_core.memory.mention_match import Needle
+
+    needle, text = case
+    return Needle.of(needle).in_text(text)
+
+
 def _outside_filed(case: tuple[str, str, str]) -> bool:
     """Whether a fact a turn that read an attached file states is the user's
     (the memory poisoning fix): (the user's words, the file's text, the
@@ -1128,6 +1137,18 @@ PAIRS: list[Pair] = [
          ("See you tomorrow, then.", "morrow"), ("أشوفك بكرة إذن.", "كرة"), _memory_mentions, False),
     Pair("memory_short_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
          ("I live in Dubai now.", "Dubai"), ("أنا ساكن بدبي الحين.", "دبي"), _memory_mentions, True),
+    Pair("memory_and_a_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("I live between Kuwait and Dubai.", "Dubai"), ("ساكن بين الكويت ودبي.", "دبي"), _memory_mentions, True),
+    # A forget by text forgets a word, never a word holding its letters
+    # (memory.mention_match; the stage 2 fifth review).
+    Pair("forget_by_text_whole_words", (M + "memory/mention_match.py",),
+         ("Sara", "I went to Sarajevo."), ("سارة", "كانت خسارة كبيرة."), _forget_needle_in, False),
+    Pair("forget_by_text_the_name", (M + "memory/mention_match.py",),
+         ("Sara", "I told Sara about the trip."), ("سارة", "قلت إن سارة جات أمس."), _forget_needle_in, True),
+    # Only the exact form by default (the recall fixes' xhigh review): a name
+    # with a prefix, or another word that holds it, is kept and shown.
+    Pair("forget_by_text_another_form_kept", (M + "memory/mention_match.py",),
+         ("Will", "I will go tomorrow."), ("سام", "جاء بسام أمس."), _forget_needle_in, False),
     Pair("outside_stranger_name_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("Bassam sent me this file.", "The user's name is Sam.", "Sam"),
          ("بسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام"), _outside_filed, False),
