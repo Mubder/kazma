@@ -97,6 +97,10 @@ class ModelPicker(ModalScreen[str | None]):
         self._active_model = active_model
         self._all_items: list[tuple[str, str, str]] = []  # (type, name, provider)
         self._filtered: list[tuple[str, str, str]] = []
+        # References whose provider's location does not serve them (the
+        # active model kept so the picker is never blank), and their words.
+        self._unserved: set[str] = set()
+        self._mark = ""
 
     def compose(self) -> ComposeResult:
         with Container():
@@ -117,13 +121,16 @@ class ModelPicker(ModalScreen[str | None]):
         time it saw it, so a model two providers offer showed under one."""
         try:
             from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options
+            from kazma_core.models.options import model_options, not_served_mark
 
             by_provider: dict[str, list[str]] = {}
             labels: dict[str, str] = {}
             for o in model_options(get_model_registry(), details=False)["options"]:
                 by_provider.setdefault(o["provider"], []).append(o["ref"])
                 labels[o["provider"]] = o["provider_label"]
+                if o.get("served") is False:
+                    self._unserved.add(o["ref"])
+            self._mark = not_served_mark(self._language())
             # Build items: provider headers + model entries
             for provider in sorted(by_provider, key=lambda p: labels[p].lower()):
                 self._all_items.append(("provider", labels[provider], ""))
@@ -131,6 +138,19 @@ class ModelPicker(ModalScreen[str | None]):
                     self._all_items.append(("model", ref, labels[provider]))
         except Exception as exc:
             logger.debug("Model picker load failed: %s", exc)
+
+    def _language(self) -> str:
+        """The terminal app's interface language (English without one)."""
+        try:
+            return str(getattr(self.app.theme_manager, "language", "") or "en")
+        except (RuntimeError, AttributeError):  # no running app (Textual's NoActiveAppError): English
+            return "en"
+
+    def _model_label(self, name: str) -> str:
+        """A model's line: the active one starred, an unserved one marked."""
+        marker = " * " if name == self._active_model else "   "
+        mark = f"  ({self._mark})" if name in self._unserved and self._mark else ""
+        return f"{marker}{name}{mark}"
 
     def _filter(self, query: str) -> None:
         """Filter models by query string."""
@@ -161,8 +181,9 @@ class ModelPicker(ModalScreen[str | None]):
             else:
                 is_active = name == self._active_model
                 cls = "model-name model-active" if is_active else "model-name"
-                marker = " * " if is_active else "   "
-                lst.append(ListItem(Static(f"{marker}{name}", classes=cls)))
+                # The item carries its reference: the line's words are not
+                # read back to pick (a mark would have been picked with it).
+                lst.append(ListItem(Static(self._model_label(name), classes=cls), name=name))
 
         # Update search info
         model_count = sum(1 for t, _, _ in self._filtered if t == "model")
@@ -187,8 +208,7 @@ class ModelPicker(ModalScreen[str | None]):
             classes = static.classes
             if "model-provider" in classes:
                 return  # Ignore clicks on provider headers
-            raw = str(static.render()).strip()
-            model_name = raw.lstrip("* ").strip()
+            model_name = child.name or ""
             if model_name:
                 self.dismiss(model_name)
         except Exception as exc:
@@ -239,8 +259,7 @@ class ModelPicker(ModalScreen[str | None]):
                         return
                 return
 
-            raw = str(static.render()).strip()
-            model_name = raw.lstrip("* ").strip()
+            model_name = child.name or ""
             if model_name:
                 self.dismiss(model_name)
         except Exception as exc:

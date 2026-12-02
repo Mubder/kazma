@@ -162,16 +162,36 @@ def _install_default() -> str:
         return ""
 
 
+def _served(ref: str) -> bool:
+    """Whether *ref*'s provider row may be called with its model where the
+    row is (:func:`kazma_core.providers.row_serves`: False only for a Google
+    Agent Platform row and a model its location does not serve). True when
+    the registry cannot say: the call itself answers then. Blocking."""
+    try:
+        from kazma_core.model_registry import get_model_registry
+        from kazma_core.providers import row_serves
+
+        registry = get_model_registry()
+        name, model = registry.split_model_ref(str(ref or ""))
+        return row_serves(registry.get_provider(name) if name else None, model)
+    except _lookup_errors():  # no registry: nothing known against it
+        logger.debug("[person-models] could not tell whether %r is served", ref, exc_info=True)
+        return True
+
+
 def _their_choice(models: _PersonModels) -> str:
     """The model a person's work runs with in place of one they may not
     use: their default, else the install's when they may use it, else the
-    first they may use ("" when they may use none: the call is refused)."""
+    first they may use that its provider's location serves (the first they
+    may use when none is: the call says why; "" when they may use none: the
+    call is refused)."""
     if models.default:
         return models.default
     install = _install_default()
     if install and models.allows(install):
         return install
-    return sorted(models.allowed)[0] if models.allowed else ""
+    allowed = sorted(models.allowed or ())
+    return next((ref for ref in allowed if _served(ref)), allowed[0] if allowed else "")
 
 
 def refusal(ref: str, *, person: str | None = None) -> str | None:
@@ -246,7 +266,14 @@ def model_for_work(asked: str | None) -> str | None:
 def offered(listed: dict[str, Any], *, person: str | None = None) -> dict[str, Any]:
     """The picker's list (:func:`kazma_core.models.options.model_options`)
     as the person sees it: only the models they may use, and their default.
-    Blocking."""
+
+    A default chosen for them (the install's is not theirs) is the first
+    option its provider's location serves: the first option was taken, and
+    a list holding a Google Agent Platform model its location does not serve
+    (the active model, kept marked so no picker is blank) gave them a
+    default every call of which failed. When none is served the first is
+    kept, and ``default_served`` (False) says so; it is set whenever the
+    default is an option the location does not serve. Blocking."""
     from kazma_core.spaces.identity import IdentityUnavailable
 
     try:
@@ -260,8 +287,15 @@ def offered(listed: dict[str, Any], *, person: str | None = None) -> dict[str, A
     if models.default:
         default = models.default
     elif not models.allows(default):
-        default = str(options[0]["ref"]) if options else ""
-    return {**listed, "options": options, "default": default}
+        first = next((o for o in options if o.get("served") is not False), options[0] if options else None)
+        default = str(first["ref"]) if first else ""
+    answer = {**listed, "options": options, "default": default}
+    chosen = next((o for o in options if _key(str(o.get("ref") or "")) == _key(default)), None)
+    if chosen is not None and chosen.get("served") is False:
+        answer["default_served"] = False
+        logger.warning("[person-models] a person's default model %r is not served at its provider's "
+                       "location; calls on it will fail until the admin chooses another", default[:200])
+    return answer
 
 
 # ── People: the admin's list per person ──────────────────────────────────

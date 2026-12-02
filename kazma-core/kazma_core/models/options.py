@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["model_options"]
+__all__ = ["model_options", "not_served_mark"]
 
 
 def _offered(registry: Any, row: dict[str, Any]) -> list[str]:
@@ -99,3 +99,16 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     profile = registry.get_active_profile() or {}
     default = format_ref(str(profile.get("provider") or ""), str(profile.get("model") or ""))
     return {"default": default, "options": options}
+
+
+def not_served_mark(lang: str | None = None) -> str:
+    """The words every picker puts by an option whose ``served`` is False,
+    in *lang* (the interface's language when None): the UI catalog's
+    ``common.ui.model_not_served_here``, the one copy the web pickers read
+    too. The terminal app and the chat apps' ``/model`` menu listed that
+    model unmarked (review of 73cb2effa)."""
+    try:
+        from kazma_ui.i18n import current_language, t
+    except ImportError:  # the web UI's package is not installed: its English
+        return "not served at this provider's location"
+    return t("common.ui.model_not_served_here", lang or current_language())

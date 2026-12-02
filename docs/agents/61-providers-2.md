@@ -75,7 +75,12 @@ The rest of the plan in §60, done the same day.
   first chosen one it serves, then `vertex_key_default_model(location)`.
   `model_options` keeps that active model in the pickers with
   `served: False`, worded `common.ui.model_not_served_here`, so no picker
-  shows a blank default. Every function that reads a row's chosen,
+  shows a blank default. Every picker marks it with those words
+  (`models.options.not_served_mark`, in its interface's language): the
+  web's, the terminal app's picker and `/model set` completion, the chat
+  apps' `/model` lists and Telegram's buttons, which still pick the model
+  alone (review of 73cb2effa: the last four listed it unmarked;
+  `tests/test_unserved_model_marks.py`). Every function that reads a row's chosen,
   listed or discovered models (`get_selected_models`, `["models"]`,
   `get_discovered_models`, `_discovered_models`) asks `row_serves` or is
   declared with what it does instead: keeps or shows the list, finds a
