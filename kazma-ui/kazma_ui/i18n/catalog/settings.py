@@ -3085,6 +3085,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نموذجه الافتراضي المستخدم، {model}، لا يُقدَّم في موقع مزوّده: تفشل الطلبات عليه. "
               "اختر له نموذجًا آخر.",
     },
+    "settings.people_models_default_not_offered": {
+        "en": "Their default in use, {model}, is offered by no working provider (removed, switched off or "
+              "without a key): calls on it fail. Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يقدّمه أي مزوّد عامل (محذوف أو متوقف أو بلا مفتاح): "
+              "تفشل الطلبات عليه. اختر له نموذجًا آخر.",
+    },
     "settings.people_models_saved": {"en": "Models saved.", "ar": "حُفظت النماذج."},
     "settings.people_err.bad_models": {"en": "Name the models as provider:model references.",
                                        "ar": "حدّد النماذج بصيغة المزوّد:النموذج."},

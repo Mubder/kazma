@@ -81,18 +81,25 @@ The rest of the plan in §60, done the same day.
   EN/AR copy without the web UI): the web chat's pickers, Settings ->
   People (boxes, "their default", and a note when a person's default in
   use is not served: `/api/people` `models.in_use`), Settings -> X (its
-  list's `unserved`), the Swarm page's worker selects (which preselect a
-  served model), the terminal app's picker, `/model set` completion and
-  `/model` list (`settings.model_registry.get_model_list_text`), the chat
-  apps' `/model` lists, head line and Telegram's buttons (English, as the
-  rest of that reply), each still picking the model alone (reviews of
-  73cb2effa and 2ebde9601). Gate: `tests/test_unserved_model_marks.py`
-  finds every picker from source -- browser files reading a row's raw
-  lists (only the provider editors, declared), readers of the options that
-  never read `served`, product functions calling `model_options` without
-  `served` (declared pass-ons), and terminal/chat-app functions (and the
-  core functions they import) reading a row's lists themselves -- with
-  planted controls and the old Swarm page and `/model` list. Every function that reads a row's chosen,
+  list's `unserved`), the Swarm page's worker selects (each option a
+  `provider:model` reference the worker's provider is read from -- a bare
+  name went to the first provider listing it -- and a served default), the
+  terminal app's picker, `/model set` completion and `/model` list
+  (`settings.model_registry.get_model_list_text`), `kazma completion
+  --list-models` (served references only), the chat apps' `/model` lists,
+  head line (the person's own default, `offered`'s) and Telegram's buttons
+  (English, as the rest of that reply), each still picking the model alone
+  (reviews of 73cb2effa, 2ebde9601, 3b2daaed2). References are compared
+  by `model_refs.ref_key`. Gate: `tests/test_unserved_model_marks.py`
+  finds every picker from source, per function -- browser functions
+  reading a provider's own lists (raw lists, `/api/swarm/models`,
+  `/api/setup/models`, a row's `models`; only the provider editors and
+  setup guides, declared), browser functions showing an option without
+  `served`, product functions calling `model_options` without `served`
+  (declared pass-ons), and terminal, chat-app and command-line functions
+  and the core functions they call, three deep -- with planted controls
+  for each form and the old Swarm page, settings store, `/model` list and
+  completion. Every function that reads a row's chosen,
   listed or discovered models (`get_selected_models`, `["models"]`,
   `get_discovered_models`, `_discovered_models`) asks `row_serves` or is
   declared with what it does instead: keeps or shows the list, finds a

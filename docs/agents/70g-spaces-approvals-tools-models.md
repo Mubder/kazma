@@ -259,14 +259,20 @@
     (an Agent Platform row's kept active model has `served: False`; with
     only that one allowed it became their default, and every call 404ed);
     when none is served the first is kept, the answer carries
-    `default_served: False` and a WARNING is logged once per person and
-    model. The install's default is kept when they may use it even where
+    `default_served: False` and a WARNING is logged once per person,
+    model and state (a bounded set). A default no working provider offers
+    (their own on a removed provider, a row with no key) is said too:
+    `default_offered: False`, and People's note says so (review of
+    3b2daaed2: it read as served). The install's default is kept when they may use it even where
     its location does not serve it, by design: it is the install's own
     choice, marked in every picker, and changing it is the admin's
     (Settings -> Providers). People shows each person's default in use and
-    says when it is not served (`/api/people` `models.in_use`,
-    `person_models.default_shown`, `settings.people_models_default_not_served`
-    EN/AR). Reviews of 73cb2effa and 2ebde9601,
+    says when it is not served or not offered (`/api/people`
+    `models.in_use` with its `state`, `person_models.default_shown`,
+    `settings.people_models_default_not_served` and
+    `settings.people_models_default_not_offered`, EN/AR).
+    The chat apps' `/model` head line names the person's own default.
+    Reviews of 73cb2effa, 2ebde9601 and 3b2daaed2,
     `tests/test_unserved_model_marks.py`.
   - People: `people.set_models`, `PUT /api/people/{account_id}/models`, a
     `models_set` event; `GET /api/people` gives each person's; Settings ->

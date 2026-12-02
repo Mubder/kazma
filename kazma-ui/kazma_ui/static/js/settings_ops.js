@@ -895,11 +895,15 @@
             return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
         },
 
-        // The person's default in use when its location does not serve it
-        // (GET /api/people `models.in_use`, person_models.default_shown), else ''.
-        personDefaultNotServed(person) {
+        // What People says of a person's default in use (GET /api/people
+        // `models.in_use`, person_models.default_shown): not served where
+        // its provider is, or offered by no working provider; else ''.
+        personDefaultProblem(person) {
             const use = (this.personModels(person) || {}).in_use;
-            return use && use.served === false && use.ref ? String(use.ref) : '';
+            if (!use || !use.ref) return '';
+            const key = use.state === 'not_offered' ? 'settings.people_models_default_not_offered'
+                : (use.state === 'not_served' ? 'settings.people_models_default_not_served' : '');
+            return key ? window.t(key, { model: String(use.ref) }) : '';
         },
 
         personModelChoices(person) {

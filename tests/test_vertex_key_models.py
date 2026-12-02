@@ -609,7 +609,7 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/provider_setup.py", "_rank"): _SHOWS,
     ("kazma-core/kazma_core/provider_setup.py", "tidy"): _SHOWS,
     ("kazma-core/kazma_core/provider_setup.py", "update"): _SHOWS,
-    ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_get_visible_providers"): _OTHER,
+    ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_model_menu"): _OTHER,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_try_model_command"): _OTHER,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "resolve"): _OTHER,
     ("kazma-gateway/kazma_gateway/slash_commands.py", "_resolve_current_model"): _OTHER,

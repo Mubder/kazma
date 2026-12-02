@@ -118,11 +118,13 @@ ok("People marks a model its location does not serve",
   peopleKept.indexOf("vx:gemini-3.8-flash") === 0 && peopleKept.indexOf(CATALOG["common.ui.model_not_served_here"]) !== -1, peopleKept);
 ok("control: People shows a served model as its reference",
   ops.peopleModelLabel("vx:gemini-2.5-flash") === "vx:gemini-2.5-flash");
-ok("People names a default in use that is not served",
-  ops.personDefaultNotServed({ models: { allowed: null, default: "", in_use: { ref: "vx:gemini-3.8-flash", served: false } } })
-    === "vx:gemini-3.8-flash");
-ok("control: a served default in use says nothing",
-  ops.personDefaultNotServed({ models: { allowed: null, default: "", in_use: { ref: "vx:gemini-2.5-flash", served: true } } }) === "");
+sandbox.window.t = (key, vars) => "[" + key + "] " + (vars && vars.model);
+const problem = (state, ref) => ops.personDefaultProblem({ models: { allowed: null, default: "", in_use: { ref, state } } });
+ok("People says a default in use is not served",
+  problem("not_served", "vx:gemini-3.8-flash") === "[settings.people_models_default_not_served] vx:gemini-3.8-flash");
+ok("People says a default in use is offered by no working provider",
+  problem("not_offered", "gone:model") === "[settings.people_models_default_not_offered] gone:model");
+ok("control: a served default in use says nothing", problem("served", "vx:gemini-2.5-flash") === "");
 // The page keeps `served` from the list it reads.
 const opsSource = fs.readFileSync(path.join(dir, "settings_ops.js"), "utf8");
 ok("People keeps the list's `served`", /peopleModelUnserved = listed\.filter\(\(o\) => o\.served === false\)/.test(opsSource));

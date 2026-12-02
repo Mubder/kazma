@@ -275,7 +275,9 @@ def _here(monkeypatch, models: person_models._PersonModels) -> None:
 
 @pytest.fixture
 def fresh_warnings(monkeypatch):
-    monkeypatch.setattr(person_models, "_WARNED", set())
+    # raising=False: the parent commits had no such set, and these tests
+    # must fail there on what they check, not at setup.
+    monkeypatch.setattr(person_models, "_WARNED", set(), raising=False)
 
 
 def test_a_persons_default_is_a_model_the_location_serves(monkeypatch, fresh_warnings) -> None:
@@ -298,6 +300,14 @@ def test_none_served_keeps_the_first_and_says_so_once(monkeypatch, caplog, fresh
     assert len(said) == 1, [r.getMessage() for r in said]
 
 
+def test_the_warned_set_is_bounded(monkeypatch, fresh_warnings) -> None:
+    monkeypatch.setattr(person_models, "_WARNED_MAX", 3, raising=False)
+    for n in range(10):
+        _here(monkeypatch, person_models._PersonModels(f"acct-{n}", frozenset({_KEPT})))
+        person_models.offered(_listed("other:model"))
+    assert 0 < len(person_models._WARNED) <= 3
+
+
 def test_control_a_served_default_says_nothing(monkeypatch, fresh_warnings) -> None:
     _here(monkeypatch, _person([_SERVED]))
     answer = person_models.offered(_listed("other:model"))
@@ -309,6 +319,18 @@ def test_an_install_default_the_location_does_not_serve_is_kept(monkeypatch, fre
     _here(monkeypatch, _person([_KEPT, _SERVED]))
     answer = person_models.offered(_listed(_KEPT))
     assert answer["default"] == _KEPT and answer["default_served"] is False
+
+
+def test_a_default_no_provider_offers_is_said(monkeypatch, caplog, fresh_warnings) -> None:
+    """Their own default on a removed provider read as served (review of
+    3b2daaed2)."""
+    gone = "removed:model"
+    _here(monkeypatch, _person([gone, _SERVED], default=gone))
+    with caplog.at_level(logging.WARNING, logger="kazma_core.spaces.person_models"):
+        answer = person_models.offered(_listed("other:model"))
+    assert answer["default"] == gone
+    assert answer["default_served"] is False and answer["default_offered"] is False
+    assert any("offered by no working provider" in r.getMessage() for r in caplog.records)
 
 
 def _work_choice(monkeypatch, listed: dict[str, Any], models: person_models._PersonModels) -> str:
@@ -348,16 +370,57 @@ def test_work_never_takes_a_model_no_provider_offers(monkeypatch) -> None:
     assert _work_choice(monkeypatch, _listed("other:model"), models) == _SERVED
 
 
+def test_the_model_menu_names_the_default_the_person_has(stub_options, monkeypatch, fresh_warnings) -> None:
+    """A member allowed only the served model was told the install's model
+    (review of 3b2daaed2)."""
+    import kazma_core.chat_model_choice as chat_model_choice
+    from kazma_gateway.agent_handler.commands import _try_model_command
+    from kazma_gateway.gateway import IncomingMessage
+
+    _here(monkeypatch, _person([_SERVED]))
+    monkeypatch.setattr(chat_model_choice, "chat_model_for", lambda thread_id, *, store=None: "")
+    manager = _Manager()
+    msg = IncomingMessage(platform="slack", sender_id="slack:u1", text="/model",
+                          context_metadata={"channel": "c1"})
+    asyncio.run(_try_model_command(msg, _Store(), manager, "t-member"))
+    head = manager.said[-1].splitlines()[0]
+    assert _SERVED in head and _KEPT not in head, head
+    assert t("common.ui.model_not_served_here", "en") not in head
+
+
+def test_the_model_menu_compares_references_as_references(monkeypatch) -> None:
+    """The head line's mark compared raw strings: ``VX:m`` was not ``vx:m``."""
+    import kazma_core.chat_model_choice as chat_model_choice
+    from kazma_gateway.agent_handler import commands
+    from kazma_gateway.gateway import IncomingMessage
+
+    groups = [{"name": "vx", "display_name": "vx", "models": ["gemini-3.8-flash"], "refs": [_KEPT],
+               "unserved": [_KEPT]}]
+    monkeypatch.setattr(commands, "_model_menu", lambda: (groups, "VX:gemini-3.8-flash"), raising=False)
+    monkeypatch.setattr(commands, "_get_visible_providers", lambda: groups)
+    monkeypatch.setattr(chat_model_choice, "chat_model_for", lambda thread_id, *, store=None: "")
+    manager = _Manager()
+    msg = IncomingMessage(platform="slack", sender_id="slack:u1", text="/model", context_metadata={"channel": "c1"})
+    asyncio.run(commands._try_model_command(msg, _Store(), manager, "t-key"))
+    head = manager.said[-1].splitlines()[0]
+    assert t("common.ui.model_not_served_here", "en") in head, head
+
+
 def test_people_shows_each_persons_default_and_whether_it_is_served(monkeypatch) -> None:
     from kazma_core.spaces import member_code, people
     from kazma_ui import people_api
 
-    monkeypatch.setattr(person_models, "listed_options", lambda: _listed("other:model"))
+    # raising=False: on the parent the route runs its own code and this
+    # test fails on the missing answer, not on the stub.
+    monkeypatch.setattr(person_models, "listed_options", lambda: _listed("other:model"), raising=False)
+    monkeypatch.setattr(options_mod, "model_options", lambda registry, details=True: _listed("other:model"))
     monkeypatch.setattr(people_api, "_not_admin", lambda request: None)
     monkeypatch.setattr(people_api, "_spent_today", lambda: ({}, "2026-12-02"))
     monkeypatch.setattr(member_code, "network_refusal", lambda: "")
     persons = [{"id": "acct-y", "models": {"allowed": [_KEPT], "default": "", "admin": False}},
                {"id": "acct-z", "models": {"allowed": [_SERVED, _KEPT], "default": "", "admin": False}},
+               {"id": "acct-g", "models": {"allowed": ["gone:model", _SERVED], "default": "gone:model",
+                                           "admin": False}},
                {"id": "owner", "models": {"allowed": None, "default": "", "admin": True}}]
     monkeypatch.setattr(people, "list_people", lambda: [dict(p, models=dict(p["models"])) for p in persons])
     for name in ("list_shared_spaces", "closed_spaces"):
@@ -370,8 +433,18 @@ def test_people_shows_each_persons_default_and_whether_it_is_served(monkeypatch)
 
     body = json.loads(route.endpoint(request=None).body)
     shown = {p["id"]: p["models"].get("in_use") for p in body["people"]}
-    assert shown == {"acct-y": {"ref": _KEPT, "served": False},
-                     "acct-z": {"ref": _SERVED, "served": True}, "owner": None}
+    assert shown == {
+        "acct-y": {"ref": _KEPT, "state": "not_served", "served": False, "offered": True},
+        "acct-z": {"ref": _SERVED, "state": "served", "served": True, "offered": True},
+        "acct-g": {"ref": "gone:model", "state": "not_offered", "served": False, "offered": False},
+        "owner": None}
+
+
+@pytest.mark.parametrize("key", ["settings.people_models_default_not_served",
+                                 "settings.people_models_default_not_offered"])
+def test_people_words_are_in_both_languages(key) -> None:
+    en, ar = t(key, "en", model="m"), t(key, "ar", model="m")
+    assert en != key and ar != key and en != ar and "m" in en and "m" in ar
 
 
 # ── the gate: every model picker reads the served-aware list ────────────
@@ -387,31 +460,156 @@ def _read(paths: list[str]) -> dict[str, str]:
     return {p: (ROOT / p).read_text(encoding="utf-8") for p in paths if (ROOT / p).is_file()}
 
 
-#: Browser files that read a provider row's own raw lists, and why that is
-#: not a picker of models to use.
+# -- browser files, per function --
+
+#: A function reads a provider's model lists itself: the rows' raw lists,
+#: the lists the swarm, the setup guide and the provider setup answer, or a
+#: row's ``models``.
+_RAW_LISTS = re.compile(
+    r"\b(?:discovered_models|visible_models|all_models)\b"
+    r"|/api/swarm/models|/api/setup/models|/api/providers/setup/models"
+    r"|\b(?:p|provider|row|entry|prov)\.models\b")
+#: A function turns a model option into words on screen.
+_SHOWS_OPTION = re.compile(r"\b(?:o|option)\.model\b")
+_SINK = re.compile(r"innerHTML|textContent|\blabel\b|x-text|<option")
+_SERVED_WORD = re.compile(r"served", re.IGNORECASE)
+
+#: (file, function) that read a provider's own lists, and why that is not a
+#: picker of a model to use. ``<template>`` is a whole template.
 _ROW_EDITORS = {
-    "kazma-ui/kazma_ui/static/js/settings_hub.js":
-        "the provider editor: the row's discovered list, to choose which models it shows",
-    "kazma-ui/kazma_ui/static/js/settings_provider_setup.js":
+    ("kazma-ui/kazma_ui/templates/settings.html", "<template>"):
+        "the provider editor's discovered list: which models the row shows (settings_hub.js)",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "loadHubProviders"):
+        "keeps the rows' discovered lists for the provider editor",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "filteredDiscoveredModels"):
+        "the provider editor: the row's discovered list, to choose which it shows",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "toggleAllModels"):
+        "the provider editor ticks all of the row's discovered list",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "openHubProviderModal"):
+        "the provider editor's typed models field",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "providerFormBody"):
+        "the provider editor's typed models, sent when it is saved",
+    ("kazma-ui/kazma_ui/static/js/settings_hub.js", "testHubProviderFromModal"):
+        "the provider editor's check of its typed models",
+    ("kazma-ui/kazma_ui/static/js/settings_provider_setup.js", "_setupFind"):
+        "the guided setup asks a new row's server for its list, before the row exists",
+    ("kazma-ui/kazma_ui/static/js/settings_provider_setup.js", "setupShownList"):
         "the guided setup: a new row's discovered list, to tick the ones it shows",
-    "kazma-ui/kazma_ui/templates/settings.html":
-        "the provider editor's discovered list (settings_hub.js)",
+    ("kazma-ui/kazma_ui/static/js/setup_guide.js", "list"):
+        "the first-run guide lists what a server has before any row exists; the row it makes is at global, "
+        "where every listed model is served",
+    ("kazma-ui/kazma_ui/static/js/swarm.js", "fetchModels"):
+        "the saved profiles and provider names (/api/swarm/models); the worker selects read /api/models/options",
+    ("kazma-ui/kazma_ui/static/js/settings_integrations.js", "xReplyAIModels"):
+        "Settings -> X's list (x_api model_options: get_visible_models, row_serves), marked by "
+        "xReplyAIModelLabel",
 }
-_RAW_LISTS = re.compile(r"\b(?:discovered_models|visible_models|all_models)\b")
+
+_JS_HEAD = re.compile(
+    r"(?:\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\("
+    r"|^[ \t]*(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^()]*\)\s*\{"
+    r"|\b([A-Za-z_$][\w$]*)\s*[:=]\s*(?:async\s+)?(?:function\b|\([^()]*\)\s*=>\s*\{))",
+    re.MULTILINE)
+_NOT_NAMES = {"if", "for", "while", "switch", "catch", "function", "return", "with"}
+
+
+def _js_close(text: str, start: int) -> int:
+    """The index after the brace matching the ``{`` at *start* (strings,
+    template literals and comments skipped)."""
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            i += 1
+            while i < n and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            i = n if i < 0 else i
+        elif text.startswith("/*", i):
+            i = text.find("*/", i + 2)
+            i = n if i < 0 else i + 1
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _blank_comments(text: str) -> str:
+    """*text* with its comments blanked (positions kept): a comment naming
+    an address is not a read of it."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            i += 1
+            while i < n and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            out[i:end] = " " * (end - i)
+            i = end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            out[i:end] = [ch if ch == "\n" else " " for ch in text[i:end]]
+            i = end - 1
+        i += 1
+    return "".join(out)
+
+
+def js_functions(text: str) -> list[tuple[str, int, int]]:
+    """``(name, start, end)`` of each named function in *text*."""
+    found = []
+    for m in _JS_HEAD.finditer(text):
+        name = next(g for g in m.groups() if g)
+        if name in _NOT_NAMES:
+            continue
+        brace = text.find("{", m.end() - 1 if text[m.end() - 1] == "{" else m.end())
+        if brace < 0:
+            continue
+        found.append((name, m.start(), _js_close(text, brace)))
+    return found
+
+
+def _innermost(spans: list[tuple[str, int, int]], at: int) -> tuple[str, int, int] | None:
+    inside = [s for s in spans if s[1] <= at < s[2]]
+    return min(inside, key=lambda s: s[2] - s[1]) if inside else None
 
 
 def browser_pickers_off_the_list(sources: dict[str, str]) -> list[str]:
-    """Browser files that build a model list from a provider row's raw lists
-    (not declared a row editor), or read ``/api/models/options`` and never
-    its ``served``."""
-    found = []
+    """Per function of each browser file: one that reads a provider's own
+    lists (:data:`_RAW_LISTS`) and is not a declared row editor, and one
+    that turns a model option into words on screen and never reads
+    ``served``. A template is one unit."""
+    found: set[str] = set()
     for path, text in sources.items():
-        if _RAW_LISTS.search(text) and path not in _ROW_EDITORS:
-            found.append(f"{path}: reads a provider's raw model lists")
-        if "/api/models/options" in text and not re.search(r"\bserved\b", text):
-            found.append(f"{path}: reads /api/models/options and never its served")
-    return found
+        if not path.endswith(".html"):
+            text = _blank_comments(text)
+        spans = [("<template>", 0, len(text))] if path.endswith(".html") else js_functions(text)
+        for m in _RAW_LISTS.finditer(text):
+            fn = _innermost(spans, m.start())
+            name = fn[0] if fn else "<top>"
+            if (path, name) not in _ROW_EDITORS:
+                found.add(f"{path}::{name}: reads a provider's own model lists")
+        if path.endswith(".html"):
+            continue
+        for m in _SHOWS_OPTION.finditer(text):
+            fn = _innermost(spans, m.start())
+            if fn is None:
+                continue
+            body = text[fn[1]:fn[2]]
+            if _SINK.search(body) and not _SERVED_WORD.search(body):
+                found.add(f"{path}::{fn[0]}: shows a model option and never reads served")
+    return sorted(found)
 
+
+# -- Python --
 
 #: Product functions that call ``model_options`` and do not show a model
 #: list, and what they do with it.
@@ -468,6 +666,14 @@ def option_readers_without_served(sources: dict[str, str]) -> list[str]:
 #: What reads a provider's own model lists, unfiltered or unmarked.
 _RAW_READERS = {"get_visible_models", "get_discovered_models", "get_selected_models",
                 "list_unified_options", "get_universal_models", "format_for_interface"}
+#: The front ends whose model lists the gate follows: the terminal app, the
+#: chat apps and the command line.
+_FRONTS = ("kazma-tui/", "kazma-gateway/", "kazma-cli/")
+#: How many calls deep into ``kazma_core`` a front end's function is followed.
+_DEPTH = 3
+#: Front-end functions (or core functions they reach) that read a row's
+#: own lists and list no models to choose from, and why.
+_TEXT_DECLARED: dict[str, str] = {}
 
 
 def _raw_reader(func: ast.expr) -> bool:
@@ -478,24 +684,69 @@ def _raw_reader(func: ast.expr) -> bool:
             and isinstance(func.value, ast.Name) and func.value.id == "UniversalModelRegistry")
 
 
+def _module_path(module: str) -> str:
+    return module.split(".")[0].replace("_", "-") + "/" + module.replace(".", "/") + ".py"
+
+
+def _top_functions(tree: ast.AST) -> dict[str, ast.AST]:
+    return {n.name: n for n in getattr(tree, "body", []) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def _imported(tree: ast.AST) -> dict[str, tuple[str, str]]:
+    """``{local name: (module path, name)}`` for every ``from kazma_core... import``."""
+    names: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("kazma_core."):
+            for a in node.names:
+                names[a.asname or a.name] = (_module_path(node.module), a.name)
+    return names
+
+
+def _reaches_raw(sources: dict[str, str], path: str, name: str, depth: int, seen: set[tuple[str, str]],
+                 trees: dict[str, Any]) -> bool:
+    """Whether *path*'s top-level function *name*, or a ``kazma_core``
+    function it calls (*depth* deep), reads a provider's own lists."""
+    if (path, name) in seen or path not in sources or path == _module_path(_OPTIONS_MODULE):
+        return False
+    seen.add((path, name))
+    tree = trees.setdefault(path, ast.parse(sources[path]))
+    fn = _top_functions(tree).get(name)
+    if fn is None:
+        return False
+    if any(isinstance(n, ast.Call) and _raw_reader(n.func) for n in ast.walk(fn)):
+        return True
+    if depth == 0:
+        return False
+    imported, local = _imported(tree), _top_functions(tree)
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+            callee = n.func.id
+            if callee in imported and _reaches_raw(sources, *imported[callee], depth - 1, seen, trees):
+                return True
+            if callee in local and _reaches_raw(sources, path, callee, depth - 1, seen, trees):
+                return True
+    return False
+
+
 def text_pickers_off_the_list(sources: dict[str, str]) -> list[str]:
-    """Functions the terminal app and the chat apps run to list models --
-    their own, and each ``kazma_core`` function they import -- that read a
-    provider's model lists themselves rather than ``model_options``."""
-    front = {p: s for p, s in sources.items() if p.startswith(("kazma-tui/", "kazma-gateway/"))}
-    found = []
-    for path, text in front.items():
-        tree = ast.parse(text)
-        found += [f"{path}::{name}" for name in _functions_calling(tree, _raw_reader)]
+    """Functions the terminal app, the chat apps and the command line run --
+    their own, and the ``kazma_core`` functions they call, :data:`_DEPTH`
+    deep -- that read a provider's model lists themselves rather than
+    ``model_options``."""
+    found: set[str] = set()
+    trees: dict[str, Any] = {}
+    for path, text in sources.items():
+        if not path.startswith(_FRONTS):
+            continue
+        tree = trees.setdefault(path, ast.parse(text))
+        found.update(f"{path}::{name}" for name in _functions_calling(tree, _raw_reader))
+        imported = _imported(tree)
         for node in ast.walk(tree):
-            if not (isinstance(node, ast.ImportFrom) and (node.module or "").startswith("kazma_core.")):
-                continue
-            core = "kazma-core/" + node.module.replace(".", "/") + ".py"
-            if core not in sources or node.module == _OPTIONS_MODULE:  # the list itself
-                continue
-            defined = _functions_calling(ast.parse(sources[core]), _raw_reader)
-            found += [f"{core}::{a.name} (from {path})" for a in node.names if a.name in defined]
-    return sorted(set(found))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in imported:
+                core, name = imported[node.func.id]
+                if _reaches_raw(sources, core, name, _DEPTH - 1, set(), trees):
+                    found.add(f"{core}::{name} (from {path})")
+    return sorted(f for f in found if f.split(" ")[0] not in _TEXT_DECLARED)
 
 
 def _browser_sources() -> dict[str, str]:
@@ -514,48 +765,76 @@ def test_every_model_picker_reads_the_served_aware_list() -> None:
     assert option_readers_without_served(product) == []
     assert text_pickers_off_the_list(product) == []
     # Every declaration still names something that is there.
-    for path in _ROW_EDITORS:
-        assert _RAW_LISTS.search(browser.get(path, "")), f"{path} no longer reads a row's lists"
+    for path, name in _ROW_EDITORS:
+        text = browser.get(path, "")
+        text = text if path.endswith(".html") else _blank_comments(text)
+        spans = [("<template>", 0, len(text))] if path.endswith(".html") else js_functions(text)
+        assert any(_innermost(spans, m.start()) and _innermost(spans, m.start())[0] == name
+                   for m in _RAW_LISTS.finditer(text)), f"{path}::{name} no longer reads a row's lists"
     for key in _PASSES_ON:
         path, name = key.split("::")
         tree = ast.parse(product[path])
         assert name in _functions_calling(tree, lambda f: isinstance(f, ast.Name) and f.id == "model_options"), key
-    # The pickers this gate found the gaps in are among those it reads.
-    for path in ("kazma-ui/kazma_ui/static/js/swarm.js", "kazma-ui/kazma_ui/static/js/settings_ops.js",
-                 "kazma-ui/kazma_ui/static/js/chat.js"):
-        assert "/api/models/options" in browser[path], path
+    # The scanner sees the pickers it is about.
+    named = {(p, n) for p, t in browser.items() if p.endswith(".js") for n, _, _ in js_functions(t)}
+    for picker in (("kazma-ui/kazma_ui/static/js/swarm.js", "renderSwarmModelSelect"),
+                   ("kazma-ui/kazma_ui/static/js/chat.js", "populateModelSelector"),
+                   ("kazma-ui/kazma_ui/static/js/settings_ops.js", "peopleModelLabel")):
+        assert picker in named, picker
 
 
-def _at_parent(path: str) -> str:
-    return subprocess.run(["git", "show", f"2ebde9601:{path}"], cwd=ROOT, capture_output=True, text=True,
+def _at(commit: str, path: str) -> str:
+    return subprocess.run(["git", "show", f"{commit}:{path}"], cwd=ROOT, capture_output=True, text=True,
                           encoding="utf-8", check=True).stdout
 
 
 def test_control_the_gate_finds_planted_and_old_pickers() -> None:
-    # Browser: the old Swarm page and the old settings store; a planted
-    # picker on the raw lists; a planted reader of the list that drops served.
+    # Browser: the old Swarm page and the old settings store.
     swarm, stores = "kazma-ui/kazma_ui/static/js/swarm.js", "kazma-ui/kazma_ui/static/js/modules/stores.js"
-    assert browser_pickers_off_the_list({swarm: _at_parent(swarm), stores: _at_parent(stores)}) == [
-        f"{swarm}: reads a provider's raw model lists", f"{stores}: reads a provider's raw model lists"]
-    planted = {"kazma-ui/kazma_ui/static/js/planted.js":
-               "fetch('/api/models/options').then(d => d.options.map(o => o.ref));"}
-    assert browser_pickers_off_the_list(planted) == [
-        "kazma-ui/kazma_ui/static/js/planted.js: reads /api/models/options and never its served"]
+    old = browser_pickers_off_the_list({swarm: _at("2ebde9601", swarm), stores: _at("2ebde9601", stores)})
+    assert f"{swarm}::populateSwarmModelSelects: reads a provider's own model lists" in old, old
+    assert f"{stores}::_loadModelOptions: reads a provider's own model lists" in old, old
+    # One function that marks does not clear another in the same file that
+    # does not (a whole-file check cleared both).
+    path = "kazma-ui/kazma_ui/static/js/planted.js"
+    two = ("function marked(o) { var label = o.model; if (o.served === false) label += ' *'; return label; }\n"
+           "function bare(o) { el.innerHTML = '<option>' + o.model + '</option>'; }\n")
+    assert browser_pickers_off_the_list({path: two}) == [f"{path}::bare: shows a model option and never reads served"]
+    # Each new raw form.
+    for form in ("fetch('/api/swarm/models')", "fetch('/api/setup/models')", "p.models.forEach(add)",
+                 "row.discovered_models.map(add)"):
+        planted = {path: "function pick() { " + form + "; }\n"}
+        assert browser_pickers_off_the_list(planted) == [f"{path}::pick: reads a provider's own model lists"], form
+    # Method shorthand and arrow functions are functions too.
+    shorthand = {path: "const m = {\n    listIt(p) {\n        return p.models;\n    },\n};\n"}
+    assert browser_pickers_off_the_list(shorthand) == [f"{path}::listIt: reads a provider's own model lists"]
+    arrow = {path: "const listIt = (row) => { return row.models; };\n"}
+    assert browser_pickers_off_the_list(arrow) == [f"{path}::listIt: reads a provider's own model lists"]
 
     # Python: a planted picker on model_options that never reads served,
     # and the same reading it.
-    path = "kazma-tui/kazma_tui/planted.py"
+    py = "kazma-tui/kazma_tui/planted.py"
     blind = ("from kazma_core.models.options import model_options\n"
              "def pick(registry):\n    return [o['ref'] for o in model_options(registry)['options']]\n")
-    assert option_readers_without_served({path: blind}) == [f"{path}::pick"]
+    assert option_readers_without_served({py: blind}) == [f"{py}::pick"]
     marked = blind.replace("o['ref'] for o", "o['ref'] + ('*' if o.get('served') is False else '') for o")
-    assert option_readers_without_served({path: marked}) == []
+    assert option_readers_without_served({py: marked}) == []
 
-    # Text pickers: the old /model list (core, imported by the terminal app)
-    # and a planted terminal function on a row's visible models.
+    # Text pickers: the old /model list (core, imported by the terminal
+    # app); the old command-line completion; a planted terminal function;
+    # and a core function two calls deep from a front end.
     core = "kazma-core/kazma_core/settings/model_registry.py"
     app = "kazma-tui/kazma_tui/app.py"
-    old = {core: _at_parent(core), app: (ROOT / app).read_text(encoding="utf-8")}
-    assert f"{core}::get_model_list_text (from {app})" in text_pickers_off_the_list(old)
-    raw = {path: "def listing(registry):\n    return registry.get_visible_models('vx')\n"}
-    assert text_pickers_off_the_list(raw) == [f"{path}::listing"]
+    old_list = {core: _at("2ebde9601", core), app: (ROOT / app).read_text(encoding="utf-8")}
+    assert f"{core}::get_model_list_text (from {app})" in text_pickers_off_the_list(old_list)
+    cli = "kazma-cli/kazma_cli/completions.py"
+    assert f"{cli}::list_available_models" in text_pickers_off_the_list({cli: _at("3b2daaed2", cli)})
+    raw = {py: "def listing(registry):\n    return registry.get_visible_models('vx')\n"}
+    assert text_pickers_off_the_list(raw) == [f"{py}::listing"]
+    deep = {
+        "kazma-cli/kazma_cli/planted.py": "from kazma_core.planted_a import outer\ndef run():\n    return outer()\n",
+        "kazma-core/kazma_core/planted_a.py": "from kazma_core.planted_b import inner\ndef outer():\n    return inner()\n",
+        "kazma-core/kazma_core/planted_b.py": "def inner(registry=None):\n    return registry.get_discovered_models()\n",
+    }
+    assert text_pickers_off_the_list(deep) == [
+        "kazma-core/kazma_core/planted_a.py::outer (from kazma-cli/kazma_cli/planted.py)"]

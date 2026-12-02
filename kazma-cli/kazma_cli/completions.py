@@ -96,15 +96,22 @@ def install_completion(shell: str = "bash") -> str:
 
 
 def list_available_models() -> list[str]:
-    """Return deduplicated, sorted model names from the registry or config."""
+    """Return deduplicated, sorted model references (``provider:model``) a
+    command may name: the one list every picker reads
+    (:func:`kazma_core.models.options.model_options`), without a model its
+    provider's location does not serve (``served`` False: a completion has
+    no room for the mark, and the call would fail). It listed every row's
+    raw discovered models (review of 3b2daaed2). The configuration's names
+    when the registry cannot be read."""
     try:
         from kazma_core.model_registry import get_model_registry
+        from kazma_core.models.options import model_options
 
-        registry = get_model_registry()
-        models = registry.get_discovered_models()
-        if models:
-            return sorted(set(models))
-    except (RuntimeError, ImportError) as exc:
+        options = model_options(get_model_registry(), details=False)["options"]
+        refs = [str(o["ref"]) for o in options if o.get("served") is not False]
+        if refs:
+            return sorted(set(refs))
+    except (RuntimeError, ImportError, LookupError, ValueError, OSError) as exc:
         logger.debug("Model registry unavailable for completions: %s", exc)
 
     # Fallback: read from ConfigStore/YAML

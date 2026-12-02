@@ -3081,8 +3081,8 @@
                         <option :value="ref" :selected="personModels(p).default === ref" x-text="peopleModelLabel(ref)" translate="no"></option>
                       </template>
                     </select>
-                    <p class="form-hint" role="status" data-models-default-not-served x-cloak x-show="personDefaultNotServed(p)"
-                       x-text="personDefaultNotServed(p) ? window.t('settings.people_models_default_not_served', {model: personDefaultNotServed(p)}) : ''"></p>
+                    <p class="form-hint" role="status" data-models-default-problem x-cloak x-show="personDefaultProblem(p)"
+                       x-text="personDefaultProblem(p)"></p>
                   </div>
                 </details>
               </template>

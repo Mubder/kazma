@@ -390,13 +390,21 @@ async def _handle_swarm_config_command(
 
 
 def _get_visible_providers() -> list[dict[str, Any]]:
-    """The model list every picker reads (kazma_core.models.options,
+    """The menu's groups (:func:`_model_menu`). Blocking."""
+    return _model_menu()[0]
+
+
+def _model_menu() -> tuple[list[dict[str, Any]], str]:
+    """``(groups, default)``: the model list every picker reads (kazma_core.models.options,
     providers stage 3), by provider: ``{name, display_name, models, refs,
     unserved}`` (``unserved``: the references whose location does not serve
     them, the active model kept so the menu is never blank: marked).
     Only providers that can answer a chat: keyless cloud providers and
-    speech services were offered here and failed when picked. Blocking:
-    callers run it off the loop."""
+    speech services were offered here and failed when picked. ``default``
+    is the default the person of this chat has (``offered``'s, the one rule
+    their work runs on): the menu named the install's model, which a member
+    may not use (review of 3b2daaed2). Blocking: callers run it off the
+    loop."""
     try:
         from kazma_core.model_registry import get_model_registry
         from kazma_core.models.options import model_options
@@ -405,7 +413,8 @@ def _get_visible_providers() -> list[dict[str, Any]]:
         groups: dict[str, dict[str, Any]] = {}
         # The models the person of this chat may use (Spaces S2-03): one not
         # listed is not found, so /model cannot choose it.
-        for o in offered(model_options(get_model_registry(), details=False))["options"]:
+        menu = offered(model_options(get_model_registry(), details=False))
+        for o in menu["options"]:
             g = groups.setdefault(o["provider"], {
                 "name": o["provider"], "display_name": o["provider_label"], "models": [], "refs": [],
                 "unserved": []})
@@ -413,10 +422,10 @@ def _get_visible_providers() -> list[dict[str, Any]]:
             g["refs"].append(o["ref"])
             if o.get("served") is False:
                 g["unserved"].append(o["ref"])
-        return list(groups.values())
+        return list(groups.values()), str(menu.get("default") or "")
     except Exception as exc:
         logger.warning("[agent-handler] Failed to get providers: %s", exc)
-        return []
+        return [], ""
 
 
 def _activate_workspace(ws_id: str) -> bool:
@@ -1709,9 +1718,11 @@ async def _try_model_command(
     from kazma_core.chat_model_choice import chat_model_for, clear_chat_model, set_chat_model
     from kazma_core.db.pg_helpers import store_errors
 
-    groups = await asyncio.to_thread(_get_visible_providers)
+    groups, default = await asyncio.to_thread(_model_menu)
     refs = [ref for g in groups for ref in g["refs"]]
-    unserved = {ref for g in groups for ref in g.get("unserved") or ()}
+    from kazma_core.model_refs import ref_key
+
+    unserved = {ref_key(ref) for g in groups for ref in g.get("unserved") or ()}
     from kazma_core.models.options import not_served_mark
 
     # The catalog's words in English, as the rest of this reply is until the
@@ -1766,7 +1777,8 @@ async def _try_model_command(
 
                 keyboard = TelegramAdapter.build_model_keyboard(
                     provider_name, group["models"],
-                    marked={r.partition(":")[2]: not_served.strip() for r in group.get("unserved") or ()})
+                    marked={m: not_served.strip() for r, m in zip(group["refs"], group["models"])
+                            if ref_key(r) in unserved})
                 reply_ctx = dict(ctx)
                 reply_ctx["reply_markup"] = keyboard
                 await manager.send(OutboundMessage(
@@ -1778,7 +1790,7 @@ async def _try_model_command(
             except Exception as exc:
                 logger.debug("Interactive model selection failed: %s", exc)
         await reply("\n".join([f"Models for {group['display_name']}:",
-                                *[f"  {r}{not_served if r in unserved else ''}" for r in group["refs"]]]))
+                                *[f"  {r}{not_served if ref_key(r) in unserved else ''}" for r in group["refs"]]]))
         return True
 
     # ── /model ... ────────────────────────────────────────────────
@@ -1827,13 +1839,8 @@ async def _try_model_command(
         await reply("No providers with models configured. Use the Web UI Settings to add providers.")
         return True
     own = await asyncio.to_thread(chat_model_for, thread_id)
-    from kazma_core.model_registry import get_model_registry
-    from kazma_core.model_refs import format_ref
-
-    profile = await asyncio.to_thread(lambda: get_model_registry().get_active_profile() or {})
-    default = format_ref(str(profile.get("provider") or ""), str(profile.get("model") or ""))
     head = (f"This chat uses `{own}`." if own else f"This chat uses the default, `{default}`.")
-    if (own or default) in unserved:
+    if ref_key(own or default) in unserved:
         head = f"{head[:-1]}{not_served}."
     if msg.platform == "telegram":
         try:
@@ -1857,8 +1864,8 @@ async def _try_model_command(
         lines.append(f"{g['display_name']}:")
         for ref in g["refs"]:
             n += 1
-            mark = " (this chat)" if ref == (own or default) else ""
-            lines.append(f"  {n}. {ref}{mark}{not_served if ref in unserved else ''}")
+            mark = " (this chat)" if ref_key(ref) == ref_key(own or default) else ""
+            lines.append(f"  {n}. {ref}{mark}{not_served if ref_key(ref) in unserved else ''}")
     lines.append("\n`/model <number>` sets this chat's model; `/model reset` follows the default.")
     await reply("\n".join(lines))
     return True

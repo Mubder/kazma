@@ -115,19 +115,25 @@ class TestDynamicModelList:
         assert all(isinstance(m, str) and len(m) > 0 for m in models)
 
     def test_registry_models_are_included(self) -> None:
-        """list_available_models includes entries from ModelRegistry."""
+        """list_available_models lists the one picker list's references,
+        without a model its provider's location does not serve (it listed
+        every row's raw discovered models: review of 3b2daaed2)."""
         from unittest.mock import MagicMock
 
+        listed = {"default": "p:registry-provider-model", "options": [
+            {"ref": "p:registry-provider-model", "provider": "p", "model": "registry-provider-model", "served": True},
+            {"ref": "q:registry-profile-model", "provider": "q", "model": "registry-profile-model", "served": True},
+            {"ref": "vx:gemini-3.8-flash", "provider": "vx", "model": "gemini-3.8-flash", "served": False},
+        ]}
         mock_registry = MagicMock()
-        mock_registry.get_discovered_models.return_value = [
-            "registry-provider-model", "registry-profile-model",
-        ]
+        mock_registry.get_discovered_models.return_value = ["vx-raw-model"]
 
-        with patch("kazma_core.model_registry.get_model_registry", return_value=mock_registry):
+        with patch("kazma_core.model_registry.get_model_registry", return_value=mock_registry), \
+                patch("kazma_core.models.options.model_options", return_value=listed):
             models = list_available_models()
 
-        assert "registry-provider-model" in models
-        assert "registry-profile-model" in models
+        assert models == ["p:registry-provider-model", "q:registry-profile-model"]
+        assert "vx-raw-model" not in models, "a row's raw discovered list"
 
     def test_registry_providers_are_included(self) -> None:
         """list_available_providers includes entries from ModelRegistry."""

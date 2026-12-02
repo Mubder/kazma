@@ -69,7 +69,7 @@ LOCAL_CALLS = frozenset({
     "_find_worker_prompt_split", "parse_tweet_url", "safe_repo_dir_name", "tool_child_env", "clone_auth_env",
     "render_instruction", "store_errors", "_unresolved", "resolve", "_kb_acquisition_status", "_extract_swarm_task",
     "_sender_is_gateway_admin", "changes_global_config", "tenant_scope", "chat_app_work", "type", "format_ref",
-    "TelegramAdapter.build_provider_keyboard", "_normalize_slash_text",
+    "TelegramAdapter.build_provider_keyboard", "_normalize_slash_text", "ref_key",
 })
 _BUILTINS = frozenset({"len", "str", "int", "isinstance", "getattr", "dict", "max", "min", "sum", "enumerate", "next",
                        "list", "sorted", "set", "tuple", "bool", "any", "all", "Path", "range", "repr", "float", "zip"})
@@ -91,7 +91,8 @@ READS = frozenset({
     "resolve_tenant_id", "get_workspace_store", "get_workspace_store().get_active_workspace",
     "get_workspace_store().list_workspaces", "get_github_token", "list_agent_skills", "get_skill",
     "_x_read_command", "get_x_config", "get_reply_config", "XClient", "XClient(xcfg.credentials).get_tweet",
-    "_get_visible_providers", "chat_model_for", "get_model_registry", "get_model_registry().get_active_profile",
+    "_get_visible_providers", "_model_menu", "chat_model_for", "get_model_registry",
+    "get_model_registry().get_active_profile",
     # Reads the person's features and replies with a refusal (Spaces S2-11).
     "_command_claimed",
     # The words of an admin-only refusal: how one becomes able to (S3-08).
