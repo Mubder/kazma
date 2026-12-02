@@ -772,18 +772,133 @@ async def test_python_exec_refuses_a_local_unc_path_into_the_install(install, on
     assert on_the_host == []
 
 
-def test_a_local_unc_or_device_path_is_read_as_the_local_one():
-    from kazma_core.safety.install_edits import _local_form
+def _names():
+    """A machine's names as safety/local_paths reads them, planted."""
+    from kazma_core.safety.local_paths import MachineNames
 
-    assert _local_form("\\\\localhost\\C$\\kazma\\x.py") == "C:\\kazma\\x.py"
-    assert _local_form("//127.0.0.1/d$/kazma") == "D:\\kazma"
-    assert _local_form("\\\\?\\UNC\\localhost\\C$\\kazma") == "C:\\kazma"
-    assert _local_form("\\\\?\\C:\\kazma") == "C:\\kazma"
-    assert _local_form("\\\\.\\C:\\kazma") == "C:\\kazma"
-    # Control: a share of another machine, a plain share and a local path.
-    assert _local_form("\\\\fileserver\\C$\\kazma") is None
-    assert _local_form("\\\\localhost\\projects\\kazma") is None
-    assert _local_form("C:\\kazma") is None
+    return MachineNames(
+        hosts=frozenset({"localhost", "kazmapc", "kazmapc.home.lan"}),
+        addresses=frozenset({"192.168.50.28", "fe80::5fca:598:80de:c576"}),
+        shares=(("projects", "D:\\work"),),
+        volumes=(("\\\\?\\volume{8b67b2e0-f344-4edc-8d91-d464765ac71d}\\", "G:\\"),),
+        system_root="C:\\Windows",
+    )
+
+
+def test_every_spelling_of_this_machine_maps_to_its_drive():
+    """H3: a volume or GLOBALROOT path was read as relative to the workspace,
+    and a share by the machine's domain name, a LAN address or the IPv6
+    literal form as another machine's."""
+    from kazma_core.safety.local_paths import local_form
+
+    names = _names()
+    for spelled, drive in {
+        "\\\\localhost\\C$\\kazma\\x.py": "C:\\kazma\\x.py",
+        "//127.0.0.1/d$/kazma": "D:\\kazma",
+        "\\\\127.1\\c$\\kazma": "C:\\kazma",
+        "\\\\2130706433\\C$\\kazma": "C:\\kazma",
+        "\\\\KAZMAPC\\C$\\kazma": "C:\\kazma",
+        "\\\\kazmapc.home.lan.\\C$\\kazma": "C:\\kazma",
+        "\\\\192.168.50.28\\C$\\kazma": "C:\\kazma",
+        "\\\\[::1]\\C$\\kazma": "C:\\kazma",
+        "\\\\0--1.ipv6-literal.net\\C$\\kazma": "C:\\kazma",
+        "\\\\fe80--5fca-598-80de-c576s17.ipv6-literal.net\\C$\\kazma": "C:\\kazma",
+        "\\\\::ffff:127.0.0.1\\C$\\kazma": "C:\\kazma",
+        "\\\\?\\UNC\\localhost\\C$\\kazma": "C:\\kazma",
+        "\\??\\UNC\\localhost\\C$\\kazma": "C:\\kazma",
+        "\\\\localhost\\projects\\kazma": "D:\\work\\kazma",
+        "\\\\localhost\\ADMIN$\\x": "C:\\Windows\\x",
+        "\\\\?\\c:\\kazma": "C:\\kazma",
+        "\\\\.\\C:\\kazma": "C:\\kazma",
+        "\\\\?\\Volume{8B67B2E0-F344-4EDC-8D91-D464765AC71D}\\kazma\\x.py": "G:\\kazma\\x.py",
+    }.items():
+        assert local_form(spelled, names) == drive, spelled
+
+
+def test_another_machine_is_remote_and_an_unknown_device_is_unmapped():
+    """Negative control: another machine's share stays remote (never opened:
+    that would sign in to it), a plain path is no device, and what cannot be
+    mapped -- a disk, a pipe, the network redirector, an unknown share of this
+    machine, a device path that walks with ``..`` -- is UNMAPPED."""
+    from kazma_core.safety.local_paths import REMOTE, UNMAPPED, local_form
+
+    names = _names()
+    assert local_form("\\\\fileserver\\C$\\kazma", names) == REMOTE
+    assert local_form("\\\\10.0.0.9\\C$\\kazma", names) == REMOTE
+    assert local_form("C:\\kazma", names) is None
+    assert local_form("kazma/x.py", names) is None
+    for unmapped in ("\\\\.\\PhysicalDrive0", "\\\\.\\pipe\\x",
+                     "\\\\?\\GLOBALROOT\\Device\\Mup\\evil\\share\\x",
+                     "\\\\localhost\\hidden\\x", "\\\\;LanmanRedirector\\evil\\share",
+                     "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\..\\Mup\\evil\\x"):
+        assert local_form(unmapped, names) == UNMAPPED, unmapped
+
+
+def test_no_network_path_is_ever_handed_to_windows(monkeypatch):
+    """Resolving \\\\host\\share or GLOBALROOT\\Device\\Mup would make Windows
+    sign in to that host: only a local disk volume's path is resolved."""
+    from kazma_core.safety import local_paths
+
+    asked: list[str] = []
+    monkeypatch.setattr(local_paths, "_resolve_local_volume", lambda p: asked.append(p))
+    names = _names()
+    for spelled in ("\\\\evil\\share\\x", "\\\\?\\UNC\\evil\\share\\x",
+                    "\\\\?\\GLOBALROOT\\Device\\Mup\\evil\\share\\x",
+                    "\\\\.\\GLOBALROOT\\Device\\LanmanRedirector\\evil\\x"):
+        local_paths.local_form(spelled, names)
+    assert asked == []
+    local_paths.local_form("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\x", names)
+    assert asked == ["\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\x"]
+
+
+def _volume_spellings(target: Path) -> dict[str, str]:
+    """*target* by its volume GUID and by its disk volume's device name."""
+    import ctypes
+
+    drive, rest = os.path.splitdrive(str(target.resolve()))
+    volume = next(v for v in os.listvolumes() if drive + "\\" in os.listmounts(v))
+    buffer = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.QueryDosDeviceW(drive, buffer, 1024)
+    device = buffer.value  # \Device\HarddiskVolumeN
+    return {
+        "volume": volume + rest.lstrip("\\"),
+        "globalroot": "\\\\?\\GLOBALROOT" + device + rest,
+        "globalroot dot": "\\\\.\\GLOBALROOT" + device + rest,
+    }
+
+
+@pytest.mark.skipif(os.name != "nt", reason="volume and device paths are Windows paths")
+async def test_python_exec_refuses_a_volume_or_device_spelling_of_the_install(
+        install, on_the_host):
+    """H3, end to end: each spelling of the install's file is refused, and the
+    machine's own address and domain name (planted) too."""
+    from kazma_core.tools.code_exec import python_exec
+
+    for how, spelled in _volume_spellings(_target(install)).items():
+        said = await _in(_sandbox(install), answer(python_exec(f"open({spelled!r}, 'w')")))
+        assert _says_install(said), (how, said)
+    from kazma_core.safety import local_paths
+
+    drive, rest = os.path.splitdrive(str(_target(install).resolve()))
+    names = local_paths.machine_names()
+    for host in sorted(names.addresses)[:2] + sorted(h for h in names.hosts if "." in h)[:1]:
+        unc = "\\\\" + host.replace(":", "-") + (".ipv6-literal.net" if ":" in host else "")
+        said = await _in(_sandbox(install), answer(python_exec(
+            f"open({unc + chr(92) + drive[0] + '$' + rest!r}, 'w')")))
+        assert _says_install(said), (host, said)
+    assert on_the_host == []
+
+
+async def test_python_exec_refuses_a_change_through_an_unmapped_device(install, on_the_host):
+    """What cannot be mapped to a drive may be the install: a write through it
+    is refused, in both languages; a read through it runs."""
+    from kazma_core.tools.code_exec import python_exec
+
+    said = str(await _in(install, answer(python_exec("open('\\\\\\\\.\\\\PhysicalDrive0', 'wb')"))))
+    assert "cannot map to a drive" in said and "محرّك أقراص" in said, said
+    read = await _in(install, answer(python_exec("open('\\\\\\\\.\\\\PhysicalDrive0', 'rb')")))
+    assert "ran" in str(read)
+    assert len(on_the_host) == 1
 
 
 async def test_python_exec_reading_the_install_and_writing_elsewhere_runs(install, on_the_host):

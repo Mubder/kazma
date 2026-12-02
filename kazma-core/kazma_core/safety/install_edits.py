@@ -542,56 +542,38 @@ _WRITES = re.compile(
     r"""|save\w*|imsave|imwrite|tofile)\s*\(""",
 )
 _QUOTED = re.compile(r"""['"]([^'"\n]{1,400})['"]""")
-_UNC_HOST_DRIVE = re.compile(r"[A-Za-z]\$")
-
-
-def _local_host_names() -> set[str]:
-    """The names a UNC path may give this machine by: loopback and its own
-    host name (no lookup is made)."""
-    import socket
-
-    names = {"localhost", "::1", "[::1]", "0:0:0:0:0:0:0:1"}
-    for name in (socket.gethostname(), os.environ.get("COMPUTERNAME", "")):
-        if name:
-            names.add(name.lower())
-    return names
+#: A spelling of a path on this machine that cannot be mapped to a drive
+#: (``safety/local_paths.UNMAPPED``): judged as possibly the install.
+_UNMAPPED = object()
 
 
 def _local_form(text: str) -> str | None:
-    """The local path a device or UNC spelling names, or None for one that
-    is neither: ``\\\\?\\C:\\x``, ``\\\\.\\C:\\x`` and ``\\??\\C:\\x`` are
-    ``C:\\x``; an administrative share of this machine
-    (``\\\\localhost\\C$\\x``, ``\\\\<its name>\\C$\\x``,
-    ``\\\\127.0.0.1\\C$\\x``, the ``\\\\?\\UNC\\`` form too) is ``C:\\x``.
-    A share on another machine stays a share."""
-    flat = text.replace("/", "\\")
-    upper = flat.upper()
-    for prefix in ("\\\\?\\UNC\\", "\\\\.\\UNC\\"):
-        if upper.startswith(prefix):
-            flat = "\\\\" + flat[len(prefix):]
-            break
-    else:
-        for prefix in ("\\\\?\\", "\\\\.\\", "\\??\\"):
-            if flat.startswith(prefix):
-                return flat[len(prefix):]
-    if not flat.startswith("\\\\"):
-        return None
-    parts = flat[2:].split("\\")
-    host = parts[0].lower()
-    local = host in _local_host_names() or host.startswith("127.")
-    if len(parts) >= 2 and local and _UNC_HOST_DRIVE.fullmatch(parts[1]):
-        return parts[1][0].upper() + ":\\" + "\\".join(parts[2:])
-    return None
+    """The drive path a device or network spelling names on this machine
+    (``safety/local_paths``: ``\\\\?\\C:``, a local volume, a share of this
+    machine by any of its names or addresses), ``local_paths.REMOTE`` for
+    another machine's share, ``local_paths.UNMAPPED`` for this machine's
+    device or share that cannot be mapped, or None for a path that is
+    neither. Blocking (the machine's names are read once)."""
+    from kazma_core.safety.local_paths import local_form, machine_names
+
+    return local_form(text, machine_names())
 
 
-def _as_local_path(token: str, workspace: Path | None) -> Path | None:
+def _as_local_path(token: str, workspace: Path | None) -> Path | object | None:
     """The path on this machine *token* names (a relative one in
-    *workspace*, where the snippet runs), or None: a share on another
-    machine is never resolved."""
+    *workspace*, where the snippet runs); :data:`_UNMAPPED` for a device or
+    share of this machine that cannot be mapped to a drive; None for another
+    machine's share, which is never resolved (resolving it would sign in to
+    that host)."""
+    from kazma_core.safety.local_paths import REMOTE, UNMAPPED
     from kazma_core.workspace.remote_paths import remote_path_reason
 
     text = token.strip()
     local = _local_form(text)
+    if local == UNMAPPED:
+        return _UNMAPPED
+    if local == REMOTE:
+        return None
     if local is not None:
         text = local
     elif remote_path_reason(text):
@@ -606,8 +588,9 @@ def _as_local_path(token: str, workspace: Path | None) -> Path | None:
 def _path_classifier(workspace: Path | None):
     """``classify(text)`` for ``safety/python_writes``: ``"code"`` when the
     path *text* spells (absolute, a device or local share spelling, ``~``, or
-    relative to *workspace*) is install code, ``"holds"`` when it is a folder
-    that holds some, else None. Each spelling is resolved once."""
+    relative to *workspace*) is install code or a device or share of this
+    machine that cannot be mapped, ``"holds"`` when it is a folder that holds
+    some, else None. Each spelling is resolved once."""
     from kazma_core.store_registry import install_under, is_kazma_install_path
 
     answers: dict[str, str | None] = {}
@@ -618,7 +601,9 @@ def _path_classifier(workspace: Path | None):
         answer = None
         if 0 < len(text) <= 1024 and "\n" not in text and "\x00" not in text:
             candidate = _as_local_path(text, workspace)
-            if candidate is not None:
+            if candidate is _UNMAPPED:
+                answer = "code"
+            elif isinstance(candidate, Path):
                 if is_kazma_install_path(candidate):
                     answer = "code"
                 elif install_under(candidate) is not None:
@@ -629,9 +614,12 @@ def _path_classifier(workspace: Path | None):
     return classify
 
 
-def _code_names_install_path(code: str, workspace: Path | None) -> tuple[Path, str] | None:
-    """The first path in the install *code* does more than read, and what it
-    hands it to; None when it only reads them or names none
+def _code_names_install_path(
+    code: str, workspace: Path | None,
+) -> tuple[Path | str, str] | None:
+    """The first path in the install *code* does more than read (or, as its
+    text, a device or share of this machine that cannot be mapped), and what
+    it hands it to; None when it only reads them or names none
     (``safety/python_writes``: an install path may only reach a known
     reader). A snippet that does not parse (it cannot run) and writes has
     every quoted path read as written."""
@@ -643,27 +631,43 @@ def _code_names_install_path(code: str, workspace: Path | None) -> tuple[Path, s
     except (SyntaxError, ValueError, RecursionError):
         if not _WRITES.search(code or ""):
             return None
-        for token in _QUOTED.findall(code or ""):
-            if classify(token) == "code":
-                candidate = _as_local_path(token, workspace)
-                if candidate is not None:
-                    return candidate, "a write in a snippet that does not parse"
-        return None
-    if use is None:
-        return None
-    candidate = _as_local_path(use.path, workspace)
-    if candidate is None:
-        return None
-    return candidate, (f"{use.use} (line {use.line})" if use.line else use.use)
+        token = next((t for t in _QUOTED.findall(code or "") if classify(t) == "code"), None)
+        if token is None:
+            return None
+        found, why = token, "a write in a snippet that does not parse"
+    else:
+        if use is None:
+            return None
+        found = use.path
+        why = f"{use.use} (line {use.line})" if use.line else use.use
+    candidate = _as_local_path(found, workspace)
+    if candidate is _UNMAPPED:
+        return found, why
+    return (candidate, why) if isinstance(candidate, Path) else None
+
+
+def _unmapped_refusal(spelled: str, use: str) -> str:
+    """python_exec handed a device or share path of this machine that cannot
+    be mapped to a drive: it may be Kazma's install, so only a read runs."""
+    return (
+        f"python_exec would hand {spelled} to {use}. It is a device or share path of this "
+        "machine that Kazma cannot map to a drive, so it cannot tell whether it is Kazma's own "
+        "install; only reading through it is allowed. Name the file by its drive path "
+        "(C:\\...). Nothing was changed.\n"
+        f"كانت python_exec ستمرّر {spelled} إلى {use}. هذا مسار جهاز أو مشاركة على هذا الحاسوب "
+        "لا يستطيع Kazma ربطه بمحرّك أقراص، فلا يعرف إن كان تثبيت Kazma نفسه؛ لا يُسمح من خلاله "
+        "إلا بالقراءة. سمِّ الملف بمسار محرّك الأقراص (C:\\...). لم يتغيّر شيء."
+    )
 
 
 def python_exec_install_refusal(
     code: str, *, before_card: bool = False, chat: bool = True,
 ) -> str | None:
     """Why ``python_exec`` may not run *code* on the host: a path in the
-    install it does more than read (:func:`_code_names_install_path`).
-    None otherwise, a snippet that only reads included. Asked only where it
-    runs on the host; a container or E2B is its own boundary. Blocking."""
+    install it does more than read (:func:`_code_names_install_path`), or a
+    device or share of this machine it cannot map to a drive. None
+    otherwise, a snippet that only reads included. Asked only where it runs
+    on the host; a container or E2B is its own boundary. Blocking."""
     from kazma_core.safety.deployment_policy import policy_read_failures
 
     try:
@@ -677,6 +681,8 @@ def python_exec_install_refusal(
     if found is None:
         return None
     named, use = found
+    if not isinstance(named, Path):
+        return _unmapped_refusal(named, use)
     refused = install_refusal(named, door="python_exec", before_card=before_card, chat=chat,
                               tool="python_exec")
     if refused is None:

@@ -137,8 +137,17 @@ location rule, migration exporter, importer) — the bundle silently left
   data. The path is a literal or one made from literals by `+`, `/`, `%`,
   f-strings, `.format`, `.join`, `Path`, `os.path.join`, followed through
   names, containers, loops, comprehensions, the snippet's own functions and
-  their returns; absolute, `\\?\`, a local UNC share such as
-  `\\localhost\C$\...`, `~`, or relative to the workspace. Anything else is
+  their returns; absolute, `~`, relative to the workspace, or a device or
+  network spelling of this machine's file (`safety/local_paths`, H3:
+  `\\?\C:`, `\\.\C:`, a local volume by its GUID or
+  `GLOBALROOT\Device\HarddiskVolumeN`, the `\\?\UNC\` form, and a share of
+  this machine -- `C$`, `ADMIN$`, a share in the registry -- named by
+  `localhost`, its host name, its DNS suffix's name, any address of its own
+  interfaces, a loopback form such as `127.1`, or the
+  `-.ipv6-literal.net` form). A device or share of this machine that cannot
+  be mapped to a drive (a disk, a pipe, the network redirector, an unknown
+  share) may only be read; another machine's share is never resolved (that
+  would sign in to it). Anything else is
   refused: a writer, either end of a link, a call the check does not know,
   `open` under another name, an attribute or class member, a name the
   snippet defines itself (review of the follow-ups, H1: matching each known
@@ -174,7 +183,8 @@ location rule, migration exporter, importer) — the bundle silently left
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
   likewise). Not covered: a path a program builds at runtime on the host; a
-  share of this machine other than a drive's administrative one; an MCP tool
+  name that reaches this machine only through DNS or the hosts file (an
+  alias the check does not resolve, never contacting the network); an MCP tool
   whose path or write the MCP gate does not read as one
   (`mcp/manager._path_arguments`, `_mcp_path_mode`).
 - **Not covered:** a store named only by a variable (a command that builds
