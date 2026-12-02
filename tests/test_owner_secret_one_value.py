@@ -178,6 +178,43 @@ def test_any_other_name_keeps_a_copy_per_tenant_while_spaces_is_off(vault) -> No
     assert _values(vault, "note") == {None: "with-no-tenant"}
 
 
+def test_the_same_value_saved_again_settles_the_copies(vault) -> None:
+    """The settings store skips a value it reads back unchanged: a save of
+    July in a request read July from its own row and never wrote, leaving a
+    reader with no tenant on September (the review, 2026-12-02)."""
+    from kazma_core.config_store import _store_config_secret
+
+    _plant_split(vault, GITHUB)
+    with tenant_scope(OWNER_SPACE_ID):
+        assert vault.owners_copies_hold(GITHUB, "the-july-value") is False
+        assert _store_config_secret(vault, GITHUB, "the-july-value") is True
+        assert vault.owners_copies_hold(GITHUB, "the-july-value") is True
+        assert _store_config_secret(vault, GITHUB, "the-july-value") is False  # now nothing to write
+    assert _values(vault, GITHUB) == {None: "the-july-value", OWNER_SPACE_ID: "the-july-value"}
+    assert vault.copies_that_disagree() == []
+
+
+def test_control_as_before_the_same_value_saved_again_left_the_split(vault) -> None:
+    from kazma_core.config_store import _store_config_secret
+
+    _plant_split(vault, GITHUB)
+    with tenant_scope(OWNER_SPACE_ID), mock.patch.object(SecretVault, "owners_copies_hold",
+                                                          lambda self, name, value, tenant_id=None: True):
+        assert _store_config_secret(vault, GITHUB, "the-july-value") is False
+    assert _values(vault, GITHUB) == {None: "the-september-value", OWNER_SPACE_ID: "the-july-value"}
+
+
+def test_an_unchanged_value_of_any_other_name_is_still_not_rewritten(vault) -> None:
+    from kazma_core.config_store import _store_config_secret
+
+    vault.store("cfg:voice.tts.api_key", "with-no-tenant")
+    with tenant_scope(OWNER_SPACE_ID):
+        vault.store("cfg:voice.tts.api_key", "in-a-request")
+        assert _store_config_secret(vault, "cfg:voice.tts.api_key", "in-a-request") is False
+    with tenant_scope("alice"):  # another tenant's write has no twin to settle
+        assert vault.owners_copies_hold(GITHUB, "anything") is True
+
+
 # ── Spaces on: every name of the owner's space ──────────────────────────
 
 
@@ -213,6 +250,110 @@ def test_another_spaces_secret_has_no_twin(vault, monkeypatch) -> None:
     with bind_scope("space-b", "someone"):
         vault.store("note", "space-bs")
     assert _values(vault, "note") == {OWNER_SPACE_ID: "the-owners", "space-b": "space-bs"}
+
+
+@pytest.mark.parametrize("name", ["cfg:voice.tts.api_key", "cfg:backups.offsite.webdav.password"])
+def test_an_install_name_has_no_twin_whoever_writes_it(monkeypatch, name) -> None:
+    """``_owners_twin`` refuses the install's names itself: before, it named
+    the owner's space as the twin of a write with no tenant, and only
+    :meth:`SecretVault.store` routing them elsewhere first kept that unused."""
+    monkeypatch.setattr(scope, "_enforced", True)
+    assert vault_mod.secret_scope(name) == ("install", None)
+    for tenant in (None, OWNER_SPACE_ID, "space-b"):
+        assert vault_mod._owners_twin(name, tenant) is vault_mod._NO_TWIN
+
+
+def test_a_name_that_carries_its_space_has_no_twin(monkeypatch) -> None:
+    monkeypatch.setattr(scope, "_enforced", True)
+    for name in (f"space:{OWNER_SPACE_ID}:note", f"cfg:tenant.{OWNER_SPACE_ID}.connectors.x.api_key"):
+        assert vault_mod._owners_twin(name, None) is vault_mod._NO_TWIN
+
+
+def test_control_the_twin_rule_of_before_named_one_for_an_install_name(monkeypatch) -> None:
+    monkeypatch.setattr(scope, "_enforced", True)
+    name = "cfg:voice.tts.api_key"
+
+    def twin_before(name, tenant_id):
+        if vault_mod.is_install_scoped_secret(name) or vault_mod.secret_scope(name)[1] is not None:
+            return vault_mod._NO_TWIN
+        return OWNER_SPACE_ID if tenant_id is None else (None if tenant_id == OWNER_SPACE_ID else vault_mod._NO_TWIN)
+
+    assert twin_before(name, None) == OWNER_SPACE_ID
+
+
+# ── Gate: a write skipped for an unchanged value asks the owner's copy ──
+
+#: Comparisons of a value read back from the vault that need not ask
+#: ``owners_copies_hold``: (file, function, what the line before holds) -> why.
+UNCHANGED_SKIPS_DECLARED = {
+    ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "tenant_scope(None)"):
+        "a stand-in vault's install name: written with no tenant, one row, no twin",
+}
+
+_READ_BACK = re.compile(r"\.retrieve\([^)]*\)\s*(?:==|!=)")
+
+
+def _unchanged_skips(files: dict[str, str]) -> list[tuple[str, str, int, bool]]:
+    """``(file, function, line, asks)`` for every comparison of a value read
+    back from the vault; *asks* when the same statement asks
+    ``owners_copies_hold``."""
+    out = []
+    for rel, source in files.items():
+        for top in ast.walk(ast.parse(source)):
+            if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(top):
+                if not isinstance(node, (ast.If, ast.Return, ast.Assign)):
+                    continue
+                test = node.test if isinstance(node, ast.If) else node.value
+                text = ast.get_source_segment(source, test) or ""
+                if test is not None and _READ_BACK.search(text):
+                    out.append((rel, top.name, node.lineno, "owners_copies_hold" in text))
+    return out
+
+
+def _product_vault_readers() -> dict[str, str]:
+    files = {}
+    for folder in ("kazma-core", "kazma-ui", "kazma-gateway", "kazma-cli", "kazma-skills", "kazma-tui"):
+        for path in (REPO / folder).rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if _READ_BACK.search(text):
+                files[path.relative_to(REPO).as_posix()] = text
+    return files
+
+
+def _undeclared_skips(files: dict[str, str]) -> list[str]:
+    problems = []
+    for rel, function, line, asks in _unchanged_skips(files):
+        if asks:
+            continue
+        before = files[rel].splitlines()[line - 2] if line >= 2 else ""
+        if any(r == rel and f == function and marker in before for r, f, marker in UNCHANGED_SKIPS_DECLARED):
+            continue
+        problems.append(f"{rel}:{line} {function} skips a write it reads back unchanged without "
+                        "asking owners_copies_hold")
+    return problems
+
+
+def test_every_write_skipped_as_unchanged_asks_the_owners_copy() -> None:
+    files = _product_vault_readers()
+    assert _undeclared_skips(files) == []
+    found = {(rel, fn, asks) for rel, fn, _, asks in _unchanged_skips(files)}
+    assert ("kazma-core/kazma_core/config_store.py", "_store_config_secret", True) in found
+
+
+def test_control_a_planted_skip_that_does_not_ask_is_found() -> None:
+    planted = {"kazma-core/kazma_core/planted.py": (
+        "def save(vault, name, value):\n"
+        "    if vault.retrieve(name) == value:\n"
+        "        return False\n"
+        "    vault.store(name, value)\n"
+        "    return True\n")}
+    assert _undeclared_skips({**_product_vault_readers(), **planted}) == [
+        "kazma-core/kazma_core/planted.py:2 save skips a write it reads back unchanged without "
+        "asking owners_copies_hold"]
 
 
 # ── Gate: every writer of a secret row is declared ──────────────────────

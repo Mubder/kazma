@@ -47,7 +47,19 @@
     one** (`tests/test_owner_secret_one_value.py`, a planted writer as its
     control; the vault of before as each behaviour's control). A test that
     needs the old split plants it with that rule (`_owners_twin` patched to
-    `_NO_TWIN`): the data an install already holds.
+    `_NO_TWIN`): the data an install already holds. Only a space's name that
+    carries no space has a twin: `_owners_twin` refuses the install's names
+    itself, not trusting `store` and `delete` to route them away first. A
+    caller that skips writing a value it reads back unchanged also asks
+    `SecretVault.owners_copies_hold` (the settings store's
+    `_store_config_secret`: the same July token saved again never reached
+    `store`, so the copies stayed split); gate: every product comparison of
+    a value read back from the vault asks it or is declared. Two writes of
+    the same name at once (an X token refresh with Spaces off, or with no
+    tenant bound) are last-writer-wins across both rows: each is under the
+    vault's lock and in one transaction, both copies end on one of the two
+    fresh values, and no older value comes back. Accepted, not serialised
+    further.
   - Gates: `tests/test_vault_space_scope.py` (the old read as each control),
     `tests/_vault_space_cases.py`.
 - **A space's files live in its own folder (S1-19, 2026-11-19).** Guards
@@ -340,8 +352,10 @@
     force, `preconditions._module_answer`: S2-02, S2-11), no plain copy of the
     backup leaving the machine (`universal.plain_copy_configured`, N10: the
     offsite switch with a provider or remote to go to, or a provider -- the
-    switch alone is not a copy, `kazma.yaml` ships it on with neither; every
-    reader of the switch is declared in `tests/test_plain_copies_refused.py`), the
+    switch alone is not a copy, `kazma.yaml` ships it on with neither; the
+    universal backup's `_offsite_config()["enabled"]` is that answer too, so
+    no reader of the config gets the switch alone; every reader of the stored
+    switch is declared in `tests/test_plain_copies_refused.py`), the
     owner's API token for the deploy check (N15), a key per space
     (`space_keys.report`), and for the switch alone no account left by the
     older multi-user mode. A check that cannot be made is missing. A new

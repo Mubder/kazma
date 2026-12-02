@@ -147,7 +147,7 @@ def test_a_fresh_install_sends_no_plain_copy_and_says_so(offsite, tmp_path) -> N
 
     _shipped_offsite(offsite)
     assert universal._offsite_sync(tmp_path).get("skipped") == "no offsite provider configured"
-    assert universal._offsite_goes(universal._offsite_config()) is False  # the backup's progress line
+    assert universal._offsite_config()["enabled"] is False  # the backup's progress line
     assert universal.plain_copy_configured() is False
     assert {f.id: f.ok for f in preconditions.check()}["encrypted_copy"] is True
     assert "offsite" not in cloud_profile._backups()[1]
@@ -172,6 +172,47 @@ def test_the_switch_on_check_names_a_provider_set_with_the_copy_off(offsite) -> 
     offsite.set("backups.offsite.enabled", False, category="backups")
     found = {f.id: f for f in preconditions.check()}
     assert found["encrypted_copy"].ok is False
+
+
+def _copy_leaves() -> bool:
+    """The reader the review planted (2026-12-02): the universal backup's
+    config asked whether its copy leaves. Before, ``backups.offsite.enabled``
+    there was the switch alone; the backup's own progress line read it so."""
+    from kazma_core.backup import universal
+
+    return universal._offsite_config()["enabled"]
+
+
+def test_a_reader_of_the_offsite_config_gets_the_one_answer(offsite) -> None:
+    """Every reader of ``_offsite_config()["enabled"]`` gets "the copy goes":
+    shipped (on, nowhere to go) no; a remote set yes; switched off no."""
+    from kazma_core.backup import universal
+
+    _shipped_offsite(offsite)
+    assert _copy_leaves() is False
+    assert universal._offsite_sync(Path("unused")) == {"skipped": "no offsite provider configured"}
+    offsite.set("backups.offsite.rclone_remote", "remote:kazma", category="backups")
+    assert _copy_leaves() is True
+    offsite.set("backups.offsite.enabled", False, category="backups")
+    assert _copy_leaves() is False
+    assert universal._offsite_sync(Path("unused")) == {"skipped": "offsite sync disabled"}
+
+
+def test_control_the_config_of_before_told_the_planted_reader_a_copy_left(offsite, monkeypatch) -> None:
+    """The config of before (``enabled`` the switch alone) on the shipped
+    settings: the planted reader says a copy leaves, nothing can."""
+    from kazma_core.backup import universal
+
+    def config_before() -> dict:
+        provider = str(offsite.get("backups.offsite.provider") or "").strip()
+        remote = str(offsite.get("backups.offsite.rclone_remote") or "").strip()
+        enabled = offsite.get("backups.offsite.enabled")
+        return {"enabled": bool(enabled) if enabled is not None else bool(provider or remote),
+                "provider": provider, "rclone_remote": remote, "keep": 7}
+
+    _shipped_offsite(offsite)
+    monkeypatch.setattr(universal, "_offsite_config", config_before)
+    assert _copy_leaves() is True
 
 
 # ── Gate: every plain upload asks the rule first ──────────────────────────
@@ -237,11 +278,9 @@ def _product_files() -> dict[str, str]:
 #: true: the switch alone is not a copy (shipped on with nowhere to go).
 SWITCH_READERS = {
     ("kazma-core/kazma_core/backup/universal.py", "_offsite_config"):
-        "the config; what is sent is decided with a target too (_offsite_goes, _offsite_sync)",
+        "its ``enabled`` is the switch AND a provider or remote: every reader of the config gets that",
     ("kazma-core/kazma_core/backup/universal.py", "plain_copy_configured"):
         "the one answer: the switch AND a provider or remote, or a provider (the WAL copy)",
-    ("kazma-core/kazma_core/backup/cloud_sync.py", "_offsite_enabled"):
-        "called by nothing; a new caller is a new reader to declare here",
     ("kazma-ui/kazma_ui/settings.py", "api_get_offsite_config"):
         "Settings -> Backup shows the switch as stored; it says nothing about a copy",
 }

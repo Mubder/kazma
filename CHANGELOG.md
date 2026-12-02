@@ -11,12 +11,16 @@
   secret of the owner's space, so saving a token after the switch no longer
   splits what `kazma spaces migrate` settled and refuses the next person.
   Other secrets with Spaces off keep a copy per tenant, as before. Copies
-  already split are settled by `kazma spaces migrate`.
+  already split are settled by `kazma spaces migrate`. Saving the same
+  token again through Settings, which used to be skipped as unchanged, now
+  also settles the two copies.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every
   fresh install, and the cloud profile said a backup copy left the machine.
-  A plain copy now counts only when it has somewhere to go.
+  A plain copy now counts only when it has somewhere to go. The backup's
+  own offsite settings give the same answer, so a fresh install's backup
+  skips the upload with "no offsite provider configured".
 
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 

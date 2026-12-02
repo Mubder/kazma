@@ -341,7 +341,10 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     :data:`kazma_core.security.vault.INSTALL_SCOPED_SECRETS`), so those
     names are stored at install scope whatever tenant the request carries.
     Every other name keeps the caller's tenant, as before. Unchanged values
-    are not rewritten.
+    are not rewritten -- unless the owner's other copy of the secret holds
+    another value (:meth:`SecretVault.owners_copies_hold`): the write gives
+    it this one, so the same value saved again settles the two copies
+    (Spaces S1-33's review, 2026-12-02).
     """
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
@@ -356,7 +359,8 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
                 return False
             vault.store(vname, value, category="config")
         return True
-    if vault.retrieve(vname) == value:
+    if vault.retrieve(vname) == value and (
+            not isinstance(vault, SecretVault) or vault.owners_copies_hold(vname, value)):
         return False
     vault.store(vname, value, category="config")
     return True

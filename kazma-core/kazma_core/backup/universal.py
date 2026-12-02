@@ -108,6 +108,13 @@ def _offsite_config() -> dict[str, Any]:
     (kept for backward compatibility — if only rclone_remote is set, rclone
     is used as before), and ``backups.offsite.keep`` (how many offsite copies
     to keep, :func:`offsite_keep`).
+
+    ``enabled`` is the one answer to "does the universal backup's copy leave
+    the machine": the switch on (unset: on) AND somewhere to go, a native
+    provider or an rclone remote. The switch alone is not a copy:
+    ``kazma.yaml`` ships it on with neither, and a reader of the switch alone
+    said a fresh install sent a copy away (2026-12-02). No reader of this
+    config can get the switch-alone answer.
     """
     cfg: dict[str, Any] = {
         "enabled": False, "provider": "", "rclone_remote": "", "keep": DEFAULT_OFFSITE_KEEP,
@@ -119,23 +126,12 @@ def _offsite_config() -> dict[str, Any]:
         cfg["provider"] = str(store.get("backups.offsite.provider") or "").strip()
         cfg["rclone_remote"] = str(store.get("backups.offsite.rclone_remote") or "").strip()
         enabled = store.get("backups.offsite.enabled")
-        cfg["enabled"] = (
-            bool(enabled)
-            if enabled is not None
-            else bool(cfg["provider"] or cfg["rclone_remote"])
-        )
+        switched_on = bool(enabled) if enabled is not None else True
+        cfg["enabled"] = switched_on and bool(cfg["provider"] or cfg["rclone_remote"])
         cfg["keep"] = offsite_keep(store.get(OFFSITE_KEEP_KEY))
     except Exception:
         logger.debug("[universal-backup] offsite config read failed", exc_info=True)
     return cfg
-
-
-def _offsite_goes(cfg: dict[str, Any]) -> bool:
-    """Whether the universal backup's offsite copy leaves the machine with
-    *cfg* (:func:`_offsite_config`): switched on and somewhere to go -- a
-    native provider or an rclone remote. The switch alone sends nothing
-    (``kazma.yaml`` ships it on with neither)."""
-    return bool(cfg["enabled"]) and bool(cfg["provider"] or cfg["rclone_remote"])
 
 
 #: The setting that says how many offsite copies Kazma keeps.
@@ -635,7 +631,8 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
 
     cfg = _offsite_config()
     if not cfg["enabled"]:
-        return {"skipped": "offsite sync disabled"}
+        nowhere = not (cfg["provider"] or cfg["rclone_remote"])
+        return {"skipped": "no offsite provider configured" if nowhere else "offsite sync disabled"}
     refused = _plain_copy_refused()
     if refused:
         logger.warning("[universal-backup] %s", refused)
@@ -1633,7 +1630,7 @@ def perform_universal_backup(
     # placeholder offsite entry) so the archive contains it; the local
     # manifest is then rewritten with the real cloud result, which the UI
     # reads to badge backups as ☁ Cloud.
-    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_goes(_offsite_config())
+    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_config()["enabled"]
                   else "Skipping offsite…")
     elapsed = round(time.time() - started, 1)
     # Complete means every database AND every file landed (audit 2026-10-26

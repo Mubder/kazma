@@ -356,8 +356,13 @@ def _owners_twin(name: str, tenant_id: str | None) -> str | None | _NoTwin:
     * While it is not, the owner's connected accounts only (the GitHub
       sign-in and the X account, :data:`_SPACE_ACCOUNT_SETTINGS`): one
       account, one token. Any other name keeps a copy per tenant, as before.
+
+    Only a space's secret that names no space has a twin: an install's name
+    (one row, or every row one value) and a name that carries its space are
+    refused here, not left to the callers routing them elsewhere first.
     """
-    if is_install_scoped_secret(name) or secret_scope(name)[1] is not None:
+    kind, named = secret_scope(name)
+    if kind != "space" or named is not None or is_install_scoped_secret(name):
         return _NO_TWIN
     if not _enforced() and not name.startswith(_SPACE_ACCOUNT_SETTINGS):
         return _NO_TWIN
@@ -1036,18 +1041,9 @@ class SecretVault:
         stray copy is what ``retrieve`` hands a caller that has a tenant.
         """
         refuse_write("vault", name)
-        if _enforced():
-            kind, _named = secret_scope(name)
-            if kind == "install" or is_install_scoped_secret(name):
-                # (A name kept as one row -- space:<id>:..., the owner's
-                # mail -- is still its space's: the caller must be in it.)
-                self._space_for_write(name, tenant_id)
-                return self._write_install_scoped(name, value, category, metadata)[1]
-            tid: str | None = self._space_for_write(name, tenant_id)
-        elif is_install_scoped_secret(name):
+        install_wide, tid = self._write_target(name, tenant_id)
+        if install_wide:
             return self._write_install_scoped(name, value, category, metadata)[1]
-        else:
-            tid = self._tenant_filter(tenant_id)
         now = datetime.now(UTC).isoformat()
         sid = _secrets.token_hex(16)
         twin = _owners_twin(name, tid)
@@ -1081,6 +1077,55 @@ class SecretVault:
             logger.info("[Vault] '%s': the owner's other copy (%s) now holds the value written: one value per "
                         "secret (Spaces S1-33)", name, twin or "global")
         return sid
+
+    def _write_target(self, name: str, tenant_id: str | None) -> tuple[bool, str | None]:
+        """Where :meth:`store` writes *name*: ``(True, None)`` for the
+        install's one value (:meth:`_write_install_scoped`), else
+        ``(False, <the row's tenant>)``. Raises as the write does
+        (``NoSpaceBound``, :class:`VaultScopeError`)."""
+        if _enforced():
+            kind, _named = secret_scope(name)
+            if kind == "install" or is_install_scoped_secret(name):
+                # (A name kept as one row -- space:<id>:..., the owner's
+                # mail -- is still its space's: the caller must be in it.)
+                self._space_for_write(name, tenant_id)
+                return True, None
+            return False, self._space_for_write(name, tenant_id)
+        if is_install_scoped_secret(name):
+            return True, None
+        return False, self._tenant_filter(tenant_id)
+
+    def owners_copies_hold(self, name: str, value: str, tenant_id: str | None = None) -> bool:
+        """Whether a write of *value* to *name* by the calling work would
+        leave the owner's other copy (:func:`_owners_twin`) as it is: it is
+        not there, or holds *value* already. A caller that skips writing a
+        value it reads back unchanged asks this too
+        (``config_store._store_config_secret``): the same value saved again
+        never reached :meth:`store`, so the copies stayed split (the S1-33
+        review, 2026-12-02). A write the vault would refuse is not this
+        check's to answer: True, and the write itself raises."""
+        from cryptography.exceptions import InvalidTag
+
+        from kazma_core.spaces.scope import NoSpaceBound
+
+        try:
+            install_wide, tid = self._write_target(name, tenant_id)
+        except (NoSpaceBound, VaultScopeError):
+            return True
+        twin = _NO_TWIN if install_wide else _owners_twin(name, tid)
+        if twin is _NO_TWIN:
+            return True
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE name = ? AND "
+                "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')", (name, twin)).fetchall()
+            for row in rows:
+                try:
+                    if self._open_row(row) != value:
+                        return False
+                except (InvalidTag, ValueError):  # a copy that does not open takes the value
+                    return False
+        return True
 
     def _give_twin(self, name: str, value: str, twin: str | None, now: str) -> bool:
         """Give the owner's other copy of *name* (the row under *twin*,
