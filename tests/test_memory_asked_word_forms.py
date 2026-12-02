@@ -18,6 +18,15 @@ a word whose ending is its own keep their last letter. One way only: read
 the other way too, a memory's "سيارتي" (its speaker's car) met "شنو سيارة
 عمر؟" in a shared space, and precision fell on the locked sets (measured).
 
+The preposition is "ل" alone, by ``query_terms.without_prefix``'s one rule
+(the stage 2 reviews): "ب" made other words ("بنبات", we will stay the night,
+read as "نبات", a plant), and "ل" before three letters did too ("لطيف",
+kind, read as "طيف", a spectre); four letters are counted on the word
+without its "my" ("لحافي", my quilt, is never "حافي", barefoot), and a name
+of the space is only itself. Measured 2026-12-02: "ل" earns one MSA question
+of the parallel set ("لمتحف"), which the rule keeps; the locked sets read the
+same without it.
+
 The class: every product call of ``coverage`` passes the question as written
 (read from the git-listed source), or passes ``asked=""`` in a file declared
 below with its measured reason -- the fact lane, whose "my" is read by its
@@ -109,6 +118,74 @@ def test_negative_control_b_read_as_a_preposition_makes_other_words(monkeypatch)
         query_terms._asked_forms.cache_clear()
 
 
+#: (question, its word, what the word is not, a memory that holds only that):
+#: "ل" leaves four letters or more, counted on the word without its "my"
+#: (the stage 2 third review's M2).
+NOT_TO = [
+    ("وين اجتماع اللجنة؟", "لجنه", "جنه", "في الجنه نعيم."),  # the committee, not paradise
+    ("كم لقمة أكلت؟", "لقمه", "قمه", "شفت قمه الجبل."),  # a bite, not a summit
+    ("هو لطيف؟", "لطيف", "طيف", "شفت طيف في الليل."),  # kind, not a spectre
+    ("وين لحافي؟", "لحافي", "حافي", "مشيت حافي على الرمل."),  # my quilt, not barefoot
+    ("وين لبنى؟", "لبني", "بني", "البيت بني من الطين."),  # a name, not "built"
+]
+
+
+@pytest.mark.parametrize(("question", "word", "not_a_form", "memory"), NOT_TO)
+def test_a_preposition_leaves_four_letters(question, word, not_a_form, memory):
+    assert word in content_terms(question)
+    assert not_a_form not in _asked_forms(question).get(word, frozenset())
+    assert coverage([word], memory, asked=question) == 0.0
+
+
+def test_negative_control_three_letters_left_make_other_words(monkeypatch):
+    """The rule of 4f6886997: "ل" before three letters, counted on the word
+    as written."""
+    from kazma_core.memory import query_terms
+
+    monkeypatch.setattr(query_terms, "PREFIX_LEAVES", 3)
+    query_terms._asked_forms.cache_clear()
+    try:
+        made = [(q, w) for q, w, other, memory in NOT_TO if other in query_terms._asked_forms(q).get(w, ())]
+        assert len(made) >= 4, made
+        assert query_terms.coverage(["لطيف"], "شفت طيف في الليل.", asked="هو لطيف؟") == 1.0
+    finally:
+        query_terms._asked_forms.cache_clear()
+
+
+def test_a_members_name_is_only_itself():
+    """"لطيفة" leaves four letters after "ل": it is a name in the space, and no
+    preposition comes off it (the third review's M2)."""
+    names = frozenset({"Latifa", "لطيفة"})  # as written: speakers.Room.all_names
+    assert _asked_forms("وين لطيفة؟") == {"لطيفه": frozenset({"طيفه"})}  # a stranger's: the rule alone
+    assert _asked_forms("وين لطيفة؟", names) == {}
+    assert coverage(["لطيفه"], "طيفه بعيد", asked="وين لطيفة؟") == 1.0
+    assert coverage(["لطيفه"], "طيفه بعيد", asked="وين لطيفة؟", names=names) == 0.0
+
+
+def test_recall_reads_the_spaces_names_for_the_question(monkeypatch):
+    """recall() hands the space's people's names to every question-side
+    reading of its words (``recall._asked_names``)."""
+    from kazma_core.memory import recall, speakers
+
+    class Read(Exception):
+        """Stops the recall once its names are read."""
+
+    room = speakers.Room(space="s", shared=True,
+                         members={"m1": speakers.Member(account="m1", name="Latifa", called=("لطيفة",))})
+    monkeypatch.setattr(speakers, "room", lambda tenant_id: room)
+    seen: list[frozenset[str]] = []
+
+    def captured(query, **kwargs):
+        seen.append(recall._asked_names())
+        raise Read
+
+    monkeypatch.setattr(recall, "_recall", captured)
+    with pytest.raises(Read):
+        recall.recall("وين لطيفة؟", tenant_id="s", asker="m1")
+    assert seen == [frozenset({"Latifa", "لطيفة"})]
+    assert recall._asked_names() == frozenset()
+
+
 @pytest.mark.parametrize(("english", "msa"), [
     ("Can you remind me what you suggested?", "هل يمكنك أن تذكرني بما اقترحته؟"),
     ("How many tanks do I have?", "كم حوض لدي؟"),
@@ -158,6 +235,32 @@ def test_every_coverage_call_passes_the_question_as_written() -> None:
     assert seen >= 5, "the gate reads no call of coverage: is the source where it looks?"
     assert not found, f"coverage called without the question as written (asked=), or asked='' undeclared: {found}"
     assert set(DECLARED) == blank, "declared, and no asked='' there any more"
+
+
+#: The files that know the space's people: every call of theirs that reads
+#: the question as written passes its names too (the third review's M2).
+KNOWS_THE_PEOPLE = ("kazma-core/kazma_core/memory/recall.py",)
+
+
+def _unnamed(source: str) -> list[int]:
+    """Lines of *source* that call ``coverage`` with the question as written
+    (``asked=`` and not blank) and no ``names=``."""
+    blank = {line for line, why in calls_without(source, _MODULE, "coverage", "asked")}
+    return sorted({line for line, _why in calls_without(source, _MODULE, "coverage", "names")} - blank)
+
+
+def test_every_question_read_in_a_space_passes_its_names() -> None:
+    found = {rel: _unnamed((ROOT / rel).read_text(encoding="utf-8")) for rel in KNOWS_THE_PEOPLE}
+    assert all("coverage(" in (ROOT / rel).read_text(encoding="utf-8") for rel in KNOWS_THE_PEOPLE)
+    assert not any(found.values()), f"a question's words read with no names (names=): {found}"
+
+
+def test_negative_control_the_names_gate_sees_a_question_without_names() -> None:
+    planted = ("from kazma_core.memory.query_terms import coverage\n"
+               "a = coverage(terms, text, asked=query)\n"
+               "b = coverage(terms, text, asked='')\n"
+               "c = coverage(terms, text, asked=query, names=people)\n")
+    assert _unnamed(planted) == [2]
 
 
 @pytest.mark.parametrize("planted", [

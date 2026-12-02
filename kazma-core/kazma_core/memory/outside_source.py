@@ -164,40 +164,25 @@ def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
     return sum(1 for word in wanted if word in present) / len(wanted)
 
 
-#: The one-letter Arabic prefixes a place or a workplace is written after --
-#: by or in, for or to: "ساكن بدبي", "رحت لدبي", "أشتغل بأرامكو". Set aside
-#: before a word of :data:`_AFTER_SHORT` letters or more.
-_SHORT_PREFIXES = frozenset("بل")
-#: The prefixes "and", "like" and "so": set aside only before a word of
-#: :data:`_AFTER_LONG` letters or more ("وبالرياض", "كمهندس"), because names
-#: begin with them and leave a short word behind: "كريم" is not "ريم",
-#: "كمال" not "مال", "فيصل" not "يصل", "وسام" not "سام", "وجدي" not "جدي",
-#: "وهبة" not "هبة" (the poisoning fix's review, 2026-12-01: a user's word
-#: held an outside value that was its own tail).
+#: The one-letter Arabic prefixes a user's word may carry -- by or in, for
+#: or to, and, like, so: "أشتغل بأرامكو", "رحت للرياض", "وبالرياض", "كمهندس".
+#: Set aside by ``query_terms.without_prefix``'s one rule: four letters or
+#: more left, a known name never. Names begin with them and leave a short
+#: word behind ("كريم" is not "ريم", "وسام" not "سام", the poisoning fix's
+#: review), and so do words ("بكرة", tomorrow, is not "كرة", a ball; "لحية",
+#: a beard, not "حية", a snake: the stage 2 third review's Low): a user's
+#: word held an outside value that was its own tail, and the value was
+#: filed as the user's.
 #:
 #: A deliberate exception to §57's parity, security first (the main
-#: session's decision on the stage 2 re-review, 2026-12-02): "and" before a
-#: value of three letters is not set aside, so "سكنت الكويت وقطر" does not
-#: hold "قطر" where "I lived in Kuwait and Qatar" holds "Qatar". On a turn
-#: that read outside text, that fact of the user's is then not filed as
-#: theirs (the turn itself is kept and recalled). Setting و aside there let
-#: a personal space, which knows only its owner's name, file a planted
-#: "سام" beside "صديقي وسام". Reversible if the owner wants recall over
-#: safety; ``tests/test_paired_languages.py`` asserts both outcomes.
-_LONG_PREFIXES = frozenset("وكف")
-_AFTER_SHORT = 3
-_AFTER_LONG = 4
-
-
-def _after_prefix(word: str) -> str:
-    """*word* without its first letter when that letter is a prefix this
-    word is long enough to carry, else ""."""
-    rest = word[1:]
-    if word[:1] in _SHORT_PREFIXES and len(rest) >= _AFTER_SHORT:
-        return rest
-    if word[:1] in _LONG_PREFIXES and len(rest) >= _AFTER_LONG:
-        return rest
-    return ""
+#: session's decisions on the stage 2 re-review and third review,
+#: 2026-12-02): a prefix before a value of three letters is not set aside,
+#: so "ساكن بدبي" does not hold "دبي", nor "سكنت الكويت وقطر" "قطر", where "I
+#: live in Dubai" holds "Dubai". On a turn that read outside text, that fact
+#: of the user's is then not filed as theirs (the turn itself is kept and
+#: recalled). Reversible if the owner wants recall over safety;
+#: ``tests/test_paired_languages.py`` asserts both outcomes.
+_PREFIXES = frozenset("بلوكف")
 
 
 def _name_words(names: object) -> frozenset[str]:
@@ -210,22 +195,26 @@ def _name_words(names: object) -> frozenset[str]:
 
 def _word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """*word* as the user wrote it, and without a one-letter prefix it is
-    long enough to carry (:func:`_after_prefix`; two for "و" and another:
-    "وبدبي"). The word itself is always a form, so a name that starts with
-    one of the letters ("بدر", "لمى", "كريم") still matches itself. A form
-    that is a known name (*names*, :func:`_name_words`) is the last one, at
-    every step: a member called "وسام" never holds "سام", and "وبسام" (and
-    Bassam) is "بسام", never "سام" (the stage 2 re-review's M1). Only the
-    user's side is read this way: a value is compared as it was filed.
+    long enough to carry (``query_terms.without_prefix``; two for "و" and
+    another: "وبالرياض"). The word itself is always a form, so a name that
+    starts with one of the letters ("بدر", "لمى", "كريم") still matches
+    itself. A form that is a known name (*names*, :func:`_name_words`) is
+    the last one, at every step: a member called "وسام" never holds "سام",
+    and "وبدرية" (and Badriya) is "بدرية", never "درية" (the stage 2
+    re-review's M1). Only the user's side is read this way: a value is
+    compared as it was filed.
 
-    What it still cannot tell apart, with no name known: a short name after
-    "ب" or "ل" ("بسام" holds "سام", "لميس" holds "ميس"). Telling them apart
+    What it still cannot tell apart, with no name known: a stranger's name,
+    or a word, that leaves four letters after its prefix ("بدرية" holds
+    "درية", "بطاقة" -- a card -- holds "طاقة", energy). Telling them apart
     needs to know the word; the space's own names are known, a stranger's
     are not."""
+    from kazma_core.memory.query_terms import without_prefix
+
     forms = [word]
-    while forms[-1] not in names and len(forms) < 3:
+    while len(forms) < 3:
         last = forms[-1]
-        rest = _after_prefix(last)
+        rest = without_prefix(last, _PREFIXES, names)
         # A second prefix only after "و" ("وبدبي"), and never "و" twice.
         if not rest or (len(forms) == 2 and (word[0] != "و" or last[0] == "و")):
             break

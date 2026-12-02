@@ -23,12 +23,13 @@ from __future__ import annotations
 import functools
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from types import MappingProxyType
 
 from kazma_core.documents.arabic import fold_for_search
 
-__all__ = ["content_terms", "coverage", "mentions", "normalised_word", "search_terms", "word_term"]
+__all__ = ["PREFIX_LEAVES", "content_terms", "coverage", "mentions", "normalised_word", "search_terms", "without_prefix",
+           "word_term"]
 
 #: A word: letters and digits, hyphen-joined ("wi-fi", "zx4-91q") -- an
 #: underscore separates, as it does in the full-text index, so a slug like
@@ -221,6 +222,7 @@ def coverage(
     docs: int = 0,
     digits: bool = False,
     asked: str = "",
+    names: Collection[str] = (),
 ) -> float:
     """The share of *question_terms* that *text* contains, weighted by rarity.
 
@@ -235,6 +237,8 @@ def coverage(
     only: a memory's "سيارتي" is its speaker's car, which in a shared space is
     not the asker's. Read the other way too, it showed another member's car
     for "شنو سيارة عمر؟" and lost precision on the locked sets (measured).
+    *names*: the space's people's names as written (``speakers.Room
+    .all_names``), which no preposition comes off.
     """
     terms = list(question_terms)
     if not terms:
@@ -247,42 +251,73 @@ def coverage(
         return math.log((docs + 1) / (doc_freq.get(term, 0) + 1)) + 1.0
 
     total = sum(weight(t) for t in terms)
-    forms = _asked_forms(asked) if asked else {}
+    forms = _asked_forms(asked, frozenset(names)) if asked else {}
     held = (t for t in terms if t in present or not present.isdisjoint(forms.get(t, ())))
     return sum(weight(t) for t in held) / total if total else 0.0
 
 
+#: The fewest letters a one-letter Arabic prefix must leave for it to be set
+#: aside -- one rule for every reader that compares what is left with another
+#: word (:func:`without_prefix`). Three were too few: "لطيف" (kind) is no
+#: "طيف" (a spectre), "اللجنة" no "جنه", "لقمة" no "قمه", "بكرة" (tomorrow) no
+#: "كرة" (a ball), "لحية" (a beard) no "حية" (a snake) (the stage 2 third
+#: review's M2 and its Low). "لمتحف" is still "متحف"; "بدبي" no longer holds
+#: "دبي" (``outside_source``: a deliberate exception to §57's parity).
+PREFIX_LEAVES = 4
+
+
+def without_prefix(word: str, prefixes: Collection[str], names: Collection[str] = frozenset()) -> str:
+    """*word* (folded) without its first letter when that letter is one of
+    *prefixes* and :data:`PREFIX_LEAVES` letters or more are left; "" when it
+    is not, and for a word that is one of *names* (the space's people's
+    names: "لطيفة" is only Latifa, never "طيفه"). The one rule for a
+    one-letter Arabic prefix (§35): a question's forms here
+    (:func:`_asked_forms`), the user's own words beside outside text
+    (``outside_source``); ``tests/test_memory_prefix_rule.py`` finds every
+    reader of one."""
+    if not word or word in names or word[0] not in prefixes or len(word) - 1 < PREFIX_LEAVES:
+        return ""
+    return word[1:]
+
+
 #: The one-letter preposition a question's Arabic word may be written with
-#: -- "to": "لمتحف" is "متحف" (C3, 2026-12-02). The article's forms are
-#: ``normalised_word``'s; a word that begins with و or ك is as often its own
-#: ("وصفة", "كتاب"), and so is one that begins with ب: Gulf Arabic's future
-#: "بنبات" (we will stay the night) is no "نبات" (a plant) -- in the replay
-#: "وين بنبات ليلة العرس؟" brought a turn about plants and lost the henna
-#: night's (the stage 2 second review's M2) -- and "بكرة" (tomorrow) no
-#: "كره" (hatred), "بشرتي" (my skin) no "شره" (greed). Measured without ب:
-#: the parallel set and both locked sets read exactly as with it.
+#: -- "to": "لمتحف" is "متحف" (C3, 2026-12-02; the one MSA question of the
+#: parallel set it earns, measured 2026-12-02 -- the locked sets read the
+#: same without it). The article's forms are ``normalised_word``'s; a word
+#: that begins with و or ك is as often its own ("وصفة", "كتاب"), and so is
+#: one that begins with ب: Gulf Arabic's future "بنبات" (we will stay the
+#: night) is no "نبات" (a plant) -- in the replay "وين بنبات ليلة العرس؟"
+#: brought a turn about plants and lost the henna night's (the stage 2
+#: second review's M2). Measured without ب: every set read exactly as with it.
 _ASKED_PREPOSITIONS = frozenset("ل")
 
 
 @functools.lru_cache(maxsize=256)
-def _asked_forms(question: str) -> Mapping[str, frozenset[str]]:
+def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[str, frozenset[str]]:
     """Each Arabic content word of *question* (as it was written) and what else
-    a memory may say it as: without the one-letter preposition before it
-    (:data:`_ASKED_PREPOSITIONS`, three letters or more left), and without
-    the ending "my" -- "كلبي" is "كلب", "أطروحتي" is "أطروحة" -- by
-    ``word_search``'s rule, the one that reads "my" (a name and a word whose
-    ending is its own keep it: "سامي", "عادي"; "مستشفى" ends in no "my").
-    :func:`coverage` reads it for the question's side only (C3)."""
+    a memory may say it as: without the ending "my" -- "كلبي" is "كلب",
+    "أطروحتي" is "أطروحة" -- by ``word_search``'s rule, the one that reads
+    "my" (a name and a word whose ending is its own keep it: "سامي", "عادي";
+    "مستشفى" ends in no "my"), and without the one-letter preposition before
+    it (:data:`_ASKED_PREPOSITIONS`) by :func:`without_prefix`'s rule,
+    counted on the word without its "my": "لحافي" (my quilt) is "لحاف",
+    which leaves three letters, never "حافي" (barefoot). *names*: the
+    space's people's names as written, read as a question's words are -- a
+    name is only itself. :func:`coverage` reads it for the question's side
+    only (C3)."""
     from kazma_core.memory.word_search import _forms as without_my
     from kazma_core.memory.word_search import _unmarked
 
+    names = frozenset(term for name in names for term in content_terms(name))
     out: dict[str, frozenset[str]] = {}
     for written in _TOKEN.findall(_unmarked(question or "")):
         for term in content_terms(written):
             if term.isascii():
                 continue
-            forms = set(without_my(written, term))
-            if term[0] in _ASKED_PREPOSITIONS and len(term) >= 4 and content_terms(term[1:]):
+            mine = without_my(written, term)
+            forms = set(mine)
+            rest = without_prefix(min(mine, key=len), _ASKED_PREPOSITIONS, names) if term not in names else ""
+            if rest and content_terms(term[1:]):
                 forms.update(without_my(written[1:], term[1:]))
             forms.discard(term)
             if forms:

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -228,11 +229,32 @@ NOT_HER_WORDS = [
 #: Each pair the same question (the stage 2 second review's M2, §57).
 NOT_SAYING = [
     "Does Layla share the rent?", "هل تشارك ليلى الإيجار؟",
-    "Did Omar write the report?", "هل كتب عمر التقرير؟", "ايش كتبت سارة عن الرحلة؟",
+    "Did Omar write the report?", "هل كتب عمر التقرير؟",
+    "What did Sara write about the trip?", "ايش كتبت سارة عن الرحلة؟",
     "Did Layla reply to the landlord?", "هل ردت ليلى على المالك؟",
     "Did Omar ask for a raise?", "هل سأل عمر عن زيادة؟",
     "Did I ask Omar about the trip?", "سألت عمر عن الرحلة؟",
     "Did I mention Layla?", "ذكرت ليلى؟",
+]
+#: A word of saying whose speaker is "they" or "you": the member named is
+#: what was said, not who said it (the stage 2 third review's M1). Pairs.
+THEY_OR_YOU = [
+    "They told me Omar got married?", "قالوا لي عمر تزوج؟",
+    "What did they say about Omar?", "عمر شنو قالوا عنه؟",
+    "Do they say Layla is travelling?", "يقولون ليلى مسافرة؟",
+    "Are you saying Layla is coming tomorrow?", "تقول ليلى جاية بكرة؟",
+    "Are you telling me Sara is back?", "تحكي سارة رجعت؟",
+]
+#: The member spoken to, not the speaker (the third review's M1). Pairs.
+SPOKEN_TO = [
+    "Omar, say hi to Layla", "عمر، قل مرحبا لليلى",
+    "Layla, what did your mother say?", "ليلى، شنو قالت أمك؟",
+    "Hey Layla what did your mother say?", "يا ليلى شنو قالت أمك؟",
+]
+#: A form that is also "you", with the member's name before it: her words.
+NAME_FIRST = [
+    "Does Layla say she is coming tomorrow?", "ليلى تقول إنها جاية بكرة؟",
+    "What does Sara tell about the trip?", "سارة شنو تحكي عن الرحلة؟",
 ]
 
 
@@ -253,11 +275,31 @@ def _names() -> set[str]:
     # The second review's M2: a verb that as often does something else, and
     # an Arabic form that is also "I", are no one's words in either language.
     *((question, False) for question in NOT_SAYING),
+    # The third review's M1: "they" and "you" said it, or the member is the
+    # one spoken to; a form that is also "you" with her name before it.
+    *((question, False) for question in THEY_OR_YOU),
+    *((question, False) for question in SPOKEN_TO),
+    *((question, True) for question in NAME_FIRST),
 ])
 def test_a_question_that_asks_what_someone_said(question, said):
     from kazma_core.memory.question_shape import asks_what_someone_said
 
     assert asks_what_someone_said(question, _names()) is said
+
+
+def test_negative_control_every_form_either_side_of_the_name_reads_their_words_as_hers(monkeypatch):
+    """The rule of 4f6886997: "they" and "you" forms of saying, either side
+    of the name, and no clause or calling read."""
+    from kazma_core.memory import question_shape
+
+    monkeypatch.setattr(question_shape, "_SAID_WORDS", question_shape._SAID_WORDS + " قالو قالوا يقولون")
+    monkeypatch.setattr(question_shape, "_SAID_NAME_FIRST_WORDS", "")
+    monkeypatch.setattr(question_shape, "_CLAUSE_END", re.compile(r"(?!)"))
+    monkeypatch.setattr(question_shape, "_CALLING_AR", "nothing")
+    monkeypatch.setattr(question_shape, "_SAID", None)
+    arabic = [q for q in [*THEY_OR_YOU, *SPOKEN_TO] if not q.isascii() and "قل مرحبا" not in q]
+    assert all(question_shape.asks_what_someone_said(q, _names()) for q in arabic), arabic
+    assert question_shape.asks_what_someone_said("Omar, say hi to Layla", _names())
 
 
 def test_negative_control_any_word_of_saying_reads_every_question_as_her_words():

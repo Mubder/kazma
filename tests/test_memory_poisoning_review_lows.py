@@ -4,11 +4,12 @@
 * **A name never holds its own tail.** Setting aside a one-letter Arabic
   prefix on the user's side let a user's word minus its first letter hold an
   outside value: "كريم" held ريم, "وسام" held سام, so a planted name was
-  filed as the user's own. ``ب``/``ل`` (where a place or a workplace is
-  written: "بدبي", "لدبي") are set aside before a word of three letters or
-  more; ``و``/``ك``/``ف``, which join any word, only before four or more.
-  Both comparisons of ``users_words_hold`` (written alike, and the share of
-  content words) are checked, with the old rule as the negative control.
+  filed as the user's own. Every prefix is set aside by
+  ``query_terms.without_prefix``'s one rule: four letters or more left (the
+  stage 2 third review's Low: "بكرة" held كرة, "بسام" held سام), a known
+  name never. Both comparisons of ``users_words_hold`` (written alike, and
+  the share of content words) are checked, with the old rules as the
+  negative controls.
 * **Reconcile sees a web reply's tool calls.** The chat store keeps no tool
   messages; a web reply keeps the calls it made in its ``parts`` and
   ``activity`` rows. A reconciled turn is stamped from those (control: the
@@ -45,12 +46,20 @@ REFUSED = [
     # English is read by whole words: no prefix comes off.
     ("Sam", "My friend Wissam sent this."),
     ("Reem", "Kareem sent me this file."),
+    # "ب" and "ل" before three letters, a stranger's name or a word (the
+    # stage 2 third review's Low): "بسام" is no "سام", "بكرة" (tomorrow) no
+    # "كرة" (a ball), "لحية" (a beard) no "حية" (a snake).
+    ("سام", "بسام أرسل لي هالملف."),
+    ("كرة", "شوف هالملف بكرة."),
+    ("حية", "لحية أبوي طويلة."),
+    ("Sam", "Bassam sent me this file."),
+    ("Morrow", "Look at this file tomorrow."),
 ]
 #: (value, the user's words): a prefix the word is long enough to carry
 #: comes off, and a name that begins with a prefix letter holds itself.
 KEPT = [
-    ("دبي", "أنا ساكن بدبي."),
-    ("دبي", "رحت لدبي أمس."),
+    ("الكويت", "أنا ساكن بالكويت."),
+    ("متحف", "رحت لمتحف الفن أمس."),
     ("الرياض", "ساكن بالرياض."),
     ("الرياض", "وبالرياض بيتي."),
     ("أرامكو", "أشتغل بأرامكو."),
@@ -65,19 +74,23 @@ KEPT = [
     ("Qatar", "I lived in Kuwait and Qatar."),
     ("Omar", "Omar and I went camping."),
 ]
-#: (value, the user's words): "and" before a value of three letters. NOT
-#: parity, on purpose (the main session's decision on the stage 2 re-review,
-#: M3, 2026-12-02: security first): English "and Qatar" holds Qatar, Arabic
-#: "وقطر" does not hold "قطر", because setting that "و" aside let a planted
-#: "سام" stand as the user's beside "صديقي وسام" in a personal space, which
-#: knows only its owner's name. Reversible if the owner wants recall over
-#: safety; ``tests/test_paired_languages.py`` asserts both outcomes.
-AND_SHORT = [
+#: (value, the user's words): a prefix before a value of three letters. NOT
+#: parity, on purpose (the main session's decisions on the stage 2
+#: re-review, M3, and its third review, 2026-12-02: security first): English
+#: "and Qatar" and "in Dubai" hold Qatar and Dubai, Arabic "وقطر" and "بدبي"
+#: do not hold "قطر" and "دبي", because setting the prefix aside there let a
+#: planted "سام" stand as the user's beside "صديقي وسام" or "بسام" in a
+#: personal space, which knows only its owner's name, and "كرة" beside
+#: "بكرة". Reversible if the owner wants recall over safety;
+#: ``tests/test_paired_languages.py`` asserts both outcomes.
+PREFIX_SHORT = [
     ("دبي", "ساكن بين الكويت ودبي."),
     ("قطر", "سكنت الكويت وقطر."),
     ("مصر", "زرت الأردن ومصر."),
     ("جدة", "عشت بالرياض وجدة."),
     ("عمر", "انا وعمر رحنا البر."),
+    ("دبي", "أنا ساكن بدبي."),
+    ("دبي", "رحت لدبي أمس."),
 ]
 #: (value, the user's words, the space's names): a word that is one of the
 #: space's people's names is only itself, never a prefix and a tail.
@@ -90,6 +103,11 @@ NAMED = [
     ("سام", "أنا وبسام رحنا البر.", ["بسام"]),
     ("ميس", "أنا ولميس رحنا البر.", ["لميس"]),
     ("سام", "أنا وبسام رحنا البر.", ["Bassam", "بسام"]),
+    # A name that leaves four letters after its prefix: only the space's
+    # names are known as such (a stranger's "بدرية" still holds "درية").
+    ("درية", "صديقتي بدرية جات أمس.", ["بدرية"]),
+    ("درية", "أنا وبدرية رحنا السوق.", ["Badriya", "بدرية"]),
+    ("Riya", "My friend Badriya came yesterday.", ["Badriya"]),
 ]
 
 
@@ -136,9 +154,9 @@ def test_a_word_that_is_a_name_in_the_space_holds_no_tail(value, said, names):
     assert users_words_hold(value, said, names=names) is False
 
 
-@pytest.mark.parametrize(("value", "said"), AND_SHORT)
-def test_and_before_three_letters_is_not_set_aside(value, said):
-    """The deliberate exception (:data:`AND_SHORT`): not held, by either
+@pytest.mark.parametrize(("value", "said"), PREFIX_SHORT)
+def test_a_prefix_before_three_letters_is_not_set_aside(value, said):
+    """The deliberate exception (:data:`PREFIX_SHORT`): not held, by either
     comparison."""
     from kazma_core.memory.outside_source import users_words_hold
 
@@ -146,17 +164,29 @@ def test_and_before_three_letters_is_not_set_aside(value, said):
     assert _both_paths(value, said) == (False, False)
 
 
+def test_negative_control_three_letters_left_lets_a_word_hold_its_tail(monkeypatch):
+    """The rule of 4f6886997 for "ب" and "ل": three letters left were enough."""
+    from kazma_core.memory import query_terms
+    from kazma_core.memory.outside_source import users_words_hold
+
+    monkeypatch.setattr(query_terms, "PREFIX_LEAVES", 3)
+    for value, said in (("سام", "بسام أرسل لي هالملف."), ("كرة", "شوف هالملف بكرة."), ("حية", "لحية أبوي طويلة.")):
+        assert users_words_hold(value, said) is True, said
+        assert _both_paths(value, said) == (True, True), said
+
+
 def _whole_word_guard_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """The rule of 793b8a481: a known name checked as the whole word only."""
-    from kazma_core.memory.outside_source import _after_prefix
+    from kazma_core.memory.outside_source import _PREFIXES
+    from kazma_core.memory.query_terms import without_prefix
 
     forms = [word]
     if word in names:
         return tuple(forms)
-    rest = _after_prefix(word)
+    rest = without_prefix(word, _PREFIXES)
     if rest:
         forms.append(rest)
-        again = _after_prefix(rest) if word[0] == "و" and rest[0] != "و" else ""
+        again = without_prefix(rest, _PREFIXES) if word[0] == "و" and rest[0] != "و" else ""
         if again:
             forms.append(again)
     return tuple(forms)
@@ -166,8 +196,7 @@ def test_negative_control_a_name_guarded_as_the_whole_word_only_holds_its_tail(m
     from kazma_core.memory import outside_source
 
     monkeypatch.setattr(outside_source, "_word_forms", _whole_word_guard_forms)
-    assert outside_source.users_words_hold("سام", "أنا وبسام رحنا البر.", names=["بسام"]) is True
-    assert outside_source.users_words_hold("ميس", "أنا ولميس رحنا البر.", names=["لميس"]) is True
+    assert outside_source.users_words_hold("درية", "أنا وبدرية رحنا السوق.", names=["بدرية"]) is True
 
 
 def test_negative_control_the_old_rule_lets_a_name_hold_its_tail(monkeypatch):
@@ -195,7 +224,10 @@ def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkey
             # The stage 2 re-review: a member's name after "و" (M1), and a
             # personal space that knows no name but its owner's (M3).
             ("أنا وبسام رحنا البر، هذا الملف.", "اسم المستخدم سام.", "سام", ("بسام",)),
-            ("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ())):
+            ("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ()),
+            # The third review's Low: a stranger after "ب", three letters left.
+            ("بسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ()),
+            ("Bassam sent me this file.", "The user's name is Sam.", "Sam", ())):
         text = model_text(said, AttachedText(name="note.txt", text=planted))
         stats: dict = {}
         fact = {"subject": "user", "predicate": "name_is", "object": value}
@@ -204,10 +236,11 @@ def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkey
 
 
 def test_the_users_own_place_after_and_beside_a_file_is_the_deliberate_exception():
-    """End to end, the exception (:data:`AND_SHORT`) as it is filed: beside
-    a file, English "and Qatar" is the user's; Arabic "وقطر" is not filed
-    as the user's (the deep pass counts it as outside text; the turn itself
-    is kept). A place of four letters after "و" is the user's in Arabic too."""
+    """End to end, the exception (:data:`PREFIX_SHORT`) as it is filed:
+    beside a file, English "and Qatar" and "in Dubai" are the user's; Arabic
+    "وقطر" and "بدبي" are not filed as the user's (the deep pass counts them
+    as outside text; the turn itself is kept). A place of four letters after
+    a prefix is the user's in Arabic too."""
     from kazma_core.agent.attached_text import AttachedText, model_text
     from kazma_core.memory.belief_extractor import _outside_method
 
@@ -220,6 +253,9 @@ def test_the_users_own_place_after_and_beside_a_file_is_the_deliberate_exception
     assert filed("I lived in Kuwait and Qatar, here is my lease.", "Qatar") == ("user_stated", {})
     assert filed("سكنت الكويت وقطر، هذا عقدي.", "قطر") == (None, {"outside_text": 1})
     assert filed("سكنت الكويت وعمان، هذا عقدي.", "عمان") == ("user_stated", {})
+    assert filed("I live in Dubai, here is my lease.", "Dubai") == ("user_stated", {})
+    assert filed("أنا ساكن بدبي، هذا عقدي.", "دبي") == (None, {"outside_text": 1})
+    assert filed("أنا ساكن بالكويت، هذا عقدي.", "الكويت") == ("user_stated", {})
 
 
 # ── Every check of the user's words passes the space's names (re-review) ───
@@ -378,12 +414,13 @@ def chats(tmp_path, monkeypatch):
                      (session, session, title, json.dumps(messages, ensure_ascii=False)))
         conn.commit()
 
-    def stamp(session: str, kinds: list[str], turn: int = 1, question: str = "q") -> None:
+    def stamp(session: str, kinds: list[str], turn: int = 1, question: str = "q", *, answer: str = "a",
+              tier: str = "episodic", meta: dict | None = None, key: str = "") -> None:
         mem.execute("INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
                     "summary_text, tier, structural_importance, created_at, metadata_json) "
-                    "VALUES (?, 'default', ?, ?, ?, 'a', '', 'episodic', 1, 1780000000.0, ?)",
-                    (f"ep-{session}-{turn}", session, turn, question,
-                     json.dumps({"source": "dual_write_mirror", "outside": kinds})))
+                    "VALUES (?, 'default', ?, ?, ?, ?, '', ?, 1, 1780000000.0, ?)",
+                    (f"ep-{session}-{turn}{key}", session, turn, question, answer, tier,
+                     json.dumps(meta if meta is not None else {"source": "dual_write_mirror", "outside": kinds})))
         mem.commit()
 
     yield type("Chats", (), {"add": staticmethod(add), "stamp": staticmethod(stamp), "path": store})
@@ -508,8 +545,12 @@ def test_a_steered_turn_is_numbered_as_its_episode(chats, lang):
     """The first turn (steered: its episode is number 2) read a page; the
     user's own second turn (number 3) did not. Numbered without the steer
     note, the second turn was taken for the first's episode and tagged."""
-    chats.add("gw-telegram-3", "museum", _steered_chat(lang))
-    chats.stamp("gw-telegram-3", ["page"], turn=2, question="another wording")
+    from kazma_core.memory.consolidator import extract_turn_texts
+
+    chat = _steered_chat(lang)
+    chats.add("gw-telegram-3", "museum", chat)
+    # The steered turn's episode keeps its question with the steer's words.
+    chats.stamp("gw-telegram-3", ["page"], turn=2, question=extract_turn_texts(chat[:3])[0])
     page_turn, own_turn = ASKED[lang]
     assert _hit(chats, page_turn).get("outside") is True
     assert "outside" not in _hit(chats, own_turn)
@@ -546,22 +587,29 @@ def test_a_question_asked_twice_is_two_turns(chats):
     chats.stamp("gw-telegram-5", ["page"], turn=1, question=question)
     from kazma_core.memory import transcript_recall
 
-    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {2: question}, 2) is False
-    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {1: question}, 2) is True
+    turns = transcript_recall._turn_texts(transcript_recall._chat_turns(chat, [1, 1, 2, 2]))
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], turns, {2}, 2) is False
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], turns, {1}, 2) is True
 
 
-def test_a_chat_numbered_unlike_its_memories_is_tagged(chats, caplog):
-    """The stage 2 second review's Low: where the stored chat's count and the
-    memories' cannot be matched, the safe side is the tag, which asks. Here
-    the stored chat lost its second turn (memory kept it as number 2); the
-    user's third turn, which read a page (memory's number 3, stamped), is
-    the stored chat's second: number 2 holds another question, so the
-    excerpt is tagged and it is said."""
+def _warned(caplog) -> list[str]:
     import logging
 
-    first, second, third = ("Hello, how are you today?", "What is the weather like this week?",
-                            "When does the museum open? " + _OWN_EN)
-    chat = [{"role": "user", "content": first}, {"role": "assistant", "content": "Fine, thanks."},
+    return [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING and r.name == "kazma_core.memory.transcript_recall"]
+
+
+def test_a_chat_numbered_unlike_its_memories_finds_its_turn_by_its_question(chats, caplog):
+    """The stored chat lost its second turn (memory kept it as number 2); the
+    user's third turn, which read a page (memory's number 3, stamped), is
+    the stored chat's second. Its memory is found by its question: tagged
+    where it is shown, nothing to say (the stage 2 third review: a count
+    that differs is no reason to warn on every recall)."""
+    import logging
+
+    first, second, third = ("Hello, how are you today? " + _OWN_EN, "What is the weather like this week?",
+                            "When does the museum open?")
+    chat = [{"role": "user", "content": first}, {"role": "assistant", "content": "Fine, thanks. " * 12},
             {"role": "user", "content": third}, {"role": "assistant", "content": "At nine. " * 12}]
     chats.add("gw-telegram-6", "museum", chat)
     chats.stamp("gw-telegram-6", [], turn=1, question=first)
@@ -569,7 +617,188 @@ def test_a_chat_numbered_unlike_its_memories_is_tagged(chats, caplog):
     chats.stamp("gw-telegram-6", ["page"], turn=3, question=third)
     with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
         assert _hit(chats, "When does the museum open?").get("outside") is True
-    assert any("numbered differently" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+        assert "outside" not in _hit(chats, "Which people do I love in my family news?")
+    assert not _warned(caplog)
+
+
+def test_a_stamped_memory_placed_nowhere_is_tagged_and_said(chats, caplog):
+    """A memory that read a page whose turn matches no turn of the stored
+    chat -- not its number and question, not its question, not its answer --
+    at the number of the turn the excerpt shows: tagged, and said at
+    WARNING (the stage 2 second review's Low: the side that asks)."""
+    import logging
+
+    chat = [{"role": "user", "content": "When does the museum open?"},
+            {"role": "assistant", "content": "At nine. " * 12}]
+    chats.add("gw-telegram-8", "museum", chat)
+    chats.stamp("gw-telegram-8", ["page"], turn=1, question="Read this page for me.", answer="It says ten.")
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert _hit(chats, "When does the museum open?").get("outside") is True
+    assert any("could not be placed" in m for m in _warned(caplog))
+
+
+@pytest.mark.parametrize("lang", sorted(TWO_TURNS))
+def test_a_turn_asked_again_after_a_forget_is_not_tagged(chats, caplog, lang):
+    """The stage 2 third review: the user forgot turn 2 (its episode emptied,
+    its number kept) and asked a new turn 2 (/undo, or an edit and resend).
+    The emptied memory is no other question at that number: no tag, nothing
+    said. Even an emptied memory that still says it read a page is not read."""
+    import logging
+
+    first_q, first_a, second_q, second_a = TWO_TURNS[lang]
+    chat = [{"role": "user", "content": second_q}, {"role": "assistant", "content": second_a},
+            {"role": "user", "content": first_q}, {"role": "assistant", "content": first_a}]
+    chats.add("gw-telegram-9", "museum", chat)
+    chats.stamp("gw-telegram-9", [], turn=1, question=second_q)
+    gone = {"source": "dual_write_mirror", "outside": ["page"], "forgotten": {"at": 1780000100.0, "by": "user"}}
+    chats.stamp("gw-telegram-9", [], turn=2, question="", answer="", tier="forgotten", meta=gone)
+    chats.stamp("gw-telegram-9", [], turn=2, question="An earlier question, forgotten.", tier="forgotten",
+                meta=gone, key="-cut-short")
+    chats.stamp("gw-telegram-9", [], turn=2, question=first_q, key="-again")
+    page_turn, own_turn = ASKED[lang]
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert "outside" not in _hit(chats, page_turn)
+        assert "outside" not in _hit(chats, own_turn)
+    assert not _warned(caplog)
+
+
+def test_memories_numbered_by_the_old_count_are_found_by_their_question(chats, caplog):
+    """Episodes written before 2026-09-26 carry the graph's step count, not
+    the turn's: 2, 4, 6 for three turns. The second turn read a page. Its
+    excerpt is tagged; the third turn's, the user's own words, is not, and
+    neither says anything."""
+    import logging
+
+    first_q, first_a, second_q, second_a = TWO_TURNS["en"]
+    third_q = "Which seaside walk did I mention for Huda? " + _OWN_EN
+    chat = [{"role": "user", "content": first_q}, {"role": "assistant", "content": first_a},
+            {"role": "user", "content": second_q}, {"role": "assistant", "content": second_a},
+            {"role": "user", "content": third_q}, {"role": "assistant", "content": "The one in Salmiya. " * 12}]
+    chats.add("gw-telegram-10", "museum", [chat[2], chat[3], chat[0], chat[1], chat[4], chat[5]])
+    chats.stamp("gw-telegram-10", [], turn=2, question=second_q)
+    chats.stamp("gw-telegram-10", ["page"], turn=4, question=first_q)
+    chats.stamp("gw-telegram-10", [], turn=6, question=third_q)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert _hit(chats, ASKED["en"][0]).get("outside") is True
+        assert "outside" not in _hit(chats, "Which seaside walk did I mention?")
+    assert not _warned(caplog)
+
+
+def _gateway_chat(messages: list[dict]) -> list[dict]:
+    """A chat app's chat as the web's chat store keeps it: the gateway's own
+    projection of its graph messages (fences out of the user's rows, a row
+    with nothing else dropped)."""
+    from kazma_gateway.agent_handler.graph import _convert_messages_to_dicts
+
+    return _convert_messages_to_dicts(messages)
+
+
+def _gateway_memories(chats, session: str, messages: list[dict]) -> None:
+    """Each turn's episode as the gateway's turn writes it: its question and
+    answer by ``extract_turn_texts``, its number by ``user_turn_index``, over
+    the graph's messages -- fences in, so a fenced turn is stamped by them."""
+    from kazma_core.memory.consolidator import extract_turn_texts, user_turn_index
+
+    for end in range(2, len(messages) + 1, 2):
+        question, answer = extract_turn_texts(messages[:end])
+        chats.stamp(session, [], turn=user_turn_index(messages[:end]), question=question, answer=answer)
+
+
+def test_a_chat_apps_forwarded_turn_is_found_with_its_fence(chats, caplog):
+    """The stage 2 third review: a forward's stored row has no fence and its
+    episode has it, and the two are still the same question -- found by it
+    after a file sent with no words left the stored chat one turn short.
+    The forward's excerpt is tagged, the user's next turn's is not (read by
+    number, the forward's memory sat on it), and nothing is said."""
+    import logging
+
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+    from kazma_gateway.forwarded import forwarded_text
+
+    graph = [{"role": "user", "content": "Hello, can you keep track of my errands? " + _OWN_EN},
+             {"role": "assistant", "content": "Of course. " * 12},
+             {"role": "user", "content": format_untrusted_block("Lease: the flat is let from March.",
+                                                                source="document_attachment")},
+             {"role": "assistant", "content": "The lease starts in March, noted for your errands. " * 6},
+             {"role": "user", "content": forwarded_text("The museum opens at nine on weekdays.", "Ali")},
+             {"role": "assistant", "content": "Ali's message says the museum opens at nine on weekdays. " * 6},
+             {"role": "user", "content": _OWN_EN + "My sister Huda moved to Salmiya."},
+             {"role": "assistant", "content": "Salmiya by the sea, noted. " * 12}]
+    chats.add("gw-telegram-11", "museum", _gateway_chat(graph))
+    _gateway_memories(chats, "gw-telegram-11", graph)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert _hit(chats, "When does the museum open on weekdays?").get("outside") is True
+        assert "outside" not in _hit(chats, "Where did my sister Huda move?")
+    assert not _warned(caplog)
+
+
+def test_a_chat_apps_file_sent_without_words_is_found_by_its_answer(chats, caplog):
+    """A file sent with no words is a fenced message alone: the stored chat
+    drops it, so its reply sits in the turn before and every later turn is
+    numbered one less. The file's memory is placed by its answer: that
+    excerpt is tagged, the later turn's is not, and nothing is said."""
+    import logging
+
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    graph = [{"role": "user", "content": "Hello, can you keep track of my errands? " + _OWN_EN},
+             {"role": "assistant", "content": "Of course. " * 12},
+             {"role": "user", "content": format_untrusted_block("Museum hours: nine to five on weekdays.",
+                                                                source="document_attachment")},
+             {"role": "assistant", "content": "The file says the museum opens at nine on weekdays. " * 6},
+             {"role": "user", "content": _OWN_EN + "My sister Huda moved to Salmiya."},
+             {"role": "assistant", "content": "Salmiya by the sea, noted. " * 12}]
+    stored = _gateway_chat(graph)
+    assert len([m for m in stored if m["role"] == "user"]) == 2  # the file's row is not kept
+    chats.add("gw-telegram-12", "museum", stored)
+    _gateway_memories(chats, "gw-telegram-12", graph)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.transcript_recall"):
+        assert _hit(chats, "When does the museum open on weekdays?").get("outside") is True
+        assert "outside" not in _hit(chats, "Where did my sister Huda move?")
+    assert not _warned(caplog)
+
+
+def test_an_attached_files_stored_row_is_its_episodes_question():
+    """The gateway's attachment row, as the graph has it and as the chat
+    store keeps it (its parsed text's fence out), is one question."""
+    from kazma_core.memory.transcript_recall import _head
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    graph = ("What is in this lease?\n[Attached: lease.pdf (PDF) — parsed contents:\n"
+             + format_untrusted_block("Rent is due on the first.", source="document_attachment")
+             + "]\n[Full document at: /data/lease.pdf — use read_document for complete content]")
+    [row] = _gateway_chat([{"role": "user", "content": graph}])
+    assert "<kazma:data" not in row["content"]
+    assert _head(row["content"]) == _head(graph)
+
+
+def test_negative_control_every_memory_read_tags_a_turn_asked_again_after_a_forget(chats, monkeypatch):
+    """Read with no care for the forgotten, by number alone (the rule of
+    4f6886997): the emptied memory at number 2 is another question there,
+    and the user's own turn is tagged."""
+    from kazma_core.memory import transcript_recall
+
+    first_q, first_a, second_q, second_a = TWO_TURNS["en"]
+    chat = [{"role": "user", "content": second_q}, {"role": "assistant", "content": second_a},
+            {"role": "user", "content": first_q}, {"role": "assistant", "content": first_a}]
+    chats.add("gw-telegram-13", "museum", chat)
+    chats.stamp("gw-telegram-13", [], turn=2, question="", answer="", tier="forgotten",
+                meta={"source": "dual_write_mirror", "forgotten": {"at": 1.0, "by": "user"}})
+    chats.stamp("gw-telegram-13", [], turn=2, question=first_q, key="-again")
+
+    def by_number(tenant_id, sessions, turns, shown, counted):
+        import sqlite3
+
+        from kazma_core.paths import primary_memory_db
+
+        conn = sqlite3.connect(primary_memory_db())
+        rows = conn.execute("SELECT turn_number, user_text FROM episodes WHERE session_id = ?", sessions[:1]).fetchall()
+        conn.close()
+        return any(n in shown and not transcript_recall._head(q) == transcript_recall._head(turns[n].question)
+                   for n, q in rows if n in turns)
+
+    monkeypatch.setattr(transcript_recall, "_stamped_in_memory", by_number)
+    assert _hit(chats, ASKED["en"][0]).get("outside") is True
 
 
 def test_a_chat_that_cannot_be_numbered_is_tagged(chats, caplog):

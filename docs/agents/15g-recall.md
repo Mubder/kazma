@@ -461,11 +461,19 @@ four injected were noise.
   the episode is kept under, never by its question's text: the stored chat
   numbers it as `consolidator.user_turn_index` does, a steer note and a
   forgotten or copied-out turn counted where they stood
-  (`transcript_recall._user_counts`; the stage 2 re-review). Where the two
-  numberings disagree -- the chat cannot be numbered, a shown turn's number
-  holds another question, or a stamped memory's number is past the stored
-  chat's turns -- the excerpt is tagged, the side that asks, and it is said
-  at WARNING (the second review). A stamped turn or summary carries
+  (`transcript_recall._user_counts`; the stage 2 re-review). Only stamped
+  episodes are read, never a forgotten one (a forget empties an episode and
+  keeps its number, which /undo gives the next turn: read, it tagged that
+  turn and warned on every recall; the third review). Each is placed on its
+  turn by number and question, else by its question alone (episodes before
+  2026-09-26 carry the old count; a chat app's stored chat leaves out a
+  message with nothing but a fence), else by its answer (a file sent with no
+  words: its reply is stored) -- questions compared by what their author
+  wrote, fences out, spaces not counted (`_head`: a stored forward has no
+  fence, its episode has). A chat that cannot be numbered, or a stamped
+  episode placed nowhere at a shown turn's number or past the chat's last,
+  is tagged, the side that asks, and said at WARNING (the second review).
+  A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
   shown as a labelled quotation (`quote_outside`, in the display builders).
@@ -517,8 +525,11 @@ four injected were noise.
   ليلى", "وش قال لك عمر", "ليلى شنو قالت"; never "tell me" said to Kazma, a
   possessive ("Omar's share"), a verb that as often does something else
   (write, ask, reply, share, mention, suggest; كتب, سأل, رد, شارك, ذكر,
-  اقترح) or an Arabic form that is also "I" ("سألت عمر" is "I asked
-  Omar"); the stage 2 reviews' M2, with EN/AR pairs that answer alike,
+  اقترح), an Arabic form whose speaker is "I", "they" or "you" ("سألت عمر",
+  "قالوا لي عمر تزوج؟", "يقولون ليلى مسافرة؟"; "تقول"/"تحكي" count only with
+  the name before them, "ليلى تقول"), or a member spoken to ("Omar, say hi
+  to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the clause);
+  the stage 2 reviews' M1 and M2, with EN/AR pairs that answer alike,
   True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
@@ -557,7 +568,12 @@ four injected were noise.
   question as written (`asked=`): a question's word also meets the memory's
   word without the one-letter preposition ل or the "my" it was asked
   with (ب stays on: Gulf's future "بنبات" is no "نبات", "بكرة" no "كره";
-  without it every measure read the same; the stage 2 second review's M2)
+  without it every measure read the same; the stage 2 second review's M2;
+  ل by `query_terms.without_prefix`, the one rule for a one-letter prefix:
+  four letters left, counted without the "my" -- "لطيف" is no "طيف",
+  "لحافي" no "حافي" -- and never off one of the space's people's names,
+  which recall passes as `names=`; ل earns one MSA question of the parallel
+  set, "لمتحف", which the rule keeps; the third review's M2)
   (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
   rule that reads it: a name, a word whose ending is its own and an alef
   maqsura keep their last letter). Turns, summaries, Knowledge and the
@@ -576,5 +592,8 @@ four injected were noise.
   these forms (not measured). Gates: `tests/test_memory_asked_word_forms.py`
   (every call of `coverage` passes `asked=`, read in its own scope from the
   source; `asked=""` only in a file declared with its measured reason;
-  planted calls are the control), the pairs `msa_function_words`,
+  planted calls are the control; recall's question-side calls pass
+  `names=`), `tests/test_memory_prefix_rule.py` (every reader of a
+  one-letter prefix asks `without_prefix` or is declared with its closed
+  list; the old copies are the control), the pairs `msa_function_words`,
   `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`.

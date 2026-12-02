@@ -1145,3 +1145,20 @@ day later.
    deliberate exception to §57's parity. The test asserts both outcomes
    (`tests/test_paired_languages.py`), and §15 H records it. Reversible if
    the owner prefers recall over safety.
+2. **One rule for a one-letter prefix: four letters left** (the main
+   session, on the stage 2 third review's M2 and Low, 2 Dec 2026). The
+   question's forms (`query_terms._asked_forms`, ل only) and the user's own
+   words beside outside text (`outside_source._word_forms`, و ب ل ك ف) both
+   ask `query_terms.without_prefix`: a prefix comes off only when four
+   letters or more are left, and never off one of the space's people's
+   names. Three letters were too few on both sides: "لطيف" read as "طيف",
+   "اللجنة" as "جنه"; "بكرة" held a planted "كرة", "بسام" a planted "سام".
+   Measured without a model: ل earns one MSA question of the parallel set
+   ("لمتحف", 77.35 -> 77.90 %), which the rule keeps; the locked sets read
+   the same with or without it. The cost, the same exception as item 1:
+   "ساكن بدبي" no longer holds "دبي" beside a file, where "I live in Dubai"
+   holds "Dubai". Still open: a word or a stranger's name that leaves four
+   letters ("بطاقة", a card, holds "طاقة", energy; "بدرية" holds "درية").
+   Not on the rule yet: `event_text._forms` (an event value's words, two
+   letters left), declared in the gate and left as a follow-up that needs
+   its own measurement on the fact sets.

@@ -45,8 +45,9 @@ import functools
 import logging
 import os
 import re
+from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kazma_core.spaces.scope import space_named_or_bound
 
@@ -246,15 +247,12 @@ def _user_counts(stored: str, messages: list[dict[str, Any]]) -> list[int] | Non
     return out
 
 
-def _turns_shown(messages: list[dict[str, Any]], text: str, window: tuple[int, int],
-                 counts: list[int] | None = None) -> list[tuple[int | None, list[dict[str, Any]]]]:
-    """The chat's turns whose messages the excerpt at *window* shows, each
-    ``(its number, its messages)``: each message's text is found in *text*
-    (the readable stored chat) in order. A turn's number is the one its
+def _chat_turns(messages: list[dict[str, Any]],
+                counts: list[int] | None = None) -> list[tuple[int | None, list[dict[str, Any]]]]:
+    """Every turn of the chat, ``(its number, its messages)``: a user message
+    and what follows it, steer notes included. A turn's number is the one its
     episode is kept under -- *counts* (:func:`_user_counts`) at its last
-    message, its steer notes counted -- or None when *counts* is not known.
-    A message that cannot be found places nothing: then every turn is
-    returned, and the whole chat is read."""
+    message, its steer notes counted -- or None when *counts* is not known."""
     from kazma_core.agent.steer import is_steer_note
 
     groups: list[list[int]] = []
@@ -263,8 +261,16 @@ def _turns_shown(messages: list[dict[str, Any]], text: str, window: tuple[int, i
         if message.get("role") == "user" and not is_steer_note(str(content or "")) or not groups:
             groups.append([])
         groups[-1].append(i)
-    turns: list[tuple[int | None, list[dict[str, Any]]]] = [
-        (counts[group[-1]] if counts else None, [messages[i] for i in group]) for group in groups]
+    return [(counts[group[-1]] if counts else None, [messages[i] for i in group]) for group in groups]
+
+
+def _turns_shown(messages: list[dict[str, Any]], text: str, window: tuple[int, int],
+                 counts: list[int] | None = None) -> list[tuple[int | None, list[dict[str, Any]]]]:
+    """The chat's turns (:func:`_chat_turns`) whose messages the excerpt at
+    *window* shows: each message's text is found in *text* (the readable
+    stored chat) in order. A message that cannot be found places nothing:
+    then every turn is returned, and the whole chat is read."""
+    turns = _chat_turns(messages, counts)
     starts: list[int] = []
     cursor = 0
     for _number, turn in turns:
@@ -402,7 +408,6 @@ class _Reader:
         WARNING), never left untagged."""
         import json
 
-        from kazma_core.memory.consolidator import extract_turn_texts
         from kazma_core.memory.outside_source import turn_sources
 
         try:
@@ -422,10 +427,9 @@ class _Reader:
             logger.warning("[transcript-recall] a past chat's turns could not be numbered as its memories are: "
                            "its excerpt is tagged as from outside")
             return True
-        # By the number the turn's episode is kept under, never its question:
-        # one asked twice is two turns (the stage 2 re-review's Low).
-        shown = {number: extract_turn_texts(turn)[0] for number, turn in turns if number is not None}
-        return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i], shown,
+        return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i],
+                                  _turn_texts(_chat_turns(items, counts)),
+                                  {number for number, _turn in turns if number is not None},
                                   counts[-1] if counts else 0)
 
     def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
@@ -466,34 +470,80 @@ class _Reader:
         return self._copied
 
 
-def _same_question(kept: object, asked: str) -> bool:
-    """Whether an episode's question (*kept*) is the stored turn's (*asked*):
-    their first 80 characters, spaces read as one (a steer's words follow the
-    question, and a long one is cut)."""
-    def head(text: object) -> str:
-        return " ".join(str(text or "").split())[:80]
+class _TurnText(NamedTuple):
+    """A stored turn's question and every answer its messages hold."""
 
-    return head(kept) == head(asked)
+    question: str
+    answers: tuple[str, ...]
 
 
-def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: dict[int, str], counted: int) -> bool:
-    """Whether the excerpt must be tagged by the chat's memories: the episode
-    of one of *turns* (number -> its question, the number as the episodes
-    are kept: ``consolidator.user_turn_index``) of the chat (*sessions*: its
-    session and thread ids, which its turns' episodes are kept under) was
-    stamped as having read outside text when it was written
-    (``outside_source.STAMPED_SQL``) -- or the chat's numbering and its
-    memories' disagree: a shown turn's number holds another question, or a
-    stamped memory's number is past the *counted* turns the stored chat
-    holds. A disagreement is said at WARNING and tagged, the side that asks
-    (the stage 2 second review's Low). A memory database that cannot be
-    read is said, and the chat is taken to have read some: the tag costs a
-    card, its absence would hide a page."""
-    if not sessions or not turns:
+def _turn_texts(turns: list[tuple[int | None, list[dict[str, Any]]]]) -> dict[int, _TurnText]:
+    """Each numbered turn of :func:`_chat_turns`: its question
+    (``consolidator.extract_turn_texts``, as its episode keeps it) and its
+    assistant messages' texts."""
+    from kazma_core.memory.consolidator import extract_turn_texts, message_text
+
+    return {number: _TurnText(extract_turn_texts(turn)[0],
+                              tuple(message_text(m.get("content")) for m in turn if m.get("role") == "assistant"))
+            for number, turn in turns if number is not None}
+
+
+def _head(text: object) -> str:
+    """What two texts of one turn are compared by: the first 80 characters
+    of what its author wrote -- its data fences out, spaces not counted. A
+    chat app's stored chat keeps a message without its fences (a forward, a
+    file's parsed text) and its episode with them; a steer's words follow
+    the question, and a long one is cut."""
+    from kazma_core.safety.prompt_fence import outside_fences
+
+    return "".join(outside_fences(str(text or "")).split())[:80]
+
+
+def _placed(number: int, question: str, answer: str, turns: Mapping[int, _TurnText]) -> set[int]:
+    """The turns of *turns* an episode (its *number*, and its *question* and
+    *answer* by :func:`_head`) is the memory of (:func:`_stamped_in_memory`):
+    its number's, when the question is that turn's; else every turn asked
+    the same question; else every turn that holds its answer."""
+    if number in turns and question == _head(turns[number].question):
+        return {number}
+    if question:
+        asked = {n for n, turn in turns.items() if question == _head(turn.question)}
+        if asked:
+            return asked
+    if not answer:
+        return set()
+    return {n for n, turn in turns.items() if any(answer == _head(said) for said in turn.answers)}
+
+
+def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: Mapping[int, _TurnText],
+                       shown: Collection[int], counted: int) -> bool:
+    """Whether the excerpt must be tagged by the chat's memories: an episode
+    of the chat (*sessions*: its session and thread ids, which its turns'
+    episodes are kept under) stamped as having read outside text when it
+    was written (``outside_source.STAMPED_SQL``) is the episode of a turn the
+    excerpt *shows*. *turns* is every turn of the stored chat (number ->
+    :class:`_TurnText`), numbered as the episodes are
+    (``consolidator.user_turn_index``); *counted*, the last number.
+
+    A stamped episode is placed on its turn by its number and question --
+    one asked twice is two turns (the stage 2 re-review's Low) -- else by its
+    question alone: numbered by the count before 2026-09-26, or in a chat
+    app's chat whose stored copy left out a message, the numbers differ.
+    Else by its answer: a file sent with no words is no message of the
+    stored chat, and its reply is. A stamped episode placed nowhere, at a
+    shown turn's number or past the chat's last, is tagged and said at
+    WARNING (the stage 2 second review's Low). Only stamped episodes are
+    read, and never a forgotten one: the episode a forget emptied keeps its
+    number, which the chat gives the next turn after /undo (the stage 2
+    third review). A memory database that cannot be read is said, and the
+    chat is taken to have read some: the tag costs a card, its absence
+    would hide a page."""
+    if not sessions or not turns or not shown:
         return False
     import sqlite3
 
     from kazma_core.db.sqlite_session import connect_read_only
+    from kazma_core.memory.forget import FORGOTTEN_TIER
     from kazma_core.memory.outside_source import STAMPED_SQL
     from kazma_core.paths import primary_memory_db
 
@@ -504,9 +554,10 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: dict[int, str
         conn = connect_read_only(path)
         try:
             rows = conn.execute(
-                f"SELECT turn_number, user_text, CASE WHEN {STAMPED_SQL} THEN 1 ELSE 0 END "  # nosec B608 - '?' placeholders and a constant only
-                f"FROM episodes WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))})",
-                (tenant_id, *sessions),
+                "SELECT turn_number, user_text, assistant_text FROM episodes "  # nosec B608 - '?' placeholders and a constant only
+                f"WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))}) "
+                f"AND COALESCE(tier, '') != ? AND COALESCE(user_text, '') != '' AND {STAMPED_SQL}",
+                (tenant_id, *sessions, FORGOTTEN_TIER),
             ).fetchall()
         finally:
             conn.close()
@@ -514,14 +565,16 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: dict[int, str
         logger.warning("[transcript-recall] could not read whether a past chat read outside text: "
                        "its excerpt is tagged as from outside", exc_info=True)
         return True
-    if any(stamped and number in turns for number, _question, stamped in rows):
-        return True
-    if any(number in turns and not _same_question(question, turns[number]) for number, question, _s in rows) or any(
-            stamped and number > counted for number, _question, stamped in rows):
-        logger.warning("[transcript-recall] a past chat's turns and its memories are numbered differently: "
-                       "its excerpt is tagged as from outside")
-        return True
-    return False
+    unplaced = False
+    for number, question, answer in rows:
+        placed = _placed(number, _head(question), _head(answer), turns)
+        if not placed.isdisjoint(shown):
+            return True
+        unplaced = unplaced or (not placed and (number in shown or number > counted))
+    if unplaced:
+        logger.warning("[transcript-recall] a memory of a past chat that read outside text could not be placed "
+                       "in the chat: its excerpt is tagged as from outside")
+    return unplaced
 
 
 def _without_system(messages: str) -> str:

@@ -224,9 +224,14 @@ def test_the_users_own_words_still_file_their_value(mem, said, value):
     ("علي", "اكتب عليها اسمي.", False),
     ("علي", "اسمي علي.", True),
     ("نور", "النورس طائر جميل.", False),
-    # A one-letter Arabic prefix ("ب", "و", "ل", "ك", "ف") is not part of the name.
-    ("دبي", "أنا ساكن بدبي.", True),
+    # A one-letter Arabic prefix ("ب", "و", "ل", "ك", "ف") is not part of the
+    # name, when it leaves four letters or more (``query_terms.without_prefix``).
+    ("الكويت", "أنا ساكن بالكويت.", True),
     ("أرامكو", "أشتغل بأرامكو.", True),
+    # Before three letters it stays: a deliberate exception to §57's parity
+    # (the stage 2 third review's Low: "بكرة" held a planted "كرة"), so
+    # "بدبي" does not hold "دبي" where "in Dubai" holds "Dubai" (below).
+    ("دبي", "أنا ساكن بدبي.", False),
     ("قريحة", "ساكن بقريحة من سنة.", True),
     ("الرياض", "ساكن بالرياض.", True),
     ("بدر", "اسمي بدر.", True),
@@ -243,9 +248,21 @@ def test_a_value_is_held_by_whole_words_only(value, said, held):
 def test_a_gulf_arabic_statement_beside_a_file_is_the_users(mem):
     from kazma_core.agent.attached_text import AttachedText, model_text
 
+    text = model_text("أنا ساكن بالكويت، هذا عقد الإيجار.",
+                      AttachedText(name="lease.txt", text="عقد شقة في الكويت."))
+    _deep_pass(mem, text, _users("الكويت"), ["file"])
+    assert "الكويت" in _user_values(mem.db)
+
+
+def test_a_three_letter_place_after_a_prefix_beside_a_file_is_the_deliberate_exception(mem):
+    """``outside_source``'s exception to §57 (the main session's decision on
+    the stage 2 third review): "بدبي" leaves three letters, so beside a file
+    "دبي" is not filed as the user's (the turn is kept)."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+
     text = model_text("أنا ساكن بدبي، هذا عقد الإيجار.", AttachedText(name="lease.txt", text="عقد شقة في دبي."))
     _deep_pass(mem, text, _users("دبي"), ["file"])
-    assert "دبي" in _user_values(mem.db)
+    assert "دبي" not in _user_values(mem.db)
 
 
 def _steered_turn() -> list[dict]:

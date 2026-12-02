@@ -158,18 +158,29 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
 
 
 #: Words of saying, the same in both languages: "say" and "tell", and
-#: "قال" and "حكى" in the forms whose speaker is the one named (folded).
-#: "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟". Not
-#: a word that as often does something else -- write, ask, reply, share,
-#: mention, suggest ("Did Omar write the report?", "Does Layla share the
-#: rent?"; "كتب" books, "رد" came back, "شارك" took part, "ذكر" male) -- nor
-#: a form that is also "I": "سألت عمر" and "ذكرت ليلى" are "I asked Omar",
-#: "I mentioned Layla" as often as hers (the stage 2 reviews' M2, §57: each
-#: word has its twin, and the pairs answer alike).
+#: "قال" and "حكى" in the forms whose speaker is "he" or "she" (folded),
+#: the one named. "What did Layla say about the concert?", "شنو قالت ليلى عن
+#: الحفلة؟". Not a word that as often does something else -- write, ask,
+#: reply, share, mention, suggest ("Did Omar write the report?", "Does
+#: Layla share the rent?"; "كتب" books, "رد" came back, "شارك" took part,
+#: "ذكر" male) -- nor a form whose speaker is "I", "they" or "you":
+#: "سألت عمر" is "I asked Omar", "قالوا لي عمر تزوج؟" "They told me Omar got
+#: married?", "يقولون ليلى مسافرة؟" "Do they say Layla is travelling?" (the
+#: stage 2 reviews' M1 and M2, §57: each word has its twin, and the pairs
+#: answer alike).
 _SAID_WORDS = (
     "say says said saying tell tells told "
-    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها حكى حكت يحكي تحكي"
+    "قال قالت يقول قاله قالته قالها قالتها حكى حكت يحكي تقول تحكي"
 )
+#: The forms that are "you" as often as "she": "تقول ليلى جاية بكرة؟" is "Are
+#: you saying Layla is coming tomorrow?". Her words only with the name before
+#: them: "ليلى تقول إنها جاية؟" (the stage 2 third review's M1).
+_SAID_NAME_FIRST_WORDS = "تقول تحكي"
+#: A comma or a semicolon ends what a name is the subject of: "Omar, say hi
+#: to Layla" and "ليلى، شنو قالت أمك؟" speak to the member, and so does a
+#: name after "يا" ("يا ليلى شنو قالت أمك؟", the third review's M1).
+_CLAUSE_END = re.compile(r"[,،;؛]")
+_CALLING_AR = "يا"
 #: What may stand between an English name and its word of saying ("did
 #: Layla ever say"), between an Arabic word of saying and the name after it
 #: ("شنو قالت لك ليلى"), and between an Arabic name and the word of saying
@@ -177,40 +188,55 @@ _SAID_WORDS = (
 _BETWEEN_EN = frozenset("ever also just really actually already once first last even never not".split())
 _BETWEEN_AR = frozenset("لك لي لنا لكم له لها عنه عنها".split())
 _ASKING_AR = frozenset("شنو وش ايش شو ماذا ما".split())
-_SAID: frozenset[str] | None = None
+_SAID: tuple[frozenset[str], frozenset[str], str] | None = None
 
 
 def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
     """Whether *question* asks for a named member's own words: a word of
     saying (:data:`_SAID_WORDS`) whose subject is one of *names* (the named
     members' name words, ``speakers.Room.name_words``). English: the name
-    before it ("What did Layla say", "Omar told", "did Layla ever
-    mention"), never a possessive ("What's Omar's share of the rent?").
-    Arabic: the name right after it or before it ("قالت ليلى", "وش قال
-    عمر", "شنو قالت لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is
-    "to Layla". So "Tell me when Omar's birthday is", "Can you tell me where
-    Layla works?" and "قل لي متى عيد ميلاد عمر" ask about the member, and
-    anyone's statement answers them (the stage 2 re-review's M2)."""
+    before it ("What did Layla say", "Omar told", "did Layla ever say"),
+    never a possessive ("What's Omar's share of the rent?"). Arabic: the
+    name right after it or before it ("قالت ليلى", "وش قال عمر", "شنو قالت
+    لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is "to Layla" -- and
+    before it alone for a form that is also "you" (:data:`_SAID_NAME_FIRST_WORDS`).
+    A name spoken to is no subject (:data:`_CLAUSE_END`). So "Tell me when
+    Omar's birthday is", "Can you tell me where Layla works?" and "قل لي متى
+    عيد ميلاد عمر" ask about the member, and anyone's statement answers them
+    (the stage 2 re-review's M2)."""
     global _SAID
     from kazma_core.documents.arabic import fold_for_search
     from kazma_core.memory.speakers import _words
 
     if _SAID is None:
-        _SAID = frozenset(fold_for_search(w).lower() for w in _SAID_WORDS.split())
+        _SAID = (frozenset(fold_for_search(w).lower() for w in _SAID_WORDS.split()),
+                 frozenset(fold_for_search(w).lower() for w in _SAID_NAME_FIRST_WORDS.split()),
+                 fold_for_search(_CALLING_AR).lower())
     named = frozenset(names)
-    words = _words(str(question or ""))
+    return any(_names_a_speaker(_words(clause), named, _SAID) for clause in _CLAUSE_END.split(str(question or "")))
+
+
+def _names_a_speaker(words: list[str], named: frozenset[str],
+                     saying: tuple[frozenset[str], frozenset[str], str]) -> bool:
+    """Whether a word of saying in *words* (one clause, folded) has one of
+    *named* for its subject (:func:`asks_what_someone_said`). *saying*: the
+    words of saying, those that take the name before them alone, and the
+    word that calls someone ("يا"), folded."""
+    said, name_first, calling = saying
 
     def is_name(at: int) -> bool:
-        return 0 <= at < len(words) and words[at] in named
+        return 0 <= at < len(words) and words[at] in named and not (at > 0 and words[at - 1] == calling)
 
     for i, word in enumerate(words):
-        if word not in _SAID:
+        if word not in said:
             continue
         if word.isascii():
             if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
                 return True
-        elif (is_name(i + 1) or is_name(i - 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR)
-              or (is_name(i - 2) and words[i - 1] in _ASKING_AR)):
+            continue
+        if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _ASKING_AR):
+            return True
+        if word not in name_first and (is_name(i + 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR)):
             return True
     return False
 

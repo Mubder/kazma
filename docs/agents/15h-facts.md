@@ -804,23 +804,27 @@ through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
 stamped turn (or a question holding a fence) a fact is the user's only when
 the user's own words hold its value (`users_words_hold`: own_words, whole
 words with spaces and marks dropped, a one-letter Arabic prefix set aside on
-the user's side -- "ساكن بدبي" holds دبي; ب/ل before a word of three
-letters or more, و/ك/ف only before four or more, so "كريم" does not hold
-ريم, "كمال" مال, "وسام" سام, "وجدي" جدي; a form that is one of the space's
-people's names (`names=`, `speakers.Room.all_names`, passed by the deep
-pass's filing, the memory tools and the relabel) is the last form at every
-step, so a member "وسام" never holds سام and "وبسام" (member بسام) never
-holds سام (`_after_prefix`, `_name_words`; the reviews and re-review of
-2026-12-02; a stranger's name after ب/ل is not known: بسام/سام, لميس/ميس)
--- or 60 % of its content words). **A deliberate exception to §57's
-parity, security first** (the main session's decision on the stage 2
-re-review, M3): "and" before a value of three letters is not set aside,
-so "سكنت الكويت وقطر" does not hold قطر where "Kuwait and Qatar" holds
-Qatar; on a turn that read outside text that fact of the user's is not
-filed (the turn itself is kept). Setting it aside let a personal space,
-which knows only its owner's name, file a planted سام beside "صديقي وسام".
-Reversible if the owner wants recall over safety;
-`tests/test_paired_languages.py::test_and_before_a_short_place_is_a_deliberate_exception_to_parity`
+the user's side -- "ساكن بالكويت" holds الكويت -- by
+`query_terms.without_prefix`, the one rule every reader of such a prefix
+asks (`tests/test_memory_prefix_rule.py`): four letters or more left, so
+"كريم" does not hold ريم, "وسام" سام, "بسام" سام, "بكرة" (tomorrow) كرة,
+"لحية" (a beard) حية; a form that is one of the space's people's names
+(`names=`, `speakers.Room.all_names`, passed by the deep pass's filing,
+the memory tools and the relabel) is the last form at every step, so a
+member "بدرية" never holds درية, nor "وبدرية" (`_word_forms`,
+`_name_words`; the reviews of 2026-12-02; a stranger's name, or a word,
+that leaves four letters is not known: بدرية/درية, بطاقة/طاقة) -- or 60 %
+of its content words). **A deliberate exception to §57's parity, security
+first** (the main session's decisions on the stage 2 re-review, M3, and
+its third review): a prefix before a value of three letters is not set
+aside, so "سكنت الكويت وقطر" does not hold قطر and "ساكن بدبي" does not hold
+دبي, where "Kuwait and Qatar" and "I live in Dubai" hold them; on a turn
+that read outside text that fact of the user's is not filed (the turn
+itself is kept). Setting it aside let a personal space, which knows only
+its owner's name, file a planted سام beside "صديقي وسام" or "بسام", and a
+planted كرة beside "بكرة". Reversible if the owner wants recall over
+safety;
+`tests/test_paired_languages.py::test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity`
 asserts both outcomes, not parity. A fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).

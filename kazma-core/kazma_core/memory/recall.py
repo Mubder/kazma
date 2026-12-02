@@ -316,8 +316,11 @@ def recall(
         # another member's fact read as the asker's (AUD-026's rule).
         logger.warning("[recall] the space's members could not be read", exc_info=True)
         return _failed_recall("members_unavailable")
+    # The space's people's names: no preposition comes off one in a
+    # question's words (``query_terms.without_prefix``; the stage 2 third
+    # review's M2).
     memo: dict[str, Any] = {"vectors": {}, "deadline": time.monotonic() + _recall_deadline_s(),
-                            "degraded": None}
+                            "degraded": None, "names": frozenset(people.all_names())}
     ask = _time_ask(query, now)
     listing = asks_for_all(query)
     shown = max(limit, LIST_LIMIT) if listing else limit
@@ -867,6 +870,13 @@ def _whose_facts(people: Any, asker: str | None, query: str) -> Any:
 _ENTRY_NAMES: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
     "kazma_recall_entry_names", default=None)
 _NO_ENTRY_NAMES: Mapping[str, str] = MappingProxyType({})
+
+
+def _asked_names() -> frozenset[str]:
+    """The space's people's names for this recall (``query_terms.coverage``'s
+    *names*), or none outside one."""
+    memo = _QUERY_MEMO.get()
+    return (memo or {}).get("names") or frozenset()
 
 
 def _entry_names() -> Mapping[str, str]:
@@ -1922,7 +1932,7 @@ def _merge_remote_state_hits(
                 continue
             full = _episode_ranking_text(row.get("user_text"), row.get("assistant_text"),
                                          row.get("summary_text"), row.get("metadata_json"))
-            if coverage(terms, full, asked=query) < 0.5:
+            if coverage(terms, full, asked=query, names=_asked_names()) < 0.5:
                 continue
             meta: dict[str, Any] = {
                 "tier": row.get("tier"),
@@ -3257,10 +3267,11 @@ def _rank_by_evidence(
     # both ways a fact in another sense was shown more often (measured on
     # the fact kinds' told set, Gulf 18 -> 19 of 70).
     asked = "" if kind == "belief" else query
+    people = _asked_names()
     scored: list[tuple[_Candidate, float, float, float]] = []
     for cand in candidates:
         lift = (cand.similarity - background) if cand.similarity is not None else 0.0
-        cov = coverage(terms, cand.text, digits=True, asked=asked)
+        cov = coverage(terms, cand.text, digits=True, asked=asked, names=people)
         scored.append((cand, lift + cov_weight * cov, lift, cov))
     passing = [row for row in scored if row[1] >= floor]
     best = max((row[1] for row in passing), default=None)
