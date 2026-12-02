@@ -219,7 +219,7 @@ def run(options: argparse.Namespace, *, env_path: Path | None = None, root: Path
         say(f"Kazma listens on it from its next start: http://127.0.0.1:{options.port}")
         return 0
     say("Reloading Kazma once no chat is running (its guard follows the new port) ...")
-    command = [sys.executable, str(guard), "--reload", "--when-idle"]
+    command = [sys.executable, "-P", str(guard), "--reload", "--when-idle"]
     code = reload(command) if reload is not None else subprocess.call(command, stdin=subprocess.DEVNULL)
     if code == 0:
         say(f"Kazma is on http://127.0.0.1:{options.port}")

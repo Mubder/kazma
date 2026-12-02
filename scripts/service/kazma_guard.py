@@ -775,7 +775,7 @@ def _preflight_child(python: str, cwd: Path, *, timeout_s: float | None,
         extra["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.Popen(  # nosec B603 - the server's own interpreter, fixed code
-            [python, "-c", _RELOAD_PREFLIGHT], cwd=str(cwd),
+            [python, "-P", "-c", _RELOAD_PREFLIGHT], cwd=str(cwd),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", **extra,
         )
@@ -1802,7 +1802,7 @@ def build_command() -> list[str]:
     """
     raw = os.environ.get("KAZMA_GUARD_CMD", "").strip()
     if not raw:
-        return [sys.executable, "serve.py"]
+        return [sys.executable, "-P", "serve.py"]
 
     if raw.startswith("["):
         try:
@@ -7663,7 +7663,7 @@ def _kick_os_supervisor(log: GuardLog) -> bool:
 def _cmd_install() -> int:
     """Operator typed --install on the guard; the installer is a sibling script."""
     script = Path(__file__).resolve().parent / "install_service.py"
-    cmd = [sys.executable, str(script), "--install"]
+    cmd = [sys.executable, "-P", str(script), "--install"]
     print("The OS supervisor installer is install_service.py, not kazma_guard.")
     print("Running: " + " ".join(cmd))
     return int(subprocess.call(cmd))

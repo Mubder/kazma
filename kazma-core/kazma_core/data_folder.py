@@ -353,7 +353,7 @@ def prepare_steps(layout: Layout, major: int, user: str, *, python: str | None =
             (f"Make PostgreSQL {major}'s folder in it", layout.postgres(major), SYSTEM_AND_ADMINS),
             ("Make its base backups' folder", layout.base_backups(major), (*SYSTEM_AND_ADMINS, *mine))):
         folder = str(path)
-        steps.append(Step(title, (python or sys.executable, "-c",
+        steps.append(Step(title, (python or sys.executable, "-P", "-c",
                                   "import os, sys; os.makedirs(sys.argv[1], exist_ok=True)", folder), admin=True))
         argv: list[str] = ["icacls", folder, "/inheritance:r"]
         for grant in grants:

@@ -121,7 +121,7 @@ async def _run_promotion_task(package_name: str) -> None:
             if uv_path:
                 cmd = [uv_path, "pip", "install", "--python", sys.executable] + packages
             else:
-                cmd = [sys.executable, "-m", "pip", "install"] + packages
+                cmd = [sys.executable, "-P", "-m", "pip", "install"] + packages
 
             logger.info("[RuntimeManager] Executing fallback promotion command: %s", " ".join(cmd))
             import subprocess

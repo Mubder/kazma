@@ -61,6 +61,7 @@ __all__ = [
     "DATA_DIR_ENTRIES",
     "DYNAMIC_NAME_SITES",
     "INSTALL_CODE_ENTRIES",
+    "IMPORTABLE_SUFFIXES",
     "KAZMA_PACKAGES",
     "MIGRATION_DISPOSITIONS",
     "NOT_BACKED_UP",
@@ -1905,12 +1906,33 @@ def _package_roots() -> list[Path]:
                 found.append(Path(location).resolve())
             except (OSError, RuntimeError, ValueError):
                 continue
-    if sys.prefix != getattr(sys, "base_prefix", sys.prefix):
+    # The environment and the interpreter under it: its standard library
+    # (site.py, every module the server and the guard's boot load) is code
+    # the server runs as much as the venv's packages are.
+    for prefix in (sys.prefix, getattr(sys, "base_prefix", sys.prefix), sys.exec_prefix,
+                   getattr(sys, "base_exec_prefix", sys.exec_prefix)):
         try:
-            found.append(Path(sys.prefix).resolve())
+            resolved = Path(prefix).resolve()
         except (OSError, RuntimeError, ValueError):
-            pass  # an unresolvable environment adds nothing
+            continue  # an unresolvable environment adds nothing
+        if resolved not in found:
+            found.append(resolved)
     return found
+
+
+#: Endings that make a file at the checkout's top importable by an
+#: interpreter that starts there (its folder first on ``sys.path``).
+IMPORTABLE_SUFFIXES: tuple[str, ...] = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+
+
+def _importable_at_top(checkout: Path, parts: tuple[str, ...]) -> bool:
+    """Whether the checkout entry *parts* lead into is a module or package an
+    interpreter started in the checkout would import (``uvicorn.py``,
+    ``kazma_core/__init__.py`` and what such a package holds)."""
+    first = parts[0]
+    if len(parts) == 1:
+        return first.lower().endswith(IMPORTABLE_SUFFIXES)
+    return parts[1].lower() == "__init__.py" or (checkout / first / "__init__.py").is_file()
 
 
 def install_checkout_root() -> Path | None:
@@ -1962,13 +1984,17 @@ def is_kazma_install_path(path: str | Path) -> bool:
     case where the file system does.
     """
     try:
-        resolved = Path(path).expanduser().resolve()
+        # Folded as the system folds a name first (abspath: GetFullPathNameW
+        # drops a trailing dot or space, so "package.json." is package.json).
+        resolved = Path(os.path.abspath(Path(path).expanduser())).resolve()
     except (OSError, RuntimeError, ValueError):
         return False
     checkout = install_checkout_root()
     if checkout is not None and _under(resolved, checkout) and resolved != checkout:
-        first = resolved.relative_to(checkout).parts[0]
-        if os.path.normcase(first) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+        parts = resolved.relative_to(checkout).parts
+        if os.path.normcase(parts[0]) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+            return True
+        if _importable_at_top(checkout, parts):
             return True
     return any(resolved == root or _under(resolved, root) for root in _package_roots())
 

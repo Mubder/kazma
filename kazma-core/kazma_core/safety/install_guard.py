@@ -2,40 +2,44 @@
 code it did not write on this machine.
 
 The text checks (``safety/python_writes``, ``safety/shell_paths``) read what
-a snippet or a command says before it runs. They cannot see what code does
-at run time: a path built from parts, a test the model wrote that pytest
-imports, a package script, a file the snippet writes and then imports. Every
-runner of such code on the host went past them (review of the install
-block's follow-ups, 2026-12-02, H4: ``run_unit_tests``, the patch set's test
-run, pytest through ``shell_exec``, host ``python_exec``).
-
-So the process itself refuses, as it happens (:func:`install`, the first
-thing the process runs):
+a snippet or a command says before it runs; they cannot see what code does
+at run time. So the process itself refuses, as it happens (:func:`install`,
+the first thing the process runs):
 
 - a change to Kazma's install's code -- a file opened to write, created,
   removed, renamed, linked (either end), its mode or times changed, a copy or
-  archive made into it, ``CreateFile`` with write access, a junction -- by
-  any spelling the process resolves (``safety/local_paths`` maps a device or
-  local share spelling; a device or share of this machine it cannot map is
-  refused too), and a move or delete of a folder that holds it;
-- starting a process (``subprocess``, ``os.system``, ``os.exec*``,
-  ``os.spawn*``, ``os.posix_spawn``, ``os.fork``, ``os.startfile``,
-  ``_winapi.CreateProcess``, ``_posixsubprocess.fork_exec``, a browser) or
-  sending another process a signal: a child would run without this hook;
-- native code: a call through ``ctypes``, a SQLite extension, and loading a
-  bridge to native code (``_cffi_backend``, pywin32), whose calls are not
-  audited. Loading a library is not refused: on Windows ``import ctypes``
-  loads kernel32 and numpy adds its DLL folder, and a snippet's or a test's
-  numpy and pandas must import;
-- with ``strict`` (``python_exec``'s runner), tracing and walking the
-  garbage collector's objects, which reach the hook's own state.
+  archive made into it, ``CreateFile`` with write access, a junction -- and a
+  move or delete of a folder that holds it. A path is read as the operating
+  system will use it: its exact text (never through the object's own
+  methods), made absolute and folded as Windows folds it, its links followed,
+  a device or share spelling mapped to its drive; a device or share of this
+  machine that cannot be mapped is refused, and so is an argument that cannot
+  be read as plain text;
+- starting a process, except (outside strict mode) a Python interpreter of
+  this install that carries the guard into its child (``site_folder`` on
+  ``PYTHONPATH``, no ``-I``, ``-E`` or ``-S``, judged on
+  ``subprocess.Popen``'s event); signalling another process;
+- native code: a call through ``ctypes``, a SQLite extension, loading a bridge
+  to native code (``_cffi_backend``, pywin32), a write to the registry. Loading
+  a library is not refused (``import ctypes`` loads kernel32 on Windows, and
+  numpy and pandas must import);
+- with ``strict`` (``python_exec``'s runner), tracing and walking the garbage
+  collector's objects.
 
-Every event the interpreter can raise is classified in this module (the gate
-in ``tests/test_install_edits_refused.py`` reads them from the standard
-library's source and the interpreter's binaries). What it does not stop: a
-native extension module the code loads (it is not audited), and a deliberate
-attack on the interpreter that gets past the strict refusals. The text checks
-stay the first line, for a clear refusal before the approval card.
+**Defence in depth, not a boundary.** The guard runs inside an interpreter
+the code it watches controls. Its own state is immutable and unreachable by
+name: the functions that run on each event are copies made at install time
+with empty globals, every builtin and every datum handed to them as default
+arguments (the gate in ``tests/test_install_edits_refused.py`` reads their
+bytecode for a global name), the module leaves ``sys.modules``, and replacing
+their code or defaults is refused; it calls only C functions that raise no
+event, so it never re-enters itself and keeps no flag. A path object is read
+from its own text slot only while its type's ``__fspath__`` and ``__str__``
+are the originals (patching a type raises no event; a patched one is read as
+unreadable). What it cannot stop: a
+native extension module the code loads, and an attack on the interpreter
+itself. The boundary for those is the operating system's (the proposal for an
+integrity level on tool processes).
 
 This module imports nothing of Kazma's: its source is run in the child
 process (``safety/install_guard_boot``) with the install's code roots and
@@ -44,7 +48,6 @@ this machine's names handed to it.
 
 from __future__ import annotations
 
-import os
 import sys
 
 __all__ = [
@@ -52,6 +55,7 @@ __all__ = [
     "NATIVE_EVENTS",
     "NOT_A_CHANGE",
     "PROCESS_EVENTS",
+    "REGISTRY_WRITES",
     "STRICT_EVENTS",
     "TREE_EVENTS",
     "WRITE_EVENTS",
@@ -70,7 +74,6 @@ WRITE_EVENTS: dict[str, tuple[int, ...]] = {
     "shutil.rmtree": (0,), "shutil.chown": (0,), "shutil.make_archive": (0,),
     "shutil.unpack_archive": (1,), "tempfile.mkstemp": (0,), "tempfile.mkdtemp": (0,),
     "_winapi.CreateJunction": (0, 1), "_winapi.CopyFile2": (1,), "sqlite3.connect": (0,),
-    "winreg.SaveKey": (1,),
 }
 
 #: Where an event names the folder a relative path of it is read in
@@ -82,11 +85,14 @@ _DIR_FD: dict[tuple[str, int], int] = {
 }
 
 #: Events whose first path may not even hold the install: a move or a delete
-#: of a whole folder (``shutil.rmtree('.')`` in the install's folder).
+#: of a whole folder.
 TREE_EVENTS: frozenset[str] = frozenset({"os.rename", "os.rmdir", "shutil.move",
                                          "shutil.rmtree"})
 
-#: Events that start a process or signal one: refused whatever they name.
+#: Events that start a process or signal one. A Python interpreter of this
+#: install that carries the guard may start (``subprocess.Popen``,
+#: ``os.posix_spawn``, ``os.exec``, ``os.spawn``, ``_winapi.CreateProcess``
+#: outside strict mode); everything else is refused.
 PROCESS_EVENTS: frozenset[str] = frozenset({
     "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork",
     "os.forkpty", "os.startfile", "os.startfile/2", "pty.spawn", "_winapi.CreateProcess",
@@ -95,15 +101,34 @@ PROCESS_EVENTS: frozenset[str] = frozenset({
     "sys.remote_exec", "cpython.remote_debugger_script",
 })
 
+#: Process events whose program and arguments the guard reads to let a
+#: guarded Python child start: event -> (program, arguments, environment)
+#: positions. ``_winapi.CreateProcess`` is not one: on Windows it follows
+#: ``subprocess.Popen``'s event, and its own does not carry the command line
+#: readably, so outside strict mode it is let through after Popen's judgement
+#: (a program started through ``_winapi`` directly is not judged in a test
+#: run; strict mode refuses every process).
+_CHILD_EVENTS: dict[str, tuple[int, int, int]] = {
+    "subprocess.Popen": (0, 1, 3), "os.posix_spawn": (0, 1, 2), "os.exec": (0, 1, 2),
+    "os.spawn": (1, 2, 3),
+}
+
 #: Events that load or call native code, which no hook sees inside.
 NATIVE_EVENTS: frozenset[str] = frozenset({
     "ctypes.call_function", "ctypes.cdata", "ctypes.cdata/buffer", "ctypes.PyObj_FromPtr",
     "ctypes.memoryview_at", "sqlite3.enable_load_extension", "sqlite3.load_extension",
 })
 
-#: Events refused only in strict mode (``python_exec``'s runner): they reach
-#: the hook's own frames and state. A test run keeps them (coverage, a
-#: debugger, a leak check).
+#: Writes to the Windows registry: a value there (an environment variable, a
+#: program the command processor runs) runs code with no guard.
+REGISTRY_WRITES: frozenset[str] = frozenset({
+    "winreg.CreateKey", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.SetValue",
+    "winreg.SaveKey", "winreg.LoadKey", "winreg.ConnectRegistry", "winreg.DisableReflectionKey",
+    "winreg.EnableReflectionKey",
+})
+
+#: Events refused only in strict mode (``python_exec``'s runner): a test run
+#: keeps them (coverage, a debugger, a leak check).
 STRICT_EVENTS: frozenset[str] = frozenset({
     "sys.settrace", "sys.setprofile", "sys.monitoring.register_callback", "gc.get_objects",
     "gc.get_referrers", "gc.get_referents", "sys._current_frames", "pdb.Pdb", "pdb.set_trace",
@@ -115,6 +140,14 @@ NATIVE_BRIDGES: frozenset[str] = frozenset({
     "_cffi_backend", "win32api", "win32file", "win32process", "win32service", "win32con",
     "pythoncom", "pywintypes", "_win32sysloader",
 })
+
+#: Environment variables a guarded process may not change: its children find
+#: the guard through PYTHONPATH and their standard library through PYTHONHOME.
+_GUARDED_ENVIRONMENT = frozenset({"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"})
+
+#: Endings that make a file at the install's top level importable by an
+#: interpreter that starts there.
+_IMPORTABLE = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
 
 #: Every other event the interpreter raises, and why it changes no file,
 #: starts no process and runs no native code. Strings in the interpreter's
@@ -132,7 +165,8 @@ NOT_A_CHANGE: dict[str, str] = {
     "os.fwalk": "reads a tree", "os.listdrives": "lists drives", "os.listmounts": "lists mounts",
     "os.listvolumes": "lists volumes", "os.getxattr": "reads an attribute",
     "os.listxattr": "reads attributes", "os.lockf": "locks an open file",
-    "os.putenv": "this process's environment", "os.unsetenv": "this process's environment",
+    "os.putenv": "this process's environment (PYTHONPATH and PYTHONHOME are kept)",
+    "os.unsetenv": "this process's environment (PYTHONPATH and PYTHONHOME are kept)",
     "glob.glob": "reads folders", "glob.glob/2": "reads folders",
     "pathlib.Path.glob": "reads folders", "pathlib.Path.rglob": "reads folders",
     "pathlib.Path.walk": "reads a tree",
@@ -145,7 +179,7 @@ NOT_A_CHANGE: dict[str, str] = {
     "syslog.openlog": "the system log", "syslog.syslog": "the system log",
     "syslog.closelog": "the system log", "syslog.setlogmask": "the system log",
     "_winapi.CreateNamedPipe": "a pipe, not a file", "_winapi.CreatePipe": "a pipe",
-    "_thread.start_new_thread": "a thread of this process",
+    "_thread.start_new_thread": "a thread of this process (the guard keeps no per-thread state)",
     "_thread.start_joinable_thread": "a thread of this process",
     "sqlite3.connect/handle": "a connection already open",
     "socket.__new__": "the network, not a file", "socket.bind": "the network",
@@ -162,15 +196,11 @@ NOT_A_CHANGE: dict[str, str] = {
     "poplib.connect": "the network", "poplib.putline": "the network",
     "smtplib.connect": "the network", "smtplib.send": "the network",
     "telnetlib.Telnet.open": "the network", "telnetlib.Telnet.write": "the network",
-    "winreg.ConnectRegistry": "the registry, not a file", "winreg.CreateKey": "the registry",
-    "winreg.DeleteKey": "the registry", "winreg.DeleteValue": "the registry",
-    "winreg.DisableReflectionKey": "the registry", "winreg.EnableReflectionKey": "the registry",
-    "winreg.EnumKey": "the registry", "winreg.EnumValue": "the registry",
-    "winreg.ExpandEnvironmentStrings": "text", "winreg.LoadKey": "reads a file into the registry",
-    "winreg.OpenKey": "the registry", "winreg.OpenKey/result": "the registry",
-    "winreg.PyHKEY.Detach": "the registry", "winreg.QueryInfoKey": "the registry",
-    "winreg.QueryReflectionKey": "the registry", "winreg.QueryValue": "the registry",
-    "winreg.SetValue": "the registry",
+    "winreg.EnumKey": "reads the registry", "winreg.EnumValue": "reads the registry",
+    "winreg.ExpandEnvironmentStrings": "text", "winreg.OpenKey": "opens a key",
+    "winreg.OpenKey/result": "opens a key", "winreg.PyHKEY.Detach": "a handle",
+    "winreg.QueryInfoKey": "reads the registry", "winreg.QueryReflectionKey": "reads the registry",
+    "winreg.QueryValue": "reads the registry",
     "ctypes.dlopen": "loads a library (a call into it is refused)",
     "ctypes.dlsym": "finds a function (a call is refused)",
     "ctypes.dlsym/handle": "finds a function (a call is refused)",
@@ -184,8 +214,13 @@ NOT_A_CHANGE: dict[str, str] = {
     "array.__new__": "an array", "builtins.breakpoint": "the debugger hook",
     "builtins.id": "an object's id", "builtins.input": "reads input",
     "builtins.input/result": "reads input", "code.__new__": "a code object",
-    "function.__new__": "a function", "object.__getattr__": "an attribute",
-    "object.__setattr__": "an attribute of a type", "object.__delattr__": "an attribute of a type",
+    "function.__new__": "a function",
+    "object.__getattr__": "a frame's or a code's member: the guard's frames hold only "
+                          "immutable values",
+    "object.__setattr__": "an attribute of a function or a type's special one (the guard's own "
+                          "functions are refused; a path type whose text members were replaced "
+                          "is read as unreadable, not refused, since that raises no event)",
+    "object.__delattr__": "as object.__setattr__",
     "marshal.dumps": "bytes", "marshal.load": "reads bytes", "marshal.loads": "reads bytes",
     "pickle.find_class": "a class to unpickle (what it runs is audited)",
     "cpython.PyInterpreterState_New": "an interpreter", "cpython.PyInterpreterState_Clear":
@@ -195,7 +230,7 @@ NOT_A_CHANGE: dict[str, str] = {
     "startup", "cpython.PyConfig_Set": "the interpreter's own settings",
     "sys.addaudithook": "another hook (this one cannot be removed)",
     "sys.excepthook": "the exception hook", "sys.unraisablehook": "the unraisable hook",
-    "sys._getframe": "a frame (tracing it is strict)", "sys._getframemodulename": "a name",
+    "sys._getframe": "a frame of the caller's own stack", "sys._getframemodulename": "a name",
     "sys._current_exceptions": "exceptions", "sys.set_asyncgen_hooks_finalizer": "a hook",
     "sys.set_asyncgen_hooks_firstiter": "a hook", "sys.set_asyncgen_hook_finalizer": "a hook",
     "sys.set_asyncgen_hook_firstiter": "a hook", "time.sleep": "waits",
@@ -210,160 +245,518 @@ NOT_A_CHANGE: dict[str, str] = {
     "gc.safepoint_poll": "a function's name",
 }
 
-_WRITE_FLAGS = (getattr(os, "O_WRONLY", 0) | getattr(os, "O_RDWR", 0) | getattr(os, "O_APPEND", 0)
-                | getattr(os, "O_CREAT", 0) | getattr(os, "O_TRUNC", 0)
-                | getattr(os, "O_TEMPORARY", 0))
-_DIRECTORY_FLAG = getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_PATH", 0)
-#: CreateFile access rights that write, and dispositions that create or cut.
-_WRITE_ACCESS = 0x40000000 | 0x10000000 | 0x2 | 0x4 | 0x10 | 0x100 | 0x10000 | 0x40000 | 0x80000
-_WRITE_DISPOSITIONS = frozenset({1, 2, 4, 5})
-_DELETE_ON_CLOSE = 0x04000000
+# ── what runs on each event ──────────────────────────────────────────────
+#
+# These functions run inside the process the guard watches. Each is copied
+# at install time with empty globals and its state handed in as arguments:
+# they name no global (the gate reads their bytecode), so nothing the watched
+# code can reach changes what they do. ``k`` is the builtins they use, ``c``
+# the install and the machine, ``f`` the copies themselves.
 
 
-class _PathJudge:
-    """Where a path a process names lands, and whether that is the install's
-    code: the same rule as ``store_registry.is_kazma_install_path`` (under a
-    code root, or a code entry of the checkout), on the roots it hands the
-    child (the gate in ``tests/test_install_edits_refused.py`` holds the two
-    to the same answers)."""
-
-    __slots__ = ("checkout", "entries", "local_form", "names", "not_a_file", "remote", "roots",
-                 "unmapped")
-
-    def __init__(self, spec: dict, local_paths: object) -> None:
-        norm = os.path.normcase
-        self.roots = tuple(norm(r) for r in spec.get("roots") or ())
-        self.checkout = norm(spec.get("checkout") or "")
-        self.entries = frozenset(norm(e) for e in spec.get("entries") or ())
-        self.names = local_paths.MachineNames.from_data(spec.get("names") or {})  # type: ignore[attr-defined]
-        self.local_form = local_paths.local_form  # type: ignore[attr-defined]
-        self.remote = local_paths.REMOTE  # type: ignore[attr-defined]
-        self.not_a_file = local_paths.NOT_A_FILE  # type: ignore[attr-defined]
-        self.unmapped = local_paths.UNMAPPED  # type: ignore[attr-defined]
-
-    def where(self, path: object, dir_fd: object = None) -> str | None:
-        """The file *path* names, resolved and in normal case; ``unmapped``
-        for this machine's device or share that cannot be mapped; None for
-        another machine's, or what cannot be read as a path."""
-        proc = os.path.isdir("/proc/self/fd")
-        if isinstance(path, int):
-            if not proc:
-                return None
-            path = f"/proc/self/fd/{path}"
+def _text_of(path, k, c):  # type: ignore[no-untyped-def]
+    """The exact text the operating system is handed for *path*: ``""``
+    for what is no file path here (a descriptor on Windows), ``"!bad"``
+    for an argument that cannot be read without running its own code."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    kind = ty(path)
+    if kind is t_str:
+        return path
+    if kind is t_bytes:
+        return path.decode(fsenc, fserr)
+    if kind is t_int or issub(kind, t_int):
+        return "/proc/self/fd/" + t_str(int_int(path)) if proc_fd else ""
+    if issub(kind, t_str):
+        return str_str(path)
+    if issub(kind, t_bytes):
+        return t_bytes.__getitem__(path, every).decode(fsenc, fserr)
+    if (ident(kind) in path_ids and str_slot is not None and ident(kind.__fspath__) == fspath_id
+            and ident(kind.__str__) == dunder_str_id and "str" not in pathlib_names
+            and builtin_names.get("str") is t_str):
         try:
-            text = os.fsdecode(os.fspath(path))  # type: ignore[arg-type]
-        except TypeError:
-            return None
-        if isinstance(dir_fd, int) and proc and not os.path.isabs(text):
-            text = f"/proc/self/fd/{dir_fd}/{text}"
-        local = self.local_form(text, self.names)
-        if local in (self.remote, self.not_a_file):
-            return None
-        if local == self.unmapped:
-            return self.unmapped
-        try:
-            return os.path.normcase(os.path.realpath(local or text))
-        except (OSError, ValueError):
-            return None
+            value = str_slot(path)
+        except attr_error:
+            return "!bad"
+        if ty(value) is t_str:
+            return value
+    return "!bad"
 
-    def is_code(self, found: str) -> bool:
-        if found == self.unmapped:
-            return True
-        sep = os.sep
-        if any(found == r or found.startswith(r + sep) for r in self.roots):
-            return True
-        if self.checkout and found.startswith(self.checkout + sep):
-            return found[len(self.checkout) + 1:].split(sep, 1)[0] in self.entries
+
+def _resolve(text, k, c):  # type: ignore[no-untyped-def]
+    """*text* made absolute, folded as the system folds it, its links
+    followed, in normal case; "" when it cannot be."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    if windows:
+        try:
+            head = full(text)
+        except (os_error, value_error):
+            return ""
+        tail = ""
+        while True:
+            try:
+                real = final(head)
+                break
+            except (os_error, value_error):
+                cut = head.rfind("\\")
+                if cut <= 2:
+                    real = head
+                    break
+                tail = head[cut:] + tail
+                head = head[:cut]
+        real = real + tail
+        if real.startswith("\\\\?\\UNC\\"):
+            real = "\\\\" + real[8:]
+        elif real.startswith("\\\\?\\"):
+            real = real[4:]
+        return real.replace("/", "\\").lower()
+    if not text.startswith("/"):
+        try:
+            text = getcwd() + "/" + text
+        except os_error:
+            return ""
+    parts = [p for p in text.split("/") if p and p != "."]
+    done = ""
+    links = 0
+    index = 0
+    while index < length(parts):
+        part = parts[index]
+        index += 1
+        if part == "..":
+            done = done[:done.rfind("/")]
+            continue
+        here = done + "/" + part
+        try:
+            mode = lstat(here).st_mode
+        except (os_error, value_error):
+            rest = parts[index:]
+            return here + ("/" + "/".join(rest) if rest else "")
+        if mode & 0o170000 == 0o120000:
+            links += 1
+            if links > 40:
+                return ""
+            try:
+                target = readlink(here)
+            except os_error:
+                return ""
+            if target.startswith("/"):
+                done = ""
+            parts = [p for p in target.split("/") if p and p != "."] + parts[index:]
+            index = 0
+        else:
+            done = here
+    return done or "/"
+
+
+def _where(path, dir_fd, k, c, f):  # type: ignore[no-untyped-def]
+    """The file *path* names on this machine, resolved and in normal case;
+    "" for no file of this machine (another machine's share, a pipe);
+    "!unmapped" for this machine's device or share that cannot be mapped;
+    "!bad" for an argument that cannot be read as plain text."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    text_of, resolve = f[0], f[1]
+    text = text_of(path, k, c)
+    if text == "" or text == "!bad":
+        return text
+    if ty(dir_fd) is t_int and proc_fd and not text.startswith("/"):
+        text = "/proc/self/fd/" + t_str(dir_fd) + "/" + text
+    if not windows:
+        return resolve(text, k, c)
+    flat = text.replace("/", "\\")
+    upper = flat.upper()
+    unc = ""
+    if upper.startswith("\\\\?\\UNC\\") or upper.startswith("\\\\.\\UNC\\") \
+            or upper.startswith("\\??\\UNC\\"):
+        unc = flat[8:]
+    elif flat.startswith("\\\\?\\") or flat.startswith("\\\\.\\") or flat.startswith("\\??\\"):
+        device = flat[4:]
+        pieces = device.split("\\")
+        if "." in pieces or ".." in pieces:
+            return "!unmapped"
+        low = device.lower()
+        if low in ("nul", "con", "conin$", "conout$") or low.startswith("pipe\\") \
+                or low.startswith("mailslot\\"):
+            return ""
+        if length(device) > 2 and device[1] == ":" and device[2] == "\\" and device[0].isalpha():
+            flat = device
+        elif low.startswith("volume{"):
+            head = low.split("\\", 1)[0]
+            mapped = ""
+            for volume, drive in volumes:
+                if volume == "\\\\?\\" + head + "\\":
+                    mapped = drive + device[length(head) + 1:]
+            if not mapped:
+                return "!unmapped"
+            flat = mapped
+        elif low.startswith("globalroot\\device\\harddiskvolume"):
+            try:
+                found = final("\\\\?\\" + device)
+            except (os_error, value_error):
+                return "!unmapped"
+            if found.startswith("\\\\?\\"):
+                found = found[4:]
+            if not (length(found) > 2 and found[1] == ":"):
+                return "!unmapped"
+            flat = found
+        else:
+            return "!unmapped"
+    elif flat.startswith("\\\\"):
+        unc = flat[2:]
+    if unc:
+        pieces = unc.split("\\")
+        host = pieces[0].lower().split("@", 1)[0].rstrip(".")
+        share = pieces[1] if length(pieces) > 1 else ""
+        rest = "\\".join(pieces[2:])
+        low = share.lower()
+        if length(share) == 2 and share[1] == "$" and share[0].isalpha():
+            flat = share[0] + ":\\" + rest  # any machine's drive share: judged as this one's
+        elif low == "admin$" and system_root:
+            flat = system_root + "\\" + rest
+        else:
+            mapped = ""
+            for name, base in shares:
+                if name == low:
+                    mapped = base + "\\" + rest
+            if mapped:
+                flat = mapped
+            elif (host in hosts or host.startswith("127.") or host.startswith("0--1.")
+                  or host in ("::1", "[::1]", "0:0:0:0:0:0:0:1", "") or host.startswith(";")):
+                return "!unmapped"
+            else:
+                return ""  # another machine's share
+    return resolve(flat, k, c)
+
+
+def _is_code(found, k, c):  # type: ignore[no-untyped-def]
+    """Whether *found* (from :func:`_where`) is the install's code: under a
+    code root, a code entry of the checkout, or a file or package at its top
+    an interpreter starting there would import; "!unmapped" and "!bad" are."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    if found == "!unmapped" or found == "!bad":
+        return True
+    if not found:
         return False
+    sep = "\\" if windows else "/"
+    for root in roots:
+        if found == root or found.startswith(root + sep):
+            return True
+    if not checkout or not found.startswith(checkout + sep):
+        return False
+    pieces = found[length(checkout) + 1:].split(sep)
+    first = pieces[0]
+    if first in entries:
+        return True
+    if length(pieces) == 1:
+        return first.endswith((".py", ".pyc", ".pyd", ".pyw", ".so", ".pth"))
+    if pieces[1] == "__init__.py":
+        return True
+    try:
+        stat(checkout + sep + first + sep + "__init__.py")
+    except (os_error, value_error):
+        return False
+    return True
 
-    def holds_code(self, found: str) -> bool:
-        if found == self.unmapped:
+
+def _holds_code(found, k, c):  # type: ignore[no-untyped-def]
+    """Whether the folder *found* holds the install's code."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    if not found or found == "!unmapped" or found == "!bad":
+        return found == "!unmapped"
+    base = found.rstrip("\\" if windows else "/") + ("\\" if windows else "/")
+    for root in roots:
+        if root.startswith(base):
+            return True
+    return checkout != "" and checkout.startswith(base)
+
+
+def _python_child(program, argv, env, k, c, f):  # type: ignore[no-untyped-def]
+    """Whether a process may start: a Python interpreter of this install,
+    without -I, -E or -S, whose environment carries the guard's folder on
+    PYTHONPATH and no PYTHONHOME of its own (an environment not given is
+    this process's, whose PYTHONPATH the guard keeps)."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    text_of, resolve = f[0], f[1]
+    if not site_folder:
+        return False
+    words = []
+    if ty(argv) is t_str:
+        line = argv.strip()
+        if line.startswith('"'):
+            close = line.find('"', 1)
+            if close < 0:
+                return False
+            words = [line[1:close]] + line[close + 1:].split()
+        else:
+            words = line.split()
+    elif ty(argv) is ty([]) or ty(argv) is ty(()):
+        for word in argv:
+            text = text_of(word, k, c)
+            if text == "!bad":
+                return False
+            words.append(text)
+    else:
+        return False
+    first = text_of(program, k, c) if program is not None else (words[0] if words else "")
+    if not first or first == "!bad" or resolve(first, k, c) not in interpreters:
+        return False
+    for word in words[1:]:
+        if word in ("-c", "-m") or not word.startswith("-") or word == "-":
+            break
+        if word.startswith("--"):
+            continue
+        if "I" in word[1:] or "E" in word[1:] or "S" in word[1:]:
             return False
-        base = found.rstrip(os.sep) + os.sep
-        return any(r.startswith(base) for r in self.roots)
+    if env is None:
+        return True
+    if ty(env) is not ty({}):
+        return False
+    for key, value in env.items():
+        name = text_of(key, k, c).upper()
+        if name == "PYTHONHOME":
+            return False
+        if name == "PYTHONPATH":
+            entries_here = text_of(value, k, c).split(";" if windows else ":")
+            return site_folder in [resolve(e, k, c) for e in entries_here if e]
+    return False
 
 
-def install(spec: dict, local_paths: object) -> None:
+def _change_refused(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
+    """Why a file event changes the install's code (an open to write, a
+    folder descriptor of it, a write event, ``CreateFile`` with write
+    access), or ""."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    (write_events, dir_fds, tree_events, process_events, child_events, native_events,
+     registry_writes, strict_events, native_bridges, guarded_env, write_flags,
+     directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids) = e
+    where, is_code, holds_code = f[2], f[3], f[4]
+    if event == "open":
+        flags = args[2] if length(args) > 2 and ty(args[2]) is t_int else 0
+        mode = args[1] if length(args) > 1 else None
+        writes = (flags & write_flags) != 0 or (ty(mode) is t_str and (
+            "w" in mode or "a" in mode or "x" in mode or "+" in mode))
+        if writes:
+            if is_code(where(args[0], None, k, c, f), k, c):
+                return "it is part of Kazma's own install"
+            return ""
+        if mode is not None or windows:
+            return ""
+        # A folder opened with os.open gives a descriptor a later call may
+        # name a relative path in (dir_fd), which no event shows.
+        found = where(args[0], None, k, c, f)
+        folder = (flags & directory_flags) != 0
+        if found and not found.startswith("!") and not folder:
+            try:
+                folder = stat(found).st_mode & 0o170000 == 0o040000
+            except (os_error, value_error):
+                folder = False
+        if folder and (is_code(found, k, c) or holds_code(found, k, c)):
+            return "a folder of or holding Kazma's own install"
+        return ""
+    if event == "_winapi.CreateFile":
+        access = args[1] if ty(args[1]) is t_int else write_access
+        disposition = args[3] if ty(args[3]) is t_int else 2
+        flags = args[4] if ty(args[4]) is t_int else delete_on_close
+        if access & write_access or disposition in write_dispositions or flags & delete_on_close:
+            if is_code(where(args[0], None, k, c, f), k, c):
+                return "it is part of Kazma's own install"
+        return ""
+    for position in write_events[event]:
+        if position < length(args):
+            fd_at = dir_fds.get((event, position), -1)
+            dir_fd = args[fd_at] if 0 <= fd_at < length(args) else None
+            found = where(args[position], dir_fd, k, c, f)
+            if is_code(found, k, c):
+                return "it is part of Kazma's own install"
+            if position == 0 and event in tree_events and holds_code(found, k, c):
+                return "the folder holds Kazma's own install"
+    return ""
+
+
+def _hook(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
+    """The audit hook: refuse what changes the install, starts an unguarded
+    process or runs native code (module docstring)."""
+    (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
+     imp_error, length, attr_error, value_error) = k
+    (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
+     path_ids, str_slot, fspath_id, dunder_str_id, pathlib_names, builtin_names, full, final,
+     stat, lstat, readlink, getcwd, proc_fd, interpreters, site_folder) = c
+    (write_events, dir_fds, tree_events, process_events, child_events, native_events,
+     registry_writes, strict_events, native_bridges, guarded_env, write_flags,
+     directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids) = e
+    python_child, change_refused = f[5], f[6]
+    why = ""
+    if event == "open" or event == "_winapi.CreateFile" or event in write_events:
+        why = change_refused(event, args, k, c, e, f)
+    elif event in process_events:
+        spot = child_events.get(event)
+        allowed = event == "_winapi.CreateProcess" and not strict and site_folder != ""
+        if spot is not None and not strict:
+            program = args[spot[0]] if spot[0] < length(args) else None
+            argv = args[spot[1]] if spot[1] < length(args) else None
+            env = args[spot[2]] if 0 <= spot[2] < length(args) else None
+            allowed = python_child(program, argv, env, k, c, f)
+        if not allowed:
+            why = ("code run here may start only a guarded Python of this install, and may not "
+                   "signal a process")
+    elif event in native_events:
+        why = "native code is not watched by this guard"
+    elif event in registry_writes:
+        why = "a value in the registry runs code this guard does not watch"
+    elif event == "import":
+        name = args[0] if length(args) and ty(args[0]) is t_str else ""
+        if name.split(".", 1)[0] in native_bridges:
+            raise imp_error("Kazma's install guard refused loading " + name + ": a bridge to "
+                            "native code, which this guard cannot watch.")
+    elif event == "os.putenv" or event == "os.unsetenv":
+        name = f[0](args[0], k, c) if length(args) else ""
+        if name.upper() in guarded_env:
+            why = "the guard's own environment (" + name + ")"
+    elif event == "object.__setattr__" or event == "object.__delattr__":
+        target = args[0] if length(args) else None
+        name = args[1] if length(args) > 1 and ty(args[1]) is t_str else ""
+        if ident(target) in own_ids:
+            why = "the guard's own code (" + name + ")"
+    elif strict and event in strict_events:
+        why = "it reaches the guard's own state"
+    if why:
+        raise perm_error(
+            "Kazma's install guard refused " + event + ": " + why + ". Kazma's running code "
+            "changes only by a deploy from the developer's own checkout.\n"
+            "رفض حارس تثبيت Kazma " + event + ": هذا جزء من تثبيت Kazma نفسه أو خارج ما يُسمح "
+            "به هنا. لا تتغيّر شيفرة Kazma العاملة إلا بنشرٍ من نسخة المطوّر الخاصة.")
+
+
+#: The functions that run on each event, in the order ``f`` holds them.
+_RUNTIME = (_text_of, _resolve, _where, _is_code, _holds_code, _python_child,
+            _change_refused, _hook)
+
+
+def _machine(spec: dict) -> tuple:
+    """``c``: the install and this machine, as the functions read them."""
+    import builtins
+    import os
+    import pathlib
+
+    windows = os.name == "nt"
+    native = __import__("nt" if windows else "posix")
+
+    def norm(text: str) -> str:
+        return text.replace("/", "\\").lower() if windows else text
+
+    roots = tuple(norm(r) for r in spec.get("roots") or ())
+    names = spec.get("names") or {}
+    path_classes = (pathlib.PurePath, pathlib.PurePosixPath, pathlib.PureWindowsPath,
+                    pathlib.Path, pathlib.PosixPath, pathlib.WindowsPath)
+    slot = pathlib.PurePath.__dict__.get("_str")
+    return (
+        windows, roots, norm(spec.get("checkout") or ""),
+        frozenset(norm(n) for n in spec.get("entries") or ()),
+        tuple((str(v).lower(), str(d).lower()) for v, d in names.get("volumes") or ()),
+        tuple((str(s).lower(), norm(str(p)).rstrip("\\/")) for s, p in names.get("shares") or ()),
+        norm(str(names.get("system_root") or "")).rstrip("\\/"),
+        frozenset(str(h).lower() for h in [*names.get("hosts", ()), *names.get("addresses", ())]),
+        sys.getfilesystemencoding(), sys.getfilesystemencodeerrors(),
+        frozenset(id(cls) for cls in path_classes),
+        slot.__get__ if slot is not None else None,
+        id(pathlib.PurePath.__fspath__), id(pathlib.PurePath.__str__),
+        _read_only(vars(pathlib)), _read_only(vars(builtins)),
+        getattr(native, "_getfullpathname", None), getattr(native, "_getfinalpathname", None),
+        native.stat, native.lstat, native.readlink, native.getcwd,
+        os.path.isdir("/proc/self/fd"),
+        frozenset(norm(p) for p in spec.get("interpreters") or ()),
+        norm(spec.get("site_folder") or ""),
+    )
+
+
+def _read_only(namespace: dict) -> object:
+    """A read-only view of a module's names (the guard reads whether
+    ``str`` is shadowed there; the view cannot be written through)."""
+    import types
+
+    return types.MappingProxyType(namespace)
+
+
+def _build(spec: dict) -> tuple:
+    """The hook for *spec* and what it runs on: ``(hook, k, c, e, f)``."""
+    import os
+    import types
+
+    k = (type, issubclass, id, str, bytes, int, str.__str__, slice(None), int.__int__, OSError,
+         PermissionError, ImportError, len, AttributeError, ValueError)
+    c = _machine(spec)
+    copies = [types.FunctionType(fn.__code__, {"__builtins__": {}}, fn.__name__)
+              for fn in _RUNTIME]
+    f = tuple(copies[:-1])
+    hook = copies[-1]
+    e = (
+        types.MappingProxyType(dict(WRITE_EVENTS)), types.MappingProxyType(dict(_DIR_FD)),
+        TREE_EVENTS, PROCESS_EVENTS, types.MappingProxyType(dict(_CHILD_EVENTS)), NATIVE_EVENTS,
+        REGISTRY_WRITES, STRICT_EVENTS, NATIVE_BRIDGES, _GUARDED_ENVIRONMENT,
+        (getattr(os, "O_WRONLY", 0) | getattr(os, "O_RDWR", 0) | getattr(os, "O_APPEND", 0)
+         | getattr(os, "O_CREAT", 0) | getattr(os, "O_TRUNC", 0) | getattr(os, "O_TEMPORARY", 0)),
+        getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_PATH", 0),
+        0x40000000 | 0x10000000 | 0x2 | 0x4 | 0x10 | 0x100 | 0x10000 | 0x40000 | 0x80000,
+        frozenset({1, 2, 4, 5}), 0x04000000, bool(spec.get("strict")),
+        frozenset({id(fn) for fn in copies} | {id(_path_member(name)) for name in
+                                                ("__fspath__", "__str__")}),
+    )
+    hook.__defaults__ = (k, c, e, f)
+    return hook, k, c, e, f
+
+
+def _judge_for(spec: dict):  # type: ignore[no-untyped-def]
+    """``is_code(path)`` as the hook built for *spec* answers it: the gate
+    holds it to ``store_registry.is_kazma_install_path``."""
+    _hook, k, c, _e, f = _build(spec)
+    where, is_code = f[2], f[3]
+    return lambda path: is_code(where(path, None, k, c, f), k, c)
+
+
+def install(spec: dict) -> None:
     """Install the guard in this process. *spec*: ``roots`` (the install's
     code, resolved), ``checkout`` and ``entries`` (its folder and the code
-    entries in it), ``names`` (``local_paths.MachineNames.as_data()``),
-    ``processes`` (refuse starting one), ``strict``. *local_paths*: the
-    ``safety/local_paths`` module (in a child, its source run by the boot)."""
-    judge = _PathJudge(spec, local_paths)
-    processes = bool(spec.get("processes", True))
-    strict = bool(spec.get("strict"))
-    busy = [False]
+    entries in it), ``names`` (this machine's, ``local_paths.MachineNames.
+    as_data()``), ``interpreters`` (this install's Python executables),
+    ``site_folder`` (the folder whose ``sitecustomize`` carries the guard into
+    a Python child; none: no process may start), ``strict``."""
+    import os
 
-    def refuse(event: str, shown: object, why: str) -> None:
-        raise PermissionError(
-            f"Kazma's install guard refused {event} on {shown!s}: {why}. Kazma's running code "
-            "changes only by a deploy from the developer's own checkout.\n"
-            f"رفض حارس تثبيت Kazma {event} على {shown!s}: هذا جزء من تثبيت Kazma نفسه أو "
-            "خارج ما يُسمح به هنا. لا تتغيّر شيفرة Kazma العاملة إلا بنشرٍ من نسخة المطوّر الخاصة."
-        )
-
-    def check_write(event: str, path: object, dir_fd: object = None, tree: bool = False) -> None:
-        found = judge.where(path, dir_fd)
-        if found is None:
-            return
-        if judge.is_code(found):
-            refuse(event, path, "it is part of Kazma's own install")
-        if tree and judge.holds_code(found):
-            refuse(event, path, "the folder holds Kazma's own install")
-
-    def hook(event: str, args: tuple) -> None:
-        if busy[0]:
-            return
-        mode = None
-        directory = False
-        if event == "open":
-            path, mode, flags = (tuple(args) + (None, None, 0))[:3]
-            writes = isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
-            writes = writes or (isinstance(mode, str) and any(c in mode for c in "wax+"))
-            directory = mode is None and isinstance(flags, int) and (
-                bool(flags & _DIRECTORY_FLAG) or (isinstance(path, str) and os.path.isdir(path)))
-            if not writes and not directory:
-                return
-        elif event == "_winapi.CreateFile":
-            access, _share, disposition, flags = (tuple(args[1:5]) + (0, 0, 0, 0))[:4]
-            if not (access & _WRITE_ACCESS or disposition in _WRITE_DISPOSITIONS
-                    or flags & _DELETE_ON_CLOSE):
-                return
-        elif event in PROCESS_EVENTS:
-            if processes:
-                refuse(event, args[0] if args else "", "code run here may not start or signal "
-                       "a process (it would run without this guard)")
-            return
-        elif event in NATIVE_EVENTS:
-            refuse(event, args[0] if args else "", "native code is not watched by this guard")
-        elif event == "import":
-            if args and str(args[0]).split(".", 1)[0] in NATIVE_BRIDGES:
-                raise ImportError(f"Kazma's install guard refused loading {args[0]}: a bridge to "
-                                  "native code, which this guard cannot watch.")
-            return
-        elif strict and event in STRICT_EVENTS:
-            refuse(event, "", "it reaches the guard's own state")
-        elif event not in WRITE_EVENTS:
-            return
-        busy[0] = True
-        try:
-            if event == "open":
-                if directory:
-                    found = judge.where(args[0])
-                    if found is not None and (judge.is_code(found) or judge.holds_code(found)):
-                        refuse(event, args[0], "a folder of or holding Kazma's own install")
-                else:
-                    check_write(event, args[0])
-            elif event == "_winapi.CreateFile":
-                check_write(event, args[0])
-            else:
-                for position in WRITE_EVENTS[event]:
-                    if position < len(args):
-                        fd_at = _DIR_FD.get((event, position))
-                        dir_fd = args[fd_at] if fd_at is not None and fd_at < len(args) else None
-                        check_write(event, args[position], dir_fd,
-                                    tree=position == 0 and event in TREE_EVENTS)
-        finally:
-            busy[0] = False
-
+    hook, _k, c, _e, _f = _build(spec)
+    if c[-1]:
+        current = os.environ.get("PYTHONPATH", "")
+        os.environ["PYTHONPATH"] = spec["site_folder"] + (os.pathsep + current if current else "")
     sys.addaudithook(hook)
+
+
+def _path_member(name: str) -> object:
+    """A path type's own member, whose code may not be replaced."""
+    import pathlib
+
+    return pathlib.PurePath.__dict__[name]

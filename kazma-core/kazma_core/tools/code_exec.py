@@ -694,6 +694,11 @@ async def _run_local_subprocess(code_file: Path, tmp_dir: str, timeout: int) -> 
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "PYTHONIOENCODING": "utf-8",
         "PYTHONDONTWRITEBYTECODE": "1",
+        # One thread for numpy's BLAS: under the 512 MB job limit OpenBLAS's
+        # per-thread buffers failed ("OpenBLAS error: Memory allocation").
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
     }
     if sys.platform == "win32":
         # Windows' own variables: without them a program expands

@@ -74,7 +74,7 @@ async def install_python_packages(packages: list[str]) -> str:
     if uv_path:
         cmd = [uv_path, "pip", "install", "--python", interpreter] + packages
     else:
-        cmd = [interpreter, "-m", "pip", "install"] + packages
+        cmd = [interpreter, "-P", "-m", "pip", "install"] + packages
 
     try:
         logger.info("Executing Python package install: %s", " ".join(cmd))

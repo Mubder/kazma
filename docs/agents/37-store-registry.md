@@ -180,22 +180,39 @@ location rule, migration exporter, importer) — the bundle silently left
   `sitecustomize` on `PYTHONPATH`). It refuses as it happens: a change to the
   install's code (open to write, create, delete, rename, either end of a link
   or junction, mode, times, a copy or archive into it, `CreateFile` with write
-  access) by any spelling `local_paths` maps, a device or share of this
-  machine it cannot map, a move or delete of a folder holding it; starting or
-  signalling a process; a call into native code (`ctypes` calls, SQLite
-  extensions, loading `_cffi_backend` or pywin32); in strict mode tracing and
-  the garbage collector's walks. Loading a library is allowed (on Windows
-  `import ctypes` loads kernel32, and numpy adds its DLL folder). Its path
-  decision (`_PathJudge`, on the roots the parent hands it) is held to
-  `is_kazma_install_path`'s answers (gate), and every audit event the
-  interpreter raises, read from the standard library's source and its
-  binaries, is classified in it (gate; it found `_winapi.CopyFile2`). The
-  owner's switch: a call approved on its own card gets no roots. Not stopped
-  by the guard: a native extension module the code loads (its calls are not
-  audited) and an attack on the interpreter from inside (tracing and the
-  collector are refused only in `python_exec`; a test run keeps them for
-  coverage and debuggers). An ACL on the install's code is the boundary for
-  those: the owner's decision. **The third: a change no check stopped is
+  access), a device or share of this machine it cannot map, an argument it
+  cannot read as plain text, a move or delete of a folder holding it;
+  starting or signalling a process, except, in a test run, a Python of this
+  install that carries the guard (its folder on `PYTHONPATH`, no `-I`, `-E`
+  or `-S`; judged on `subprocess.Popen`'s event, whose `_winapi.CreateProcess`
+  follows unreadable); a call into native code (`ctypes` calls, SQLite
+  extensions, loading `_cffi_backend` or pywin32); a registry write; in
+  strict mode tracing and the garbage collector's walks. Loading a library is
+  allowed (on Windows `import ctypes` loads kernel32, and numpy adds its DLL
+  folder). A path is read as the system uses it: exact text (a str or bytes
+  subclass through the base type, a path object from its text slot only while
+  its type is unpatched), folded and resolved with C functions the guard was
+  installed with. **Defence in depth, not a boundary**: the functions it runs
+  are copies with empty globals, all state handed to them as immutable
+  default arguments (gate: their bytecode reads no global name), its module
+  never enters `sys.modules`, replacing their code or defaults is refused,
+  and it keeps no re-entry flag (it calls nothing that raises an event). Its
+  path decision is held to `is_kazma_install_path`'s answers (gate), and
+  every audit event the interpreter raises, read from the standard library's
+  source and its binaries, is classified in it (gate; it found
+  `_winapi.CopyFile2`). The owner's switch: a call approved on its own card
+  gets no roots. Not stopped by the guard: a native extension module the code
+  loads, an attack on the interpreter itself, and in a test run a program
+  started through `_winapi` directly. The boundary for those is the
+  operating system's (the owner's proposal: tool processes at Low
+  integrity). **Kazma's own interpreters keep their folder off `sys.path`**
+  (H-C): every interpreter the product, its service scripts and `serve.py`
+  start passes `-P` or `-I` (gate; the server's start was `python serve.py`
+  in the install's folder), a module or package at the checkout's top and
+  the base interpreter's whole tree are install code
+  (`store_registry.IMPORTABLE_SUFFIXES`, `_package_roots`), and the deploy
+  refuses a live checkout holding a module git does not track at its top
+  (`deploy_live.untracked_importables`). **The third: a change no check stopped is
   said, never undone** (`safety/install_drift`, H4). After a tool of
   `INSTALL_DOORS` finishes (`agent/effect_journal.execute_effect`, the one
   place every mutating tool of the chat graph and the swarm passes; a look a
@@ -204,9 +221,9 @@ location rule, migration exporter, importer) — the bundle silently left
   is asked (no index lock, no fsmonitor) for the install's code files that
   differ from the commit -- modified, deleted, replaced, or added under a
   code folder -- and the caches a run leaves at the top are looked for. A
-  change is one alert (`install.changed`, in the catalog, both copies
+  change is one alert (install.changed, in the catalog, both copies
   regenerated) and a Dashboard problem naming the files, said again when the
-  files change, closed by `install.restored` when the tree is clean. The
+  files change, closed by install.restored when the tree is clean. The
   server's environment (`.venv`) is not compared; nothing is reverted (what
   changed may be the owner's, and undoing it is the owner's call). The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's

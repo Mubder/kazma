@@ -560,7 +560,7 @@ def _check_layout(dest: Path, data_dir: Path) -> tuple[str, bool, str]:
     env = tool_child_env()
     env["KAZMA_DATA_DIR"] = str(data_dir)
     try:
-        out = subprocess.run([sys.executable, "-c", _ASK_KAZMA, ",".join(_STORE_PATH_FUNCTIONS)],
+        out = subprocess.run([sys.executable, "-P", "-c", _ASK_KAZMA, ",".join(_STORE_PATH_FUNCTIONS)],
                              env=env, capture_output=True, text=True, timeout=120, check=True).stdout
         seen = json.loads(out.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError) as exc:

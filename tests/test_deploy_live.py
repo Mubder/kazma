@@ -186,6 +186,31 @@ def test_a_modified_live_checkout_is_left_alone(repos, recorded):
     assert recorded["live"] == []
 
 
+@pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth"])
+def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, recorded, stray):
+    """H-C: a module a tool wrote at the install's top is imported by the
+    server, which starts there, and a pull leaves an untracked file where it
+    is. The deploy names it and does nothing; notes and folders that are not
+    packages are fine."""
+    dev, live = repos
+    (live / stray).parent.mkdir(parents=True, exist_ok=True)
+    (live / stray).write_text("x = 1\n", encoding="utf-8")
+    (live / "notes.txt").write_text("the owner's\n", encoding="utf-8")
+    (live / "research").mkdir()
+    (live / "research" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    before = _git(live, "rev-parse", "HEAD")
+    _push(dev, "v2\n")
+    assert deploy_live.deploy(live, dev=dev) == 2
+    assert recorded["live"] == [] and _git(live, "rev-parse", "HEAD") == before
+    assert deploy_live.untracked_importables(live) == [stray.split("/")[0]]
+
+
+def test_the_deploys_importable_endings_are_the_install_checks():
+    from kazma_core.store_registry import IMPORTABLE_SUFFIXES
+
+    assert deploy_live.IMPORTABLE_SUFFIXES == IMPORTABLE_SUFFIXES
+
+
 def test_errors_in_the_log_since_the_boot_fail_the_deploy(tmp_path):
     log = tmp_path / ".kazma" / "kazma.log"
     log.parent.mkdir()

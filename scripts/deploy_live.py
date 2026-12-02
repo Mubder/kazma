@@ -113,6 +113,27 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
+#: Endings that make a file at the live checkout's top importable by an
+#: interpreter that starts there (store_registry.IMPORTABLE_SUFFIXES).
+IMPORTABLE_SUFFIXES = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+
+
+def untracked_importables(live: Path) -> list[str]:
+    """Entries at the live checkout's top that an interpreter started there
+    would import and git does not track: a module a tool wrote beside
+    serve.py (uvicorn.py) would be the server's own once it restarts, and a
+    pull leaves an untracked file where it is."""
+    tracked = set(git(live, "ls-tree", "--name-only", "HEAD").splitlines())
+    found = []
+    for entry in sorted(live.iterdir(), key=lambda p: p.name):
+        if entry.name in tracked:
+            continue
+        if (entry.is_file() and entry.name.lower().endswith(IMPORTABLE_SUFFIXES)) or (
+                entry.is_dir() and (entry / "__init__.py").is_file()):
+            found.append(entry.name)
+    return found
+
+
 def live_python(live: Path) -> str:
     for candidate in (live / ".venv" / "Scripts" / "python.exe", live / ".venv" / "bin" / "python"):
         if candidate.exists():
@@ -446,6 +467,11 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
            server: Server | None = None) -> int:
     if git(live, "status", "--porcelain", "--untracked-files=no"):
         say("The live checkout has modified tracked files: a pull would refuse. Nothing was done.")
+        return 2
+    strays = untracked_importables(live)
+    if strays:
+        say("The live checkout holds modules git does not track at its top, which the server "
+            f"would import: {', '.join(strays)}. Look at them and remove them. Nothing was done.")
         return 2
     before = git(live, "rev-parse", "HEAD")
     # The live checkout keeps a local commit (its kazma.yaml), so its pull is

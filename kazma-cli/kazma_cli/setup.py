@@ -269,7 +269,7 @@ def _driver_step():
     if uv:
         argv = (uv, "pip", "install", "--python", sys.executable, *requirements)
     elif this_python_has_pip():
-        argv = (sys.executable, "-m", "pip", "install", *requirements)
+        argv = (sys.executable, "-P", "-m", "pip", "install", *requirements)
     else:
         raise RuntimeError("uv was not found (not on PATH, nor in ~/.local/bin, where setup puts it) and this "
                            "Python has no pip: run setup again (setup.cmd or setup.sh installs uv), then this "
