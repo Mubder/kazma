@@ -400,6 +400,8 @@ def folder_stores_left(before: dict) -> list[str]:
         setattr(module, attr, before.get(module_name))
         if getattr(module, "_store_pinned", None) is not None:
             module._store_pinned = False
+        # The next call finds the folder again for the store put back.
+        module._store_named = None
     return left
 
 

@@ -50,7 +50,9 @@ def fresh(monkeypatch):
 
     monkeypatch.setattr(task_ledger, "_store", None)
     monkeypatch.setattr(task_ledger, "_store_pinned", False)
+    monkeypatch.setattr(task_ledger, "_store_named", None)
     monkeypatch.setattr(artifacts, "_store", None)
+    monkeypatch.setattr(artifacts, "_store_named", None)
     monkeypatch.delenv("KAZMA_ARTIFACTS_DB", raising=False)
 
 
@@ -81,6 +83,51 @@ def test_a_draft_store_follows_the_data_folder(fresh, monkeypatch, tmp_path):
     assert get_artifact_store() is made, "the same folder: the same store"
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "second"))
     assert Path(get_artifact_store()._db_path) == tmp_path / "second" / "agent_artifacts.db"
+
+
+def test_a_getter_whose_folder_is_unchanged_does_no_disk_work(fresh, monkeypatch, tmp_path):
+    """Callers may be on the event loop: while the folder's name is the same,
+    the getters answer without finding or making a folder. Control: when
+    the name changes, the folder is found and made."""
+    import kazma_core.paths as paths_module
+    from kazma_core.agent.artifacts import get_artifact_store
+    from kazma_core.agent.task_ledger import get_ledger_store
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "data"))
+    ledger, drafts = get_ledger_store(), get_artifact_store()
+    disk: list[str] = []
+    real_mkdir, real_makedirs, real_resolve = Path.mkdir, os.makedirs, Path.resolve
+
+    def mkdir(self, *args, **kwargs):
+        disk.append(f"mkdir {self}")
+        return real_mkdir(self, *args, **kwargs)
+
+    def makedirs(name, *args, **kwargs):
+        disk.append(f"makedirs {name}")
+        return real_makedirs(name, *args, **kwargs)
+
+    def resolve(self, *args, **kwargs):
+        disk.append(f"resolve {self}")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(os, "makedirs", makedirs)
+    finds: list[bool] = []
+    real_data_dir = paths_module.data_dir
+
+    def data_dir(*args, **kwargs):
+        finds.append(True)
+        return real_data_dir(*args, **kwargs)
+
+    monkeypatch.setattr(paths_module, "data_dir", data_dir)
+    for _ in range(3):
+        assert get_ledger_store() is ledger and get_artifact_store() is drafts
+    assert disk == [] and finds == []
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "moved"))
+    assert get_ledger_store() is not ledger and get_artifact_store() is not drafts
+    assert finds and any(entry.startswith(("mkdir", "makedirs")) for entry in disk)
 
 
 def test_control_a_store_pinned_to_its_file_stays(fresh, monkeypatch, tmp_path):
