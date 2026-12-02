@@ -1035,7 +1035,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
-    sample = bench.turn_sample(turn_sample_path(tier)) if bench.TURN in conditions else set()
+    ability = {q["id"]: q["ability"] for q in asked}
+    sample = bench.turn_sample(turn_sample_path(tier), args.turn_size, ability.__getitem__)         if bench.TURN in conditions else set()
     judge2 = args.judge2 or None
     cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}-{tier}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
@@ -1291,6 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--judge2", default="qwen3.7-plus")
             command.add_argument("--conditions", nargs="+", choices=ALL_CONDITIONS, default=list(CONDITIONS))
             command.add_argument("--run", default="", help="a run of its own (its cache is kept apart)")
+            bench.add_turn_size(command)
             bench.add_spend_cap(command)
             command.add_argument("--out", default=None, help="the result file (default: tests/fixtures/beam/)")
     args = parser.parse_args(argv)

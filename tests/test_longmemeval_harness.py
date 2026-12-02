@@ -1748,3 +1748,23 @@ def test_a_writes_spend_stop_is_hard_for_calls_in_flight(lme, tmp_path):
     first, second = asyncio.run(two())
     assert isinstance(second, pilot.SpendLimitError) and len(asked) == 1
     assert first.content == "{}" and spend.reserved == 0.0
+
+
+def test_a_smaller_own_turn_sample_is_part_of_the_fixed_one(lme, tmp_path):
+    """The owner's budget (2 Dec) asks Kazma's own turn on 150 a set: drawn
+    from the committed 300 by category with the file's own seed, so every
+    one of the 150 is in the 300 and each category keeps its share. Control:
+    a smaller sample with no categories is refused."""
+    ids = {"a": [f"a{i}" for i in range(200)], "b": [f"b{i}" for i in range(100)]}
+    path = tmp_path / "turn_sample.json"
+    drawn = lme.draw_by_category(ids, 60, "seed")
+    path.write_text(json.dumps({"seed": "seed", "ids": drawn}), encoding="utf-8")
+    full = lme.turn_sample(path)
+    half = lme.turn_sample(path, 30, lambda qid: qid[0])
+    assert full == set(drawn) and half <= full and len(half) == 30
+    assert sum(1 for q in half if q[0] == "a") == 20
+    assert lme.turn_sample(path, 30, lambda qid: qid[0]) == half
+    import pytest
+
+    with pytest.raises(SystemExit, match="category"):
+        lme.turn_sample(path, 30)

@@ -683,7 +683,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         print(f"conversations not written yet: {lacking} (run extract first)", file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
-    sample = bench.turn_sample(TURN_SAMPLE) if bench.TURN in conditions else set()
+    category = {q["id"]: str(q["category"]) for q in asked}
+    sample = bench.turn_sample(TURN_SAMPLE, args.turn_size, category.__getitem__)         if bench.TURN in conditions else set()
     template = reader_template(args.data)
     cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
@@ -896,6 +897,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--judge2", default="qwen3.7-plus")
             s.add_argument("--conditions", nargs="+", choices=ALL_CONDITIONS, default=list(CONDITIONS))
             s.add_argument("--run", default="", help="a run of its own (its cache is kept apart)")
+            bench.add_turn_size(s)
             bench.add_spend_cap(s)
             s.add_argument("--out", default=str(ANSWERS))
     args = p.parse_args(argv)

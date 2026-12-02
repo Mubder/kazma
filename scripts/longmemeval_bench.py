@@ -1824,13 +1824,32 @@ def draw_by_category(ids_by_category: dict[str, list[str]], size: int, seed: str
     return sorted(out)
 
 
-def turn_sample(path: Path) -> set[str]:
+def turn_sample(path: Path, size: int | None = None,
+                category_of: Callable[[str], str] | None = None) -> set[str]:
     """The fixed sample of questions Kazma's own turn asks (a committed file
     of ids, drawn before any run). A run that names ``kazma_turn`` without one
-    is refused."""
+    is refused. With *size* smaller than the file's, the questions are drawn
+    from the file's by category (*category_of*) with the file's own seed, so
+    the smaller sample is a part of the larger (the owner's budget of 2 Dec:
+    150 a set)."""
     if not path.is_file():
         raise SystemExit(f"{path}: no fixed sample for Kazma's own turn (draw it first: the harness's `sample`)")
-    return set(json.loads(path.read_text(encoding="utf-8"))["ids"])
+    held = json.loads(path.read_text(encoding="utf-8"))
+    ids = list(held["ids"])
+    if size is None or size >= len(ids):
+        return set(ids)
+    if category_of is None:
+        raise SystemExit("a smaller own-turn sample needs each question's category")
+    by_category: dict[str, list[str]] = {}
+    for qid in ids:
+        by_category.setdefault(category_of(qid), []).append(qid)
+    return set(draw_by_category(by_category, size, str(held["seed"])))
+
+
+def add_turn_size(parser: argparse.ArgumentParser) -> None:
+    """``--turn-size N``: Kazma's own turn on N of the fixed sample's questions."""
+    parser.add_argument("--turn-size", type=int, default=None,
+                        help="Kazma's own turn on this many of the fixed sample, drawn from it by category")
 
 
 def turn_entry_identity(*, question: str, now: float, block: str, model: str, reasoning: str,

@@ -402,7 +402,8 @@ def _cmd_answer(args: argparse.Namespace) -> int:
         print(f"instances not written yet: {lacking} (run extract first)", file=sys.stderr)
         return 2
     conditions = tuple(args.conditions)
-    sample = bench.turn_sample(TURN_SAMPLE) if bench.TURN in conditions else set()
+    in_set = {f"{i['id']}_q{n}": i["set"] for i in items for n, _q in enumerate(i["questions"])}
+    sample = bench.turn_sample(TURN_SAMPLE, args.turn_size, in_set.__getitem__)         if bench.TURN in conditions else set()
     cache_path = args.data / "cache" / f"answers-{bench.file_part(args.model)}-{args.reasoning}-{args.label}{args.run}.json"
     cache: dict[str, Any] = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
     shown, budgets, embedder = build_contexts(items, folder, args.data)
@@ -574,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--reasoning", choices=bench.READER_REASONING, default="default")
             s.add_argument("--conditions", nargs="+", choices=ALL_CONDITIONS, default=list(CONDITIONS))
             s.add_argument("--run", default="", help="a run of its own (its cache is kept apart)")
+            bench.add_turn_size(s)
             bench.add_spend_cap(s)
             s.add_argument("--out", default=str(ANSWERS))
     args = p.parse_args(argv)
