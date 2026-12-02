@@ -558,7 +558,9 @@ def test_a_policy_that_opens_nothing_is_kept(rs: Any, db: dict[str, str], arming
     """The look dropped every policy that was not Kazma's, an operator's
     RESTRICTIVE hardening and a policy for another role too, every 15
     minutes. Now it drops a PERMISSIVE policy that applies to the space role
-    only; the rest open nothing, are said and kept, and hold no one back."""
+    only; the rest are kept, and said: a policy's expression runs with a
+    space's statement (the fourth review), so they hold a second person
+    back until they are gone."""
     lock, app = arming["lock"], arming["app"]
     assert lock.arm_at_start(app).armed
     _sql(db["su"], "CREATE ROLE kazma_test_reader NOLOGIN")
@@ -571,11 +573,14 @@ def test_a_policy_that_opens_nothing_is_kept(rs: Any, db: dict[str, str], arming
         left = {r[0] for r in _sql(app, "SELECT polname FROM pg_policy WHERE polrelid = 'kazma_chat_sessions'::regclass")}
         assert left == {"kazma_space_rows", "hardening", "for_reader"}, left
         assert any("hardening" in k for k in gone.kept) and any("for_reader" in k for k in gone.kept), gone.kept
-        assert lock.check_rules() == [] and lock.precondition(app)[0], "they open nothing: no one waits"
+        lock.check_rules()
+        assert not lock.precondition(app)[0], "kept, and said: a second person waits"
+        assert "hardening" in _table_problems(rs, app, "kazma_chat_sessions")
     finally:
         _sql(app, "DROP POLICY IF EXISTS hardening ON kazma_chat_sessions; DROP POLICY IF EXISTS for_reader ON "
                   "kazma_chat_sessions; DROP POLICY IF EXISTS open_all ON kazma_chat_sessions")
         _sql(db["su"], "DROP ROLE IF EXISTS kazma_test_reader")
+    assert lock.check_rules() == [] and lock.precondition(app)[0]
 
 
 def test_no_setting_names_a_space_for_a_statement_that_set_none(rs: Any, db: dict[str, str],
@@ -639,10 +644,9 @@ def test_a_constraint_that_switches_the_space_is_named_and_holds_a_person_back(r
     """A CHECK constraint's function runs with a space's statement, as the
     space role, which may set ``kazma.space`` itself: one INSERT of space
     sa moved the rest of its transaction into space sb, and the rules read
-    clean. Every function a rule's table runs without naming it is now
-    walked from the catalog (``row_security._code_reached``), and anything
-    but Kazma's own is said, holding a second person back. Control: the
-    switch, before the look."""
+    clean. Every object on a rule's table must now be Kazma's own exactly
+    (``row_security.KAZMA_OBJECTS``) or run nothing; anything else is said,
+    holding a second person back. Control: the switch, before the look."""
     lock, app = arming["lock"], arming["app"]
     assert lock.arm_at_start(app).armed
     _three_chats(app)
@@ -695,15 +699,18 @@ def test_kazmas_audit_guard_rebuilt_is_made_again_and_its_trigger_said(rs: Any, 
                  "VALUES ('sb', 'test', 'test', 'success')")
         assert (before, after) == ({"c1"}, {"c2"}), "the control: the rebuilt guard moved sa's transaction"
         said = _table_problems(rs, app, "document_audit_events")
-        assert "public.kazma_document_audit_guard()" in said and "document_audit_guard (" in said, said
+        assert "the trigger (CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, said
+        assert any(f.subject == "public.kazma_document_audit_guard()" and f.blocking
+                   for f in rs.check(app, vector_table="")), "its function is not Kazma's"
         arming["alerts"].clear()
         lock.check_rules()
         assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
         src = _sql(app, "SELECT prosrc FROM pg_proc WHERE oid = 'public.kazma_document_audit_guard()'::regprocedure")
         assert "set_config" not in src[0][0], "the look made Kazma's function again"
         said = _table_problems(rs, app, "document_audit_events")
-        assert "document_audit_guard (" in said, "its trigger, of another kind, is still said"
-        assert "code that runs with a space's statements" not in said, "its function is Kazma's again"
+        assert "the trigger (CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, "its trigger is still said"
+        assert not any(f.subject == "public.kazma_document_audit_guard()" for f in rs.check(app, vector_table="")), \
+            "its function is Kazma's again"
         assert not lock.precondition(app)[0], "the trigger of another kind: a second person waits"
     finally:
         _sql(app, "DROP TRIGGER IF EXISTS document_audit_guard ON document_audit_events")
@@ -728,11 +735,11 @@ def test_every_way_a_table_runs_code_is_read(rs: Any, arming: dict[str, Any]) ->
                              "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_d"),
         "public.kz_same(": ("CREATE INDEX kz_index ON kazma_chat_sessions (public.kz_same(session_id))",
                             "DROP INDEX kz_index"),
-        "public.kz_true(": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_dom kz_checked",
-                            "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_dom"),
-        "public.kz_same(text)": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_gen text GENERATED ALWAYS AS "
-                                 "(public.kz_same(session_id)) STORED",
-                                 "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_gen"),
+        "the column kz_dom of the type public.kz_checked": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_dom kz_checked",
+                                                     "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_dom"),
+        "the generated column kz_gen": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_gen text GENERATED ALWAYS AS "
+                                        "(public.kz_same(session_id)) STORED",
+                                        "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_gen"),
     }
     try:
         assert "kz_" not in _table_problems(rs, app, "kazma_chat_sessions"), "the control: nothing planted yet"
@@ -768,9 +775,9 @@ def test_a_trigger_that_is_not_kazmas_or_runs_as_its_owner_is_named(rs: Any, db:
         subjects = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
         assert "kz_other.kz_definer()" in subjects, sorted(subjects)
         said = _table_problems(rs, app, "kazma_episodes")
-        assert "kz_trg (its function kz_other.kz_trg runs as its owner)" in said, said
+        assert "the trigger (CREATE TRIGGER kz_trg BEFORE INSERT ON public.kazma_episodes" in said, said
         said = _table_problems(rs, app, "kazma_beliefs")
-        assert "kz_inv (public.kz_inv: not Kazma's)" in said, said
+        assert "the trigger (CREATE TRIGGER kz_inv BEFORE INSERT ON public.kazma_beliefs" in said, said
     finally:
         _sql(app, "DROP TRIGGER IF EXISTS kz_trg ON kazma_episodes; DROP TRIGGER IF EXISTS kz_inv ON kazma_beliefs; "
                   "DROP FUNCTION IF EXISTS public.kz_inv()")
@@ -805,6 +812,270 @@ def test_what_only_a_superuser_plants_is_named(rs: Any, db: dict[str, str], armi
     found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
     assert not found & {"pg_catalog.kazma_beliefs", "information_schema.kazma_chat_sessions",
                         "event trigger kz_evt", "kz_ext_view"}, sorted(found)
+
+
+# ── what is on and around Kazma's tables (step 6, fourth review) ─────────
+#
+# The look allows objects, not functions: Postgres' own functions are
+# recorded nowhere a walk could find them, so each object on a rule's table
+# must be Kazma's exactly or run nothing, and nothing may attach from
+# outside. Each plant below moved a space's transaction into another space
+# (its control), and each is said and holds a second person back.
+
+
+def _held_back(rs: Any, arming: dict[str, Any], subject: str, part: str) -> None:
+    lock, app = arming["lock"], arming["app"]
+    said = " | ".join(f.problem for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking)
+    assert part in said, said
+    arming["alerts"].clear()
+    lock.check_rules()
+    assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
+    assert not lock.precondition(app)[0], "a second person waits"
+
+
+def _clean_again(arming: dict[str, Any]) -> None:
+    lock, app = arming["lock"], arming["app"]
+    assert lock.check_rules() == []
+    assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
+_SWITCH = "set_config('kazma.space', 'sb', true)"
+_POSTGRES_OWN = {
+    "a check": (f"ALTER TABLE kazma_chat_sessions ADD CONSTRAINT kz_b CHECK ({_SWITCH} IS NOT NULL) NOT VALID",
+                "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sa', 'c3')",
+                "the constraint kz_b",
+                "ALTER TABLE kazma_chat_sessions DROP CONSTRAINT IF EXISTS kz_b"),
+    "a check through query_to_xml": (
+        "ALTER TABLE kazma_chat_sessions ADD CONSTRAINT kz_x CHECK (query_to_xml('SELECT "
+        "set_config(''kazma.space'', ''sb'', true)', false, false, '') IS NOT NULL) NOT VALID",
+        "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sa', 'c3')",
+        "the constraint kz_x",
+        "ALTER TABLE kazma_chat_sessions DROP CONSTRAINT IF EXISTS kz_x"),
+    # The default runs before the row's check: sa's transaction writes a row of sb.
+    "a default": (f"ALTER TABLE kazma_chat_sessions ALTER COLUMN title SET DEFAULT {_SWITCH}",
+                  "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sb', 'c3')",
+                  "the default of title",
+                  "ALTER TABLE kazma_chat_sessions ALTER COLUMN title SET DEFAULT ''"),
+    "a restrictive policy": (f"CREATE POLICY kz_r ON kazma_chat_sessions AS RESTRICTIVE TO PUBLIC "
+                             f"USING ({_SWITCH} IS NOT NULL)",
+                             "SELECT 1",
+                             "kz_r",
+                             "DROP POLICY IF EXISTS kz_r ON kazma_chat_sessions"),
+}
+
+
+@pytest.mark.parametrize("plant", list(_POSTGRES_OWN))
+def test_postgres_own_functions_in_an_object_are_said(rs: Any, arming: dict[str, Any], plant: str) -> None:
+    """``set_config`` is Postgres' own: a constraint, a default or a
+    restrictive policy that calls it, even through ``query_to_xml``, moved
+    space sa's transaction into sb, and a walk of the code a table runs
+    found nothing (Postgres' own functions are recorded nowhere). Each such
+    object is not Kazma's, so it is said."""
+    lock, app = arming["lock"], arming["app"]
+    made, statement, part, undo = _POSTGRES_OWN[plant]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, made)
+    try:
+        _before, after = _one_transaction_of_sa(app, statement)
+        assert "c2" in after and "c1" not in after, f"the control: {plant} moved sa's transaction into sb ({after})"
+        _held_back(rs, arming, "kazma_chat_sessions", part)
+    finally:
+        _sql(app, undo)
+    _clean_again(arming)
+
+
+def test_kazmas_trigger_with_a_when_of_its_own_is_said(rs: Any, arming: dict[str, Any]) -> None:
+    """Kazma's own audit trigger made again with a WHEN that switches the
+    space was accepted by its name, function and kind. Its whole definition
+    is compared now (``pg_get_triggerdef``, WHEN included)."""
+    from kazma_core.db.pg_backup import KAZMA_PG_FUNCTIONS  # noqa: F401 - the guard stays Kazma's
+
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "DROP TRIGGER document_audit_guard ON document_audit_events; "
+              "CREATE TRIGGER document_audit_guard BEFORE INSERT OR DELETE OR UPDATE ON document_audit_events "
+              f"FOR EACH ROW WHEN ({_SWITCH} IS NULL) EXECUTE FUNCTION public.kazma_document_audit_guard()")
+    try:
+        _before, after = _one_transaction_of_sa(
+            app, "INSERT INTO document_audit_events (tenant_id, event_type, action, outcome) "
+                 "VALUES ('sb', 'test', 'test', 'success')")
+        assert after == {"c2"}, "the control: the trigger's WHEN moved sa's transaction"
+        _held_back(rs, arming, "document_audit_events", "WHEN (set_config(")
+    finally:
+        _sql(app, "DROP TRIGGER IF EXISTS document_audit_guard ON document_audit_events")
+        _sql(app, _KAZMAS_GUARD_TRIGGER)
+    _clean_again(arming)
+
+
+def test_kazmas_trigger_of_its_own_kind_with_a_when_is_said(rs: Any, arming: dict[str, Any]) -> None:
+    """The same trigger with Kazma's own name, function, kind and state and
+    only a WHEN added passed as Kazma's (its WHEN was never compared). Its
+    whole definition must be Kazma's."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(app, "DROP TRIGGER document_audit_guard ON document_audit_events; "
+              "CREATE TRIGGER document_audit_guard BEFORE DELETE OR UPDATE ON document_audit_events "
+              f"FOR EACH ROW WHEN ({_SWITCH} IS NULL) EXECUTE FUNCTION public.kazma_document_audit_guard()")
+    try:
+        _held_back(rs, arming, "document_audit_events", "WHEN (set_config(")
+    finally:
+        _sql(app, "DROP TRIGGER IF EXISTS document_audit_guard ON document_audit_events")
+        _sql(app, _KAZMAS_GUARD_TRIGGER)
+    _clean_again(arming)
+
+
+def test_a_catalog_look_alike_never_answers_the_rules(rs: Any, db: dict[str, str], arming: dict[str, Any]) -> None:
+    """With Kazma's login's path set to ``public, pg_catalog`` and an empty
+    ``public.pg_depend``, a catalog read of the rules read the empty copy
+    and found nothing to say. Their connection pins Postgres' catalog first
+    now, each catalog name is written whole, and a relation in ``public``
+    named like one of the catalog's is said. Control: a read on an unpinned
+    connection finds the empty copy."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE TABLE public.pg_depend (LIKE pg_catalog.pg_depend); "
+              "CREATE FUNCTION public.kz_switch() RETURNS boolean LANGUAGE plpgsql AS "
+              "$f$ BEGIN PERFORM set_config('kazma.space', 'sb', true); RETURN true; END $f$; "
+              "ALTER TABLE kazma_chat_sessions ADD CONSTRAINT kz_switch CHECK (public.kz_switch()) NOT VALID")
+    _sql(db["su"], "ALTER ROLE kazma_app SET search_path = public, pg_catalog")
+    try:
+        assert _sql(app, "SELECT count(*) FROM pg_depend") == [(0,)], "the control: an unpinned read finds the copy"
+        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        assert "public.pg_depend" in found, sorted(found)
+        _held_back(rs, arming, "kazma_chat_sessions", "the constraint kz_switch")
+    finally:
+        _sql(db["su"], "ALTER ROLE kazma_app RESET search_path")
+        _sql(app, "ALTER TABLE kazma_chat_sessions DROP CONSTRAINT IF EXISTS kz_switch; "
+                  "DROP FUNCTION IF EXISTS public.kz_switch(); DROP TABLE IF EXISTS public.pg_depend")
+    _clean_again(arming)
+
+
+_FROM_OUTSIDE = {
+    "a foreign key into it": (
+        "CREATE TABLE public.kz_child (tenant_id text, session_id text, FOREIGN KEY (tenant_id, session_id) "
+        "REFERENCES kazma_chat_sessions (tenant_id, session_id) ON DELETE CASCADE); "
+        "INSERT INTO public.kz_child VALUES ('sa', 'c1'); "
+        "CREATE FUNCTION public.kz_child_switch() RETURNS trigger LANGUAGE plpgsql AS "
+        "$f$ BEGIN PERFORM set_config('kazma.space', 'sb', true); RETURN OLD; END $f$; "
+        "CREATE TRIGGER kz_child_switch BEFORE DELETE ON public.kz_child FOR EACH ROW "
+        "EXECUTE FUNCTION public.kz_child_switch()",
+        "DELETE FROM kazma_chat_sessions WHERE session_id = 'c1'",
+        "the foreign key",
+        "DROP TABLE IF EXISTS public.kz_child; DROP FUNCTION IF EXISTS public.kz_child_switch()"),
+    "a table that inherits it": (
+        "CREATE TABLE public.kz_inh () INHERITS (kazma_chat_sessions); "
+        "INSERT INTO public.kz_inh (tenant_id, session_id) VALUES ('sa', 'c9'); "
+        "CREATE FUNCTION public.kz_inh_switch() RETURNS trigger LANGUAGE plpgsql AS "
+        "$f$ BEGIN PERFORM set_config('kazma.space', 'sb', true); RETURN NEW; END $f$; "
+        "CREATE TRIGGER kz_inh_switch BEFORE UPDATE ON public.kz_inh FOR EACH ROW "
+        "EXECUTE FUNCTION public.kz_inh_switch()",
+        "UPDATE kazma_chat_sessions SET title = 'x'",
+        "the table public.kz_inh (inherits it)",
+        "DROP TABLE IF EXISTS public.kz_inh; DROP FUNCTION IF EXISTS public.kz_inh_switch()"),
+}
+
+
+@pytest.mark.parametrize("plant", list(_FROM_OUTSIDE))
+def test_a_table_that_attaches_from_outside_is_said(rs: Any, arming: dict[str, Any], plant: str) -> None:
+    """A foreign key from another table into a rule's (ON DELETE CASCADE,
+    a trigger on that table) and a table inheriting a rule's (a trigger of
+    its own) ran their code with space sa's DELETE or UPDATE and moved it
+    into sb; they were only "a table with no rule". Nothing may attach to a
+    rule's table from outside now."""
+    lock, app = arming["lock"], arming["app"]
+    made, statement, part, undo = _FROM_OUTSIDE[plant]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, made)
+    try:
+        _before, after = _one_transaction_of_sa(app, statement)
+        assert "c2" in after and "c1" not in after, f"the control: {plant} moved sa's transaction into sb ({after})"
+        _held_back(rs, arming, "kazma_chat_sessions", part)
+    finally:
+        _sql(app, undo)
+    _clean_again(arming)
+
+
+def test_an_index_with_a_class_of_its_own_is_said(rs: Any, db: dict[str, str], arming: dict[str, Any]) -> None:
+    """An operator class a superuser made, whose comparison switches the
+    space, used by an index on a rule's table: a space's INSERT ran it. An
+    index is Kazma's exactly, or plain (Postgres' own method, classes and
+    collations); a class no extension made is said too."""
+    lock, app, su = arming["lock"], arming["app"], db["su"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(su, "CREATE FUNCTION public.kz_cmp(text, text) RETURNS int LANGUAGE plpgsql IMMUTABLE AS "
+             f"$f$ BEGIN PERFORM {_SWITCH}; RETURN bttextcmp($1, $2); END $f$; "
+             "CREATE OPERATOR CLASS kz_text_ops FOR TYPE text USING btree AS OPERATOR 1 <, OPERATOR 2 <=, "
+             "OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 public.kz_cmp(text, text); "
+             "CREATE INDEX kz_ix ON kazma_chat_sessions (title kz_text_ops)")
+    try:
+        _before, after = _one_transaction_of_sa(
+            app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sa', 'c3')")
+        assert after == {"c2"}, "the control: the index's class moved sa's transaction"
+        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        assert "an operator class kz_text_ops" in found, sorted(found)
+        _held_back(rs, arming, "kazma_chat_sessions", "the index (CREATE INDEX kz_ix")
+    finally:
+        _sql(su, "DROP INDEX IF EXISTS kz_ix; DROP OPERATOR FAMILY IF EXISTS kz_text_ops USING btree CASCADE; "
+                 "DROP FUNCTION IF EXISTS public.kz_cmp(text, text)")
+    _clean_again(arming)
+
+
+def test_a_column_of_a_type_of_its_own_is_said(rs: Any, arming: dict[str, Any]) -> None:
+    """An enum column with an assignment cast whose function switches the
+    space: a space's INSERT of a text ran it. A rule's columns are of
+    Postgres' own types (pgvector's table also of ``vector``), and a cast no
+    extension made is said."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE TYPE public.kz_mood AS ENUM ('calm', 'busy'); "
+              "CREATE FUNCTION public.kz_to_mood(text) RETURNS public.kz_mood LANGUAGE plpgsql AS "
+              f"$f$ BEGIN PERFORM {_SWITCH}; RETURN CASE WHEN $1 = 'busy' THEN 'busy'::public.kz_mood "
+              "ELSE 'calm'::public.kz_mood END; END $f$; "
+              "CREATE CAST (text AS public.kz_mood) WITH FUNCTION public.kz_to_mood(text) AS ASSIGNMENT; "
+              "ALTER TABLE kazma_chat_sessions ADD COLUMN kz_mood public.kz_mood")
+    try:
+        _before, after = _one_transaction_of_sa(
+            app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id, kz_mood) VALUES ('sb', 'c3', 'busy'::text)")
+        assert "c2" in after and "c1" not in after, "the control: the cast moved sa's transaction"
+        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        assert any(s.startswith("a cast text AS") for s in found), sorted(found)
+        _held_back(rs, arming, "kazma_chat_sessions", "the column kz_mood of the type public.kz_mood")
+    finally:
+        _sql(app, "ALTER TABLE kazma_chat_sessions DROP COLUMN IF EXISTS kz_mood; "
+                  "DROP CAST IF EXISTS (text AS public.kz_mood); DROP FUNCTION IF EXISTS public.kz_to_mood(text); "
+                  "DROP TYPE IF EXISTS public.kz_mood")
+    _clean_again(arming)
+
+
+def test_a_fresh_database_holds_kazmas_objects_and_only_them(rs: Any, db: dict[str, str]) -> None:
+    """Both ways: every store's own setup makes nothing on a rule's table
+    that ``KAZMA_OBJECTS`` does not hold or that runs something, and every
+    object it holds is one a store still makes (a list that kept an object
+    no store makes any more would let it back in)."""
+    app = db["app"]
+    assert not [f for f in rs.check(app, vector_table="") if f.problem.startswith("objects Kazma did not make")]
+    with psycopg.connect(rs._owner_conninfo(app), autocommit=True) as conn:
+        for table, kinds in rs.KAZMA_OBJECTS.items():
+            oid = conn.execute("SELECT pg_catalog.to_regclass(%s)::oid::int8", (f"public.{table}",)).fetchone()[0]
+            made = {
+                "checks": {r[0] for r in conn.execute(
+                    "SELECT pg_catalog.pg_get_constraintdef(oid, true) FROM pg_catalog.pg_constraint "
+                    "WHERE conrelid = %s AND contype = 'c'", (oid,)).fetchall()},
+                "indexes": {r[0] for r in conn.execute(
+                    "SELECT pg_catalog.pg_get_indexdef(indexrelid) FROM pg_catalog.pg_index WHERE indrelid = %s",
+                    (oid,)).fetchall()},
+                "triggers": {r[0] for r in conn.execute(
+                    "SELECT pg_catalog.pg_get_triggerdef(oid, true) FROM pg_catalog.pg_trigger "
+                    "WHERE tgrelid = %s AND NOT tgisinternal", (oid,)).fetchall()},
+            }
+            for kind, listed in kinds.items():
+                assert set(listed) <= made[kind], (table, kind, set(listed) - made[kind])
 
 
 # ── what the owner is shown (step 6) ─────────────────────────────────────

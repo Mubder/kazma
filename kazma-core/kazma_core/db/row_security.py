@@ -216,11 +216,35 @@ def _role_option() -> str:
 #: What a space connection holds from its start, whatever the address, the
 #: environment, the database's or a role's defaults say (S4-01 step 6
 #: review): its names resolve in the schema ``public`` alone (with Postgres'
-#: own catalog), so no other schema's object of the same name answers a
-#: space's statement, and no space is set until a checkout sets one. A
+#: own catalog first, and the session's temporary schema last, so a
+#: temporary table never answers for a rule's), so no other schema's object
+#: of the same name answers a space's statement, and no space is set until a
+#: checkout sets one. A
 #: client's start option outranks ``ALTER DATABASE ... SET`` and ``ALTER
 #: ROLE ... SET``.
-PINNED_OPTIONS = ("search_path=public", f"{SPACE_SETTING}=")
+PINNED_OPTIONS = ("search_path=public,pg_temp", f"{SPACE_SETTING}=")
+#: The path the rules' own connections read the catalog with (the fourth
+#: review): Postgres' catalog first and alone, a session's temporary schema
+#: last, so no relation or function of ``public`` answers a catalog read
+#: whatever a login's or a database's default path says.
+CATALOG_PATH = "pg_catalog,pg_temp"
+
+
+def _own_options(url: str, environ: Mapping[str, str] | None = None) -> str:
+    """The address's own ``options``, else ``PGOPTIONS`` (a timeout)."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    env = os.environ if environ is None else environ
+    own = str(conninfo_to_dict(url).get("options") or "").strip()
+    return own or str(env.get("PGOPTIONS") or "").strip()
+
+
+def _owner_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
+    """The rules' own connection's address: *url* with its own options and
+    the catalog path pinned last (:data:`CATALOG_PATH`)."""
+    from psycopg.conninfo import make_conninfo
+
+    return make_conninfo(url, options=f"{_own_options(url, environ)} -c search_path={CATALOG_PATH}".strip())
 
 
 def space_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
@@ -232,14 +256,10 @@ def space_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
     M10). One function, so a second login for the space role (the design's
     E, a later item) changes only this.
     """
-    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    from psycopg.conninfo import make_conninfo
 
-    env = os.environ if environ is None else environ
-    own = str(conninfo_to_dict(url).get("options") or "").strip()
-    if not own:
-        own = str(env.get("PGOPTIONS") or "").strip()
     pinned = " ".join(f"-c {option}" for option in PINNED_OPTIONS)
-    options = f"{own} {pinned} {_role_option()}".strip()
+    options = f"{_own_options(url, environ)} {pinned} {_role_option()}".strip()
     return make_conninfo(url, options=options)
 
 
@@ -247,10 +267,24 @@ def space_conninfo(url: str, environ: Mapping[str, str] | None = None) -> str:
 
 
 def _owner_connect(url: str, *, autocommit: bool = False) -> Any:
-    """The owner's connection, for the rules' own reads and changes."""
+    """The owner's connection, for the rules' own reads and changes: its
+    catalog path pinned (:func:`_owner_conninfo`)."""
     import psycopg
 
-    return psycopg.connect(url, autocommit=autocommit, connect_timeout=10)
+    return psycopg.connect(_owner_conninfo(url), autocommit=autocommit, connect_timeout=10)
+
+
+@contextmanager
+def _pinned_path(cur: Any) -> Iterator[None]:
+    """The catalog path for the block, on a cursor of the caller's (a
+    store's transaction, ``apply_made_tables``), and the caller's own given
+    back after it."""
+    held = _one(cur, "SELECT pg_catalog.current_setting('search_path')")
+    cur.execute("SELECT pg_catalog.set_config('search_path', %s, true)", (CATALOG_PATH,))
+    try:
+        yield
+    finally:
+        cur.execute("SELECT pg_catalog.set_config('search_path', %s, true)", (str(held),))
 
 
 def _space_connect(url: str) -> Any:
@@ -325,7 +359,7 @@ def _present(cur: Any, names: Iterable[str]) -> list[str]:
 
 def _role_row(cur: Any) -> tuple[Any, ...] | None:
     found = _rows(cur, "SELECT oid, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, "
-                       "rolinherit, rolreplication FROM pg_roles WHERE rolname = %s", (SPACE_ROLE,))
+                       "rolinherit, rolreplication FROM pg_catalog.pg_roles WHERE rolname = %s", (SPACE_ROLE,))
     return found[0] if found else None
 
 
@@ -345,7 +379,7 @@ def _role_findings(cur: Any) -> list[Finding]:
     if wrong:
         out.append(Finding(SPACE_ROLE, f"the role may {', '.join(wrong)}",
                            "run deploy/postgres/kazma_app_role.sql as the superuser"))
-    parents = [r[0] for r in _rows(cur, "SELECT b.rolname FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid "
+    parents = [r[0] for r in _rows(cur, "SELECT b.rolname FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles b ON b.oid = m.roleid "
                                         "WHERE m.member = %s ORDER BY 1", (role[0],))]
     if parents:
         out.append(Finding(SPACE_ROLE, f"the role is a member of {', '.join(parents)}: it would count as them",
@@ -358,7 +392,7 @@ def _role_findings(cur: Any) -> list[Finding]:
     return out
 
 
-_LOGIN = "(SELECT oid FROM pg_roles WHERE rolname = session_user)"
+_LOGIN = "(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = session_user)"
 
 
 def _membership(cur: Any, role_oid: Any) -> str:
@@ -368,30 +402,32 @@ def _membership(cur: Any, role_oid: Any) -> str:
     says yes for a superuser always, and on PostgreSQL 16 for a CREATEROLE
     login's own automatic grant, which has no SET (step 2 review M2)."""
     if _version(cur) >= 160000:
-        grants = _rows(cur, f"SELECT inherit_option, set_option FROM pg_auth_members "  # noqa: S608  # nosec B608 - a fixed sub-select
+        grants = _rows(cur, f"SELECT inherit_option, set_option FROM pg_catalog.pg_auth_members "  # noqa: S608  # nosec B608 - a fixed sub-select
                             f"WHERE roleid = %s AND member = {_LOGIN}", (role_oid,))
         if any(inherit for inherit, _set in grants):
             return "holds the role with INHERIT"
         if not any(may_set for _inherit, may_set in grants):
             return "is not a member of the role with SET"
         return ""
-    held = _one(cur, f"SELECT count(*) FROM pg_auth_members WHERE roleid = %s AND member = {_LOGIN}",  # noqa: S608  # nosec B608 - a fixed sub-select
+    held = _one(cur, f"SELECT count(*) FROM pg_catalog.pg_auth_members WHERE roleid = %s AND member = {_LOGIN}",  # noqa: S608  # nosec B608 - a fixed sub-select
                 (role_oid,))
     return "" if held else "is not a member of the role"
 
 
 def _function_state(cur: Any) -> str:
     """``""`` when the policies' function is Kazma's, else what it is not:
-    its body, STABLE, PARALLEL SAFE, SECURITY INVOKER, and no setting of its
-    own (a ``SET kazma.space`` on it would answer every call with that
-    space)."""
-    found = _rows(cur, "SELECT prosrc, provolatile, proparallel, prosecdef, proconfig IS NULL AS unset FROM pg_proc "
-                       "WHERE oid = to_regprocedure(%s)", (f"public.{SPACE_FUNCTION}()",))
+    PL/pgSQL, its body, STABLE, PARALLEL SAFE, SECURITY INVOKER, and no
+    setting of its own (a ``SET kazma.space`` on it would answer every call
+    with that space)."""
+    found = _rows(cur, "SELECT p.prosrc, p.provolatile, p.proparallel, p.prosecdef, p.proconfig IS NULL AS unset, "
+                       "l.lanname::text AS lang FROM pg_catalog.pg_proc p "
+                       "JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
+                       "WHERE p.oid = pg_catalog.to_regprocedure(%s)", (f"public.{SPACE_FUNCTION}()",))
     if not found:
         return "the function does not exist"
-    src, volatile, parallel, definer, unset = found[0]
+    src, volatile, parallel, definer, unset, lang = found[0]
     if (_body(KAZMA_PG_FUNCTIONS[SPACE_FUNCTION]) != str(src).strip() or volatile != "s" or parallel != "s"
-            or definer or not unset):
+            or definer or not unset or lang != "plpgsql"):
         return "the function is not Kazma's"
     return ""
 
@@ -439,8 +475,8 @@ def _table_rights(cur: Any, table: str) -> set[str]:
 
 def _direct_rights(cur: Any, table: str) -> set[str]:
     return {r[0] for r in _rows(
-        cur, "SELECT a.privilege_type FROM pg_class c, aclexplode(c.relacl) a "
-             "WHERE c.oid = to_regclass(%s) AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s)",
+        cur, "SELECT a.privilege_type FROM pg_catalog.pg_class c, aclexplode(c.relacl) a "
+             "WHERE c.oid = to_regclass(%s) AND a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s)",
         (_quoted(table), SPACE_ROLE))}
 
 
@@ -449,10 +485,10 @@ def _column_rights(cur: Any, table: str, *, public: bool) -> list[str]:
     PUBLIC's (*public*), else the space role's own. The rules grant whole
     tables only, so each is beyond them; a column's grant is in
     ``pg_attribute.attacl``, never in the table's ACL."""
-    grantee = "0" if public else "(SELECT oid FROM pg_roles WHERE rolname = %s)"
+    grantee = "0" if public else "(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s)"
     params: tuple[Any, ...] = (_quoted(table),) if public else (_quoted(table), SPACE_ROLE)
     return [f"{column}: {privilege}" for column, privilege in _rows(
-        cur, "SELECT a.attname::text AS col, x.privilege_type FROM pg_attribute a, aclexplode(a.attacl) x "  # noqa: S608  # nosec B608 - a fixed sub-select
+        cur, "SELECT a.attname::text AS col, x.privilege_type FROM pg_catalog.pg_attribute a, aclexplode(a.attacl) x "  # noqa: S608  # nosec B608 - a fixed sub-select
              "WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped "
              f"AND a.attacl IS NOT NULL AND x.grantee = {grantee} ORDER BY 1, 2", params)]
 
@@ -461,7 +497,7 @@ def _policies(cur: Any, table: str) -> list[tuple[Any, ...]]:
     return _rows(cur, "SELECT polname, polcmd, polpermissive, polroles = '{0}'::oid[] AS to_public, "
                       "pg_get_expr(polqual, polrelid) AS qual, pg_get_expr(polwithcheck, polrelid) AS checked, "
                       "polroles::int8[] AS roles "
-                      "FROM pg_policy WHERE polrelid = to_regclass(%s) ORDER BY polname", (_quoted(table),))
+                      "FROM pg_catalog.pg_policy WHERE polrelid = to_regclass(%s) ORDER BY polname", (_quoted(table),))
 
 
 def _beyond_the_rule(cur: Any, table: str) -> list[str]:
@@ -474,12 +510,12 @@ def _beyond_the_rule(cur: Any, table: str) -> list[str]:
     # pg_identify_object's identity names the schema whatever the search
     # path: pg_describe_object leaves out one the reader can see.
     return [r[0] for r in _rows(
-        cur, "SELECT DISTINCT o.type || ' ' || o.identity AS what FROM pg_policy p "
-             "JOIN pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = p.oid "
+        cur, "SELECT DISTINCT o.type || ' ' || o.identity AS what FROM pg_catalog.pg_policy p "
+             "JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_policy'::regclass AND d.objid = p.oid "
              "CROSS JOIN LATERAL pg_identify_object(d.refclassid, d.refobjid, 0) o "
              "WHERE p.polrelid = to_regclass(%s) AND p.polname = %s "
-             "AND NOT (d.refclassid = 'pg_class'::regclass AND d.refobjid = p.polrelid) "
-             "AND NOT (d.refclassid = 'pg_proc'::regclass AND d.refobjid = to_regprocedure(%s)) ORDER BY 1",
+             "AND NOT (d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = p.polrelid) "
+             "AND NOT (d.refclassid = 'pg_catalog.pg_proc'::regclass AND d.refobjid = to_regprocedure(%s)) ORDER BY 1",
         (_quoted(table), POLICY, f"public.{SPACE_FUNCTION}()"))]
 
 
@@ -498,7 +534,7 @@ def _space_role_reach(cur: Any) -> set[int]:
     role = _role_row(cur)
     if role is None:
         return {0}
-    return {0} | {int(r[0]) for r in _rows(cur, "SELECT oid::int8 FROM pg_roles WHERE pg_has_role(%s, oid, 'MEMBER')",
+    return {0} | {int(r[0]) for r in _rows(cur, "SELECT oid::int8 FROM pg_catalog.pg_roles WHERE pg_has_role(%s, oid, 'MEMBER')",
                                            (SPACE_ROLE,))}
 
 
@@ -521,39 +557,54 @@ def _rewrite_rules(cur: Any, table: str) -> list[str]:
     """The rewrite rules on *table* (a view's own ``_RETURN`` aside): a
     rule's actions run as the table's owner, past every policy, and Kazma
     makes none."""
-    return [r[0] for r in _rows(cur, "SELECT rulename::text FROM pg_rewrite WHERE ev_class = to_regclass(%s) "
+    return [r[0] for r in _rows(cur, "SELECT rulename::text FROM pg_catalog.pg_rewrite WHERE ev_class = to_regclass(%s) "
                                      "AND rulename <> '_RETURN' ORDER BY 1", (_quoted(table),))]
 
 
-#: Kazma's own triggers on the rules' tables: (table, trigger) -> (its
-#: function, in the schema public; its ``tgtype``: BEFORE UPDATE OR DELETE,
-#: FOR EACH ROW -- ROW 1, BEFORE 2, DELETE 8, UPDATE 16) (``documents.audit``).
-_OWN_TRIGGERS = {("document_audit_events", "document_audit_guard"): ("kazma_document_audit_guard", 1 | 2 | 8 | 16)}
-
-#: The functions of Kazma's own that a space's statement may run without
-#: naming them: the policies' and the audit guard's. Each must be Kazma's
-#: as ``KAZMA_PG_FUNCTIONS`` writes it (:func:`_not_kazmas`).
+#: The functions of Kazma's own that a space's statement runs without naming
+#: them: the policies' and the audit guard's. Each must be Kazma's as
+#: ``KAZMA_PG_FUNCTIONS`` writes it (:func:`_own_function_findings`).
 _OWN_IMPLICIT = (SPACE_FUNCTION, "kazma_document_audit_guard")
 
+#: What Kazma itself makes on its tables beyond what runs nothing (S4-01
+#: step 6, the fourth review), exactly as Postgres prints it back with the
+#: path pinned to its own catalog: per table, its CHECK constraints, its
+#: indexes with an expression or a predicate, and its triggers. A NOT NULL,
+#: a primary or unique key, a plain index (columns only; Postgres' own
+#: access method, classes and collations) and a constant default run no
+#: code. Anything else on a rule's table is here, or it is not Kazma's.
+#: ``tests/test_pg_second_lock_arming.py`` holds a fresh database's to it.
+KAZMA_OBJECTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "document_blobs": {"checks": (
+        "CHECK (byte_size >= 0)",
+        "CHECK (storage_kind = ANY (ARRAY['quarantine'::text, 'originals'::text, 'artifacts'::text]))")},
+    "document_versions": {"checks": ("CHECK (version_number > 0)",)},
+    "document_acl": {"checks": (
+        "CHECK (permission = ANY (ARRAY['read'::text, 'write'::text, 'owner'::text]))",)},
+    "document_chunks": {"checks": (
+        "CHECK (index_status = ANY (ARRAY['indexed'::text, 'failed'::text, 'tombstoned'::text]))",)},
+    "document_intake_reservations": {"indexes": (
+        "CREATE UNIQUE INDEX idx_document_intake_request ON public.document_intake_reservations USING btree "
+        "(tenant_id, request_key) WHERE (active = 1)",)},
+    "document_audit_events": {"triggers": (
+        "CREATE TRIGGER document_audit_guard BEFORE DELETE OR UPDATE ON public.document_audit_events FOR EACH ROW "
+        "EXECUTE FUNCTION public.kazma_document_audit_guard()",)},
+}
 
-def _stray_triggers(cur: Any, table: str) -> list[str]:
-    """The triggers on *table* that are not Kazma's own (by name, function,
-    kind and state), or whose function runs as its owner (SECURITY DEFINER:
-    past every policy); Postgres' own (a foreign key's) aside. A trigger's
-    function runs without the right to call it, so the definer is read
-    here, whoever may run it."""
-    out: list[str] = []
-    for name, schema, function, definer, kind, enabled in _rows(
-            cur, "SELECT t.tgname::text AS name, n.nspname::text AS schema, p.proname::text AS function, "
-                 "p.prosecdef, t.tgtype::int AS kind, t.tgenabled::text AS enabled FROM pg_trigger t "
-                 "JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace n ON n.oid = p.pronamespace "
-                 "WHERE t.tgrelid = to_regclass(%s) AND NOT t.tgisinternal ORDER BY 1", (_quoted(table),)):
-        own = _OWN_TRIGGERS.get((table, name))
-        if definer:
-            out.append(f"{name} (its function {schema}.{function} runs as its owner)")
-        elif own is None or schema != "public" or (function, kind, enabled) != (own[0], own[1], "O"):
-            out.append(f"{name} ({schema}.{function}: not Kazma's)")
-    return out
+#: The defaults that call something that Kazma writes, as printed: the
+#: time, and the checkpoints' space (the column :data:`SPACE_COLUMN`).
+_MADE_DEFAULTS = ("now()", "CURRENT_TIMESTAMP")
+_SPACE_DEFAULT = f"NULLIF(current_setting('{SPACE_SETTING}'::text, true), ''::text)"
+#: A constant default, as printed: a literal, with a cast to a type of
+#: Postgres' own (a column's type is one: :func:`_object_findings`).
+_CONSTANT = re.compile(r"^(?:'(?:[^']|'')*'::[a-z][a-z0-9_ ]*(?:\[\])?|-?\d+(?:\.\d+)?|true|false"
+                       r"|NULL(?:::[a-z][a-z0-9_ ]*)?)$")
+#: A column's own sequence, as its default prints it.
+_NEXTVAL = re.compile(r"^nextval\('((?:[^']|'')+)'::regclass\)$")
+#: Postgres' own objects have OIDs below this (``FirstNormalObjectId``).
+_FIRST_USER_OID = 16384
+#: The extension pgvector's table may use, for its type, method and class.
+_VECTOR_EXTENSION = "vector"
 
 
 def _dollar_body(ddl: str) -> str:
@@ -563,105 +614,138 @@ def _dollar_body(ddl: str) -> str:
     return found.group(2).strip() if found else ""
 
 
-#: What a walk of the code a table runs follows, from one kind of object
-#: to the next (catalog table names).
-_CARRIES_CODE = ("pg_constraint", "pg_attrdef", "pg_trigger", "pg_rewrite", "pg_policy", "pg_operator",
-                 "pg_type", "pg_opclass", "pg_opfamily", "pg_amproc", "pg_amop")
+def _extension_members(cur: Any, catalog: str, extension: str) -> set[int]:
+    """The OIDs in *catalog* (``pg_type``, ``pg_am``, ``pg_opclass``) that
+    belong to *extension*."""
+    return {int(r[0]) for r in _rows(
+        cur, "SELECT d.objid::int8 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid "
+             "WHERE d.deptype = 'e' AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass "
+             "AND d.classid = pg_catalog.to_regclass(%s) AND e.extname = %s", (f"pg_catalog.{catalog}", extension))}
 
 
-def _code_reached(cur: Any, table: str) -> dict[int, str]:
-    """Every function a statement on *table* can run without naming it, by
-    OID, with the path that reaches it: walked in ``pg_depend`` from the
-    table through what depends on it (constraints, defaults and generated
-    columns, indexes, triggers, rules, policies) and what it and they depend
-    on (column types, a domain's constraints, a type's own functions,
-    operators, operator classes and their support functions). Postgres' own
-    objects are pinned and never recorded, so they never appear."""
-    start = _one(cur, "SELECT to_regclass(%s)::oid::int8", (_quoted(table),))
-    if start is None:
-        return {}
-    todo: list[tuple[str, int, str]] = [("pg_class", int(start), table)]
-    seen: set[tuple[str, int]] = set()
-    reached: dict[int, str] = {}
-    while todo:
-        kind, oid, path = todo.pop()
-        if (kind, oid) in seen:
-            continue
-        seen.add((kind, oid))
-        for ref_kind, ref, what in _rows(
-                cur, "SELECT refclassid::regclass::text AS kind, refobjid::int8 AS ref, "
-                     "pg_describe_object(refclassid, refobjid, 0) AS what FROM pg_depend "
-                     "WHERE classid = %s::regclass AND objid = %s AND deptype <> 'e'", (kind, oid)):
-            step = f"{path} -> {what}"
-            if ref_kind == "pg_proc":
-                reached.setdefault(int(ref), step)
-            elif ref_kind in _CARRIES_CODE:
-                todo.append((ref_kind, int(ref), step))
-            elif ref_kind == "pg_class" and int(ref) != start and _one(
-                    cur, "SELECT relkind::text = 'c' FROM pg_class WHERE oid = %s", (ref,)):
-                todo.append(("pg_class", int(ref), step))  # a composite type's columns
-        if (kind == "pg_class" and oid == start) or kind in ("pg_type", "pg_opfamily"):
-            for dep_kind, dep, what in _rows(
-                    cur, "SELECT classid::regclass::text AS kind, objid::int8 AS dep, "
-                         "pg_describe_object(classid, objid, 0) AS what FROM pg_depend "
-                         "WHERE refclassid = %s::regclass AND refobjid = %s AND deptype <> 'e'", (kind, oid)):
-                step = f"{path} <- {what}"
-                if dep_kind in _CARRIES_CODE:
-                    todo.append((dep_kind, int(dep), step))
-                elif dep_kind == "pg_class" and kind == "pg_class" and _one(
-                        cur, "SELECT relkind::text = 'i' FROM pg_class WHERE oid = %s", (dep,)):
-                    todo.append(("pg_class", int(dep), step))  # an index: its expressions and classes
-    return reached
-
-
-def _not_kazmas(cur: Any, table: str, reached: dict[int, str]) -> list[str]:
-    """The functions of :func:`_code_reached` that are not allowed to run
-    with a space's statements: anything but Kazma's own two
-    (:data:`_OWN_IMPLICIT`) as ``KAZMA_PG_FUNCTIONS`` writes them -- in
-    ``public``, the same body, SECURITY INVOKER, no setting of their own,
-    owned by the table's owner -- and compiled code (C or internal) of
-    Postgres or of an extension, which only a superuser installs. Code a
-    space's statement runs could change the transaction's space or role
-    (S4-01 step 6, the third review)."""
-    if not reached:
+def _object_findings(cur: Any, table: str, rule: Rule) -> list[str]:
+    """Every object on or around *table* that Kazma did not make, as
+    printed (the fourth review: allow objects, not functions). A space's
+    statement runs what is on its table -- a constraint, a default, an index
+    with an expression, a predicate or a class of its own, a trigger, a
+    column's type with its casts -- as the space role, and any of it could
+    change the transaction's space; Postgres' own functions are recorded
+    nowhere a walk could find them. So each object must be Kazma's exactly
+    (:data:`KAZMA_OBJECTS`) or run nothing: a NOT NULL, a key, a plain
+    index, a constant default, a column of Postgres' own type. Nothing may
+    attach from outside either: a foreign key into the table or out of it,
+    an inheriting table or a partition, a table access method of its own.
+    pgvector's table may also use the ``vector`` extension's type, method
+    and class, as Kazma makes it."""
+    oid = _one(cur, "SELECT pg_catalog.to_regclass(%s)::oid::int8", (_quoted(table),))
+    if oid is None:
         return []
-    owner = _one(cur, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass(%s)", (_quoted(table),))
+    made = KAZMA_OBJECTS.get(table, {})
+    vector = rule is _VECTOR_RULE
     out: list[str] = []
-    for oid, path in sorted(reached.items(), key=lambda item: item[1]):
-        found = _rows(
-            cur, "SELECT n.nspname::text AS schema, p.proname::text AS name, l.lanname::text AS lang, p.prosrc, "
-                 "p.prosecdef, p.proconfig IS NULL AS unset, pg_get_userbyid(p.proowner) AS owner, "
-                 "n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS called, "
-                 "EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid "
-                 "AND d.deptype = 'e') AS packaged FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                 "JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = %s", (oid,))
-        if not found:
+    for name, kind, text, elsewhere in _rows(
+            cur, "SELECT conname::text AS name, contype::text AS kind, pg_catalog.pg_get_constraintdef(oid, true) "
+                 "AS text, conrelid <> %s AS elsewhere FROM pg_catalog.pg_constraint "
+                 "WHERE conrelid = %s OR confrelid = %s ORDER BY 1", (oid, oid, oid)):
+        if kind == "f" or elsewhere:
+            out.append(f"the foreign key {name} ({text}): its actions run on the other table's side")
+        elif kind in ("p", "u", "n") or (kind == "c" and text in made.get("checks", ())):
             continue
-        schema, name, lang, src, definer, unset, its_owner, called, packaged = found[0]
-        if lang in ("c", "internal") and (schema == "pg_catalog" or packaged):
+        else:
+            out.append(f"the constraint {name} ({text})")
+    for column, generated, text in _rows(
+            cur, "SELECT a.attname::text AS col, a.attgenerated::text AS generated, "
+                 "pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS text FROM pg_catalog.pg_attrdef d "
+                 "JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
+                 "WHERE d.adrelid = %s ORDER BY 1", (oid,)):
+        if generated:
+            out.append(f"the generated column {column} ({text})")
             continue
-        if (schema == "public" and name in _OWN_IMPLICIT and not definer and unset and its_owner == owner
-                and str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[name])):
+        if _CONSTANT.match(text) or text in _MADE_DEFAULTS or (column == rule.column and text == _SPACE_DEFAULT):
             continue
-        out.append(f"{called} ({path})")
+        sequence = _NEXTVAL.match(text)
+        if sequence and _one(cur, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_depend WHERE classid = "
+                                  "'pg_catalog.pg_class'::pg_catalog.regclass AND objid = "
+                                  "pg_catalog.to_regclass(%s) AND refobjid = %s AND deptype IN ('a', 'i'))",
+                             (sequence.group(1).replace("''", "'"), oid)):
+            continue
+        out.append(f"the default of {column} ({text})")
+    vector_ams = _extension_members(cur, "pg_am", _VECTOR_EXTENSION) if vector else set()
+    vector_classes = _extension_members(cur, "pg_opclass", _VECTOR_EXTENSION) if vector else set()
+    for text, plain, ams, classes, collations in _rows(
+            cur, "SELECT pg_catalog.pg_get_indexdef(i.indexrelid) AS text, "
+                 "i.indexprs IS NULL AND i.indpred IS NULL AS plain, ARRAY[c.relam::int8] AS ams, "
+                 "i.indclass::oid[]::int8[] AS classes, i.indcollation::oid[]::int8[] AS collations "
+                 "FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid "
+                 "WHERE i.indrelid = %s ORDER BY 1", (oid,)):
+        own = (all(int(a) < _FIRST_USER_OID or int(a) in vector_ams for a in ams)
+               and all(int(k) < _FIRST_USER_OID or int(k) in vector_classes for k in classes)
+               and all(int(k) < _FIRST_USER_OID for k in collations))
+        if (plain and own) or text in made.get("indexes", ()):
+            continue
+        out.append(f"the index ({text})")
+    for text, enabled in _rows(
+            cur, "SELECT pg_catalog.pg_get_triggerdef(oid, true) AS text, tgenabled::text AS enabled "
+                 "FROM pg_catalog.pg_trigger WHERE tgrelid = %s AND NOT tgisinternal ORDER BY 1", (oid,)):
+        if text in made.get("triggers", ()) and enabled == "O":
+            continue
+        out.append(f"the trigger ({text}){'' if enabled == 'O' else ', enabled as ' + enabled}")
+    vector_types = _extension_members(cur, "pg_type", _VECTOR_EXTENSION) if vector else set()
+    for column, shown, typ in _rows(
+            cur, "SELECT attname::text AS col, pg_catalog.format_type(atttypid, atttypmod) AS shown, "
+                 "atttypid::int8 AS typ FROM pg_catalog.pg_attribute WHERE attrelid = %s AND attnum > 0 "
+                 "AND NOT attisdropped AND atttypid >= %s ORDER BY 1", (oid, _FIRST_USER_OID)):
+        if int(typ) not in vector_types:
+            out.append(f"the column {column} of the type {shown}, not Postgres' own: its casts and classes run "
+                       "with a space's statements")
+    for (other,) in _rows(cur, "SELECT pg_catalog.format('%%s (%%s)', CASE WHEN inhparent = %s THEN inhrelid "
+                               "ELSE inhparent END::pg_catalog.regclass, CASE WHEN inhparent = %s THEN 'inherits it' "
+                               "ELSE 'it inherits' END) FROM pg_catalog.pg_inherits "
+                               "WHERE inhparent = %s OR inhrelid = %s ORDER BY 1", (oid, oid, oid, oid)):
+        out.append(f"the table {other}: a statement on one runs the other's triggers and rules")
+    if _one(cur, "SELECT relam >= %s FROM pg_catalog.pg_class WHERE oid = %s", (_FIRST_USER_OID, oid)):
+        out.append("a table access method that is not Postgres' own")
     return out
 
 
+def _own_function_findings(cur: Any) -> list[Finding]:
+    """Kazma's two functions a space's statement runs (:data:`_OWN_IMPLICIT`)
+    as ``KAZMA_PG_FUNCTIONS`` writes them: in ``public``, PL/pgSQL, its body,
+    SECURITY INVOKER, no setting of its own, owned by the tables' owner. The
+    policy function's own state is :func:`_function_state`'s; the audit
+    guard's is read here (absent before the documents' store made it)."""
+    guard = "kazma_document_audit_guard"
+    found = _rows(cur, "SELECT l.lanname::text AS lang, p.prosrc, p.prosecdef, p.proconfig IS NULL AS unset, "
+                       "pg_catalog.pg_get_userbyid(p.proowner) AS owner FROM pg_catalog.pg_proc p "
+                       "JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
+                       "WHERE p.oid = pg_catalog.to_regprocedure(%s)", (f"public.{guard}()",))
+    if not found:
+        return []
+    lang, src, definer, unset, owner = found[0]
+    tables = _one(cur, "SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class "
+                       "WHERE oid = pg_catalog.to_regclass('public.document_audit_events')")
+    if (lang == "plpgsql" and str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[guard]) and not definer
+            and unset and (tables is None or owner == tables)):
+        return []
+    return [Finding(f"public.{guard}()", "the audit guard is not Kazma's (its language, body, invoker, settings or "
+                                         "owner)", _APPLY)]
+
+
 def _flags(cur: Any, table: str) -> tuple[bool, bool]:
-    row = _rows(cur, "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass(%s)",
+    row = _rows(cur, "SELECT relrowsecurity, relforcerowsecurity FROM pg_catalog.pg_class WHERE oid = to_regclass(%s)",
                 (_quoted(table),))
     return (bool(row[0][0]), bool(row[0][1])) if row else (False, False)
 
 
 def _has_column(cur: Any, table: str, column: str) -> bool:
-    return bool(_one(cur, "SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
+    return bool(_one(cur, "SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
                           "AND attnum > 0 AND NOT attisdropped", (_quoted(table), column)))
 
 
 def _owned_sequences(cur: Any, table: str) -> list[str]:
     return [r[0] for r in _rows(
-        cur, "SELECT s.oid::regclass::text FROM pg_class s JOIN pg_depend d ON d.objid = s.oid "
-             "AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i') "
+        cur, "SELECT s.oid::regclass::text FROM pg_catalog.pg_class s JOIN pg_catalog.pg_depend d ON d.objid = s.oid "
+             "AND d.classid = 'pg_catalog.pg_class'::regclass AND d.deptype IN ('a', 'i') "
              "WHERE s.relkind = 'S' AND d.refobjid = to_regclass(%s) ORDER BY 1", (_quoted(table),))]
 
 
@@ -691,22 +775,19 @@ def _table_findings(cur: Any, table: str, rule: Rule, role: bool) -> list[Findin
         out.append(Finding(table, f"policies that are not Kazma's: {', '.join(opening)}",
                            "DROP POLICY as the owner: a second permissive policy widens what a space sees"))
     if other:
-        out.append(Finding(table, f"policies that are not Kazma's and open nothing to the space role "
-                                  f"(restrictive, or for other roles): {', '.join(other)}", "", blocking=False))
+        # Restrictive or for other roles: they widen nothing, yet a policy's
+        # expression runs with a space's statement (the fourth review).
+        out.append(Finding(table, f"policies that are not Kazma's (restrictive, or for other roles; their "
+                                  f"expressions run with a space's statements): {', '.join(other)}",
+                           "DROP POLICY as the owner"))
     rewrites = _rewrite_rules(cur, table)
     if rewrites:
         out.append(Finding(table, f"rewrite rules, whose actions run as the table's owner past every policy: "
                                   f"{', '.join(rewrites)}", "DROP RULE as the owner"))
-    triggers = _stray_triggers(cur, table)
-    if triggers:
-        out.append(Finding(table, f"triggers that are not Kazma's: {'; '.join(triggers)}",
-                           "DROP TRIGGER as the owner, or make its function SECURITY INVOKER"))
-    foreign = _not_kazmas(cur, table, _code_reached(cur, table))
+    foreign = _object_findings(cur, table, rule)
     if foreign:
-        out.append(Finding(table, "code that runs with a space's statements and is not Kazma's (a constraint, "
-                                  f"a default, an index, a type, a trigger): {'; '.join(foreign)}",
-                           "drop it, or what calls it, as the owner: only Kazma's own code may run with a space's "
-                           "statements"))
+        out.append(Finding(table, f"objects Kazma did not make: {'; '.join(foreign)}",
+                           "drop each as the owner: only what Kazma makes may be on or around its tables"))
     if role:
         columns = [f"{c} (PUBLIC)" for c in _column_rights(cur, table, public=True)]
         columns += [f"{c} ({SPACE_ROLE})" for c in _column_rights(cur, table, public=False)]
@@ -736,8 +817,8 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
         if _one(cur, "SELECT has_schema_privilege(%s, 'public', 'CREATE')", (SPACE_ROLE,)):
             out.append(Finding("schema public", "the space role may create in the schema (review L3)",
                                "REVOKE CREATE ON SCHEMA public FROM PUBLIC as the owner"))
-        defaults = _rows(cur, "SELECT pg_get_userbyid(d.defaclrole) FROM pg_default_acl d, aclexplode(d.defaclacl) a "
-                              "WHERE a.grantee IN (0, (SELECT oid FROM pg_roles WHERE rolname = %s)) "
+        defaults = _rows(cur, "SELECT pg_get_userbyid(d.defaclrole) FROM pg_catalog.pg_default_acl d, aclexplode(d.defaclacl) a "
+                              "WHERE a.grantee IN (0, (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s)) "
                               "AND d.defaclobjtype = 'r'", (SPACE_ROLE,))
         if defaults:
             out.append(Finding("default privileges", "tables made later would be open to the space role "
@@ -746,8 +827,8 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
         out += _other_schema_findings(cur)
     # An extension's view or table counts too: a superuser can add any
     # object to an extension, and membership says nothing of what it shows.
-    tables = _rows(cur, "SELECT c.relname, c.relkind, EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid "
-                        "AND d.deptype = 'e') AS packaged FROM pg_class c JOIN pg_namespace n "
+    tables = _rows(cur, "SELECT c.relname, c.relkind, EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.objid = c.oid "
+                        "AND d.deptype = 'e') AS packaged FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
                         "ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
                         "ORDER BY 1")
     for name, kind, packaged in tables:
@@ -763,27 +844,45 @@ def _schema_findings(cur: Any, all_rules: dict[str, Rule], role: bool) -> list[F
                                                                 if held else " (the space role may not read it)"),
                                "give it a rule in db/row_security.RULES" if held else "",
                                blocking=bool(held)))
-    definers = _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+    definers = _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                           "WHERE n.nspname = 'public' AND p.prosecdef AND NOT EXISTS "
-                          "(SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1")
+                          "(SELECT 1 FROM pg_catalog.pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1")
     if role:
         # Any schema, an extension's too: a column's default, a check or a
         # policy calls a function by its OID, past its schema's USAGE, and
         # runs it as its owner when it is SECURITY DEFINER.
-        definers += _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n "
+        definers += _rows(cur, "SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
                                "ON n.oid = p.pronamespace WHERE p.prosecdef AND n.nspname NOT IN "
                                "('pg_catalog', 'information_schema') "
                                "AND has_function_privilege(%s, p.oid, 'EXECUTE') ORDER BY 1", (SPACE_ROLE,))
     for name in sorted({row[0] for row in definers}):
         out.append(Finding(name, "a SECURITY DEFINER function runs as its owner and can show every space's rows",
                            "drop it, or make it SECURITY INVOKER"))
-    for (name,) in _rows(cur, "SELECT n.nspname::text || '.' || c.relname::text FROM pg_class c JOIN pg_namespace n "
+    for (name,) in _rows(cur, "SELECT n.nspname::text || '.' || c.relname::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
                               "ON n.oid = c.relnamespace WHERE n.nspname IN ('pg_catalog', 'information_schema') "
                               "AND c.relname = ANY(%s::text[]) ORDER BY 1", (sorted(all_rules),)):
         out.append(Finding(name, "a relation named like a table of the rules in Postgres' own schemas: Postgres' "
                                  "catalog is searched before public, so a statement naming the table finds it first",
                            "only a superuser makes one there: drop it as a superuser"))
-    for name, event in _rows(cur, "SELECT evtname::text, evtevent::text FROM pg_event_trigger "
+    for what, name in _rows(cur, "SELECT 'a cast' AS what, pg_catalog.format('%%s AS %%s', "
+                                 "pg_catalog.format_type(castsource, NULL), pg_catalog.format_type(casttarget, NULL)) "
+                                 "AS name FROM pg_catalog.pg_cast c WHERE c.oid >= %s AND NOT EXISTS (SELECT 1 FROM "
+                                 "pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_cast'::pg_catalog.regclass "
+                                 "AND d.objid = c.oid AND d.deptype = 'e') UNION ALL "
+                                 "SELECT 'an operator class', c.opcname::text FROM pg_catalog.pg_opclass c "
+                                 "WHERE c.oid >= %s AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d "
+                                 "WHERE d.classid = 'pg_catalog.pg_opclass'::pg_catalog.regclass AND d.objid = c.oid "
+                                 "AND d.deptype = 'e') ORDER BY 2", (_FIRST_USER_OID, _FIRST_USER_OID)):
+        out.append(Finding(f"{what} {name}", f"{what} that no extension made: Postgres runs it implicitly with a "
+                                             "statement on a column of its type", "DROP it as its owner"))
+    for (name,) in _rows(cur, "SELECT c.relname::text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+                              "ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND EXISTS (SELECT 1 FROM "
+                              "pg_catalog.pg_class k WHERE k.relnamespace = 'pg_catalog'::pg_catalog.regnamespace "
+                              "AND k.relname = c.relname) ORDER BY 1"):
+        out.append(Finding(f"public.{name}", "a relation named like one of Postgres' own catalog: a reader whose "
+                                             "path names public before pg_catalog would read it instead",
+                           "drop it, or name it otherwise"))
+    for name, event in _rows(cur, "SELECT evtname::text, evtevent::text FROM pg_catalog.pg_event_trigger "
                                   "WHERE evtenabled <> 'D' ORDER BY 1"):
         out.append(Finding(f"event trigger {name}", f"an event trigger ({event}) runs a superuser's code in Kazma's "
                                                     "database; one at a sign-in can change what a space connection's "
@@ -801,7 +900,7 @@ def _other_schema_findings(cur: Any) -> list[Finding]:
     out: list[Finding] = []
     for schema, name, kind in _rows(
             cur, "SELECT n.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS kind "
-                 "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                 "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
                  "WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') "
                  "AND n.nspname NOT LIKE 'pg\\_%%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
                  "AND has_schema_privilege(%s, n.oid, 'USAGE') "
@@ -818,7 +917,7 @@ def _other_schema_findings(cur: Any) -> list[Finding]:
 def _findings(cur: Any, all_rules: dict[str, Rule]) -> list[Finding]:
     out = _role_findings(cur)
     role = _role_row(cur) is not None
-    out += _function_findings(cur) + _public_findings(cur)
+    out += _function_findings(cur) + _own_function_findings(cur) + _public_findings(cur)
     for table in _present(cur, all_rules):
         out += _table_findings(cur, table, all_rules[table], role)
     return out + _schema_findings(cur, all_rules, role)
@@ -876,13 +975,13 @@ def _mark_in_place(value: bool = True) -> None:
 
 
 def _who(cur: Any) -> tuple[str, bool, bool]:
-    row = _rows(cur, "SELECT session_user::text, rolsuper, rolcreaterole FROM pg_roles WHERE rolname = session_user")[0]
+    row = _rows(cur, "SELECT session_user::text, rolsuper, rolcreaterole FROM pg_catalog.pg_roles WHERE rolname = session_user")[0]
     return str(row[0]), bool(row[1]), bool(row[2])
 
 
 def _not_the_owner(cur: Any, login: str, tables: list[str]) -> list[str]:
     return [t for t in tables
-            if _one(cur, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass(%s)",
+            if _one(cur, "SELECT pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = to_regclass(%s)",
                     (_quoted(t),)) != login]
 
 
@@ -940,24 +1039,26 @@ def _make_guard(cur: Any) -> list[str]:
     """The audit guard (the documents' trigger function, run with a space's
     statements), made again as Kazma's when it is there and not: its body,
     SECURITY INVOKER, no setting of its own. Only when this login owns it:
-    another role's stays a finding of ``check``. Its ``CREATE`` names no
-    schema, so the path is ``public`` for it."""
+    another role's stays a finding of ``check``."""
     guard = "kazma_document_audit_guard"
-    found = _rows(cur, "SELECT prosrc, prosecdef, proconfig IS NULL AS unset, "
-                       "pg_get_userbyid(proowner) = session_user AS ours FROM pg_proc "
-                       "WHERE oid = to_regprocedure(%s)", (f"public.{guard}()",))
+    found = _rows(cur, "SELECT p.prosrc, p.prosecdef, p.proconfig IS NULL AS unset, "
+                       "pg_catalog.pg_get_userbyid(p.proowner) = session_user AS ours, l.lanname::text AS lang "
+                       "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
+                       "WHERE p.oid = pg_catalog.to_regprocedure(%s)", (f"public.{guard}()",))
     if not found:
         return []
-    src, definer, unset, ours = found[0]
-    if not ours or (str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[guard]) and not definer and unset):
+    src, definer, unset, ours, lang = found[0]
+    if not ours or (lang == "plpgsql" and str(src or "").strip() == _dollar_body(KAZMA_PG_FUNCTIONS[guard])
+                    and not definer and unset):
         return []
-    cur.execute("SET LOCAL search_path TO public")
-    cur.execute(KAZMA_PG_FUNCTIONS[guard])
+    # Its DDL names no schema: written for ``public`` here, so the path of the
+    # rest of the transaction is not changed for it.
+    cur.execute(KAZMA_PG_FUNCTIONS[guard].replace(f"FUNCTION {guard}()", f"FUNCTION public.{guard}()"))
     return [f"made {guard}() again"]
 
 
 def _public_may_run(cur: Any, name: str) -> bool:
-    return bool(_one(cur, "SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, "
+    return bool(_one(cur, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p, aclexplode(coalesce(p.proacl, "
                           "acldefault('f', p.proowner))) a WHERE p.oid = to_regprocedure(%s) AND a.grantee = 0)",
                      (name,)))
 
@@ -1141,7 +1242,7 @@ def _public_rights(cur: Any, table: str) -> set[str]:
     """The rights PUBLIC holds on *table* (every role, the space role too):
     on the whole table, and on any of its columns (``column: PRIVILEGE``)."""
     whole = {r[0] for r in _rows(
-        cur, "SELECT a.privilege_type FROM pg_class c, aclexplode(c.relacl) a "
+        cur, "SELECT a.privilege_type FROM pg_catalog.pg_class c, aclexplode(c.relacl) a "
              "WHERE c.oid = to_regclass(%s) AND a.grantee = 0", (_quoted(table),))}
     return whole | set(_column_rights(cur, table, public=True))
 
@@ -1157,18 +1258,18 @@ def _space_role_grants_elsewhere(cur: Any, all_rules: dict[str, Rule]) -> list[t
     rules_tables = sorted(all_rules)
     relations = _rows(
         cur, "SELECT 'relation' AS kind, n.nspname::text AS schema, c.relname::text AS name "
-             "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+             "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
              "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
              "AND NOT (n.nspname = 'public' AND c.relname = ANY(%s::text[])) "
              "AND (EXISTS (SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee = "
-             "(SELECT oid FROM pg_roles WHERE rolname = %s)) "
-             "OR EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = c.oid "
-             "AND t.attacl IS NOT NULL AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s))) "
+             "(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s)) "
+             "OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = c.oid "
+             "AND t.attacl IS NOT NULL AND a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s))) "
              "ORDER BY 2, 3", (rules_tables, SPACE_ROLE, SPACE_ROLE))
     schemas = _rows(
-        cur, "SELECT 'schema' AS kind, n.nspname::text AS schema, '' AS name FROM pg_namespace n, "
+        cur, "SELECT 'schema' AS kind, n.nspname::text AS schema, '' AS name FROM pg_catalog.pg_namespace n, "
              "aclexplode(n.nspacl) a WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') "
-             "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s) AND a.privilege_type = 'USAGE' "
+             "AND a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = %s) AND a.privilege_type = 'USAGE' "
              "ORDER BY 2", (SPACE_ROLE,))
     return [(str(k), str(s), str(n)) for k, s, n in relations + schemas]
 
@@ -1452,8 +1553,8 @@ def _backfill_table(conn: Any, table: str, result: Applied, lock_timeout_ms: int
 
 def _holds_rules(cur: Any) -> bool:
     """This database already holds Kazma's rules: a table made here joins them."""
-    return bool(_one(cur, "SELECT EXISTS (SELECT 1 FROM pg_policy WHERE polname = %s) "
-                          "AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)", (POLICY, SPACE_ROLE)))
+    return bool(_one(cur, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polname = %s) "
+                          "AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s)", (POLICY, SPACE_ROLE)))
 
 
 def apply_made_tables(cur: Any, made: Iterable[str], *, vector_table: str | None = None) -> list[str]:
@@ -1470,11 +1571,14 @@ def apply_made_tables(cur: Any, made: Iterable[str], *, vector_table: str | None
     names = [t.split(".")[-1].strip('"') for t in made]
     all_rules = rules(vector_table)
     ruled = [t for t in names if t in all_rules]
-    if not ruled or not _holds_rules(cur):
+    if not ruled:
         return []
     done: list[str] = []
-    for table in ruled:
-        done += _apply_table(cur, table, all_rules[table])
+    with _pinned_path(cur):  # the store's path, given back after
+        if not _holds_rules(cur):
+            return []
+        for table in ruled:
+            done += _apply_table(cur, table, all_rules[table])
     if done:
         logger.info("[row_security] a new table's rule: %s", "; ".join(done))
     return done
@@ -1585,10 +1689,11 @@ def _names_resolve_to_rules(conn: Any, tables: list[str]) -> list[str]:
     pinned one (:data:`PINNED_OPTIONS`), and no other schema's view or table
     of that name answers in its place (S4-01 step 6 review)."""
     failed: list[str] = []
+    pinned = PINNED_OPTIONS[0].split("=", 1)[1]
     with conn.cursor() as cur:
-        path = _one(cur, "SELECT current_setting('search_path')")
-        if str(path).strip() != "public":
-            failed.append(f"the space connection's search path is {path!r}, not the pinned 'public'")
+        path = _one(cur, "SELECT pg_catalog.current_setting('search_path')")
+        if str(path).replace(" ", "") != pinned:
+            failed.append(f"the space connection's search path is {path!r}, not the pinned {pinned!r}")
         for table in tables:
             bare = '"' + table.replace('"', '""') + '"'
             if not _one(cur, "SELECT to_regclass(%s) IS NOT DISTINCT FROM to_regclass(%s)", (bare, _quoted(table))):
@@ -1691,7 +1796,11 @@ def prove(url: str, known: Iterable[str], *, vector_table: str | None = None) ->
     with _owner_connect(url, autocommit=True) as conn, conn.cursor() as cur:
         counts = {t: int(_one(cur, f"SELECT count(*) FROM {_quoted(t)}"))  # noqa: S608  # nosec B608 - a rule's table, quoted
                   for t in _present(cur, all_rules)}
-        _compare_memory_copies(proof, cur, known)
+        # Memory's comparison names its tables without a schema: public's,
+        # for its own transaction only.
+        with conn.transaction():
+            cur.execute("SELECT pg_catalog.set_config('search_path', 'public', true)")
+            _compare_memory_copies(proof, cur, known)
     try:
         with _space_connect(url) as conn:
             proof.failed += _space_checks(conn, counts, all_rules)

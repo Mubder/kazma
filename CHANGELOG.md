@@ -34,12 +34,13 @@
 - Each space connection fixes where its names point when it signs in (the
   schema `public` only, no space until a statement sets one), whatever the
   database's or the login's own defaults say.
-- Only Kazma's own code may run alongside a space's statements: the check
-  reads every function a Kazma table runs by itself (constraints, defaults,
-  indexes, column types, triggers) and holds a second person back while
-  anything else is there. It also reads event triggers and look-alike
-  tables in Postgres' own schemas, and Kazma remakes its own audit function
-  when it differs. The Dashboard names what each such problem is about.
+- Only what Kazma itself makes may be on or around its tables: the check
+  compares every constraint, default, index, trigger, policy and column type
+  with what Kazma makes, and anything else, or anything attached from
+  another table, holds a second person back. It reads Postgres' catalog
+  only from Postgres' own schema, also reads event triggers and look-alike
+  tables, and Kazma remakes its own functions when they differ. The
+  Dashboard names what each such problem is about.
 - A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
   Spaces is on with people besides the owner, is an alert and an open
   problem, never a silent "off". So is a start that cannot read either; it

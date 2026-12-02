@@ -205,7 +205,7 @@ def test_the_space_address_keeps_the_addresss_own_options() -> None:
     setting wins), the role last (S4-01 step 6 review)."""
     conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
 
-    pinned = "-c search_path=public -c kazma.space= -c role=kazma_space"
+    pinned = "-c search_path=public,pg_temp -c kazma.space= -c role=kazma_space"
     url = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma?options=-c%20search_path%3Dkazma"
     options = conninfo_to_dict(row_security.space_conninfo(url, environ={}))["options"]
     assert options == "-c search_path=kazma " + pinned, "the address's own search path is overruled"
@@ -216,6 +216,21 @@ def test_the_space_address_keeps_the_addresss_own_options() -> None:
     other = "postgresql://u@h/d?options=-c%20role%3Dkazma_app"
     assert conninfo_to_dict(row_security.space_conninfo(other, environ={}))["options"].endswith(
         "-c role=kazma_space")
+
+
+def test_the_rules_own_connection_reads_postgres_catalog_first() -> None:
+    """The fourth review: a login's or a database's default path could name
+    ``public`` before ``pg_catalog``, and a table there named like a catalog
+    answered the rules' reads. Their own connection pins the catalog path
+    last, after the address's own options."""
+    conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
+
+    url = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma?options=-c%20statement_timeout%3D5s"
+    options = conninfo_to_dict(row_security._owner_conninfo(url, environ={}))["options"]
+    assert options == "-c statement_timeout=5s -c search_path=pg_catalog,pg_temp"
+    plain = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma"
+    assert conninfo_to_dict(row_security._owner_conninfo(plain, environ={}))["options"] == \
+        "-c search_path=pg_catalog,pg_temp"
 
 
 def test_a_bare_role_option_would_drop_the_addresss_own() -> None:

@@ -385,7 +385,7 @@ def _connection_budget(url: str) -> Budget:
             "SELECT current_setting('max_connections')::int AS most, "
             "current_setting('superuser_reserved_connections')::int "
             "+ COALESCE(NULLIF(current_setting('reserved_connections', true), ''), '0')::int AS reserved, "
-            "(SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' "
+            "(SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type = 'client backend' "
             "AND datname IS DISTINCT FROM current_database())::int AS others")
         row = cur.fetchone()
     most, reserved, others = (row["most"], row["reserved"], row["others"]) if isinstance(row, dict) else row

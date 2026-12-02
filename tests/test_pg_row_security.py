@@ -230,16 +230,19 @@ def test_check_finds_each_planted_difference(rs: Any, db: dict[str, str]) -> Non
         ("CREATE VIEW kazma_every_chat AS SELECT * FROM kazma_chat_sessions", "kazma_every_chat", "view",
          "DROP VIEW kazma_every_chat"),
         ("CREATE FUNCTION kazma_peek() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS "
-         "'SELECT count(*) FROM kazma_chat_sessions'", "kazma_peek()", "SECURITY DEFINER", "DROP FUNCTION kazma_peek()"),
+         "'SELECT count(*) FROM kazma_chat_sessions'", "public.kazma_peek()", "SECURITY DEFINER",
+         "DROP FUNCTION kazma_peek()"),  # named whole: the rules read the catalog with its own path pinned
         ("GRANT CREATE ON SCHEMA public TO PUBLIC", "schema public", "may create", "REVOKE CREATE ON SCHEMA public FROM PUBLIC"),
         ("GRANT TRUNCATE ON kazma_beliefs TO kazma_space", "kazma_beliefs", "TRUNCATE", ""),
     ]
     for plant, subject, words, undo in plants:
         _sql(app, plant)
-        found = [f for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking]
-        assert any(words in f.problem for f in found), (plant, found)
-        if undo:
-            _sql(app, undo)
+        try:
+            found = [f for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking]
+            assert any(words in f.problem for f in found), (plant, found)
+        finally:  # a failed case leaves nothing for the tests after it
+            if undo:
+                _sql(app, undo)
     rs.apply(app, vector_table="")
     assert rs.check(app, vector_table="") == []
 

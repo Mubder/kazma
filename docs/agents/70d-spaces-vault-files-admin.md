@@ -331,6 +331,14 @@
     hold only once Spaces is on is never asked at the switch. A new
     precondition is a row there and a break in the gate's `BREAKS`. Every
     answer that does not hold gives its `reason` code (gate).
+  - **The second lock's threat model.** Its rules keep a space's
+    statements in that space against Kazma's own code: a statement that
+    forgot its space, a store bound to the wrong one. They do not hold
+    against Kazma's login itself: it owns the tables and can always switch
+    row security off, so what an actor with it changes is not prevented but
+    found. The 15-minute look is drift detection: it reports any object on
+    or around Kazma's tables that Kazma did not make, and does not reason
+    about what each might run (§70 (1), "Objects, not functions").
   - **What the second lock's check cannot keep from a superuser**, and so
     is out of reach for Kazma's login: an event trigger (`check` reads
     `pg_event_trigger`: any enabled one is a finding); a relation named like
