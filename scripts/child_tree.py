@@ -24,7 +24,9 @@ pid is looked up again: the root is the object taken at the start.
 
 The kill goes on (suspend, kill, list again, wait) until none is left or
 its deadline passes; what survives is returned, and the caller stops the
-run.
+run. A job that cannot be listed is no proof of an empty one: its pid is
+returned as :data:`UNKNOWN` (the review of c8d3dfc4f). A kill and the
+tree's close never run together (one lock).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import logging
 import os
 import signal
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -42,6 +45,8 @@ logger = logging.getLogger(__name__)
 SUSPENDED = 0x00000004 if os.name == "nt" else 0
 #: The most job members one listing reads.
 _MAX_MEMBERS = 4096
+#: A survivor that could not be listed: the job's members are unknown.
+UNKNOWN = -1
 
 
 class _Job:
@@ -149,6 +154,7 @@ class ChildTree:
         self.known: dict[int, Any] = {}
         self.job: _Job | None = None
         self.pgid: int | None = None
+        self._lock = threading.RLock()
         # The root as it is now: psutil refuses this object once its pid is
         # another process's (it holds the creation time).
         try:
@@ -181,7 +187,7 @@ class ChildTree:
         import psutil
 
         if self.job is not None:
-            for pid in self._job_members():
+            for pid in self._job_members() or []:
                 if pid not in self.known:
                     try:
                         self.known[pid] = psutil.Process(pid)
@@ -200,12 +206,13 @@ class ChildTree:
         for proc in found:
             self.known.setdefault(proc.pid, proc)
 
-    def _job_members(self) -> list[int]:
+    def _job_members(self) -> list[int] | None:
+        """The job's members; None when they could not be listed."""
         try:
             return self.job.members() if self.job is not None else []
         except OSError:
             logger.warning("child tree: the job's members could not be listed")
-            return []
+            return None
 
     def alive(self) -> list[Any]:
         """The processes of the tree still running: on Windows the job's
@@ -214,7 +221,7 @@ class ChildTree:
 
         if self.job is not None:
             self.snapshot()
-            members = set(self._job_members())
+            members = set(self._job_members() or [])
             return [p for pid, p in self.known.items() if pid in members]
         out = []
         for proc in list(self.known.values()):
@@ -240,9 +247,15 @@ class ChildTree:
 
     def kill(self, timeout_s: float = 15.0) -> list[int]:
         """Kill the whole tree and wait for it; the pids that survived
-        *timeout_s* (none, when it worked)."""
-        if self.job is not None:
-            return self._kill_job(timeout_s)
+        *timeout_s* (none, when it worked; :data:`UNKNOWN` when the tree
+        could not be listed)."""
+        with self._lock:
+            if self.job is not None:
+                return self._kill_job(timeout_s)
+            return self._kill_group(timeout_s)
+
+    def _kill_group(self, timeout_s: float) -> list[int]:
+        """POSIX: the recorded group, then each process held."""
         import psutil
 
         deadline = time.monotonic() + timeout_s
@@ -270,7 +283,11 @@ class ChildTree:
                 return survivors
 
     def _kill_job(self, timeout_s: float) -> list[int]:
-        """Windows: the job kills its members, and is listed until empty."""
+        """Windows: the job kills its members, and is listed until empty. A
+        process leaves the job's list as it is terminated and ends a moment
+        later: once the list is empty, each process held is waited for (by
+        the object it was), never killed again (its pid could be another
+        process's by then; the review of c8d3dfc4f)."""
         import psutil
 
         deadline = time.monotonic() + timeout_s
@@ -278,10 +295,7 @@ class ChildTree:
             self.snapshot()
             self.job.terminate()  # type: ignore[union-attr]
             members = self._job_members()
-            if not members:
-                # A process leaves the job's list as it is terminated, and
-                # ends a moment later: wait for every one held (each by the
-                # object it was, so a reused pid is never waited on).
+            if members == []:
                 held = []
                 for proc in self.known.values():
                     try:
@@ -290,26 +304,24 @@ class ChildTree:
                     except psutil.Error:
                         pass
                 _gone, left = psutil.wait_procs(held, timeout=max(0.1, deadline - time.monotonic()))
-                for proc in left:
-                    try:
-                        proc.kill()
-                    except psutil.Error:
-                        pass
-                _gone, left = psutil.wait_procs(left, timeout=2.0)
                 survivors = sorted(p.pid for p in left)
                 if survivors:
-                    logger.warning("child tree: %d process(es) survived the kill: %s", len(survivors), survivors)
+                    logger.warning("child tree: %d process(es) still ending after the job emptied: %s",
+                                   len(survivors), survivors)
                 return survivors
             if time.monotonic() >= deadline:
-                logger.warning("child tree: %d process(es) survived the kill: %s", len(members), members)
-                return sorted(members)
+                survivors = sorted(members) if members is not None else [UNKNOWN]
+                logger.warning("child tree: the kill ended with %s left", survivors)
+                return survivors
             time.sleep(0.1)
 
     def close(self) -> None:
         """End the tree: on Windows the job is closed (anything of it still
-        running is killed with it); on POSIX what is left of it is killed."""
-        if self.job is not None:
-            self.job.close()
-            self.job = None
-            return
-        self.kill(timeout_s=5.0)
+        running is killed with it); on POSIX what is left of it is killed.
+        Never while a kill runs."""
+        with self._lock:
+            if self.job is not None:
+                self.job.close()
+                self.job = None
+                return
+            self._kill_group(timeout_s=5.0)

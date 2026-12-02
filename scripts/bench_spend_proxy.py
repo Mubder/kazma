@@ -183,10 +183,14 @@ class SpendProxy:
         # A proxy of this machine's (HTTP_PROXY and its kin) would be picked
         # by the child's client from the provider's address before the hook
         # sends it here, the key with it (the review of 6287371b4): none.
+        # And none read from elsewhere: with no proxy variable, urllib (and
+        # requests, urllib3, boto3) reads Windows' registry proxy, a relay on
+        # this machine (the review of c8d3dfc4f). NO_PROXY=* reads as set.
         out = {k: v for k, v in env.items() if not k.upper().endswith("_PROXY")}
+        out["NO_PROXY"] = out["no_proxy"] = "*"
         held = out.get("PYTHONPATH", "")
         out["PYTHONPATH"] = str(HOOK) + (os.pathsep + held if held else "")
-        out["REAL_USE_SPEND_PROXY"] = self.url
+        out["REAL_USE_SPEND_ADDRESS"] = self.url
         out["REAL_USE_SPEND_ORIGINS"] = ",".join(sorted(self.origins))
         return out
 

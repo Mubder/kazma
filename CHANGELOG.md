@@ -31,6 +31,10 @@
   sign-in or proxy of this machine's, and a stop is killed by its own
   process tree, never by a process id looked up again. A run that ends any
   other way, Ctrl-C included, still writes what it spent.
+- On this machine, too, the private install reaches only the run's spend
+  proxy, its own port and its own sockets: a local relay (a debugging
+  proxy, a LiteLLM gateway) holding its own key is refused, and no
+  registry proxy or gateway is read.
 - A benchmark request that asks for several answers, names its output
   limit another way, or has the provider fetch a file by address is
   reserved for all of it, or refused.

@@ -71,6 +71,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -171,24 +172,37 @@ def _output_limit(body: dict[str, Any]) -> int:
 
 
 #: Keys whose value names a file the provider fetches and bills by its own
-#: size (an image, audio, a video or a document at an address).
-_FETCHED = ("image_url", "audio_url", "video_url", "file_uri", "fileUri", "file_url")
+#: size (an image, audio, a video or a document at an address; Anthropic's
+#: ``source: {"type": "url"}``, Gemini's ``fileData.fileUri``).
+_FETCHED = ("image_url", "audio_url", "video_url", "file_uri", "fileUri", "file_url", "url", "uri", "source")
+#: Keys whose values are a tool's own data (its schema, the arguments a model
+#: gave it, what it answered): nothing there is fetched by the provider.
+_TOOL_DATA = ("tools", "functions", "tool_calls", "function_call", "functionCall", "functionResponse",
+              "function_response", "args", "arguments", "parameters", "input_schema", "tool_use", "tool_result")
+#: An address the provider would fetch: any ``scheme://`` (http, https, gs,
+#: s3...); an inline ``data:`` part has none and is in the body's characters.
+_ADDRESS = re.compile(r"^\s*[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
 
 def unbounded(body: Any) -> str:
     """Why *body* cannot be bounded by its own characters ("" when it can):
     a part the provider fetches from an address and bills by its size (the
-    review of 6287371b4). A file sent inline is in the body's characters."""
+    reviews of 6287371b4 and c8d3dfc4f). A file sent inline is in the
+    body's characters; a tool's own data is never fetched."""
     stack = [body]
     while stack:
         item = stack.pop()
         if isinstance(item, list):
             stack.extend(item)
         elif isinstance(item, dict):
+            if str(item.get("type") or "").lower() == "url" and isinstance(item.get("url"), str):
+                return "a part the provider fetches from an address (source url): its size cannot be bounded"
             for key, value in item.items():
+                if key in _TOOL_DATA:
+                    continue
                 if key in _FETCHED:
                     address = value.get("url") if isinstance(value, dict) else value
-                    if isinstance(address, str) and address.strip().lower().startswith(("http://", "https://")):
+                    if isinstance(address, str) and _ADDRESS.match(address):
                         return f"a part the provider fetches from an address ({key}): its size cannot be bounded"
                 stack.append(value)
     return ""

@@ -758,17 +758,28 @@
   `PYTHONPATH`) sends every httpx request for the run's provider origin to
   the proxy, Kazma keeping the provider's own address, and the proxy sends
   it on through a `SpendTransport`, reserved against the run's one stop
-  (`longmemeval_bench.SPEND`, which the judge reserves on too). Nothing
-  goes round it (the review of 6287371b4): the same hook adds an audit hook
-  that refuses every `socket.connect` and name lookup that is not loopback
-  (and, on Windows, the event loop's own `ConnectEx`), whatever client
-  makes it (boto3, Google's sign-in fallback, urllib, aiohttp), and the
-  child's home, `APPDATA`, `CLOUDSDK_CONFIG` and every `*_PROXY` variable
-  are its own or gone (`HF_HOME` still names this machine's model cache).
-  The bound: the spend passes `--stop-usd` only by requests that cost more
-  than their worst case (counted; the run stops at the first). A request's
+  (`longmemeval_bench.SPEND`, which the judge reserves on too). What the
+  fence holds, exactly (the reviews of 6287371b4 and c8d3dfc4f): in the
+  private Kazma and every Python it starts that reads `PYTHONPATH`, the
+  same hook's audit hook refuses every `socket.connect`, UDP send and name
+  lookup except to the spend proxy's port, the install's own `KAZMA_PORT`,
+  a port that process is itself bound to (Windows' `socketpair`) and the
+  exact name `localhost` (on Windows the event loop's own `ConnectEx` and
+  `WSASendTo` too), whatever client makes it (boto3, Google's sign-in
+  fallback, urllib, aiohttp): a relay on this machine holding its own key
+  (a debugging proxy, a LiteLLM gateway on :4000) is refused like a
+  provider. The child's home, `APPDATA`, `CLOUDSDK_CONFIG` are its own,
+  every `*_PROXY` variable is gone and `NO_PROXY=*` (so no registry proxy
+  is read), and `KAZMA_LITELLM=0` (`HF_HOME` still names this machine's
+  model cache). Not fenced: a Python started with `-I` (Kazma's code
+  runner, document sandbox and worker, web fetchers) and native programs
+  (Chromium, git, node); none of them is given the provider's key. The
+  bound: the spend passes `--stop-usd` only by requests that cost more than
+  their worst case (counted; the run stops at the first). A request's
   worst case counts every output limit's name and `n`; one with a part the
-  provider fetches from an address is refused (`bench_spend.unbounded`).
+  provider fetches from an address (`scheme://`, Anthropic's
+  `source: {"type": "url"}`, Gemini's `gs://` file) is refused
+  (`bench_spend.unbounded`).
   The child's ledger is a second line that fails closed
   (`ChildCap.cross_check`): a ledger that cannot be read, a row whose
   model has no price (each row at its own model's price), more calls than

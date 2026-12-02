@@ -76,8 +76,30 @@ def _body(**extra) -> dict:
 
 # ── M1: the child reaches nothing but this machine ──────────────────────────
 
-_CHILD = r'''
-import asyncio, json, socket, sys, urllib.request
+#: The start of every child these tests run: an audit hook of the test's own,
+#: added after the fence's, so that on code without the fence (or with a
+#: gap in it) nothing a test asks for leaves this machine (testing-1; the
+#: review of c8d3dfc4f): it stops every connect, UDP send and name lookup
+#: that is not loopback. The fence, first, says its own refusal.
+CHILD_PREAMBLE = r'''
+import ipaddress, sys
+def _local(host):
+    host = (host.decode() if isinstance(host, bytes) else str(host or "")).strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+def _test_stop(event, args):
+    sends = ("socket.connect", "socket.sendto", "socket.sendmsg")
+    lookups = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex")
+    if event in sends and len(args) >= 2 and isinstance(args[1], tuple) and not _local(args[1][0]):
+        raise RuntimeError("TEST-STOP: this test never leaves the machine")
+    if event in lookups and args and args[0] is not None and not _local(args[0]):
+        raise RuntimeError("TEST-STOP: this test never leaves the machine")
+sys.addaudithook(_test_stop)
+import json
 out = {}
 def attempt(name, fn):
     try:
@@ -90,16 +112,22 @@ def attempt(name, fn):
             inner = getattr(seen, "exceptions", None)
             seen = seen.__cause__ or seen.__context__ or (inner[0] if inner else None)
         out[name] = " <- ".join(said)
-attempt("urllib_ip", lambda: urllib.request.urlopen("http://203.0.113.1/", timeout=3))
+'''
+
+_CHILD = CHILD_PREAMBLE + r'''
+import asyncio, socket, urllib.request
+attempt("urllib_ip", lambda: urllib.request.urlopen("http://192.0.2.1/", timeout=3))
 attempt("urllib_name", lambda: urllib.request.urlopen("http://provider.invalid/", timeout=3))
-attempt("socket", lambda: socket.create_connection(("203.0.113.1", 443), timeout=3))
+attempt("socket", lambda: socket.create_connection(("192.0.2.1", 443), timeout=3))
 async def loop_connect():
-    await asyncio.wait_for(asyncio.open_connection("203.0.113.1", 443), 3)
+    # 0.0.0.0: Windows' event loop connects with ConnectEx, which no audit
+    # hook sees; without the fence this fails on this machine, never out.
+    await asyncio.wait_for(asyncio.open_connection("0.0.0.0", 9), 3)
 attempt("event_loop", lambda: asyncio.run(loop_connect()))
 async def httpx_other():
     import httpx
     async with httpx.AsyncClient() as client:
-        await client.get("http://203.0.113.1/", timeout=3)
+        await client.get("http://provider.invalid/", timeout=3)
 attempt("httpx_other_origin", lambda: asyncio.run(httpx_other()))
 attempt("loopback", lambda: urllib.request.urlopen(sys.argv[1] + "/x", timeout=10))
 print(json.dumps(out))
@@ -144,8 +172,10 @@ def test_the_child_reads_no_sign_in_of_this_machine(m, tmp_path, monkeypatch):
         child = proxy.child_env(env)
     finally:
         proxy.close()
-    assert not [k for k in child if k.upper().endswith("_PROXY") and k != "REAL_USE_SPEND_PROXY"]
-    assert child["REAL_USE_SPEND_PROXY"] == proxy.url
+    assert not [k for k in child if k.upper().endswith("_PROXY") and k != "REAL_USE_SPEND_ADDRESS"
+                and child[k] != "*"]
+    assert child["NO_PROXY"] == "*" and "proxy.example" not in json.dumps(child)
+    assert child["REAL_USE_SPEND_ADDRESS"] == proxy.url
 
 
 # ── M2: every way out is written ─────────────────────────────────────────────

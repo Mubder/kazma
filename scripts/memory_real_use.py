@@ -151,6 +151,10 @@ def server_env(home: Path, data: Path, port: int, checkout: Path = REPO) -> dict
         env[name] = private
     env["APPDATA"] = str(home / "AppData" / "Roaming")
     env["CLOUDSDK_CONFIG"] = str(home / "gcloud")
+    # No LiteLLM gateway (llm_gateway): its calls would go to a relay that
+    # holds its own key (the review of c8d3dfc4f); the child's fence refuses
+    # its port anyway.
+    env["KAZMA_LITELLM"] = "0"
     return env
 
 
@@ -282,12 +286,18 @@ class ChildCap:
     request that cost more than its worst case (counted, and the run stops
     at the first: at most the overruns of the requests in flight then).
 
-    Nothing goes round the proxy: the child's start-up hook refuses every
-    connection and every name lookup that is not this machine's, whatever
-    client makes it (httpx, boto3's urllib3, aiohttp, urllib, websockets;
-    the review of 6287371b4), and the child reads no sign-in of this
-    machine's (``server_env``). So the bound is the proxy's: the spend
-    passes the stop only by the overruns above.
+    What the fence holds, exactly (the reviews of 6287371b4 and
+    c8d3dfc4f): in the private Kazma and every Python it starts that reads
+    ``PYTHONPATH``, the start-up hook refuses every connection, UDP send and
+    name lookup but to the spend proxy's port, the install's own port, a
+    port that process itself is bound to, and ``localhost``'s name, whatever
+    client makes it (httpx, boto3's urllib3, aiohttp, urllib, websockets).
+    No proxy (``NO_PROXY=*``, none of this machine's), no LiteLLM gateway
+    and no sign-in of this machine's reach the child (``server_env``). A
+    Python started with ``-I`` and a native program (Chromium, git, node)
+    are not fenced; none of them is given the provider's key. So a call
+    with the key goes through the proxy, and the spend passes the stop only
+    by the overruns above.
 
     The child's own ledger is a second line that fails closed: a ledger
     that cannot be read, a row whose model has no price, more calls in it
