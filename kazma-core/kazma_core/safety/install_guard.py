@@ -746,13 +746,20 @@ def install(spec: dict) -> None:
     as_data()``), ``interpreters`` (this install's Python executables),
     ``site_folder`` (the folder whose ``sitecustomize`` carries the guard into
     a Python child; none: no process may start), ``strict``."""
+    import _operator
     import os
+    import types
 
     hook, _k, c, _e, _f = _build(spec)
     if c[-1]:
         current = os.environ.get("PYTHONPATH", "")
         os.environ["PYTHONPATH"] = spec["site_folder"] + (os.pathsep + current if current else "")
-    sys.addaudithook(hook)
+    # The interpreter runs a hook with tracing off unless the hook answers a
+    # true __cantrace__, which any function can be given through its
+    # __dict__ (no event). A method of _operator.call looks the name up on
+    # that builtin, which takes no attribute: a trace function never sees
+    # the guard's frames.
+    sys.addaudithook(types.MethodType(_operator.call, hook))
 
 
 def _path_member(name: str) -> object:

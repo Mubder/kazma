@@ -236,6 +236,15 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
     from kazma_core.safety.install_edits import with_git_ceiling
 
     env = with_git_ceiling(env)
+    # Nothing a repository or a package brings runs unasked (review of the
+    # install block, M-3): git finds no hook (core.hooksPath is the null
+    # device, which holds none and into which nothing can be written), and uv
+    # builds no source distribution (a local project's or an sdist's build
+    # backend runs its own code, outside every check and the install guard).
+    from kazma_core.security.git_auth import _add_config
+
+    _add_config(env, "core.hooksPath", os.devnull)
+    env["UV_NO_BUILD"] = "1"
     # Outside the owner's space a shell's git signs in with none of the
     # machine's credentials (S2-12 review, finding 2): ssh reads its keys
     # from the account's own home whatever HOME says, Windows' agent needs no

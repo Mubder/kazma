@@ -156,15 +156,23 @@ location rule, migration exporter, importer) — the bundle silently left
   `open` under another name, an attribute or class member, a name the
   snippet defines itself (review of the follow-ups, H1: matching each known
   writer to its path missed `w = open`, a loop over a list, a lambda,
-  `getattr(nt, 'remove')`). A folder holding the install may not be moved or
-  deleted. Reading `tests/data.csv` and writing `out.txt`, and
+  `getattr(nt, 'remove')`). A file object carries its path: `f.name` (and
+  `.filename`) of a file opened from the install is the install's path. A
+  reader is a reader only in a reading mode: numpy's `mmap_mode` other than
+  `r` or `c`, a `mode` or `flag` that writes, and any `opener=` (it opens the
+  file as it likes) are writers (L-2). A folder holding the install may not be
+  moved or deleted. Reading `tests/data.csv` and writing `out.txt`, and
   `names.remove('tests')`, run. Under default deny a missed writer is a
   trusted one, so the gate calls every name the check trusts (readers, pure
   and carrying calls, path makers, listers, copy sources, openers in their
   own mode) found in the standard library's path modules, numpy and pandas
-  on a probe file, in a child with an audit hook: the interpreter's own
-  events, not the check's tables, say whether it wrote the probe or started
-  a process (M1; control: trusting `replace` and `remove`). The runner's import blocklist also holds what
+  on a probe file (a CSV and a `.npy`), alone, with a second argument and
+  with each keyword that can make a reader write (`mode`, `mmap_mode`,
+  `flag`, `opener`), wherever the check's own verdict on that call is "reads",
+  in a child with an audit hook: the interpreter's own events, not the
+  check's tables, say whether it wrote the probe or started a process (M1,
+  L-3; control: trusting `replace` and `remove`, and `numpy.load` with
+  `mmap_mode='r+'`). The runner's import blocklist also holds what
   the blocked modules are built on (H2: `nt`, `_winapi`, `_io`,
   `_posixsubprocess`, the path modules, `glob`; gate: every private or system
   module a blocked module imports is blocked or in
@@ -196,7 +204,10 @@ location rule, migration exporter, importer) — the bundle silently left
   are copies with empty globals, all state handed to them as immutable
   default arguments (gate: their bytecode reads no global name), its module
   never enters `sys.modules`, replacing their code or defaults is refused,
-  and it keeps no re-entry flag (it calls nothing that raises an event). Its
+  and it keeps no re-entry flag (it calls nothing that raises an event). It
+  is registered as a method of `_operator.call`: the interpreter traces a
+  hook that answers a true `__cantrace__`, which a function takes through its
+  `__dict__` with no event, and that builtin takes no attribute. Its
   path decision is held to `is_kazma_install_path`'s answers (gate), and
   every audit event the interpreter raises, read from the standard library's
   source and its binaries, is classified in it (gate; it found
@@ -252,9 +263,12 @@ location rule, migration exporter, importer) — the bundle silently left
   entry in `INSTALL_CODE_ENTRIES`; the graph's `user_text`; each with a
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
-  likewise). Not covered: what the guard does not stop (above); a program
-  `shell_exec` runs that is not Python or not guarded (a git hook, uv's
-  build of a local package); a
+  likewise). A `shell_exec` child runs git with no hooks (`core.hooksPath`
+  at the null device, through `GIT_CONFIG_*`) and uv with no builds
+  (`UV_NO_BUILD=1`): both run code a repository or a package brings, and
+  neither is Python the guard watches (M-3; `post_hitl.restricted_child_env`).
+  Not covered: what the guard does not stop (above); another program
+  `shell_exec` runs that runs code it is handed and is not Python; a
   name that reaches this machine only through DNS or the hosts file (an
   alias the check does not resolve, never contacting the network); an MCP tool
   whose path or write the MCP gate does not read as one

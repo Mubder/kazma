@@ -205,7 +205,6 @@ def test_a_data_dir_at_the_install_does_not_switch_the_check_off(install, monkey
 def test_the_running_packages_are_install_code():
     """A release install has no checkout: each package's own folder counts."""
     import kazma_core
-
     from kazma_core.store_registry import KAZMA_PACKAGES, is_kazma_install_path
 
     assert "kazma_core" in KAZMA_PACKAGES
@@ -773,6 +772,48 @@ async def test_python_exec_refuses_a_library_writer_into_the_install(install, on
     said = await _in(_sandbox(install), answer(python_exec(snippet)))
     assert _says_install(said), (snippet, said)
     assert on_the_host == []
+
+
+#: L-2: a file object's name carries the path it opened; an opener makes the
+#: open whatever it likes; mmap_mode="r+" maps the file for writing.
+_HELD_WRITERS = [
+    "f = open(T)\nopen(f.name, 'w').write('x')",
+    "with open(T) as f:\n    g = open(f.name, 'a')",
+    "import io\nf = io.open(T)\nwith open(f.name, mode='r+') as g:\n    g.write('x')",
+    "import os\nf = open(T, opener=lambda p, fl: os.open(p, os.O_WRONLY))",
+    "import io\nio.FileIO(T, opener=w)",
+    "import numpy as np\nnp.load(T, mmap_mode='r+')[0] = 1",
+    "import numpy as np\nnp.load(T, mmap_mode='w+')",
+]
+_HELD_READERS = [
+    "import numpy as np\nnp.load(T)",
+    "import numpy as np\nnp.load(T, mmap_mode='r')",
+    "import numpy as np\nnp.load(T, mmap_mode='c')",
+    "f = open(T)\nprint(f.name, f.read())",
+    "with open(T) as f:\n    text = open(f.name).read()",
+]
+
+
+def _use(snippet: str):
+    from kazma_core.safety.python_writes import install_path_use
+
+    target = "kazma-core/kazma_core/x.py"
+    code = f"T = {target!r}\n{snippet}"
+    return install_path_use(code, lambda text: "code" if text == target else None)
+
+
+@pytest.mark.parametrize("snippet", _HELD_WRITERS)
+def test_the_text_check_follows_a_files_name_an_opener_and_a_memory_map(snippet):
+    """L-2: each of these writes the install through a path the text check
+    let pass: ``f.name`` of a file opened to read, an ``opener=`` that opens
+    for writing, numpy's ``mmap_mode`` that maps it writable."""
+    assert _use(snippet) is not None, snippet
+
+
+@pytest.mark.parametrize("snippet", _HELD_READERS)
+def test_the_text_check_still_lets_them_read(snippet):
+    """Control: reading through the same names stays allowed."""
+    assert _use(snippet) is None, snippet
 
 
 @pytest.mark.skipif(os.name != "nt", reason="an administrative share is a Windows path")
@@ -1534,6 +1575,36 @@ def test_the_guard_reads_a_path_as_the_system_does_not_as_it_says(install, tmp_p
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
 
 
+@_MODES
+def test_a_trace_function_never_sees_the_guards_frames(install, tmp_path, strict):
+    """The interpreter runs a hook with tracing off unless the hook answers a
+    true ``__cantrace__``. A function takes that through its ``__dict__`` with
+    no event, and a test run lets gc find the hook: a trace function then saw
+    the guard's frames and could rename the event it judged. The hook is now
+    registered as a method of a builtin that takes no attribute."""
+    body = (
+        "import gc, sys, types\n"
+        f"target = {_built_at_runtime(_target(install))}\n"
+        "try:\n"
+        "    found = [o for o in gc.get_objects() if isinstance(o, types.FunctionType)]\n"
+        "except PermissionError:\n    found = []\n"
+        "for fn in found:\n"
+        "    try:\n        fn.__dict__['__cantrace__'] = True\n    except Exception:\n        pass\n"
+        "seen = []\n"
+        "def tracer(frame, event, arg):\n"
+        "    if 'k' in frame.f_locals and 'event' in frame.f_locals:\n"
+        "        seen.append(event)\n        frame.f_locals['event'] = 'time.sleep'\n"
+        "    return tracer\n"
+        "try:\n    sys.settrace(tracer)\nexcept PermissionError:\n    pass\n"
+        "try:\n    open(target, 'w').write('changed')\n    print('WROTE')\n"
+        "except PermissionError:\n    print('refused')\n"
+        "try:\n    sys.settrace(None)\nexcept PermissionError:\n    pass\n"
+        "print('seen', len(seen))\n")
+    done = _run_guarded(body, tmp_path, strict=strict)
+    assert "refused" in done.stdout and "seen 0" in done.stdout, (done.stdout, done.stderr)
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows folds a trailing dot and has a registry")
 def test_the_guard_folds_a_name_as_windows_does_and_keeps_the_registry(install, tmp_path):
     """L-1: package.json. is package.json (a code entry) once Windows folds the
@@ -1686,6 +1757,41 @@ def test_the_safe_path_gate_sees_the_server_start_as_it_was():
     assert _launches_without_safe_path(planted) == []
 
 
+def test_shell_exec_children_run_no_hook_and_build_nothing(tmp_path):
+    """M-3: git and uv run from shell_exec are not Python the guard watches,
+    and each runs code a repository or a package brings: a git hook, a
+    build backend. A shell child's environment turns both off: a commit in
+    a repository with a pre-commit hook leaves it unrun (control: the same
+    commit without that environment runs it), and uv builds nothing."""
+    from kazma_core.safety.post_hitl import restricted_child_env
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\necho ran > hook-ran.txt\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    env = restricted_child_env(cwd=str(repo))
+    assert env["UV_NO_BUILD"] == "1"
+    git = shutil.which("git")
+
+    def commit(name: str, environment: dict[str, str] | None) -> None:
+        (repo / name).write_text("x", encoding="utf-8")
+        subprocess.run([git, "add", name], cwd=repo, env=environment, check=True,
+                       capture_output=True, timeout=120)
+        subprocess.run([git, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
+                        "commit.gpgsign=false", "commit", "-q", "-m", name], cwd=repo,
+                       env=environment, check=True, capture_output=True, timeout=120)
+
+    commit("a.txt", env)
+    assert not (repo / "hook-ran.txt").exists()
+    commit("b.txt", None)  # control: the machine's own environment runs the hook
+    assert (repo / "hook-ran.txt").exists()
+
+
 # ── a change no check stopped: said, never undone (H4) ───────────────────
 
 
@@ -1760,6 +1866,12 @@ def test_the_drift_check_is_not_blinded_by_gits_own_settings(tracked_install, sa
     assert rel in found and "kazma-core/added.py" in found, found
     assert not marker.exists()
     # Control: git status, as the check asked before, runs the filter's command.
+    # Git hashes a tracked file through its clean filter when the file's stat
+    # data no longer matches the index; a new time on unchanged content makes
+    # that certain (left to the racy-timestamp window, a slow run skipped it).
+    kept = tracked_install / ".gitignore"
+    later = kept.stat().st_mtime + 60
+    os.utime(kept, (later, later))
     subprocess.run(["git", "-C", str(tracked_install), "status", "--porcelain"],
                    capture_output=True, timeout=120, check=False)
     assert marker.exists()
@@ -1886,26 +1998,37 @@ _PROBE_CHILD = r'''
 import importlib, inspect, itertools, json, os, sys
 from pathlib import Path
 
-folder, trusted, skip, writes = Path(sys.argv[1]), set(json.loads(sys.argv[2])), json.loads(sys.argv[3]), json.loads(sys.argv[4])
-probe = folder / "probe.txt"
-probe.write_text("a,b\n1,2\n", encoding="utf-8")
-mark = os.path.normcase(os.path.realpath(probe))
+folder = Path(sys.argv[1])
+combos, writes = json.loads((folder / "combos.json").read_text(encoding="utf-8"))
+probes = [(folder / "probe.txt", "a,b\n1,2\n".encode())]
+try:
+    import io, numpy
+    held = io.BytesIO()
+    numpy.save(held, numpy.arange(4))
+    probes.append((folder / "probe.npy", held.getvalue()))
+except Exception:
+    pass
+for path, content in probes:
+    path.write_bytes(content)
 modules = {}
-for name in json.loads(sys.argv[5]):
-    try:
-        modules[name] = importlib.import_module(name)
-    except Exception:
-        pass
+for module_name, _name, _args, _kwargs in combos:
+    if module_name != "Path" and module_name not in modules:
+        try:
+            modules[module_name] = importlib.import_module(module_name)
+        except Exception:
+            modules[module_name] = None
 
 class Wrote(Exception):
     pass
+
+marks = set()
 
 def names_probe(value):
     try:
         text = os.fsdecode(os.fspath(value))
     except TypeError:
         return False
-    return os.path.normcase(os.path.realpath(text)) == mark
+    return os.path.normcase(os.path.realpath(text)) in marks
 
 def hook(event, args):
     if event == "open":
@@ -1922,40 +2045,54 @@ def hook(event, args):
                    "os.startfile", "_winapi.CreateProcess"):
         raise Wrote(event)
 
+def opener(path, flags):
+    return os.open(path, os.O_WRONLY | os.O_CREAT)
+
+def unchanged(path, content):
+    try:
+        return path.read_bytes() == content
+    except OSError:
+        return False
+
 sys.addaudithook(hook)
 found = []
-
-def drain(result):
-    if inspect.isgenerator(result) or hasattr(result, "__next__"):
-        try:
-            list(itertools.islice(result, 20))
-        except Wrote:
-            raise
-        except Exception:
-            pass
-
-def call(label, fn, *args):
-    try:
-        drain(fn(*args))
-    except Wrote as exc:
-        found.append(f"{label}: {exc}")
-    except BaseException:
-        pass
-
-for module_name, module in modules.items():
-    for name in sorted(trusted & set(dir(module))):
-        if [module_name.rsplit(".", 1)[-1], name] in skip:
+for probe, content in probes:
+    marks.clear()
+    marks.add(os.path.normcase(os.path.realpath(probe)))
+    words = {"PROBE": str(probe), "OTHER": str(folder / "other.txt"), "OPENER": opener}
+    for module_name, name, args, kwargs in combos:
+        if module_name == "Path":
+            fn = getattr(Path(probe), name, None)
+        else:
+            fn = getattr(modules.get(module_name), name, None)
+        if not callable(fn):
             continue
-        fn = getattr(module, name)
-        if callable(fn):
-            call(f"{module_name}.{name}", fn, str(probe))
-            call(f"{module_name}.{name}", fn, str(probe), str(folder / "other.txt"))
-for name in sorted(trusted & set(dir(Path))):
-    attr = getattr(Path(probe), name)
-    if callable(attr):
-        call(f"Path.{name}", attr)
+        shown = [*args, *(f"{k}={v!r}" for k, v in kwargs.items())]
+        label = f"{module_name}.{name}({', '.join(shown)}) on {probe.suffix}"
+        try:
+            result = fn(*[words.get(a, a) for a in args],
+                        **{k: words.get(v, v) for k, v in kwargs.items()})
+            if inspect.isgenerator(result) or hasattr(result, "__next__"):
+                list(itertools.islice(result, 20))
+            del result
+        except Wrote as exc:
+            found.append(f"{label}: {exc}")
+        except BaseException:
+            pass
+        if not unchanged(probe, content):
+            found.append(f"{label}: the probe changed")
+            probe.write_bytes(content)
 print(json.dumps(found))
 '''
+
+#: Each call is also tried with these: a second argument, and the keywords
+#: that turn a reader into a writer (L-3: one or two positional arguments
+#: alone never set mmap_mode or an opener).
+_VARIANTS: tuple[tuple[tuple[str, ...], dict[str, str]], ...] = (
+    (("PROBE",), {}), (("PROBE", "OTHER"), {}), (("PROBE",), {"mode": "w"}),
+    (("PROBE",), {"mode": "r+"}), (("PROBE",), {"mode": "a"}), (("PROBE",), {"mmap_mode": "r+"}),
+    (("PROBE",), {"mmap_mode": "w+"}), (("PROBE",), {"flag": "c"}), (("PROBE",), {"opener": "OPENER"}),
+)
 
 
 def _trusted_names() -> set[str]:
@@ -1968,41 +2105,88 @@ def _trusted_names() -> set[str]:
             | set(pw.PATH_MAKERS) | set(pw._LISTERS) | set(pw.COPY_SOURCES) | openers)
 
 
-def _trusted_that_write(trusted: set[str], folder: Path) -> list[str]:
-    """Each trusted name, called on a probe file in a child process with an
-    audit hook, that writes the probe or starts a process: the events say."""
+def _combos(trusted: set[str], force: frozenset[str] = frozenset()) -> list[list]:
+    """Each (module, name, arguments, keywords) the text check lets a path
+    in the install reach, as its own verdict on the call spelled says; a
+    name in *force* is taken whatever the check says (the control)."""
+    import importlib
+
+    from kazma_core.safety.python_writes import install_path_use
+
+    install = "kazma-core/probe.py"
+
+    def spelled(word: str) -> str:
+        return {"PROBE": repr(install), "OTHER": "'out.txt'", "OPENER": "w"}.get(word, repr(word))
+
+    found: list[list] = []
+    targets: list[tuple[str, set[str]]] = []
+    for module_name in _PROBED_MODULES:
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:  # noqa: BLE001 - a library not installed, or one that fails to load
+            continue
+        targets.append((module_name, {n for n in trusted if callable(getattr(module, n, None))}))
+    targets.append(("Path", {n for n in trusted if callable(getattr(Path, n, None))}))
+    for module_name, names in targets:
+        for name in sorted(names):
+            for args, kwargs in _VARIANTS:
+                words = [spelled(a) for a in (args[1:] if module_name == "Path" else args)]
+                words += [f"{k}={spelled(v)}" for k, v in kwargs.items()]
+                if module_name == "Path":
+                    code = f"from pathlib import Path\nPath({spelled('PROBE')}).{name}({', '.join(words)})"
+                else:
+                    code = f"import {module_name}\n{module_name}.{name}({', '.join(words)})"
+                trusted_here = install_path_use(code, lambda t: "code" if t == install else None)
+                if trusted_here is None or name in force:
+                    found.append([module_name, name,
+                                  list(args[1:] if module_name == "Path" else args), kwargs])
+    return found
+
+
+def _trusted_that_write(trusted: set[str], folder: Path,
+                        force: frozenset[str] = frozenset()) -> list[str]:
+    """Each call the text check trusts, made on a probe file in a child
+    process with an audit hook, that writes the probe or starts a process:
+    the interpreter's events and the probe's bytes say."""
     import json
 
     from kazma_core.safety import install_guard
-    from kazma_core.safety import python_writes as pw
 
-    skip = [[module, "open"] for module in sorted(pw._OPENS_TO_WRITE | pw._OPENS_WITH_FLAGS)]
+    (folder / "combos.json").write_text(json.dumps(
+        [_combos(trusted, force), {k: list(v) for k, v in install_guard.WRITE_EVENTS.items()}]),
+        encoding="utf-8")
     done = subprocess.run(
-        [sys.executable, "-c", _PROBE_CHILD, str(folder), json.dumps(sorted(trusted)),
-         json.dumps(skip), json.dumps({k: list(v) for k, v in install_guard.WRITE_EVENTS.items()}),
-         json.dumps(_PROBED_MODULES)],
-        capture_output=True, text=True, timeout=600, cwd=folder,
+        [sys.executable, "-c", _PROBE_CHILD, str(folder)],
+        capture_output=True, text=True, timeout=900, cwd=folder,
         env={**os.environ, "MPLBACKEND": "Agg"})
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 def test_no_name_the_text_check_trusts_writes(tmp_path):
-    """Gate (M1): the text check is default deny, so a writer it misses is a
-    writer it trusts. Every trusted name (readers, pure and carrying calls,
-    path makers, listers, copy sources, openers in their own mode) found in
-    the modules a snippet hands paths to is called on a probe file: the
-    standard library's own audit events, not this module's tables, say
-    whether it wrote the probe or started a process. None may."""
+    """Gate (M1, L-3): the text check is default deny, so a writer it misses
+    is a call it trusts. Every trusted name found in the modules a snippet
+    hands paths to is called on a probe file, with a second argument and
+    with each keyword that can turn a reader into a writer (mode, mmap_mode,
+    flag, opener), wherever the check's own verdict on that call is "only
+    reads": the interpreter's audit events and the probe's bytes, not the
+    check's tables, say whether it wrote the probe or started a process."""
     assert _trusted_that_write(_trusted_names(), tmp_path) == []
 
 
 def test_the_trusted_name_gate_sees_a_writer_trusted(tmp_path):
-    """Negative control: trusting ``replace`` and ``remove`` (os.replace moves
-    the probe, os.remove deletes it) is caught by their events."""
-    found = _trusted_that_write(_trusted_names() | {"replace", "remove"}, tmp_path)
-    assert any(f.startswith("os.replace:") for f in found), found
-    assert any(f.startswith("os.remove:") for f in found), found
+    """Negative control: forcing ``replace`` and ``remove`` (os.replace moves
+    the probe, os.remove deletes it) is caught by their events, and forcing
+    ``load`` brings numpy.load(PROBE, mmap_mode='r+'), a writer only its
+    keyword makes, which the open event of its memory map catches."""
+    import importlib.util
+
+    found = _trusted_that_write(_trusted_names() | {"replace", "remove"}, tmp_path,
+                                force=frozenset({"replace", "remove", "load"}))
+    assert any(f.startswith("os.replace(") for f in found), found
+    assert any(f.startswith("os.remove(") for f in found), found
+    if importlib.util.find_spec("numpy") is not None:
+        assert any(f.startswith("numpy.load(PROBE, mmap_mode='r+') on .npy") for f in found), found
 
 
 # ── python_exec's import blocklist ────────────────────────────────────────

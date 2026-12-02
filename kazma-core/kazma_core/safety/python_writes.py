@@ -154,7 +154,19 @@ TREE_CHANGERS: frozenset[str] = frozenset({
 
 #: Calls that apply a function they are given to their data: a path in a
 #: container they read could be handed to it (``sorted(files, key=os.remove)``).
-_APPLIES_A_FUNCTION = frozenset({"key", "func", "function", "default", "callback", "hook"})
+_APPLIES_A_FUNCTION = frozenset({"key", "func", "function", "default", "callback", "hook",
+                                 "opener"})
+
+#: A reader's keywords that decide whether it writes after all
+#: (``np.load(p, mmap_mode='r+')``), and the values that only read.
+_READER_MODES: dict[str, tuple[str, ...]] = {
+    "mmap_mode": ("r", "c", "readonly", "copyonwrite"),
+    "mode": ("r", "rb", "rt", "br", "tr"),
+    "flag": ("r",),
+}
+
+#: A file object's members that are the path it was opened on.
+_FILE_NAMES = frozenset({"name", "filename"})
 
 #: A path object's attributes that are a part of its name only.
 _NAME_PARTS = frozenset({"name", "stem", "suffix", "suffixes", "drive", "root", "anchor"})
@@ -297,6 +309,7 @@ class _Snippet:
         self.not_functions: set[str] = set()
         self.tainted: dict[str, str] = {}  # name -> a path in the install it holds
         self.returns: dict[str, str] = {}  # function -> a path it returns
+        self.files: dict[str, str] = {}  # name of a file opened on a path in the install
         self._seen: dict[int, str | None] = {}
         self._class_scope = self._class_members()
 
@@ -705,6 +718,10 @@ class _Snippet:
         if isinstance(node, ast.Attribute):
             if self._is_callee(node):
                 return None  # the call holds it or not (call_verdict)
+            if node.attr in _FILE_NAMES:
+                opened = self._file_of(node.value)
+                if opened:
+                    return opened  # f = open(T); f.name is T
             held = self.held(node.value)
             if held and self._attribute_carries(node):
                 return held
@@ -712,6 +729,20 @@ class _Snippet:
         if isinstance(node, ast.Call):
             return self._call_held(node)
         return None
+
+    def _file_of(self, node: ast.AST) -> str | None:
+        """The path in the install a file object *node* was opened on
+        (``open(T)``, a name given one), or None."""
+        if isinstance(node, ast.Name):
+            return self.files.get(node.id)
+        if not isinstance(node, ast.Call) or _call_name(node) not in MODE_OPENERS:
+            return None
+        if isinstance(node.func, ast.Attribute) and self.kind(node.func.value) == {_PATH}:
+            return self.held(node.func.value)
+        path = node.args[0] if node.args else next(
+            (kw.value for kw in node.keywords if kw.arg in ("file", "filename", "name", "path")),
+            None)
+        return self.held(path) if path is not None else None
 
     def _is_callee(self, node: ast.AST) -> bool:
         parent = self.parents.get(node)
@@ -762,7 +793,9 @@ class _Snippet:
         if name in MODE_OPENERS or name in COPY_SOURCES:
             return self._path_argument(call, name, given, shown)
         others_apply = any(kw.arg in _APPLIES_A_FUNCTION for kw in call.keywords)
-        if name in PATH_READERS or (name in PURE_CALLS and not others_apply) or (
+        if name in PATH_READERS:
+            return self._reader(call, shown)
+        if (name in PURE_CALLS and not others_apply) or (
                 name.endswith(("Error", "Exception", "Warning")) and isinstance(func, ast.Name)):
             return "read"  # read, printed, logged, an exception's message
         if name in _LISTERS or name in PATH_MAKERS or (name in CARRYING_CALLS
@@ -821,8 +854,24 @@ class _Snippet:
             return "carry" if name not in _STR_QUESTIONS else "read"
         return f"{shown}, which the check does not know only reads it"
 
+    def _reader(self, call: ast.Call, shown: str) -> str:
+        """A reader given the path: it reads, unless a keyword turns on a
+        write (``mmap_mode='r+'``, ``mode='w'``) or hands it an opener."""
+        if _keyword(call, "opener") is not None or _spreads(call):
+            return f"{shown}, with an opener or arguments made at runtime"
+        for keyword, reading in _READER_MODES.items():
+            value = _keyword(call, keyword)
+            if value is None or (isinstance(value, ast.Constant) and value.value is None):
+                continue
+            spelled = self.strings(value)
+            if not spelled or any(text not in reading for text in spelled):
+                return f"{shown}, with {keyword} that may write"
+        return "read"
+
     def _opener(self, call: ast.Call, name: str, receiver: ast.AST | None,
                 position: int | None, keyword: str | None, shown: str) -> str:
+        if _keyword(call, "opener") is not None:
+            return f"{shown}, with an opener function"
         if receiver is not None and self.kind(receiver) == {_PATH}:
             mode = call.args[0] if call.args else _keyword(call, "mode")
         else:
@@ -878,7 +927,7 @@ class _Snippet:
                     return f"{shown}, with arguments spread at runtime"
                 return self._opener(call, "open", receiver, None, None, shown)
             if name in PATH_READERS:
-                return "read"
+                return self._reader(call, shown)
             if name in _PATH_METHOD_MAKERS or name in _LISTERS:
                 return "carry"
             return f"{shown}, which may change it"
@@ -893,9 +942,13 @@ class _Snippet:
         """Which names and functions hold a path in the install: every
         binding, argument and return, until nothing new is learnt."""
         for _ in range(_ROUNDS):
-            before = (dict(self.tainted), dict(self.returns))
+            before = (dict(self.tainted), dict(self.returns), dict(self.files))
             self._seen.clear()
             for target, value, how in self.bindings():
+                if isinstance(target, ast.Name) and how in ("value", "with") and value is not None:
+                    opened = self._file_of(value)
+                    if opened:
+                        self.files.setdefault(target.id, opened)
                 if value is None or how == "with":
                     continue
                 held = self.held(value.value if how == "augmented" else value)  # type: ignore[union-attr]
@@ -916,7 +969,7 @@ class _Snippet:
                     owner = next((n for n, f in self.functions.items() if f is node), None)
                     if held and owner is not None:
                         self.returns.setdefault(owner, held)
-            if (self.tainted, self.returns) == before:
+            if (self.tainted, self.returns, self.files) == before:
                 return
 
     def _taint_target(self, target: ast.AST, held: str) -> None:
