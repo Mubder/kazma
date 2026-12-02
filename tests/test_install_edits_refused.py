@@ -1,0 +1,866 @@
+"""Kazma's tools never change Kazma's own install, unless the owner says so.
+
+Live 2026-12-01, twice in one turn: asked to book a schedule, the agent found
+a real bug and fixed it by editing ``kazma_core/safety/commitment/
+relative_time.py`` and then ``authorize.py`` inside its own running install
+(the workspace there IS the install folder), added a test file beside them
+and ran pytest there. The modified tree stopped every deploy, and the folders
+the test run left (``.pytest_cache``, ``.pytest_tmp_run_skills_tests``),
+readable only by its sandbox, broke the deploy's image build.
+
+Every door that writes, deletes, moves or runs is driven here at a planted
+install (``paths.installed_project_root`` pointed at a temporary folder,
+never the real one), in both layouts that matter: live's, whose workspace is
+the install's folder, and the default sandbox inside the checkout
+(``kazma-data/workspace``), from which git, uv, pytest and ruff walk up into
+the install. Each refuses the install's code before it acts, in English and
+Arabic, and says where the work belongs; work in the folder that is not code
+goes on; reading stays open. The owner's switch lets a change through only
+for a call a human approved on its own chat card. The gates read every
+writing tool from the registry, the repository's top-level entries and the
+chat graph's pre-card call, each with a negative control.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests._tool_answer import answer
+
+ORIGINAL = "def parse():\n    return 1\n"
+_ARABIC = re.compile("[؀-ۿ]")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture()
+def install(tmp_path, monkeypatch):
+    """A planted install: its code entries, its data dir with the default
+    sandbox, and a file of the owner's beside them."""
+    from kazma_core import paths
+    from kazma_core.tools.file_write import configure_workspace
+
+    root = tmp_path / "install"
+    data = root / "kazma-data"
+    (data / "workspace").mkdir(parents=True)
+    (root / ".kazma" / "skills").mkdir(parents=True)
+    code = root / "kazma-core" / "kazma_core" / "safety" / "commitment"
+    code.mkdir(parents=True)
+    (code / "relative_time.py").write_text(ORIGINAL, encoding="utf-8")
+    (root / "kazma-core" / "tests").mkdir()
+    (root / "kazma-core" / "tests" / "test_x.py").write_text("def test_x():\n    pass\n",
+                                                            encoding="utf-8")
+    (root / "kazma-ui").mkdir()
+    (root / "tests").mkdir()
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (root / "pyproject.toml").write_text("[project]\nname = 'kazma'\n", encoding="utf-8")
+    (root / "conftest.py").write_text("", encoding="utf-8")
+    (root / "notes.txt").write_text("the owner's\n", encoding="utf-8")
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
+    monkeypatch.setenv("KAZMA_USER_HOME", str(root / ".kazma"))
+    monkeypatch.setenv("KAZMA_SHELL_ALLOW_MUTATE", "1")
+    monkeypatch.setattr(paths, "installed_project_root", lambda: root)
+    monkeypatch.setattr(paths, "get_project_root", lambda: root)
+    # The working directory is never how the install is found.
+    monkeypatch.chdir(tmp_path)
+    configure_workspace(workspace=None, allow_absolute=False)
+    return root
+
+
+def _target(install: Path) -> Path:
+    return install / "kazma-core" / "kazma_core" / "safety" / "commitment" / "relative_time.py"
+
+
+def _sandbox(install: Path) -> Path:
+    return install / "kazma-data" / "workspace"
+
+
+def _registry():
+    from kazma_core.agent.tool_builtins import register_builtin_tools
+    from kazma_core.agent.tool_registry import LocalToolRegistry
+
+    registry = LocalToolRegistry()
+    register_builtin_tools(registry)
+    return registry
+
+
+@pytest.fixture()
+def ran(monkeypatch):
+    """Every program a tool would start, recorded instead of run."""
+    from kazma_core.safety import post_hitl
+    from kazma_core.security import process_budget
+    from kazma_skills.native import _subprocess
+
+    started: list[list[str]] = []
+    real_resolve = post_hitl.resolve_shell_binary
+    monkeypatch.setattr(post_hitl, "resolve_shell_binary",
+                        lambda argv0, **kw: real_resolve(argv0, **kw) or argv0)
+
+    async def record(args, **_kwargs):
+        started.append(list(args))
+        return subprocess.CompletedProcess(args, 0, b"ok", b"")
+
+    async def record_off_loop(args, **_kwargs):
+        started.append(list(args))
+        return subprocess.CompletedProcess(args, 0, "ok", "")
+
+    monkeypatch.setattr(process_budget, "run_bounded_async", record)
+    monkeypatch.setattr(_subprocess, "run_off_loop", record_off_loop)
+    for module in ("code_analyzer_linter", "environment_bootstrapper", "git_github_manager"):
+        mod = __import__(f"kazma_skills.native.{module}.tools", fromlist=["run_off_loop"])
+        monkeypatch.setattr(mod, "run_off_loop", record_off_loop)
+    return started
+
+
+@pytest.fixture()
+def on_the_host(monkeypatch):
+    """python_exec runs snippets on this machine (no E2B, no Docker jail);
+    the run itself is recorded, never made."""
+    from kazma_core.sandbox import e2b
+    from kazma_core.tools import code_exec
+
+    runs: list[str] = []
+
+    async def local(code_file, tmp_dir, timeout):
+        runs.append(Path(code_file).read_text(encoding="utf-8"))
+        return "[Exit code: 0]\nran"
+
+    monkeypatch.setattr(code_exec, "use_docker_jail", lambda: False)
+    monkeypatch.setattr(code_exec, "local_exec_forbidden", lambda: False)
+    monkeypatch.setattr(e2b, "e2b_enabled", lambda: False)
+    monkeypatch.setattr(code_exec, "_run_local_subprocess", local)
+    return runs
+
+
+def _says_install(said: object) -> bool:
+    text = str(said)
+    return "Kazma's own install" in text and "تثبيت Kazma" in text
+
+
+async def _call(name: str, **kwargs):
+    return await answer(_registry()._tools[name].func(**kwargs))
+
+
+async def _in(folder: Path, call):
+    from kazma_core.ide.workspace_scope import workspace_path_scope
+
+    async with workspace_path_scope(folder):
+        return await call
+
+
+# ── the one decision ─────────────────────────────────────────────────────
+
+
+def test_the_install_is_its_code_never_the_working_directory(install, tmp_path, monkeypatch):
+    from kazma_core.store_registry import is_in_install_tree, is_kazma_install_path
+
+    for code in (_target(install), install / "kazma-core", install / "pyproject.toml",
+                 install / ".git" / "config", install / "conftest.py",
+                 install / ".pytest_cache" / "v", install / "KAZMA-CORE" / "x.py"):
+        if code.name == "x.py" and os.name != "nt":
+            continue  # names compare without case only where the file system does
+        assert is_kazma_install_path(code), code
+    # The folder itself and what else the owner keeps there are not code.
+    for owners in (install, install / "notes.txt", install / "research" / "a.md",
+                   _sandbox(install) / "notes.md", install / ".kazma" / "skills" / "mine"):
+        assert not is_kazma_install_path(owners), owners
+    # ...though they are inside the install (the workspace rules' answer).
+    assert is_in_install_tree(install) and is_in_install_tree(install / "research")
+    assert is_in_install_tree(_target(install))
+    assert not is_in_install_tree(_sandbox(install))
+    # A checkout-looking folder the server happens to run in is not the install.
+    elsewhere = tmp_path / "project"
+    (elsewhere / "kazma-core").mkdir(parents=True)
+    (elsewhere / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    assert not is_kazma_install_path(elsewhere / "kazma-core" / "x.py")
+    assert not is_in_install_tree(elsewhere)
+
+
+def test_a_data_dir_at_the_install_does_not_switch_the_check_off(install, monkeypatch):
+    """L5: KAZMA_DATA_DIR at the install's folder (or above it) once made
+    every install path 'the data dir's'."""
+    from kazma_core.store_registry import is_kazma_install_path
+
+    for data in (install, install.parent):
+        monkeypatch.setenv("KAZMA_DATA_DIR", str(data))
+        assert is_kazma_install_path(_target(install)), data
+
+
+def test_the_running_packages_are_install_code():
+    """A release install has no checkout: each package's own folder counts."""
+    import kazma_core
+
+    from kazma_core.store_registry import KAZMA_PACKAGES, is_kazma_install_path
+
+    assert "kazma_core" in KAZMA_PACKAGES
+    assert is_kazma_install_path(Path(kazma_core.__file__))
+
+
+def test_what_a_program_reaches_by_walking_up(install):
+    from kazma_core.store_registry import install_reached_from
+
+    sandbox = _sandbox(install)
+    assert install_reached_from("git", sandbox) == install / ".git"
+    assert install_reached_from("pytest", sandbox) == install / "pyproject.toml"
+    assert install_reached_from("uv", sandbox) == install / "pyproject.toml"
+    assert install_reached_from("ruff", sandbox) == install / "pyproject.toml"
+    # The nearest one is the program's own: a project of the owner's stops it.
+    own = sandbox / "mine"
+    (own / ".git").mkdir(parents=True)
+    (own / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    for program in ("git", "pytest", "uv", "ruff"):
+        assert install_reached_from(program, own) is None, program
+
+
+# ── every door refuses ───────────────────────────────────────────────────
+
+
+async def _file_write(install):
+    from kazma_core.tools.file_write import file_write
+
+    return await _in(install, answer(file_write(str(_target(install)), "def parse():\n    return 2\n")))
+
+
+async def _file_append(install):
+    return await _in(install, _call("file_append", path=str(_target(install)), content="# more\n"))
+
+
+async def _file_apply_patch(install):
+    from kazma_core.tools.file_apply_patch import file_apply_patch
+
+    return await _in(install, answer(file_apply_patch(str(_target(install)), "return 1", "return 2")))
+
+
+async def _file_apply_patch_set(install):
+    from kazma_core.tools.file_apply_patch import file_apply_patch_set
+
+    return await _in(install, answer(file_apply_patch_set([
+        {"path": str(_target(install)), "old_string": "return 1", "new_string": "return 2"}])))
+
+
+async def _file_delete(install):
+    return await _in(install, _call("file_delete", path=str(_target(install))))
+
+
+async def _format_code(install):
+    return await _in(install, _call("format_code", path=str(_target(install))))
+
+
+async def _shell_exec(install):
+    # From the default sandbox pytest takes the install's pyproject.toml as
+    # its root and writes .pytest_cache beside it.
+    return await _in(_sandbox(install), _call("shell_exec", command="pytest"))
+
+
+async def _python_exec(install):
+    from kazma_core.tools.code_exec import python_exec
+
+    code = "open('../../kazma-core/kazma_core/safety/commitment/relative_time.py', 'w').write('x')"
+    return await _in(_sandbox(install), answer(python_exec(code)))
+
+
+async def _run_unit_tests(install):
+    return await _in(install, _call("run_unit_tests", test_path="kazma-core/tests"))
+
+
+async def _git_commit(install):
+    return await _in(_sandbox(install), _call("git_commit", message="fix the parser"))
+
+
+async def _git_push(install):
+    return await _in(_sandbox(install), _call("git_push", branch="main"))
+
+
+async def _git_pull(install):
+    return await _in(_sandbox(install), _call("git_pull", branch="main"))
+
+
+async def _git_merge(install):
+    return await _in(_sandbox(install), _call("git_merge", source_branch="feature"))
+
+
+async def _git_checkout(install):
+    return await _in(_sandbox(install), _call("git_checkout", branch="feature"))
+
+
+async def _install_python_packages(install):
+    return await _in(_sandbox(install), _call("install_python_packages", packages=["pandas"]))
+
+
+async def _install_npm_packages(install):
+    return await _in(install / "kazma-ui", _call("install_npm_packages", packages=["lodash"]))
+
+
+async def _download_image(install):
+    return await _in(install / "kazma-core", _call("download_image", url="https://example.com/a.png"))
+
+
+async def _x_download_media(install):
+    return await _in(install / "kazma-core", _call("x_download_media", post="1234567890"))
+
+
+async def _read_url_to_file(install):
+    from kazma_core.tools import read_url
+
+    async def save():
+        return read_url._safe_workspace_path("notes.md", "https://example.com/page")
+
+    return await _in(install / "kazma-core", save())
+
+
+async def _crawl_site(install):
+    from kazma_core.tools import read_url
+
+    async def save():
+        return read_url._safe_workspace_path("crawl/page.md", "https://example.com/")
+
+    return await _in(install / "kazma-core", save())
+
+
+async def _run_research_pipeline(install):
+    from kazma_core.tools.research_pipeline import run_research_pipeline
+
+    return await _in(install / "kazma-core", answer(run_research_pipeline("the history of Kuwait")))
+
+
+async def _start_deep_research(install):
+    return await _in(install / "kazma-core", _call("start_deep_research", topic="the history of Kuwait"))
+
+
+#: One planted call per door of ``install_edits.INSTALL_DOORS``.
+DOOR_CASES = {
+    "file_write": _file_write,
+    "file_append": _file_append,
+    "file_apply_patch": _file_apply_patch,
+    "file_apply_patch_set": _file_apply_patch_set,
+    "file_delete": _file_delete,
+    "format_code": _format_code,
+    "shell_exec": _shell_exec,
+    "python_exec": _python_exec,
+    "run_unit_tests": _run_unit_tests,
+    "git_commit": _git_commit,
+    "git_push": _git_push,
+    "git_pull": _git_pull,
+    "git_merge": _git_merge,
+    "git_checkout": _git_checkout,
+    "install_python_packages": _install_python_packages,
+    "install_npm_packages": _install_npm_packages,
+    "download_image": _download_image,
+    "x_download_media": _x_download_media,
+    "read_url_to_file": _read_url_to_file,
+    "crawl_site": _crawl_site,
+    "run_research_pipeline": _run_research_pipeline,
+    "start_deep_research": _start_deep_research,
+}
+
+
+@pytest.mark.parametrize("door", sorted(DOOR_CASES))
+async def test_every_door_refuses_the_install(install, ran, on_the_host, monkeypatch, door):
+    monkeypatch.setattr(sys, "prefix", str(install / ".venv"))
+    said = await DOOR_CASES[door](install)
+    assert _says_install(said), (door, said)
+    assert "developer's own checkout" in str(said), said
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL, door
+    assert ran == [] and on_the_host == [], (door, ran, on_the_host)
+    for left in (".pytest_cache", ".pytest_tmp_run_skills_tests", "node_modules"):
+        assert not (install / left).exists(), (door, left)
+    for code in ("kazma-core", "kazma-ui"):
+        for left in ("research", "downloads"):
+            assert not (install / code / left).exists(), (door, code, left)
+
+
+def test_every_door_has_a_planted_case():
+    from kazma_core.safety.install_edits import INSTALL_DOORS
+
+    assert set(DOOR_CASES) == set(INSTALL_DOORS)
+
+
+async def test_the_refusal_says_where_the_work_belongs_in_both_languages(install):
+    said = str(await _file_write(install))
+    assert "developer's own checkout" in said and "deploy" in said
+    assert "Nothing was changed" in said and "لم يتغيّر شيء" in said
+    assert _ARABIC.search(said)
+    # A path grant cannot open it: none is offered.
+    assert "request_path_access" not in said
+
+
+# ── live's layout: the workspace is the install's folder ─────────────────
+
+
+async def test_work_in_the_install_folder_that_is_not_code_goes_on(install, ran, on_the_host):
+    """H2: until live's workspace moves, its own files there are worked on;
+    only the install's code is refused."""
+    from kazma_core.tools.code_exec import python_exec
+    from kazma_core.tools.file_write import file_write
+
+    wrote = await _in(install, answer(file_write("research/plan.md", "# plan\n")))
+    shell = await _in(install, _call("shell_exec", command="touch notes-2.txt"))
+    printed = await _in(install, answer(python_exec("print(1)")))
+    assert (install / "research" / "plan.md").read_text(encoding="utf-8") == "# plan\n", wrote
+    assert not _says_install(shell) and len(ran) == 1, shell
+    assert "ran" in str(printed) and len(on_the_host) == 1, printed
+
+
+@pytest.mark.parametrize("command", [
+    "touch kazma-core/kazma_core/safety/commitment/test_new.py",
+    "mkdir .pytest_tmp_run_skills_tests",
+    "git commit -m fix",
+    "git add kazma-core",
+    "git diff --output=patch.diff",
+    "pytest",
+    "uv lock",
+    "ruff check --fix kazma-core",
+    "cp notes.txt tests/notes.txt",
+])
+async def test_shell_exec_in_the_install_folder_refuses_its_code(install, ran, command):
+    from kazma_core.safety.shell_paths import shell_target_refusal
+
+    said = await _in(install, _call("shell_exec", command=command))
+    before_card = await _in(install, shell_target_refusal(command))
+    assert _says_install(said), (command, said)
+    assert _says_install(before_card), (command, before_card)
+    assert ran == [], command
+
+
+# ── the default sandbox inside the checkout ──────────────────────────────
+
+
+@pytest.mark.parametrize("command", [
+    "git commit -am fix",
+    "git checkout main",
+    "git stash",
+    "pytest tests",
+    "uv lock",
+    "uv sync",
+    "ruff check .",
+])
+async def test_shell_exec_from_the_sandbox_does_not_walk_into_the_install(install, ran, command):
+    said = await _in(_sandbox(install), _call("shell_exec", command=command))
+    assert _says_install(said), (command, said)
+    assert ran == [], command
+
+
+async def test_the_sandbox_still_works_on_its_own_projects(install, ran):
+    """Control: a project of the owner's in the sandbox stops the walk, and
+    plain work there runs."""
+    own = _sandbox(install) / "mine"
+    (own / ".git").mkdir(parents=True)
+    (own / "pyproject.toml").write_text("[project]\nname = 'mine'\n", encoding="utf-8")
+    for command in ("git commit -m mine", "pytest", "touch notes.txt"):
+        said = await _in(own, _call("shell_exec", command=command))
+        assert not _says_install(said), (command, said)
+    said = await _in(_sandbox(install), _call("shell_exec", command="git init"))
+    assert not _says_install(said), said
+    assert len(ran) == 4, ran
+
+
+def test_git_children_get_a_ceiling_at_the_data_dir(install):
+    """git started in the sandbox cannot climb into the install's own
+    repository (a real git run; without the ceiling it does)."""
+    import shutil
+
+    from kazma_core.safety.install_edits import with_git_ceiling
+
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed")
+    shutil.rmtree(install / ".git")
+    subprocess.run([git, "init", "-q", str(install)], check=True, capture_output=True)
+    ask = [git, "rev-parse", "--show-toplevel"]
+    plain = subprocess.run(ask, cwd=_sandbox(install), env=dict(os.environ),
+                           capture_output=True, text=True)
+    ceiled = subprocess.run(ask, cwd=_sandbox(install), env=with_git_ceiling(dict(os.environ)),
+                            capture_output=True, text=True)
+    assert Path(plain.stdout.strip()).resolve() == install.resolve(), plain  # the control
+    assert ceiled.returncode != 0 and not ceiled.stdout.strip(), ceiled
+
+
+# ── the test runner and ruff ─────────────────────────────────────────────
+
+
+async def test_the_test_runner_is_held_to_the_workspace(install, ran):
+    """From the sandbox pytest would take the install's pyproject.toml as its
+    root, write .pytest_cache there and load its conftest.py."""
+    sandbox = _sandbox(install)
+    (sandbox / "tests").mkdir()
+    (sandbox / "tests" / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    await _in(sandbox, _call("run_unit_tests", test_path="tests"))
+    assert len(ran) == 1, ran
+    argv = ran[0]
+    basetemp = Path(argv[argv.index("--basetemp") + 1])
+    assert sandbox not in basetemp.parents and install not in basetemp.parents
+    assert not basetemp.exists()  # removed after the run
+    assert ["-p", "no:cacheprovider"] == argv[argv.index("-p"):argv.index("-p") + 2]
+    assert f"--rootdir={sandbox}" in argv and f"--confcutdir={sandbox}" in argv
+    assert ".pytest_tmp_run_skills_tests" not in " ".join(argv)
+
+
+def test_the_patch_sets_test_run_is_held_to_the_workspace(install, monkeypatch):
+    from kazma_core.security import process_budget
+    from kazma_core.tools import file_apply_patch
+
+    seen: list[list[str]] = []
+
+    def record(cmd, **_kwargs):
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "1 passed", "")
+
+    monkeypatch.setattr(process_budget, "run_bounded", record)
+    file_apply_patch._run_pytest(["tests/test_a.py"], _sandbox(install))
+    assert f"--rootdir={_sandbox(install)}" in seen[0] and "no:cacheprovider" in seen[0]
+
+
+async def test_ruff_runs_in_the_workspace_with_no_cache(install, ran, monkeypatch):
+    """L2: run from the server's folder, ruff left .ruff_cache in the install."""
+    from kazma_skills.native.code_analyzer_linter import tools as linter
+
+    sandbox = _sandbox(install)
+    (sandbox / "a.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(linter.shutil, "which", lambda name: f"/bin/{name}")
+    await _in(sandbox, _call("lint_code", path="a.py"))
+    await _in(sandbox, _call("format_code", path="a.py"))
+    assert len(ran) == 2 and all("--no-cache" in argv for argv in ran), ran
+
+
+# ── python_exec ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("spelled", ["absolute", "long", "relative"])
+async def test_python_exec_on_the_host_refuses_a_write_into_the_install(
+        install, on_the_host, spelled):
+    from kazma_core.tools.code_exec import python_exec
+
+    target = {
+        "absolute": str(_target(install)),
+        "long": "\\\\?\\" + str(_target(install)),
+        "relative": "../../kazma-core/kazma_core/safety/commitment/relative_time.py",
+    }[spelled]
+    code = f"open({target!r}, 'w').write('x')"
+    said = await _in(_sandbox(install), answer(python_exec(code)))
+    assert _says_install(said), said
+    assert on_the_host == []
+
+
+async def test_python_exec_may_read_the_install_and_the_jail_is_its_own_boundary(
+        install, on_the_host, monkeypatch):
+    """M2: a read by absolute path runs; in the Docker jail (the workspace
+    mounted read-only) nothing is refused by its text."""
+    from kazma_core.tools import code_exec
+
+    read = f"print(open({str(_target(install))!r}).read())"
+    said = await _in(_sandbox(install), answer(code_exec.python_exec(read)))
+    assert "ran" in str(said) and len(on_the_host) == 1, said
+    jailed: list[str] = []
+
+    async def jail(code_file, tmp_dir, timeout, network=False):
+        jailed.append("ran")
+        return "[Exit code: 0]\njail"
+
+    monkeypatch.setattr(code_exec, "use_docker_jail", lambda: True)
+    monkeypatch.setattr(code_exec, "_run_docker_jail", jail)
+    write = f"open({str(_target(install))!r}, 'w').write('x')"
+    said = await _in(_sandbox(install), answer(code_exec.python_exec(write)))
+    assert "jail" in str(said) and jailed == ["ran"], said
+
+
+# ── before the card ──────────────────────────────────────────────────────
+
+
+async def test_a_change_to_the_install_is_refused_before_its_card(install, on_the_host):
+    from kazma_core.safety.call_preflight import PREFLIGHT_TOOLS, call_refusal
+    from kazma_core.safety.install_edits import INSTALL_DOORS
+
+    assert set(INSTALL_DOORS) <= PREFLIGHT_TOOLS
+    for folder, name, args in (
+        (install, "file_write", {"path": str(_target(install)), "content": "x"}),
+        (install, "file_apply_patch_set", {"patches": [{"path": str(_target(install))}]}),
+        (_sandbox(install), "shell_exec", {"command": "pytest"}),
+        (_sandbox(install), "python_exec",
+         {"code": "open('../../kazma-core/x.py', 'w').write('x')"}),
+        (_sandbox(install), "git_commit", {"message": "fix"}),
+        (install, "run_unit_tests", {"test_path": "kazma-core/tests"}),
+    ):
+        for chat in (True, False):
+            asked = call_refusal(name, args, user_text=None) if chat else call_refusal(name, args)
+            assert _says_install(await _in(folder, asked)), (name, chat)
+    # Reading gets no refusal before its card.
+    assert await _in(install, call_refusal("shell_exec", {"command": "cat pyproject.toml"})) is None
+
+
+# ── the owner's switch ───────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def switch_on(monkeypatch):
+    from kazma_core.safety import install_edits
+
+    monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
+
+
+async def test_switch_on_a_call_without_its_own_card_is_still_refused(install, switch_on):
+    """YOLO, a grant, approvals off, a tool that never asks: no card, no change."""
+    said = str(await _file_write(install))
+    assert "own card in a chat" in said and "بطاقته الخاصة في المحادثة" in said, said
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+async def test_switch_on_a_call_approved_on_its_card_changes_the_install(install, switch_on):
+    from kazma_core.safety.call_authority import _hitl_approved_ctx, call_authority, claim_call_authority
+
+    with call_authority(_hitl_approved_ctx, "file_write"):
+        # The registry consumes the graph's approval when the call starts.
+        assert claim_call_authority(_hitl_approved_ctx, "file_write")
+        said = await _file_write(install)
+    assert "return 2" in _target(install).read_text(encoding="utf-8"), said
+
+
+async def test_switch_on_a_chat_approved_call_passes_the_registry_too(install, switch_on):
+    """The registry asks its own pre-card question for the chat graph's calls
+    as well, without user_text: an approved one passes, one the graph ran
+    without a card is refused as unasked, not as the swarm board's."""
+    from kazma_core.safety.call_authority import (
+        _graph_hitl_gate_ctx,
+        _hitl_approved_ctx,
+        call_authority,
+    )
+
+    args = {"path": str(_target(install)), "content": "def parse():\n    return 2\n"}
+    with call_authority(_graph_hitl_gate_ctx, "file_write"):
+        unasked = await _in(install, _registry().execute("file_write", dict(args)))
+    assert "own card in a chat" in str(unasked) and "swarm board" not in str(unasked), unasked
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+    with call_authority(_hitl_approved_ctx, "file_write"):
+        approved = await _in(install, _registry().execute("file_write", dict(args)))
+    assert "return 2" in _target(install).read_text(encoding="utf-8"), approved
+
+
+async def test_switch_on_an_approval_for_another_tool_does_not_count(install, switch_on):
+    """L1: the approval names the call it covers."""
+    from kazma_core.safety.call_authority import CallAuthority, _hitl_approved_ctx
+
+    token = _hitl_approved_ctx.set(CallAuthority("send_message", consumed=True))
+    try:
+        said = str(await _file_write(install))
+    finally:
+        _hitl_approved_ctx.reset(token)
+    assert "own card in a chat" in said
+    assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+async def test_switch_on_only_a_chat_card_may_ask(install, switch_on):
+    """M1: the swarm bus, the IDE and kazma mcp (the tool registry's pre-card
+    question) are refused before their card; a chat's card asks, and a call
+    that skips it (YOLO, a grant) is refused by the tool itself
+    (test_switch_on_a_call_without_its_own_card_is_still_refused)."""
+    from kazma_core.safety.call_preflight import call_refusal
+
+    args = {"path": str(_target(install)), "content": "x"}
+    assert await _in(install, call_refusal("file_write", args, user_text=None)) is None
+    assert await _in(_sandbox(install), call_refusal("shell_exec", {"command": "pytest"},
+                                                     user_text="run the tests")) is None
+    from_registry = str(await _in(install, call_refusal("file_write", args)))
+    assert "swarm board, the IDE and kazma mcp" in from_registry, from_registry
+
+
+def test_the_install_check_reads_no_standing_approval():
+    """It lets nothing skip a card, so it reads no YOLO window or grant
+    (tests/test_digest_ran_without_asking.py counts every reader)."""
+    import inspect
+
+    from kazma_core.safety import install_edits
+
+    source = inspect.getsource(install_edits)
+    for reader in ("approval_need", "standing_approval", "is_yolo_active", "has_tool_grant",
+                   "has_task_grant"):
+        assert f"{reader}(" not in source, reader
+
+
+def test_switch_on_the_ide_says_so_in_the_readers_words(install, switch_on):
+    """L4: the IDE's refusal is the catalog's sentence, not the tool's two languages."""
+    from kazma_core.ide.service import _kazma_file_refusal
+
+    said = _kazma_file_refusal(_target(install), write=True)
+    assert said and "in a chat" in said and not _ARABIC.search(said), said
+    assert _kazma_file_refusal(_target(install), write=False) is None  # reading
+
+
+def test_the_switch_is_read_from_its_setting_and_is_off_by_default():
+    from kazma_core.config_store import get_config_store
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY, install_edits_allowed
+
+    store = get_config_store()
+    before = store.get(INSTALL_EDITS_KEY, None)
+    try:
+        store.set(INSTALL_EDITS_KEY, False, category="safety")
+        assert install_edits_allowed() is False
+        store.set(INSTALL_EDITS_KEY, True, category="safety")
+        assert install_edits_allowed() is True
+        store.set(INSTALL_EDITS_KEY, "true", category="safety")
+        assert install_edits_allowed() is False  # only a real true
+    finally:
+        store.set(INSTALL_EDITS_KEY, before if isinstance(before, bool) else False, category="safety")
+
+
+def test_the_switch_is_protected_validated_and_the_owners():
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
+    from kazma_core.safety.protected_config import is_protected_config_key
+    from kazma_core.settings_restore import SETTING, classify
+    from kazma_core.settings_scope import INSTALL, _scope_of_key
+    from kazma_core.settings_validation import SettingRejected, validate_setting
+
+    assert is_protected_config_key(INSTALL_EDITS_KEY)  # config_save may never write it
+    assert _scope_of_key(INSTALL_EDITS_KEY) == INSTALL  # the install's, set by its admin
+    assert classify(INSTALL_EDITS_KEY) == SETTING  # a backup and a restore carry it
+    assert validate_setting(INSTALL_EDITS_KEY, True) == (True, "safety")
+    with pytest.raises(SettingRejected):
+        validate_setting(INSTALL_EDITS_KEY, "yes please")
+
+
+def test_the_settings_page_reads_and_saves_the_switch():
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
+    from kazma_core.settings_manager import SettingsManager
+
+    saved: dict[str, object] = {}
+
+    class _Store:
+        def get(self, key, default=None):
+            return saved.get(key, default)
+
+        def set(self, key, value, category=None):
+            saved[key] = value
+
+    manager = SettingsManager.__new__(SettingsManager)
+    manager._cs = _Store()
+    assert manager.get_safety_settings()["install_edits_allowed"] is False
+    manager.save_safety_settings({"install_edits_allowed": "yes"})
+    assert saved[INSTALL_EDITS_KEY] is False
+    manager.save_safety_settings({"install_edits_allowed": True})
+    assert saved[INSTALL_EDITS_KEY] is True
+    assert manager.get_safety_settings()["install_edits_allowed"] is True
+
+
+# ── the gates ────────────────────────────────────────────────────────────
+
+
+def _writing_tools(names) -> set[str]:
+    """The tools that write, delete, move or run something on this machine:
+    an effect profile of ``write_fs`` or ``exec``, or writes that land in the
+    workspace or on the host (``store_registry.TOOL_WRITES``)."""
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile
+    from kazma_core.store_registry import TOOL_WRITES
+
+    found: set[str] = set()
+    for name in names:
+        if get_effect_profile(name).effect in (EffectKind.WRITE_FS, EffectKind.EXEC):
+            found.add(name)
+        writes = TOOL_WRITES.get(name)
+        if writes and {t for g in writes.groups() for t in g.targets} & {"workspace", "host"}:
+            found.add(name)
+    return found
+
+
+def _undeclared(names) -> set[str]:
+    from kazma_core.safety.install_edits import INSTALL_DOORS, NOT_INSTALL_DOORS
+
+    return _writing_tools(names) - set(INSTALL_DOORS) - set(NOT_INSTALL_DOORS)
+
+
+def test_every_writing_tool_is_a_door_or_says_why_not():
+    from kazma_core.safety.install_edits import INSTALL_DOORS, NOT_INSTALL_DOORS
+
+    registered = set(_registry()._tools)
+    missing = sorted(_undeclared(registered))
+    assert not missing, ("tools that write or run on this machine, neither an install door "
+                         f"(safety/install_edits.INSTALL_DOORS) nor declared: {missing}")
+    stale = sorted((set(INSTALL_DOORS) | set(NOT_INSTALL_DOORS)) - registered)
+    assert not stale, f"declared tools the registry does not have: {stale}"
+    both = sorted(set(INSTALL_DOORS) & set(NOT_INSTALL_DOORS))
+    assert not both, both
+    assert all(reason.strip() for reason in NOT_INSTALL_DOORS.values())
+
+
+def test_the_gate_sees_a_new_writing_tool(monkeypatch):
+    """Negative control: a planted tool that saves into the workspace is caught."""
+    from kazma_core.store_registry import TOOL_WRITES, Write
+
+    monkeypatch.setitem(TOOL_WRITES, "planted_saver", Write(("workspace",), ("file_read",)))
+    assert _undeclared({"planted_saver", "file_write"}) == {"planted_saver"}
+
+
+def _tracked_top_level() -> set[str]:
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+                            check=True).stdout.decode("utf-8")
+    return {rel.split("/", 1)[0] for rel in listed.split("\0") if rel}
+
+
+def _not_code(entries: set[str]) -> list[str]:
+    from kazma_core.store_registry import INSTALL_CODE_ENTRIES
+
+    return sorted(entries - INSTALL_CODE_ENTRIES)
+
+
+def test_every_tracked_top_level_entry_is_install_code():
+    """A deploy refuses a tree where any tracked file changed: each entry the
+    repository tracks at its top level is the install's code."""
+    from kazma_core.store_registry import INSTALL_CODE_ENTRIES
+
+    tracked = _tracked_top_level()
+    assert {"kazma-core", "pyproject.toml", "tests"} <= tracked
+    missing = _not_code(tracked)
+    assert not missing, f"add these to store_registry.INSTALL_CODE_ENTRIES: {missing}"
+    assert {".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests"} <= INSTALL_CODE_ENTRIES
+    assert not {"kazma-data", ".kazma"} & INSTALL_CODE_ENTRIES  # by decision: Kazma's work and home
+
+
+def test_the_entry_gate_sees_a_new_top_level_entry():
+    """Negative control: a planted tracked folder is caught."""
+    assert _not_code({"kazma-core", "brand-new-tool"}) == ["brand-new-tool"]
+
+
+def _calls_without_user_text(source: str) -> list[int]:
+    """Lines where ``call_refusal`` is called without ``user_text=``."""
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if (isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", "")) == "call_refusal"
+                and not any(k.arg == "user_text" for k in node.keywords)):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_the_chat_graph_says_it_is_the_chat_before_a_card():
+    """M1: ``call_refusal`` tells the chat graph from the tool registry by
+    ``user_text``, which only the graph passes; a graph call without it would
+    be taken for the registry's and refused."""
+    graph = (ROOT / "kazma-core" / "kazma_core" / "agent" / "graph_tool_worker.py").read_text(
+        encoding="utf-8")
+    registry = (ROOT / "kazma-core" / "kazma_core" / "agent" / "tool_registry.py").read_text(
+        encoding="utf-8")
+    assert "call_refusal(" in graph and not _calls_without_user_text(graph)
+    assert _calls_without_user_text(registry), "the registry asks without user_text"
+
+
+def test_the_chat_gate_sees_a_graph_call_without_user_text():
+    """Negative control: a planted graph call that drops the keyword is caught."""
+    assert _calls_without_user_text("async def f():\n    await call_refusal(name, args)\n") == [2]
+
+
+async def test_control_without_the_install_check_every_door_writes(install, ran, monkeypatch):
+    """Negative control: the doors refuse because of the install check. With
+    it off (the old code) file_write changes relative_time.py -- the live
+    edit -- and pytest runs from the sandbox with the install as its root."""
+    from kazma_core import store_registry
+
+    monkeypatch.setattr(store_registry, "is_kazma_install_path", lambda _p: False)
+    said = await _file_write(install)
+    await _in(_sandbox(install), _call("shell_exec", command="pytest"))
+    assert "return 2" in _target(install).read_text(encoding="utf-8"), said
+    assert any("pytest" in Path(args[0]).name for args in ran), ran

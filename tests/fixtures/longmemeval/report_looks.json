@@ -11,6 +11,78 @@
    "reason": "W0 starting numbers, the same look (the first run was stopped while embedding, before it asked any question)",
    "commit": "f1c0f0617b600aef0a000dd54148da53414efad9",
    "command": "retrieve"
+  },
+  {
+   "date": "2026-11-27",
+   "reason": "W9: the report split written the product's way (deep pass on every round, qwen3.8-flash, as dev), answered once; owner's Qwen budget 27 Nov",
+   "commit": "714f4d2ae7cbd70382b7fbcfd3bb8b97fb5e55ac",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-27",
+   "reason": "W9: the same extraction resumed with 32 questions at once (8 were too slow); no score read",
+   "commit": "714f4d2ae7cbd70382b7fbcfd3bb8b97fb5e55ac",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the same extraction resumed past its first spend stop ($50 -> $58); no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the same extraction, its stop raised to $68 to finish all 300 (main session, 28 Nov); no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the same extraction, its stop raised to $76 to finish all 300 (main session, 28 Nov); no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "facts-pilot extract --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the report split's summaries, roll-ups and merge written the product's way; no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "written --facts ed313074-w9-report-qwen --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the report split's summaries, retried for the 4 weeks Qwen's content filter refused; no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "written --facts ed313074-w9-report-qwen --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the report split's summaries, retried for the 4 weeks Qwen's content filter refused; no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "written --facts ed313074-w9-report-qwen --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the report split's summaries, retried for the 4 weeks Qwen's content filter refused; no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "written --facts ed313074-w9-report-qwen --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the report split answered once, memory written the product's way (297 of 300: 3 weeks refused by Qwen's content filter); no whole history (cost)",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "answer --model qwen3.7-plus --judge qwen3.8-flash --reasoning default --run w9"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the 3 report questions whose week Qwen's filter refuses, written as the product leaves such a week (unsummarized); no score read",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "written --facts ed313074-w9-report-qwen --label w9-report-qwen"
+  },
+  {
+   "date": "2026-11-28",
+   "reason": "W9: the same answering run, all 300 (the 3 with a week Qwen's filter refused are answered on their stores without that week, as the product leaves it); no whole history (cost)",
+   "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
+   "command": "answer --model qwen3.7-plus --judge qwen3.8-flash --reasoning default --run w9"
   }
  ]
 }

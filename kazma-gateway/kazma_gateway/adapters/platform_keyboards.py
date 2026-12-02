@@ -28,12 +28,21 @@ __all__ = [
 
 def discord_approval_components(
     request_id: str, *, approve_label: str = "", task: bool = True,
+    approve: bool = True,
 ) -> list[dict[str, Any]]:
     """HITL Approve / Deny / Approve-for-task buttons for Discord.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
     """
+    deny = {
+        "type": 2,
+        "style": 4,
+        "label": "Deny",
+        "custom_id": encode_callback_data(f"hitl:deny:{request_id}", max_bytes=100),
+    }
+    if not approve:
+        return [{"type": 1, "components": [deny]}]
     rows: list[dict[str, Any]] = [
         {
             "type": 1,
@@ -44,12 +53,7 @@ def discord_approval_components(
                     "label": approve_label or "Approve",
                     "custom_id": encode_callback_data(f"hitl:approve:{request_id}", max_bytes=100),
                 },
-                {
-                    "type": 2,
-                    "style": 4,
-                    "label": "Deny",
-                    "custom_id": encode_callback_data(f"hitl:deny:{request_id}", max_bytes=100),
-                },
+                deny,
             ],
         },
     ]
@@ -137,13 +141,36 @@ def discord_model_components(provider_name: str, models: list[str]) -> list[dict
 
 def slack_approval_blocks(
     request_id: str, text: str = "Approval required", *, details: str | None = None,
-    approve_label: str = "", task: bool = True,
+    approve_label: str = "", task: bool = True, approve: bool = True,
 ) -> list[dict[str, Any]]:
     """Keep the redacted decision visible when Slack renders blocks over text.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
     """
+    elements: list[dict[str, Any]] = []
+    if approve:
+        elements.append({
+            "type": "button",
+            "text": {"type": "plain_text", "text": approve_label or "Approve"},
+            "style": "primary",
+            "value": f"hitl:approve:{request_id}",
+            "action_id": f"hitl_approve_{request_id}",
+        })
+    elements.append({
+        "type": "button",
+        "text": {"type": "plain_text", "text": "Deny"},
+        "style": "danger",
+        "value": f"hitl:deny:{request_id}",
+        "action_id": f"hitl_deny_{request_id}",
+    })
+    if approve and task:
+        elements.append({
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Approve for task"},
+            "value": f"hitl:approve_task:{request_id}",
+            "action_id": f"hitl_approve_task_{request_id}",
+        })
     blocks = [
         {
             "type": "section",
@@ -152,32 +179,9 @@ def slack_approval_blocks(
         {
             "type": "actions",
             "block_id": f"hitl_actions_{request_id}",
-            "elements": [
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": approve_label or "Approve"},
-                    "style": "primary",
-                    "value": f"hitl:approve:{request_id}",
-                    "action_id": f"hitl_approve_{request_id}",
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Deny"},
-                    "style": "danger",
-                    "value": f"hitl:deny:{request_id}",
-                    "action_id": f"hitl_deny_{request_id}",
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Approve for task"},
-                    "value": f"hitl:approve_task:{request_id}",
-                    "action_id": f"hitl_approve_task_{request_id}",
-                },
-            ],
+            "elements": elements,
         },
     ]
-    if not task:
-        blocks[1]["elements"] = blocks[1]["elements"][:2]
     if details:
         # Section text is capped at 3,000 characters; a message allows 50 blocks.
         # Plain text keeps argument markup, mentions and links literal.

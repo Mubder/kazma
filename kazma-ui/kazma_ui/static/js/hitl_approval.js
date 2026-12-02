@@ -29,7 +29,9 @@
     window.__kazmaHitlPollTimer = setInterval(refreshPending, POLL_INTERVAL_MS);
   }
 
-  function _hitlPatchArgsHtml(tool, args) {
+  function _hitlPatchArgsHtml(tool, args, loginLines) {
+    var listed = receivedLoginLines(loginLines);
+    if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var patches = null;
     if (tool === 'file_apply_patch' && args && typeof args === 'object') {
       patches = [args];
@@ -75,6 +77,14 @@
         else if (ln.charAt(0) === '+') cls = 'hitl-diff-add';
         return '<div class="' + cls + '">' + escapeHtml(ln || ' ') + '</div>';
       }).join('') + '</div>';
+  }
+
+  // The follow cards' login list, rendered by the server (one copy, the
+  // catalog's words). Kept between _hitlPatchArgsHtml and safeIcon:
+  // tests/js/test_interface_words_localized.js runs that slice alone.
+  function receivedLoginLines(loginLines) {
+    if (typeof loginLines !== 'string' || !loginLines) return null;
+    return loginLines;
   }
 
   function t(key, fallback) {
@@ -170,7 +180,7 @@
       message = escapeHtml(message);
       var rawArgs = item.arguments || item.args || {};
       var toolRaw = item.tool_name || item.tool || '';
-      var argsHtml = _hitlPatchArgsHtml(toolRaw, rawArgs);
+      var argsHtml = _hitlPatchArgsHtml(toolRaw, rawArgs, item.login_lines);
       var icon = safeIcon('wrench');
       // Phase 3: semantic clarify/confirm → render per-option buttons
       var _kind = item.kind || 'security';

@@ -218,3 +218,85 @@ def test_the_sealed_set_is_printed_apart_with_its_looks(tmp_path, monkeypatch) -
     monkeypatch.setattr(module, "MEMORY", changed)
     text = module.render()
     assert "The sealed set**: 96 questions" in text and "81.2 %" in text and "1 look so far" in text
+
+
+def test_the_outside_benchmarks_print_from_their_files_and_say_what_was_left_out(tmp_path, monkeypatch) -> None:
+    """W9: the report split's table is its result file's; the questions with
+    a week the provider refused are named with their score; a column not
+    asked says where its number is. Control: a run with no such row prints
+    no such line, and a changed score changes the page."""
+    import json
+    import shutil
+
+    module = _page_module()
+    folder = tmp_path / "lme"
+    shutil.copytree(module.LONGMEMEVAL, folder)
+    page = "\n".join(module._w9(folder))
+    report = json.loads((folder / module.LME_REPORT_WRITTEN).read_text(encoding="utf-8"))
+    assert f"**{report['overall']['kazma'] * 100:.1f} %**" in page
+    held = [r["id"] for r in report["results"] if r.get("weeks_unsummarized")]
+    assert held and all(qid in page for qid in held)
+    assert "Not asked in this run: The whole history" in page
+    for row in report["results"]:
+        row.pop("weeks_unsummarized", None)
+    report["overall"]["kazma"] = 0.1234
+    (folder / module.LME_REPORT_WRITTEN).write_text(json.dumps(report), encoding="utf-8")
+    page = "\n".join(module._w9(folder))
+    assert "content filter refused" not in page and "**12.3 %**" in page
+
+
+def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch) -> None:
+    """GroupMemBench and BEAM's 1M tier have no result file. The page prints
+    each line of ``W9_UNMEASURED``, the generator's own list, and the memory
+    plan says the same words. Control: a landed file drops that run's line
+    and keeps the other; the retired "still running" sentence is absent;
+    with no W9 result file the section is absent."""
+    import json
+
+    module = _page_module()
+    files = [getattr(module, name) for name in module._W9_UNMEASURED_FILES]
+    assert [path.name for path in files] == ["answers.json", "answers_1M.json"]
+    assert len(module.W9_UNMEASURED) == len(files) == 2
+    rendered = module.render()
+    plan = " ".join((ROOT / "docs" / "plans" / "MEMORY_TOP_SCORES_PLAN.md").read_text(encoding="utf-8").split())
+    blob = "\n".join(module.W9_UNMEASURED)
+    for fact in ("5,015 of 29,932", "$8.18", "Access denied", "$38.66", "no partial number"):
+        assert fact in blob
+    for path, line in zip(files, module.W9_UNMEASURED, strict=True):
+        assert not path.is_file()
+        assert line in rendered
+        assert " ".join(line.split()) in plan
+    retired = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
+    assert retired not in rendered
+    assert "$180.65" in plan
+    assert "Poisoning's three rates are published with a later memory release." in plan
+    assert "W10 and LongMemEval-M are postponed" in plan
+
+    one_m = tmp_path / "answers_1M.json"
+    one_m.write_text(json.dumps({
+        "unanswered": {"kazma": 0}, "written": {"deep_failed": 0}, "reader": "r",
+        "reader_reasoning": "default", "judge": "j", "attribution": "BEAM",
+        "overall": {"n": 1, "kazma": 1.0}, "tier": "1M",
+    }), encoding="utf-8")
+    monkeypatch.setattr(module, "BEAM_1M", one_m)
+    text = "\n".join(module._w9(module.LONGMEMEVAL))
+    assert module.BEAM_1M_NOT_MEASURED not in text and "**BEAM 1M**" in text
+    assert module.GROUPMEM_NOT_MEASURED in text
+
+    group = tmp_path / "answers.json"
+    group.write_text(json.dumps({
+        "attribution": "GroupMemBench test.", "speakers": "one space", "conditions": ["kazma"],
+        "questions": 1, "left_out": "nothing", "reader": "qwen3.7-plus", "reader_reasoning": "default",
+        "judge": "qwen3.8-flash", "written_with": "facts",
+        "written": {"channels": 1, "messages": 1, "deep_failed": 0},
+        "overall": {"n": 1, "kazma": 1.0}, "categories": {}, "unanswered": {"kazma": 0},
+    }), encoding="utf-8")
+    monkeypatch.setattr(module, "BEAM_1M", tmp_path / "missing-1m.json")
+    monkeypatch.setattr(module, "GROUPMEM", group)
+    text = "\n".join(module._w9(module.LONGMEMEVAL))
+    assert module.GROUPMEM_NOT_MEASURED not in text and "**GroupMemBench**" in text
+    assert module.BEAM_1M_NOT_MEASURED in text
+
+    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
+        monkeypatch.setattr(module, name, tmp_path / f"no-{name}.json")
+    assert module._w9(tmp_path) == []

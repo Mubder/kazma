@@ -4,12 +4,53 @@
 The rest of the plan in §60, done the same day.
 
 **Stage 2: one provider list, kept as data** (`kazma_core/providers.py`).
-- **The catalog is the one list.** `PROVIDER_PRESETS` is it: 35 providers,
-  each with `api_style`, `auth`, `form`, `kind`, `local`, `default_model`,
-  `models_endpoint` and `url_hint`. `capabilities()`, `DEFAULT_MODEL_FOR`,
-  the setup guide (`_guided`, `_LOCAL`) and `provider_check.LOCAL_NAMES` read
-  it. The Settings dialog reads `GET /api/providers/catalog`; the page's own
-  ten presets (`providers.js` `PRESETS`) are gone.
+- **The catalog is the one list.** `PROVIDER_PRESETS` is it: 35 providers
+  on 2026-11-08, each with `api_style`, `auth`, `form`, `kind`, `local`,
+  `default_model`, `models_endpoint` and `url_hint`. `capabilities()`,
+  `DEFAULT_MODEL_FOR`, the setup guide (`_guided`, `_LOCAL`) and
+  `provider_check.LOCAL_NAMES` read it. The Settings dialog reads
+  `GET /api/providers/catalog`; the page's own ten presets
+  (`providers.js` `PRESETS`) are gone. `vertex_key` (Google Agent
+  Platform, an API key) was added 2026-12-01: OpenAI wire, the key only
+  in `x-goog-api-key`, the address built from the project and the
+  location (default `global`). It does not call Google AI Studio.
+  The Settings form and the guide
+  (`docs/docs/guide/google-cloud-credits.md`, both languages, the same
+  catalog sentences) say the steps: the Cloud project whose billing
+  holds the credits, Agent Platform API enabled (Google's new name for
+  Vertex AI), an API key restricted to that API, then the key, the
+  project id from the project picker, and the location. The check turns
+  a failure into a next step (`agent_key_refused`, `agent_api_off`,
+  `agent_model_location`, `agent_prepaid`, `agent_quota`,
+  `agent_unreachable`) and a success says the model answered
+  (`agent_connected`). An AI Studio 402 (`studio_use_agent`) points at
+  this form; any other provider's 402 is `no_credit`, which names no
+  Google product, and a 403 stays `key_refused`. The setup pages word a
+  code they have no words of their own for from
+  `settings.provider_check.<code>` (`tests/test_vertex_key_review.py`
+  enumerates the codes from `provider_check`'s source).
+- **The owner's `VERTEX_*` is read at call time, never stored**
+  (2026-12-01 review). `prepare_vertex_key_entry` fills a row from its own
+  fields only (location `global`, the built address); `vertex_key_call`
+  is the one reader that fills blanks from `VERTEX_API_KEY` /
+  `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`, in the owner's space alone
+  (`vertex_key_from_environment`: another space and work bound to no
+  space read `""` and are never refused for it). `build_client`,
+  `_resolve_provider_config` and `credentials_problem` call it; the save,
+  the setup look and the check's candidate never do. A client built with
+  those values carries `_owner_environment`: the registry keeps it apart
+  (`_client_slot`, invalidated by `forget_client`), and
+  `LLMProvider._person_call` refuses it outside the owner's space
+  (`kind="owner_environment"`), whatever cache handed it out. A project
+  or location change is an address change: the stored key is asked for
+  again. A location is `global` or one region (`vertex_key_location_ok`);
+  `us` and `eu` are refused. Members do not bring their own Agent
+  Platform key yet (§70 (8)).
+- **A row's own headers win, in any case spelling** (providers stage 2):
+  the chat client sets the key (`apply_auth_headers`), then the row's
+  headers (`add_row_headers`); only Google's API-key header drops
+  `Authorization`. Discovery keeps the key over a row header of the same
+  name, also in any spelling.
 - **Seeding.** Only the presets an install had before are seeded as rows
   (`model_registry_store.SEEDED_PRESETS`). The new ones are offered by the
   dialog and the guide.
@@ -34,7 +75,11 @@ The rest of the plan in §60, done the same day.
   check adds the address it is checking.
 - **One rule for whether a provider has what its sign-in needs**
   (`provider_check.credentials_problem`): a key, Bedrock's AWS keys or the
-  AWS chain, a Vertex project, or nothing for this network. The check, the
+  AWS chain, a Vertex project, a Google Agent Platform key and project
+  (the owner's `VERTEX_API_KEY` / `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`
+  may fill them in the owner's space; another space's work, or work bound
+  to no space, reads nothing and is not refused for it), or nothing
+  for this network. The check, the
   save, the toggle (`_can_be_called`), the backup (`failover_backup._usable`),
   the pickers and the background check all use it.
 - **Speech is not chat** (`models/modality.row_is_speech`). A row whose

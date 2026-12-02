@@ -87,6 +87,9 @@ LONG_RUNNING_TOOLS: dict[str, float] = {
     "run_research_pipeline": 1500.0,
     "knowledge_ingest_site": 1500.0,
     "crawl_site": 900.0,
+    # Fifty follow writes, at least 0.8 s apart, plus the reads between them.
+    "github_follow": 900.0,
+    "github_unfollow": 900.0,
 }
 
 

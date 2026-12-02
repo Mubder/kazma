@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
 import subprocess
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 import httpx
 from kazma_core.tools.file_write import _get_workspace
@@ -320,6 +322,18 @@ def _kazma_file_to_stage(cwd: Any, files: list[str] | None) -> str | None:
     return None
 
 
+async def _refuse_in_install(cwd: Any, door: str) -> None:
+    """Refuse, before anything runs, a git tool whose repository is Kazma's
+    own install (``safety/install_edits``; live 2026-12-01): the one git
+    reaches by walking up from the workspace, so the default workspace
+    inside the checkout (``kazma-data/workspace``) does not lead there. A
+    commit, a pull, a merge or a checkout there changes the install's tree
+    or history, and a push publishes what was changed there."""
+    from kazma_core.safety.install_edits import refuse_reached_install
+
+    await asyncio.to_thread(refuse_reached_install, "git", cwd, door=door, tool=door)
+
+
 async def git_commit(message: str, files: list[str] | None = None) -> str:
     """Commit modified or untracked files with a detailed commit message.
 
@@ -331,6 +345,7 @@ async def git_commit(message: str, files: list[str] | None = None) -> str:
     from kazma_core.security import git_auth
 
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_commit")
     # Before anything is staged: git add would put one of Kazma's own files
     # (restic.pass is not in Kazma's .gitignore) into the index and the
     # commit, where git_diff / git_log print it (2026-11 review).
@@ -445,6 +460,7 @@ async def _git_sync(action: str = "pull", branch: str | None = None, remote: str
     cwd = await asyncio.to_thread(_get_workspace)
     if action not in ("push", "pull"):
         return "Invalid action. Use 'push' or 'pull'."
+    await _refuse_in_install(cwd, f"git_{action}")
     # Both reach git's argv: a branch "--receive-pack=<cmd>" ran a program,
     # and a URL as the remote pushed the repository there (2026-11-10 audit).
     branch = _checked_ref(branch, "branch", optional=True)
@@ -929,6 +945,7 @@ async def git_checkout(branch: str, create: bool = False) -> str:
     # refused; "--" ends the arguments, so the name is never taken for a path.
     branch = _checked_ref(branch, "branch")
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_checkout")
     if not create:
         # The branch's files are written, an ignored one too: never one of
         # Kazma's own (safety/git_tree_writes). A new branch writes nothing.
@@ -955,6 +972,7 @@ async def git_merge(source_branch: str) -> str:
     """Merge a branch into the currently active local branch."""
     source_branch = _checked_ref(source_branch, "branch")
     cwd = await asyncio.to_thread(_get_workspace)
+    await _refuse_in_install(cwd, "git_merge")
     from kazma_core.safety.git_tree_writes import git_command_refusal
 
     refused = await asyncio.to_thread(git_command_refusal, ["merge", "--", source_branch], cwd)
@@ -1298,16 +1316,23 @@ def _env_token() -> str:
     return owners_environment("GITHUB_TOKEN")
 
 
+def _load_no_account() -> str:
+    """The one no-account sentence, shared with the follow tools."""
+    from kazma_core.safety.github_follow import NO_ACCOUNT
+
+    return NO_ACCOUNT
+
+
+_NO_ACCOUNT = _load_no_account()
+
+
 def _no_account_here(client: Any) -> None:
     """Refuse before any request when this space has connected no GitHub
     account (Spaces S1-17 part c, N26: until one is connected, the GitHub
     tools refuse there). The owner's space is as before: a request with no
     token goes out and GitHub answers it."""
     if not _in_the_owners_space() and (client is None or not client.has_token):
-        raise RefusedBeforeEffect(
-            "Error: this space has no GitHub account connected. Connect one on the Workspace page "
-            "(a token, or Sign in with GitHub); the GitHub tools refuse here until then."
-        )
+        raise RefusedBeforeEffect(_NO_ACCOUNT)
 
 
 def _get_shared_client():
@@ -1329,3 +1354,704 @@ def _get_shared_client():
         return GitHubClient()
     except Exception:
         return None
+
+
+# ── Read-only GitHub API (api.github.com, GET only, pinned) ─────────────
+#
+# Live 2026-11-30: a question about who the owner follows that does not
+# follow back had no tool. The model opened api.github.com in the browser
+# and the page's security policy blocked fetch, and the turn ended with no
+# answer. These two reads use the account linked to the bound space.
+
+_API_HOST = "api.github.com"
+_API_ORIGIN = "https://api.github.com"
+_SECRET_QUERY = frozenset({"access_token", "token", "password", "client_secret", "secret"})
+_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+_PAGE_HARD = 20
+_FOLLOW_HARD = 40
+_BODY_CAP = 12000
+_UNAUTHENTICATED = (
+    "No GitHub account is linked for this space, so this read is unauthenticated. "
+    "The public API allows 60 requests an hour."
+)
+
+
+def _token_and_owner() -> tuple[str, bool]:
+    """The bound space's GitHub token, and whether this is the owner's space.
+
+    Blocking (settings and the vault). Async callers use ``asyncio.to_thread``.
+    When the gateway is importable its ``get_github_token`` is the only
+    source: a non-owner space never falls through to the process environment.
+    """
+    owner = _in_the_owners_space()
+    try:
+        from kazma_gateway.routers.github_client import get_github_token
+    except ImportError:
+        return _env_token(), owner
+    return get_github_token() or "", owner
+
+
+def _scrub(text: str, token: str) -> str:
+    """Drop a linked token, and its URL-encoded form, from text we return or log."""
+    if not text or not token or len(token) < 8:
+        return text
+    cleaned = text.replace(token, "[redacted]")
+    encoded = quote(token, safe="")
+    if encoded and encoded != token:
+        cleaned = cleaned.replace(encoded, "[redacted]")
+    return cleaned
+
+
+def _safe_path(url: str, token: str) -> str:
+    return _scrub(urlsplit(url).path or "/", token)
+
+
+def _refuse_github(reason: str) -> None:
+    raise RefusedBeforeEffect("Error: Nothing was requested. " + reason)
+
+
+_USER_LISTS = frozenset({
+    "followers", "following", "starred", "repos", "orgs", "subscriptions",
+})
+_ORG_LISTS = frozenset({"repos", "public_members"})
+_REPO_LISTS = frozenset({
+    "stargazers", "subscribers", "forks", "contributors",
+    "releases", "tags", "topics", "languages",
+})
+_SEARCH_LISTS = frozenset({"users", "repositories"})
+#: GitHub's Link headers name an account, an organization or a repository by
+#: its number: page 2 of /users/NAME/following is /user/ID/following?page=2.
+#: Live 2026-11-30: follow-back stopped at exactly 100 of 142 and 136 because
+#: that page was refused. Each numbered form allows the lists of its named
+#: form, no more.
+_NUMBERED_FORMS: dict[str, frozenset[str]] = {
+    "user": _USER_LISTS,
+    "organizations": _ORG_LISTS,
+    "repositories": _REPO_LISTS,
+}
+_READ_COVERS = (
+    "GitHub reads cover /user, /user/followers, /user/following, "
+    "/user/following/{login}, /user/starred, /user/repos, /user/orgs, "
+    "/user/subscriptions, /users/{login}, "
+    "/users/{login}/{followers|following|starred|repos|orgs|subscriptions}, "
+    "/orgs/{org}, /orgs/{org}/{repos|public_members}, "
+    "/search/users, /search/repositories, /repos/{owner}/{repo}, and "
+    "/repos/{owner}/{repo}/{stargazers|subscribers|forks|contributors|"
+    "releases|tags|topics|languages}; and the same by number "
+    "(/user/{id}, /organizations/{id}, /repositories/{id}), the way "
+    "GitHub links the next page. Anything else is refused."
+)
+
+
+def _read_path_allowed(path: str) -> bool:
+    """Whole-path shapes ``github_read`` may GET. Anything else is not requested."""
+    parts = [piece for piece in str(path or "").split("/") if piece]
+    count = len(parts)
+    if count in (2, 3) and parts[0] in _NUMBERED_FORMS and re.fullmatch(r"[0-9]{1,20}", parts[1]):
+        return count == 2 or parts[2] in _NUMBERED_FORMS[parts[0]]
+    if count == 1:
+        return parts[0] == "user"
+    if count == 2 and parts[0] == "user":
+        return parts[1] in _USER_LISTS
+    if count == 3 and parts[0] == "user":
+        return parts[1] == "following"
+    if count == 2 and parts[0] == "users":
+        return True
+    if count == 3 and parts[0] == "users":
+        return parts[2] in _USER_LISTS
+    if count == 2 and parts[0] == "orgs":
+        return True
+    if count == 3 and parts[0] == "orgs":
+        return parts[2] in _ORG_LISTS
+    if count == 2 and parts[0] == "search":
+        return parts[1] in _SEARCH_LISTS
+    if count == 3 and parts[0] == "repos":
+        return True
+    if count == 4 and parts[0] == "repos":
+        return parts[3] in _REPO_LISTS
+    return False
+
+
+def _github_get_url(method: str, raw: str) -> str:
+    """A GET URL on api.github.com, rebuilt by us. Anything else is refused
+    before a request: another method, another host, userinfo, a fragment, or
+    a secret in the query. A Link URL is outside text and goes through here
+    too, so it cannot choose an address."""
+    if str(method or "").strip().upper() != "GET":
+        _refuse_github("GitHub reads accept GET only.")
+    text = str(raw or "").strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        _refuse_github("The GitHub path is empty or not a single API path.")
+    if "\\" in text or text.startswith("//"):
+        _refuse_github("GitHub reads stay on https://api.github.com.")
+    if "://" in text:
+        parts = urlsplit(text)
+    else:
+        if not text.startswith("/"):
+            text = "/" + text
+        parts = urlsplit(_API_ORIGIN + text)
+    host = (parts.hostname or "").lower()
+    if (parts.scheme or "").lower() != "https" or host != _API_HOST:
+        _refuse_github("GitHub reads stay on https://api.github.com.")
+    if parts.username or parts.password or parts.fragment:
+        _refuse_github("GitHub reads stay on https://api.github.com.")
+    if parts.port not in (None, 443):
+        _refuse_github("GitHub reads stay on https://api.github.com.")
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    for key, _value in pairs:
+        if key.lower() in _SECRET_QUERY:
+            _refuse_github("A GitHub read does not take a secret in the query.")
+    path = parts.path or "/"
+    if not path.startswith("/") or ".." in path.split("/"):
+        _refuse_github("The GitHub path is not an API path.")
+    if not _read_path_allowed(path):
+        _refuse_github(_READ_COVERS)
+    return urlunsplit(("https", _API_HOST, path, "&".join(
+        f"{key}={quote(str(value), safe='')}" for key, value in pairs
+    ), ""))
+
+
+def _with_per_page(url: str) -> str:
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/")
+    segments = [piece for piece in path.split("/") if piece]
+    one_object = segments == ["user"] or (len(segments) == 2 and segments[0] == "users")
+    if one_object:
+        return url
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if any(key == "per_page" for key, _value in pairs):
+        return url
+    pairs.append(("per_page", "100"))
+    query = "&".join(f"{key}={quote(str(value), safe='')}" for key, value in pairs)
+    return urlunsplit(("https", _API_HOST, parts.path or "/", query, ""))
+
+
+def _clamp_pages(value: int, hard: int) -> int:
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        count = 1
+    if count < 1:
+        count = 1
+    if count > hard:
+        count = hard
+    return count
+
+
+def _next_link(header: str) -> str:
+    for piece in str(header or "").split(","):
+        part = piece.strip()
+        if not part.startswith("<"):
+            continue
+        end = part.find(">")
+        if end < 1:
+            continue
+        if re.search(r'rel="?next"?', part[end + 1:]):
+            return part[1:end]
+    return ""
+
+
+def _github_headers(token: str) -> dict[str, str]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Kazma-Agent-Framework",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+
+def _compact_pages(pages: list[tuple[int, str]]) -> tuple[str, bool]:
+    values: list[Any] = []
+    all_lists = bool(pages)
+    for _status, body in pages:
+        try:
+            parsed = json.loads(body) if body else None
+        except json.JSONDecodeError:
+            all_lists = False
+            values.append(body)
+            continue
+        values.append(parsed)
+        if not isinstance(parsed, list):
+            all_lists = False
+    if not values:
+        return "", False
+    if all_lists:
+        merged: list[Any] = []
+        for page in values:
+            merged.extend(page)
+        text = json.dumps(merged, separators=(",", ":"), ensure_ascii=False)
+    elif len(values) == 1:
+        text = json.dumps(values[0], separators=(",", ":"), ensure_ascii=False)
+    else:
+        text = json.dumps(values, separators=(",", ":"), ensure_ascii=False)
+    truncated = len(text) > _BODY_CAP
+    return (text[:_BODY_CAP] if truncated else text), truncated
+
+
+def _account_line(token: str) -> str:
+    if token:
+        return "Using the GitHub account linked to this space."
+    return _UNAUTHENTICATED
+
+
+async def _collect_pages(
+    start: str, *, token: str, max_pages: int,
+) -> tuple[list[tuple[int, str]], bool, str]:
+    """GET ``start`` and follow Link rel=next, up to ``max_pages``.
+
+    A next URL that is not https://api.github.com stops the walk with a
+    sentence. It is not requested. A transport failure after the host was
+    checked is a described error, not a refusal: the call was attempted.
+    """
+    from kazma_core.errors import described_error
+    from kazma_core.security.pinned_request import pinned_request
+    from kazma_core.web_acquire.result import AcquisitionError
+
+    pages: list[tuple[int, str]] = []
+    url = _with_per_page(start)
+    note = ""
+    capped = False
+    headers = _github_headers(token)
+    for index in range(max_pages):
+        try:
+            response = await pinned_request(
+                "GET", url, headers=headers, timeout=20.0,
+            )
+        except (AcquisitionError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
+            logger.warning(
+                "[github] GET %s failed (%s)", _safe_path(url, token), type(exc).__name__,
+            )
+            note = str(described_error(
+                "GitHub could not be reached", RuntimeError(type(exc).__name__),
+            ))
+            break
+        body = _scrub(response.text or "", token)
+        status = int(response.status_code)
+        logger.info("[github] GET %s status=%s", _safe_path(url, token), status)
+        pages.append((status, body))
+        if status == 401 and token:
+            note = (
+                "The linked GitHub account was refused (HTTP 401). "
+                "The read was not retried without the account."
+            )
+            break
+        if status >= 400:
+            note = "GitHub answered HTTP " + str(status) + "."
+            break
+        nxt = _next_link(response.headers.get("link", ""))
+        if not nxt:
+            break
+        try:
+            url = _with_per_page(_github_get_url("GET", nxt))
+        except RefusedBeforeEffect as exc:
+            note = str(exc)
+            break
+        if index + 1 >= max_pages:
+            capped = True
+            break
+    return pages, capped, _scrub(note, token)
+
+
+def _preamble(token: str, pages: list[tuple[int, str]], capped: bool, note: str, truncated: bool) -> str:
+    lines = [_account_line(token), "Read " + str(len(pages)) + " page(s)."]
+    if capped:
+        lines.append("The read is capped: GitHub had more pages than max_pages.")
+    if note:
+        lines.append(note)
+    if truncated:
+        lines.append("The answer is truncated.")
+    return _scrub("\n".join(lines), token)
+
+
+async def _read_github(method: str, path: str, max_pages: int = 10) -> tuple[str, str]:
+    """GET pages, or refuse before any request. Returns (preamble, compact body)."""
+    url = _github_get_url(method, path)
+    token, owner = await asyncio.to_thread(_token_and_owner)
+    if not token and not owner:
+        raise RefusedBeforeEffect(_NO_ACCOUNT)
+    pages, capped, note = await _collect_pages(
+        url, token=token, max_pages=_clamp_pages(max_pages, _PAGE_HARD),
+    )
+    body, truncated = _compact_pages(pages)
+    return _preamble(token, pages, capped, note, truncated), _scrub(body, token)
+
+
+def _join(preamble: str, fenced: str) -> str:
+    preamble = preamble.strip()
+    if fenced:
+        return preamble + "\n" + fenced
+    return preamble
+
+
+async def github_read(path: str, max_pages: int = 10) -> str:
+    """Read GitHub with GET only: a user, who they follow, who follows them, stars, or lists.
+
+    ``path`` is an api.github.com path such as ``/users/NAME/following``,
+    ``/users/NAME/followers``, ``/users/NAME/starred``, or ``/users/NAME``.
+    ``max_pages`` defaults to 10 and is at most 20. Pages follow the Link
+    header. Uses the GitHub account linked to this space. With no linked
+    account the public API is used unauthenticated (60 requests an hour).
+    Use this for any GitHub question about users, followers, following,
+    stars, or lists. Do not open api.github.com in the browser.
+    """
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    preamble, body = await _read_github("GET", path, max_pages)
+    return _join(preamble, format_untrusted_block(body, source="github:api"))
+
+
+def _unique_logins(items: Any) -> list[str]:
+    seen: dict[str, str] = {}
+    if not isinstance(items, list):
+        return []
+    for item in items:
+        if isinstance(item, dict):
+            login = str(item.get("login") or "")
+        elif isinstance(item, str):
+            login = item
+        else:
+            continue
+        if not login:
+            continue
+        key = login.casefold()
+        if key not in seen:
+            seen[key] = login
+    return list(seen.values())
+
+
+def _diff_logins(following: list[str], followers: list[str]) -> tuple[list[str], list[str]]:
+    followed = {login.casefold(): login for login in following}
+    follows_us = {login.casefold(): login for login in followers}
+    not_back = sorted(
+        (login for key, login in followed.items() if key not in follows_us),
+        key=str.casefold,
+    )
+    not_followed = sorted(
+        (login for key, login in follows_us.items() if key not in followed),
+        key=str.casefold,
+    )
+    return not_back, not_followed
+
+
+async def _login_of(token: str, user: str) -> tuple[str, str]:
+    """The login to compare, and a note when it could not be read."""
+    named = (user or "").strip()
+    if named:
+        if not _LOGIN.fullmatch(named):
+            _refuse_github("The GitHub user name is not a login.")
+        return named, ""
+    if not token:
+        return "", (
+            "The linked GitHub login cannot be read without a connected account. "
+            "Connect GitHub on the Workspace page, or pass the user name. "
+            + _UNAUTHENTICATED
+        )
+    pages, _capped, note = await _collect_pages(
+        _github_get_url("GET", "/user"), token=token, max_pages=1,
+    )
+    login = ""
+    if pages and pages[0][0] < 400:
+        try:
+            data = json.loads(pages[0][1])
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict):
+            login = str(data.get("login") or "")
+    if not _LOGIN.fullmatch(login):
+        return "", note or "The linked GitHub login could not be read."
+    return login, ""
+
+
+async def _one_list(token: str, path: str) -> tuple[list[str], bool, str]:
+    pages, capped, note = await _collect_pages(
+        _github_get_url("GET", path), token=token, max_pages=_FOLLOW_HARD,
+    )
+    found: list[str] = []
+    complete = not capped and not note
+    for status, body in pages:
+        try:
+            parsed = json.loads(body) if body else []
+        except json.JSONDecodeError:
+            complete = False
+            continue
+        if status >= 400 or not isinstance(parsed, list):
+            complete = False
+            continue
+        found.extend(_unique_logins(parsed))
+    # A login seen on an earlier page keeps its casing.
+    return _unique_logins(found), complete, note
+
+
+async def github_follow_back(user: str = "") -> str:
+    """Who a GitHub account follows that does not follow back, computed in code.
+
+    ``user`` is the login. Leave it empty to use the GitHub account linked
+    to this space. Also returns who follows that account that it does not
+    follow back. Both lists are sorted. Use this for any question about
+    followers, following, or who does not follow back. Read-only: when some
+    do not follow back it may suggest unfollowing that count, and it never
+    follows or unfollows anyone. That suggestion asks for approval on its
+    own call. With no linked account and no user, the linked login cannot
+    be read; the public API allows 60 requests an hour.
+    """
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    token, owner = await asyncio.to_thread(_token_and_owner)
+    if not token and not owner:
+        raise RefusedBeforeEffect(_NO_ACCOUNT)
+    login, blocked = await _login_of(token, user)
+    if blocked:
+        return _join(
+            _scrub(blocked, token),
+            format_untrusted_block("{}", source="github:follow-back"),
+        )
+    following, following_done, following_note = await _one_list(
+        token, "/users/" + login + "/following",
+    )
+    followers, followers_done, followers_note = await _one_list(
+        token, "/users/" + login + "/followers",
+    )
+    complete = following_done and followers_done
+    not_back, not_followed = _diff_logins(following, followers)
+    from kazma_core.safety.github_follow import next_step_lines, partial_comparison_lines
+
+    partial = not complete
+    lines = [
+        _account_line(token),
+        "Compared following and followers for " + login + " in code.",
+        "following: " + ("partial" if partial else str(len(following))),
+        "followers: " + ("partial" if partial else str(len(followers))),
+        "follows that do not follow back: " + str(len(not_back)),
+        "followed by accounts it does not follow: " + str(len(not_followed)),
+    ]
+    if partial:
+        lines.extend(partial_comparison_lines())
+    else:
+        lines.extend(next_step_lines(len(not_back)))
+    for extra in (following_note, followers_note):
+        if extra:
+            lines.append(extra)
+    payload = {
+        "login": login,
+        "complete": complete,
+        "following_partial": partial,
+        "followers_partial": partial,
+        "following_count": len(following),
+        "followers_count": len(followers),
+        "not_following_back": not_back,
+        "not_followed_back": not_followed,
+    }
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    return _join(
+        _scrub("\n".join(lines), token),
+        format_untrusted_block(_scrub(body, token), source="github:follow-back"),
+    )
+
+
+def _follow_url(login: str) -> str:
+    return _API_ORIGIN + "/user/following/" + quote(login, safe="")
+
+
+def _user_url(login: str) -> str:
+    return _API_ORIGIN + "/users/" + quote(login, safe="")
+
+
+async def _exchange(method: str, url: str, token: str) -> int | None:
+    """The HTTP status, or None when no response arrived.
+
+    The timeout is ``github_follow.REQUEST_TIMEOUT_S``, the number a started
+    receipt's in-flight bound is built from: the write passes what the
+    bound assumes.
+    """
+    from kazma_core.safety import github_follow
+    from kazma_core.security.pinned_request import pinned_request
+    from kazma_core.web_acquire.result import AcquisitionError
+
+    try:
+        response = await pinned_request(
+            method, url, headers=_github_headers(token), timeout=github_follow.REQUEST_TIMEOUT_S,
+        )
+    except (AcquisitionError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
+        logger.warning(
+            "[github] %s %s failed (%s)", method, _safe_path(url, token), type(exc).__name__,
+        )
+        return None
+    status = int(response.status_code)
+    logger.info("[github] %s %s status=%s", method, _safe_path(url, token), status)
+    return status
+
+
+async def _relation(action: str, login: str, token: str) -> int | None:
+    """This login's following state: 204, 404, another status, or None."""
+    del action
+    return await _exchange("GET", _follow_url(login), token)
+
+
+async def _send_one(
+    action: str, login: str, token: str, last_write: float | None, *, over_unknown: bool,
+    before: dict[str, Any],
+) -> tuple[str, float | None]:
+    """Send one PUT or DELETE under a new or reused receipt. No read here.
+
+    *before* is the receipt read before this call's GET; a slot that changed
+    since then is not sent. A finish that does not land (the row was no
+    longer started) is not reported as followed. The receipt line says
+    unknown.
+    """
+    from kazma_core.safety.github_follow import _open_for_send, _pace_before_write, complete_known
+
+    _rec, opened = await _open_for_send(action, login, before)
+    if not opened:
+        return ("blocked" if over_unknown else "failed"), last_write
+    effect_id = str(_rec.get("slot_id") or "")
+    last_write = await _pace_before_write(last_write)
+    method = "PUT" if action == "follow" else "DELETE"
+    outcome = await _exchange(method, _follow_url(login), token)
+    if outcome is None or outcome >= 500:
+        return "unknown", last_write
+    if 200 <= outcome < 300:
+        status = "followed" if action == "follow" else "unfollowed"
+    elif outcome in (401, 403):
+        # GitHub refused before acting: the token may not follow (or a rate
+        # limit). Known, not done; the caller stops the batch.
+        status = "refused"
+    elif outcome == 404:
+        status = "not found"
+    else:
+        status = "failed"
+    recorded = await complete_known(action, login, status, effect_id=effect_id)
+    if not recorded:
+        return "unknown", last_write
+    return status, last_write
+
+
+async def _act_held(
+    action: str, login: str, token: str, last_write: float | None,
+) -> tuple[str, float | None]:
+    """The receipt, then the read, the settle, the send and the finish. The caller holds the login.
+
+    The receipt is read before the GET: a GET is evidence only about writes
+    that ended before it was sent (``github_follow._apply_started``). A write
+    still in flight is ``blocked`` without a read.
+    """
+    from kazma_core.safety.github_follow import _apply_started, _read_receipt
+
+    before = await _read_receipt(action, login)
+    if before.get("in_flight"):
+        return "blocked", last_write
+    relation = await _relation(action, login, token)
+    settled = await _apply_started(action, login, before, relation)
+    if settled == "blocked":
+        return "blocked", last_write
+    if settled == "already":
+        return "already", last_write
+    if settled == "resend":
+        return await _send_one(action, login, token, last_write, over_unknown=True, before=before)
+    if relation in (401, 403):
+        return "refused", last_write
+    if relation is None or relation >= 500:
+        return "failed", last_write
+    if action == "follow" and relation == 204:
+        return "already", last_write
+    if action == "unfollow" and relation == 404:
+        exists = await _exchange("GET", _user_url(login), token)
+        if exists == 404:
+            return "not found", last_write
+        if exists is not None and 200 <= exists < 300:
+            return "already", last_write
+        return "failed", last_write
+    writing = (
+        (action == "follow" and relation == 404)
+        or (action == "unfollow" and relation == 204)
+    )
+    if not writing:
+        return "failed", last_write
+    return await _send_one(action, login, token, last_write, over_unknown=False, before=before)
+
+
+async def _act_one(
+    action: str, login: str, token: str, last_write: float | None,
+) -> tuple[str, float | None]:
+    """One login's status, and the clock of the last write.
+
+    One call per login at a time in this process, follow and unfollow
+    together. A started receipt is settled by a read sent after it was read,
+    when it was older than the write's bound: already, one new send, or
+    blocked. A young one is blocked and nothing is sent. An unknown write
+    leaves its receipt started and is not called failed.
+    """
+    from kazma_core.safety.github_follow import LOGIN_RE, _login_section, _space
+
+    if not LOGIN_RE.fullmatch(login):
+        return "failed", last_write
+    space = await asyncio.to_thread(_space)
+    async with _login_section(space, login) as held:
+        if not held:
+            return "blocked", last_write
+        return await _act_held(action, login, token, last_write)
+
+
+async def _change_follows(action: str, users: list[str] | str) -> str:
+    from kazma_core.safety.github_follow import (
+        NO_ACCOUNT,
+        REFUSED_BY_GITHUB,
+        _NO_SPACE,
+        linked_token,
+        permission_sentence,
+        prepare_logins,
+        render_receipt,
+    )
+    from kazma_core.spaces.scope import NoSpaceBound
+
+    plan, problem = prepare_logins(users)
+    if problem or plan is None:
+        raise RefusedBeforeEffect(problem or NO_ACCOUNT)
+    try:
+        token = await asyncio.to_thread(linked_token)
+    except NoSpaceBound:
+        raise RefusedBeforeEffect(_NO_SPACE) from None
+    if not token:
+        raise RefusedBeforeEffect(NO_ACCOUNT)
+    blocked = await permission_sentence(token)
+    if blocked:
+        raise RefusedBeforeEffect(blocked)
+    rows: list[tuple[str, str]] = []
+    last_write: float | None = None
+    for index, login in enumerate(plan.act):
+        status, last_write = await _act_one(action, login, token, last_write)
+        rows.append((login, status))
+        if status == "refused":
+            # GitHub refused this account (permission or rate limit): the
+            # rest would be refused the same way, so they are not sent.
+            rows.extend((rest, "not sent") for rest in plan.act[index + 1:])
+            break
+    text = render_receipt(action, rows, extra=plan.extra)
+    if any(status == "refused" for _login, status in rows):
+        text += "\n" + REFUSED_BY_GITHUB
+    return _scrub(text, token)
+
+
+async def github_follow(users: list[str] | str) -> str:
+    """Follow GitHub users with the account linked to this space.
+
+    ``users`` is one login or many. A bare string is one login. Asks you to
+    approve the whole list first, on your own channel; nothing is followed
+    until you approve. One card names the first 50 logins and a count of the
+    rest. At most 50 logins are followed per call. A list over 500 is refused
+    before the card.
+    """
+    return await _change_follows("follow", users)
+
+
+async def github_unfollow(users: list[str] | str) -> str:
+    """Unfollow GitHub users with the account linked to this space.
+
+    ``users`` is one login or many. A bare string is one login. Asks you to
+    approve the whole list first, on your own channel; nothing is unfollowed
+    until you approve. One card names the first 50 logins and a count of the
+    rest. At most 50 logins are unfollowed per call. A list over 500 is
+    refused before the card.
+    """
+    return await _change_follows("unfollow", users)

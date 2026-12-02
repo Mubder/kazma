@@ -266,8 +266,10 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
         pages=("/workspace", "/ide"),
         routes=("/workspace$", "/api/workspace", "/api/workspaces", "/api/git", "/api/bookmarks",
                 "/ide$", "/api/ide", "/api/github"),
-        # Its tools are spaces.tools.DEVELOPMENT (filled below), and every
-        # tool in no group (an MCP server's).
+        # Its tools are spaces.tools.DEVELOPMENT (filled below), including
+        # github_read, github_follow_back, github_follow and github_unfollow.
+        # Listing those names here as well would count the feature twice.
+        # Every tool in no group (an MCP server's) is Development's too.
         commands=frozenset({"ide", "skill"}),
         accounts=("github",),
     ),

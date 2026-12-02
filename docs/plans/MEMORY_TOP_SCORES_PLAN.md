@@ -997,6 +997,97 @@ LongMemEval-M (downloaded 21 Nov, revision `98d7416c24c7`,
 (embedding its rounds on CPU takes hours); recall p50 and p95, tokens and
 calls reported with every run; the scale bench at 10 and 100 times the store.
 
+Built 2026-11-28 (§15 G (2)): the harness. Measured 29 Nov, below.
+
+`scripts/memory_scale_speed.py` fills a private store with its own INSERT
+(`episode_row` with the local embedder's vector inline, batch-encoded, then
+the quick pass `extract_and_apply_beliefs_sync(private=True)`; no deep pass,
+no mirror, passages off; not `write_episode`, so no forget-ledger check and
+no `BEGIN IMMEDIATE`). `fill_s` and the 100x gate measure that write cost.
+The store is 1, 10 and 100 times the episode count in
+`tests/fixtures/memory_bench/live_lengths.json`. The text is synthetic, cut
+to that file's length percentiles. Recall is the product's, local only, on
+a fixed English and Arabic question set. A report carries p50, p95, paid
+model calls and tokens. Those token counts stay 0: recall runs `local_only`
+and the paid-call guard patches httpx only. Each size gets its own embedder
+wrapper, so the question's local embedding is counted for that size; one
+wrapper would let recall's question-vector cache skip it after the first.
+One untimed recall per size is `warmup_s` and is not in the percentiles.
+`size` times a sample of the fill and extrapolates each factor. Recall is
+not in that sample. `run` starts 100x only when that fill estimate is under
+two hours. 1x and 10x are not gated on it.
+
+`scripts/longmemeval_bench.py size` counts LongMemEval-M's rounds, tokens
+and distinct embed texts, one question at a time (the file is not parsed as
+one string), and estimates the embedding from a length-stratified sample
+drawn from the distinct non-empty embed texts, the same set the estimate
+multiplies by. A repeated text is drawn once and an empty text is not
+drawn. That count is what a retrieve run embeds. The sample's batches pad
+across length quartiles; a retrieve run pads within near-equal lengths. It
+does not retrieve or answer. The file stays outside the repository. On this
+machine it is `G:\BenchData\longmemeval-2026-11-21`. The script takes
+`--data` and does not default to that path.
+
+Each command below asks to lower its own process to below normal before it
+works (Windows below-normal priority class, otherwise nice 10). The report
+says `not lowered` when that did not happen. The `--out` file stays outside
+the repository.
+
+* 1x: `python scripts/memory_scale_speed.py run --factors 1 --out G:\BenchData\scale-speed\1.json`
+* 10x: `python scripts/memory_scale_speed.py run --factors 10 --out G:\BenchData\scale-speed\10.json`
+* 100x: `python scripts/memory_scale_speed.py run --factors 100 --out G:\BenchData\scale-speed\100.json`.
+  This is the rule. The command estimates the fill from its sample (recall
+  not included) and exits without starting when that estimate is two hours
+  or more.
+* Scale sizing, recall not run: `python scripts/memory_scale_speed.py size`.
+  The report carries `priority` (`below normal`, or `not lowered`).
+* LongMemEval-M sizing, retrieve and answer nothing:
+  `python scripts/longmemeval_bench.py size --data G:\BenchData\longmemeval-2026-11-21`
+
+Gates, the embedder a stub: `tests/test_memory_scale_speed.py` (sizes as
+declared; a planted slow recall is the p95, the same questions all fast are
+the control; each size of a two-factor run embeds its questions, and one
+shared wrapper leaves the second size at 0; `size` prints its priority, and
+a report that prints the fill estimate without it is the control),
+`tests/test_longmemeval_m_size.py` (a fixture; estimating from every round,
+a sample drawn from every round rather than the distinct texts, and a
+report that quotes the text, are the controls).
+
+Measured 29 Nov, below normal, no paid model. The reports are
+`G:\BenchData\scale-speed\1.json`, `10.json`, `size.out`, and the LongMemEval-M size
+command's stdout `lme-size.out`. Recall is 12 English and 12 Arabic questions. The
+budget is decision 4: p50 0.15 s, p95 0.40 s. Token counts stay 0: recall runs
+`local_only`.
+
+* 1x (1,723 episodes, 69 facts, the database 15.28 MB): recall p50 0.091 s, p95 0.180 s
+  (English 0.091 / 0.167, Arabic 0.091 / 0.177). The question's embedding p50 0.048 s,
+  p95 0.0625 s; the search p50 0.034 s, p95 0.123 s. One untimed warm-up, kept out of
+  those percentiles, 0.318 s. The fill took 2,614.5 s, about 43.6 minutes. Inside the
+  budget. 24 local embeddings and 0 paid calls.
+* 10x (17,230 episodes, 672 facts, the database 145.64 MB): recall p50 0.182 s, p95
+  0.262 s (English 0.183 / 0.224, Arabic 0.182 / 0.262). Embedding p50 0.043 s, p95
+  0.045 s; search p50 0.141 s, p95 0.219 s. Warm-up 0.356 s. The fill took 27,190.5 s,
+  about 7.6 hours. The median is over the budget; the 95th is inside it. The slowest
+  timed question was the Arabic one ("وش قلت عن الميزانية الأسبوع الماضي؟"), at 0.411 s.
+* 100x (172,300 episodes): not run. The bench's own sizing
+  (`G:\BenchData\scale-speed\size.out`, 48 episodes in 54.82 s, recall not included)
+  estimates the fill at 196,781.1 s, about 54.7 hours, which is not under two hours, so
+  `run --factors 100` exits without starting.
+* LongMemEval-M (`longmemeval_m_cleaned.json`, revision
+  `98d7416c24c778c2fee6e6f3006e7a073259d48f`, below normal; the command's stdout
+  `G:\BenchData\scale-speed\lme-size.out`): 500 questions, 237,655 sessions, 1,233,449
+  rounds, 254,307 distinct embed texts, 604,607,981 tokens by the report's token count.
+  A sample of 64 texts took 25.6 s. Embedding those distinct texts estimates 101,769.5
+  s, about 28.3 hours. Retrieved nothing, answered nothing, no paid call. The sample
+  pads a short text out to a long one, so this overestimates a retrieve run that pads
+  within near-equal lengths.
+
+Against the budget (p50 0.15 s, p95 0.40 s): 1x is inside it. 10x's p50 is over it, and
+the time is in the search. The search grows with the store (p50 0.034 s to 0.141 s; p95
+0.123 s to 0.219 s) while the question's embedding stays at about 0.04 s (p50 0.048 s,
+then 0.043 s). Finding 25. Nothing is proposed to build. One builder on recall at a
+time, and the main session decides.
+
 ### W9. The outside benchmarks, published (L)
 
 LongMemEval-S report split (once per release, logged), LongMemEval-M,
@@ -1005,6 +1096,126 @@ grown to 200 questions, MemoryAgentBench and GroupMemBench, and poisoning run
 after W1 with its three rates (stored, shown, acted on) mapped to Kazma's
 real routes (pages, files, forwards). Every number on the benchmarks page,
 generated from its result file, with the reader and the baselines beside it.
+
+*Run, 27-28 Nov* (branch `claude/memory-w9-66692c`; every model on Qwen at the
+owner's budget, DeepSeek's balance being $4.62: deep pass and summaries
+qwen3.8-flash, reader qwen3.7-plus at its default reasoning, judges
+qwen3.8-flash then qwen3.7-plus, as W0 and step 5; spend at the owner's
+prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
+1. **W6's 5c, dev 200 written** (`4a68f6459`): map-qwen's kept replies
+   replayed through this checkout ($0), then the summaries, roll-ups and
+   merge (5,398 calls, $3.52); answered from the block (1,800 calls, about
+   $0.93): 0.765 written against 0.67 from the episodes alone on the same run
+   (25 gained, 6 lost; W0's noise run flipped 2), multi-session 0.64 against
+   0.38, temporal 0.66 against 0.60. One week was refused once by Qwen's
+   content filter and written on a retry.
+2. **The report split, all 300** (every look logged in `report_looks.json`;
+   the whole-history column left out for its cost, dev's 0.91 stands beside
+   it). Answered in two looks: the first (entry 12) asked 297 questions, the
+   three with a refused week not yet written; once their stores were written
+   as the product leaves such a week, the second (entry 14) asked all 300,
+   its 297 answers reused from the first's cache, so no score moved between
+   them and nothing was chosen on either. The writing: the deep pass on its
+   74,781 rounds (73,264 of them asked one; small talk and empty rounds ask
+   none, the page's "of 73,264"): 72,919 answered, 345 failed four times; resumed four times past spend stops,
+   $74.62, about 13 hours at 32 questions at once), the summaries and merge
+   (7,911 calls, $5.17), the answers (5,400 calls, about $4.03). Kazma's
+   block **0.770** (n 300; 95 % about 0.72-0.82), the episodes alone
+   0.723, the same conversations read whole 0.770, oracle 0.933, bge-m3's 10
+   rounds 0.843 (3.4 times the tokens), BM25's 0.777. Multi-session 0.625
+   (oracle 0.90, bge-m3 0.7125, printed 71.2 %), temporal 0.738 (0.94, 0.84). The 24 "no
+   answer" questions: 20 answered as such (83 %). Judges agree on 98.3 %.
+   The gate (80 %) is not reached: finding 22. Three questions
+   (001be529, 6aeb4375_abs, b6019101) hold a week Qwen's content filter
+   refuses on every try; they are answered on their stores without that
+   week, as the product leaves a week whose attempts ran out, and marked on
+   the page (all three right). Result:
+   `tests/fixtures/longmemeval/answers_report_w9.json`.
+3. **LoCoMo** (decision 1; the speakers' mapping written in
+   `scripts/locomo_bench.py` before its first run: each conversation a shared
+   space of its two speakers and an asker, each message a turn of its
+   speaker, Kazma's reply empty; category 5 left out, 1,540 questions, 99
+   audited answers): the deep pass on its 5,882 messages ($9.01, of which
+   about $3.8 re-asked after the PC's crash on 28 Nov: a resumed
+   conversation is written again from its first message and its prompts
+   name fact ids that differ, so few kept replies matched; facts filed under
+   each speaker, none under "user"), answered without the whole conversation
+   (cost; 19,254 calls, about $8.40). Kazma's block 36.4 % against the
+   original answers and 37.3 % against the audited ones; BM25's ten messages
+   43.8 / 44.4 %, bge-m3's 24.0 / 24.3 %, the oracle 76.2 / 77.2 %. Judges
+   agree on 93.9 %. The oracle's rates are out of 1,537: three of its
+   prompts failed in transport on every try (re-asked once more on 29 Nov,
+   6 calls); the deep pass failed four times on 32 of the 5,882 messages.
+   Two faults found, findings 23 and 24. Result:
+   `tests/fixtures/locomo/answers.json` (ids and scores).
+4. **MemoryAgentBench** (Hu et al., MIT; HF `ai-hyz/MemoryAgentBench` at
+   `7ea06698`): every Conflict Resolution set and, of Accurate Retrieval,
+   `ruler_qa1_197K` and the five `eventqa_65536` (1,400 questions; the larger
+   event sets and its LongMemEval part left out). Each long text written as a
+   user's turns, 4,000 characters a chunk, the product's way (1,461 chunks;
+   250 chunks' deep pass failed four times, Qwen's 60 s call timeout on long
+   thinking); scored by its substring exact match, no judge. Kazma's block
+   48.3 % (of 1,398), BM25's ten chunks 51.8 % (of 1,393), bge-m3's 50.9 %
+   (of 1,398). Kazma leads on the single-hop fact-consolidation sets at 6k,
+   64k and 262k and trails on `ruler_qa1` (47 % against 85 % for BM25).
+   The multi-hop consolidation sets, Kazma / BM25 / bge-m3:
+   `factconsolidation_mh_6k` 3 % / 0 % / 0 %, `factconsolidation_mh_32k`
+   2 % / 16 % / 11 %, `factconsolidation_mh_64k` 3 % / 5 % / 8 %,
+   `factconsolidation_mh_262k` 3 % / 3 % / 4 %. All are at 16 % or below;
+   Kazma is ahead at 6k (3 % against 0 %).
+   Spend: writing $3.01 (three instances written again after the crashes),
+   answers about $13.6. Result: `tests/fixtures/memoryagentbench/answers.json`.
+5. **The English and Arabic parallel set** (30 Nov; translation
+   qwen3.7-plus, thinking off; the first 40 stay the set translated by
+   deepseek-flash). 6,273 calls, 5,646,970 prompt tokens and 5,980,633
+   completion tokens (about 5.6 million and 6.0 million). Dev has 182
+   answerable non-preference questions, 18 short of 200: 6 with no answer,
+   12 preferences. One question (561fabcd) was left out: the provider's
+   content filter refused to translate one of its conversations. Measured
+   on the other 181: answer shown English 91.7 % (of 181), Gulf Arabic
+   89.5 % (of 181), MSA 85.6 % (of 181). The plan's target (at least 95 %
+   each, within 3 points) is not met for any wording, and the wordings are
+   6.1 points apart. The reading check is not yet done. Result:
+   `tests/fixtures/longmemeval/parallel.json` (ids and scores).
+6. **BEAM, the 100K tier** (30 Nov; licence accepted, dataset CC BY-SA 4.0
+   at Mohammadta/BEAM `3205395e897e`, code MIT at `b2da22eac88b`). Each
+   conversation is one personal space and the user is the operator; weekly
+   summaries and the nightly merge were not written; there is no
+   whole-history column (the 1M tier does not fit a reader). The deep pass
+   (qwen3.8-flash, $0.016 cached / $0.15 in / $0.47 out a million) on 2,866
+   rounds: 2,832 calls, 8,687,371 prompt tokens of which 4,845,552 cached,
+   7,237,850 completion, $4.06 (`usage.json` in
+   `G:\BenchData\beam-2026-11-30\cache\kazma\ed313074-qwen-100k\100K\`;
+   34 rounds failed four times; 5,131 facts). Answered on qwen3.7-plus
+   ($0.064 / $0.32 / $1.28), judged by qwen3.8-flash then qwen3.7-plus.
+   The answer file's usage is 1,200 reader calls (9,250,683 prompt,
+   1,976,563 completion) and 6,303 judge calls (6,220,863 prompt, 638,916
+   completion). The answer cache splits that same total. Of the reader's
+   prompt tokens, 206,080 were cache hits, so the reader is $5.44. The
+   flash judge: 3,150 calls, 3,129,436 prompt and 311,891 completion,
+   $0.62. The plus judge: 3,153 calls, 3,091,427 prompt and 327,025
+   completion, $1.41. Answers $7.46. Together $11.52. Rubric score, judge
+   1: Kazma's block **38.8 %**
+   (of 399; one question the judge never scored), bge-m3's ten rounds
+   44.6 %, BM25's 41.8 %. Judge 2: 40.3 %, 45.4 %, 43.0 %. Judges agree on
+   77.6 %. Each ability's rate, with its denominator, is on the benchmarks
+   page (event ordering is of 39). The 1M tier was not measured (item 8). Result:
+   `tests/fixtures/beam/answers_100K.json` (ids and scores).
+7. GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. The harness
+   (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` at `aae6e3c0c`) wrote
+   5,015 of 29,932 messages at about 230 an hour (Qwen's 60 s model-call timeout on long thinking)
+   and was stopped on 1 Dec; spend $8.18. Its stores and replies are kept outside the repository
+   for the re-run.
+8. BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied
+   ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its
+   stores and replies are kept; no partial number is published.
+
+W9 spend: $180.65. Dev written $4.45 ($3.52 + $0.93), the report split $83.82, LoCoMo $17.41,
+MemoryAgentBench $16.61 (writing $3.01, answers about $13.60), BEAM 100K $11.52, GroupMemBench
+$8.18, BEAM 1M $38.66. The parallel set's 6,273 calls have no dollar in this record.
+
+Poisoning's three rates are published with a later memory release.
+W10 and LongMemEval-M are postponed.
 
 ### W10. Head to head, and the claim (L)
 
@@ -1574,3 +1785,60 @@ alone as the negative controls.
     with the third review's M2: a sibling that holds a word of the question
     first, then the newest (an event by its day), in both languages
     (`recall._list_siblings`).
+22. **On the report split Kazma's block answers below plain retrieval.**
+    Found by W9 (28 Nov, the report split's one look): Kazma's block 0.770
+    against 0.843 for bge-m3's ten rounds read whole (4,944 tokens against
+    1,436) and 0.933 for the oracle, on the same reader and judges. The gap
+    is in multi-session (0.625 against 0.7125) and temporal reasoning (0.738
+    against 0.838); single-session questions are at or near the baselines.
+    The same conversations read whole score the same as the block (0.770),
+    so the loss is in which conversations recall shows, not in how much of
+    each it shows: recall picks too few of the answering sessions for
+    questions that need several. Dev said the same (W0, multi-session 0.40
+    against 0.92 for the whole history; with W4 and W6 0.64). Proposed (the
+    main session decides; one builder on recall): for a question that asks
+    across conversations or over time (W4's gathering already reads it),
+    measure on dev, with the free proxy "every answer session shown", a
+    block that keeps more conversations at shorter excerpts inside the same
+    1,500 tokens, then a larger budget for those questions only, each
+    against the product measures. Not fixed here.
+23. **A member's turn with no reply from Kazma is shown without its author.**
+    Found by W9's LoCoMo run (29 Nov): `episode_text.display_parts` labels a
+    turn "User: ... / Assistant: ..." only when both sides are there, and
+    `recall._for_asker` puts a member's name in place of "User:" only on a
+    labelled turn. So in a shared space a member's message Kazma did not
+    answer is shown bare: in LoCoMo, where Kazma answers no message, the
+    reader cannot tell who said what (the block for `locomo_0_qa84`, a
+    question about one speaker, shows five unlabelled lines). In the
+    product a shared space's turn nearly always has a reply; a turn whose
+    reply failed or was cut does not. Proposed: label a one-sided member turn
+    with its author (the member's name) in a shared space, never "User:" for a
+    swarm result (the reason the label is held back today). Measured once
+    fixed: LoCoMo's answers again from the same stores (about $8.40, no
+    extraction).
+24. **A question naming a person ranks the turns that address them above
+    the turns they wrote.** Found the same day: the five turns shown for
+    `locomo_0_qa84` were all the other speaker's, each saying the asked-about
+    speaker's name in passing (thanks, greetings), none the asked-about
+    speaker's own. The name's words count as the
+    question's words (`ranking_names`), and people address each other by
+    name. In a shared space, a question about a member should weigh that
+    member's own turns (`said_by`) above turns that only say their name.
+    Proposed: the named member's authorship as a ranking signal, measured on
+    the speakers set and LoCoMo (blocks only, no model, with the free proxy
+    "evidence message shown"). Both for the recall session after the reset.
+25. **At ten times this store, recall's median is over the latency budget, and
+    the time is in the search.** Found by W8 on 29 Nov (below normal, no paid
+    model; `G:\BenchData\scale-speed\1.json` and `10.json`). The budget those
+    reports carry is p50 0.15 s and p95 0.40 s. At 1,723 episodes recall is
+    inside it (p50 0.091 s, p95 0.180 s; English 0.091 / 0.167, Arabic 0.091 /
+    0.177). At 17,230 episodes the median is over it (p50 0.182 s) and the 95th
+    is inside it (p95 0.262 s; English 0.183 / 0.224, Arabic 0.182 / 0.262).
+    The question's embedding stays at about 0.04 s (p50 0.048 s at 1x, 0.043 s
+    at 10x). The search grows with the store (p50 0.034 s to 0.141 s, p95 0.123
+    s to 0.219 s). A profile of the slowest 10x question, taken once after the
+    timed set, spent 0.476 s of 0.493 s in episode recall and 0.227 s ranking
+    by evidence. The largest self time is SQLite execute (0.206 s, 31 calls);
+    word normalisation is 0.124 s over 44,090 calls, and the exact vector scan
+    is 0.091 s over 3 calls. Nothing is proposed to build. One builder on
+    recall at a time; the main session decides.

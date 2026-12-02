@@ -45,6 +45,7 @@ def _tokens() -> dict[str, tuple[str, str]]:
         "gitlab": "",
         "huggingface": "",
         "google_api": "",
+        "google_agent": "",
         "google_oauth": "",
         "google_refresh": "",
         "meta": "",
@@ -64,6 +65,7 @@ def _tokens() -> dict[str, tuple[str, str]]:
         "gitlab": "gl" + "pat-" + _PAD,
         "huggingface": "h" + "f_" + _PAD,
         "google_api": "AI" + "za" + "Sy" + _PAD + "123456",
+        "google_agent": "AQ" + "." + "pLant" + _PAD,
         "google_oauth": "ya" + "29." + "a0Ab" * 10,
         "google_refresh": "1/" + "/0" + "gAbC" * 10,
         "meta": "EA" + "AB" + "zZ9" * 12,
@@ -158,6 +160,12 @@ def _p_redact_secrets(text):
     from kazma_core.errors import redact_secrets
 
     return redact_secrets(text)
+
+
+def _p_mask_secret_text(text):
+    from kazma_core.errors import _REDACT_SECRETS, _mask_secret_text
+
+    return _mask_secret_text(text, _REDACT_SECRETS, "<redacted>")
 
 
 def _p_problem_report(text):
@@ -280,6 +288,7 @@ def _p_self_check_mask(text):
 
 PROBES = {
     "kazma-core/kazma_core/errors.py::redact_secrets": _p_redact_secrets,
+    "kazma-core/kazma_core/errors.py::_mask_secret_text": _p_mask_secret_text,
     "kazma-core/kazma_core/support/problem_report.py::redacted": _p_problem_report,
     "kazma-skills/kazma_skills/native/system_health_monitor/tools.py::_sanitize_log_text": _p_system_logs,
     "kazma-core/kazma_core/security/url_credentials.py::mask_urls_in_text": _p_urls_in_text,

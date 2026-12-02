@@ -81,6 +81,70 @@ location rule, migration exporter, importer) — the bundle silently left
   `with sqlite3.connect()` — it commits and never closes, which is why
   `kazma migrate import` failed on Windows at its first swap until
   2026-09-25). Behaviour: `tests/test_saved_drafts_readback.py`.
+- **Kazma's own install is changed by no tool** (live 2026-12-01: asked to
+  book a schedule, the agent fixed a real bug by editing
+  `safety/commitment/relative_time.py` and `authorize.py` in its running
+  install, added a test there and ran pytest there; the modified tree and
+  the folders the run left, readable only by its sandbox, stopped every
+  deploy). Two answers in `store_registry`, beside `is_kazma_store`:
+  `is_kazma_install_path` (the install's CODE: the checkout's
+  `INSTALL_CODE_ENTRIES` -- every entry the repository tracks at its top
+  level, `.git`, `.venv`, the caches a test or lint run leaves -- each Kazma
+  package's own folder, the server's virtual environment; the checkout from
+  `paths.installed_project_root`, never the working directory; a data dir
+  set at or above the install changes nothing) and `is_in_install_tree` (the
+  checkout and anything in it but the data dir: the one answer for the
+  workspace's own rules -- where a workspace may be set, the notice that one
+  should move -- which the tools do not ask). By decision the checkout folder itself, the owner's
+  files in it, the data dir and Kazma's home (`.kazma`: an installed agent
+  skill is the skill tools') are not code. `safety/install_edits.install_refusal`
+  is what every door that writes, deletes, moves or runs asks, before it
+  acts and before its card (`call_preflight.INSTALL_PREFLIGHT_TOOLS`): the
+  path policy's write mode (file tools, IDE saves, MCP file tools),
+  `shell_exec` (`shell_paths._only_reads`: a plain reader or a git read may
+  read the install; any other program may not run in its code, name a value
+  there, create a file there or move a folder that holds it), the git tools,
+  `run_unit_tests`, the package installers, the downloads and the research
+  saves. **A program is judged by what it reaches by walking up**
+  (`store_registry.REACHED_BY_WALKING_UP`: git its repository, uv its project
+  and environment, pytest its root, ruff its configuration, npm its package;
+  `git init` makes its own): from the default workspace
+  (`kazma-data/workspace`, inside the checkout) git found the install's
+  repository and `uv lock` wrote the install's `uv.lock`. Git children also
+  get `GIT_CEILING_DIRECTORIES` at the data dir (`with_git_ceiling`, in
+  `post_hitl.restricted_child_env` and `git_auth.git_command_env`), and
+  pytest runs held to the workspace (`pytest_isolation_args`: no cache,
+  `--rootdir` and `--confcutdir` there; `run_unit_tests` and the patch set's
+  test run, which also keep pytest's temporary folders out of every
+  project); ruff runs in the workspace with `--no-cache`. `python_exec` in its
+  container or on E2B is left to that boundary (the workspace mounted
+  read-only); on the host a snippet that writes and names a path in the
+  install (absolute, `\\?\`, `~`, or relative to the workspace, read from
+  its string literals) is refused, and a path built at runtime is not seen.
+  Reads stay open. The refusal is in English and Arabic and says the work
+  belongs in the developer's own checkout; the IDE says it in the reader's
+  language from the catalog. A workspace that is the install's folder (live's,
+  until it moves) keeps working on what is not code. **The owner's switch** `safety.install_edits_allowed` (Settings ->
+  Safety; a `safety.` key, so `config_save` never writes it; admin routes;
+  strict bool) lets a change through only for a call a human approved on its
+  own chat card (`install_edits._card_approved_call`: the graph's consumed
+  call authority, for that tool). Before the card, a call from the tool
+  registry (the swarm bus, the IDE, `kazma mcp`: `call_refusal` without
+  `user_text`, which only the chat graph passes) is refused; one a YOLO
+  window, a grant or approvals off let skip its card is refused by the tool
+  (no approval of its own). The check reads no standing approval, so it
+  lets nothing skip a card (`tests/test_digest_ran_without_asking.py`); it
+  reads the authority through `call_authority.claimed_tool`, which claims
+  nothing. Gate:
+  `tests/test_install_edits_refused.py` (every writing tool -- effect
+  `write_fs`/`exec` or `TOOL_WRITES` in the workspace or on the host -- in
+  `INSTALL_DOORS`, each driven at a planted install in live's layout and the
+  sandbox's, or in `NOT_INSTALL_DOORS` with why; every tracked top-level
+  entry in `INSTALL_CODE_ENTRIES`; the graph's `user_text`; each with a
+  planted negative control, and the check turned off as the control that the
+  live edit goes through). Not covered: a path a program builds at runtime on
+  the host; an MCP tool whose path or write the MCP gate does not read as one
+  (`mcp/manager._path_arguments`, `_mcp_path_mode`).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and
   the operator's card remain the control); per-tenant isolation of a store

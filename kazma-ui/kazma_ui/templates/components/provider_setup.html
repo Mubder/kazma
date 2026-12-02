@@ -127,6 +127,10 @@
                     </div>
                 </template>
                 <p class="setting-desc" x-show="setupIsVertex()" x-cloak>{{ t('settings.hub.adc_hint') | safe }}</p>
+                <div x-show="setupPreset().form === 'vertex_key'" x-cloak>
+                    <p class="setting-desc">{{ t('settings.hub.vertex_key_hint') }}</p>
+                    {% include "components/vertex_key_guide.html" %}
+                </div>
 
                 <!-- This provider is here already -->
                 <div class="notice tone-warning ps-same" id="setup-same" x-show="setup.same.length" x-cloak>
@@ -207,7 +211,7 @@
                 </div>
                 <details class="provider-advanced" x-show="!setup.addTo" x-cloak>
                     <summary>{{ t('settings.hub.advanced') }}</summary>
-                    <div class="form-group" x-show="!['google', 'bedrock', 'azure'].includes(setupPreset().form)" x-cloak>
+                    <div class="form-group" x-show="!['google', 'bedrock', 'azure', 'vertex_key'].includes(setupPreset().form)" x-cloak>
                         <label class="ps-check"><input type="checkbox" id="setup-as-typed" x-model="setup.urlAsTyped" @change="setupKeyChanged()"> <span>{{ t('settings.hub.url_as_typed') }}</span></label>
                         <div class="setting-desc">{{ t('settings.hub.url_as_typed_hint') }}</div>
                     </div>
@@ -255,6 +259,7 @@
                         x-text="setup.busy === 'test' ? t('settings.testing') : t('settings.setup.send_test')"></button>
                 <p class="setting-desc">{{ t('settings.setup.test_note') }}</p>
                 <div class="notice tone-success ps-answer" id="setup-answer" x-show="setup.test && setup.test.ok" x-cloak>
+                    <p x-show="setup.test && setup.test.messageCode === 'agent_connected'" x-cloak translate="no" x-text="setupConnectedLabel()"></p>
                     <p x-text="setupAnsweredLabel()"></p>
                     <blockquote class="ps-answer-text" x-show="setup.test && setup.test.answer" x-cloak translate="no" dir="auto" x-text="setup.test ? setup.test.answer : ''"></blockquote>
                     <p id="setup-thinking" x-show="setup.test && setup.test.thinking" x-cloak>{{ t('settings.setup.thinking') }}</p>
@@ -262,6 +267,9 @@
                 </div>
                 <div class="notice tone-danger" id="setup-test-failed" x-show="setup.test && !setup.test.ok && !setup.test.speech" x-cloak>
                     <span x-text="setupTestWords()"></span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="setup-open-agent-platform"
+                            x-show="setup.test && setup.test.errorCode === 'studio_use_agent'" x-cloak
+                            @click="openAgentPlatformForm()">{{ t('settings.hub.open_agent_platform') }}</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="setup-save-anyway" @click="saveSetupAnyway()" :disabled="!!setup.busy">{{ t('settings.save_untested') }}</button>
                 </div>
                 <p class="notice tone-info" x-show="setup.test && setup.test.speech" x-cloak x-text="setupTestWords()"></p>

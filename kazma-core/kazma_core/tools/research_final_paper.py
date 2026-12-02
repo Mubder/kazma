@@ -90,6 +90,14 @@ def keep_final_paper(
     if not doc.is_file() or doc.stat().st_size > MAX_BYTES:
         return None
     folder = report.parent / FINAL_DIR
+    from kazma_core.safety.install_edits import install_refusal
+
+    if install_refusal(folder, door="the finished paper's copy"):
+        # A run's folder inside Kazma's own install takes no copy
+        # (safety/install_edits); the document itself is kept elsewhere.
+        logger.warning("[research] the finished paper was not copied into %s: it is inside "
+                       "Kazma's own install", folder)
+        return None
     relative = PurePosixPath(str(entry["report_path"]).replace("\\", "/")).parent / FINAL_DIR
     kept: dict[str, Any] = {}
     _copy(doc, folder / f"paper.{kind}")

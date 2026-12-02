@@ -748,18 +748,23 @@ class LocalToolRegistry:
                 from kazma_core.swarm.safety import get_safety
 
                 from kazma_core.safety.git_repo_programs import git_card_note
-                from kazma_core.safety.outside_text_fetch import registry_card_host
+                from kazma_core.safety.outside_text_fetch import registry_card_host, registry_memory_taint
 
                 safety = get_safety()
                 # A fetch after outside text whose host the task and its
                 # search results never named asks too, like any card: YOLO
                 # and grants skip it (safety.outside_text_fetch).
                 _fetch_host = registry_card_host(tool_name, arguments)
+                # After outside-sourced memory every call with an effect asks,
+                # YOLO and grants included (the memory poisoning fix).
+                _tainted = registry_memory_taint(tool_name, arguments)
                 # Pre-filter: non-danger tools skip the bus entirely.
-                if safety.enabled and (_fetch_host or safety.is_danger_tool(tool_name)):
+                if safety.enabled and (_fetch_host or _tainted or safety.is_danger_tool(tool_name)):
                     _notes: list[dict[str, Any]] = []
                     if _fetch_host:
                         _notes.append({"code": "outside_fetch", "host": _fetch_host})
+                    if _tainted:
+                        _notes.append({"code": "outside_memory"})
                     _git_note = await git_card_note(tool_name, arguments)
                     if _git_note:
                         _notes.append(_git_note)
@@ -772,8 +777,9 @@ class LocalToolRegistry:
                         tool_name=tool_name,
                         tool_args=_json.dumps(arguments, default=str),
                         worker_name="swarm or IDE",
-                        force_danger=bool(_fetch_host),
+                        force_danger=bool(_fetch_host or _tainted),
                         card_notes=_notes,
+                        **({"always_ask": True} if _tainted else {}),
                     )
                     if not approved:
                         return {
@@ -954,6 +960,13 @@ class LocalToolRegistry:
                 )
                 await asyncio.to_thread(_record_procedural_outcome, tool_name, arguments, success=not _is_err)
                 payload: dict[str, Any] = {"content": content, "is_error": _is_err}
+                # Keep a described_error / safe_error past a hook that
+                # stringifies content, so the unknown-effect note can quote
+                # that one line and never the exception's text.
+                from kazma_core.errors import ErrorInfo
+
+                if isinstance(content, ErrorInfo):
+                    payload["safe_error"] = content
                 if _is_err and _read_only:
                     # A read that answered with an error changed nothing
                     # (a wrong path, a missing row): correctable, like a

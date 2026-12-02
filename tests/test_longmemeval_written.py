@@ -538,3 +538,59 @@ def test_control_a_store_with_its_month_roll_up_has_none_due(scripts, tmp_path):
     _weeks_store(store, with_month=True)
     due = written.bench.rollups_due(store, written.bench.parse_date("2026/07/20 (Mon) 10:00"))
     assert (due["months"], due["projects"]) == (0, 0)
+
+
+class Refusing(Model):
+    """The facts' model, whose summary of the fundraiser week the provider's
+    content filter refuses every time (``kind="content_refused"``), or, as
+    the control, whose call fails as an outage does."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__()
+        self.kind = kind
+
+    async def chat(self, messages, **kw):
+        from kazma_core.llm_provider import LLMError
+
+        said = "\n".join(str(m.get("content") or "") for m in messages)
+        if "memory of one topic" in said and "fundraiser" in said:
+            self.asked.append(said)
+            raise LLMError("refused", transient=self.kind != "content_refused", kind=self.kind)
+        return await super().chat(messages, **kw)
+
+
+@pytest.mark.parametrize("kind", ["content_refused", "network"])
+def test_a_week_the_filter_refuses_is_left_unsummarized_as_the_product_leaves_it(scripts, private, kind):
+    """W9: the report split's three questions. A week the provider's content
+    filter refuses every time is left unsummarized (``failed``, as the
+    product's sweep leaves a week once its attempts run out), named in the
+    steps and on each answer row, and the store is accepted. Control: an
+    outage leaves the question unwritten, to be written again."""
+    written, _turn = scripts
+    facts = _facts(written, private, Model())
+    folder = written.written_folder(private, LABEL)
+    for sub in ("stores", "done"):
+        (folder / sub).mkdir(parents=True, exist_ok=True)
+    model = Refusing(kind)
+    cached = written.pilot.CachedModel(model, folder / "replies.jsonl")
+    out = asyncio.run(written._write([_item()], facts, folder, cached, workers=1))
+    done = folder / "done" / "written_q.json"
+    if kind != "content_refused":
+        assert out["unwritten"] == 1 and not done.exists()
+        return
+    assert out["written"] == 1
+    steps = json.loads(done.read_text(encoding="utf-8"))["written_with"]
+    assert steps["summaries"]["weeks_refused"] == ["2023-W18"]
+    store = folder / "stores" / "written_q.db"
+    conn = sqlite3.connect(str(store))
+    try:
+        assert conn.execute("SELECT status FROM memory_summary_periods WHERE period_key = '2023-W18'"
+                            ).fetchone()[0] == "failed"
+    finally:
+        conn.close()
+    assert written.bench.store_unfinished(store, steps) == []
+    stores, _steps, lacking = written.bench.written_stores(private, LABEL, ["written_q"])
+    assert lacking == [] and "written_q" in stores
+    # A failed week the steps do not name is still a week left.
+    unnamed = {**steps, "summaries": {**steps["summaries"], "weeks_refused": []}}
+    assert written.bench.store_unfinished(store, unnamed) == ["a week still queued"]

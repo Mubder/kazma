@@ -25,6 +25,251 @@
 - `kazma doctor`, `kazma spaces migrate --check` and the Spaces guide say
   how to arm and disarm the lock.
 
+## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
+
+- After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
+  archived time is empty while segments keep arriving in the archive
+  folder. The WAL sweep was paging `backup.wal_archive_stale` ("nothing
+  has been archived yet") from those empty statistics. When the statistics
+  are empty or were reset, it now judges from the newest finished segment's
+  modification time in the archive folder (the data folder's
+  `postgres-<major>/wal_archive`, otherwise the record's absolute path).
+  A failing archiver still pages. The page says whether it used the
+  server's statistics or the folder. The same alert key is kept.
+
+## GitHub follow and unfollow: the review's leftovers (2026-12-01)
+
+- A call reads the login's receipt before it reads GitHub. A slow read
+  answered before another process's follow landed could settle that
+  follow's receipt as not done and send a second one. A read from before
+  another call's whole follow no longer sends either.
+- The in-flight bound is built from the timeout the follow request is
+  given (20 s), plus the write gap and the journal's wait: 25.8 s.
+- One login takes one call at a time in a process, follow and unfollow
+  together, on any event loop: a thread lock guards the check.
+- The receipt read sees a row committed into a log a writer opened after
+  the read began. A row not yet committed is refused by the send's own
+  receipt, never sent twice.
+- A single follow card holds the whole list (50 logins); only a batch
+  card cuts one and is refused from chat. A test holds that.
+- The GitHub token and its source come from one read. A settings store
+  that failed between two reads raised instead of falling through.
+
+## Memory benchmarks: W9 closed, two runs not measured (2026-12-01)
+
+- GroupMemBench (Healthcare) is not yet measured. The harness wrote 5,015
+  of 29,932 messages and was stopped on 1 Dec (Qwen's 60 s model-call
+  timeout on long thinking, about 230 an hour). Spend $8.18. Re-run after
+  the recall fixes. The stores and replies are kept outside the repository.
+- BEAM's 1M tier is not measured. Qwen stopped serving the account mid-run
+  on 1 Dec 03:50. Spend $38.66. Re-run on Gemini after the recall fixes.
+  No partial number is published. The stores and replies are kept.
+- W9 spend, the amounts named in the memory plan: $180.65. The parallel
+  set's translation has no dollar in that record. Poisoning's rates are
+  published with a later memory release. W10 and
+  LongMemEval-M are postponed.
+
+## The English and Arabic parallel set, measured (2026-12-01)
+
+- Dev's answerable questions, translated by qwen3.7-plus with thinking off
+  (the first 40 stay the set translated by deepseek-flash). 181 questions
+  measured; one (561fabcd) left out because the provider's content filter
+  refused to translate one of its conversations. Answer shown: English
+  91.7 % (of 181), Gulf Arabic 89.5 % (of 181), MSA 85.6 % (of 181). The
+  plan's target, at least 95 % in each wording and within 3 points, is not
+  met. Dev is 18 short of 200 (6 with no answer, 12 preferences). The
+  translation was 6,273 calls, about 5.6 million prompt tokens and 6.0
+  million completion tokens. The reading check is not yet done. The
+  benchmarks page says the count, the question left out, each wording's
+  denominator, and that the target is not met.
+
+## A conversation the translator's filter refuses is left out of the parallel measure (2026-12-01)
+
+- `translate` records a session the provider's content filter refused on
+  every attempt (HTTP 400, the same reading as a chat turn). `parallel`
+  leaves out each question that needs that session, names it, and measures
+  the rest. The benchmarks page says how many were left out and why. A
+  session missing for any other reason still refuses the run.
+
+## Memory benchmarks: MemoryAgentBench's retrieval and conflict sets (2026-12-01)
+
+- 1,400 questions of MemoryAgentBench (every Conflict Resolution set, two
+  Accurate Retrieval sets) asked of long texts written into Kazma's memory
+  a chunk at a time, the product's way. Kazma's block 48.3 %, BM25's ten
+  chunks 51.8 %, bge-m3's 50.9 %, scored by the benchmark's own substring
+  match. Spend: $16.6 on Qwen.
+
+## Memory benchmarks: BEAM's 100K tier (2026-11-30)
+
+- BEAM's 100K tier (400 questions, CC BY-SA 4.0) is on the benchmarks
+  page. Kazma's block scores 38.8 % of 399 on the first judge; bge-m3's
+  ten rounds score 44.6 % and BM25's ten rounds 41.8 %. One question has
+  no score. 34 of 2,866 rounds' deep pass failed. The result file holds
+  ids and scores. Spend on Qwen: $11.52. The 1M tier is still running.
+
+## The Workspace GitHub card names an environment token (2026-11-30)
+
+- Disconnect cleared a saved token and said disconnected. The next poll
+  showed Connected again, because `GITHUB_TOKEN` in Kazma's `.env` was still
+  in use, and the page hid the way to save a token. The card now says where
+  the token comes from. An environment token has no Disconnect. A saved
+  token is used instead of the `.env` one. After Disconnect, a token that
+  remains is named.
+
+## Recall's speed at one and ten times the store (2026-11-29)
+
+- The scale bench was timed, below normal, with no paid model. At 1,723
+  episodes recall is inside the budget (p50 0.091 s, p95 0.180 s). At
+  17,230 episodes the median is over it (p50 0.182 s, p95 0.262 s) and the
+  time is in the search: the question's embedding stays at about 0.04 s.
+  One hundred times was not started. The bench's own sizing puts that fill
+  at about 54.7 hours. LongMemEval-M was sized and not retrieved. The
+  numbers are in the memory plan's W8. Nothing is proposed to build.
+
+## What Kazma masks in answers, errors and the log (2026-11-28)
+
+- One rule reads a credential phrase, in English and in Arabic, on the
+  error text Kazma shows, on approval text, on every log line and its
+  traceback, on a weekly summary, and on a settings value shown as text.
+  A colon, an equals sign or a fullwidth colon masks the next token, and
+  that value may sit on the next line. After "is", "هي" or "هو", and after
+  a label with no separator, the next word is masked when its shape looks
+  like a credential. A plain word stays: "the password is required" stays.
+  English PIN is the letters PIN and masks only after a separator or when
+  the next word is four or more digits. The Arabic labels الرقم السري and
+  رمز المرور mask the next word. A JSON member whose key is a credential
+  label follows the same rule. An unquoted token label followed by a colon
+  and a plain word is masked in an error, and left as written in the log
+  and in a summary.
+
+## Memory: more time words, and the page names the stored period (2026-11-28)
+
+- Recall reads "three weeks ago", "this year", "the start of August", "the
+  past 10 days" and the Gulf "آخر كم يوم", in English and in Arabic (Gulf
+  and MSA). A month or a year that says when it was said wins over a
+  stretch that only names the topic. The questions and the periods are in
+  the memory guide, taken from `tests/test_memory_time_words.py`.
+- The Memory page names a week, a month and a project from the period it
+  stored. It does not read that instant in the browser's time zone, so a
+  June written in Kuwait stays June on a browser set to UTC.
+
+## A swarm task keeps its slot until the ending is stored (2026-11-28)
+
+- An admitted task keeps its admission slot until the write of its ending
+  returns. The limit counts the tasks that still hold a slot. A paused
+  task keeps its slot while it waits on a person. A task whose ending is
+  recorded is not active to any caller while that write is still in
+  flight: the active list leaves it out, a lookup does not return it, and
+  cancel does not record "cancelled" over a success.
+
+## Recall at 1, 10 and 100 times, with no model call (2026-11-28)
+
+- `scripts/memory_scale_speed.py` fills a private store at 1, 10 and 100
+  times the episode count in
+  `tests/fixtures/memory_bench/live_lengths.json` and times recall, local
+  only, with no paid model call. `size` estimates the fill and does not
+  time recall. `run` refuses 100 times when that estimate is two hours or
+  more. Timed runs have not been published. The measured table of 14
+  October 2026 is unchanged.
+
+## kazma self-check and a signed receipt of one run (2026-11-27)
+
+- `kazma self-check` is one read-only report of the checks Kazma already
+  has. It creates nothing: not Kazma's home folder, not a data folder, and
+  not a store. It does not run at startup. A check that did not run is
+  never a pass.
+- `kazma receipt` writes a signed receipt of one turn, and
+  `kazma verify-receipt` checks that file. The command does not create
+  `vault.db` or `settings.db`. The signing key stays in the vault. A valid
+  signature proves the key's holder wrote the file and it is unchanged. It
+  does not prove an outside effect happened once.
+
+## Spaces: a soak with many spaces (S4-09, 2026-11-27)
+
+- `scripts/spaces_soak.py` runs a throwaway install with Spaces on, its
+  owner, several people and shared spaces, through cycles of real work --
+  chat turns that store, recall, book and publish; libraries; documents;
+  swarm tasks -- each cycle a restart. After every cycle and every restart
+  it reads every store and every person's pages and checks that nothing of
+  one space shows in another, that a row never loses its space, and that
+  nothing written is missing. Its report is written as it runs and names
+  each problem with the store, the row and both spaces.
+- Not run long yet: the hours-long run is the evidence the outside review
+  of Spaces will read.
+
+## A chat that goes away never runs an approved call, and says what became of it (2026-11-27)
+
+- **No call runs for a chat that is gone.** An Approve that won the race
+  with a delete still ran its call on the deleted chat. Every drive that
+  carries out a decision (the chat page's Approve, the approval watchdog, a
+  chat app's button) now starts only while its chat is there, decided in one
+  step against the delete, and a delete that comes after it stops it -- a
+  chat app's Approve included, which could still run its call after the
+  chat was deleted. A click that lost is told the chat is no longer
+  available, in the page's language, and its card no longer reads Approved.
+  An approval that expired while its chat was being cleared no longer runs
+  afterwards.
+- **The record says what really happened.** An approved card whose chat went
+  away before its action started keeps your Approve and says the action did
+  not run; one whose action had started says whether it ran is not known. A
+  denial stays a denial and an expiry an expiry: neither reads "while its
+  approved call ran" any more, and the daily digest no longer counts them as
+  approvals that could not resume. Running work says it in English and
+  Arabic, and a late tap on a chat app's card is told the same.
+- **An archived chat says why its cut turn is gone.** A request a restart
+  cut off now ends when its chat is archived, and the chat says so in your
+  language; un-archiving it used to show nothing, and the next restart could
+  bring the request back. A chat archived before a restart gets the same.
+- **Only that chat.** Archiving a chat app's extra copy of the same thread
+  leaves the chat you see, and the turn it is waiting on, running. Deleting
+  that extra copy leaves the chat you see as well. Deleting the chat you
+  see, when only an archived copy is left, takes the thread's saved state.
+  The copy's rows stay. Two chats you can both see keep the thread's state
+  when one of them is deleted. A swarm approval on the same thread stays
+  the swarm's.
+
+## Memory benchmarks: LoCoMo, written as a shared space of its two speakers (2026-11-29)
+
+- LoCoMo's ten conversations were written the product's way, as a shared
+  space of the two speakers and an asker, and its 1,540 scored questions
+  answered against both the original and the audited answers (with
+  attribution; no LoCoMo text in the repository). Kazma's block: 36.4 % /
+  37.3 %, below BM25's ten messages (43.8 %) and the oracle (76.2 %).
+  The run found two recall faults in shared spaces, now in the memory plan
+  (findings 23 and 24): a member's turn with no reply is shown without its
+  author, and a question naming a person shows the turns that address them
+  rather than the turns they wrote. Spend: $17.41 on Qwen.
+
+## Memory benchmarks: LongMemEval's report split, written as Kazma writes it (2026-11-28)
+
+- LongMemEval-S's 300 report questions, never used to choose anything,
+  were written the product's way (the deep pass on all 74,781 rounds, then
+  the weekly summaries, roll-ups and nightly merge) and answered once.
+  From Kazma's recall block: 77.0 %, against 72.3 % from the conversations
+  alone, 84.3 % for plain top-10 retrieval at 3.4 times the tokens and
+  93.3 % for the oracle (reader qwen3.7-plus). The plan's gate, 80 %, is not
+  reached; the gap is in questions across conversations and over time, and
+  is written up as the plan's finding 22. Spend: $83.82 on Qwen.
+- A week the provider's content filter refuses on every try is now left
+  unsummarized in a benchmark store, as the product leaves a week whose
+  attempts ran out, and said on each answer (three report questions).
+- The benchmarks page has a section for these runs, every number from its
+  result file.
+
+## Memory benchmarks: dev 200 written as Kazma writes it (2026-11-28)
+
+- The 200 dev questions of LongMemEval now have their weekly summaries,
+  roll-ups and nightly merge written by the product's own code, on top of
+  the facts its deep pass wrote (the memory plan's W6 step 5c, W9's first
+  use). Answered from Kazma's recall block: 0.765 with everything written,
+  against 0.67 from the conversations alone on the same run (reader
+  qwen3.7-plus; judges qwen3.8-flash and qwen3.7-plus). Multi-session
+  questions: 0.64 against 0.38. The summaries cost $3.52 (5,398 calls),
+  the answers about $0.93.
+- The fact and summary writers take the report split's 300 questions too,
+  and refuse them without a logged reason (`--look`), as the answer step
+  always did.
+
 ## Spaces: Kazma's own database has one answer (2026-11-27)
 
 - Memory's copies on Postgres (the mirror and pgvector) now know Kazma's own

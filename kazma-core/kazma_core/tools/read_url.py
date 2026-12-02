@@ -1330,6 +1330,13 @@ def _safe_workspace_path(rel_or_name: str | None, url: str) -> Path | str:
     """
     root = _workspace_root().resolve()
     default_dir = root / _default_research_subdir()
+    # Before the folder is made: a workspace inside Kazma's own install
+    # takes no saved page, nor the folder for one (safety/install_edits).
+    from kazma_core.safety.install_edits import install_refusal
+
+    in_install = install_refusal(default_dir, door="a saved extract")
+    if in_install:
+        return "Error: " + in_install
     default_dir.mkdir(parents=True, exist_ok=True)
 
     if rel_or_name and str(rel_or_name).strip():
@@ -1426,7 +1433,12 @@ def _extract_path_refusal(target: Path, relative: Path) -> str:
                 "files, agent instructions); save the extract under another name.")
     if is_kazma_store(target, write=True):
         return "that path is one of Kazma's own files."
-    return ""
+    # Kazma's own install: a workspace there takes no saved page (live
+    # 2026-12-01; safety/install_edits). A save never asks, so the owner's
+    # switch does not open it either.
+    from kazma_core.safety.install_edits import install_refusal
+
+    return install_refusal(target, door="a saved extract") or ""
 
 
 # Back-compat alias

@@ -271,6 +271,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     # A card-less read that fails: git's own error text stays in Kazma's
     # log (it can quote what a file holds), the reader gets these.
+    # A save, patch or delete in Kazma's own install (safety/install_edits).
+    "ide.install_change_refused": {
+        "ar": "{path} جزء من تثبيت Kazma نفسه، فلا يغيّره المحرر. أجرِ التغيير في نسخة المطوّر الخاصة من المستودع ثم انشره. لم يتغيّر شيء.",
+        "en": "{path} is part of Kazma's own install, so the editor does not change it. Make the change in the developer's own checkout, then deploy it. Nothing was changed.",
+    },
+    "ide.install_change_chat_only": {
+        "ar": "{path} جزء من تثبيت Kazma نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، فلا يغيّره المحرر. اطلب التغيير في محادثة. لم يتغيّر شيء.",
+        "en": "{path} is part of Kazma's own install. Changes to it are approved only on their own card in a chat, so the editor does not change it. Ask for the change in a chat. Nothing was changed.",
+    },
     "ide.git_read_failed": {
         "ar": "لم يُكمل Git هذه القراءة (رمز الخروج {code}). التفاصيل في سجل Kazma.",
         "en": "Git could not complete this read (exit code {code}). The details are in Kazma's log.",

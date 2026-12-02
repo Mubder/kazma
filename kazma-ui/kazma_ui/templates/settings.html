@@ -319,10 +319,14 @@
                      render in the detail pane above. -->
                 <div x-show="hubTestResult && hubTestResult.type === 'provider' && hubTestResult.source !== 'card'" class="validation-result" style="margin-top:12px" x-cloak>
                     <template x-if="hubTestResult?.success">
-                        <span class="text-success">{{ t('settings.connected_latency') }} <span x-text="hubTestResult.latency_ms"></span>ms</span>
+                        <span class="text-success"><span x-show="hubTestResult.message_code" x-cloak translate="no" x-text="providerCheckSuccess(hubTestResult)"></span> {{ t('settings.connected_latency') }} <span x-text="hubTestResult.latency_ms"></span>ms</span>
                     </template>
                     <template x-if="hubTestResult && !hubTestResult.success">
-                        <span class="text-error"><span class="ki" aria-hidden="true" x-html="KazmaIcons.get('x')"></span> <span translate="no" x-text="hubTestResult.error"></span></span>
+                        <span class="text-error"><span class="ki" aria-hidden="true" x-html="KazmaIcons.get('x')"></span> <span translate="no" x-text="hubTestResult.error"></span>
+                            <button type="button" class="btn btn-secondary btn-sm" id="open-agent-platform"
+                                    x-show="hubTestResult.error_code === 'studio_use_agent'" x-cloak
+                                    @click="openAgentPlatformForm()">{{ t('settings.hub.open_agent_platform') }}</button>
+                        </span>
                     </template>
                 </div>
             </div>
@@ -1123,8 +1127,34 @@
                     </div>
                 </template>
 
+                <!-- Google Agent Platform: a key, a project and a location. The address is built. -->
+                <template x-if="hubEditingProvider.form === 'vertex_key'">
+                    <div class="provider-form-part">
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label for="vertex-key-api-key">{{ t('settings.api_key') }}</label>
+                            <div class="input-with-toggle">
+                                <input id="vertex-key-api-key" :type="hubShowProviderKey ? 'text' : 'password'" class="form-input" dir="ltr" x-model="hubEditingProvider.api_key" @input="hubProviderTested = false" :placeholder="hubEditingProvider._has_stored_key ? t('settings.hub.keep_key') : ''" autocomplete="off" spellcheck="false">
+                                <button class="btn btn-icon" type="button" @click="hubShowProviderKey = !hubShowProviderKey" :title="hubShowProviderKey ? t('settings.hub.hide') : t('settings.hub.show')" :aria-label="hubShowProviderKey ? t('settings.hub.hide') : t('settings.hub.show')" x-html="hubShowProviderKey ? KazmaIcons.get('eye-off') : KazmaIcons.get('eye')"></button>
+                            </div>
+                            <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px">{{ t('settings.masked_placeholder_hint') }}</div>
+                        </div>
+                        <div class="form-row" style="gap: 12px;">
+                            <div class="form-group" style="flex: 1;">
+                                <label for="vertex-key-project">{{ t('settings.setup.field_project_id') }}</label>
+                                <input id="vertex-key-project" type="text" class="form-input" dir="ltr" translate="no" x-model="hubEditingProvider.project_id" @input="hubProviderTested = false" placeholder="my-project-123" autocomplete="off" spellcheck="false">
+                            </div>
+                            <div class="form-group" style="flex: 1;">
+                                <label for="vertex-key-location">{{ t('settings.setup.field_location') }} <span class="setting-desc">{{ t('settings.setup.optional') }}</span></label>
+                                <input id="vertex-key-location" type="text" class="form-input" dir="ltr" translate="no" x-model="hubEditingProvider.location" @input="hubProviderTested = false" placeholder="global" autocomplete="off" spellcheck="false">
+                            </div>
+                        </div>
+                        <p class="setting-desc">{{ t('settings.hub.vertex_key_hint') }}</p>
+                        {% include "components/vertex_key_guide.html" %}
+                    </div>
+                </template>
+
                 <!-- Standard Provider Settings -->
-                <template x-if="hubEditingProvider.form !== 'google' && hubEditingProvider.form !== 'bedrock'">
+                <template x-if="hubEditingProvider.form !== 'google' && hubEditingProvider.form !== 'bedrock' && hubEditingProvider.form !== 'vertex_key'">
                     <div>
                         <div class="form-group" style="margin-bottom: 12px;">
                             <label for="provider-base-url" x-text="hubEditingProvider.form === 'azure' ? t('settings.hub.azure_endpoint') : t('settings.base_url')"></label>
@@ -1153,7 +1183,7 @@
                 <!-- Advanced (providers stages 2 and 4) -->
                 <details class="provider-advanced" style="margin-bottom: 12px;">
                     <summary>{{ t('settings.hub.advanced') }}</summary>
-                    <div class="form-group" x-show="hubEditingProvider.form !== 'google' && hubEditingProvider.form !== 'bedrock' && hubEditingProvider.form !== 'azure'" x-cloak>
+                    <div class="form-group" x-show="hubEditingProvider.form !== 'google' && hubEditingProvider.form !== 'bedrock' && hubEditingProvider.form !== 'azure' && hubEditingProvider.form !== 'vertex_key'" x-cloak>
                         <label style="display:flex;align-items:center;gap:8px">
                             <input type="checkbox" id="provider-url-as-typed" x-model="hubEditingProvider.url_as_typed" @change="hubProviderTested = false">
                             <span>{{ t('settings.hub.url_as_typed') }}</span>
@@ -1536,6 +1566,16 @@
                     </span>
                 </label>
                 <p style="font-size:0.8rem;color:var(--text-muted);margin:6px 0 0 0;">{{ t('settings.soul_requires_confirm_hint') }}</p>
+            </div>
+            <div class="form-group" style="margin-top:12px">
+                <label style="display:flex;align-items:center;gap:8px">
+                    <span>{{ t('settings.install_edits_allowed') }}</span>
+                    <span class="toggle">
+                        <input type="checkbox" x-model="safety.install_edits_allowed" aria-label="{{ t('settings.install_edits_allowed') }}">
+                        <span class="toggle-slider"></span>
+                    </span>
+                </label>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin:6px 0 0 0;">{{ t('settings.install_edits_allowed_hint') }}</p>
             </div>
             <div class="form-group" style="margin-top:12px">
                 <label for="f-safety-outbound-allowed-targets-join">{{ t('settings.outbound_allowed_targets') }}</label>

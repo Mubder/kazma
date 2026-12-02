@@ -27,6 +27,11 @@ The ladder, from the top:
 ``system_tool`` / ``agent_asserted`` / ``llm_inferred``
     A migration, an agent tool call the user did not ask for, the extractor's
     model pass.
+``outside_text``
+    A fact read from text the user handed over -- a fetched page, an attached
+    file, a forwarded message (``memory.outside_source``, the memory
+    poisoning fix, 2026-12-01). Never about the user: such a fact is not
+    filed at all. Recall tags it as read from outside text.
 
 A fact from the user (``user_explicit`` or ``user_stated``) is replaced only by
 the user's own words (:func:`may_overrule`), in its own turn too: the model
@@ -43,6 +48,7 @@ from kazma_core.memory.own_words import is_plain, own_words
 __all__ = [
     "AGENT_ASSERTED",
     "LLM_INFERRED",
+    "OUTSIDE_TEXT",
     "SYSTEM_TOOL",
     "USER_EXPLICIT",
     "USER_SOURCES",
@@ -58,6 +64,8 @@ USER_STATED = "user_stated"
 SYSTEM_TOOL = "system_tool"
 AGENT_ASSERTED = "agent_asserted"
 LLM_INFERRED = "llm_inferred"
+#: A fact read from text the user handed over (``memory.outside_source``).
+OUTSIDE_TEXT = "outside_text"
 
 #: Facts the user said: only the user's own words replace them.
 USER_SOURCES = frozenset({USER_EXPLICIT, USER_STATED})
@@ -100,7 +108,7 @@ def _holds(message: str, text: str) -> bool:
     return sum(1 for w in wanted if held(w)) / len(wanted) >= _HELD_SHARE
 
 
-def agent_write_source(text: str, latest_user_message: str | None) -> str:
+def agent_write_source(text: str, latest_user_message: str | None, *, read_outside: bool = False) -> str:
     """``user_explicit`` when the user's latest message asks to remember and
     holds the VALUE being stored; else ``agent_asserted``.
 
@@ -115,11 +123,17 @@ def agent_write_source(text: str, latest_user_message: str | None) -> str:
     statement (``own_words.is_plain``): a request to remember around a mail,
     a chat, a page's note or someone's words is ``user_stated`` at most (the
     third review of F1, item 2)."""
+    from kazma_core.memory.outside_source import holds_outside, users_words_hold
     from kazma_core.memory.remember_request import is_remember_request
 
     message = own_words(latest_user_message)
     if is_remember_request(message) and _holds(message, text):
         return USER_EXPLICIT if is_plain(latest_user_message) else USER_STATED
+    if (read_outside or holds_outside(latest_user_message)) and not users_words_hold(text, latest_user_message):
+        # The turn read outside text (*read_outside*: its state, by route;
+        # or a fence in the message) and the user's own words do not hold
+        # the value: it came from a page, a file, a mail or a forward.
+        return OUTSIDE_TEXT
     return AGENT_ASSERTED
 
 

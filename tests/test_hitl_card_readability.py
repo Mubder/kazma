@@ -138,6 +138,155 @@ def test_a_non_exec_tool_is_advised_but_not_alarmed():
     assert "Do NOT approve this from chat" not in out
 
 
+def _markup_blob(markup) -> str:
+    import json
+
+    return json.dumps(markup, default=str)
+
+
+def _has_approve_button(markup) -> bool:
+    blob = _markup_blob(markup)
+    return "hitl:approve" in blob or "hitl_approve" in blob
+
+
+def _fifty_logins() -> list[str]:
+    return [f"person{i:02d}login" for i in range(50)]
+
+
+@pytest.mark.parametrize("platform", ["telegram", "discord", "slack"])
+def test_a_clipped_follow_card_has_no_approving_chat_button(platform):
+    """A batch cuts the follow list at the multi-tool budget. Chat cannot approve it."""
+    from kazma_core.safety.github_follow import approval_text
+    from kazma_gateway.agent_handler import _build_approval_prompt
+
+    logins = _fifty_logins()
+    lines = approval_text("github_follow", {"users": logins})
+    assert lines and len(lines) > 600
+    payload = {
+        "type": "hitl_approval",
+        "tool": "2 tools",
+        "tools": [
+            {"name": "github_follow", "args": {"users": logins}, "login_lines": lines},
+            {"name": "file_write", "args": {"path": "notes/a.md", "content": "hi"}},
+        ],
+    }
+    prompt = _build_approval_prompt(payload, "t1", platform=platform)
+    assert "MORE CHARACTERS ARE NOT SHOWN" in prompt["text"]
+    assert "Do NOT approve this from chat" in prompt["text"]
+    assert "Open the web UI" in prompt["text"]
+    assert "command you cannot read" not in prompt["text"]
+    assert "hitl approve" not in prompt["text"]
+    assert "hitl deny" in prompt["text"]
+    assert prompt["markup"] is not None
+    assert not _has_approve_button(prompt["markup"])
+    assert "hitl:deny" in _markup_blob(prompt["markup"]) or "Deny" in _markup_blob(prompt["markup"])
+
+    short = {
+        "type": "hitl_approval",
+        "tool": "github_follow",
+        "args": {"users": ["octocat", "torvalds"]},
+    }
+    plain = _build_approval_prompt(short, "t1", platform=platform)
+    assert "MORE CHARACTERS ARE NOT SHOWN" not in plain["text"]
+    assert "hitl approve t1" in plain["text"]
+    assert _has_approve_button(plain["markup"])
+
+    other = _build_approval_prompt(
+        {"type": "hitl_approval", "tool": "shell_exec", "args": {"command": "x" * 9000}},
+        "t1",
+        platform=platform,
+    )
+    assert "Do NOT approve this from chat" in other["text"]
+    assert "command you cannot read" in other["text"]
+    assert "hitl approve t1" in other["text"]
+    assert _has_approve_button(other["markup"])
+
+    quiet = _build_approval_prompt(
+        {"type": "hitl_approval", "tool": "http_request", "args": {"body": "y" * 9000}},
+        "t1",
+        platform=platform,
+    )
+    assert "NOT SHOWN" in quiet["text"]
+    assert "Do NOT approve this from chat" not in quiet["text"]
+    assert "hitl approve t1" in quiet["text"]
+    assert _has_approve_button(quiet["markup"])
+
+
+class _ReachedDecision(BaseException):
+    """The chat resume reached the decision recorder. Not an Exception, so the
+    handler's resume error path does not swallow it."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["telegram", "discord", "slack"])
+async def test_a_clipped_follow_approval_is_refused_and_another_tool_is_not(monkeypatch, platform):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import kazma_core.spaces.scope as scope
+    from kazma_core.safety.github_follow import approval_text
+    from kazma_gateway.agent_handler import hitl
+    from kazma_gateway.gateway import IncomingMessage
+
+    async def _record(*_args, **_kwargs):
+        raise _ReachedDecision()
+
+    monkeypatch.setattr(hitl, "_decision_authorized", AsyncMock(return_value=(True, f"{platform}:1")))
+    monkeypatch.setattr(scope, "spaces_enforced", lambda: False)
+    monkeypatch.setattr("kazma_ui.hitl_decision.record_gate_decision", _record)
+
+    logins = _fifty_logins()
+    lines = approval_text("github_follow", {"users": logins})
+
+    async def _pending(payload):
+        async def _check(_graph, _config):
+            return payload
+        return _check
+
+    manager = SimpleNamespace(send=AsyncMock())
+    store = SimpleNamespace(get=AsyncMock(return_value=None))
+
+    async def _press(text: str, payload: dict):
+        monkeypatch.setattr(hitl, "_check_graph_interrupt", await _pending(payload))
+        msg = IncomingMessage(
+            platform, f"{platform}:1", text,
+            context_metadata={"thread_id": "tid", "chat_id": 42},
+        )
+        return await hitl._handle_hitl_resume_here(
+            msg, object(), {}, "tid", store, manager,
+        )
+
+    clipped = {
+        "tool": "2 tools",
+        "interrupt_id": "i1",
+        "tools": [
+            {"name": "github_follow", "args": {"users": logins}, "login_lines": lines},
+            {"name": "file_write", "args": {"path": "a.txt", "content": "hi"}},
+        ],
+    }
+    handled = await _press("/hitl approve tid", clipped)
+    assert handled is True
+    sent = manager.send.await_args.args[0].text
+    assert "Nothing was approved" in sent
+    assert "Open the web UI" in sent
+
+    manager.send.reset_mock()
+    with pytest.raises(_ReachedDecision):
+        await _press("/hitl approve tid", {
+            "tool": "github_follow",
+            "interrupt_id": "i1",
+            "args": {"users": ["octocat"]},
+            "login_lines": approval_text("github_follow", {"users": ["octocat"]}),
+        })
+
+    with pytest.raises(_ReachedDecision):
+        await _press("/hitl approve tid", {
+            "tool": "shell_exec",
+            "interrupt_id": "i1",
+            "args": {"command": "x" * 9000},
+        })
+
+
 def test_args_are_readable_not_a_python_repr():
     out = _format_args_for_approval("shell_exec", {"command": "echo hi"})
     assert '"command"' in out, "JSON, so a human can read nested args"

@@ -360,13 +360,15 @@ def _database_service_rows() -> list[tuple[str, str]]:
         from kazma_core.db.backend import get_database_url
 
         dsn = get_database_url() or ""
+        archive = wal_archive.archive_dir_for(rec)
         try:
             import psycopg
         except ImportError:
             problem = "could not be read (no Postgres driver)"
         else:
             try:
-                problem = wal_archive.archive_problem(wal_archive.archiver_status(dsn))
+                problem = wal_archive.archive_problem(
+                    wal_archive.archiver_status(dsn), archive_dir=archive)
             except (psycopg.Error, OSError, ValueError) as exc:
                 problem = f"could not be read ({type(exc).__name__})"
         out.append(_line(WARN if problem else OK,

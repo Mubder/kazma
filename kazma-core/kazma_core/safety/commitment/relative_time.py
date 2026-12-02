@@ -295,6 +295,43 @@ def _strip_tz_qualifier(text: str) -> str:
     return out
 
 
+# A belief object is only a date if it looks like one. dateutil parses bare
+# numbers: "31.22" (a RAM reading) and "5619785097518559" (a cloud uid) both
+# come back as real instants, and the CoPilot guard then counted them as
+# "stored dates" -- so every absolute or recurring booking was refused as
+# "not within 2 days of any stored date", naming a memory that is not a date
+# at all. 2026-12-01: the operator asked for a weekly report and could not
+# book it because memory held ram_total_gb = "31.22".
+_RE_MONTH_NAME = re.compile(
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b", re.IGNORECASE)
+_RE_NUMERIC_DATE = re.compile(
+    r"\s*(\d{1,4})\s*([-/.])\s*(\d{1,2})(?:\s*([-/.])\s*(\d{1,4}))?\s*")
+
+
+def _looks_like_a_date(text: str) -> bool:
+    """Whether *text* is plausibly a date, before handing it to dateutil.
+
+    A month name is enough ("Sep 1"). A numeric form needs plausible ranges,
+    and a dot-separated pair is not one: "31.22" is a measurement. Compact
+    eight-digit dates (20260914) are accepted; longer digit runs are ids.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if _RE_MONTH_NAME.search(raw):
+        return True
+    m = _RE_NUMERIC_DATE.fullmatch(raw)
+    if m:
+        if m.group(4) is not None:  # three components: 2026-09-14, 14.09.2026
+            return True
+        if m.group(2) == ".":       # "31.22" — not a date
+            return False
+        first, second = int(m.group(1)), int(m.group(3))
+        return (first <= 31 and 1 <= second <= 12) or (
+            first <= 12 and 1 <= second <= 31)
+    return bool(re.fullmatch(r"\d{8}", raw))
+
+
 def parse_belief_date(obj: str, *, default_year: int | None = None) -> datetime | None:
     """Leniently parse a belief object into a UTC datetime.
 
@@ -322,7 +359,11 @@ def parse_belief_date(obj: str, *, default_year: int | None = None) -> datetime 
         except ValueError:
             pass
 
-    # 2. dateutil (best effort — optional dep)
+    # 2. dateutil (best effort — optional dep). Gated on the text looking like
+    # a date: a belief object that is not a date must stay undated, or the
+    # guard below treats a RAM reading as a stored event date.
+    if not _looks_like_a_date(raw_clean):
+        return None
     try:
         from dateutil import parser as _du_parser  # type: ignore
 
@@ -547,27 +588,32 @@ def validate_timing_against_memory(
     # reason. An absolute date is a claim either way, so it keeps the
     # conservative default.
     scoped = list(memory_beliefs or [])
+    preds: set[str] = set()
     if user_text:
         try:
             preds = {p for p, _, _ in _match_events(user_text, scoped)}
         except Exception:  # pragma: no cover
             preds = set()
-        if preds:
-            scoped = [
-                b for b in scoped
-                if str(b.get("predicate") or "").strip().lower() in preds
-            ]
-        elif require_subject_match:
-            # A short offset ("10m", "in 2 hours") names no stored event.
-            # A long one is how a refused date was rewritten as minutes
-            # ("2660m") and skipped this guard. Past 24 hours, compare it
-            # with the beliefs anyway.
-            _short = timedelta(hours=24)
-            _delta = (
-                compact_relative_delta(timing) if request_at is not None else None
-            )
-            if _delta is None or _delta <= _short:
-                return ("no_memory", None)
+    if preds:
+        scoped = [
+            b for b in scoped
+            if str(b.get("predicate") or "").strip().lower() in preds
+        ]
+    elif require_subject_match:
+        # A short offset ("10m", "in 2 hours") names no stored event. A long
+        # one is how a refused date was rewritten as minutes ("2660m") and
+        # skipped this guard. Past 24 hours, compare it with the beliefs
+        # anyway.
+        #
+        # The exemption also covers a caller that passes no text at all (the
+        # recurrence path: "every mon at 09:00" names no subject, and the
+        # first occurrence is derived from the rule, not claimed for an event).
+        _short = timedelta(hours=24)
+        _delta = (
+            compact_relative_delta(timing) if request_at is not None else None
+        )
+        if _delta is None or _delta <= _short:
+            return ("no_memory", None)
 
     belief_dates: list[tuple[datetime, dict[str, Any]]] = []
     for b in scoped:

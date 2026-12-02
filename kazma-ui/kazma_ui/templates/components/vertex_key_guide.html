@@ -1,0 +1,14 @@
+{# The Agent Platform steps, one source for the edit form and the guided setup.
+   The sentences are the catalog's, and the docs page repeats them. #}
+<ol class="vertex-guide" style="margin:8px 0 8px 1.2rem;padding:0;line-height:1.45">
+    <li>{{ t('settings.hub.vertex_guide_1') }}
+        <a translate="no" dir="ltr" href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">console.cloud.google.com</a></li>
+    <li>{{ t('settings.hub.vertex_guide_2') }}
+        <a translate="no" dir="ltr" href="https://console.cloud.google.com/apis/library/aiplatform.googleapis.com" target="_blank" rel="noopener noreferrer">console.cloud.google.com/apis/library</a></li>
+    <li>{{ t('settings.hub.vertex_guide_3') }}
+        <a translate="no" dir="ltr" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">console.cloud.google.com/apis/credentials</a></li>
+    <li>{{ t('settings.hub.vertex_guide_4') }}</li>
+</ol>
+<p class="setting-desc">{{ t('settings.hub.vertex_guide_header') }}</p>
+<p class="setting-desc">{{ t('settings.hub.vertex_guide_studio') }}</p>
+<p class="setting-desc"><a href="https://kazma.ai{{ '/ar' if lang() == 'ar' else '' }}/docs/google-cloud-credits/">{{ t('settings.hub.vertex_guide_docs') }}</a></p>

@@ -305,17 +305,38 @@
   time), `noise` (two runs of one build: the answers that
   flip, `noise_dev.json`), `reading-sheet` and `model-read` (the answers
   read beside the judges, their disagreements first, labelled model-read:
-  `model_read.json`), `translate` and `parallel` (40 questions' 84 answer
-  conversations in Gulf Arabic and MSA, one store, each question asked in
-  its language). The data lives in a folder outside the repository (`--data`,
+  `model_read.json`), `translate` and `parallel` (the answerable,
+  non-preference questions of dev, 200 where dev has them; dev has fewer,
+  the shortfall is printed with each question left out, and the first 40
+  stay the set published on 21 Nov. Their answer conversations in Gulf
+  Arabic and MSA, one store; each question asked in English, in Gulf Arabic
+  and in MSA. A cached translation is not asked again. A part whose JSON does
+  not parse is translated one message at a time; a cut, refused or empty reply
+  leaves that session uncached, unless every attempt was the provider's content
+  filter (HTTP 400, read with `content_refusal`): that session is recorded as
+  refused, with the reason, and `parallel` leaves out each question that needs
+  it (the ids and the reason are printed and stored; the rest are measured on
+  real denominators; the page prints how many were left out and why). A session
+  missing for any other reason still refuses the run. `reading-check`
+  writes a sheet of each new question, English and both Arabic wordings,
+  outside the repository, and reads a reader's ok/wrong labels back into
+  `parallel.json` as counts named with who read them). The data lives
+  in a folder outside the repository (`--data`,
   checked by its SHA-256), read as untrusted and never committed; the
   result files (`retrieval.json`, `answers.json`, `parallel.json`) hold ids
   and scores only, and the benchmarks page prints them, refusing an
-  end-to-end run without its two baselines. Measured: answer shown 91.5 %;
+  end-to-end run without its two baselines and a parallel run that does
+  not count its unanswered questions (each rate names its denominator). A grown
+  parallel run says the plan's target (at least 95 % in each wording, the
+  wordings within 3 points) as met or not met for each wording and for the
+  spread. Measured: answer shown 91.5 %;
   answered 0.47 from the block, 0.77 read whole, 0.72 from the history cut
   to fit (440,000 characters; since 22 Nov `FULL_MAX_CHARS` is None, the
   reader's window holds the longest history, and the page names a cut run
-  "History cut to fit"), 0.94 oracle; Arabic 87.5 % against English 85.0 %. On dev (22 Nov) Kazma's
+  "History cut to fit"), 0.94 oracle; the parallel set, answer shown English
+  91.7 %, Gulf Arabic 89.5 % and MSA 85.6 % of 181 (one question left out by
+  the content filter; the plan's target, at least 95 % each and within 3
+  points, is not met). On dev (22 Nov) Kazma's
   recall shows the answer's round for 90.2 % and every answering
   conversation for 82.0 % (4.5 memories, 1,080 tokens median). The plain
   baselines are measured at its size too (`plain_scores`: whole rounds
@@ -432,6 +453,42 @@
   store lacking a step or left unfinished refuses the run),
   `tests/test_longmemeval_replay.py`, `tests/test_recall_room_by_rank.py`
   (the fault's EN and AR cases and its class), `tests/test_benchmarks_page.py`.
+- **Scale and speed, no model call** (2026-11-28, the memory plan's W8).
+  `scripts/memory_scale_speed.py` fills a private store with its own INSERT
+  (`episode_row` and the embedder's vector inline, batch-encoded, then
+  `extract_and_apply_beliefs_sync(private=True)`; no deep pass, no mirror,
+  passages off; not `write_episode`). `fill_s` and the 100x gate measure that
+  write cost. The store is 1, 10 and 100 times the episodes in
+  `tests/fixtures/memory_bench/live_lengths.json` (the count and the length
+  percentiles; the text is synthetic) and times `recall()` on a fixed English
+  and Arabic question set: p50, p95, paid model calls and tokens. Those token
+  counts stay 0 because recall runs `local_only` and the guard patches httpx
+  only. Each size gets its own embedder wrapper, so the question's local
+  embedding is counted for that size (one wrapper is served from recall's
+  question-vector cache after the first). One untimed recall per size is
+  `warmup_s`. `size` estimates a fill from a measured sample and `run` refuses
+  100x at two hours or over. A failed priority drop is reported as `not lowered`,
+  on `size` as on `run`. `scripts/longmemeval_bench.py size` counts
+  LongMemEval-M's rounds, tokens and distinct embed texts (one question at a
+  time; the file is not parsed whole) and estimates the embedding from a
+  length-stratified sample of those distinct non-empty texts, the same set
+  the estimate multiplies by. A repeated text is drawn once and an empty text
+  is not drawn. The sample's batches pad across length quartiles; a retrieve
+  run pads within near-equal lengths. It does not retrieve or answer. The
+  file stays outside the repository. On this machine it is
+  `G:\BenchData\longmemeval-2026-11-21`; the script takes `--data` and does
+  not default to that path. Timed runs, 29 Nov, below normal, are in the
+  plan's W8: 1x is inside the budget, 10x is over on p50 because the search
+  grows with the store, and 100x was not started. LongMemEval-M was sized
+  and not retrieved. Nothing is proposed to build. Gates:
+  `tests/test_memory_scale_speed.py` (sizes as
+  declared; a planted slow recall in p95, the same run without it as the
+  control; each size of a two-factor run embeds its questions, and one shared
+  wrapper leaves the second size at 0; `size` prints its priority, and a
+  report that prints the fill estimate without it is the control),
+  `tests/test_longmemeval_m_size.py` (a fixture; estimating from every round,
+  a sample drawn from every round rather than the distinct texts, and a
+  report that quotes the text, as the controls).
 - **Dataset v9: the facts under the names the product holds** (2026-11-26,
   the memory plan's W6, the framework audit's F-C (5)). v8 seeded the user's
   role as `job_title` and name as `name`, names no writer of the product keeps
@@ -532,3 +589,38 @@
   `tests/test_memory_real_use.py` (every kind of step in both languages, a
   suite missing one as the control; nothing of this machine's install in
   the server's environment; no reply text in a kept result).
+- **The outside benchmarks, published** (the memory plan's W9, 27-29 Nov).
+  `longmemeval_facts_pilot.py extract`, `longmemeval_written.py` and
+  `answer` take the report split (`--questions report` / `--split report`)
+  only with `--look "why"`, logged before any history is read
+  (`tests/test_longmemeval_report_looks.py`). A week the provider's content
+  filter refuses on every try is left unsummarized, as the product leaves a
+  week whose attempts ran out (`failed`), named in the steps
+  (`weeks_refused`) and on the answer row (`weeks_unsummarized`); an outage
+  still leaves the question unwritten. An answer file keeps one compact row
+  a question (`dump_result`). LoCoMo: `scripts/locomo_bench.py`, its
+  speakers' mapping in its docstring (a shared space of the two speakers and
+  an asker; Kazma's reply empty), scored against the original and the
+  audited answers, its data and the reader prompt read from the data folder,
+  never committed; `tests/test_locomo_bench.py` (the mapping through the real
+  write path, a personal space as the control). The page's W9 section
+  (`benchmarks_page._w9`) prints every number from its result file and says
+  what a run did not ask. Known harness flaw: a resumed LoCoMo conversation
+  is written again from its first message and rarely matches its kept
+  replies (fact ids differ), so a crash re-asks most of a conversation.
+  BEAM (`scripts/beam_bench.py`): each conversation is one personal space and
+  the user is the operator; each user message and the assistant reply after
+  it are one round, dated from the data's time anchors (midnight UTC; a
+  session with none starts a day after the previous one, rounds a minute
+  apart). Scored by BEAM's rubric judge, the mean of the points judged met,
+  for every ability; there is no whole-history column (the 1M tier does not
+  fit). `tests/test_beam_bench.py`. The page prints a tier's result when its
+  file exists (the tier, each ability's rate with its denominator,
+  unanswered questions, deep-pass failures, the CC BY-SA 4.0 attribution)
+  and refuses one that does not count unanswered questions or deep-pass
+  failures. GroupMemBench (`scripts/groupmembench_bench.py`): the Healthcare
+  domain is one shared space, a store a channel, merged for one recall
+  (`tests/test_groupmembench_bench.py`). GroupMemBench and BEAM's 1M tier
+  have no result file. The page prints `W9_UNMEASURED` (the generator's
+  constants) for each missing file and drops that line when the file is
+  committed. It does not say the 1M tier is still running.

@@ -254,11 +254,11 @@ Every sign-in above, and GitHub's below, is one attempt: it lives ten minutes, b
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| GET | `/api/github/oauth/status` | Session | Whether the OAuth app is configured, connected, and whether any token is usable |
+| GET | `/api/github/oauth/status` | Session | Whether the OAuth app is configured and connected, whether any token is usable, and `source` (`oauth`, `pat`, `app`, `environment`, or empty). The token itself is not in the answer |
 | POST | `/api/github/oauth/start` | Session (same origin) | Start a GitHub sign-in: answers `{ok, authorize_url}` for the page to open in the same tab and sets the binding cookie. Body `{"return_to": "/workspace"}`: the page to come back to (a path on this server). 503 `not_configured` (with `setup_url`) without an OAuth app; 409 `sign_in_from_callback_origin` when the page is on another origin than the callback |
 | GET | `/api/github/oauth/callback` | Open (OAuth) | Takes the attempt, exchanges the code and sends the browser back to `return_to` with `github_oauth=ok`, or `github_oauth=error&github_oauth_reason=<code>` (the refusals above, `denied`, `no_code`, `exchange_failed`) |
 | GET | `/api/github/oauth/setup` | Session | How to create the GitHub OAuth app, for an install that has none |
-| POST | `/api/github/oauth/revoke` | Session | Disconnect: clears the OAuth token, the token and the GitHub App credentials |
+| POST | `/api/github/oauth/revoke` | Session | Disconnect: clears the OAuth token, the saved token and the GitHub App's saved credentials. Answers `remaining_source` (`environment`, `app`, or empty) and `has_token` true when one of those is still used |
 
 ## X publisher
 

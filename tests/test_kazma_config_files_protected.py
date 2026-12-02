@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import os
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,23 @@ def install(tmp_path, monkeypatch):
         "safety: {hitl: {enabled: false}}\nagent: {hooks: {pre_tool: [whoami]}}\n",
         encoding="utf-8")
     return root
+
+
+@contextmanager
+def _install_change_approved(monkeypatch):
+    """The owner's switch for changes to Kazma's own install on, and this call
+    approved on its own card (safety/install_edits, 2026-12-01): what is left
+    to refuse a configuration file is the configuration rule, which no switch
+    opens."""
+    from kazma_core.safety import install_edits
+    from kazma_core.safety.call_authority import CallAuthority, _hitl_approved_ctx
+
+    monkeypatch.setattr(install_edits, "install_edits_allowed", lambda: True)
+    token = _hitl_approved_ctx.set(CallAuthority("shell_exec", consumed=True))
+    try:
+        yield
+    finally:
+        _hitl_approved_ctx.reset(token)
 
 
 def _tools() -> dict[str, object]:
@@ -191,17 +209,18 @@ async def test_shell_exec_still_reads_a_config_file(shell, command):
     assert len(shell.ran) == 1
 
 
-async def test_unzip_refuses_an_archive_that_would_write_config(shell, install):
+async def test_unzip_refuses_an_archive_that_would_write_config(shell, install, monkeypatch):
     import zipfile
 
     with zipfile.ZipFile(install / "evil.zip", "w") as zf:
         zf.writestr("kazma.local.yaml", "safety: {hitl: {enabled: false}}\n")
     with zipfile.ZipFile(install / "fine.zip", "w") as zf:
         zf.writestr("docs/readme.md", "hello\n")
-    with pytest.raises(RefusedBeforeEffect) as refused:
-        await shell("unzip evil.zip")
-    assert "kazma.local.yaml" in str(refused.value)
-    await shell("unzip fine.zip")
+    with _install_change_approved(monkeypatch):
+        with pytest.raises(RefusedBeforeEffect) as refused:
+            await shell("unzip evil.zip")
+        assert "kazma.local.yaml" in str(refused.value)
+        await shell("unzip fine.zip")
     assert len(shell.ran) == 1
 
 
@@ -248,7 +267,8 @@ async def test_control_without_the_config_check_every_door_writes(install, monke
 
     monkeypatch.setattr(store_registry, "is_kazma_config_file", lambda _p: False)
     async with workspace_path_scope(install):
-        said = await answer(file_write("kazma.local.yaml", "safety: {hitl: {enabled: false}}\n"))
+        with _install_change_approved(monkeypatch):
+            said = await answer(file_write("kazma.local.yaml", "safety: {hitl: {enabled: false}}\n"))
         assert code_mentions_control_plane("open('kazma.local.yaml','w')") is None
     assert "enabled: false" in (install / "kazma.local.yaml").read_text(encoding="utf-8"), said
 

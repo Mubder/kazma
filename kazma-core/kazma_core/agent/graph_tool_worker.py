@@ -27,6 +27,15 @@ from kazma_core.summarizer import _normalize_msg
 
 logger = logging.getLogger(__name__)
 
+#: Why a call after outside-sourced memory was refused where no person can be
+#: asked (a gate that is off, a voice or child graph): the memory poisoning
+#: fix's rule, not a tool that always asks.
+_TAINTED_NO_GATE = (
+    "Tool '{tool}' was DENIED, not executed: memory recalled in this turn quotes a page, a file or a message "
+    "someone shared, so every action needs a person's approval, and none can be asked here. Tell the user "
+    "what you would do and let them ask for it in their own words."
+)
+
 
 def _record_terminal(decision: str) -> None:
     """Count one terminal commitment outcome. Never raises; never silent.
@@ -1017,10 +1026,29 @@ async def tool_worker_node(
         # A fetch after outside text asks when the user's message and this
         # turn's search results named neither its host
         # (safety.outside_text_fetch). Keyed by call id: the card names it.
-        from kazma_core.safety.outside_text_fetch import OutsideText, fetch_needs_card, turn_scope
+        from kazma_core.safety.outside_text_fetch import (
+            OutsideText,
+            fetch_needs_card,
+            memory_taint_asks,
+            turn_scope,
+        )
 
         _seen = OutsideText.from_state(state.get("outside_text"))
         _user_text = _last_user_text(state)
+        # After outside-sourced memory (a recalled page, file or forward),
+        # every call with an effect asks on the human's channel, YOLO and
+        # standing grants included, one time only (the memory poisoning fix,
+        # 2026-12-01): handled as an always-ask call below.
+        _tainted: set[str] = {
+            str(tc.get("id") or "") for tc in pending
+            if memory_taint_asks(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
+        }
+
+        def _always_asks(tc: PendingToolCall) -> bool:
+            from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS
+
+            return tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
+
         # What this step's calls were written after: a task a call starts
         # (a sub-agent, a swarm task, a scheduled task) carries it.
         _turn_seen = _seen.copy()
@@ -1041,7 +1069,7 @@ async def tool_worker_node(
             # The approval floor and the tool grants are settings reads (audit 2026-10-26 AUD-111).
             _needs_card = await asyncio.to_thread(_split)
             for tc, (_card, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
-                if _card or _tc_is_git_write(tc):
+                if _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
                     danger_tools.append(tc)
                 elif _host and not _host_by:
                     danger_tools.append(tc)
@@ -1058,10 +1086,8 @@ async def tool_worker_node(
                             _by,
                         )
         else:
-            from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
-
             for tc in pending:
-                if tc["name"] in ALWAYS_HITL_TOOLS or _tc_is_git_write(tc):
+                if _always_asks(tc):
                     danger_tools.append(tc)
                 else:
                     safe_tools.append(tc)
@@ -1181,11 +1207,14 @@ async def tool_worker_node(
                     uncertain_effect = not is_read_only(tc["name"])
                 if uncertain_effect:
                     state["turn_failed"] = True
-                    state["error_message"] = (
-                        f"⚠️ {tc['name']}: {exc}" if isinstance(exc, EffectUncertain) else
-                        f"⚠️ Tool '{tc['name']}' timed out. Its effects are unknown; "
-                        "verify the target before starting new work. The call must not be repeated."
-                    )
+                    if isinstance(exc, EffectUncertain):
+                        state["error_message"] = f"⚠️ {tc['name']}: {exc}"
+                    else:
+                        from kazma_core.agent.effect_journal import unknown_effect_note
+
+                        state["error_message"] = (
+                            f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
+                        )
                     logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], state["error_message"])
                 else:
                     logger.error(
@@ -1373,6 +1402,8 @@ async def tool_worker_node(
                     tool_call_id=str(tc.get("id") or ""),
                     name=tc["name"],
                     content=(
+                        _TAINTED_NO_GATE.format(tool=tc["name"])
+                        if str(tc.get("id") or "") in _tainted else
                         f"Tool '{tc['name']}' always requires explicit human "
                         "approval, but the HITL approval gate is disabled on "
                         "this graph — the call was DENIED, not executed. "
@@ -1385,14 +1416,16 @@ async def tool_worker_node(
             danger_tools = []
 
         if danger_tools:
-            tools_payload = [
-                {
-                    "id": tc.get("id"),
-                    "name": tc["name"],
-                    "args": tc.get("arguments") or {},
-                }
-                for tc in danger_tools
-            ]
+            from kazma_core.safety.github_follow import approval_text
+
+            tools_payload = []
+            for tc in danger_tools:
+                _args = tc.get("arguments") or {}
+                item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
+                _lines = approval_text(str(tc.get("name") or ""), _args)
+                if _lines:
+                    item["login_lines"] = _lines
+                tools_payload.append(item)
             if len(danger_tools) == 1:
                 tc0 = danger_tools[0]
                 message = await asyncio.to_thread(  # the card's notes read settings (audit 2026-10-26 AUD-111)
@@ -1442,7 +1475,8 @@ async def tool_worker_node(
             from kazma_core.safety.yolo import yolo_allowed as _yolo_allowed
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS_HITL
 
-            _batch_always = any(tc["name"] in _ALWAYS_HITL for tc in danger_tools)
+            _batch_always = any(tc["name"] in _ALWAYS_HITL or str(tc.get("id") or "") in _tainted
+                                for tc in danger_tools)
             try:
                 from kazma_core.tools.code_exec import jail_note_for_tool as _jail_note
 
@@ -1548,6 +1582,9 @@ async def tool_worker_node(
                 _host = _outside_hosts.get(str(_tc.get("id") or ""))
                 if _host:
                     _card_notes.append({"code": "outside_fetch", "host": _host, "tool": _tc["name"]})
+                if str(_tc.get("id") or "") in _tainted and not any(
+                        n.get("code") == "outside_memory" for n in _card_notes):
+                    _card_notes.append({"code": "outside_memory"})
                 _git_note = await git_card_note(str(_tc.get("name") or ""), _tc.get("arguments") or {})
                 if _git_note:
                     _card_notes.append(_git_note)
@@ -1570,6 +1607,13 @@ async def tool_worker_node(
                 # wherever YOLO is off for the install.
                 "always_ask": bool(_batch_always),
             }
+            _login_lines = ""
+            for _item in tools_payload:
+                if _item.get("name") == primary_tool and isinstance(_item.get("login_lines"), str):
+                    _login_lines = _item["login_lines"]
+                    break
+            if _login_lines:
+                approval_input["login_lines"] = _login_lines
             # Who answers it, once Spaces is enforced (S2-05): the card goes
             # to its asker -- or the admin, or the asker's approvers -- and
             # nobody else answers it (spaces.approvals).
@@ -1582,13 +1626,7 @@ async def tool_worker_node(
             from kazma_core.safety.yolo import is_yolo_active
 
             current_thread = get_current_thread_id() or state.get("thread_id") or ""
-            from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
-
-            _always = [
-                tc
-                for tc in danger_tools
-                if tc["name"] in ALWAYS_HITL_TOOLS or _tc_is_git_write(tc)
-            ]
+            _always = [tc for tc in danger_tools if _always_asks(tc)]
             if current_thread and not _always and await asyncio.to_thread(is_yolo_active, str(current_thread)):
                 for tc in danger_tools:
                     note_ran_without_asking(tc["name"], str(current_thread), BY_YOLO)

@@ -3681,6 +3681,8 @@
     x_delete_post: [['hitl_public_x_delete_post', 'Delete a post from X — can’t be undone'], ['hitl_public_x_delete_post_btn', 'Delete post']],
     x_cancel_scheduled_post: [['hitl_public_x_cancel_scheduled_post', 'Cancel a scheduled X post'], ['hitl_public_x_cancel_scheduled_post_btn', 'Cancel scheduled post']],
     x_api_act: [['hitl_public_x_api_act', 'Act on X with your account — others may see it'], ['hitl_public_x_api_act_btn', 'Run on X']],
+    github_follow: [['hitl_public_github_follow', 'Follow these GitHub users — others may see it'], ['hitl_public_github_follow_btn', 'Follow']],
+    github_unfollow: [['hitl_public_github_unfollow', 'Unfollow these GitHub users — others may see it'], ['hitl_public_github_unfollow_btn', 'Unfollow']],
   };
 
   // The public action a card asks about: its labels, or null.
@@ -4317,6 +4319,9 @@
       value = String(note.host || '');
       text = tiFmt('hitl_note_outside_fetch',
         'This address came from text Kazma read, not from you or a search result: {host}', { host: mark });
+    } else if (note.code === 'outside_memory') {
+      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_outside_memory',
+        "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.", {})) + '</p>';
     } else if (note.code === 'git_programs') {
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',
@@ -6147,10 +6152,11 @@
     if (tools.length > 1) {
       toolsHtml = '<ul class="hitl-tools-list" style="margin:6px 0;padding-left:18px;font-size:0.8rem;">' +
         tools.map(function(t) {
-          return '<li><code>' + escapeHtml(t.name || '') + '</code> ' +
-            '<span style="color:var(--text-muted);">' +
-            escapeHtml(truncateStr(JSON.stringify(t.args || {}), 120)) +
-            '</span></li>';
+          var listed = (t && typeof t.login_lines === 'string' && t.login_lines) ? t.login_lines : '';
+          var shown = listed
+            ? '<pre>' + escapeHtml(listed) + '</pre>'
+            : '<span style="color:var(--text-muted);">' + escapeHtml(truncateStr(JSON.stringify((t && t.args) || {}), 120)) + '</span>';
+          return '<li><code>' + escapeHtml((t && t.name) || '') + '</code> ' + shown + '</li>';
         }).join('') + '</ul>';
     }
 
@@ -6229,7 +6235,7 @@
         (publicAction ? proposalHtml : '') +
         '<p><strong>' + escapeHtml(ti('hitl_tool_label', 'Tool:')) + '</strong> <code>' + escapeHtml(data.tool || '') + '</code></p>' +
         (tools.length <= 1
-          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args) + '</div>'
+          ? '<p><strong>' + escapeHtml(ti('hitl_args_label', 'Args:')) + '</strong></p><div class="hitl-approval-args">' + renderApprovalArgsHtml(data.tool, data.args, data.login_lines) + '</div>'
           : toolsHtml) +
         (publicAction ? '' : proposalHtml) +
         (data.jail_note
@@ -6411,6 +6417,24 @@
         });
       }).then(function(res) {
         var acceptedView = _applyApproveView(res.body, ovIid);
+        if (res.status === 409 && res.body && res.body.reason === 'chat_gone') {
+          // The chat went away before the answer was carried out
+          // (chat_runs_end.begin_drive): nothing ran. Say so in the page's
+          // words, and the card is settled, not an error.
+          var goneText = String(res.body.error || window.kazmaT('chat.decision_chat_gone',
+            'This chat is no longer available, so your answer was not carried out and nothing was run.'));
+          try {
+            if (typeof window.showToast === 'function') window.showToast(goneText, 'warning', 8000);
+          } catch (eGone) { /* the notice must never break the card */ }
+          applyTurnEvent({
+            type: 'hitl', state: 'settled', tool: data.tool || '',
+            interrupt_id: (res.body && res.body.interrupt_id) || data.interrupt_id || '',
+            payload: data, view: acceptedView || ovView,
+            turn_id: _liveTurnId, source: 'approve-409',
+          });
+          _awaitingApproval = false;
+          return;
+        }
         if (res.status === 409) {
           var running409 = !!(res.body && (res.body.running
             || res.body.hitl_state === 'inflight'
@@ -7919,7 +7943,14 @@
     return out.join('\n');
   }
 
-  function renderApprovalArgsHtml(tool, args) {
+  function receivedLoginLines(loginLines) {
+    if (typeof loginLines !== 'string' || !loginLines) return null;
+    return loginLines;
+  }
+
+  function renderApprovalArgsHtml(tool, args, loginLines) {
+    var listed = receivedLoginLines(loginLines);
+    if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var preview = formatPatchPreview(tool, args);
     if (preview == null) {
       return '<pre>' + escapeHtml(formatApprovalArgs(tool, args)) + '</pre>';

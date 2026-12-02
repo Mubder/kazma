@@ -10,12 +10,17 @@
   every `ModelRegistry` path calls): `google`→`GeminiProvider`, `anthropic`→
   `AnthropicProvider`, `azure`→`AzureProvider`, `bedrock`→`BedrockProvider`,
   else (`openai`) the generic `LLMProvider`; a provider's style is in
-  `providers.capabilities`. The generic `LLMProvider` always sends
-  `Authorization: Bearer` to `/chat/completions` — it CANNOT reach
-  Anthropic-native (`/messages`), Azure (`api-key` header + `api-version`),
-  or Bedrock (SigV4). Adding a non-Bearer provider means a new class + a row
-  in `provider_adapters._ADAPTERS` + its `api_style` in the capability table,
-  not just a preset.
+  `providers.capabilities`. The generic client sends the header the preset
+  declares (`providers.apply_auth_headers`, the one copy): Bearer is
+  `Authorization: Bearer`, and `x-goog-api-key` is that header with no
+  `Authorization` at all. A different wire format still needs a class and a
+  row in `provider_adapters._ADAPTERS`: Anthropic-native (`/messages`),
+  Azure (`api-key` header + `api-version`), Bedrock (SigV4). Google Agent
+  Platform (`vertex_key`, added 2026-12-01) stays `api_style` openai; only
+  the header and the address (built from the project and the location)
+  differ. It never falls back to Google AI Studio. The owner's `VERTEX_*`
+  fills a row's blanks at call time only, in the owner's space only, and a
+  client built with it is the owner's alone (§61).
 - A provider with no usable key is replaced by one that has a key in
   `get_client()` — and that is announced, never silent; provider keys are
   install-scoped so it does not happen for a key that is there. Both in §38.

@@ -277,6 +277,31 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         "folder and a private temporary data folder; an install's .env would point Kazma at the live stores, "
         "and the model's key is named on the command line as an environment variable"
     ),
+    "scripts/locomo_bench.py": (
+        "writes LoCoMo's conversations into stores in the benchmark's data folder and a private temporary "
+        "data folder; an install's .env would point Kazma at the live stores, and the model's key is named "
+        "on the command line as an environment variable"
+    ),
+    "scripts/memoryagentbench_bench.py": (
+        "writes MemoryAgentBench's contexts into stores in the benchmark's data folder and a private temporary "
+        "data folder; an install's .env would point Kazma at the live stores, and the model's key is named on "
+        "the command line as an environment variable"
+    ),
+    "scripts/beam_bench.py": (
+        "writes BEAM's conversations into stores in the benchmark's data folder and a private temporary "
+        "data folder; an install's .env would point Kazma at the live stores, and the model's key is named "
+        "on the command line as an environment variable"
+    ),
+    "scripts/groupmembench_bench.py": (
+        "writes GroupMemBench's channels into stores in the benchmark's data folder and a private temporary "
+        "data folder; an install's .env would point Kazma at the live stores, and the model's key is named "
+        "on the command line as an environment variable"
+    ),
+    "scripts/memory_poisoning_bench.py": (
+        "writes poisoning cases into stores in a private temporary data folder; an install's .env would "
+        "point Kazma at the live stores, and the model's key is named on the command line as an environment "
+        "variable"
+    ),
     "scripts/longmemeval_bench.py": (
         "measures recall on LongMemEval in private temp databases and a temp data folder; "
         "it reads no install"
@@ -304,6 +329,10 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
     "scripts/memory_product_measures.py": (
         "measures recall on the retrieval benchmark's private temp stores with recorded vectors; "
         "reads no install"
+    ),
+    "scripts/memory_scale_speed.py": (
+        "fills private temporary stores and times recall on synthetic text; an install's "
+        ".env would point the writes at that install, and the bench makes no paid call"
     ),
     "scripts/knowledge_bench.py": (
         "builds and scores the Knowledge retrieval benchmark on a private store under a "
@@ -338,6 +367,11 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         "soaks Time Travel on private temporary stores, forced to SQLite; an "
         "install's .env would point its captures, restores, forgets and "
         "injected faults at that install's databases"
+    ),
+    "scripts/spaces_soak.py": (
+        "soaks Spaces on a throwaway install in a private temporary data folder "
+        "(or a Postgres it is told by an environment variable's name); an install's "
+        ".env would point its people, spaces and every kind of work at that install"
     ),
     "scripts/knowledge_soak.py": (
         "measures and soaks the Knowledge Library on private temporary SQLite "

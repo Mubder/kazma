@@ -168,8 +168,11 @@ def extract_turn_texts(messages: list[dict[str, Any]]) -> tuple[str, str]:
     that way are still reproduced by ``memory.rehydrate`` (its own copy of
     the old rule). Messages may be dicts or LangChain messages.
     """
+    from kazma_core.agent.steer import is_steer_note, steer_words
+
     user = ""
     assistant = ""
+    steers: list[str] = []
     for m in reversed(messages or []):
         m = _message(m)
         role = m.get("role")
@@ -177,10 +180,17 @@ def extract_turn_texts(messages: list[dict[str, Any]]) -> tuple[str, str]:
         if not content:
             continue
         if role == "user":
+            if is_steer_note(content):
+                # Added mid-turn: the turn's question is the one it steers,
+                # and the steer's own words go with it (never its framing).
+                steers.insert(0, steer_words(content))
+                continue
             user = content
             break
         if role == "assistant" and not assistant:
             assistant = content
+    if steers:
+        user = (chr(10) * 2).join(part for part in (user, *steers) if part)
     return user, assistant
 
 
@@ -236,6 +246,8 @@ def remember_turn(values: dict[str, Any] | None, *, thread_id: str = "") -> bool
         _remembered[key] = None
         while len(_remembered) > _REMEMBERED_MAX:
             _remembered.popitem(last=False)
+    from kazma_core.memory.outside_source import turn_sources
+
     _schedule_post_turn_memory(
         messages,
         session_id=session or None,
@@ -243,6 +255,9 @@ def remember_turn(values: dict[str, Any] | None, *, thread_id: str = "") -> bool
         tenant_id=space_of_record(post.get("tenant_id")),
         # Who asked (Spaces S1-11): in a shared space "I" is that member.
         said_by=str(post.get("said_by") or "") or None,
+        # What the turn read from outside, by route (the memory poisoning
+        # fix): stamped on its episode, so its facts and its recall know.
+        outside=turn_sources(messages, values.get("outside_text")),
     )
     return True
 
@@ -254,6 +269,7 @@ def _schedule_post_turn_memory(
     turn: int | None = None,
     tenant_id: str | None = None,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> None:
     """Run the V2 post-turn memory pipeline in a dedicated thread.
 
@@ -300,7 +316,7 @@ def _schedule_post_turn_memory(
         done = False
         try:
             done = _run_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id, at=at,
-                                    said_by=said_by)
+                                    said_by=said_by, outside=outside)
         finally:
             _v2_extract_sem.release()
             if not done:
@@ -308,7 +324,7 @@ def _schedule_post_turn_memory(
                 # (Memory audit M12) -- it used to wait for turn reconcile, and
                 # the turn's facts were never extracted.
                 _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                                   why="the memory write failed", at=at, said_by=said_by)
+                                   why="the memory write failed", at=at, said_by=said_by, outside=outside)
 
     # A full pool, or a thread that will not start, sends the turn to the
     # durable queue: the memory worker runs the same pipeline later, with
@@ -316,7 +332,7 @@ def _schedule_post_turn_memory(
     # extracted, and only turn reconcile brought the episode back (Stage 2, W2).
     if not _v2_extract_sem.acquire(blocking=False):
         _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                           why="extraction pool full", said_by=said_by)
+                           why="extraction pool full", said_by=said_by, outside=outside)
         return
     try:
         t = threading.Thread(target=_run_v2_bounded, daemon=True, name="kazma-v2-extract")
@@ -326,7 +342,7 @@ def _schedule_post_turn_memory(
         logger.warning("[post_turn] could not start V2 thread: %s", exc, exc_info=True)
         _metric_fail("thread", exc)
         _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                           why="no thread", said_by=said_by)
+                           why="no thread", said_by=said_by, outside=outside)
 
 
 def _defer_turn_memory(
@@ -338,6 +354,7 @@ def _defer_turn_memory(
     why: str,
     at: float | None = None,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> None:
     """Hand one turn to the durable queue (``post_turn_memory``)."""
     from kazma_core.memory.limits import episode_text
@@ -358,6 +375,8 @@ def _defer_turn_memory(
             "tenant_id": tenant_id,
             "at": time.time() if at is None else float(at),
             "said_by": said_by,
+            # The turn's outside sources: the queue keeps only its two texts.
+            "outside": list(outside or []),
         },
     )
     if task_id:
@@ -391,6 +410,7 @@ def run_deferred_turn_memory(payload: dict[str, Any]) -> bool:
         # Absent in a task queued before Spaces S1-11: no speaker, so in a
         # shared space the turn is remembered and no first-person fact filed.
         said_by=str(payload.get("said_by") or "") or None,
+        outside=[str(k) for k in (payload.get("outside") or []) if str(k)],
     )
 
 
@@ -402,8 +422,12 @@ def _run_turn_memory(
     tenant_id: str | None = None,
     at: float | None = None,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> bool:
     """Synchronous V2 mirror + heuristic belief extraction for one turn.
+
+    *outside*: the kinds of outside text the turn read
+    (``outside_source.turn_sources``), stamped on its episode.
 
     *at* is when the turn happened (default: now). The episode is stamped
     with it and the facts are stated at it, so a turn run late -- from the
@@ -447,7 +471,7 @@ def _run_turn_memory(
     written: str | None = None
     try:
         written = _mirror_turn_to_v2(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                                     created_at=at, said_by=said_by)
+                                     created_at=at, said_by=said_by, outside=outside)
     except Exception as exc:
         logger.warning("[post_turn] V2 mirror failed: %s", exc, exc_info=True)
         _metric_fail("mirror", exc)
@@ -455,7 +479,7 @@ def _run_turn_memory(
     # ── Stage 1: sync heuristic extraction ───────────────────────
     try:
         _v2_extract_sync(messages, session_id=session_id, turn=turn, tenant_id=tenant_id, now=at,
-                         said_by=said_by)
+                         said_by=said_by, outside=outside)
     except Exception as exc:
         logger.warning("[post_turn] V2 heuristic extraction failed: %s", exc, exc_info=True)
         _metric_fail("extract", exc)
@@ -518,9 +542,8 @@ def promote_working_memory(session_id: str | None, *, tenant_id: str | None = No
     import sqlite3
 
     from kazma_core.memory.schema_v2 import ensure_primary_schema
-    from kazma_core.paths import primary_memory_db
-
     from kazma_core.memory.state_backend import remirror_episodes
+    from kazma_core.paths import primary_memory_db
 
     conn = sqlite3.connect(primary_memory_db(), check_same_thread=False)
     apply_sqlite_pragmas(conn)
@@ -553,6 +576,7 @@ def _mirror_turn_to_v2(
     tenant_id: str | None = None,
     created_at: float | None = None,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> str | None:
     """Best-effort mirror of the just-finished turn into the V2 schema.
 
@@ -579,13 +603,23 @@ def _mirror_turn_to_v2(
         assistant_text=assistant_text,
         tenant_id=tenant_id,
         created_at=created_at,
-        metadata=episode_metadata(tenant_id, said_by),
+        metadata=_stamped(episode_metadata(tenant_id, said_by), outside),
     )
     if status == "failed":
         # Not remembered: the caller counts it and the queue retries the turn
         # (Memory audit M12 -- the None was ignored and the turn counted "ok").
         raise EpisodeWriteFailed(f"episode of turn {turn} of {session_id} was not written")
     return eid if status == "written" else None
+
+
+def _stamped(metadata: dict[str, Any] | None, outside: list[str] | None) -> dict[str, Any]:
+    """*metadata* with the turn's outside sources (``outside_source.STAMP_KEY``)."""
+    from kazma_core.memory.outside_source import STAMP_KEY
+
+    meta = dict(metadata or {})
+    if outside:
+        meta[STAMP_KEY] = sorted({str(k) for k in outside if str(k)})
+    return meta
 
 
 def _v2_extract_sync(
@@ -596,6 +630,7 @@ def _v2_extract_sync(
     tenant_id: str,
     now: float | None = None,
     said_by: str | None = None,
+    outside: list[str] | None = None,
 ) -> None:
     """SYNC heuristic belief extraction (runs in the V2 thread).
 
@@ -612,11 +647,10 @@ def _v2_extract_sync(
     """
     import sqlite3
 
+    from kazma_core.memory.belief_extractor import extract_and_apply_beliefs_sync
     from kazma_core.memory.config import read_memory_cfg
     from kazma_core.memory.schema_v2 import ensure_ops_schema, ensure_primary_schema
     from kazma_core.paths import memory_ops_db, primary_memory_db
-
-    from kazma_core.memory.belief_extractor import extract_and_apply_beliefs_sync
 
     user_text, assistant_text = extract_turn_texts(messages)
     if not user_text or user_text.strip().startswith("/"):
@@ -666,6 +700,7 @@ def _v2_extract_sync(
             cfg=cfg,
             now=now,
             said_by=said_by,
+            outside=outside,
         )
         if stats.get("applied"):
             logger.info(

@@ -5,7 +5,9 @@ Used by the ``github`` router (``/api/github/*``) and the
 ``git_github_manager`` native skill so they share one token-resolution
 path and one set of rate-limit/error handling.
 
-Token resolution order, in the space the work is bound to:
+Token resolution order (:func:`_token_and_source`, the only copy;
+:func:`get_github_token` and :func:`github_token_source` each take one half
+of its answer), in the space the work is bound to:
     1. ``ConfigStore`` key ``connectors.github.oauth_token`` (OAuth flow)
     2. ``ConfigStore`` key ``connectors.github.token`` (legacy PAT)
     3. The GitHub App's installation token
@@ -43,6 +45,7 @@ __all__ = [
     "get_active_cwd",
     "get_github_token",
     "github_key",
+    "github_token_source",
     "in_the_owners_space",
     "get_oauth_client_id",
     "get_oauth_client_secret",
@@ -114,40 +117,91 @@ def in_the_owners_space() -> bool:
     return connected_space() == OWNER_SPACE_ID
 
 
-def get_github_token() -> str:
-    """Return the GitHub token of the space this work is bound to (OAuth →
-    PAT → GitHub App → env; the App and the environment the owner's space's
-    only). Empty if unset."""
-    oauth_key, pat_key = github_key("connectors.github.oauth_token"), github_key("connectors.github.token")
-    try:
-        from kazma_core.config_store import get_config_store
+def _saved(key: str) -> str:
+    """The settings value of *key* (already the space's), or empty."""
+    from kazma_core.config_store import get_config_store
 
-        store = get_config_store()
-        # OAuth token (from the OAuth flow) takes precedence.
-        oauth = store.get(oauth_key, "")
-        if oauth:
-            return oauth
-        token = store.get(pat_key, "")
-        if token:
-            return token
-    except Exception:
-        logger.debug("[github] ConfigStore token lookup failed", exc_info=True)
+    return get_config_store().get(key, "") or ""
+
+
+def _app_token() -> str:
+    """The install's GitHub App token, the owner's space only.
+
+    Empty when this space is not the owner's, when no App is configured, or
+    when the lookup failed: the environment is the next source.
+    """
     if not in_the_owners_space():
         return ""
-
-    # GitHub App installation token fallback
     try:
         from kazma_core.git_identity import get_app_installation_token
 
-        app_token = get_app_installation_token()
-        if app_token:
-            return app_token
+        return get_app_installation_token() or ""
     except Exception:
         logger.debug("[github] GitHub App token lookup failed", exc_info=True)
+        return ""
 
+
+def _environment_token() -> str:
+    """The owner's process environment, ``GITHUB_TOKEN`` then ``GITHUB_PAT``.
+
+    Another space reads nothing: that environment is the owner's sign-in.
+    """
+    if not in_the_owners_space():
+        return ""
     from kazma_core.spaces.connected_accounts import owners_environment
 
-    return owners_environment("GITHUB_TOKEN") or owners_environment("GITHUB_PAT")
+    return owners_environment("GITHUB_TOKEN") or owners_environment("GITHUB_PAT") or ""
+
+
+def _token_and_source() -> tuple[str, str]:
+    """``(token, source)`` of the space this work is bound to. The only order.
+
+    *source* is ``oauth``, ``pat``, ``app``, ``environment``, or ``""`` (and
+    the token is then empty). Each source is read once and the token that
+    read found is the one returned: choosing a source by one read and taking
+    its token by a second let a settings store that failed in between raise
+    out of :func:`get_github_token` (the review of 2026-11-30), where the
+    lookup has always fallen through. A settings-store failure skips both
+    saved keys and falls through to the App and the environment, as it
+    always has. The App and the environment are the owner's space only.
+    ``NoSpaceBound`` when Spaces is enforced and none is bound (raised by
+    :func:`github_key` before any read).
+    """
+    oauth_key = github_key("connectors.github.oauth_token")
+    pat_key = github_key("connectors.github.token")
+    try:
+        token = _saved(oauth_key)
+        if token:
+            return token, "oauth"
+        token = _saved(pat_key)
+        if token:
+            return token, "pat"
+    except Exception:
+        logger.debug("[github] ConfigStore token lookup failed", exc_info=True)
+    if not in_the_owners_space():
+        return "", ""
+    token = _app_token()
+    if token:
+        return token, "app"
+    token = _environment_token()
+    if token:
+        return token, "environment"
+    return "", ""
+
+
+def github_token_source() -> str:
+    """Where :func:`get_github_token` reads: ``oauth``, ``pat``, ``app``,
+    ``environment``, or ``""``. Never the token. The order is
+    :func:`_token_and_source` alone."""
+    return _token_and_source()[1]
+
+
+def get_github_token() -> str:
+    """Return the GitHub token of the space this work is bound to.
+
+    The order is :func:`_token_and_source` alone. Empty if unset.
+    """
+    return _token_and_source()[0]
 
 
 
@@ -435,9 +489,12 @@ class GitHubClient:
 
 _OAUTH_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 _OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
-# ``repo`` scope grants read of public + private repos (no public-only
-# scope exists for OAuth Apps; ``repo`` is the private-read enabler).
-_OAUTH_SCOPE = "repo"
+# ``repo`` reads public and private repositories (no public-only scope
+# exists for OAuth Apps). ``user:follow`` is follow and unfollow. The
+# parent ``user`` scope is not requested: it also grants email and profile.
+# A token linked before this change has only ``repo`` until the account
+# is re-linked on the Workspace page.
+_OAUTH_SCOPE = "repo user:follow"
 
 
 def get_oauth_client_id() -> str:

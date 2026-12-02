@@ -611,6 +611,14 @@ async def x_download_media(post: str) -> str:
         raise RefusedBeforeEffect(_json({
             "ok": False, "error": "Give the post's x.com link or its id.",
         }))
+    # The files are saved in the workspace: never one inside Kazma's own
+    # install (safety/install_edits), and asked before the X read is spent.
+    from kazma_core.safety.install_edits import workspace_folder_refusal
+
+    in_install = await asyncio.to_thread(workspace_folder_refusal, "downloads", "x",
+                                         door="x_download_media", tool="x_download_media")
+    if in_install:
+        raise RefusedBeforeEffect(_json({"ok": False, "saved": [], "error": in_install}))
     cfg = await asyncio.to_thread(get_x_config)
     if not cfg.credentials.complete():
         raise RefusedBeforeEffect(_json({

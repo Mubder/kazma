@@ -12,6 +12,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُعاد تشغيل Kazma. سيظهر الرد كاملًا في هذه المحادثة عند عودته.",
         "en": "Kazma is restarting. The full answer will appear in this chat when it is back.",
     },
+    # A turn a restart cut, ended when its chat was archived
+    # (kazma_ui/chat_runs_end.py _say_cut_turn_ended): said in the chat, so
+    # un-archiving it shows why the turn is not offered to continue.
+    "chat.cut_turn_archived": {
+        "ar": "قطعت إعادة تشغيل Kazma هذا الطلب، وانتهى عند أرشفة المحادثة فلن يُستأنف. "
+              "أرسل الطلب مرة أخرى إن كنت لا تزال تريده.",
+        "en": "A restart of Kazma cut this request off, and it ended when the chat was archived, so it "
+              "does not continue. Send the request again if you still want it.",
+    },
+    # An Approve or Deny whose chat went away before it was carried out
+    # (/api/approve's 409 ``chat_gone``, chat_runs_end.begin_drive).
+    "chat.decision_chat_gone": {
+        "ar": "لم تعد هذه المحادثة متاحة، فلم يُنفَّذ ردك ولم يُشغَّل أي إجراء.",
+        "en": "This chat is no longer available, so your answer was not carried out and nothing was run.",
+    },
     "chat.actions": {
         "ar": "إجراءات",
         "en": "Actions",
@@ -1296,6 +1311,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذا العنوان جاء من نص قرأه Kazma، لا منك ولا من نتيجة بحث: {host}",
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
     },
+    "chat.hitl_note_outside_memory": {
+        "ar": "ذاكرة Kazma في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
+        "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
+    },
     "chat.hitl_note_git_programs": {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
         "en": "This repository sets programs git runs for this command: {items}",
@@ -1420,6 +1439,42 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.hitl_public_x_api_act_btn": {
         "ar": "نفّذ على X",
         "en": "Run on X",
+    },
+    "chat.hitl_public_github_follow": {
+        "ar": "متابعة مستخدمي جيت هاب هؤلاء — قد يراها الآخرون",
+        "en": "Follow these GitHub users — others may see it",
+    },
+    "chat.hitl_public_github_follow_btn": {
+        "ar": "تابع",
+        "en": "Follow",
+    },
+    "chat.hitl_public_github_unfollow": {
+        "ar": "إلغاء متابعة مستخدمي جيت هاب هؤلاء — قد يراها الآخرون",
+        "en": "Unfollow these GitHub users — others may see it",
+    },
+    "chat.hitl_public_github_unfollow_btn": {
+        "ar": "ألغِ المتابعة",
+        "en": "Unfollow",
+    },
+    "chat.github_follow_heading": {
+        "ar": "ستتم متابعة هذه الحسابات:",
+        "en": "Will follow these logins:",
+    },
+    "chat.github_unfollow_heading": {
+        "ar": "ستُلغى متابعة هذه الحسابات:",
+        "en": "Will unfollow these logins:",
+    },
+    "chat.github_follow_more": {
+        "ar": "و{n} غيرها، غير مشمولة",
+        "en": "and {n} more, not included",
+    },
+    "chat.github_follow_unknown": {
+        "ar": "غير معروف (لم يُكرَّر؛ تحقق منه في جيت هاب)",
+        "en": "unknown (not repeated; check it on GitHub)",
+    },
+    "chat.github_follow_blocked": {
+        "ar": "متوقف (نتيجة سابقة غير معروفة ولم يُتحقق منها؛ تحقق منها في جيت هاب)",
+        "en": "blocked (an earlier outcome is unknown and could not be checked; check it on GitHub)",
     },
     "chat.hitl_public_note": {
         "ar": "هذا إجراء عام يُطلب له تأكيدك في كل مرة. اقرأ النص أعلاه قبل أن تجيب.",

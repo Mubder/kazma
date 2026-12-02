@@ -24,6 +24,10 @@ from kazma_core.spaces.scope import require_space_id, space_of_state
 
 logger = logging.getLogger(__name__)
 
+#: ``sqlite3.connect``'s wait for the write lock. A follow still inside its
+#: request is younger than the pinned-request timeout plus this.
+_CONNECT_TIMEOUT_S = 5
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tool_effects (
     effect_id TEXT PRIMARY KEY,
@@ -41,6 +45,73 @@ CREATE INDEX IF NOT EXISTS idx_tool_effects_thread ON tool_effects(thread_id);
 
 class EffectUncertain(RuntimeError):
     """An effect cannot be safely dispatched or repeated."""
+
+
+def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
+    """The warning a turn ends with when a tool's effects are unknown.
+
+    Every product string that says "must not be repeated" lives here, so a
+    sibling cannot write a shorter note. The receipt still blocks a replay
+    of this call. The turn stops on this warning; it is not a note the model
+    continues from. ``reason`` is a described_error / safe_error line, never
+    an exception's text.
+    """
+    kinds = {
+        "replay": (
+            "A previous dispatch has no durable result. Its effects are unknown; "
+            "verify the target before starting new work. This call must not be repeated."
+        ),
+        "recorded": (
+            "The recorded tool failure does not confirm its effects. "
+            "Verify the target before starting new work; this call must not be repeated."
+        ),
+        "dispatch": (
+            "The dispatch failed without a durable result. Its effects are unknown; "
+            "verify the target before starting new work. This call must not be repeated."
+        ),
+        "receipt": (
+            "The tool returned but its result receipt was not committed. "
+            "Its effects need reconciliation; this call must not be repeated."
+        ),
+        "reported": (
+            "The tool reported a failure after invocation. Its effects are unknown; "
+            "verify the target before starting new work. The failure was recorded "
+            "and this call must not be repeated."
+        ),
+        "timeout": (
+            "The tool timed out. Its effects are unknown; verify the target before "
+            "starting new work. The call must not be repeated."
+        ),
+        "swarm_timeout": (
+            "A mutating tool timed out. Its effects are unknown; inspect the target. "
+            "The call must not be repeated."
+        ),
+    }
+    text = kinds[kind]
+    if reason:
+        line = " ".join(str(reason).split())[:300]
+        if line:
+            text += " Reason: " + line
+    return text
+
+
+def tool_safe_reason(result: Any) -> str | None:
+    """One line of a tool's own safe error, or None.
+
+    Only an :class:`~kazma_core.errors.ErrorInfo` (``described_error`` /
+    ``safe_error``) counts. A plain string is exception text or the tool's
+    own wording, and it does not go in the note.
+    """
+    from kazma_core.errors import ErrorInfo
+
+    if not isinstance(result, dict):
+        return None
+    for key in ("safe_error", "described_error", "content"):
+        value = result.get(key)
+        if isinstance(value, ErrorInfo):
+            line = " ".join(str(value).split())
+            return line[:300] or None
+    return None
 
 
 def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
@@ -70,7 +141,7 @@ class _EffectJournal:
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=5)
+        conn = sqlite3.connect(self.path, timeout=_CONNECT_TIMEOUT_S)
         ready = False
         try:
             apply_sqlite_pragmas(conn)
@@ -80,6 +151,14 @@ class _EffectJournal:
                 raise sqlite3.OperationalError("Effect receipts require WAL support")
             conn.execute("PRAGMA synchronous=FULL")
             conn.executescript(_SCHEMA)
+            from kazma_core.db.sqlite_columns import add_missing_columns
+
+            # The turn and the space are stamped on the write. A read never
+            # adds them: a file that lacks them is not readable as one turn.
+            add_missing_columns(conn, "tool_effects", (
+                ("turn_id", "TEXT NOT NULL DEFAULT ''"),
+                ("space", "TEXT NOT NULL DEFAULT ''"),
+            ))
             ready = True
             return conn
         finally:
@@ -108,14 +187,17 @@ class _EffectJournal:
                     "DELETE FROM tool_effects WHERE state = 'completed' AND thread_id = ?", (thread_id,))
                 return int(cur.rowcount or 0)
 
-    def begin(self, effect_id: str, request_hash: str, thread_id: str, tool: str) -> dict[str, Any] | None:
+    def begin(
+        self, effect_id: str, request_hash: str, thread_id: str, tool: str,
+        *, turn_id: str = "", space: str = "",
+    ) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
-                    "(effect_id, request_hash, thread_id, tool, state, started_at) "
-                    "VALUES (?, ?, ?, ?, 'started', ?)",
-                    (effect_id, request_hash, thread_id, tool, time.time()),
+                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or ""),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -128,10 +210,7 @@ class _EffectJournal:
                         "The tool-call identity is bound to a different request; dispatch was withheld."
                     )
                 if row[1] != "completed" or row[2] is None:
-                    raise EffectUncertain(
-                        "A previous dispatch has no durable result. Its effects are unknown; "
-                        "verify the target before starting new work. This call was not repeated."
-                    )
+                    raise EffectUncertain(unknown_effect_note("replay"))
                 result = json.loads(row[2])
                 if not isinstance(result, dict):
                     raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.")
@@ -151,20 +230,77 @@ class _EffectJournal:
                         "The effect result could not be committed; verify its target before retrying."
                     )
 
-    def inspect(self, thread_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
-        """Read receipt metadata without exposing results or changing state."""
+    def release_known(self, effect_id: str) -> bool:
+        """Drop a completed receipt so a later deliberate act can run.
+
+        A started row is an unknown outcome and is never deleted. Returns
+        whether a completed row was removed.
+        """
+        with closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM tool_effects WHERE effect_id = ? AND state = 'completed'",
+                    (effect_id,),
+                )
+                return int(cur.rowcount or 0) == 1
+
+    def inspect(
+        self, thread_id: str, *, limit: int = 200,
+        turn_ids: list[str] | None = None, space: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read receipt metadata without exposing results or changing state.
+
+        No schema step. The database file itself does not change. A crashed
+        writer's leftover ``-wal`` (no ``-shm``) leaves a new ``-shm``. If
+        ``-wal`` disappears between the check and the open, both ``-wal``
+        and ``-shm`` can be left. A log already beside the file is read, so
+        a committed row still in it counts. *turn_ids*
+        or *space* on a file that has no such column raises
+        :class:`~kazma_core.db.sqlite_session.NotReadableError`. With neither, an
+        older file is read as it stands.
+        """
         if not self.path.exists():
             return []
-        uri = self.path.resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
+        from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
+        from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+        conn = connect_read_only(self.path)
+        try:
             conn.row_factory = sqlite3.Row
+            columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(tool_effects)")}
+            if "effect_id" not in columns:
+                raise NotReadableError("tool_effects")
+            where = "thread_id = ?"
+            args: list[Any] = [thread_id]
+            if turn_ids is not None:
+                if "turn_id" not in columns:
+                    raise NotReadableError("tool_effects")
+                if not turn_ids:
+                    return []
+                where += " AND turn_id IN (" + ", ".join("?" for _ in turn_ids) + ")"
+                args.extend(turn_ids)
+            if space is not None:
+                if "space" not in columns:
+                    raise NotReadableError("tool_effects")
+                if space == OWNER_SPACE_ID:
+                    where += " AND (space = ? OR space = '' OR space IS NULL)"
+                else:
+                    where += " AND space = ?"
+                args.append(space)
+            args.append(min(1000, max(1, limit)))
             rows = conn.execute(
                 "SELECT effect_id, thread_id, tool, state, started_at, completed_at, "
                 "json_extract(result_json, '$.effect_uncertain') AS result_uncertain "
-                "FROM tool_effects WHERE thread_id = ? ORDER BY started_at DESC LIMIT ?",
-                (thread_id, min(1000, max(1, limit))),
+                "FROM tool_effects WHERE " + where + " ORDER BY started_at DESC LIMIT ?",
+                args,
             ).fetchall()
             return [dict(row) for row in rows]
+        except NotReadableError:
+            raise
+        except sqlite3.Error as exc:
+            raise NotReadableError("tool_effects") from exc
+        finally:
+            conn.close()
 
 
 async def execute_operation(
@@ -193,7 +329,6 @@ async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Dispatch reads normally; fence checkpoint replays of mutating tools."""
-    from kazma_core.paths import data_dir
     from kazma_core.safety.side_effects import is_read_only
 
     name = str(call.get("name") or "")
@@ -204,7 +339,10 @@ async def execute_effect(
     if not identity:
         return await executor.execute(name, arguments)
     try:
-        journal = _EffectJournal((await asyncio.to_thread(data_dir)) / "tool_effects.db")
+        from kazma_core.observability.correlation import current_turn_id
+        from kazma_core.paths import tool_effects_db
+
+        journal = _EffectJournal(await asyncio.to_thread(tool_effects_db))
         from kazma_core.workspace.binding import resolve_active_root
 
         root = await asyncio.to_thread(resolve_active_root)
@@ -212,8 +350,13 @@ async def execute_effect(
             {"arguments": arguments, "workspace": str(root)},
             sort_keys=True, ensure_ascii=False, allow_nan=False,
         ).encode()).hexdigest()
-        cached = await asyncio.to_thread(journal.begin, identity, request_hash,
-                                         str(state.get("thread_id") or ""), name)
+        # The turn id is a ContextVar: read it here, not in the worker thread.
+        turn_id = current_turn_id()
+        cached = await asyncio.to_thread(
+            journal.begin, identity, request_hash,
+            str(state.get("thread_id") or ""), name,
+            turn_id=turn_id, space=space_of_state(state),
+        )
     except EffectUncertain:
         raise
     except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
@@ -221,34 +364,25 @@ async def execute_effect(
     if cached is not None:
         logger.info("[effects] using recorded result tool=%s effect=%s", name, identity[:12])
         if cached.get("effect_uncertain"):
-            raise EffectUncertain(
-                "The recorded tool failure does not confirm its effects. "
-                "Verify the target before starting new work; this call was not repeated."
-            )
+            raise EffectUncertain(unknown_effect_note(
+                "recorded", reason=tool_safe_reason(cached),
+            ))
         return cached
     # Exceptions, cancellation and process death deliberately leave 'started'.
     try:
         result = await executor.execute(name, arguments)
-    except Exception as exc:
-        # Tool implementations may raise arbitrary application exceptions.
-        # Keep the admission receipt and terminate this turn rather than retry.
-        raise EffectUncertain(
-            "The dispatch failed without a durable result. Its effects are unknown; "
-            "verify the target before starting new work."
-        ) from exc
+    except Exception:
+        # The tool raised after admission. The receipt stays 'started'. The
+        # note does not carry the exception's text.
+        raise EffectUncertain(unknown_effect_note("dispatch")) from None
     try:
         await asyncio.to_thread(journal.finish, identity, result)
-    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
-        raise EffectUncertain(
-            "The tool returned but its result receipt was not committed. "
-            "Its effects need reconciliation; this call must not be repeated."
-        ) from exc
+    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
+        raise EffectUncertain(unknown_effect_note("receipt")) from None
     if result.get("effect_uncertain"):
-        raise EffectUncertain(
-            "The tool reported a failure after invocation. Its effects are unknown; "
-            "verify the target before starting new work. The failure was recorded "
-            "and this call must not be repeated."
-        )
+        raise EffectUncertain(unknown_effect_note(
+            "reported", reason=tool_safe_reason(result),
+        )) from None
     return result
 
 
@@ -260,9 +394,11 @@ COMPLETED_RETENTION_DAYS = 90
 
 def prune_completed_receipts(*, days: int = COMPLETED_RETENTION_DAYS) -> int:
     """The maintenance sweep's prune of the install's receipts."""
-    from kazma_core.paths import data_dir
+    from pathlib import Path
 
-    path = data_dir() / "tool_effects.db"
+    from kazma_core.paths import tool_effects_db
+
+    path = Path(tool_effects_db(create=False))
     if not path.exists():
         return 0
     return _EffectJournal(path).prune_completed(days=days)
@@ -271,9 +407,27 @@ def prune_completed_receipts(*, days: int = COMPLETED_RETENTION_DAYS) -> int:
 def forget_thread_receipts(thread_id: str) -> int:
     """Remove the completed receipts of a chat that ended (its thread never
     runs again). Blocking."""
-    from kazma_core.paths import data_dir
+    from kazma_core.paths import tool_effects_db
 
-    return _EffectJournal(data_dir() / "tool_effects.db").forget_thread(thread_id)
+    return _EffectJournal(tool_effects_db(create=False)).forget_thread(thread_id)
+
+
+def inspect_effects(
+    thread_id: str, *, limit: int = 200,
+    turn_ids: list[str] | None = None, space: str | None = None,
+) -> list[dict[str, Any]]:
+    """Receipt metadata for one thread: no tool results, and no change of state.
+
+    The same read :meth:`_EffectJournal.inspect` does. An absent journal file
+    is an empty list (the file is created by the first effect, not by a read).
+    *turn_ids* and *space* narrow that read; a file that cannot be narrowed
+    without a migration raises ``NotReadableError``.
+    """
+    from kazma_core.paths import tool_effects_db
+
+    return _EffectJournal(tool_effects_db(create=False)).inspect(
+        thread_id, limit=limit, turn_ids=turn_ids, space=space,
+    )
 
 
 def main() -> int:
@@ -281,16 +435,13 @@ def main() -> int:
     import argparse
 
     from kazma_core.env_files import load_env_files
-    from kazma_core.paths import data_dir
 
     parser = argparse.ArgumentParser(description="Inspect graph tool receipt metadata without replaying effects.")
     parser.add_argument("--thread", required=True)
     parser.add_argument("--limit", type=int, default=200)
     args = parser.parse_args()
     load_env_files()
-    print(json.dumps(_EffectJournal(data_dir() / "tool_effects.db").inspect(
-        args.thread, limit=args.limit,
-    ), ensure_ascii=False, indent=2))
+    print(json.dumps(inspect_effects(args.thread, limit=args.limit), ensure_ascii=False, indent=2))
     return 0
 
 

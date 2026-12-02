@@ -89,12 +89,24 @@ def _kazma_file_refusal(target: Path, *, write: bool) -> str | None:
     """Why the IDE will not open *target*, when it is one of Kazma's own
     stores or secret files, or (with *write*) its configuration, which every
     door reads and none changes (``store_registry.is_kazma_store``, the one
-    predicate every door asks); None for any other path."""
+    predicate every door asks), or (with *write*) a file in Kazma's own
+    install (``safety/install_edits``); None for any other path."""
     from kazma_core.store_registry import is_kazma_store, store_refusal
 
-    if not is_kazma_store(target, write=write):
+    if is_kazma_store(target, write=write):
+        return store_refusal(target, door="the IDE")
+    if not write:
         return None
-    return store_refusal(target, door="the IDE")
+    # A save, patch or delete in Kazma's own install (safety/install_edits):
+    # said before the write tool is asked, which refuses it too, in the
+    # reader's language. The IDE's card is not a chat's: with the owner's
+    # switch on, such a change is still asked for in a chat.
+    from kazma_core.safety.install_edits import install_edits_allowed, install_refusal
+
+    if install_refusal(target, door="the IDE", before_card=True, chat=False, tool="file_write") is None:
+        return None
+    key = "ide.install_change_chat_only" if install_edits_allowed() else "ide.install_change_refused"
+    return _said(key, path=str(target))
 
 
 def _said(key: str, **values: Any) -> str:

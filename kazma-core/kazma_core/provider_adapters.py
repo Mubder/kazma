@@ -112,9 +112,26 @@ def build_client(
         )
         style = "openai"
 
+    from kazma_core.providers import GOOGLE_API_KEY_HEADER, is_vertex_key, vertex_key_call
+
+    # The Agent Platform address, key and header are set on the config before
+    # the client is built (``LLMProvider.__init__`` resolves the key and the
+    # egress). *entry* is read, never written: the owner's VERTEX_* values
+    # are this call's, never the row's (they would be saved with it).
+    vertex = None
+    if is_vertex_key(preset) or is_vertex_key(entry or {}):
+        vertex = vertex_key_call(entry, api_key=str(config.api_key or ""))
+        config.auth_header = GOOGLE_API_KEY_HEADER
+        config.base_url = vertex.base_url
+        config.api_key = vertex.api_key
+
     extra = _EXTRA_KWARGS.get(style)
     kwargs = extra(entry or {}) if extra else {}
     client = _resolve(style)(config, **kwargs)
+    if vertex is not None and vertex.from_environment:
+        # Built with the owner's VERTEX_* values: used in the owner's space
+        # alone, wherever a cache hands it out (``LLMProvider._person_call``).
+        client._owner_environment = vertex.environment_print
     # The provider row it was built for: a model call is judged by
     # ``provider:model`` (Spaces S2-03, ``LLMProvider._refuse_a_model_not_allowed``).
     client.provider_name = provider_name

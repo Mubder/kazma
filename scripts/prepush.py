@@ -100,6 +100,10 @@ CONTEXTS = ("desktop-linux", "kazma-engine")
 #: waits for the disk, and on Docker's overlay that held a container to one
 #: of its twelve CPUs (27 files took 423-583 s; with these, 35-275 s).
 LINUX_TMPFS = ("/tmp:exec,size=4g,mode=1777", "/work:exec,size=1g,mode=1777")
+#: The open-file limit of GitHub's Linux runners (soft 65,536), so a test process meets the limit CI gives it, not
+#: the engine's default: Kazma's own engine hands a container a soft limit of 1,024, and on 29 Nov whole Linux chunks
+#: died with "Too many open files" while CI's shards passed.
+LINUX_NOFILE = "nofile=65536:1048576"
 
 
 def sized(parts: list[str], whole: bool, available_gb: float) -> dict[str, int]:
@@ -644,7 +648,7 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
         # --rm and a bounded sleep: whatever happens here, it goes away.
         code, output = run_logged(docker(["run", "-d", "--rm", "--init", "--name", name, "--label", "io.kazma.prepush=run",
                                    "--memory", memory, "--memory-swap", memory, "--cpus", str(LINUX_CPUS),
-                                   "--cpu-shares", "256", "--pids-limit", "4096",
+                                   "--cpu-shares", "256", "--pids-limit", "4096", "--ulimit", LINUX_NOFILE,
                                    *(word for mount in LINUX_TMPFS for word in ("--tmpfs", mount)),
                                    tag, "sleep", "5400"]), part.log)
         if code:

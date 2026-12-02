@@ -61,6 +61,8 @@ PILOT = bench.FIXTURES / "facts_pilot.json"
 QUOTAS = {"multi-session": 16, "temporal-reasoning": 16, "knowledge-update": 7, "single-session-user": 5,
           "single-session-assistant": 4, "single-session-preference": 2}
 SEED = "kazma-facts-pilot-2026-11-23"
+#: The question sets a run may write: the pilot's 50, dev's 200, report's 300.
+QUESTION_SETS = ("pilot", "dev", "report")
 
 
 def pick(items: dict[str, dict[str, Any]]) -> list[str]:
@@ -79,7 +81,10 @@ def pick(items: dict[str, dict[str, Any]]) -> list[str]:
 def pilot_ids(questions: str = "pilot") -> list[str]:
     """The pilot's 50 ids, or (``dev``) every dev question, the pilot's first:
     their stores and replies are the pilot's, so the full run asks only the
-    rest."""
+    rest; or (``report``) the report split's 300 (the memory plan's W9),
+    whose every look is logged (``bench.log_look``) before it is read."""
+    if questions == "report":
+        return bench.question_ids("report")
     ids = list(json.loads(PILOT.read_text(encoding="utf-8"))["ids"])
     if questions == "dev":
         ids += [q for q in bench.question_ids("dev") if q not in set(ids)]
@@ -123,7 +128,9 @@ def _route_memory_paths() -> None:
 
     primary, ops = paths.primary_memory_db, paths.memory_ops_db
     paths.primary_memory_db = lambda: (_STORE.get() or (primary(), ""))[0]  # type: ignore[assignment]
-    paths.memory_ops_db = lambda: (_STORE.get() or ("", ops()))[1]  # type: ignore[assignment]
+    # Same signature as the real one: a reader passes create=False (28 Nov: a zero-argument
+    # stand-in made every memory worker call fail, and three LongMemEval tests hung).
+    paths.memory_ops_db = lambda **kw: (_STORE.get() or ("", ops(**kw)))[1]  # type: ignore[assignment]
 
 
 def prompt_tag() -> str:
@@ -205,6 +212,12 @@ class Spend:
         return self.stop is not None and self.usd >= self.stop
 
 
+#: The provider's content-filter refusals the running task met (an
+#: ``LLMError`` of kind ``content_refused``), for the caller to tell a
+#: refusal from an outage (``longmemeval_written.sweep``).
+REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("pilot_refused", default=None)
+
+
 class CachedModel:
     """Kazma's own provider for the deep pass, its replies kept by message
     (``replies.jsonl``) and its usage counted (prompt, cache, completion,
@@ -242,7 +255,14 @@ class CachedModel:
             return LLMResponse(content=self.replies[key], model=self.config.model)
         if self.spend.reached:
             raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
-        response = await self.provider.chat(messages, **kw)
+        try:
+            response = await self.provider.chat(messages, **kw)
+        except Exception as exc:
+            if getattr(exc, "kind", "") == "content_refused":
+                held = REFUSED.get()
+                if held is not None:
+                    held.append(str(exc)[:200])
+            raise
         usage = response.usage or {}
         counts = token_counts(usage)
         with self.lock:
@@ -564,8 +584,10 @@ def main(argv: list[str] | None = None) -> int:
         s = sub.add_parser(name)
         s.add_argument("--data", required=True, type=Path)
         if name in ("extract", "blocks"):
-            s.add_argument("--questions", choices=("pilot", "dev"), default="pilot",
-                           help="the pilot's 50, or every dev question (the pilot's stores kept)")
+            s.add_argument("--look", default=None, help="with --questions report: why (the look is logged)")
+            s.add_argument("--questions", choices=QUESTION_SETS, default="pilot",
+                           help="the pilot's 50, every dev question (the pilot's stores kept), or the "
+                                "report split's 300 (needs --look)")
             s.add_argument("--label", default="", help="a run of its own (another extractor): its stores, replies "
                                                        "and blocks are kept apart under this name")
         if name == "extract":
@@ -591,11 +613,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{PILOT}: {len(ids)} questions, {rounds} rounds")
         return 0
     if args.cmd == "extract":
+        bench.log_look(args.questions, args.look, f"facts-pilot extract --label {args.label}")
         if args.stop_usd is not None and not args.prices:
             p.error("--stop-usd needs --prices")
         return _cmd_extract(args.data, args.model, args.base_url, args.key_env, args.workers, args.limit,
                             args.questions, args.label, Spend(tuple(args.prices) if args.prices else None,
                                                               args.stop_usd))
+    bench.log_look(args.questions, args.look, f"facts-pilot blocks --label {args.label}")
     return _cmd_blocks(args.data, args.stats, args.questions, args.label)
 
 

@@ -436,8 +436,15 @@ beside an older major's base backup the prune would take the new major's
 segments for old ones.
 
 The maintenance sweep "WAL archive" reads the server's own numbers
-(`pg_stat_archiver`): a failing archiver, or no segment archived for 15
-minutes, pages `backup.wal_archive_stale`. It takes a base backup every week
+(`pg_stat_archiver`). A failing archiver still pages
+`backup.wal_archive_stale`. When those numbers are empty or were reset
+(crash recovery clears them) while segments are still arriving, the sweep
+uses the newest finished segment's modification time in the archive folder
+before it calls the archive stale (15 minutes). The folder is the data
+folder's `postgres-<major>/wal_archive` when one is chosen, otherwise the
+absolute archive path from setup. The page says which of the two it used.
+An empty or missing folder still reports that nothing has been archived.
+It takes a base backup every week
 (`pg_basebackup` into `kazma-data/backups/pg/base-18/`, two kept; `base/`
 on an install made before 18), prunes the
 archived WAL the older one no longer needs, and sends new segments and base

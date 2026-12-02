@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -130,14 +131,55 @@ def _redact_token(text: str | None, secret: str | None) -> str:
 _OWNERS_SPACE_ONLY = "owners_space_only"
 
 
+#: The process environment's GitHub values from before the first saved token
+#: was bound in this process (None: nothing bound). Disconnect puts them back.
+#: Live 2026-11-30: Disconnect deleted the saved token but its binding stayed,
+#: so the deleted token was still sent, named as the .env one.
+_ENV_BEFORE_SAVE: tuple[str, str] | None = None
+#: The token this process bound last: Disconnect restores the values above
+#: only while it is still the one in place (nothing else set the
+#: environment since).
+_ENV_BOUND: str = ""
+_ENV_LOCK = threading.Lock()
+
+
 def bind_github_token_to_process(token: str) -> None:
-    """Bind GITHUB_TOKEN for this process only.
+    """Bind GITHUB_TOKEN for this process only (the owner's space: the only
+    caller binds there).
 
     Persistence is ConfigStore (vault-encrypts sensitive keys). Writing the
-    raw PAT into ``.env`` left a plaintext secret on disk (audit B8).
+    raw PAT into ``.env`` left a plaintext secret on disk (audit B8). The
+    values the environment had before the first binding are read through the
+    one reader and kept for :func:`_unbind_github_token_from_process`.
     """
-    os.environ["GITHUB_TOKEN"] = token
-    os.environ["GITHUB_PAT"] = token
+    from kazma_core.spaces.connected_accounts import owners_environment
+
+    global _ENV_BEFORE_SAVE, _ENV_BOUND
+    with _ENV_LOCK:
+        if _ENV_BEFORE_SAVE is None or owners_environment("GITHUB_TOKEN") != _ENV_BOUND:
+            _ENV_BEFORE_SAVE = (owners_environment("GITHUB_TOKEN"), owners_environment("GITHUB_PAT"))
+        os.environ["GITHUB_TOKEN"] = token
+        os.environ["GITHUB_PAT"] = token
+        _ENV_BOUND = token
+
+
+def _unbind_github_token_from_process() -> None:
+    """Put the environment back as it was before a saved token was bound:
+    the token Kazma started with (its .env or the system), or empty. Nothing
+    when no token was bound in this process, or when the environment no
+    longer holds the token bound here (something else set it since: that
+    value is left alone)."""
+    from kazma_core.spaces.connected_accounts import owners_environment
+
+    global _ENV_BEFORE_SAVE, _ENV_BOUND
+    with _ENV_LOCK:
+        before, bound = _ENV_BEFORE_SAVE, _ENV_BOUND
+        _ENV_BEFORE_SAVE, _ENV_BOUND = None, ""
+        if before is None or not bound or owners_environment("GITHUB_TOKEN") != bound:
+            return
+        token_before, pat_before = before
+        os.environ["GITHUB_TOKEN"] = token_before
+        os.environ["GITHUB_PAT"] = pat_before
 
 
 class AppConfigSaveRequest(BaseModel):
@@ -510,22 +552,25 @@ def _oauth_redirect_uri(request: Request) -> str:
 
 @router.get("/oauth/status")
 def oauth_status() -> JSONResponse:
-    """Report whether the OAuth App is configured and any usable token exists.
+    """Report whether the OAuth App is configured and which token is in use.
 
-    ``connected`` remains OAuth-specific (Disconnect button). ``has_token`` is
-    true for OAuth *or* PAT/env so the Workspace UI can show telemetry after a
-    PAT-only setup without requiring the OAuth flow.
+    ``connected`` stays the OAuth sign-in. ``has_token`` is true when any
+    token is in use. ``source`` is :func:`github_token_source` (``oauth``,
+    ``pat``, ``app``, ``environment``, or empty): the answer never carries
+    the token.
     """
     from kazma_gateway.routers.github_client import (
-        get_github_token,
+        github_token_source,
         is_oauth_connected,
         oauth_configured,
     )
 
+    source = github_token_source()
     return JSONResponse({
         "configured": oauth_configured(),
         "connected": is_oauth_connected(),
-        "has_token": bool(get_github_token()),
+        "has_token": bool(source),
+        "source": source,
     })
 
 
@@ -682,18 +727,25 @@ def oauth_setup(request: Request) -> Any:
 @router.post("/oauth/revoke")
 async def oauth_revoke() -> JSONResponse:
     """Disconnect: clear the space's GitHub credentials (OAuth, PAT) and, in
-    the owner's space, the GitHub App's (Spaces S1-17 part c) -- every copy
-    the vault keeps (``forget_github_keys``). A delete that fails answers
-    that it failed, never "disconnected" (the review of S1-17c: the failure
-    was logged and the page told it was disconnected)."""
+    the owner's space, the GitHub App's saved keys (Spaces S1-17 part c) --
+    every copy the vault keeps (``forget_github_keys``). A delete that fails
+    answers that it failed, never "disconnected" (the review of S1-17c: the
+    failure was logged and the page told it was disconnected).
+
+    The process environment and an App that still mints are not something
+    this route can remove. The answer names whatever source is still in use
+    (``remaining_source``) and ``has_token`` true when one is: never
+    "connected false, no token" over a token the next request still sends.
+    """
     from kazma_gateway.routers.github_client import (
         clear_oauth_token,
         forget_github_keys,
         github_key,
+        github_token_source,
         in_the_owners_space,
     )
 
-    def _clear() -> None:
+    def _clear() -> dict[str, Any]:
         # Deleted, never written empty: the settings store refuses to blank a
         # stored secret, and the empty batch left the token and the App's key
         # in place (S1-17 part c; X's Disconnect had the same bug).
@@ -708,10 +760,24 @@ async def oauth_revoke() -> JSONResponse:
         if owners:
             from kazma_core.config_store import get_config_store
 
+            # The saved token was also bound to this process (save_token):
+            # the environment goes back to what Kazma started with, right
+            # after the deletes and before any other write that could fail.
+            _unbind_github_token_from_process()
             get_config_store().set("git.bot_identity.enabled", "false", category="git")
+        # Read after the deletes, in this same thread. ``connected`` is false
+        # because this runs only when the deletes raised nothing, so the saved
+        # sign-in is gone. What can remain is named, never returned.
+        source = github_token_source()
+        return {
+            "status": "ok",
+            "connected": False,
+            "has_token": bool(source),
+            "remaining_source": source,
+        }
 
     try:
-        await asyncio.to_thread(_clear)
+        cleared = await asyncio.to_thread(_clear)
     except Exception as exc:
         logger.error("[github/oauth] GitHub was not disconnected (%s)", type(exc).__name__)
         return JSONResponse(
@@ -720,8 +786,14 @@ async def oauth_revoke() -> JSONResponse:
             status_code=503,
         )
 
-    logger.info("[github/oauth] All GitHub credentials and tokens cleared (disconnected)")
-    return JSONResponse({"status": "ok", "connected": False, "has_token": False})
+    if cleared["remaining_source"]:
+        logger.info(
+            "[github/oauth] saved GitHub sign-in removed; still using %s",
+            cleared["remaining_source"],
+        )
+    else:
+        logger.info("[github/oauth] GitHub credentials cleared (disconnected)")
+    return JSONResponse(cleared)
 
 
 
@@ -789,7 +861,7 @@ def _oauth_setup_page(request: Request) -> HTMLResponseType:
   <div class="alt">
     <strong>Faster alternative:</strong> on the Workspace page use a
     <a href="https://github.com/settings/tokens" style="color:#67e8f9" target="_blank" rel="noopener">Personal Access Token</a>
-    (classic, scope <code>repo</code>) via the PAT field — no OAuth App required.
+    (classic, scopes <code>repo</code> and <code>user:follow</code>) via the PAT field — no OAuth App required.
   </div>
   <a class="btn" href="/workspace">Back to Workspace</a>
   <a class="btn btn2" href="https://github.com/settings/developers" target="_blank" rel="noopener">Open GitHub OAuth Apps</a>

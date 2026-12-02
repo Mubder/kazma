@@ -295,9 +295,10 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
 
     # Already allowed?
     existing = check_path_access(path, mode_n)
-    if existing.via in ("store", "git"):
+    if existing.via in ("store", "git", "install"):
         # No grant opens a Kazma store, nor a repository's .git folder to a
-        # person other than the admin; granting one would change nothing.
+        # person other than the admin, nor Kazma's own install to a write;
+        # granting one would change nothing.
         raise RefusedBeforeEffect(f"Error: {existing.reason}")
     if existing.allowed and existing.via != "absolute":
         return (

@@ -27,6 +27,17 @@ def _minutes_ago(at: float | None) -> str:
     return "just now" if minutes < 1 else f"{count_noun(minutes, 'minute')} ago"
 
 
+#: What became of a card's call when its chat went away
+#: (``hitl_gates.CHAT_GONE_FATES``), as a chat app is told on a late tap.
+_FATE_TEXT = {
+    "not_needed": "it was never answered, and its call did not run",
+    "not_run": "it was approved, but its call had not started and did not run",
+    "cut": "it was approved and its call had started; whether it ran is not known",
+    "denied": "it was denied, and its call did not run",
+    "expired": "it expired unanswered, and its call did not run",
+}
+
+
 async def _decided_card_message(requested_gate: str) -> str | None:
     """What the registry recorded for the card that was tapped, or None.
 
@@ -40,6 +51,7 @@ async def _decided_card_message(requested_gate: str) -> str | None:
         return None
     try:
         from kazma_core.safety.hitl_gates import (
+            ended_fate,
             expired_unanswered,
             gate_for_async,
             gate_registry_enabled,
@@ -55,6 +67,11 @@ async def _decided_card_message(requested_gate: str) -> str | None:
         return None
     tool = gate.tool or "the tool"
     when = _minutes_ago(gate.settled_at or gate.claimed_at)
+    fate = ended_fate(gate.state, gate.decision, gate.actor, gate.ended_reason)
+    if fate:
+        # Its chat went away (chat_runs_end): what became of the call, per
+        # decision -- an approval whose call never ran is never "applied".
+        return f"⚠️ This approval's chat went away {when}: {_FATE_TEXT.get(fate, fate)}."
     if expired_unanswered(gate.actor):
         return (
             f"⏱ This approval expired {when}: nobody answered in time, so "
@@ -484,6 +501,93 @@ def _format_content_preview(tool: str, args: Any) -> str | None:
     return "\n".join(lines)
 
 
+def _is_follow_tool(tool: str) -> bool:
+    from kazma_core.safety.github_follow import FOLLOW_TOOLS
+
+    return str(tool or "") in FOLLOW_TOOLS
+
+
+def _clip_to_budget(tool: str, text: str, budget: int) -> str:
+    """The card text, cut only when it does not fit, and the cut is said."""
+    if len(text) <= budget:
+        return text
+    hidden = len(text) - budget
+    warning = f"\n\n⚠️ {hidden} MORE CHARACTERS ARE NOT SHOWN."
+    if tool in EXEC_TOOLS:
+        warning += (
+            "\nDo NOT approve this from chat — you would be authorising a "
+            "command you cannot read. Open the web UI, which shows all of it."
+        )
+    elif _is_follow_tool(tool):
+        warning += (
+            "\nDo NOT approve this from chat — the login list is cut. "
+            "Open the web UI, which shows all of it."
+        )
+    else:
+        warning += "\nOpen the web UI to see the rest before approving."
+    return text[:budget] + warning
+
+
+def _follow_card_clipped(tool: str, shown: str) -> bool:
+    return _is_follow_tool(tool) and "MORE CHARACTERS ARE NOT SHOWN" in shown
+
+
+def _decision_lines(request_id: str, *, approve: bool) -> list[str]:
+    if approve:
+        return [
+            f"Reply: hitl approve {request_id}",
+            f"   or: hitl deny {request_id}",
+        ]
+    return [
+        "The login list is cut. Open the web UI to approve it.",
+        f"   or: hitl deny {request_id}",
+    ]
+
+
+def _follow_login_lines(name: str, args: Any, supplied: Any) -> str:
+    """The login list the card was given, before the budget cut it.
+
+    The list is plain text already on the card. This does not re-render the
+    card (that path reads the code-exec note, a loop-stall helper).
+    """
+    if isinstance(supplied, str) and supplied.strip():
+        return supplied
+    from kazma_core.safety.github_follow import approval_text
+
+    listed = approval_text(str(name or ""), args)
+    return listed or ""
+
+
+def _payload_follow_clipped(payload: dict[str, Any]) -> bool:
+    """True when this card's follow list was cut at the budget the card uses.
+
+    Only a batch card cuts one. A single follow card holds the longest list a
+    call can carry (``FOLLOW_ACT_CAP`` logins of 39 characters and the count
+    of the rest, about 2,200 characters) under ``_ARGS_BUDGET``; a batch card
+    gives each call ``_MULTI_BUDGET``. So the chat-approval refusal
+    (``_chat_approval_stopped``) is reached by batch cards alone.
+    ``tests/test_github_follow.py`` renders the longest single card and
+    fails when it would clip. The single-card check stays, so a larger cap or
+    a smaller budget is still refused from chat rather than approved unread.
+    """
+    tools = payload.get("tools")
+    if isinstance(tools, list) and len(tools) > 1:
+        for item in tools:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or item.get("tool") or "")
+            args = item.get("args")
+            if args is None:
+                args = item.get("arguments")
+            lines = _follow_login_lines(name, args, item.get("login_lines"))
+            if _is_follow_tool(name) and len(lines) > _MULTI_BUDGET:
+                return True
+        return False
+    name = str(payload.get("tool") or "")
+    lines = _follow_login_lines(name, payload.get("args"), payload.get("login_lines"))
+    return _is_follow_tool(name) and len(lines) > _ARGS_BUDGET
+
+
 def _format_args_for_approval(
     tool: str, args: Any, *, budget: int = _ARGS_BUDGET
 ) -> str:
@@ -504,16 +608,22 @@ def _format_args_for_approval(
     """
     import json
 
-    preview = _format_patch_preview(tool, args)
-    if preview is None:
-        preview = _format_content_preview(tool, args)
-    if preview is not None:
-        text = preview
+    from kazma_core.safety.github_follow import approval_text
+
+    listed = approval_text(str(tool or ""), args)
+    if listed is not None:
+        text = listed
     else:
-        try:
-            text = json.dumps(args, ensure_ascii=False, indent=2, default=str)
-        except Exception:  # noqa: BLE001
-            text = str(args)
+        preview = _format_patch_preview(tool, args)
+        if preview is None:
+            preview = _format_content_preview(tool, args)
+        if preview is not None:
+            text = preview
+        else:
+            try:
+                text = json.dumps(args, ensure_ascii=False, indent=2, default=str)
+            except Exception:  # noqa: BLE001
+                text = str(args)
     try:
         from kazma_core.tools.code_exec import jail_note_for_tool
 
@@ -523,21 +633,7 @@ def _format_args_for_approval(
     except Exception:
         pass
 
-    if len(text) <= budget:
-        return text
-
-    hidden = len(text) - budget
-    warning = (
-        f"\n\n⚠️ {hidden} MORE CHARACTERS ARE NOT SHOWN."
-    )
-    if tool in EXEC_TOOLS:
-        warning += (
-            "\nDo NOT approve this from chat — you would be authorising a "
-            "command you cannot read. Open the web UI, which shows all of it."
-        )
-    else:
-        warning += "\nOpen the web UI to see the rest before approving."
-    return text[:budget] + warning
+    return _clip_to_budget(tool, text, budget)
 
 
 def _gate_request_id(thread_id: str, payload: dict[str, Any]) -> str:
@@ -583,14 +679,14 @@ def _card_note_lines(payload: dict[str, Any]) -> list[str]:
 def _single_tool_card_text(
     tool: Any, args_str: str, proposal_lines: list[str], request_id: str,
     public: tuple[str, str] | None, *, always: bool = False,
-    notes: list[str] | None = None,
+    notes: list[str] | None = None, approve: bool = True,
 ) -> str:
     """A one-tool card's text: a public action first names itself and shows
     exactly what it publishes, then the call. *notes* are the card's notes
     (``safety.card_notes``), worded."""
     drafts = "\n".join(proposal_lines) + "\n" if proposal_lines else ""
     noted = "".join(f"{line}\n\n" for line in (notes or []))
-    reply = f"Reply: hitl approve {request_id}\n   or: hitl deny {request_id}"
+    reply = "\n".join(_decision_lines(request_id, approve=approve))
     if public:
         return (
             f"📢 {public[0]}\n\n{drafts}Tool: {tool}\nArgs: {args_str}\n\n{noted}"
@@ -643,7 +739,11 @@ def _approval_prompt(
     # client_secret, bot_token...).
     from kazma_core.security.approval_args import redact_arguments
 
-    args_str = _format_args_for_approval(tool, redact_arguments(tool, args))
+    supplied = payload.get("login_lines")
+    if isinstance(supplied, str) and supplied.strip():
+        args_str = _clip_to_budget(str(tool or ""), supplied, _ARGS_BUDGET)
+    else:
+        args_str = _format_args_for_approval(tool, redact_arguments(tool, args))
     tools = payload.get("tools") or []
     _public, _labels, _clip = _public_card(tool, tools)
     _note_lines = _card_note_lines(payload)
@@ -683,29 +783,36 @@ def _approval_prompt(
             f"{count_noun(len(tools), 'action')} in this turn:",
             "",
         ]
+        chat_approve = True
         for i, item in enumerate(tools, 1):
             if not isinstance(item, dict):
                 continue
             tname = str(item.get("name") or item.get("tool") or "tool")
             targs = redact_arguments(tname, item.get("args") or item.get("arguments") or {})
-            tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET)
+            supplied = item.get("login_lines")
+            if isinstance(supplied, str) and supplied.strip():
+                tstr = _clip_to_budget(tname, supplied, _MULTI_BUDGET)
+            else:
+                tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET)
+            if _follow_card_clipped(tname, tstr):
+                chat_approve = False
             lines.append(f"{i}. {tname}: {tstr}")
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
         if not _labels["task"] and not _public:
             lines.extend(["", ASKS_EVERY_TIME])
-        lines.extend(
-            [
-                "",
-                f"Reply: hitl approve {request_id}",
-                f"   or: hitl deny {request_id}",
-            ]
-        )
+        lines.extend(["", *_decision_lines(request_id, approve=chat_approve)])
         text_multi = "\n".join(lines)
         from kazma_gateway.adapters.markup import approval_markup
 
         plat_multi = (platform or "telegram").lower()
-        markup_multi = approval_markup(plat_multi, request_id, details=text_multi, **_labels)
+        labels_multi = dict(_labels)
+        if not chat_approve:
+            labels_multi["approve"] = False
+            labels_multi["task"] = False
+        markup_multi = approval_markup(
+            plat_multi, request_id, details=text_multi, **labels_multi,
+        )
         return {"text": text_multi, "markup": markup_multi, "platform": plat_multi}
     # Phase 3: semantic clarify/confirm → render question + per-option keyboard
     kind = payload.get("kind", "security")
@@ -720,14 +827,21 @@ def _approval_prompt(
         plat = (platform or "telegram").lower()
         markup = semantic_markup(plat, request_id, question, options)
         return {"text": text, "markup": markup, "platform": plat}
+    # A single follow card holds its whole list at today's cap, so this stays
+    # True for it; only the batch card above clips one (_payload_follow_clipped).
+    chat_approve = not _follow_card_clipped(str(tool or ""), args_str)
     text = _single_tool_card_text(
         tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],
-        notes=_note_lines,
+        notes=_note_lines, approve=chat_approve,
     )
     from kazma_gateway.adapters.markup import approval_markup
 
     plat = (platform or "telegram").lower()
-    markup = approval_markup(plat, request_id, details=text, **_labels)
+    labels = dict(_labels)
+    if not chat_approve:
+        labels["approve"] = False
+        labels["task"] = False
+    markup = approval_markup(plat, request_id, details=text, **labels)
     return {"text": text, "markup": markup, "platform": plat}
 
 
@@ -974,21 +1088,94 @@ def _approval_card_is_stale(msg: IncomingMessage, requested_gate: str, pending: 
     return bool((requested_gate and requested_gate != live_gate) or (interactive and not requested_gate))
 
 
-async def _not_recorded(recording: Any) -> str | None:
-    """Await *recording* (``record_gate_decision(...)``) and return the text
-    to send instead when nothing was recorded: not this person's card
-    (Spaces S2-05: it waits for whoever it asks), or decision storage
-    unavailable (the graph stays paused). None when it was recorded."""
+async def _remember_resume(thread_id: str, action: str, approved: bool) -> None:
+    """The thread's last resume, so a late second callback stays quiet."""
+    try:
+        import time as _time
+
+        from kazma_core.config_store import get_config_store
+
+        await asyncio.to_thread(
+            get_config_store().set,
+            f"hitl.last_resume.{thread_id}",
+            {
+                "at": _time.time(),
+                "action": action,
+                "approved": approved,
+            },
+            category="safety",
+        )
+    except Exception:
+        pass
+
+
+async def _drive_decision(graph: Any, resume_cmd: Any, resume_config: dict[str, Any], thread_id: str,
+                          gate: str, *, since: float, whose: Any) -> tuple[Any, dict[str, Any] | None] | None:
+    """Carry out a chat app's recorded decision (``_run_resume``), as the
+    card's asker (S3-04, as S2-05 on the web), only while its chat is there.
+
+    The drive asks ``chat_runs_end.begin_drive`` and registers this task as
+    the thread's running turn in the same step, so a chat that goes away
+    either took the gate first -- nothing runs, the card is stamped settled,
+    and None is returned -- or finds this drive and cancels it (its call is
+    recorded as possibly run). Before, the turn was registered only inside
+    ``invoke_turn``, after the checkpoint read and two hops off the loop: a
+    delete in between found nothing to cancel and the approved call ran on the
+    deleted chat (review of e916a8f96, M1). The caller holds the thread's
+    lock, so the drive runs in this task (a task of its own would wait on
+    that lock when the turn's budget writes its end)."""
+    from kazma_ui.active_turns import register_turn, unregister_turn
+    from kazma_ui.chat_runs_end import begin_drive, real_gate_id, refused_drive
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    drive_gate = await asyncio.to_thread(real_gate_id, gate)
+    task = asyncio.current_task()
+    if not begin_drive(thread_id, drive_gate, since=since):
+        await asyncio.to_thread(refused_drive, thread_id, drive_gate)
+        return None
+    register_turn(thread_id, task)
+    try:
+        with as_the_asker(whose):
+            return await _run_resume(graph, resume_cmd, resume_config, thread_id)
+    except asyncio.CancelledError:
+        logger.warning("[HITL] thread=%s: the drive of its decision was cancelled (its chat went away, or "
+                       "Kazma stops)", thread_id)
+        raise
+    finally:
+        unregister_turn(thread_id, task)
+
+
+async def _say_chat_gone(manager: Any, msg: Any, ctx: Any, thread_id: str, approved: bool) -> bool:
+    """A decision whose chat went away before it was carried out
+    (``chat_runs_end.begin_drive`` refused): nothing runs, and the chat app
+    is told so. True (the callback was handled)."""
+    logger.warning("[HITL] thread=%s: its chat went away before the %s was carried out; nothing runs",
+                   thread_id, "approval" if approved else "denial")
+    await manager.send(OutboundMessage(
+        target_id=_build_target_id(msg.platform, ctx),
+        text=("This chat went away before the approval was carried out; nothing was run."
+              if approved else "This chat went away; nothing was run."),
+        context_metadata=ctx,
+    ))
+    return True
+
+
+async def _not_recorded(recording: Any) -> tuple[str | None, str]:
+    """Await *recording* (``record_gate_decision(...)``): ``(text, "")`` --
+    the text to send instead when nothing was recorded: not this person's
+    card (Spaces S2-05: it waits for whoever it asks), or decision storage
+    unavailable (the graph stays paused) -- or ``(None, gate)`` with the gate
+    the decision was recorded under, when it was."""
     from kazma_ui.hitl_decision import GateNotYours
 
     try:
-        await recording
+        gate = await recording
     except GateNotYours:
-        return "This approval is not yours to answer; it waits for the person it asks."
+        return "This approval is not yours to answer; it waits for the person it asks.", ""
     except Exception:
         logger.warning("[HITL] decision storage unavailable; graph remains paused", exc_info=True)
-        return "Approval remains paused: decision storage is unavailable. Retry after storage recovers."
-    return None
+        return "Approval remains paused: decision storage is unavailable. Retry after storage recovers.", ""
+    return None, str(gate or "")
 
 
 #: What a press on someone else's card is told (S3-04).
@@ -1171,6 +1358,65 @@ async def _handle_hitl_resume(
     return await _handle_hitl_resume_here(msg, graph, config, thread_id, store, manager, lock_getter)
 
 
+async def _chat_approval_stopped(
+    msg: IncomingMessage,
+    manager: Any,
+    ctx: dict[str, Any],
+    target_thread: str,
+    pending: Any,
+    *,
+    approved: bool,
+    is_task_grant: bool,
+) -> bool:
+    """True when this chat press must not approve. Deny still answers the card.
+
+    A follow list cut at the card budget cannot be approved from chat: the
+    web UI shows the whole list. An always-ask tool (X writes) takes a
+    one-time approval only: "Approve for task" approved THIS call while
+    reading as "allow the task, it will still ask me" -- the web route's
+    "Allow tool" published a post that way on 2026-10-16. Both are refused
+    before anything is recorded; a one-time card stays answerable with
+    Approve or Deny.
+    """
+    if approved and isinstance(pending, dict) and _payload_follow_clipped(pending):
+        logger.warning(
+            "[HITL] clipped follow list refused from chat thread=%s",
+            target_thread,
+        )
+        await manager.send(OutboundMessage(
+            target_id=_build_target_id(msg.platform, ctx),
+            text=(
+                "Nothing was approved: the login list is cut. "
+                "Open the web UI to approve it."
+            ),
+            context_metadata=ctx,
+        ))
+        return True
+    if is_task_grant and isinstance(pending, dict):
+        from kazma_core.safety.hitl_grants import one_time_only
+
+        always = one_time_only(
+            list(pending.get("tools") or []), str(pending.get("tool") or "")
+        )
+        if always:
+            logger.warning(
+                "[HITL] task approval refused for one-time tool(s) %s thread=%s",
+                ",".join(always), target_thread,
+            )
+            await manager.send(OutboundMessage(
+                target_id=_build_target_id(msg.platform, ctx),
+                text=(
+                    "Nothing was approved: "
+                    + ", ".join(always)
+                    + " takes a one-time approval only. Use the card's "
+                    "Post now / Approve or Deny."
+                ),
+                context_metadata=ctx,
+            ))
+            return True
+    return False
+
+
 async def _handle_hitl_resume_here(
     msg: IncomingMessage,
     graph: Any,
@@ -1331,33 +1577,11 @@ async def _handle_hitl_resume_here(
                     ))
                     return True
 
-            # An always-ask tool (X writes) takes a one-time approval only:
-            # "Approve for task" approved THIS call while reading as "allow
-            # the task, it will still ask me" -- the web route's "Allow tool"
-            # published a post that way on 2026-10-16. Refused before anything
-            # is recorded; the card stays answerable with Approve or Deny.
-            if is_task_grant and isinstance(pending, dict):
-                from kazma_core.safety.hitl_grants import one_time_only
-
-                _always = one_time_only(
-                    list(pending.get("tools") or []), str(pending.get("tool") or "")
-                )
-                if _always:
-                    logger.warning(
-                        "[HITL] task approval refused for one-time tool(s) %s thread=%s",
-                        ",".join(_always), target_thread,
-                    )
-                    await manager.send(OutboundMessage(
-                        target_id=_build_target_id(msg.platform, ctx),
-                        text=(
-                            "Nothing was approved: "
-                            + ", ".join(_always)
-                            + " takes a one-time approval only. Use the card's "
-                            "Post now / Approve or Deny."
-                        ),
-                        context_metadata=ctx,
-                    ))
-                    return True
+            if await _chat_approval_stopped(
+                msg, manager, ctx, target_thread, pending,
+                approved=approved, is_task_grant=is_task_grant,
+            ):
+                return True
 
             logger.info(
                 "[HITL] Resume: thread=%s approved=%s action=%s",
@@ -1366,10 +1590,12 @@ async def _handle_hitl_resume_here(
             # Record the decision the way every surface does: registry CAS,
             # the transcript part a browser on this thread paints, and the
             # journal frame that tells open tabs it was decided here.
+            from kazma_ui.chat_runs_end import drive_clock
             from kazma_ui.hitl_decision import record_gate_decision
 
             _pending = pending if isinstance(pending, dict) else {}
-            refused = await _not_recorded(record_gate_decision(
+            decided_at = drive_clock()
+            refused, recorded_gate = await _not_recorded(record_gate_decision(
                 target_thread,
                 decision="approved" if approved else "denied",
                 actor=actor,
@@ -1386,23 +1612,7 @@ async def _handle_hitl_resume_here(
                 ))
                 return True
             # Mark successful resume so a late second callback stays quiet.
-            try:
-                import time as _time
-
-                from kazma_core.config_store import get_config_store
-
-                await asyncio.to_thread(
-                    get_config_store().set,
-                    f"hitl.last_resume.{target_thread}",
-                    {
-                        "at": _time.time(),
-                        "action": action,
-                        "approved": approved,
-                    },
-                    category="safety",
-                )
-            except Exception:
-                pass
+            await _remember_resume(target_thread, action, approved)
 
             # ── Task grant: auto-approve all danger tools until next message ──
             # When the user clicks "Approve for task", grant ALL danger tools
@@ -1463,14 +1673,13 @@ async def _handle_hitl_resume_here(
                     context_metadata=ctx,
                 ))
                 return True
-            # The resumed turn is its asker's, whoever answered (S3-04, as
-            # S2-05 on the web): it runs as them, in their space.
-            from kazma_ui.hitl_answerers import as_the_asker
-
-            with as_the_asker(whose):
-                result_state, chained = await _run_resume(
-                    graph, _resume_cmd, resume_config, target_thread,
-                )
+            # Carried out only while its chat is there, as its asker
+            # (_drive_decision): a chat that went away since took its gate.
+            outcome = await _drive_decision(graph, _resume_cmd, resume_config, target_thread,
+                                            recorded_gate, since=decided_at, whose=whose)
+            if outcome is None:
+                return await _say_chat_gone(manager, msg, ctx, target_thread, approved)
+            result_state, chained = outcome
 
         destination = await _resume_destination(
             manager, msg, ctx, result_state, whose=whose, thread=target_thread, answered_elsewhere=(

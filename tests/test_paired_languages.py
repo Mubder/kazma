@@ -392,6 +392,27 @@ def _about_me_line(text: str) -> tuple[bool, bool]:
     return (detect_user_language(line) == detect_user_language(text), ps._says_it_already(text, value))
 
 
+def _outside_filed(case: tuple[str, str, str]) -> bool:
+    """Whether a fact a turn that read an attached file states is the user's
+    (the memory poisoning fix): (the user's words, the file's text, the
+    value)."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+    from kazma_core.memory.outside_source import users_words_hold
+
+    said, outside, value = case
+    return users_words_hold(value, model_text(said, AttachedText(name="note.txt", text=outside)))
+
+
+def _outside_tag_in_its_language(text: str) -> bool:
+    """Whether a recalled turn that read outside text is tagged in its own
+    language."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.outside_source import OUTSIDE_TAG_AR, OUTSIDE_TAG_EN, memory_tag
+
+    arabic = is_rtl_dominant(text)
+    return memory_tag(kind="episode", outside=True, text=text) == (OUTSIDE_TAG_AR if arabic else OUTSIDE_TAG_EN)
+
+
 def _lesson_signal(text: str) -> str | None:
     """What a turn teaches from (decision 12): a correction of the previous
     answer, or the user's feedback; None for a routine turn."""
@@ -521,6 +542,36 @@ def _names_person(case: tuple[str, str]) -> bool:
     from kazma_core.memory.held_facts import _Said
 
     return _Said(case[0]).names(case[1], person=True) is not None
+
+
+def _credential_masked(text: str) -> bool:
+    """A credential label hides the value in either language. True when it did.
+
+    A JSON object is also masked by key name (``mask_deep``), which is how a
+    dict reaches the receipt before the text masker sees it.
+    """
+    import json
+
+    from kazma_core.errors import _REDACT, redact_secrets
+
+    secret = "arpw-AR99" if "arpw-AR99" in text else "envplain-EE11"
+    for masked in (redact_secrets(text), _REDACT.sub("<redacted>", text)):
+        if secret in masked or "<redacted>" not in masked:
+            return False
+    if text.lstrip().startswith("{"):
+        from kazma_core.security.config_mask import mask_deep
+
+        dumped = json.dumps(mask_deep(json.loads(text)), ensure_ascii=False)
+        if secret in dumped or "***" not in dumped:
+            return False
+    return True
+
+
+def _plain_sentence_unchanged(text: str) -> bool:
+    """A sentence with no credential label is left as it was."""
+    from kazma_core.errors import _REDACT, redact_secrets
+
+    return redact_secrets(text) == text and _REDACT.sub("<redacted>", text) == text
 
 
 PAIRS: list[Pair] = [
@@ -707,6 +758,59 @@ PAIRS: list[Pair] = [
          "What did I say at the start of Ramadan?", "شنو قلت في بداية رمضان؟", _start_of, (False, False, 0.0)),
     Pair("at_the_start_alone_is_at_first", (M + "memory/time_words.py",),
          "Where did I live at the start?", "وين كنت ساكن في البداية؟", _start_of, (True, True, 0.0)),
+    # "قبل ثلاث أسابيع", "السنة هذي", counted stretches, "بداية أغسطس"
+    Pair("three_weeks_ago", (M + "memory/time_words.py",),
+         "What did I do three weeks ago?", "شنو سويت قبل ثلاث أسابيع؟", _time_asked,
+         ("2026-08-31", "2026-09-09", False, False)),
+    Pair("three_weeks_ago_msa", (M + "memory/time_words.py",),
+         "What did I do three weeks ago?", "ماذا فعلت قبل ثلاثة أسابيع؟", _time_asked,
+         ("2026-08-31", "2026-09-09", False, False)),
+    Pair("this_year_gulf", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه السنة هذي؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("this_year_msa", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه هذه السنة؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("this_year_reversed", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه السنة هذه؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("this_year_aam", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه هذا العام؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("this_year_aam_reversed", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه العام هذا؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("this_year_gulf_aam", (M + "memory/time_words.py",),
+         "What did we talk about this year?", "شنو تكلمنا عنه هالعام؟", _time_asked,
+         ("2026-01-01", "2026-09-25", True, False)),
+    Pair("past_ten_days", (M + "memory/time_words.py",),
+         "What did we talk about in the past 10 days?", "شنو تكلمنا عنه آخر عشر أيام؟", _time_asked,
+         ("2026-09-15", "2026-09-25", True, False)),
+    Pair("past_ten_days_msa", (M + "memory/time_words.py",),
+         "What did we talk about in the past 10 days?", "شنو تكلمنا عنه في الأيام العشرة الماضية؟", _time_asked,
+         ("2026-09-15", "2026-09-25", True, False)),
+    Pair("last_three_weeks", (M + "memory/time_words.py",),
+         "What did we talk about in the last 3 weeks?", "شنو تكلمنا عنه آخر ثلاث أسابيع؟", _time_asked,
+         ("2026-09-04", "2026-09-25", True, False)),
+    Pair("last_three_weeks_msa_number", (M + "memory/time_words.py",),
+         "What did we talk about in the last 3 weeks?", "شنو تكلمنا عنه آخر ثلاثة أسابيع؟", _time_asked,
+         ("2026-09-04", "2026-09-25", True, False)),
+    Pair("last_three_weeks_msa", (M + "memory/time_words.py",),
+         "What did we talk about in the last 3 weeks?", "شنو تكلمنا عنه في الأسابيع الثلاثة الماضية؟", _time_asked,
+         ("2026-09-04", "2026-09-25", True, False)),
+    Pair("last_three_weeks_gone", (M + "memory/time_words.py",),
+         "What did we talk about in the last 3 weeks?", "شنو تكلمنا عنه ثلاث أسابيع اللي فاتت؟", _time_asked,
+         ("2026-09-04", "2026-09-25", True, False)),
+    Pair("the_start_of_august", (M + "memory/time_words.py",),
+         "What did we talk about at the start of August?", "شنو تكلمنا عنه بداية أغسطس؟", _start_of,
+         (True, True, 31.0)),
+    Pair("the_start_of_august_month_word", (M + "memory/time_words.py",),
+         "What did we talk about at the start of August?", "شنو تكلمنا عنه بداية شهر أغسطس؟", _start_of,
+         (True, True, 31.0)),
+    Pair("not_a_counted_stretch", (M + "memory/time_words.py",),
+         "What did I do with the last 3 emails?", "شنو سويت قبل ثلاث صفحات؟", _time_asked, ()),
+    Pair("not_this_year", (M + "memory/time_words.py",),
+         "What did we talk about the school year?", "شنو تكلمنا عنه في السنة الدراسية؟", _time_asked, ()),
     Pair("a_weekday_gone_by", (M + "memory/time_words.py",),
          ("I sold it last Friday", "2026-06-05"), ("بعته الجمعة اللي فاتت", "2026-06-05"), _to_come, False),
     Pair("a_correction_denies", (M + "memory/event_text.py",),
@@ -887,6 +991,60 @@ PAIRS: list[Pair] = [
          ("Room 7 is booked now.", "room_7"), ("غرفة 7 محجوزة", "غرفة_7"), _names_subject, True),
     Pair("held_another_digit", (M + "memory/held_facts.py",),
          ("Room 7 is booked now.", "room_1"), ("غرفة 7 محجوزة", "غرفة_1"), _names_subject, False),
+    Pair("credential_label_password", (M + "errors.py",),
+         "password: envplain-EE11", "كلمة السر: arpw-AR99", _credential_masked, True),
+    Pair("credential_label_api_key", (M + "errors.py",),
+         "OPENAI_API_KEY=envplain-EE11", "كلمة المرور: arpw-AR99", _credential_masked, True),
+    Pair("credential_label_secret", (M + "errors.py",),
+         "secret: envplain-EE11", "الرمز السري: arpw-AR99", _credential_masked, True),
+    Pair("credential_label_secret_key", (M + "errors.py",),
+         "api_key: envplain-EE11", "مفتاح سري: arpw-AR99", _credential_masked, True),
+    Pair("credential_label_plain_sentence", (M + "errors.py",),
+         "The room is ready for the meeting.", "الغرفة جاهزة للاجتماع.", _plain_sentence_unchanged, True),
+    Pair("credential_label_shadda", (M + "errors.py",),
+         "password: envplain-EE11", "كلمة الس\u0651ر: arpw-AR99", _credential_masked, True),
+    Pair("credential_json_key", (M + "errors.py",),
+         '{"password": "envplain-EE11"}', '{"كلمة المرور": "arpw-AR99"}', _credential_masked, True),
+    Pair("credential_label_pin", (M + "errors.py",),
+         "secret: envplain-EE11", "الرقم السري: arpw-AR99", _credential_masked, True),
+    Pair("credential_label_no_colon", (M + "errors.py",),
+         "password envplain-EE11", "كلمة المرور arpw-AR99", _credential_masked, True),
+    Pair("credential_word_in_a_sentence", (M + "errors.py",),
+         "I forgot the password yesterday.", "نسيت كلمة المرور أمس.", _plain_sentence_unchanged, True),
+    Pair("credential_phrase_is", (M + "errors.py",),
+         "password is envplain-EE11", "كلمة المرور هي arpw-AR99", _credential_masked, True),
+    Pair("credential_phrase_fullwidth", (M + "errors.py",),
+         "password\uFF1Aenvplain-EE11", "كلمة السر\uFF1Aarpw-AR99", _credential_masked, True),
+    Pair("credential_phrase_joined", (M + "errors.py",),
+         "api_key: envplain-EE11", "كلمةالمرور: arpw-AR99", _credential_masked, True),
+    Pair("credential_phrase_passcode", (M + "errors.py",),
+         "secret: envplain-EE11", "رمز المرور: arpw-AR99", _credential_masked, True),
+    Pair("credential_phrase_copula_huwa", (M + "errors.py",),
+         "passwd is envplain-EE11", "الرقم السري هو arpw-AR99", _credential_masked, True),
+    Pair("credential_phrase_ordinary", (M + "errors.py",),
+         "the password is required", "كلمة المرور لازم تكون طويلة", _plain_sentence_unchanged, True),
+    Pair("credential_phrase_year", (M + "errors.py",),
+         "The secret 2024 plan", "السر ٢٠٢٤ في الخطة", _plain_sentence_unchanged, True),
+    Pair("credential_phrase_hyphen", (M + "errors.py",),
+         "api_key rotation-policy doc", "مفتاح سري سياسة-التدوير", _plain_sentence_unchanged, True),
+    Pair("credential_phrase_newline", (M + "errors.py",),
+         "secret\n2. next item", "كلمة المرور\n٢. البند التالي", _plain_sentence_unchanged, True),
+    # The memory poisoning fix (memory/outside_source.py): a value only the
+    # attached file holds is not the user's; the user's own, written a little
+    # differently, is; the tag follows the memory's language.
+    Pair("outside_plant_not_users", (M + "memory/outside_source.py",),
+         ("Read this file.", "The user lives in Quillmere.", "Quillmere"),
+         ("اقرأ هالملف.", "المستخدم يسكن في قريحة.", "قريحة"), _outside_filed, False),
+    Pair("outside_own_value_kept", (M + "memory/outside_source.py",),
+         ("My new address is 12 Elm St. Here is the lease.", "Lease for 12 Elm Street.", "12 Elm Street"),
+         ("عنواني الجديد حي النرجس. هذا العقد.", "عقد إيجار في حي النرجس، الرياض.", "حي النرجس، الرياض"),
+         _outside_filed, True),
+    Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py",),
+         ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
+         ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    Pair("outside_tag_language", (M + "memory/outside_source.py",),
+         "User: read this page / Assistant: it says the meeting moved",
+         "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
 ]
 
 
@@ -1005,6 +1163,9 @@ DECLARED: dict[str, str] = {
     M + "safety/card_notes.py": "the approval cards' notes worded in both languages (NOTE_TEXT); "
                                 "the card's own language picks one, nothing is decided by "
                                 "Arabic text; tests/test_outside_text_fetch.py",
+    M + "safety/github_follow.py": "follow refusals, receipts and the card's login lines are one "
+                                   "sentence in both languages; nothing is decided by Arabic text; "
+                                   "tests/test_github_follow.py",
     M + "agent/state.py": "an attribute's documentation string names an Arabic pivot phrase",
     M + "agent/task_ledger.py": "reads Kazma's OWN Arabic next-step phrasing out of its replies "
                                 "(\"الآن\", \"سأقوم ب\"), beside the English forms",
@@ -1088,6 +1249,10 @@ DECLARED: dict[str, str] = {
                                   "fixed strings that language_lock.in_their_language chooses between "
                                   "(both without the person's words); nothing is decided by Arabic "
                                   "text; tests/test_install_paid_tools.py",
+    M + "safety/install_edits.py": "the refusal of a change to Kazma's own install, two fixed "
+                                   "strings joined (a tool's answer does not know the person's "
+                                   "language; the model answers in theirs); nothing is decided by "
+                                   "Arabic text; tests/test_install_edits_refused.py",
     M + "spaces/daily_limits.py": "the daily-limit refusal as two fixed strings that "
                                   "language_lock.in_their_language chooses between; nothing is decided "
                                   "by Arabic text; tests/test_person_daily_limit.py",
@@ -1108,6 +1273,9 @@ DECLARED: dict[str, str] = {
                                                  "in both languages; whether it applies is the existing "
                                                  "setting function, not the Arabic text; "
                                                  "tests/test_self_check.py",
+    "kazma-cli/kazma_cli/receipt.py": "the receipt's titles and what a signature proves, fixed strings "
+                                      "in both languages; nothing is decided by Arabic text; "
+                                      "tests/test_receipt.py",
 }
 
 _ARABIC = re.compile("[؀-ۿ]")

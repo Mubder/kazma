@@ -104,6 +104,8 @@ _ALWAYS_HITL_FALLBACK: frozenset[str] = frozenset({
     "x_schedule_post",
     "x_cancel_scheduled_post",
     "x_api_act",
+    "github_follow",
+    "github_unfollow",
     "request_path_access",
     "vault_retrieve",
     "vault_store",
@@ -255,6 +257,7 @@ class SafetyMiddleware:
         *,
         force_danger: bool = False,
         card_notes: list[dict[str, Any]] | None = None,
+        always_ask: bool = False,
     ) -> bool:
         """Check if a tool call should be allowed.
 
@@ -273,6 +276,9 @@ class SafetyMiddleware:
                 for a fetch after outside text (``safety.outside_text_fetch``).
             card_notes: Notes the card states (``safety.card_notes``): why a
                 fetch asks, what a repository makes git run.
+            always_ask: Ask even in a YOLO window or under a standing grant,
+                as an always-ask tool does: a call with an effect after
+                outside-sourced memory (``outside_text_fetch.memory_taint_asks``).
 
         Fail-closed: when no real bus adapter is wired (``NullBusAdapter``),
         danger tools are rejected unless ``allow_headless_danger`` is set
@@ -289,7 +295,7 @@ class SafetyMiddleware:
         # the settings store and SQLite, and the deadline reads settings: off
         # the event loop (Swarm audit SW-S12).
         allowed, timeout = await asyncio.to_thread(
-            self._precheck, tool_name, tool_args, task_id, tid, force_danger,
+            self._precheck, tool_name, tool_args, task_id, tid, force_danger, always_ask,
         )
         if allowed:
             return True
@@ -400,10 +406,11 @@ class SafetyMiddleware:
         task_id: str,
         tid: str | None,
         force_danger: bool,
+        always_ask: bool = False,
     ) -> tuple[bool, float]:
         """(allowed without asking, the approval deadline) -- blocking: the
         caller runs it in a thread."""
-        allowed = self._allowed_without_asking(tool_name, tool_args, task_id, tid, force_danger)
+        allowed = self._allowed_without_asking(tool_name, tool_args, task_id, tid, force_danger, always_ask)
         return allowed, (0.0 if allowed else float(self.approval_timeout))
 
     def _allowed_without_asking(
@@ -413,8 +420,12 @@ class SafetyMiddleware:
         task_id: str,
         tid: str | None,
         force_danger: bool,
+        always_ask: bool = False,
     ) -> bool:
 
+        if always_ask:
+            # After outside-sourced memory: neither YOLO nor a grant skips it.
+            return False
         # Classification BEFORE the YOLO shortcut (audit fix — HIGH): YOLO used
         # to short-circuit ahead of danger/ALWAYS evaluation, so
         # ALWAYS_HITL_TOOLS (X writes, folder access) auto-ran through
