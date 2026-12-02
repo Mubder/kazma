@@ -1,0 +1,214 @@
+"""A change to Kazma's install that no check stopped: noticed and said, never undone.
+
+The text checks (``safety/python_writes``, ``safety/shell_paths``) and the
+install guard (``safety/install_guard``) refuse what they see. What they do
+not -- native code, a program started some other way, a person at the
+keyboard -- would leave the install changed until the next deploy refused the
+tree (live 2026-12-01: the deploy is how the change was found). So the
+install's code is compared with its commit (review of the install block's
+follow-ups, H4):
+
+- after a tool that writes or runs on this machine (``install_edits.
+  INSTALL_DOORS``) finishes, at most once a minute (``agent/effect_journal``
+  asks :func:`note_host_change`), in a process that runs the maintenance
+  cadence (the server);
+- on every maintenance pass (``worker_bootstrap._MAINTENANCE_SWEEPS``).
+
+What counts: a tracked file of the install's code that git sees modified,
+deleted or replaced, a file added under its code folders (git's own
+``.gitignore`` aside), and a folder a test or lint run leaves at its top
+(``.pytest_cache``, ``.ruff_cache``, ...). Git is asked without taking its
+index lock and with no fsmonitor. The server's environment (``.venv``) is not
+compared.
+
+A change is one alert (``install.changed``, its words in the catalog in both
+languages) and a problem on the Dashboard naming the files, said again when
+the set of files changes, until the tree is clean (``install.restored``).
+Nothing is reverted: what changed may be the owner's own work, and undoing
+it is the owner's call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "CHANGED_KEY",
+    "LEFT_BY_RUNS",
+    "maintenance_check",
+    "note_host_change",
+]
+
+CHANGED_KEY = "install.changed"
+
+#: Folders a test or lint run leaves at the install's top: git ignores them,
+#: so their presence is asked (the 2026-12-01 deploy break).
+LEFT_BY_RUNS: tuple[str, ...] = (".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
+                                 ".mypy_cache", "node_modules")
+
+#: The fewest seconds between two checks a tool's finish starts.
+_SOON_S = 60.0
+#: How many files the alert names.
+_NAMED = 20
+
+_lock = threading.Lock()
+_said: frozenset[str] = frozenset()
+_since = 0.0
+_cadence_seen = False
+_scheduled = False
+_last_check = 0.0
+
+
+def _install_changes() -> list[str] | None:
+    """The install's code files that differ from its commit, relative to the
+    checkout, sorted; [] for none; None when it cannot be told (no checkout,
+    no git, git failed). Blocking: async callers use ``asyncio.to_thread``."""
+    from kazma_core.store_registry import INSTALL_CODE_ENTRIES, install_checkout_root
+
+    checkout = install_checkout_root()
+    if checkout is None or not (checkout / ".git").exists():
+        return None
+    git = shutil.which("git")
+    if git is None:
+        logger.warning("[install_drift] git is not on PATH; changes to the install cannot be seen")
+        return None
+    found = {name for name in LEFT_BY_RUNS if (checkout / name).exists()}
+    entries = sorted(n for n in INSTALL_CODE_ENTRIES
+                     if n not in LEFT_BY_RUNS and n not in (".git", ".venv")
+                     and (checkout / n).exists())
+    if entries:
+        listed = _git_status(git, checkout, entries)
+        if listed is None:
+            return None
+        found.update(listed)
+    return sorted(found)
+
+
+def _git_status(git: str, checkout: Path, entries: list[str]) -> list[str] | None:
+    from kazma_core.security.child_env import tool_child_env
+
+    env = tool_child_env({"GIT_OPTIONAL_LOCKS": "0"})
+    try:
+        done = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [git, "-C", str(checkout), "--no-optional-locks", "-c", "core.fsmonitor=false",
+             "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z",
+             "--untracked-files=all", "--", *entries],
+            capture_output=True, timeout=120, check=False, env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("[install_drift] git status could not run: %s", type(exc).__name__)
+        return None
+    if done.returncode != 0:
+        logger.warning("[install_drift] git status failed (exit %s)", done.returncode)
+        return None
+    found: list[str] = []
+    parts = done.stdout.decode("utf-8", errors="replace").split("\0")
+    index = 0
+    while index < len(parts):
+        part = parts[index]
+        index += 1
+        if len(part) < 4:
+            continue
+        found.append(part[3:])
+        if part[0] in "RC":  # a rename's or a copy's first name follows
+            if index < len(parts) and parts[index]:
+                found.append(parts[index])
+            index += 1
+    return found
+
+
+def _check_install_changes() -> list[str] | None:
+    """Look at the install, and say a change once (a new set of files again)
+    and when it is gone. Returns what :func:`_install_changes` found.
+    Blocking."""
+    global _said, _since, _last_check
+    found = _install_changes()
+    with _lock:
+        _last_check = time.monotonic()
+        if found is None:
+            return None
+        files = frozenset(found)
+        if files and files != _said:
+            _since = _since or time.time()
+            _said = files
+            _say_changed(sorted(files), _since)
+        elif not files and _said:
+            lasted = time.time() - _since if _since else 0.0
+            _said, _since = frozenset(), 0.0
+            _say_restored(lasted)
+    return found
+
+
+def _say_changed(files: list[str], since: float) -> None:
+    from kazma_core.observability.alerts import AlertDispatcher
+    from kazma_core.observability.ops_alerts import alert
+
+    named = ", ".join(files[:_NAMED]) + (f" and {len(files) - _NAMED} more" if len(files) > _NAMED
+                                         else "")
+    detail = (f"These files of Kazma's own install differ from its deploy: {named}. No check "
+              "stopped this change, and Kazma has not undone it: look at what changed, then "
+              "deploy again or restore the files. The next deploy refuses a changed tree.")
+    logger.warning("[install_drift] the install was changed outside a deploy: %s", named)
+    alert("install.changed", "Kazma's install was changed outside a deploy", detail,
+          severity="error",
+          cooldown_s=0)
+    AlertDispatcher.post_banner(subsystem=CHANGED_KEY, title="Kazma's install was changed "
+                                "outside a deploy", reason=detail, severity="ERROR",
+                                status="DEGRADED", since=since, link="/settings?tab=system")
+
+
+def _say_restored(lasted: float) -> None:
+    from kazma_core.observability.alerts import AlertDispatcher
+    from kazma_core.observability.ops_alerts import alert
+
+    AlertDispatcher.resolve_alerts_for_subsystem(CHANGED_KEY)
+    logger.info("[install_drift] the install matches its deploy again")
+    alert("install.restored", "Kazma's install matches its deploy again",
+          f"The changed files are back as deployed (the change lasted {lasted / 60:.0f} min).",
+          severity="success", cooldown_s=0)
+
+
+def maintenance_check() -> None:
+    """The maintenance pass's look (``worker_bootstrap._MAINTENANCE_SWEEPS``):
+    also marks this process as one that runs the cadence, so a tool's finish
+    may start a look of its own. Blocking."""
+    global _cadence_seen
+    _cadence_seen = True
+    _check_install_changes()
+
+
+def note_host_change(tool: str) -> None:
+    """A tool that writes or runs on this machine finished: look at the
+    install soon (once a minute at most, one look at a time), in a process
+    that runs the maintenance cadence. Never blocks; called on the loop."""
+    global _scheduled
+    from kazma_core.safety.install_edits import INSTALL_DOORS
+
+    if tool not in INSTALL_DOORS or not _cadence_seen:
+        return
+    with _lock:
+        if _scheduled:
+            return
+        _scheduled = True
+        wait = max(0.0, _SOON_S - (time.monotonic() - _last_check))
+    from kazma_core.background import spawn_background
+
+    spawn_background(_look_soon(), name="install-drift-check", start_after=wait)
+
+
+async def _look_soon() -> None:
+    global _scheduled
+    try:
+        await asyncio.to_thread(_check_install_changes)
+    finally:
+        with _lock:
+            _scheduled = False

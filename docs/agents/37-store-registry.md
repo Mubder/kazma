@@ -189,7 +189,20 @@ location rule, migration exporter, importer) — the bundle silently left
   audited) and an attack on the interpreter from inside (tracing and the
   collector are refused only in `python_exec`; a test run keeps them for
   coverage and debuggers). An ACL on the install's code is the boundary for
-  those: the owner's decision. The refusal is in English and Arabic and says the work
+  those: the owner's decision. **The third: a change no check stopped is
+  said, never undone** (`safety/install_drift`, H4). After a tool of
+  `INSTALL_DOORS` finishes (`agent/effect_journal.execute_effect`, the one
+  place every mutating tool of the chat graph and the swarm passes; a look a
+  minute at most, in a process that runs the maintenance cadence) and on
+  every maintenance pass (`install changes` in `_MAINTENANCE_SWEEPS`), git
+  is asked (no index lock, no fsmonitor) for the install's code files that
+  differ from the commit -- modified, deleted, replaced, or added under a
+  code folder -- and the caches a run leaves at the top are looked for. A
+  change is one alert (`install.changed`, in the catalog, both copies
+  regenerated) and a Dashboard problem naming the files, said again when the
+  files change, closed by `install.restored` when the tree is clean. The
+  server's environment (`.venv`) is not compared; nothing is reverted (what
+  changed may be the owner's, and undoing it is the owner's call). The refusal is in English and Arabic and says the work
   belongs in the developer's own checkout; the IDE says it in the reader's
   language from the catalog. A workspace that is the install's folder (live's,
   until it moves) keeps working on what is not code. **The owner's switch** `safety.install_edits_allowed` (Settings ->

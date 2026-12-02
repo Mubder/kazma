@@ -147,7 +147,7 @@ def test_the_maintenance_cadence_carries_the_retention_sweep():
         "chat outbox retention",
         "WAL archive",
         "checkpoint retention",
-        "supervisor watch", "document worker broker", "guard dependencies",
+        "supervisor watch", "install changes", "document worker broker", "guard dependencies",
         "malware signatures",
         "dependency advisories",
         "model failover drill",

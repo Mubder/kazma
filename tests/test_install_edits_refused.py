@@ -27,6 +27,7 @@ import ast
 import itertools
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1378,6 +1379,129 @@ def test_the_event_gate_sees_a_write_event_unjudged(monkeypatch):
         PROCESS_EVENTS=install_guard.PROCESS_EVENTS, NATIVE_EVENTS=install_guard.NATIVE_EVENTS,
         STRICT_EVENTS=install_guard.STRICT_EVENTS, NOT_A_CHANGE=install_guard.NOT_A_CHANGE)
     assert {"os.remove", "os.rename"} <= _unjudged(_audit_events(), planted)
+
+
+# ── a change no check stopped: said, never undone (H4) ───────────────────
+
+
+def _git(folder: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
+                   cwd=folder, check=True, capture_output=True, timeout=120)
+
+
+@pytest.fixture()
+def tracked_install(install):
+    """The planted install as a repository with its code committed (the
+    owner's notes and the data dir left out, as .gitignore does live)."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    (install / ".gitignore").write_text("kazma-data/\n.kazma/\nnotes.txt\n", encoding="utf-8")
+    _git(install, "init", "-q")
+    _git(install, "add", "-A")
+    _git(install, "commit", "-q", "-m", "deploy")
+    return install
+
+
+@pytest.fixture()
+def said(monkeypatch):
+    """What the drift alarm says: the ops alerts it raises, and its fresh state."""
+    from kazma_core.observability import alerts, ops_alerts
+    from kazma_core.safety import install_drift
+
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(ops_alerts, "alert",
+                        lambda key, title, detail="", **_kw: sent.append((key, detail)) or True)
+    monkeypatch.setattr(install_drift, "_said", frozenset())
+    monkeypatch.setattr(install_drift, "_since", 0.0)
+    alerts.AlertDispatcher.resolve_alerts_for_subsystem(install_drift.CHANGED_KEY)
+    return sent
+
+
+def _banner() -> list[str]:
+    from kazma_core.observability.alerts import AlertDispatcher
+
+    return [a.reason for a in AlertDispatcher.get_recent_alerts() if a.subsystem == "install.changed"]
+
+
+def test_a_change_to_the_install_is_said_once_never_undone_and_its_end_said(
+        tracked_install, said):
+    """H4: what no check stopped (here: written behind Kazma's back) is one
+    alert and a Dashboard problem naming the files, said again only when the
+    files change; nothing is reverted; a clean tree closes it. The owner's
+    notes and the data dir are no change to the install."""
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    assert check_install_changes() == [] and said == []
+    _target(tracked_install).write_text("changed", encoding="utf-8")
+    (tracked_install / "kazma-core" / "new.py").write_text("x", encoding="utf-8")
+    (tracked_install / ".ruff_cache").mkdir()
+    (tracked_install / "notes.txt").write_text("the owner's, changed\n", encoding="utf-8")
+    (_sandbox(tracked_install) / "work.py").write_text("x", encoding="utf-8")
+    found = check_install_changes()
+    assert found == [".ruff_cache", "kazma-core/kazma_core/safety/commitment/relative_time.py",
+                     "kazma-core/new.py"], found
+    assert [key for key, _ in said] == ["install.changed"]
+    assert "relative_time.py" in said[0][1] and "kazma-core/new.py" in said[0][1]
+    assert len(_banner()) == 1 and "relative_time.py" in _banner()[0]
+    assert _target(tracked_install).read_text(encoding="utf-8") == "changed"  # never undone
+    check_install_changes()
+    assert len(said) == 1  # the same files: said once
+    (tracked_install / "kazma-core" / "new.py").unlink()
+    (tracked_install / ".ruff_cache").rmdir()
+    _git(tracked_install, "checkout", "--", "kazma-core")
+    assert check_install_changes() == []
+    assert [key for key, _ in said] == ["install.changed", "install.restored"]
+    assert _banner() == []
+
+
+def test_a_tool_that_writes_on_the_host_starts_one_look(monkeypatch):
+    """After a door of the install finishes, in a process that runs the
+    maintenance cadence, one look is started (not one per tool); a read, or a
+    process without the cadence (a test, a CLI), starts none."""
+    from kazma_core import background
+    from kazma_core.safety import install_drift
+
+    started: list[dict] = []
+
+    def spawn(coro, **kwargs):
+        coro.close()
+        started.append(kwargs)
+
+    monkeypatch.setattr(background, "spawn_background", spawn)
+    monkeypatch.setattr(install_drift, "_scheduled", False)
+    monkeypatch.setattr(install_drift, "_cadence_seen", False)
+    install_drift.note_host_change("python_exec")
+    assert started == []
+    monkeypatch.setattr(install_drift, "_cadence_seen", True)
+    install_drift.note_host_change("file_read")
+    install_drift.note_host_change("python_exec")
+    install_drift.note_host_change("shell_exec")
+    assert [kw["name"] for kw in started] == ["install-drift-check"]
+
+
+async def test_every_writing_tool_asks_for_a_look_when_it_finishes(monkeypatch):
+    """agent/effect_journal: the one place every mutating tool of the chat
+    graph and the swarm passes asks for the look; a read-only tool does not."""
+    from kazma_core.agent import effect_journal
+    from kazma_core.safety import install_drift
+
+    noted: list[str] = []
+    monkeypatch.setattr(install_drift, "note_host_change", noted.append)
+
+    class Executor:
+        async def execute(self, name, args):
+            return {"ok": True}
+
+    for name in ("python_exec", "file_read"):
+        await effect_journal.execute_effect(Executor(), {}, {"id": "c1", "name": name}, {})
+    assert noted == ["python_exec"]
+
+
+def test_the_maintenance_pass_looks_at_the_install():
+    from kazma_core.memory import worker_bootstrap as wb
+
+    assert ("install changes", wb._check_install_changes) in wb._MAINTENANCE_SWEEPS
 
 
 # ── python_exec's import blocklist ────────────────────────────────────────

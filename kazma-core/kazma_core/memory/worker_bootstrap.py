@@ -1540,6 +1540,14 @@ def _run_incident_retention() -> None:
     store.purge()
 
 
+def _check_install_changes() -> None:
+    # Kazma's install compared with its deploy (safety/install_drift): a
+    # change no check stopped is said, never undone.
+    from kazma_core.safety.install_drift import maintenance_check
+
+    maintenance_check()
+
+
 #: Every sweep on the 15-minute maintenance cadence, in order. A cleanup that
 #: exists but is on no cadence never runs: that is how backups once went inert
 #: (§15) and how swarm task history went unpruned until 2026-09-25. Add a new
@@ -1562,6 +1570,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("WAL archive", _wal_archive),
     ("checkpoint retention", _prune_checkpoints),
     ("supervisor watch", _watch_supervisor),
+    ("install changes", _check_install_changes),
     ("document worker broker", _document_broker),
     ("guard dependencies", _guard_dependencies),
     ("malware signatures", _malware_signatures),
