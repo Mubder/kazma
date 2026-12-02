@@ -324,6 +324,10 @@ CATALOG: tuple[_Entry, ...] = (
          "تنبيه أمني لإحدى الاعتماديات يخص هذا التثبيت"),
     _ops("security.service_exposed", "warn", "A service of Kazma's is reachable beyond this machine",
          "إحدى خدمات كاظمه متاحة خارج هذا الجهاز"),
+    # The vault refuses every write while KAZMA_VAULT_KEY does not open its key check
+    # (security.vault.VaultKeyMismatch): nothing is changed; it ends when the right key is set.
+    _ops("security.vault_key_wrong", "error", "The vault's key does not open its secrets",
+         "مفتاح الخزنة لا يفتح أسرارها", page=_SYSTEM),
     # Windows' file check (kazma_core.windows_trust): only when no signed alternative kept a
     # feature working; a fallback that worked is an INFO line, never an alert.
     _ops("windows.feature_waits", "warn", "Kazma could not keep a feature working on this PC",

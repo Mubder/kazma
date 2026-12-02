@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from kazma_core.config_store import apply_sqlite_pragmas
-from kazma_core.diagnostic_scope import refuse_write
+from kazma_core.diagnostic_scope import refuse_write, writes_suppressed
 from kazma_core.tenant_context import get_current_tenant_id
 
 __all__ = [
@@ -241,6 +241,23 @@ _INSTALL_NAMES_ONCE_ENFORCED: tuple[str, ...] = ("backups.offsite.",)
 
 class VaultScopeError(PermissionError):
     """A write named a secret of another space than the one the work is in."""
+
+
+#: ``vault_meta`` row holding a known text sealed with the vault's key: written
+#: with the first value the vault ever seals, or -- a vault from before --
+#: once its oldest rows prove the key (S1-33 review, 2026-12-02).
+_KEY_CHECK_META = "key_check"
+_KEY_CHECK_TEXT = "kazma vault key check v1"
+
+
+class VaultKeyMismatch(ValueError):
+    """``KAZMA_VAULT_KEY`` is not the key this vault was written with: its
+    key check does not open, or (a vault with no check yet) none of its
+    oldest rows does. Nothing is sealed with that key -- every write, every
+    migration and every settling is refused -- so no row is replaced by one
+    the right key cannot open (a wrong key at boot once let the plaintext
+    move delete the real copies, the S1-33 review). Raised as a ValueError,
+    which the boot's vault steps already catch and say."""
 
 
 class SpaceKeyMissing(ValueError):
@@ -600,12 +617,100 @@ class SecretVault:
             iterations=_PBKDF2_ITERATIONS,
         )
         self._key = kdf.derive(raw_key)
+        self._key_wrong_said = False
+        with self._lock:
+            self._key_state = self._judge_key()
         logger.info("[Vault] Initialized at %s (AES-256-GCM, PBKDF2 %d iters)", self._db_path, _PBKDF2_ITERATIONS)
+        if self._key_state == "wrong":
+            self._say_key_wrong()
+
+    # ── The key check ───────────────────────────────────────────────────
+
+    def _judge_key(self) -> str:
+        """``proven``, ``wrong`` or ``unknown`` (nothing sealed yet). The key
+        check decides; a vault from before it has none, and its oldest rows
+        sealed with the install's key do -- the oldest, never the newest: a
+        row a wrong key wrote is new (the 25 newest rows once proved a wrong
+        key by the row it had just written). Caller holds the lock."""
+        row = self._conn.execute("SELECT value FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,)).fetchone()
+        if row is not None:
+            return "proven" if self._check_opens(row["value"]) else "wrong"
+        oldest = self._conn.execute(
+            "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE key_id IS NULL "
+            "ORDER BY rowid LIMIT 25").fetchall()
+        if not oldest:
+            return "unknown"
+        opened = [self._value_or_none(r) is not None for r in oldest]
+        # More than half of the oldest open, the oldest itself breaking a tie:
+        # a wrong key opens only rows it wrote, which are the newest; the
+        # right key on a vault with a few rows that never opened still proves.
+        if 2 * sum(opened) > len(opened) or (2 * sum(opened) == len(opened) and opened[0]):
+            self._seal_key_check()
+            return "proven"
+        return "wrong"
+
+    def _check_opens(self, stored: str) -> bool:
+        from cryptography.exceptions import InvalidTag
+
+        try:
+            sealed = json.loads(stored)
+            text = self._AESGCM(self._key).decrypt(bytes.fromhex(sealed["nonce"]), bytes.fromhex(sealed["ct"]), None)
+        except (InvalidTag, ValueError, KeyError, TypeError):
+            return False
+        return text.decode("utf-8", "replace") == _KEY_CHECK_TEXT
+
+    def _seal_key_check(self) -> None:
+        """Write the key check with this key, unless one is there (another
+        process's, which then decides). Caller holds the lock."""
+        if writes_suppressed():
+            return
+        nonce = _secrets.token_bytes(_NONCE_BYTES)
+        ct = self._AESGCM(self._key).encrypt(nonce, _KEY_CHECK_TEXT.encode("utf-8"), None)
+        self._conn.execute("INSERT OR IGNORE INTO vault_meta (key, value) VALUES (?, ?)",
+                           (_KEY_CHECK_META, json.dumps({"nonce": nonce.hex(), "ct": ct.hex()})))
+
+    def key_proven(self) -> bool:
+        """Whether this vault's key is the one it was written with (or the
+        vault has sealed nothing yet)."""
+        return self._key_state != "wrong"
+
+    def _require_key(self) -> None:
+        """Refuse to seal anything with a key that is not the vault's
+        (:class:`VaultKeyMismatch`). The first value a vault ever seals
+        writes the key check with it."""
+        if self._key_state == "proven":
+            return
+        with self._lock:
+            if self._key_state == "unknown":
+                self._key_state = self._judge_key()  # another process may have sealed since
+                if self._key_state == "unknown":
+                    self._seal_key_check()
+                    self._key_state = "proven"
+            if self._key_state == "wrong":
+                self._say_key_wrong()
+                raise VaultKeyMismatch(
+                    "KAZMA_VAULT_KEY does not open this vault's key check: nothing is written with it")
+
+    def _say_key_wrong(self) -> None:
+        """One WARNING and one alert per vault: the key is not the vault's."""
+        if self._key_wrong_said:
+            return
+        self._key_wrong_said = True
+        logger.warning("[Vault] KAZMA_VAULT_KEY does not open this vault (%s): every write, migration and "
+                       "settling is refused until the right key is set; no row is changed", self._db_path)
+        from kazma_core.observability.ops_alerts import alert  # never raises
+
+        alert("security.vault_key_wrong", "The vault's key does not open its secrets",
+              "KAZMA_VAULT_KEY is not the key this vault was written with. Kazma refuses every vault write "
+              "until it is; nothing has been changed. Set the right key in the .env and reload.",
+              severity="error")
 
     # ── Core encrypt / decrypt ──────────────────────────────────────────
 
     def _encrypt(self, plaintext: str) -> tuple[bytes, bytes]:
-        """Encrypt a string. Returns (ciphertext, nonce)."""
+        """Encrypt a string. Returns (ciphertext, nonce). Refused while the
+        key is not the vault's (:meth:`_require_key`)."""
+        self._require_key()
         nonce = _secrets.token_bytes(_NONCE_BYTES)
         aesgcm = self._AESGCM(self._key)
         ct = aesgcm.encrypt(nonce, plaintext.encode("utf-8"), None)
@@ -631,6 +736,7 @@ class SecretVault:
         return self._wrapping_key_bytes
 
     def _wrap_space_key(self, space: str, key_id: str, key: bytes) -> tuple[bytes, bytes]:
+        self._require_key()
         nonce = _secrets.token_bytes(_NONCE_BYTES)
         wrapped = self._AESGCM(self._wrapping_key()).encrypt(nonce, key, _aad(_KEY_AAD, space, key_id))
         return wrapped, nonce
@@ -1153,9 +1259,10 @@ class SecretVault:
           nothing), and the winner goes into every copy that does not hold
           it, carrying its own date and, when it came from a plaintext, the
           :data:`MIGRATED` mark;
-        * while no row opens with this vault's key a copy that does not open
-          is left as it is and nothing is written (``skipped``): a wrong
-          ``KAZMA_VAULT_KEY`` must not let the plaintext overwrite them all.
+        * while ``KAZMA_VAULT_KEY`` is not the vault's (its key check does not
+          open, :class:`VaultKeyMismatch`) nothing is written (``skipped``):
+          every copy would look as if it held nothing, and the plaintext
+          would replace them all.
 
         The check and the writes are one ``BEGIN IMMEDIATE`` transaction:
         the server and the CLI can both migrate."""
@@ -1167,42 +1274,47 @@ class SecretVault:
             Move,
             decide,
             instant,
+            is_a_date,
         )
 
         refuse_write("vault", name)
         whose, scopes, create_at = self._plaintext_copies(name)
+        if self._key_state == "wrong":
+            self._say_key_wrong()
+            return Move("skipped", whose, ())
         caller = _callers_space(None)
         if caller is not None and caller != (_owner_space() if whose == "install" else whose):
             logger.info("[Vault] '%s': a plaintext copy was left where it is: the work reading it is not "
                         "its owner's (%s)", name, whose)
             return Move("skipped", whose, ())
-        plaintext = Candidate(value, instant(saved_at), PLAINTEXT)
+        stamp = str(saved_at or "").strip()
+        plaintext = Candidate(value, instant(stamp), PLAINTEXT, stamp)
         now = datetime.now(UTC).isoformat()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             done = False
             try:
                 copies = [Copy(row["tenant_id"], self._value_or_none(row), _row_date(row),
-                               _is_migrated(row["metadata"])) for row in self._copy_rows(name, scopes)]
-                blind = any(c.value is None for c in copies) and not any(c.value is not None for c in copies) \
-                    and not self._install_key_opens(name)
-                decision = None if blind else decide(plaintext, copies, create_at)
-                if decision is not None:
-                    winner = decision.winner
-                    mark = None if winner.kind == SAVED else (winner.date.isoformat() if winner.date else "")
-                    written_at = winner.date.isoformat() if winner.date else now
-                    for scope in decision.writes:
-                        self._put_copy(name, winner.value, scope, category, written_at, mark)
+                               _is_migrated(row["metadata"]),
+                               (_mark_of(row) if _is_migrated(row["metadata"]) else row["updated_at"]) or "")
+                          for row in self._copy_rows(name, scopes)]
+                decision = decide(plaintext, copies, create_at)
+                winner = decision.winner
+                # The winner's own stamp goes with it: a date that is unknown
+                # (garbled, or later than now) stays unknown in every copy.
+                dated = is_a_date(winner.stamp)
+                mark = None if winner.kind == SAVED else (winner.stamp if dated else "")
+                written_at = winner.stamp if dated else now
+                for scope in decision.writes:
+                    # Sealing asks the key check first: a wrong key raises
+                    # VaultKeyMismatch here and the step rolls back whole.
+                    self._put_copy(name, winner.value, scope, category, written_at, mark)
                 self._conn.execute("COMMIT")
                 done = True
             finally:
                 if not done:
                     self._conn.execute("ROLLBACK")
                     self._space_keys.clear()  # a key made in the step is gone
-        if decision is None:
-            logger.warning("[Vault] '%s': its copies do not open and no other row opens with this vault's key "
-                           "(is KAZMA_VAULT_KEY right?): the plaintext copy was left where it is", name)
-            return Move("skipped", whose, ())
         unreadable = sum(1 for c in copies if c.value is None)
         if unreadable:
             logger.warning("[Vault] '%s': %d copy(ies) that did not open with this vault's key now hold the "
@@ -1225,8 +1337,6 @@ class SecretVault:
             return "install", None, None
         owner = _owner_space()
         space = secret_scope(name)[1] or owner
-        if name.startswith(_SPACE_NAME_PREFIX):
-            return space, [None], None
         if space == owner:
             return owner, [None, owner], None
         return space, [space], space
@@ -1250,17 +1360,6 @@ class SecretVault:
             return self._open_row(row)
         except (InvalidTag, ValueError):
             return None
-
-    def _install_key_opens(self, name: str) -> bool:
-        """Whether a row of another name opens with the install's vault key:
-        proof the key is the right one. Caller holds the lock."""
-        for row in self._conn.execute(
-            "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets "
-            "WHERE key_id IS NULL AND name != ? ORDER BY rowid DESC LIMIT 25", (name,)
-        ).fetchall():
-            if self._value_or_none(row) is not None:
-                return True
-        return False
 
     def _put_copy(self, name: str, value: str, scope: str | None, category: str,
                   written_at: str, mark: str | None) -> None:
@@ -1556,65 +1655,88 @@ class SecretVault:
     ) -> tuple[int, str]:
         """(rows written, id of the global row) -- see :meth:`store_install_scoped`.
 
-        A save (*stamp* None) dates what it writes now, and rewrites a copy
-        a plaintext migration wrote (:data:`MIGRATED`) even when it holds the
-        same value: it holds a save's value from now on. *stamp* --
-        ``(updated_at, mark)`` -- is a copy's own date and mark carried to
-        the others (:meth:`consolidate_install_scoped`): a copy brought into
-        line today is not a save made today."""
+        One ``BEGIN IMMEDIATE`` reads the copies and writes them: with the
+        read outside it, a migration committed in between was overwritten."""
         with self._lock:
-            meta = _with_mark(self._stamped_metadata(name, metadata, None), stamp[1] if stamp else None)
-            rows = self._conn.execute(
-                "SELECT id, name, tenant_id, key_id, encrypted_value, nonce, metadata FROM secrets "
-                "WHERE name = ? ORDER BY rowid DESC",
-                (name,),
-            ).fetchall()
-            newest: dict[str | None, str | None] = {}
-            ids: dict[str | None, str] = {}
-            marked: set[str | None] = set()
-            for row in rows:
-                if row["tenant_id"] in newest:
-                    continue
-                ids[row["tenant_id"]] = row["id"]
-                newest[row["tenant_id"]] = self._value_or_none(row)  # unreadable: rewrite it
-                if _is_migrated(row["metadata"]):
-                    marked.add(row["tenant_id"])
-            scopes = [None, *sorted(t for t in newest if t is not None)]
-            stale = [s for s in scopes if s not in newest or newest[s] != value
-                     or (stamp is None and s in marked)]
-            if None not in stale and json.loads(meta).get(STORED_BY, "") != self._stored_by(name, None)[1]:
-                stale.append(None)  # connected again by another person: theirs from now on
-            if not stale:
-                return 0, ids[None]
-            now = stamp[0] if stamp else datetime.now(UTC).isoformat()
-            self._conn.execute("BEGIN")
+            self._conn.execute("BEGIN IMMEDIATE")
             committed = False
             try:
-                for scope in stale:
-                    ct, nonce, key_id = self._seal(name, value, scope)
-                    ids[scope] = _secrets.token_hex(16)
-                    self._conn.execute(
-                        "DELETE FROM secrets WHERE name = ? AND "
-                        "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')",
-                        (name, scope),
-                    )
-                    self._conn.execute(
-                        """INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, created_at, updated_at, key_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (ids[scope], name, ct, nonce, category, meta, scope,
-                         datetime.now(UTC).isoformat(), now, key_id),
-                    )
+                stale, global_id = self._install_rows_write(name, value, category, metadata, stamp)
                 self._conn.execute("COMMIT")
                 committed = True
             finally:
                 if not committed:
                     self._conn.execute("ROLLBACK")
                     self._space_keys.clear()  # a key made in the step is gone
-        logger.info(
-            "[Vault] Stored secret '%s' at install scope (%d row(s) written: %s)",
-            name, len(stale), ", ".join(s or "global" for s in stale),
-        )
-        return len(stale), ids[None]
+        if stale:
+            logger.info(
+                "[Vault] Stored secret '%s' at install scope (%d row(s) written: %s)",
+                name, len(stale), ", ".join(s or "global" for s in stale),
+            )
+        return len(stale), global_id
+
+    def _install_rows_write(
+        self, name: str, value: str, category: str, metadata: dict[str, Any] | None,
+        stamp: tuple[str, str | None] | None,
+    ) -> tuple[list[str | None], str]:
+        """Give every copy of the install name *name* *value*: the scopes
+        written, and the global row's id. Caller holds the lock and the open
+        transaction.
+
+        A save (*stamp* None) dates what it writes now, and rewrites a copy
+        a plaintext migration wrote (:data:`MIGRATED`) even when it holds the
+        same value: it holds a save's value from now on. *stamp* --
+        ``(updated_at, mark)`` -- is a copy's own date and mark carried to
+        the others (:meth:`consolidate_install_scoped`): a copy brought into
+        line today is not a save made today. A copy that does not open is
+        rewritten."""
+        meta = _with_mark(self._stamped_metadata(name, metadata, None), stamp[1] if stamp else None)
+        rows = self._conn.execute(
+            "SELECT id, name, tenant_id, key_id, encrypted_value, nonce, metadata FROM secrets "
+            "WHERE name = ? ORDER BY rowid DESC",
+            (name,),
+        ).fetchall()
+        newest: dict[str | None, str | None] = {}
+        ids: dict[str | None, str] = {}
+        marked: set[str | None] = set()
+        for row in rows:
+            if row["tenant_id"] in newest:
+                continue
+            ids[row["tenant_id"]] = row["id"]
+            newest[row["tenant_id"]] = self._value_or_none(row)  # unreadable: rewrite it
+            if _is_migrated(row["metadata"]):
+                marked.add(row["tenant_id"])
+        scopes = [None, *sorted(t for t in newest if t is not None)]
+        stale = [s for s in scopes if s not in newest or newest[s] != value
+                 or (stamp is None and s in marked)]
+        if None not in stale and json.loads(meta).get(STORED_BY, "") != self._stored_by(name, None)[1]:
+            stale.append(None)  # connected again by another person: theirs from now on
+        if not stale:
+            return [], ids[None]
+        written_at = stamp[0] if stamp else datetime.now(UTC).isoformat()
+        for scope in stale:
+            ct, nonce, key_id = self._seal(name, value, scope)
+            ids[scope] = _secrets.token_hex(16)
+            self._conn.execute(
+                "DELETE FROM secrets WHERE name = ? AND "
+                "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')",
+                (name, scope),
+            )
+            self._conn.execute(
+                """INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, created_at, updated_at, key_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (ids[scope], name, ct, nonce, category, meta, scope,
+                 datetime.now(UTC).isoformat(), written_at, key_id),
+            )
+        return stale, ids[None]
+
+    def _refuse_if_key_wrong(self) -> None:
+        """:class:`VaultKeyMismatch` while the key is not the vault's -- for a
+        step that would only rewrite copies (settling, consolidation), which
+        must never take a copy that does not open for one holding nothing."""
+        if self._key_state == "wrong":
+            self._say_key_wrong()
+            raise VaultKeyMismatch("KAZMA_VAULT_KEY does not open this vault's key check: nothing is settled")
 
     def consolidate_install_scoped(self) -> list[str]:
         """Bring install-scoped secrets written under a tenant up to install scope.
@@ -1628,45 +1750,50 @@ class SecretVault:
 
         For each install-scoped name with a tenant-scoped row, the winning copy
         (per :data:`INSTALL_SCOPED_SECRETS`: the NEWEST in any scope by its
-        real date -- :func:`_row_rank` -- or the GLOBAL one when there is one)
-        is stored at install scope, carrying its own date and mark. Returns
-        the names changed. Idempotent: once every copy agrees there is
-        nothing to do.
+        real date -- :func:`_row_rank` -- or the GLOBAL one when there is one;
+        a copy that does not open holds nothing) is stored at install scope,
+        carrying its own date and mark. One ``BEGIN IMMEDIATE`` for the reads
+        and the writes. Refused while the key is not the vault's. Returns the
+        names changed. Idempotent: once every copy agrees there is nothing to
+        do.
         """
-        from cryptography.exceptions import InvalidTag
-
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT rowid, name, tenant_id, category, updated_at, metadata, "
-                "key_id, encrypted_value, nonce FROM secrets"
-            ).fetchall()
-        by_name: dict[str, list[Any]] = {}
-        for row in rows:
-            if is_install_scoped_secret(row["name"]):
-                by_name.setdefault(row["name"], []).append(row)
+        self._refuse_if_key_wrong()
         changed: list[str] = []
-        for name, group in sorted(by_name.items()):
-            if all(r["tenant_id"] is None for r in group):
-                continue
-            pool = group
-            if _install_scope_rule(name) == "global":
-                pool = [r for r in group if r["tenant_id"] is None] or group
-            latest = max(pool, key=lambda r: (_row_rank(r), r["rowid"]))
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            committed = False
             try:
-                value = self._open_row(latest)
-            except (InvalidTag, ValueError):
-                logger.warning(
-                    "[Vault] '%s': the winning copy does not decrypt with this "
-                    "KAZMA_VAULT_KEY -- left as it is; save it again (Settings, "
-                    "or reconnect the account)",
-                    name,
-                )
-                continue
-            refuse_write("vault", name)
-            written, _id = self._write_install_scoped(name, value, latest["category"] or "config", None,
-                                                      stamp=(latest["updated_at"], _mark_of(latest)))
-            if written:
-                changed.append(name)
+                rows = self._conn.execute(
+                    "SELECT rowid, name, tenant_id, category, updated_at, metadata, "
+                    "key_id, encrypted_value, nonce FROM secrets"
+                ).fetchall()
+                by_name: dict[str, list[Any]] = {}
+                for row in rows:
+                    if is_install_scoped_secret(row["name"]):
+                        by_name.setdefault(row["name"], []).append(row)
+                for name, group in sorted(by_name.items()):
+                    if all(r["tenant_id"] is None for r in group):
+                        continue
+                    readable = [(r, v) for r in group if (v := self._value_or_none(r)) is not None]
+                    if not readable:
+                        logger.warning("[Vault] '%s': no copy opens with this KAZMA_VAULT_KEY -- left as it is; "
+                                       "save it again (Settings, or reconnect the account)", name)
+                        continue
+                    pool = readable
+                    if _install_scope_rule(name) == "global":
+                        pool = [x for x in readable if x[0]["tenant_id"] is None] or readable
+                    latest, value = max(pool, key=lambda x: (_row_rank(x[0]), x[0]["rowid"]))
+                    refuse_write("vault", name)
+                    stale, _id = self._install_rows_write(name, value, latest["category"] or "config", None,
+                                                          (latest["updated_at"], _mark_of(latest)))
+                    if stale:
+                        changed.append(name)
+                self._conn.execute("COMMIT")
+                committed = True
+            finally:
+                if not committed:
+                    self._conn.execute("ROLLBACK")
+                    self._space_keys.clear()
         if changed:
             logger.info(
                 "[Vault] %d secret(s) stored under a tenant are now "
@@ -1926,11 +2053,15 @@ class SecretVault:
         return groups
 
     @staticmethod
-    def _winning_copy(name: str, whose: str, rows: list[Any]) -> Any:
+    def _winning_copy(name: str, whose: str, rows: list[Any], opens: list[bool] | None = None) -> Any:
         """The copy the others take: the one with the newest real date
         (:func:`_row_rank`: a save's write time, a migrated copy's plaintext
         date, unknown lowest), or the global one for the install's names
-        whose rule says so (as ``consolidate_install_scoped``)."""
+        whose rule says so (as ``consolidate_install_scoped``). With *opens*
+        (one flag per row), among the copies that open: one that does not
+        holds nothing (``plaintext_meets_vault``'s rule)."""
+        if opens is not None and any(opens):
+            rows = [r for r, ok in zip(rows, opens, strict=True) if ok]
         pool = rows
         if whose == "install" and _install_scope_rule(name) == "global":
             pool = [r for r in rows if r["tenant_id"] is None] or rows
@@ -1972,7 +2103,7 @@ class SecretVault:
                 digests = self._digests(rows)
                 if len(set(digests)) < 2:
                     continue
-                winner = self._winning_copy(name, whose, rows)
+                winner = self._winning_copy(name, whose, rows, [d is not None for d in digests])
                 out.append({
                     "name": name,
                     "whose": whose,
@@ -1984,34 +2115,41 @@ class SecretVault:
 
     def settle_copies(self) -> list[str]:
         """Give every copy :meth:`copies_that_disagree` names its winning
-        copy's value: one transaction, every value read back before it is
-        written, each row kept under the key it had. No row is deleted. A
-        name whose winning copy does not open is left as it is and not
-        returned. A second run changes nothing. Returns the names settled."""
-        from cryptography.exceptions import InvalidTag
-
+        copy's value, by the rule of ``plaintext_meets_vault``: the newest
+        real date among the copies that open wins (a copy that does not
+        open holds nothing, and takes the winner's value), and every copy
+        written carries the winner's date and mark. One transaction, every
+        value read back before it is written; a copy that opens is kept
+        under the key it had. No row is deleted. A name none of whose copies
+        opens is left as it is. Refused while the key is not the vault's
+        (:class:`VaultKeyMismatch`): then every copy looks as if it held
+        nothing. A second run changes nothing. Returns the names settled."""
         refuse_write("vault", "settle copies")
+        self._refuse_if_key_wrong()
         settled: list[str] = []
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             done = False
             try:
                 for (name, whose), rows in sorted(self._copy_groups().items()):
-                    if len(rows) < 2 or len(set(self._digests(rows))) < 2:
+                    digests = self._digests(rows)
+                    if len(rows) < 2 or len(set(digests)) < 2:
                         continue
-                    winner = self._winning_copy(name, whose, rows)
-                    try:
-                        value = self._open_row(winner)
-                    except (InvalidTag, ValueError):  # nothing to copy from
-                        logger.warning(
-                            "[Vault] '%s': the newest copy does not open with this "
-                            "KAZMA_VAULT_KEY -- its copies are left as they are", name)
+                    opens = [d is not None for d in digests]
+                    if not any(opens):
+                        logger.warning("[Vault] '%s': no copy opens with this KAZMA_VAULT_KEY -- its copies "
+                                       "are left as they are", name)
                         continue
-                    for row in rows:
+                    winner = self._winning_copy(name, whose, rows, opens)
+                    value = self._open_row(winner)
+                    for row, ok in zip(rows, opens, strict=True):
                         if row["id"] == winner["id"]:
                             continue
-                        space = sealing_space(name, row["tenant_id"]) or ""
-                        self._reseal(space, [row], row["key_id"], value=value)
+                        if ok:
+                            space = sealing_space(name, row["tenant_id"]) or ""
+                            self._reseal(space, [row], row["key_id"], value=value)
+                        else:
+                            self._seal_again(row, value)
                         # The winner's value with its real date and mark: a
                         # copy settled today is not a save made today.
                         self._conn.execute(
@@ -2023,10 +2161,21 @@ class SecretVault:
             finally:
                 if not done:
                     self._conn.execute("ROLLBACK")
+                    self._space_keys.clear()
         if settled:
             logger.info("[Vault] %d secret(s) held in copies that disagreed now hold "
                         "one value each: %s", len(settled), ", ".join(settled))
         return settled
+
+    def _seal_again(self, row: Any, value: str) -> None:
+        """Write *value* into a *row* that does not open, sealed afresh (its
+        own key may be the reason it does not open), read back before it is
+        kept. Caller holds the lock and the open transaction."""
+        ct, nonce, key_id = self._seal(row["name"], value, row["tenant_id"])
+        if self._open(row["name"], row["tenant_id"], key_id, ct, nonce) != value:
+            raise SpaceKeyMissing(f"the row {row['name']!r} did not read back after sealing")
+        self._conn.execute("UPDATE secrets SET encrypted_value = ?, nonce = ?, key_id = ? WHERE id = ?",
+                           (ct, nonce, key_id, row["id"]))
 
     def list_secrets(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
         """List all secrets (names + categories, NOT values)."""

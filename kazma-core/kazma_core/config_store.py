@@ -374,6 +374,14 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     return True
 
 
+def _parsed(text: str) -> Any:
+    """A settings row's stored text as its value (text that is not JSON: as it is)."""
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return text
+
+
 @dataclasses.dataclass(frozen=True)
 class PlaintextMove:
     """A plaintext secret being moved into the vault -- a migration, not a
@@ -1736,49 +1744,107 @@ class ConfigStore(_ChangeNotices):
         """Move the plaintext secret *val* read from *key* into the vault and
         answer what the read answers from now on.
 
-        The row is rewritten as the pointer once the owner's copies hold the
-        winner, whichever won (FA-271: writing the pointer only when the vault
-        changed left the GitHub App key plaintext in every pg_dump). The read
-        answers what the pointer reads for this work -- the newest value, not
-        an older plaintext. When nothing moved (another space's work, or a
-        vault whose key opens nothing) the plaintext stays; a space's secret
-        is then answered as this work's own vault read answers it, never with
-        the owner's plaintext (a member's read once moved the owner's GitHub
-        token into the member's space, the S1-33 review, 2026-12-02)."""
+        The row is read once more, value and date in one statement past the
+        cache: *val* may be a cached copy a save has since replaced, and the
+        date read alone was the new row's, so the old value outranked the
+        save (the S1-33 review, 2026-12-02). Only while the row still holds
+        *val* is it moved, dated by that row; the pointer is then written
+        only over that same text (compare-and-set) -- a save that lands in
+        between stands. The read answers what the pointer reads for this
+        work. When nothing moved (another space's work, or a vault whose key
+        is not its own) the plaintext stays; a space's secret is then
+        answered as this work's own vault read answers it, never with the
+        owner's plaintext."""
         from kazma_core.spaces.scope import spaces_enforced
 
+        stored = self._stored_row(key)
+        if stored is not None and _parsed(stored[0]) != val:
+            return self._now_reads(key, stored)
+        text, saved_at = stored if stored is not None else (None, None)  # None: a kazma.yaml value
         vname = _secret_vault_name(key, val) or _vault_secret_name(key)
         pointer = f"{_VAULT_REF_PREFIX}{vname}"
-        move = _migrate_config_secret(vault, vname, val, PlaintextMove(self._stored_date(key)))
+        move = _migrate_config_secret(vault, vname, val, PlaintextMove(saved_at))
         if move.outcome == "skipped":
             if spaces_enforced() and move.whose != "install":
                 return self._resolve_vault_value(key, pointer, migrate=False)
             return val
-        self._write_db_value(key, pointer, category="security")
+        if not self._swap_db_value(key, text, pointer, category="security"):
+            logger.info("[ConfigStore] %s changed while its plaintext moved; the value saved since stands", key)
+            return self._now_reads(key, self._stored_row(key))
         logger.info("[ConfigStore] Moved sensitive key %s into the vault (%s)", key, move.outcome)
         return self._resolve_vault_value(key, pointer, migrate=False)
 
-    def _stored_date(self, key: str) -> Any:
-        """The ``updated_at`` of *key*'s own settings row, or None (no row: a
-        ``kazma.yaml`` value, or one merged from child keys)."""
-        try:
-            if self._use_postgres():
-                with self._pg_access():
-                    pool = self._pg_pool()
-                    if pool is None:
-                        return None
-                    row = pool.execute_one("SELECT updated_at FROM kazma_settings WHERE key = %s", (key,))
-            else:
-                with self._lock:
-                    row = self._get_conn().execute(
-                        "SELECT updated_at FROM settings WHERE key = ?", (key,)).fetchone()
-        except Exception as exc:  # unknown, and an unknown date ranks lowest
-            logger.warning("[ConfigStore] the date of %s could not be read (%s)", key, type(exc).__name__)
+    def _now_reads(self, key: str, stored: tuple[str, Any] | None) -> Any:
+        """What *key*'s row *stored* reads as now, moving nothing."""
+        if stored is None:
             return None
+        return self._resolve_vault_value(key, _parsed(stored[0]), migrate=False)
+
+    def _stored_row(self, key: str) -> tuple[str, Any] | None:
+        """*key*'s own settings row -- ``(its stored text, its updated_at)``
+        -- read in one statement past the read cache, or None (no row: a
+        ``kazma.yaml`` value, or one merged from child keys). A plaintext
+        is dated by the row that holds it, never by one read apart."""
+        if self._use_postgres():
+            with self._pg_access():
+                pool = self._pg_pool()
+                if pool is None:
+                    return None
+                row = pool.execute_one("SELECT value, updated_at FROM kazma_settings WHERE key = %s", (key,))
+        else:
+            with self._lock:
+                row = self._get_conn().execute(
+                    "SELECT value, updated_at FROM settings WHERE key = ?", (key,)).fetchone()
         if row is None:
             return None
+        text = row["value"] if isinstance(row["value"], str) else json.dumps(row["value"])
         when = row["updated_at"]
-        return when.isoformat() if isinstance(when, datetime) else when
+        return text, (when.isoformat() if isinstance(when, datetime) else when)
+
+    def _swap_db_value(self, key: str, old_text: str | None, value: Any, category: str,
+                       updated_at: Any = None) -> bool:
+        """Write *value* into *key*'s row only while it still holds
+        *old_text* (None: only while there is no row): compare-and-set, so a
+        save that landed since is never overwritten. *updated_at* keeps a
+        date (None: now). True when the row was written."""
+        refuse_write("config", key)
+        text = json.dumps(value)
+        when = updated_at or datetime.now(UTC).isoformat()
+        if self._use_postgres():
+            with self._statement_lock(write=True), self._pg_access():
+                pool = self._pg_pool()
+                if pool is None:
+                    raise RuntimeError("Postgres pool unavailable")
+                with pool.connection() as pg_conn:
+                    with pg_conn.cursor() as cur:
+                        if old_text is None:
+                            cur.execute("INSERT INTO kazma_settings (key, value, category, updated_at) "
+                                        "VALUES (%s, %s, %s, %s) ON CONFLICT (key) DO NOTHING",
+                                        (key, text, category, when))
+                        else:
+                            cur.execute("UPDATE kazma_settings SET value = %s, category = %s, updated_at = %s "
+                                        "WHERE key = %s AND value = %s", (text, category, when, key, old_text))
+                        written = cur.rowcount == 1
+                    pg_conn.commit()
+        else:
+            with self._lock:
+                conn = self._get_conn()
+                conn.execute("BEGIN")
+                try:
+                    if old_text is None:
+                        cur = conn.execute("INSERT OR IGNORE INTO settings (key, value, category, updated_at) "
+                                           "VALUES (?, ?, ?, ?)", (key, text, category, when))
+                    else:
+                        cur = conn.execute("UPDATE settings SET value = ?, category = ?, updated_at = ? "
+                                           "WHERE key = ? AND value = ?", (text, category, when, key, old_text))
+                    written = cur.rowcount == 1
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+        with self._lock:
+            self._invalidate_key(key)
+        return written
 
     def move_plaintext_secrets(self) -> tuple[list[str], list[str]]:
         """Move every secret the store holds as plaintext into the vault,
@@ -1816,14 +1882,7 @@ class ConfigStore(_ChangeNotices):
         """Move *key*'s plaintext secret(s) into the vault by the one rule:
         True when none is left, False when one is, None when it held none."""
         if isinstance(val, (dict, list)) and vaulted_paths(key, val):
-            # A secret inside a stored structure -- a password in a provider's
-            # base_url, a connected account's ``connectors.x.credentials`` --
-            # moves when the row is written again (the nested walk keeps every
-            # existing pointer), as a migration dated by the row.
-            self.set(key, val, category=category or "general", migration=PlaintextMove(self._stored_date(key)))
-            with self._lock:
-                self._invalidate_key(key)  # read the row, not a cached copy
-            return not vaulted_paths(key, self._stored_raw(key))
+            return self._move_structure(key, category)
         if not (isinstance(val, str) and val and not val.startswith(_VAULT_REF_PREFIX)
                 and not is_masked_secret_placeholder(val) and _is_sensitive_config_value(key, val)):
             return None
@@ -1832,6 +1891,31 @@ class ConfigStore(_ChangeNotices):
         self.get(key)
         raw = self._stored_raw(key)
         return isinstance(raw, str) and raw.startswith(_VAULT_REF_PREFIX)
+
+    def _move_structure(self, key: str, category: str) -> bool:
+        """Move the plaintext secrets inside *key*'s stored structure -- a
+        password in a provider's base_url, a connected account's
+        ``connectors.x.credentials`` -- leaf by leaf, as migrations dated by
+        the row (read with its value in one statement, past the cache). The
+        row is rewritten only when a leaf moved, over the same text
+        (compare-and-set), and keeps its own date: a leaf left in place (a
+        wrong vault key, a vault busy with another process's settling) must
+        not come back at the next boot dated today and outrank a newer save
+        (the S1-33 review, 2026-12-02). True when no plaintext leaf is left."""
+        stored = self._stored_row(key)
+        if stored is None:
+            return True
+        text, saved_at = stored
+        current = _parsed(text)
+        if not vaulted_paths(key, current):
+            return True
+        moved = self._encrypt_nested_sensitive(current, key, current, migration=PlaintextMove(saved_at))
+        if moved == current:
+            return False
+        if not self._swap_db_value(key, text, moved, category or "general", updated_at=saved_at):
+            logger.info("[ConfigStore] %s changed while its plaintext moved; the value saved since stands", key)
+            return False
+        return not vaulted_paths(key, moved)
 
     def _write_db_value(self, key: str, value: Any, category: str = "general") -> None:
         """Low-level row write under the store lock (pointer updates after vault store).
@@ -2089,7 +2173,7 @@ class ConfigStore(_ChangeNotices):
             return True
         return isinstance(existing, str) and bool(existing.strip())
 
-    def _prepare_value_for_storage(self, key: str, value: Any, *, migration: PlaintextMove | None = None) -> Any:
+    def _prepare_value_for_storage(self, key: str, value: Any) -> Any:
         """Return the value to persist, or a :class:`_Veto` saying why not.
 
         Sensitive values go to the vault when available; DB stores vault:// ref.
@@ -2104,7 +2188,7 @@ class ConfigStore(_ChangeNotices):
         if not _is_sensitive_config_value(key, value):
             if isinstance(value, (dict, list)):
                 return self._encrypt_nested_sensitive(
-                    value, key, self._stored_raw(key), migration=migration
+                    value, key, self._stored_raw(key)
                 )
             return value
 
@@ -2143,7 +2227,7 @@ class ConfigStore(_ChangeNotices):
         if isinstance(value, (dict, list)):
             # Sensitive container key (e.g. connectors.x.credentials) —
             # encrypt the sensitive-named leaves inside, store the structure.
-            return self._encrypt_nested_sensitive(value, key, self._stored_raw(key), migration=migration)
+            return self._encrypt_nested_sensitive(value, key, self._stored_raw(key))
 
         if not isinstance(value, str):
             # Non-string secrets still stored as JSON (rare)
@@ -2156,7 +2240,8 @@ class ConfigStore(_ChangeNotices):
 
         try:
             vname = _secret_vault_name(key, value) or _vault_secret_name(key)
-            return self._secret_to_vault(vault, vname, value, migration)
+            _store_config_secret(vault, vname, value)
+            return f"{_VAULT_REF_PREFIX}{vname}"
         except _vault_scope_refusals():
             # A space's secret written for no one, or for another space
             # (Spaces S1-18): refused, never kept as plaintext instead.
@@ -2372,16 +2457,12 @@ class ConfigStore(_ChangeNotices):
         return self._resolve_vault_value(key, val)
 
     @_ONE_KEY
-    def set(self, key: str, value: Any, category: str = "general", *,
-            migration: PlaintextMove | None = None) -> None:
+    def set(self, key: str, value: Any, category: str = "general") -> None:
         """Set a setting in the DB.
 
         Sensitive keys are written to the encrypted vault when
         ``KAZMA_VAULT_KEY`` is set; the DB only stores a pointer.
         Masked placeholders from the UI are ignored (no overwrite).
-        *migration* is the boot's plaintext move re-writing a stored
-        structure (:meth:`move_plaintext_secrets`): its secrets go in by the
-        migration's rule (:func:`_migrate_config_secret`), never as a save.
         Inside a read-only diagnostic every mutator of this class raises
         ``DiagnosticWriteRefused`` unless the key is on the scope's allow list
         (kazma_core.diagnostic_scope).
@@ -2392,7 +2473,7 @@ class ConfigStore(_ChangeNotices):
             # YAML default get() falls back to. delete() clears a key.
             logger.debug("Setting skip (None): %s (category=%s)", key, category)
             return
-        to_store = self._prepare_value_for_storage(key, value, migration=migration)
+        to_store = self._prepare_value_for_storage(key, value)
         if isinstance(to_store, _Veto):
             logger.debug("Setting skip (%s): %s (category=%s)", to_store.reason, key, category)
             return

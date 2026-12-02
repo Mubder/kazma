@@ -2,48 +2,48 @@
 
 A settings row (or ``kazma.yaml``) can still hold a secret as plaintext. The
 move into the vault -- on read, and at boot -- is a migration, not a save,
-and four review rounds of 2026-12-02 each found one more ordering it got
-wrong: an older token over a newer copy, a migrated row outranking a real
-save at settling, a member's read moving the owner's token into the member's
-space, a copy that does not open counted as holding the secret, an older
-plaintext overwriting a newer install-wide copy. The rule is now written
-once (``kazma_core.security.plaintext_meets_vault``, applied by
-``SecretVault.migrate_plaintext`` in one transaction; AGENTS.md section 70
-(4) has the table), and this file checks it against every combination of its
-inputs rather than one example at a time:
+and the review rounds of 2026-12-02 each found one more ordering it got
+wrong. The rule is written once (``kazma_core.security.plaintext_meets_vault``,
+applied by ``SecretVault.migrate_plaintext`` in one transaction; AGENTS.md
+section 70 (4) has the table), and this file checks it three ways:
 
-* the plaintext: absent (the row is already a pointer), or dated oldest, in
-  between, newest, or unknown;
-* the owner's row with no tenant and its ``default`` row: each absent, not
-  opening, a save's copy (two dates), or a migrated copy (a date, or none);
-* Spaces off (no tenant, the owner's, another tenant's work) or enforced
-  (the owner's, a member's, no space bound);
-* an install-wide name or the owner's twinned one;
-* the read path or the boot path.
+* **every combination** of one call's inputs -- the plaintext absent or
+  dated oldest, tied, newest, unknown or in the future; each of the owner's
+  two rows absent, not opening (random bytes, or sealed under another key),
+  a save's at three dates or in the future, or migrated with a date or none;
+  Spaces off (no one, the owner, another tenant) or enforced (the owner, a
+  member, no one); an install name or the owner's; read or boot -- against
+  four invariants: (1) the newest real value wins everywhere; (2) nothing
+  moves into another space; (3) nothing readable is lost; (4) a copy that
+  does not open never blocks a working value;
+* **every sequence** of up to three events -- a save, a save with no one
+  bound, a save while the vault is off, a boot, a boot with the wrong key, a
+  read, a save landing under another process's cached read -- judged by the
+  test's own clock: the value saved last must be what the owner reads,
+  whatever dates the product wrote;
+* **the cases the reviews proved**, by name, each failing on the code before.
 
-Invariants, for each combination: (1) the newest real value wins in every
-copy; (2) nothing moves into another space, and a member never reads the
-owner's value; (3) nothing readable is lost -- when nothing may move, nothing
-changes; (4) a copy that does not open never blocks a working value.
-
-Then the six cases the review proved, by name; the guard for a vault whose
-key opens nothing; the one transaction; dates carried by settling and
-consolidation; and the gate over every caller that writes as a migration.
+Then the key check, the compare-and-set of the settings row, settling and
+consolidation by the same rule, and the gate over every migration write.
 """
 
 from __future__ import annotations
 
 import ast
 import contextlib
+import itertools
 import json
 import os
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from kazma_core import config_store as config_store_mod
 from kazma_core.config_store import ConfigStore, is_vault_ref
+from kazma_core.security import plaintext_meets_vault as rule_mod
 from kazma_core.security import vault as vault_mod
 from kazma_core.security.vault import MIGRATED, SecretVault
 from kazma_core.spaces import scope
@@ -52,7 +52,10 @@ from kazma_core.tenant_context import tenant_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 
+KEY = "c" * 64
+WRONG_KEY = "d" * 64
 T0, T1, T2, T3, T4 = (f"2026-0{m}-01T00:00:00+00:00" for m in range(1, 6))
+FUTURE = (datetime.now(UTC) + timedelta(days=30)).isoformat()  # a clock that jumped
 
 NAMES = {
     "owner": "connectors.github.oauth_token",  # the owner's two rows, a member's own copy beside them
@@ -65,10 +68,13 @@ DEFAULT_ROW = "default-row-value"
 MEMBER = "member-own-value"
 PROOF = "cfg:proof.of.the.key"
 
+#: What a wrong key raises (the class is new here: before, nothing did).
+KEY_MISMATCH = getattr(vault_mod, "VaultKeyMismatch", ValueError)
+
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAZMA_VAULT_KEY", "c" * 64)
+    monkeypatch.setenv("KAZMA_VAULT_KEY", KEY)
     v = SecretVault(db_path=str(tmp_path / "vault.db"))
     monkeypatch.setattr(vault_mod, "_vault", v)
     monkeypatch.setattr(vault_mod, "_vault_init_attempted", True)
@@ -78,12 +84,34 @@ def vault(tmp_path, monkeypatch):
     vault_mod.reset_posture_cache()
 
 
+def _settings_at(path: Path, monkeypatch) -> ConfigStore:
+    monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
+    return ConfigStore(db_path=str(path), yaml_path=str(path.parent / "none.yaml"))
+
+
 @pytest.fixture
 def settings(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
-    s = ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(tmp_path / "none.yaml"))
+    s = _settings_at(tmp_path / "settings.db", monkeypatch)
     yield s
     s.close()
+
+
+@pytest.fixture
+def other_process(tmp_path, monkeypatch, settings):
+    """A second settings store on the same database: the CLI or the TUI
+    beside the server, with a read cache of its own."""
+    s = _settings_at(tmp_path / "settings.db", monkeypatch)
+    yield s
+    s.close()
+
+
+def _open_with(vault: SecretVault, key: str, monkeypatch) -> SecretVault:
+    """The same vault file opened by another process with *key*."""
+    monkeypatch.setenv("KAZMA_VAULT_KEY", key)
+    try:
+        return SecretVault(db_path=vault._db_path)
+    finally:
+        monkeypatch.setenv("KAZMA_VAULT_KEY", KEY)
 
 
 def _vname(key: str) -> str:
@@ -94,17 +122,21 @@ def _vname(key: str) -> str:
 
 ABSENT = ("absent",)
 UNREADABLE = ("unreadable",)
+OTHER_KEY = ("other-key",)
 
 
 def _plant_row(vault: SecretVault, name: str, scope_id: str | None, state: tuple, value: str) -> None:
     """One vault row in *state*: a save's copy ``("saved", date)``, a
-    migrated one ``("migrated", date or None)``, one that does not open, or
-    none."""
+    migrated one ``("migrated", date or None)``, random bytes, a value
+    sealed under another key, or none."""
     if state == ABSENT:
         return
     with vault._lock:
-        if state == UNREADABLE:
-            ct, nonce, key_id, meta, date = os.urandom(40), os.urandom(12), None, "{}", T1
+        if state in (UNREADABLE, OTHER_KEY):
+            nonce = os.urandom(12)
+            ct = os.urandom(40) if state == UNREADABLE else AESGCM(os.urandom(32)).encrypt(
+                nonce, value.encode("utf-8"), None)
+            key_id, meta, date = None, "{}", T1
         else:
             kind, date = state
             ct, nonce, key_id = vault._seal(name, value, scope_id)
@@ -125,9 +157,14 @@ def _plant_setting(settings: ConfigStore, key: str, value: object, date: str) ->
     settings._clear_cache()
 
 
-def _setting(settings: ConfigStore, key: str):
+def _setting_row(settings: ConfigStore, key: str):
     with settings._lock:
-        row = settings._get_conn().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return settings._get_conn().execute(
+            "SELECT value, updated_at FROM settings WHERE key = ?", (key,)).fetchone()
+
+
+def _setting(settings: ConfigStore, key: str):
+    row = _setting_row(settings, key)
     return json.loads(row["value"]) if row is not None else None
 
 
@@ -145,22 +182,34 @@ def _snapshot(vault: SecretVault, name: str) -> dict:
 
 
 def _opens(vault: SecretVault, row) -> str | None:
+    if row is None:
+        return None
     try:
         return vault._open_row(row)
     except Exception:  # noqa: BLE001 -- "does not open" is the answer
         return None
 
 
+def _values(vault: SecretVault, name: str) -> dict:
+    return {t: _opens(vault, r) for t, r in _rows(vault, name).items()}
+
+
 # ── The rule, as the test states it (independent of the code) ─────────
 
-def _when(text: str | None) -> datetime | None:
+def _when(text: object) -> datetime | None:
+    """A known date: one that parses and is not later than now (five
+    minutes' grace for another process's clock)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
     try:
-        return datetime.fromisoformat(text) if text else None
+        moment = datetime.fromisoformat(text)
     except ValueError:
         return None
+    moment = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return None if moment > datetime.now(UTC) + timedelta(minutes=5) else moment
 
 
-def _rank(date: str | None, kind: int) -> tuple:
+def _rank(date: object, kind: int) -> tuple:
     """Known dates over unknown, newer over older, then a save's copy (2)
     over a migrated one (1) over the plaintext (0)."""
     when = _when(date)
@@ -170,12 +219,13 @@ def _rank(date: str | None, kind: int) -> tuple:
 def _rank_of_row(row) -> tuple:
     meta = json.loads(row["metadata"] or "{}")
     if MIGRATED in meta:
-        return _rank(meta[MIGRATED] or None, 1)
+        return _rank(meta[MIGRATED], 1)
     return _rank(row["updated_at"], 2)
 
 
-ROW_STATES = [ABSENT, UNREADABLE, ("saved", T1), ("saved", T3), ("migrated", T2), ("migrated", None)]
-PLAINTEXTS = [None, T0, T2, T4, "unknown"]  # None: absent (the row is already a pointer)
+ROW_STATES = [ABSENT, UNREADABLE, OTHER_KEY, ("saved", T1), ("saved", T2), ("saved", T3),
+              ("migrated", T2), ("migrated", None), ("saved", FUTURE)]
+PLAINTEXTS = [None, T0, T2, T4, "unknown", FUTURE]  # None: absent (the row is already a pointer)
 
 READ_MODES = ["off-none", "off-owner", "off-other", "on-owner", "on-member", "on-none"]
 BOOT_MODES = ["off-none", "on-none"]
@@ -197,10 +247,11 @@ def _as_owner(mode: str):
     return bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID) if mode.startswith("on") else tenant_scope(OWNER_SPACE_ID)
 
 
-def _one_case(vault, settings, kind: str, mode: str, path: str, plaintext, none_state, default_state) -> list[str]:
-    """Plant one combination, run the path, and return every invariant it breaks."""
-    key = NAMES[kind]
-    name = _vname(key)
+def _reset(vault: SecretVault, settings: ConfigStore, kind: str, mode: str) -> str:
+    """Empty both stores (the vault keeps its key check) and plant what every
+    case has: a row of another name, and a member's own copy of the owner's
+    name. Returns the vault name."""
+    name = _vname(NAMES[kind])
     with vault._lock:
         vault._conn.execute("DELETE FROM secrets")
     with settings._lock:
@@ -208,11 +259,18 @@ def _one_case(vault, settings, kind: str, mode: str, path: str, plaintext, none_
         settings._get_conn().commit()
     settings._clear_cache()
     vault._scoped_miss_warned.clear()
-    _plant_row(vault, PROOF, None, ("saved", T1), "proof")  # the vault's key is proven
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")
     if kind == "owner":
         with bind_scope("space-b", "someone") if mode.startswith("on") else contextlib.nullcontext():
             vault.store(name, MEMBER, category="config",
                         **({} if mode.startswith("on") else {"tenant_id": "space-b"}))
+    return name
+
+
+def _one_case(vault, settings, kind: str, mode: str, path: str, plaintext, none_state, default_state) -> list[str]:
+    """Plant one combination, run the path, and return every invariant it breaks."""
+    key = NAMES[kind]
+    name = _reset(vault, settings, kind, mode)
     _plant_row(vault, name, None, none_state, NONE_ROW)
     _plant_row(vault, name, OWNER_SPACE_ID, default_state, DEFAULT_ROW)
     if plaintext is None:
@@ -227,7 +285,7 @@ def _one_case(vault, settings, kind: str, mode: str, path: str, plaintext, none_
         with _bound(mode):
             answered = settings.get(key)
     else:
-        moved, left = settings.move_plaintext_secrets()
+        moved, _left = settings.move_plaintext_secrets()
     settings._clear_cache()
     after = _rows(vault, name)
     problems: list[str] = []
@@ -249,16 +307,14 @@ def _one_case(vault, settings, kind: str, mode: str, path: str, plaintext, none_
         if plaintext is not None and path == "read":
             if mode == "on-member" and kind == "owner" and answered != MEMBER:
                 problem(f"a member read {answered!r}, not the member's own copy (invariant 2)")
-            if mode != "on-member" or kind == "install":
-                if answered != PLAIN:
-                    problem(f"the read answered {answered!r}, not the plaintext it left")
+            if (mode != "on-member" or kind == "install") and answered != PLAIN:
+                problem(f"the read answered {answered!r}, not the plaintext it left")
         return problems
 
-    candidates = [(_rank(None if plaintext == "unknown" else plaintext, 0), PLAIN)]
+    candidates = [(_rank(plaintext, 0), PLAIN)]
     for state, value in ((none_state, NONE_ROW), (default_state, DEFAULT_ROW)):
-        if state not in (ABSENT, UNREADABLE):
-            kind_rank = 1 if state[0] == "migrated" else 2
-            candidates.append((_rank(state[1], kind_rank), value))
+        if state[0] in ("saved", "migrated"):
+            candidates.append((_rank(state[1], 1 if state[0] == "migrated" else 2), value))
     best = max(r for r, _ in candidates)
     winners = {v for r, v in candidates if r == best}
 
@@ -316,14 +372,12 @@ def test_control_the_rule_of_f2dc415a9_breaks_the_invariants(vault, settings, mo
     not open; write the caller's space -- run through the same enumeration:
     it breaks invariants 1 and 4 (the plaintext saved while the vault was
     off, and a copy that does not open)."""
-    from kazma_core.security.plaintext_meets_vault import Move
-
     def migrate_before(self, name, value, *, saved_at=None, category="config"):
-        held = vault._copy_rows(name, [None, OWNER_SPACE_ID])
+        held = [r for r in _rows(vault, name).values() if r["tenant_id"] in (None, OWNER_SPACE_ID)]
         if held:
-            return Move("kept", OWNER_SPACE_ID, ())
+            return rule_mod.Move("kept", OWNER_SPACE_ID, ())
         self.store(name, value, category=category)
-        return Move("moved", OWNER_SPACE_ID, ())
+        return rule_mod.Move("moved", OWNER_SPACE_ID, ())
 
     monkeypatch.setattr(scope, "_enforced", False)
     monkeypatch.setattr(SecretVault, "migrate_plaintext", migrate_before)
@@ -333,37 +387,370 @@ def test_control_the_rule_of_f2dc415a9_breaks_the_invariants(vault, settings, mo
     assert any("invariant 4" in p for p in problems) and any("invariant 1" in p for p in problems)
 
 
-# ── The six cases the review proved, by name ───────────────────────────
+# ── Sequences, judged by the test's own clock ──────────────────────────
 
-def _owner_rows(vault, name):
-    return {t: _opens(vault, r) for t, r in _rows(vault, name).items()}
+EVENTS = ("save", "bg", "off", "boot", "wrong", "read", "interleave")
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The test's own clock: every event happens an hour after the last,
+    and every reading of it is a second after the one before -- a save's
+    vault copy and its settings row never share a time, as they never do."""
+    now = {"t": datetime(2026, 6, 1, tzinfo=UTC)}
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            now["t"] += timedelta(seconds=1)
+            moment = now["t"]
+            return moment if tz is None else moment.astimezone(tz)
+
+    for module in (vault_mod, config_store_mod, rule_mod):
+        monkeypatch.setattr(module, "datetime", _Clock)
+    return now
+
+
+def _run_sequence(vault, wrong, settings, other, kind: str, mode: str, events: tuple[str, ...],
+                  now: dict) -> list[str]:
+    """Run *events*, then a boot with the right key and the owner's read.
+    The value saved last -- by the test's own order of events, never by the
+    dates the product wrote -- is what the owner must read."""
+    key = NAMES[kind]
+    name = _reset(vault, settings, kind, mode)
+    other._clear_cache()
+    truth = None
+    problems: list[str] = []
+
+    def problem(text: str) -> None:
+        problems.append(f"{kind}/{mode} {'+'.join(events)}: {text}")
+
+    for i, event in enumerate(events):
+        now["t"] += timedelta(hours=1)
+        value = f"v{i}-{event}"
+        if event == "save":
+            with _as_owner(mode):
+                settings.set(key, value)
+            truth = value
+        elif event == "bg":  # work with no one bound: a space's secret is refused once enforced
+            try:
+                settings.set(key, value)
+                truth = value
+            except (scope.NoSpaceBound, vault_mod.VaultScopeError):
+                pass
+        elif event == "off":  # saved while the vault was off: a plaintext row
+            with mock.patch.object(config_store_mod, "_try_get_vault", lambda: None):
+                settings.set(key, value)
+            truth = value
+        elif event == "boot":
+            settings.move_plaintext_secrets()
+        elif event == "wrong":  # a boot with the wrong KAZMA_VAULT_KEY
+            with mock.patch.object(vault_mod, "_vault", wrong):
+                settings._clear_cache()
+                settings.move_plaintext_secrets()
+        elif event == "read":
+            with _as_owner(mode):
+                got = settings.get(key)
+            if truth is not None and got != truth:
+                problem(f"after {event} #{i} the owner read {got!r}, not {truth!r}")
+        elif event == "interleave":  # another process caches, then a save lands, then it reads again
+            with _as_owner(mode):
+                with mock.patch.object(config_store_mod, "_try_get_vault", lambda: None):
+                    other.get(key)  # cached as it is: a plaintext stays a plaintext in its cache
+                settings.set(key, value)
+                truth = value
+                got = other.get(key)
+            if got not in (truth, None):
+                problem(f"another process's read answered {got!r} after the save of {truth!r}")
+        settings._clear_cache()
+    now["t"] += timedelta(hours=1)
+    settings.move_plaintext_secrets()
+    settings._clear_cache()
+    with _as_owner(mode):
+        got = settings.get(key)
+    if truth is not None and got != truth:
+        problem(f"the owner reads {got!r}, the value saved last was {truth!r} (invariants 1 and 3)")
+    rows = _rows(vault, name)
+    if any(_opens(vault, r) is None for r in rows.values()):
+        problem("a copy does not open (invariant 4)")
+    owners = {_opens(vault, r) for t, r in rows.items() if t in (None, OWNER_SPACE_ID)}
+    if truth is not None and owners - {truth}:
+        problem(f"the owner's copies hold {_values(vault, name)}, not only {truth!r}")
+    if kind == "owner" and _opens(vault, rows.get("space-b")) != MEMBER:
+        problem("the member's own copy changed (invariant 2)")
+    return problems
 
 
 @pytest.mark.real_preconditions
+@pytest.mark.parametrize("kind", sorted(NAMES))
+@pytest.mark.parametrize("mode", ["off", "on"])
+def test_every_sequence_ends_on_the_value_saved_last(vault, settings, other_process, clock, monkeypatch,
+                                                     kind, mode) -> None:
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")  # the vault's key check is sealed
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    monkeypatch.setattr(scope, "_enforced", mode == "on")
+    problems: list[str] = []
+    runs = 0
+    try:
+        for length in (1, 2, 3):
+            for events in itertools.product(EVENTS, repeat=length):
+                problems += _run_sequence(vault, wrong, settings, other_process, kind, mode, events, clock)
+                runs += 1
+    finally:
+        wrong.close()
+    assert runs == sum(len(EVENTS) ** n for n in (1, 2, 3))
+    assert problems == [], f"{len(problems)} broken of {runs}:\n" + "\n".join(problems[:25])
+
+
+# ── The key check (the xhigh review's first finding) ───────────────────
+
+@pytest.mark.real_preconditions
+def test_a_wrong_key_then_the_right_one_loses_nothing(vault, settings, monkeypatch) -> None:
+    """A boot with the wrong key: the first plaintext with no copies was
+    sealed with it, that row "proved" the key, and every copy that did not
+    open with it was deleted for the older plaintext -- the newer saved
+    GitHub token gone for good."""
+    github = _vname(NAMES["owner"])
+    _plant_row(vault, github, OWNER_SPACE_ID, ("saved", T3), "the-newer-saved-token")
+    _plant_setting(settings, "connectors.discord.bot_token", "a-discord-token", T1)
+    _plant_setting(settings, NAMES["owner"], "an-older-plaintext-token", T1)
+    _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "an-old-pass"}, T1)
+    before = _snapshot(vault, github)
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        assert not wrong.key_proven()
+        with mock.patch.object(vault_mod, "_vault", wrong):
+            settings.move_plaintext_secrets()
+    finally:
+        wrong.close()
+    assert _snapshot(vault, github) == before
+    assert _rows(vault, _vname("connectors.discord.bot_token")) == {}
+    assert _setting(settings, NAMES["owner"]) == "an-older-plaintext-token"
+    assert _setting_row(settings, "connectors.x.credentials")["updated_at"] == T1  # left as it was
+    settings._clear_cache()
+    settings.move_plaintext_secrets()  # the right key
+    assert _values(vault, github) == {OWNER_SPACE_ID: "the-newer-saved-token"}
+    assert set(_values(vault, _vname("connectors.discord.bot_token")).values()) == {"a-discord-token"}
+    assert set(_values(vault, _vname("connectors.x.credentials.password")).values()) == {"an-old-pass"}
+
+
+@pytest.mark.real_preconditions
+def test_a_fresh_vault_seals_its_key_check_with_its_first_write(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("KAZMA_VAULT_KEY", KEY)
+    fresh = SecretVault(db_path=str(tmp_path / "fresh.db"))
+    try:
+        check = "SELECT value FROM vault_meta WHERE key = 'key_check'"
+        assert fresh._conn.execute(check).fetchone() is None and fresh.key_proven()
+        fresh.store("a-name", "a-value")
+        assert fresh._conn.execute(check).fetchone() is not None
+        wrong = _open_with(fresh, WRONG_KEY, monkeypatch)
+        try:
+            assert not wrong.key_proven()
+            with pytest.raises(KEY_MISMATCH):
+                wrong.store("a-name", "overwritten-by-the-wrong-key")
+            assert wrong.migrate_plaintext("cfg:connectors.discord.bot_token", "x").outcome == "skipped"
+        finally:
+            wrong.close()
+        assert fresh.retrieve("a-name") == "a-value"
+    finally:
+        fresh.close()
+
+
+@pytest.mark.real_preconditions
+def test_a_key_check_that_does_not_open_refuses_every_write(vault, monkeypatch) -> None:
+    name = _vname(NAMES["owner"])
+    _plant_row(vault, name, None, ("saved", T1), "older")
+    _plant_row(vault, name, OWNER_SPACE_ID, ("saved", T3), "newer")
+    _plant_row(vault, "cfg:llm.api_key", OWNER_SPACE_ID, ("saved", T2), "a-key")
+    with vault._lock:
+        vault._conn.execute("UPDATE vault_meta SET value = ? WHERE key = 'key_check'",
+                            (json.dumps({"nonce": "00" * 12, "ct": "00" * 40}),))
+    before = {n: _snapshot(vault, n) for n in (name, "cfg:llm.api_key")}
+    said = []
+    with mock.patch("kazma_core.observability.ops_alerts.alert", lambda key, *a, **k: said.append(key)):
+        reopened = _open_with(vault, KEY, monkeypatch)
+    try:
+        assert not reopened.key_proven() and said == ["security.vault_key_wrong"]
+        with pytest.raises(KEY_MISMATCH):
+            reopened.store(name, "x")
+        with pytest.raises(KEY_MISMATCH):
+            reopened.settle_copies()
+        with pytest.raises(KEY_MISMATCH):
+            reopened.consolidate_install_scoped()
+        assert reopened.migrate_plaintext(name, "x", saved_at=T4).outcome == "skipped"
+    finally:
+        reopened.close()
+    assert {n: _snapshot(vault, n) for n in (name, "cfg:llm.api_key")} == before
+
+
+@pytest.mark.real_preconditions
+def test_a_vault_from_before_proves_its_key_by_its_oldest_rows(vault, monkeypatch) -> None:
+    """No key check yet: the oldest rows decide, never the newest -- a row a
+    wrong key wrote is a new one."""
+    _plant_row(vault, "an-old-name", None, ("saved", T1), "old")
+    with vault._lock:
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        assert not wrong.key_proven()
+        with wrong._lock:  # what a wrong key wrote before the check existed: the newest row
+            nonce = os.urandom(12)
+            ct = AESGCM(wrong._key).encrypt(nonce, b"written-by-the-wrong-key", None)
+            wrong._conn.execute(
+                "INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, "
+                "created_at, updated_at, key_id) VALUES ('w', 'newest', ?, ?, 'config', '{}', NULL, ?, ?, NULL)",
+                (ct, nonce, T4, T4))
+    finally:
+        wrong.close()
+    check = "SELECT 1 FROM vault_meta WHERE key = 'key_check'"
+    again = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        assert not again.key_proven() and again._conn.execute(check).fetchone() is None
+    finally:
+        again.close()
+    right = _open_with(vault, KEY, monkeypatch)
+    try:
+        assert right.key_proven() and right._conn.execute(check).fetchone() is not None
+    finally:
+        right.close()
+
+
+# ── The settings row: read with its date, written by compare-and-set ───
+
+@pytest.mark.real_preconditions
+def test_an_old_plaintext_read_before_a_save_never_beats_it(vault, settings) -> None:
+    """The review's repro: plaintext old at T1, the owner's set(new), then a
+    read still holding old. It was dated by the row the save wrote, beat the
+    save, and the owner read old from then on."""
+    key = NAMES["owner"]
+    _plant_setting(settings, key, "old", T1)
+    with tenant_scope(OWNER_SPACE_ID):
+        settings.set(key, "new")
+        with settings._lock:  # the row is written after the vault's copy, always
+            settings._get_conn().execute("UPDATE settings SET updated_at = ? WHERE key = ?",
+                                         ((datetime.now(UTC) + timedelta(seconds=1)).isoformat(), key))
+            settings._get_conn().commit()
+        assert settings._resolve_vault_value(key, "old") == "new"  # the read in flight
+        settings._clear_cache()
+        assert settings.get(key) == "new"
+    assert set(_values(vault, _vname(key)).values()) == {"new"}
+
+
+@pytest.mark.real_preconditions
+def test_another_processes_cached_plaintext_never_rolls_back_a_save(vault, settings, other_process) -> None:
+    key = NAMES["owner"]
+    _plant_setting(settings, key, "old", T1)
+    with tenant_scope(OWNER_SPACE_ID):
+        with mock.patch.object(config_store_mod, "_try_get_vault", lambda: None):
+            assert other_process.get(key) == "old"  # cached there, with the vault off for it
+        settings.set(key, "new")
+        with settings._lock:  # the row is written after the vault's copy, always
+            settings._get_conn().execute("UPDATE settings SET updated_at = ? WHERE key = ?",
+                                         ((datetime.now(UTC) + timedelta(seconds=1)).isoformat(), key))
+            settings._get_conn().commit()
+        assert other_process.get(key) == "new"  # its cache still says old
+        settings._clear_cache()
+        assert settings.get(key) == "new"
+    assert set(_values(vault, _vname(key)).values()) == {"new"}
+
+
+@pytest.mark.real_preconditions
+def test_the_pointer_is_written_only_over_the_plaintext_in_hand(vault, settings, monkeypatch) -> None:
+    """A save landing between the vault's move and the pointer's write
+    stands: the pointer goes in only over the very text that was moved."""
+    key = NAMES["owner"]
+    _plant_setting(settings, key, "old", T1)
+    real = config_store_mod._migrate_config_secret
+
+    def a_save_lands(*args, **kwargs):
+        move = real(*args, **kwargs)
+        settings._write_db_value(key, "saved-meanwhile", category="connectors")
+        return move
+
+    monkeypatch.setattr(config_store_mod, "_migrate_config_secret", a_save_lands)
+    with tenant_scope(OWNER_SPACE_ID):
+        assert settings.get(key) == "saved-meanwhile"
+    assert _setting(settings, key) == "saved-meanwhile"
+
+
+@pytest.mark.real_preconditions
+def test_a_structure_left_in_place_keeps_its_date(vault, settings, monkeypatch) -> None:
+    """The boot re-wrote a structure whose leaf could not move with today's
+    date; at the next boot the older leaf outranked a newer save."""
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")  # the vault has sealed with its own key
+    _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "an-old-pass"}, T1)
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        with mock.patch.object(vault_mod, "_vault", wrong):
+            assert settings.move_plaintext_secrets()[1] == ["connectors.x.credentials"]
+    finally:
+        wrong.close()
+    assert _setting_row(settings, "connectors.x.credentials")["updated_at"] == T1
+
+
+@pytest.mark.real_preconditions
+def test_a_structures_leaves_each_meet_their_own_copies(vault, settings) -> None:
+    """Three credential leaves: one with a newer saved copy (kept), two with
+    none (moved). The row keeps its own date; no plaintext is left."""
+    password = _vname("connectors.x.credentials.password")
+    _plant_row(vault, password, OWNER_SPACE_ID, ("saved", T3), "the-newer-password")
+    _plant_setting(settings, "connectors.x.credentials",
+                   {"username": "me", "password": "an-older-one", "api_secret": "a-secret"}, T1)
+    moved, left = settings.move_plaintext_secrets()
+    assert moved == ["connectors.x.credentials"] and left == []
+    assert _values(vault, password) == {OWNER_SPACE_ID: "the-newer-password"}
+    assert set(_values(vault, _vname("connectors.x.credentials.api_secret")).values()) == {"a-secret"}
+    row = _setting_row(settings, "connectors.x.credentials")
+    assert row["updated_at"] == T1
+    assert not config_store_mod.vaulted_paths("connectors.x.credentials", json.loads(row["value"]))
+
+
+@pytest.mark.real_preconditions
+def test_a_structure_that_changes_while_it_moves_is_left_to_the_save(vault, settings, monkeypatch) -> None:
+    _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "an-old-pass"}, T1)
+    real = ConfigStore._encrypt_nested_sensitive
+
+    def a_save_lands(self, value, path, existing=None, **kwargs):
+        out = real(self, value, path, existing, **kwargs)
+        if path == "connectors.x.credentials":
+            self._write_db_value(path, {"username": "me", "password": "saved-meanwhile"}, category="connectors")
+        return out
+
+    monkeypatch.setattr(ConfigStore, "_encrypt_nested_sensitive", a_save_lands)
+    settings.move_plaintext_secrets()
+    assert _setting(settings, "connectors.x.credentials")["password"] == "saved-meanwhile"
+
+
+@pytest.mark.real_preconditions
+def test_a_structure_with_nothing_to_move_is_not_written(vault, settings) -> None:
+    _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "vault://cfg:x"}, T1)
+    settings.move_plaintext_secrets()
+    assert _setting_row(settings, "connectors.x.credentials")["updated_at"] == T1
+
+
+# ── The six cases the first review proved, by name ─────────────────────
+
+@pytest.mark.real_preconditions
 def test_probe_1_a_copy_that_does_not_open_does_not_hold_the_secret(vault, settings) -> None:
-    """f2dc415a9 counted the copy as held: the plaintext was dropped, the row
-    became a pointer, and every read after the first answered None."""
     name = _vname(NAMES["owner"])
     _plant_row(vault, PROOF, None, ("saved", T1), "proof")
-    _plant_row(vault, name, None, UNREADABLE, "")
+    _plant_row(vault, name, None, OTHER_KEY, "sealed-under-another-key")
     _plant_setting(settings, NAMES["owner"], PLAIN, T1)
     with tenant_scope(OWNER_SPACE_ID):
         assert settings.get(NAMES["owner"]) == PLAIN
         settings._clear_cache()
         assert settings.get(NAMES["owner"]) == PLAIN  # every later read too
-    assert _owner_rows(vault, name) == {None: PLAIN}
+    assert _values(vault, name) == {None: PLAIN}
 
 
 @pytest.mark.real_preconditions
 def test_probe_2_a_value_saved_while_the_vault_was_off_is_the_newer_one(vault, settings) -> None:
-    """The vault's copy is from T1; the setting was saved again at T3 with
-    the vault off (``_note_plaintext_fallback``). The move kept T1's copy."""
     name = _vname(NAMES["owner"])
     _plant_row(vault, name, OWNER_SPACE_ID, ("saved", T1), "saved-before-the-vault-went-off")
     _plant_setting(settings, NAMES["owner"], "saved-while-it-was-off", T3)
     with tenant_scope(OWNER_SPACE_ID):
         assert settings.get(NAMES["owner"]) == "saved-while-it-was-off"
-    assert _owner_rows(vault, name) == {OWNER_SPACE_ID: "saved-while-it-was-off"}
+    assert _values(vault, name) == {OWNER_SPACE_ID: "saved-while-it-was-off"}
 
 
 @pytest.mark.real_preconditions
@@ -375,15 +762,12 @@ def test_probe_3_an_older_plaintext_never_overwrites_a_newer_install_copy(vault,
     _plant_row(vault, name, None, ("saved", T3), "the-newer-install-key")
     _plant_setting(settings, key, "an-older-plaintext-key", T1)
     settings.move_plaintext_secrets()
-    assert set(_owner_rows(vault, name).values()) == {"the-newer-install-key"}
+    assert set(_values(vault, name).values()) == {"the-newer-install-key"}
     assert is_vault_ref(_setting(settings, key))
 
 
 @pytest.mark.real_preconditions
 def test_probe_4_a_members_read_moves_nothing_into_the_members_space(vault, settings, monkeypatch) -> None:
-    """Spaces enforced; the owner's GitHub token still a plaintext row. A
-    member's read of the plain key moved it into space-b: the owner then
-    read None, the member the owner's token."""
     monkeypatch.setattr(scope, "_enforced", True)
     key, name = NAMES["owner"], _vname(NAMES["owner"])
     _plant_setting(settings, key, "the-owners-token", T1)
@@ -393,7 +777,7 @@ def test_probe_4_a_members_read_moves_nothing_into_the_members_space(vault, sett
     settings._clear_cache()
     with bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
         assert settings.get(key) == "the-owners-token"
-    assert _owner_rows(vault, name) == {None: "the-owners-token"}
+    assert _values(vault, name) == {None: "the-owners-token"}
     settings._clear_cache()
     with bind_scope("space-b", "someone"):
         assert settings.get(key) is None
@@ -401,16 +785,12 @@ def test_probe_4_a_members_read_moves_nothing_into_the_members_space(vault, sett
 
 @pytest.mark.real_preconditions
 def test_probe_5_the_boot_move_goes_on_past_a_key_that_fails(vault, settings, monkeypatch) -> None:
-    """Spaces enforced, no space bound: a ``connectors.x.`` structure raised
-    NoSpaceBound out of the move and stopped every key after it. It now
-    moves to the owner's copies by name; and a key that fails is listed as
-    left while the keys after it still move."""
     monkeypatch.setattr(scope, "_enforced", True)
     _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "x-pass"}, T1)
     _plant_setting(settings, "llm.api_key", "the-provider-key", T1)
     moved, left = settings.move_plaintext_secrets()
     assert sorted(moved) == ["connectors.x.credentials", "llm.api_key"] and left == []
-    assert set(_owner_rows(vault, _vname("connectors.x.credentials.password")).values()) == {"x-pass"}
+    assert set(_values(vault, _vname("connectors.x.credentials.password")).values()) == {"x-pass"}
 
     real = ConfigStore._move_one_plaintext
 
@@ -428,8 +808,6 @@ def test_probe_5_the_boot_move_goes_on_past_a_key_that_fails(vault, settings, mo
 
 @pytest.mark.real_preconditions
 def test_probe_6_a_save_of_the_value_a_migrated_copy_holds_makes_it_a_saves(vault) -> None:
-    """The save read back the same value and was skipped as unchanged, so the
-    copy kept the plaintext's old date and lost at settling to an older save."""
     from kazma_core.config_store import _store_config_secret
 
     name = _vname(NAMES["owner"])
@@ -438,7 +816,6 @@ def test_probe_6_a_save_of_the_value_a_migrated_copy_holds_makes_it_a_saves(vaul
         assert _store_config_secret(vault, name, "the-value") is True
     row = _rows(vault, name)[None]
     assert MIGRATED not in json.loads(row["metadata"]) and _when(row["updated_at"]) > _when(T4)
-    # An install name, through its own writer.
     install = _vname(NAMES["install"])
     _plant_row(vault, install, None, ("migrated", T0), "the-key")
     assert vault.store_install_scoped(install, "the-key", category="config") == 1
@@ -446,8 +823,6 @@ def test_probe_6_a_save_of_the_value_a_migrated_copy_holds_makes_it_a_saves(vaul
 
 
 def test_control_probe_6_the_skip_of_before_kept_the_mark(vault) -> None:
-    from unittest import mock
-
     from kazma_core.config_store import _store_config_secret
 
     name = _vname(NAMES["owner"])
@@ -458,46 +833,61 @@ def test_control_probe_6_the_skip_of_before_kept_the_mark(vault) -> None:
     assert MIGRATED in json.loads(_rows(vault, name)[None]["metadata"])
 
 
-# ── The rest of the rule ────────────────────────────────────────────────
+# ── One transaction; settling and consolidation by the same rule ───────
 
 @pytest.mark.real_preconditions
-def test_a_vault_whose_key_opens_nothing_is_not_overwritten(vault, settings, caplog) -> None:
-    """A wrong KAZMA_VAULT_KEY reads every row as not opening: the plaintext
-    must not overwrite them all. Nothing moves, and the WARNING says why."""
-    import logging
-
-    name = _vname(NAMES["owner"])
-    _plant_row(vault, name, None, UNREADABLE, "")
-    _plant_row(vault, name, OWNER_SPACE_ID, UNREADABLE, "")
-    before = _snapshot(vault, name)
-    _plant_setting(settings, NAMES["owner"], PLAIN, T1)
-    with caplog.at_level(logging.WARNING, logger="kazma_core.security.vault"), tenant_scope(OWNER_SPACE_ID):
-        assert settings.get(NAMES["owner"]) == PLAIN
-    assert _snapshot(vault, name) == before and _setting(settings, NAMES["owner"]) == PLAIN
-    assert any("KAZMA_VAULT_KEY" in r.getMessage() for r in caplog.records)
-
-
-def test_the_check_and_the_writes_are_one_transaction(vault) -> None:
+def test_the_check_and_the_writes_are_one_transaction(vault, settings) -> None:
     """``BEGIN IMMEDIATE`` before the copies are read, ``COMMIT`` after the
-    last write: the server and the CLI can both migrate."""
+    last write -- the read path's move, driven as the product drives it."""
+    _plant_setting(settings, NAMES["owner"], "a-value", T1)
     statements: list[str] = []
     vault._conn.set_trace_callback(statements.append)
     try:
-        vault.migrate_plaintext(_vname(NAMES["owner"]), "a-value", saved_at=T1)
+        with tenant_scope(OWNER_SPACE_ID):
+            settings.get(NAMES["owner"])
     finally:
         vault._conn.set_trace_callback(None)
-    begin = next(i for i, s in enumerate(statements) if s.startswith("BEGIN IMMEDIATE"))
-    read = next(i for i, s in enumerate(statements) if s.startswith("SELECT id, name, tenant_id"))
+    begin = next((i for i, s in enumerate(statements) if s.startswith("BEGIN IMMEDIATE")), None)
+    assert begin is not None, statements
+    read = next(i for i, s in enumerate(statements) if s.startswith("SELECT") and "FROM secrets" in s)
     write = max(i for i, s in enumerate(statements) if s.startswith("INSERT INTO secrets"))
     commit = max(i for i, s in enumerate(statements) if s == "COMMIT")
     assert begin < read < write < commit
 
 
 @pytest.mark.real_preconditions
+def test_consolidation_reads_and_writes_in_one_transaction(vault) -> None:
+    install = _vname(NAMES["install"])
+    _plant_row(vault, install, OWNER_SPACE_ID, ("saved", T2), "the-key")
+    statements: list[str] = []
+    vault._conn.set_trace_callback(statements.append)
+    try:
+        assert vault.consolidate_install_scoped() == [install]
+    finally:
+        vault._conn.set_trace_callback(None)
+    begins = [i for i, s in enumerate(statements) if s.startswith("BEGIN")]
+    read = next(i for i, s in enumerate(statements) if s.startswith("SELECT rowid, name, tenant_id"))
+    write = max(i for i, s in enumerate(statements) if s.startswith("INSERT INTO secrets"))
+    commit = max(i for i, s in enumerate(statements) if s == "COMMIT")
+    assert len(begins) == 1 and statements[begins[0]] == "BEGIN IMMEDIATE"
+    assert begins[0] < read < write < commit
+
+
+@pytest.mark.real_preconditions
+def test_settling_lets_no_copy_that_does_not_open_block_a_working_one(vault) -> None:
+    """The newest copy sealed under another key held up the readable ones:
+    ``kazma spaces migrate`` left them split, with only a WARNING."""
+    name = _vname(NAMES["owner"])
+    _plant_row(vault, name, None, ("saved", T1), "the-readable-token")
+    _plant_row(vault, name, OWNER_SPACE_ID, OTHER_KEY, "sealed-elsewhere")
+    with vault._lock:
+        vault._conn.execute("UPDATE secrets SET updated_at = ? WHERE tenant_id = ?", (T4, OWNER_SPACE_ID))
+    assert vault.settle_copies() == [name]
+    assert _values(vault, name) == {None: "the-readable-token", OWNER_SPACE_ID: "the-readable-token"}
+
+
+@pytest.mark.real_preconditions
 def test_settling_and_consolidation_carry_each_copys_real_date(vault, settings) -> None:
-    """``settle_copies`` stamped the copies it gave a value with the day it
-    ran, and consolidation rewrote install copies as saves made that day: a
-    plaintext saved in between then lost to them."""
     name = _vname(NAMES["owner"])
     _plant_row(vault, name, None, ("migrated", T3), "moved-at-boot")
     _plant_row(vault, name, OWNER_SPACE_ID, ("saved", T1), "an-older-save")
@@ -510,7 +900,6 @@ def test_settling_and_consolidation_carry_each_copys_real_date(vault, settings) 
     assert vault.consolidate_install_scoped() == [install]
     for row in _rows(vault, install).values():
         assert _rank_of_row(row) == _rank(T2, 2) and _opens(vault, row) == "the-key"
-    # So a plaintext saved after the winning copy, before the settling ran, still wins.
     _plant_setting(settings, NAMES["owner"], "saved-at-T4", T4)
     with tenant_scope(OWNER_SPACE_ID):
         assert settings.get(NAMES["owner"]) == "saved-at-T4"
@@ -524,24 +913,31 @@ def test_control_copies_dated_the_day_they_were_settled_beat_a_newer_plaintext(v
     vault.settle_copies()
     with vault._lock:  # the stamp of before: today's date, a save's copy
         vault._conn.execute("UPDATE secrets SET updated_at = ?, metadata = '{}' WHERE name = ?",
-                            (datetime.now().astimezone().isoformat(), name))
+                            (datetime.now(UTC).isoformat(), name))
     _plant_setting(settings, NAMES["owner"], "saved-at-T4", T4)
     with tenant_scope(OWNER_SPACE_ID):
         assert settings.get(NAMES["owner"]) == "moved-at-boot"
 
 
 @pytest.mark.real_preconditions
-def test_a_stored_structures_leaf_meets_the_owners_newer_copy(vault, settings) -> None:
-    """The boot move re-writes a ``connectors.x.credentials`` structure with
-    ``set()``; its password leaf has the owner's other copy even with Spaces
-    off. The older plaintext leaf does not overwrite the newer copy."""
-    leaf = _vname("connectors.x.credentials.password")
-    assert leaf.startswith("cfg:connectors.x.") and vault_mod._owners_twin(leaf, None) == OWNER_SPACE_ID
-    _plant_row(vault, leaf, OWNER_SPACE_ID, ("saved", T3), "the-newer-password")
-    _plant_setting(settings, "connectors.x.credentials", {"username": "me", "password": "an-older-one"}, T1)
-    moved, left = settings.move_plaintext_secrets()
-    assert moved == ["connectors.x.credentials"] and left == []
-    assert _owner_rows(vault, leaf) == {OWNER_SPACE_ID: "the-newer-password"}
+def test_a_date_later_than_now_counts_as_unknown(vault, settings, caplog, monkeypatch) -> None:
+    """A clock that jumped forward dated a plaintext ahead of time: it won
+    over every save until real time passed it."""
+    import logging
+
+    monkeypatch.setattr(rule_mod, "_future_said", set())  # said once per process: the enumeration said it
+    name = _vname(NAMES["owner"])
+    _plant_row(vault, name, OWNER_SPACE_ID, ("saved", T3), "a-real-save")
+    _plant_setting(settings, NAMES["owner"], "dated-in-the-future", FUTURE)
+    with caplog.at_level(logging.WARNING, logger=rule_mod.__name__), tenant_scope(OWNER_SPACE_ID):
+        assert settings.get(NAMES["owner"]) == "a-real-save"
+    assert any("later than now" in r.getMessage() for r in caplog.records)
+
+
+def test_a_candidate_never_shows_its_value() -> None:
+    shown = repr(rule_mod.Candidate("s3cr3t-value", None, rule_mod.PLAINTEXT)) + repr(
+        rule_mod.Copy(None, "s3cr3t-value", None, False))
+    assert "s3cr3t-value" not in shown
 
 
 # ── Gate: who writes as a migration ─────────────────────────────────────
@@ -554,15 +950,11 @@ MIGRATION_WRITERS = {
     ("kazma-core/kazma_core/config_store.py", "_migrate_config_secret"):
         "the one door into the vault's rule (migrate_plaintext)",
     ("kazma-core/kazma_core/config_store.py", "_migrate_on_read"):
-        "the lazy migration of a plaintext row on read",
-    ("kazma-core/kazma_core/config_store.py", "_move_one_plaintext"):
-        "the boot's move of a stored structure's plaintext leaves (set(migration=...))",
-    ("kazma-core/kazma_core/config_store.py", "set"):
-        "passes the boot's migration to _prepare_value_for_storage (None for every save)",
-    ("kazma-core/kazma_core/config_store.py", "_prepare_value_for_storage"):
-        "passes it on to the nested walk and _secret_to_vault",
+        "the lazy migration of a plaintext row on read, dated by that row, written by compare-and-set",
+    ("kazma-core/kazma_core/config_store.py", "_move_structure"):
+        "the boot's move of a stored structure's plaintext leaves, dated by the row, which keeps its date",
     ("kazma-core/kazma_core/config_store.py", "_encrypt_nested_sensitive"):
-        "passes it on to each leaf, and to _secret_to_vault",
+        "passes the migration on to each leaf, and to _secret_to_vault (None for every save)",
     ("kazma-core/kazma_core/config_store.py", "_secret_to_vault"):
         "a save without one, the migration's rule with one",
 }
@@ -613,10 +1005,10 @@ def test_every_migration_write_is_declared() -> None:
 
 def test_control_a_planted_migration_write_is_found() -> None:
     planted = {"kazma-ui/kazma_ui/planted.py": (
-        "def save(store, key, value, how):\n    store.set(key, value, migration=how)\n"
+        "def save(store, key, value, how):\n    store._encrypt_nested_sensitive(value, key, migration=how)\n"
         "def save_too(store, vault, name, value):\n    store._secret_to_vault(vault, name, value, None)\n"
         "def save_three(vault, name, value):\n    vault.migrate_plaintext(name, value)\n"
-        "def save_four(store, key, value):\n    store.set(key, value, migration=None)\n")}
+        "def save_four(store, key, value):\n    store._encrypt_nested_sensitive(value, key, migration=None)\n")}
     assert _migration_writes({**_migration_files(), **planted}) - set(MIGRATION_WRITERS) == {
         ("kazma-ui/kazma_ui/planted.py", "save"), ("kazma-ui/kazma_ui/planted.py", "save_too"),
         ("kazma-ui/kazma_ui/planted.py", "save_three")}

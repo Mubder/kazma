@@ -213,17 +213,43 @@ def test_consolidation_keeps_the_newest_save(vault, newer, value):
             assert vault.retrieve(NAME) == value
 
 
-def test_an_undecryptable_newest_copy_is_left_alone(vault, caplog):
+def _undecryptable_newest_copy(vault):
     _legacy_row(vault, "default", NAME, "sk-real")
     vault._conn.execute(
         "INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, "
-        "tenant_id, created_at, updated_at) VALUES "
-        "('x', ?, ?, ?, 'config', '{}', 'acme', '2099-01-01', '2099-01-01')",
+        "tenant_id, created_at, updated_at, key_id) VALUES "
+        "('x', ?, ?, ?, 'config', '{}', 'acme', '2099-01-01', '2099-01-01', NULL)",
         (NAME, b"not-a-ciphertext", b"0" * 12),
     )
-    assert vault.consolidate_install_scoped() == []
-    assert "does not decrypt" in caplog.text
-    assert vault.retrieve(NAME) is None, "nothing was guessed into the global row"
+
+
+def test_an_undecryptable_newest_copy_holds_nothing(vault):
+    """Re-pointed (2026-12-02, the one rule of ``plaintext_meets_vault``):
+    with the vault's key proven by its key check, a copy that does not open
+    holds nothing -- the copy that opens is the install's value, and the
+    broken one takes it. Before, the newest copy not opening left every copy
+    as it was; the global row was not guessed and is not now: the value is
+    the one copy that opens (its date, 2099, is later than now and counts as
+    unknown either way). A wrong key changes nothing (below)."""
+    _undecryptable_newest_copy(vault)
+    assert vault.consolidate_install_scoped() == [NAME]
+    for tenant in (None, "default", "acme"):
+        with tenant_scope(tenant):
+            assert vault.retrieve(NAME) == "sk-real"
+
+
+def test_with_a_wrong_key_consolidation_changes_nothing(vault, monkeypatch):
+    _undecryptable_newest_copy(vault)
+    before = vault._conn.execute("SELECT tenant_id, encrypted_value FROM secrets ORDER BY rowid").fetchall()
+    monkeypatch.setenv("KAZMA_VAULT_KEY", "w" * 64)
+    wrong = vault_mod.SecretVault(db_path=vault._db_path)
+    try:
+        with pytest.raises(vault_mod.VaultKeyMismatch):
+            wrong.consolidate_install_scoped()
+    finally:
+        wrong.close()
+    after = vault._conn.execute("SELECT tenant_id, encrypted_value FROM secrets ORDER BY rowid").fetchall()
+    assert [tuple(r) for r in after] == [tuple(r) for r in before]
 
 
 def test_every_writer_stores_a_provider_key_for_the_install(vault):

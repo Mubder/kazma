@@ -78,30 +78,37 @@
     |---|---|
     | Whose copies | An install name (`INSTALL_SCOPED_SECRETS`, or the install's kind once enforced): every row of it. A name that carries a space: that space's row. Any other: the owner's two rows (no tenant, `default`, N19). Never the calling work's space. |
     | Who may move it | Work with no space bound, or the owner's own. Any other space, or an older-mode tenant: nothing moves, the plaintext stays, and a member's read of a space's secret answers the member's own vault read, never the owner's plaintext. |
-    | Each candidate's date | The plaintext: its settings row's `updated_at` (a YAML value or a garbled date: unknown). A save's copy: its write time. A migrated copy: the plaintext date it carried (`MIGRATED` mark). Unknown ranks lowest. |
-    | What counts | Values that open. A copy that does not open holds nothing, while another row proves the vault's key; if none opens (a wrong `KAZMA_VAULT_KEY`), nothing is written and a WARNING says so. |
+    | Each candidate's date | The plaintext: its settings row's `updated_at`, read with its value in one statement past the cache (a YAML value, a garbled date or one more than five minutes past now: unknown). A save's copy: its write time. A migrated copy: the plaintext date it carried (`MIGRATED` mark). Unknown ranks lowest. |
+    | The vault's key | Proven by its key check (`vault_meta.key_check`, sealed with the first value the vault ever seals; a vault from before proves it when more than half of its oldest 25 rows open, the oldest breaking a tie -- never by the newest, which a wrong key may have written). While it does not open (`VaultKeyMismatch`), every write, migration, settling and consolidation is refused, no row is changed, and the alert `security.vault_key_wrong` is raised once. |
+    | What counts | Values that open: with the key proven, a copy that does not open holds nothing. |
     | Who wins | The newest date; on a tie a save's copy, then a migrated copy, then the plaintext. |
-    | What is written | The winner into every copy that does not hold it (a different value, or one that does not open), or into a first copy when there is none, carrying its own date and, when it came from a plaintext, the mark. One `BEGIN IMMEDIATE` with the check. |
-    | The settings row | Becomes the pointer once the copies hold the winner; the read answers what the pointer reads. Left as plaintext when nothing moved. |
+    | What is written | The winner into every copy that does not hold it (a different value, or one that does not open), or into a first copy when there is none, carrying its own stamp (a date that is unknown stays unknown) and, when it came from a plaintext, the mark. One `BEGIN IMMEDIATE` with the check. |
+    | The settings row | Moved only while it still holds the plaintext in hand; the pointer is written over that same text (compare-and-set), so a save that lands meanwhile stands. The read answers what the pointer reads. Left as plaintext when nothing moved. A structure's leaves move one by one, and its row is rewritten only when one moved, keeping its own date. |
 
-    Dates are real everywhere: `settle_copies` and
-    `consolidate_install_scoped` carry the winning copy's date and mark
-    (they stamped today, so a plaintext saved in between lost); a save over
-    a migrated copy makes it a save's copy dated now, also when the value
-    is the same (`owners_copies_hold` answers False, and the install writer
-    rewrites it). The boot move takes key by key: one that fails is listed
-    as left and never stops the rest. Tests: `tests/test_plaintext_meets_vault.py`
-    enumerates every combination (plaintext absent or dated four ways; each
-    owner row absent, not opening, a save's at two dates, migrated with a
-    date or none; Spaces off for no one, the owner and another tenant;
-    enforced for the owner, a member and no one; an install name and the
-    owner's; read and boot: 2,880 cases) against four invariants (the
-    newest real value wins everywhere; nothing moves into another space;
-    nothing readable is lost; a copy that does not open never blocks a
-    working value), with f2dc415a9's rule as the control and the review's
-    six probes by name. `MIGRATION_WRITERS` there declares every call that
-    passes a `migration=` other than None or calls the migration's own
-    functions, read from git-listed files.
+    The same rule settles the owner's copies (`settle_copies`: the newest
+    copy that opens wins, a copy that does not open takes its value) and
+    consolidates install names (`consolidate_install_scoped`, its reads and
+    writes in one `BEGIN IMMEDIATE`, as the install writer's); both carry
+    the winning copy's date and mark (they stamped today, so a plaintext
+    saved in between lost). A save over a migrated copy makes it a save's
+    copy dated now, also when the value is the same (`owners_copies_hold`
+    answers False, and the install writer rewrites it). The boot move takes
+    key by key: one that fails is listed as left and never stops the rest.
+    Tests, `tests/test_plaintext_meets_vault.py`: every combination of one
+    call's inputs (7,776 cases: the plaintext absent or dated five ways,
+    future included; each owner row absent, random bytes, sealed under
+    another key, a save's at three dates or in the future, migrated with a
+    date or none; six bindings; two names; read and boot) against four
+    invariants (the newest real value wins everywhere; nothing moves into
+    another space; nothing readable is lost; a copy that does not open
+    never blocks a working value); every sequence of up to three events
+    (save, save with no one bound, save while the vault is off, boot, boot
+    with the wrong key, read, a save under another process's cached read)
+    judged by the test's own clock, not by the dates the product wrote;
+    f2dc415a9's rule as a control, mutations of the rule caught, and every
+    case a review proved by name. `MIGRATION_WRITERS` there declares every
+    call that passes a `migration=` other than None or calls the
+    migration's own functions, read from git-listed files.
   - Gates: `tests/test_vault_space_scope.py` (the old read as each control),
     `tests/_vault_space_cases.py`.
 - **A space's files live in its own folder (S1-19, 2026-11-19).** Guards

@@ -21,11 +21,17 @@
   the vault was off beats an older vault copy. The value moves only into
   its owner's copies, and only during the owner's own work or work for no
   one. A member reading the setting no longer moves the owner's token into
-  the member's space, and never sees the owner's plain-text value. If no
-  vault entry opens with the vault key, nothing is overwritten and a
-  warning says so. `kazma spaces migrate` and the install-key
-  consolidation keep each copy's real date. One secret that fails to move
-  at start no longer stops the others.
+  the member's space, and never sees the owner's plain-text value. A save
+  that lands while an older read is still moving the old value now stands.
+  `kazma spaces migrate` and the install-key consolidation follow the same
+  rule and keep each copy's real date. A date later than now (a clock that
+  jumped) no longer wins. One secret that fails to move at start no longer
+  stops the others.
+- The vault now checks that `KAZMA_VAULT_KEY` is the key it was written
+  with. If it is not, the vault refuses every write instead of replacing
+  copies it cannot open, changes nothing, and raises the alert "The vault's
+  key does not open its secrets". Before, a start with the wrong key could
+  lose a saved token for good.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every
