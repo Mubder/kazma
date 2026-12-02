@@ -387,16 +387,26 @@ While it is armed:
   open problem say so until then.
 - **A restore of the shared tables** takes the role's rights (a dump never
   carries them). The first refused statement makes Kazma put them back by
-  itself; if it cannot, the alert "Spaces' second lock lost its rights"
+  itself; if it cannot, the alert "Spaces' second lock is not in place"
   says why.
-- **Every 15 minutes** Kazma reads the rules again. A rule changed by hand
-  (row security switched off, a policy or the role changed) is put back
-  and said ("Spaces' second lock's rules were put back"); one that cannot
-  be put back is the alert "Spaces' second lock lost its rights" and an
-  open problem. A problem never disarms the lock: what its rules no longer
-  allow is refused.
+- **Every 15 minutes** Kazma reads the rules again. Some changes made by
+  hand open a space's rows to the others until then: row security switched
+  off, a second policy that lets more through, rights given to PUBLIC, or
+  BYPASSRLS on the role. Kazma puts its own rules back, removes as the
+  tables' owner what opens rows and is safe to remove (a policy that is not
+  Kazma's on its tables, PUBLIC's rights, the role's BYPASSRLS), and reads
+  the rules again. Only a clean reading is said as "Spaces' second lock's
+  rules were put back". Anything still there (a view, a SECURITY DEFINER
+  function, a right only a superuser can take away) is the alert "Spaces'
+  second lock is not in place" and an open problem, naming each. A problem
+  never disarms the lock. While Kazma's database is away, the check waits:
+  the outage is said as the outage.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
+
+A start without `KAZMA_PG_ROW_SECURITY` is not silent either: when the
+start before was armed, or Spaces is on with people besides you, the alert
+"Spaces' second lock is not armed" and an open problem say so.
 
 To disarm it, remove the line from `.env` (or set it to `0`) and reload.
 To take it out for good, run `deploy/postgres/kazma_space_role_remove.sql`

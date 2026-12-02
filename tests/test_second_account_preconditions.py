@@ -273,6 +273,60 @@ def test_the_page_is_told_which(on, monkeypatch) -> None:
     assert [m["id"] for m in body["missing"]] == ["encrypted_copy"]
 
 
+def test_the_page_is_told_why_the_second_lock_holds_a_person_back(on, monkeypatch) -> None:
+    """The S4-01 step 6 review's decision 5: the People page shows the admin
+    what the server found, in the page's language, so the refusal carries
+    each precondition's reason as a code beside its words."""
+    from kazma_ui import people_api
+
+    _break_second_lock(on, monkeypatch)
+    with pytest.raises(people.PeopleRefused) as refused:
+        people.create_person("Layla", "a-long-password", by="owner")
+    body = json.loads(people_api._refused(refused.value).body)
+    (missing,) = body["missing"]
+    assert missing["id"] == "second_lock" and missing["reason"] == "nothing_kept" and missing["applies"] is True
+    assert missing["detail"] and missing["fix"]
+
+
+def _reason_codes_named(source: str) -> set[str]:
+    """The names ``second_lock.precondition`` gives as its reason code: the
+    last item of each five-item tuple it returns (``state.reason or OFF``
+    names OFF and passes an arming reason on)."""
+    tree = ast.parse(source)
+    found = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "precondition")
+    names: set[str] = set()
+    for node in ast.walk(found):
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple) and len(node.value.elts) == 5:
+            last = node.value.elts[-1]
+            names |= {part.id for part in (last.values if isinstance(last, ast.BoolOp) else [last])
+                      if isinstance(part, ast.Name)}
+    return names
+
+
+def test_every_precondition_and_second_lock_reason_is_worded_in_both_languages() -> None:
+    """The page words each precondition by its id and the second lock's
+    reason by its code (``settings.people_pre.*``, ``settings.people_pre_why.*``):
+    a code the catalog lacks would show the server's English to an Arabic
+    reader. Read from the source, with the arming reasons the record passes
+    on (``second_lock._CLOSES``)."""
+    from kazma_core.db import second_lock
+    from kazma_ui.i18n.catalog.settings import TRANSLATIONS
+
+    names = _reason_codes_named((REPO / "kazma-core/kazma_core/db/second_lock.py").read_text(encoding="utf-8"))
+    assert {"NOT_POSTGRES", "NOTHING_KEPT", "STALE", "NOT_HERE", "DISARMED", "RULES_MISSING", "DIFFER_NOW",
+            "OFF"} <= names, names
+    codes = {getattr(second_lock, name) for name in names} | set(second_lock._CLOSES)
+    keys = ([f"settings.people_pre_why.{code}" for code in sorted(codes)]
+            + [f"settings.people_pre.{pid}" for pid in preconditions.PRECONDITIONS])
+    unworded = [k for k in keys if not (TRANSLATIONS.get(k) or {}).get("en") or not (TRANSLATIONS.get(k) or {}).get("ar")]
+    assert not unworded, unworded
+
+
+def test_the_words_gate_finds_a_planted_reason() -> None:
+    planted = "def precondition(url=None):\n    return (False, 'x', '', True, NEW_REASON)\n"
+    assert _reason_codes_named(planted) == {"NEW_REASON"}
+
+
 def test_a_check_that_cannot_be_made_is_missing(on, monkeypatch) -> None:
     def _fails() -> bool:
         raise sqlite3.OperationalError("database is locked")

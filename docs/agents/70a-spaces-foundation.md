@@ -354,15 +354,45 @@ an install with one account behaves as before.
     not put back, the alert `spaces.second_lock_not_in_place`. Every space
     half's checkout hands its driver errors to `space_right_refused` (gate).
   - **Every 15 minutes while armed** the maintenance sweep "second lock
-    rules" (`second_lock.check_rules`) reads the rules again: a drift that
-    opens rows (row security off, a policy or the role changed by hand)
-    shows in no refused statement. Missing or changed: put back by a whole
-    `apply` and said (`spaces.second_lock_put_back`); not put back,
-    `spaces.second_lock_not_in_place` and an open problem until a look puts
-    them back. **A problem found while running never disarms**: what the
-    rules no longer allow is refused, and the next start arms only once
-    `apply` and the proof hold again. Only Spaces switched off disarms
-    (gate, with a planted disarm).
+    rules" (`second_lock.check_rules`) reads the rules again. **A drift is
+    not always refused**: row security off, a second permissive policy,
+    PUBLIC's rights (TRUNCATE ignores row security) or SUPERUSER/BYPASSRLS
+    on the space role OPEN a space's rows to the others until the next look
+    (at most 15 minutes), and no refused statement shows them. The look runs
+    a whole `apply` (Kazma's own pieces only: its "complete" says nothing of
+    anything else), then `row_security.remove_opening` (as the tables'
+    owner, each change said at WARNING: a policy that is not Kazma's on a
+    table of the rules, PUBLIC's rights there, CREATE on the schema, the
+    role's SUPERUSER or BYPASSRLS; a REVOKE is read again, since a
+    non-owner's only warns), then **reads the rules again** (review H1).
+    Clean: said as `spaces.second_lock_put_back`, with what was removed.
+    Anything still blocking -- a view, a SECURITY DEFINER function, default
+    privileges, what only a superuser changes -- is
+    `spaces.second_lock_not_in_place` (titled "not in place") and an open
+    problem naming each, until a look reads clean. **A problem found while
+    running never disarms**: what the rules no longer allow is refused, and
+    the next start arms only once `apply` and the proof hold again. Only
+    Spaces switched off disarms (gate, with a planted disarm). Planted
+    controls on Postgres: a `USING (true)` policy and PUBLIC's TRUNCATE are
+    removed; a view and BYPASSRLS are said and hold a person back.
+  - **An outage is the outage's** (review M1): while `availability.is_away()`
+    no look runs (the sweep or a refused right); an outage met while
+    reading is raised from `check_rules`, so the sweeps' runner records
+    "waiting for the database" (one WARNING for the outage, §44), and the
+    refused-right thread notes it to `availability`. Never
+    `not_in_place` for an outage.
+  - **A start without the switch is said when it matters** (review H2):
+    before writing its record, `arm_at_start` reads the one before. Armed
+    before, or Spaces on with accounts besides the owner's (unread counts as
+    there): `spaces.second_lock_not_armed` and an open problem
+    (`SWITCH_GONE`), at every such start. Off before with the owner alone:
+    quiet.
+  - **The record** is written under the state's lock (`_record`,
+    `_changed`), so a look racing a switch-off never leaves the older armed
+    state on disk (L1). It names the process that kept it
+    (`process_start.own_fields`); another process reads it only while that
+    process runs (`process_start.start_verdict`), else "stale" -- a failed
+    write, or a start still arming, leaves the previous start's record (L2).
   - **A second person waits for it on Postgres** (S1-33's row
     `second_lock`, `second_lock.precondition`, the main session's decision
     of 2026-11-28): asked before each new account, never at the switch
@@ -370,15 +400,25 @@ an install with one account behaves as before.
     Kazma started with it). It holds while the lock is armed (its `apply`
     and proof held at the start, the process still armed) and
     `row_security.check` finds its rules in place now; else MISSING with
-    why and what closes it (`second_lock._CLOSES`, one per reason, gate).
-    The server answers from its own state, any other process from the
-    record; on SQLite it reads "n/a", never MISSING. The Postgres soak arms
-    as a start does, or stops and says why.
+    why, as words and as a code (the finding's `reason`), and what closes
+    it (`second_lock._CLOSES`, one per arming reason, gate). The server
+    answers from its own state, any other process from the record; on
+    SQLite it reads "n/a", never MISSING. The Postgres soak arms as a start
+    does, or stops and says why.
+  - **The People page says it** (the review's decision 5): a refused new
+    account lists each missing precondition under the form, its title from
+    `settings.people_pre.<id>` and, for a reason code,
+    `settings.people_pre_why.<code>` in English or Arabic; the server's own
+    words (data, `dir="auto"`) only where the catalog has none. A gate reads
+    every reason code `precondition` returns and every precondition id and
+    needs both languages (a planted code as control); a browser test in both
+    languages (`tests/e2e/test_people_page_browser.py`).
   - **The open problem** (`open_problems._second_lock`, an install source,
-    admin only): asked for and not armed, disarmed, or rules not put back,
-    read from the server's state each time and titled from the catalog in
-    the page's language. An error ops alert reaches the chats, never the
-    bell, so the alert alone was not on the Dashboard.
+    admin only): asked for and not armed (a start without the switch when
+    it matters included), disarmed, or rules not put back, read from the
+    server's state each time and titled from the catalog in the page's
+    language. An error ops alert reaches the chats, never the bell, so the
+    alert alone was not on the Dashboard.
   - **A memory store's own outage**: armed, a mirror or pgvector whose
     address was not told because a server did not answer
     (`availability.identity_away`) raises that outage

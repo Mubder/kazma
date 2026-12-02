@@ -331,7 +331,10 @@
     hold only once Spaces is on is never asked at the switch. A new
     precondition is a row there and a break in the gate's `BREAKS`.
   - **Who asks**: `people.create_person` for every new account (409
-    `preconditions_missing`, each one named) and `preconditions.switch_on`,
+    `preconditions_missing`, each one named with its `reason` code when its
+    check gives one; the People page words each by id and code in English
+    and Arabic, `settings.people_pre.*`, `settings.people_pre_why.*`, §70 (1))
+    and `preconditions.switch_on`,
     the only product code that writes `identity.ENFORCED_KEY`. A new writer
     of an account or of the switch fails the source gates.
   - **A function that answers "which space"** refuses with nothing bound

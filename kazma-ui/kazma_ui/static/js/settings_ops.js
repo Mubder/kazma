@@ -565,6 +565,10 @@
         peopleRecordWhole: true,
         closedSpaces: [],
         newPerson: { name: '', password: '' },
+        // What a new account waits for, from the server's own refusal (S1-33):
+        // [{id, title, why, fix}], each worded in the page's language where
+        // the catalog has it (S4-01 step 6, the review's decision 5).
+        peopleMissing: [],
         // Why a person's code cannot be given the network here, or '' (S4-05b).
         codeNetworkRefusal: '',
         // Shared spaces (Spaces S2-12): a plain one by default.
@@ -593,6 +597,26 @@
         _peopleError(data) {
             const code = (data && data.error) || 'failed';
             return _t('settings.people_err.' + code, _t('settings.people_err.failed', 'That did not work. Try again.'));
+        },
+
+        // The preconditions a refused new account waits for, as the server
+        // named them (people.create_person: 409 preconditions_missing with
+        // `missing`): each one's title, and why with what closes it, in the
+        // page's language from its id and reason; the server's own words
+        // (data) where the catalog has none.
+        _missingFromRefusal(data) {
+            if (!data || data.error !== 'preconditions_missing' || !Array.isArray(data.missing)) return [];
+            return data.missing.map((m) => {
+                const id = String((m && m.id) || '');
+                const reason = String((m && m.reason) || '');
+                const worded = reason ? _t('settings.people_pre_why.' + reason, '') : '';
+                return {
+                    id: id,
+                    title: _t('settings.people_pre.' + id, String((m && m.title) || id)),
+                    why: worded || String((m && m.detail) || ''),
+                    fix: worded ? '' : String((m && m.fix) || ''),
+                };
+            });
         },
 
         async loadPeople() {
@@ -1304,6 +1328,7 @@
                     body: JSON.stringify({ name: this.newPerson.name, password: this.newPerson.password }),
                 });
                 const data = await resp.json().catch(() => ({}));
+                this.peopleMissing = resp.ok ? [] : this._missingFromRefusal(data);
                 if (!resp.ok) {
                     showToast(this._peopleError(data), 'error');
                     return;

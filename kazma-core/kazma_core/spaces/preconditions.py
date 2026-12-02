@@ -116,10 +116,13 @@ class Finding:
     #: False when it does not apply to this install (the second lock on
     #: SQLite): it holds, and is shown as not applying.
     applies: bool = True
+    #: Why it does not hold, as a code, when its check gives one (the second
+    #: lock's): the People page says each in English and Arabic.
+    reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {"id": self.id, "title": self.title, "ok": self.ok, "detail": self.detail, "fix": self.fix,
-                "applies": self.applies}
+                "applies": self.applies, "reason": self.reason}
 
 
 class PreconditionsMissing(RuntimeError):
@@ -408,7 +411,7 @@ def _earlier_mode() -> tuple[bool, str, str]:
 # ── second_lock (a new account only) ───────────────────────────────────
 
 
-def _second_lock() -> tuple[bool, str, str, bool]:
+def _second_lock() -> tuple[bool, str, str, bool, str]:
     from kazma_core.db import second_lock
 
     return second_lock.precondition()
@@ -422,7 +425,8 @@ def _second_lock() -> tuple[bool, str, str, bool]:
 ASKED_BOTH, ASKED_AT_SWITCH, ASKED_FOR_ACCOUNT = "both", "switch", "account"
 
 #: id -> (title, check, when it is asked). A check answers (holds, what was
-#: found, what closes it), and may add whether it applies to this install.
+#: found, what closes it), and may add whether it applies to this install
+#: and why it does not hold, as a code.
 PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[Any, ...]], str]] = {
     "unbound_work": ("Work with no space is refused", _unbound_work, ASKED_BOTH),
     "vault_copies": ("One value per secret", _vault_copies, ASKED_BOTH),
@@ -458,8 +462,9 @@ def _find(pid: str) -> Finding:
                        "See kazma.log for the reason, then check again.")
     ok, detail, fix = answer[:3]
     applies = bool(answer[3]) if len(answer) > 3 else True
+    reason = str(answer[4] or "") if len(answer) > 4 else ""
     # A precondition that does not apply holds: never MISSING for it.
-    return Finding(pid, title, bool(ok) or not applies, detail, fix, applies)
+    return Finding(pid, title, bool(ok) or not applies, detail, fix, applies, reason)
 
 
 def _asked(*, for_switch: bool) -> list[str]:

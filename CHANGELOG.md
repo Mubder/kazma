@@ -16,11 +16,24 @@
   needs, says why it is missing and what closes it, and reads "n/a" on
   SQLite. Switching Spaces on never waits for it: the lock can only arm
   at a start with Spaces on.
-- While armed, Kazma reads the lock's rules again every 15 minutes. A rule
-  changed by hand (row security switched off, a policy or the role
-  changed) is put back and said. One that cannot be put back is an alert
-  and an open problem. A problem never disarms the lock: what its rules no
-  longer allow is refused.
+- While armed, Kazma reads the lock's rules again every 15 minutes. Some
+  changes made by hand open a space's rows to the others until then: row
+  security switched off, a second policy that lets more through, rights
+  given to PUBLIC, or BYPASSRLS on the role. Kazma puts its own rules back,
+  removes as the tables' owner a policy that is not its own, PUBLIC's
+  rights and the role's BYPASSRLS, and reads the rules again. Only a clean
+  reading is said as put back. Anything still there (a view, a SECURITY
+  DEFINER function, a right only a superuser can take away) is an alert and
+  an open problem that names it. A problem never disarms the lock. While
+  the database is away the check waits, and the outage is said as an
+  outage.
+- A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
+  Spaces is on with people besides the owner, is an alert and an open
+  problem, never a silent "off".
+- When People refuses a new account, the page now lists what it waits for,
+  in English or Arabic, instead of only pointing to
+  `kazma spaces migrate --check`. The check says "stale" when what it reads
+  was kept by a Kazma that is no longer running.
 - The proof now also compares memory's copies on that database with the
   memories they copy. A copy kept under another space, or a memory kept
   under an older tenant that is not a space, stops the arming: with the

@@ -9,6 +9,9 @@ This space's data, sees what their space holds and exports it (a zip); no
 Delete is offered for a personal space. Once the person is deleted, their
 closed space is listed under People and the admin erases it.
 
+A new account refused for its preconditions lists what it waits for under
+the form, worded in the page's language (S4-01 step 6 review, decision 5).
+
 Negative control: on an install that does not enforce Spaces, Settings has
 no People tab.
 """
@@ -163,6 +166,71 @@ def test_the_admin_adds_resets_and_deletes_a_person(lang):
             browser.close()
             scope.set_enforced(False)
     assert refused == [], refused
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_refused_person_shows_what_is_missing_in_the_pages_language(lang, monkeypatch):
+    """The S4-01 step 6 review's decision 5: a new account refused for its
+    preconditions showed only "run kazma spaces migrate --check". The page
+    now lists what the server found, each worded in the page's language from
+    its id and reason (the second lock's, here: Spaces was off at the
+    start). Control: a precondition with no reason code shows the server's
+    own words. No account is made."""
+    from kazma_core.spaces import preconditions, scope
+    from playwright.sync_api import sync_playwright
+
+    class _Missing:
+        """A finding as ``people.create_person`` reads one (``as_dict``,
+        ``title``, ``detail``), so the code before runs it too."""
+
+        def __init__(self, **kw: object) -> None:
+            self.__dict__.update(kw)
+
+        def as_dict(self) -> dict:
+            return dict(self.__dict__)
+
+    missing = [
+        _Missing(id="second_lock", title="Spaces' second lock on Postgres is armed", ok=False,
+                 detail="not armed at this server's start: Spaces is not enforced", fix="Switch Spaces on.",
+                 applies=True, reason="spaces_off"),
+        _Missing(id="encrypted_copy", title="Copies that leave the machine are encrypted", ok=False,
+                 detail="a plain copy of the backup is set to leave the machine", fix="Settings -> Backup.",
+                 applies=True, reason=""),
+    ]
+    monkeypatch.setattr(preconditions, "missing", lambda **_kw: list(missing))
+    monkeypatch.setenv("KAZMA_SECRET", "people-page-test-secret-" + "x" * 24)
+    with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
+        scope.set_enforced(True)
+        browser = p.chromium.launch()
+        try:
+            admin = browser.new_context()
+            admin.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+            pg = admin.new_page()
+            pg.goto(f"{h.base}/chat?space=default", wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
+            _soft_nav(pg, "/settings")
+            _settings_loaded(pg)
+            pg.locator(".settings-tab", has_text=_t("settings.tab_people", lang)).click()
+            pg.locator("#settings-people").wait_for(state="visible", timeout=20000)
+            pg.fill("#people-new-name", "noor-refused")
+            pg.fill("#people-new-password", "a-long-enough-password")
+            with pg.expect_response(lambda r: r.url.endswith("/api/people") and r.request.method == "POST") as made:
+                pg.click("#people-add")
+            assert made.value.status == 409
+            box = pg.locator("#people-missing")
+            box.wait_for(state="visible", timeout=10000)
+            said = box.inner_text()
+            assert _t("settings.people_missing_head", lang) in said
+            assert _t("settings.people_pre.second_lock", lang) in said
+            assert _t("settings.people_pre_why.spaces_off", lang) in said
+            assert "Spaces is not enforced" not in said, "worded from its reason, not the server's English"
+            assert _t("settings.people_pre.encrypted_copy", lang) in said
+            assert "a plain copy of the backup is set to leave the machine" in said, "the control: the server's words"
+            names = pg.evaluate("() => fetch('/api/people').then(r => r.json()).then(d => d.people.map(p => p.name))")
+            assert "noor-refused" not in names
+        finally:
+            browser.close()
+            scope.set_enforced(False)
 
 
 def test_control_without_spaces_there_is_no_people_tab():

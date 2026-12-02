@@ -310,6 +310,71 @@ def test_rights_that_cannot_be_put_back_raise_the_alert(rs: Any, arming: dict[st
         assert rs.apply(app, vector_table="").complete
 
 
+# ── what opens a space's rows while armed (step 6 review H1) ─────────────
+
+
+def _space_role_may(app: str, table: str, right: str) -> bool:
+    with psycopg.connect(app, autocommit=True) as conn:
+        return bool(conn.execute("SELECT has_table_privilege('kazma_space', %s, %s)", (table, right)).fetchone()[0])
+
+
+def test_a_planted_open_policy_and_publics_rights_are_taken_away(rs: Any, arming: dict[str, Any]) -> None:
+    """Review H1: ``apply`` mends only Kazma's own pieces, so the look said
+    "put back" over a planted ``USING (true)`` policy every 15 minutes while
+    every space read every row. Now the look removes, as the tables' owner,
+    a policy that is not Kazma's and PUBLIC's rights (TRUNCATE ignores row
+    security), reads the rules again and only then says it. Control: before
+    the look, the planted policy opens space sb's row to sa."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(app, "DELETE FROM kazma_chat_sessions")
+    _sql(app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sa', 'c1'), ('sb', 'c2')")
+    assert _space_read(app, "sa") == 1
+    _sql(app, "CREATE POLICY open_all ON kazma_chat_sessions USING (true)")
+    _sql(app, "GRANT TRUNCATE ON kazma_chat_sessions TO PUBLIC")
+    try:
+        assert _space_read(app, "sa") == 2, "the control: the planted policy opened sb's row to sa"
+        assert _space_role_may(app, "kazma_chat_sessions", "TRUNCATE")
+        arming["alerts"].clear()
+        missing = lock.check_rules()
+        assert any("open_all" in line for line in missing), missing
+        assert _space_read(app, "sa") == 1, "closed again"
+        assert not _space_role_may(app, "kazma_chat_sessions", "TRUNCATE")
+    finally:  # a failed run leaves nothing open for the tests after it
+        _sql(app, "DROP POLICY IF EXISTS open_all ON kazma_chat_sessions; "
+                  "REVOKE TRUNCATE ON kazma_chat_sessions FROM PUBLIC")
+    assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+    said = arming["alerts"][0][2]
+    assert "the policy open_all" in said and "PUBLIC's rights" in said, said
+    assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
+def test_what_kazma_cannot_take_away_is_said_and_holds_a_person_back(rs: Any, db: dict[str, str],
+                                                                     arming: dict[str, Any]) -> None:
+    """A view (it runs as its owner) and BYPASSRLS on the space role (only a
+    superuser takes it away) are not Kazma's to remove: the look says each,
+    as the alert and an open problem, and a second person waits. Put right
+    by hand, the next look reads clean and the problem leaves."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(app, "CREATE VIEW every_session AS SELECT * FROM kazma_chat_sessions")
+    _sql(db["su"], "ALTER ROLE kazma_space BYPASSRLS")
+    try:
+        arming["alerts"].clear()
+        lock.check_rules()
+        assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
+        said = arming["alerts"][0][2].lower()
+        assert "every_session" in said and "bypassrls" in said, said
+        key, what, _since, _fix = lock.open_problem()
+        assert key == lock.NOT_IN_PLACE_ALERT and "every_session" in what
+        assert not lock.precondition(app)[0], "a second person waits"
+    finally:
+        _sql(db["su"], "ALTER ROLE kazma_space NOBYPASSRLS")
+        _sql(app, "DROP VIEW IF EXISTS every_session")
+    assert lock.check_rules() == []
+    assert lock.open_problem() is None and lock.precondition(app)[0]
+
+
 # ── what the owner is shown (step 6) ─────────────────────────────────────
 
 

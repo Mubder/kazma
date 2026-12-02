@@ -69,6 +69,7 @@ __all__ = [
     "check",
     "in_place",
     "prove",
+    "remove_opening",
     "rules",
     "space_rows",
 ]
@@ -794,6 +795,114 @@ def _take(conn: Any, table: str, rule: Rule, result: Applied, lock_timeout_ms: i
                 raise
             time.sleep(min(0.2 * (attempt + 1), max(0.0, deadline - time.monotonic())))
     return False
+
+
+# ── what opens a space's rows beyond the rules (S4-01 step 6 review H1) ───
+
+
+@dataclass
+class Removed:
+    """What :func:`remove_opening` took away, and what it could not."""
+
+    removed: list[str] = field(default_factory=list)
+    left: list[str] = field(default_factory=list)
+
+
+#: The space role's attributes that let it past every policy.
+_PAST_THE_POLICIES = ("superuser", "bypassrls")
+
+
+def _public_rights(cur: Any, table: str) -> set[str]:
+    """The rights PUBLIC holds on *table* (every role, the space role too)."""
+    return {r[0] for r in _rows(
+        cur, "SELECT a.privilege_type FROM pg_class c, aclexplode(c.relacl) a "
+             "WHERE c.oid = to_regclass(%s) AND a.grantee = 0", (_quoted(table),))}
+
+
+def remove_opening(url: str, *, vector_table: str | None = None, lock_timeout_ms: int = 300) -> Removed:
+    """Take away, as the tables' owner, what opens a space's rows beyond the
+    rules and that Kazma can remove without losing anything of its own: a
+    policy on a table of the rules that is not Kazma's (a second permissive
+    policy widens every space's reading), the rights PUBLIC holds on such a
+    table, PUBLIC's or the space role's CREATE on the schema, and SUPERUSER
+    or BYPASSRLS on the space role. ``apply`` puts back only Kazma's own
+    pieces, so a look that ran ``apply`` alone said "put back" over a
+    planted ``USING (true)`` policy every 15 minutes (review H1).
+
+    Each change is its own short transaction (a table's under the schema
+    lock, waiting at most *lock_timeout_ms*) and is said at WARNING. What
+    the login may not change, or a table not taken in time, is in ``left``.
+    The rest that ``check`` names -- views, SECURITY DEFINER functions,
+    default privileges, the role's other attributes and memberships -- may be
+    an operator's own: never dropped here, they stay findings. A driver error
+    other than a refusal or a lock wait (an outage) is raised."""
+    import psycopg
+    from psycopg import sql
+
+    def _refused(exc: BaseException) -> bool:
+        return isinstance(exc, (psycopg.errors.InsufficientPrivilege, psycopg.errors.LockNotAvailable))
+
+    all_rules = rules(vector_table if vector_table is not None else _configured_vector_table())
+    out = Removed()
+    with _owner_connect(url) as conn:
+        with conn.transaction(), conn.cursor() as cur:
+            present = _present(cur, all_rules)
+        for table in present:
+            done: list[str] = []  # said once its transaction is committed
+            try:
+                with _table_transaction(conn, lock_timeout_ms) as cur:
+                    for policy in [p[0] for p in _policies(cur, table) if p[0] != POLICY]:
+                        cur.execute(sql.SQL("DROP POLICY {} ON {}").format(sql.Identifier(str(policy)),
+                                                                           sql.SQL(_quoted(table))))
+                        done.append(f"{table}: the policy {policy} (not Kazma's)")
+                    public = _public_rights(cur, table)
+                    if public:
+                        # Not the owner, a REVOKE only warns: read again.
+                        cur.execute(f"REVOKE ALL ON {_quoted(table)} FROM PUBLIC")
+                        if _public_rights(cur, table):
+                            out.left.append(f"{table}: PUBLIC's rights (only the table's owner revokes them)")
+                        else:
+                            done.append(f"{table}: PUBLIC's rights ({', '.join(sorted(public))})")
+            except psycopg.Error as exc:
+                if not _refused(exc):
+                    raise
+                out.left.append(f"{table}: {type(exc).__name__}")
+                continue
+            out.removed += done
+        try:
+            with conn.transaction(), conn.cursor() as cur:
+                if _role_row(cur) is not None and _one(
+                        cur, "SELECT has_schema_privilege(%s, 'public', 'CREATE')", (SPACE_ROLE,)):
+                    cur.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+                    cur.execute(f"REVOKE CREATE ON SCHEMA public FROM {SPACE_ROLE}")
+                    if _one(cur, "SELECT has_schema_privilege(%s, 'public', 'CREATE')", (SPACE_ROLE,)):
+                        out.left.append("schema public: CREATE for the space role (only the schema's owner "
+                                        "revokes it)")
+                    else:
+                        out.removed.append("schema public: CREATE for PUBLIC and the space role")
+        except psycopg.Error as exc:
+            if not _refused(exc):
+                raise
+            out.left.append(f"schema public: CREATE ({type(exc).__name__})")
+        try:
+            done = []
+            with conn.transaction(), conn.cursor() as cur:
+                role = _role_row(cur)
+                attrs = dict(zip(("superuser", "bypassrls"), (role[2], role[5]), strict=True)) if role else {}
+                for attr in [a for a in _PAST_THE_POLICIES if attrs.get(a)]:
+                    cur.execute(f"ALTER ROLE {SPACE_ROLE} NO{attr.upper()}")
+                    done.append(f"{SPACE_ROLE}: {attr.upper()}")
+            out.removed += done
+        except psycopg.Error as exc:
+            if not _refused(exc):
+                raise
+            out.left.append(f"{SPACE_ROLE}: SUPERUSER or BYPASSRLS ({type(exc).__name__}: only a superuser "
+                            "changes it)")
+    for line in out.removed:
+        logger.warning("[row_security] removed as the owner, it opened a space's rows: %s", line)
+    for line in out.left:
+        logger.warning("[row_security] could not remove what opens a space's rows: %s", line)
+    return out
 
 
 # ── the checkpoints' backfill (S4-01 step 4, design 7.3) ────────────────

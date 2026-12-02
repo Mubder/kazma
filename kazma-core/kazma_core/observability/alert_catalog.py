@@ -206,8 +206,8 @@ CATALOG: tuple[_Entry, ...] = (
     # rules found missing or changed and put back.
     _ops("spaces.second_lock_not_armed", "error", "Spaces' second lock is not armed",
          "القفل الثاني للمساحات غير مُفعَّل", page=_SYSTEM),
-    _ops("spaces.second_lock_not_in_place", "error", "Spaces' second lock lost its rights",
-         "فقد القفل الثاني للمساحات صلاحياته", page=_SYSTEM),
+    _ops("spaces.second_lock_not_in_place", "error", "Spaces' second lock is not in place",
+         "القفل الثاني للمساحات ليس في موضعه", page=_SYSTEM),
     _ops("spaces.second_lock_disarmed", "warn", "Spaces' second lock was disarmed",
          "أُلغي تفعيل القفل الثاني للمساحات", page=_SYSTEM),
     _ops("spaces.second_lock_put_back", "warn", "Spaces' second lock's rules were put back",
