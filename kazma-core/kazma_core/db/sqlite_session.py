@@ -47,7 +47,8 @@ class NotReadableError(Exception):
     """
 
 
-def connect_read_only(path: Path | str, *, live: bool = False) -> sqlite3.Connection:
+def connect_read_only(path: Path | str, *, live: bool = False, timeout: float = 5.0,
+                      check_same_thread: bool = True) -> sqlite3.Connection:
     """Open *path* for reading. The database file itself never changes.
 
     A ``-wal`` file that is already there is read with ``mode=ro``, so rows
@@ -69,11 +70,18 @@ def connect_read_only(path: Path | str, *, live: bool = False) -> sqlite3.Connec
     ``immutable=1`` never reads, so that open could miss a committed row.
     ``mode=ro`` sees it, and creates ``-wal`` and ``-shm`` when they are
     missing; the store's own writer removes them when it closes last.
+
+    ``immutable=1`` goes with ``mode=ro``: alone it opened read-write and
+    created an empty database where none was (the 947b806b0 review moved
+    every ``mode=ro`` read of the packages here, and a missing file must
+    stay missing). *timeout* and *check_same_thread* are sqlite3's own.
+    The one gate: ``tests/test_read_only_opens.py``.
     """
     resolved = Path(path).resolve()
     wal = resolved.with_name(resolved.name + "-wal")
-    mode = "mode=ro" if live or wal.is_file() else "immutable=1"
-    return sqlite3.connect(f"{resolved.as_uri()}?{mode}", uri=True, timeout=5)
+    mode = "mode=ro" if live or wal.is_file() else "mode=ro&immutable=1"
+    return sqlite3.connect(f"{resolved.as_uri()}?{mode}", uri=True, timeout=timeout,
+                           check_same_thread=check_same_thread)
 
 
 @contextmanager

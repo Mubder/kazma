@@ -137,6 +137,16 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   file). Behaviour: `tests/test_kept_connection_error_paths.py` makes each
   store's write fail inside the statement and takes the lock from another
   connection.
+- **Read-only opens (2026-12-02):** a SQLite store opened for reading goes
+  through `db.sqlite_session.connect_read_only`. `mode=ro` written by hand
+  made `-wal`/`-shm` beside a WAL database that had none; the opener reads
+  it `mode=ro&immutable=1` (never `immutable=1` alone: that opened read-write
+  and created a missing database). `live=True` is for a store written while
+  it is read where the read decides what is erased, moved, forgotten,
+  imported or sent. Gate: `tests/test_read_only_opens.py` finds every
+  `mode=ro` URI and every `live=True` read in the packages from the source;
+  each outside the opener is declared with its reason (`DECLARED`, `LIVE`),
+  a planted one of each is the control.
 - **Debt ratchet:** `tests/test_debt_ratchet.py` holds the blind/silent
   exception-handler counts; they may only go down, and lowering them means
   updating the baseline in the same change. It counts untracked files too:

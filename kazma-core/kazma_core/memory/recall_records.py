@@ -255,7 +255,8 @@ def _primary_ro() -> sqlite3.Connection | None:
     path = Path(primary_memory_db())
     if not path.is_file():
         return None
-    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(path)
     conn.row_factory = sqlite3.Row
     return conn
 

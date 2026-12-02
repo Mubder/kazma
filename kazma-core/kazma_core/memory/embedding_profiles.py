@@ -258,16 +258,62 @@ class ChosenBefore:
     #: (nothing to download or look for in the model cache).
     model: str
     #: ``setting`` (saved in Settings or by an earlier setup), ``variable``
-    #: (``KAZMA_EMBED_MODEL``), ``file`` (kazma.yaml's own embedding block), or
-    #: ``memories`` (memories already embedded).
+    #: (one of :data:`EMBED_VARIABLES`), ``file`` (kazma.yaml's own embedding
+    #: block), or ``memories`` (memories already embedded).
     why: str
+    #: The model the install runs, local or remote: what the install names
+    #: when it keeps it (a remote one has no profile and no local model).
+    running: str = ""
+
+
+#: The environment variables that choose the embedder (``embedder.
+#: _read_embedding_config`` and ``apply_hosted_fleet_defaults``). Each one that
+#: changes what the install runs is a choice setup keeps (the 947b806b0
+#: review: a remote embedder set only by variables was asked about again,
+#: kept as Standard, and bge-m3 planned for download).
+EMBED_VARIABLES = ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL", "KAZMA_EMBED_PROVIDER",
+                   "KAZMA_EMBED_BASE_URL", "KAZMA_EMBED_DIM", "KAZMA_EMBED_FLEET")
+
+
+def _whole(value: Any) -> int | None:
+    """*value* as a whole number (``"1024.0"`` is 1024), or None."""
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else None
+
+
+def _local_provider(value: Any) -> bool:
+    """Whether a provider name means the local embedder (``auto`` resolves to
+    it unless the fleet switch picks a hosted one)."""
+    return str(value or "").strip().lower() in ("", "local", "auto")
+
+
+def _variables_choose(plan: Mapping[str, Any]) -> bool:
+    """Whether the environment chooses the embedder the install runs: a model,
+    a provider other than the local one, a size other than bge-m3's, or a
+    base URL or the fleet switch that made the embedder remote."""
+    env = os.environ
+    if any((env.get(name) or "").strip() for name in ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL")):
+        return True
+    if not _local_provider(env.get("KAZMA_EMBED_PROVIDER")):
+        return True
+    dim = (env.get("KAZMA_EMBED_DIM") or "").strip()
+    if dim and _whole(dim) != DEFAULT_DIM:
+        return True
+    remote = plan.get("kind") == "remote"
+    fleet = (env.get("KAZMA_EMBED_FLEET") or "").strip().lower() in ("1", "true", "on", "yes")
+    return remote and (bool((env.get("KAZMA_EMBED_BASE_URL") or "").strip()) or fleet)
 
 
 def chosen_before() -> ChosenBefore | None:
     """The model this install chose already, or None on a first install.
 
-    Chosen means: a model saved in Settings or by an earlier setup, one named
-    by ``KAZMA_EMBED_MODEL``, a kazma.yaml embedding block other than the
+    Chosen means: a model saved in Settings or by an earlier setup, an
+    embedder the environment chooses (:data:`EMBED_VARIABLES`: a model, a
+    remote provider or base URL, a size, the fleet switch), a working remote
+    embedder from anywhere, a kazma.yaml embedding block other than the
     shipped one (the store would win over the operator's file), or memories
     already embedded (they were made by the model the install runs, and
     another would have to redo them: setup never switches by itself). A
@@ -283,18 +329,25 @@ def chosen_before() -> ChosenBefore | None:
     from kazma_core.memory.reembed import embedded_rows
 
     stored = str(get_config_store().get("embedding.model") or "").strip()
-    variable = (os.environ.get("KAZMA_EMBED_MODEL") or os.environ.get("KAZMA_VECTOR_MODEL") or "").strip()
-    why = "variable" if variable else ("setting" if stored else ("file" if _yaml_names_its_own() else ""))
-    if not why:
-        rows = embedded_rows()
-        if rows is None or rows > 0:
-            why = "memories"
-    if not why:
-        return None
+    # Decided from the plan the install runs, as the embedder decides it.
     plan = embedder._plan_embedder(embedder._read_embedding_config())
     local = plan["kind"] == "local"
+    if _variables_choose(plan):
+        why = "variable"
+    elif stored:
+        why = "setting"
+    elif _yaml_names_its_own():
+        why = "file"
+    elif not local:
+        why = "variable"  # remote with nothing above naming it: the variables' own key
+    else:
+        rows = embedded_rows()
+        why = "memories" if rows is None or rows > 0 else ""
+    if not why:
+        return None
     running = {"provider": "local" if local else "remote", "model": plan["model"], "dim": plan["dim"]}
-    return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why)
+    return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why,
+                        running=str(plan["model"]))
 
 
 def _yaml_names_its_own() -> bool:
@@ -303,13 +356,11 @@ def _yaml_names_its_own() -> bool:
     from kazma_core.config_loader import install_yaml_section
 
     block = install_yaml_section("memory", "embedding") or {}
-    provider = str(block.get("provider") or "local").strip().lower()
-    model = str(block.get("model") or DEFAULT_MODEL).strip()
-    try:
-        dim = int(block.get("dim") or DEFAULT_DIM)
-    except (TypeError, ValueError):
+    if not _local_provider(block.get("provider")):
         return True
-    return (provider, model, dim) != ("local", DEFAULT_MODEL, DEFAULT_DIM)
+    model = str(block.get("model") or DEFAULT_MODEL).strip()
+    dim = _whole(block.get("dim") or DEFAULT_DIM)
+    return (model, dim) != (DEFAULT_MODEL, DEFAULT_DIM)
 
 
 def install_model() -> str:

@@ -58,6 +58,8 @@
       // True when nothing chose a model yet (no setting saved, no memory
       // embedded): the guide then picks the suggestion for the person.
       firstChoice: false,
+      // True when the route could not read whether a model was chosen before.
+      beforeUnread: false,
       choice: '',
       saving: false,
       loaded: false,
@@ -82,6 +84,9 @@
           // Setup's own answer (embedding_profiles.chosen_before): a saved
           // model, KAZMA_EMBED_MODEL, kazma.yaml's block or memories kept.
           this.firstChoice = data.chosen_before === null;
+          // The answer could not be read: no suggestion is picked, and the
+          // guide says so (setup.memory_model_unread) instead of going quiet.
+          this.beforeUnread = !!(data.chosen_before && data.chosen_before.why === 'unread');
           // The size saved (waiting for a restart) or in use stays picked; a
           // model of the operator's own picks neither. In the guide, before
           // anything was chosen, the suggestion is picked (not saved).

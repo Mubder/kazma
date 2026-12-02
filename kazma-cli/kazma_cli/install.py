@@ -659,8 +659,9 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
     root = machine.root
     python = machine.python
     if "meaning_search" in todo_ids:
-        plan.append(PlannedStep("meaning_search", _memory_model_step(python, memory_model),
-                                attempts=_SYSTEM_ATTEMPTS))
+        download = _memory_model_step(python, memory_model, machine.profiles)
+        if download is not None:  # None: a remote embedder, no local model to download
+            plan.append(PlannedStep("meaning_search", download, attempts=_SYSTEM_ATTEMPTS))
     if "neural_ocr" in todo_ids and root is not None and (root / "scripts" / "ocr_models.py").is_file():
         plan.append(PlannedStep("neural_ocr", Step("install the neural OCR models (downloaded and checked)",
                                                    (python, str(root / "scripts" / "ocr_models.py"), "install")),
@@ -1424,11 +1425,25 @@ def _keep_memory_model(choice: MemoryModelChoice, machine: Machine, say) -> None
     keep_model(choice, say, profiles=machine.profiles)
 
 
-def _memory_model_step(python: str, model: str) -> object:
+def _memory_model_step(python: str, model: str, profiles=None) -> object | None:
     """The meaning-search part's download: *model* (this run's choice, or the
-    settings' when none), at the commit the server loads, with its size."""
+    settings' when none), at the commit the server loads, with its size.
+    None when the install runs a remote embedder: there is no local model,
+    and bge-m3 was downloaded in its place (the 947b806b0 review). A model
+    that cannot be told yet (the rag packages come in an earlier step) is
+    read when the step runs, and a remote one downloads nothing then either."""
     from kazma_core.postgres_service import Step
 
+    if not model:
+        try:
+            if profiles is None:
+                from kazma_core.memory import embedding_profiles as profiles
+            local = profiles.install_model()
+        except ImportError:
+            local = None
+        if local == "":
+            return None
+        model = local or ""
     size = ""
     try:
         from kazma_core.memory.embedding_profiles import PROFILES
@@ -1438,8 +1453,9 @@ def _memory_model_step(python: str, model: str) -> object:
     if profile is not None:
         size = f"{profile.label}, about {profile.disk_gb:g} GB"
     call = (f"download_local_model({model!r})" if model else
-            "download_local_model(install_model() or DEFAULT_MODEL)")
-    imports = "from kazma_core.memory.embedder import DEFAULT_MODEL, download_local_model; " \
+            "local = install_model(); download_local_model(local) if local else "
+            "print('A remote memory model: nothing to download.')")
+    imports = "from kazma_core.memory.embedder import download_local_model; " \
               "from kazma_core.memory.embedding_profiles import install_model; "
     return Step(f"download the memory model ({size or model or 'the one the settings name'})",
                 (python, "-c", imports + call))

@@ -299,10 +299,22 @@ class _Profiles:
         self.suggestion = {"profile": "standard", "reason": "enough", "ram_gb": 31.9, "cpu_count": 16,
                            "gpu": False, "standard_ram_gb": ep.PROFILES["standard"].ram_gb}
 
+    #: A remote embedder this box runs (``""``: none), as an install whose
+    #: settings or variables name one sees it.
+    remote = ""
+
     def chosen_before(self):
+        if self.remote:
+            return self._ep.ChosenBefore("", "", "setting", running=self.remote)
         if not self.kept:
             return None
         return self._ep.ChosenBefore(self.kept, self._ep.get_profile(self.kept).model, "setting")
+
+    def install_model(self):
+        """The local model the box's settings name; ``""`` with a remote embedder."""
+        if self.remote:
+            return ""
+        return self._ep.get_profile(self.kept or "standard").model
 
     def suggest_profile(self, hardware=None):
         return dict(self.suggestion)

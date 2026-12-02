@@ -363,10 +363,14 @@ loses; `scripts/embedder_compare.py`). The rules:
   are held equal to the Python. Enter takes the suggestion; an install that
   asks nothing keeps Standard unless the flag says Light (the installer's page
   picks Standard when silent); a model chosen before
-  (`embedding_profiles.chosen_before`: a saved `embedding.model`,
-  `KAZMA_EMBED_MODEL`, a kazma.yaml embedding block other than the shipped
-  one, or memories already embedded, `reembed.embedded_rows`; a remote
-  embedder names no local model to download; the page reads the same answer)
+  (`embedding_profiles.chosen_before`, decided from the plan the embedder
+  runs: a saved `embedding.model`, a `KAZMA_EMBED_*` variable that changes
+  what runs (`EMBED_VARIABLES`: model, remote provider or base URL, size, the
+  fleet switch with a key), a kazma.yaml embedding block other than the
+  shipped one (`auto` and `""` are local, `"1024.0"` is 1024), or memories
+  already embedded, `reembed.embedded_rows`; a remote embedder names no local
+  model to look for or download, and the meaning-search step plans none; the
+  page reads the same answer and says when it could not be read)
   is kept and never replaced; a Custom install without meaning search is not
   asked. The choice is kept by `keep_profile` (the page's own write,
   `settings_manager.write_embedder_settings`), and the meaning-search part

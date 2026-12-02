@@ -7,8 +7,9 @@ and keeps it as the ordinary ``embedding.*`` setting (``keep_profile``, the
 Embedder page's own write).
 
 * A model chosen before is kept and never asked about again: one saved in
-  Settings or by an earlier setup, one named by ``KAZMA_EMBED_MODEL``, or
-  memories already embedded. ``--memory-model`` does not replace it; the
+  Settings or by an earlier setup, one the ``KAZMA_EMBED_*`` variables or
+  kazma.yaml choose (a remote embedder among them), or memories already
+  embedded. ``--memory-model`` does not replace it; the
   install says where it is changed (Settings -> Memory -> Model size, which
   says what the switch redoes).
 * ``--memory-model standard|light`` is kept as it is.
@@ -76,10 +77,17 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
         return MemoryModelChoice("", "", False)
     if before is not None:
         if wanted and wanted != before.profile:
-            name = profiles.NAMES[before.profile]["en"] if before.profile else before.model
-            say(f"Kazma's memory model stays {name} ({_why(before.why)}); --memory-model {wanted} was not "
+            # A remote embedder has no profile and no local model: it is
+            # named by the model it runs (the 947b806b0 review: "stays  ").
+            named = before.running or before.model
+            en = profiles.NAMES[before.profile]["en"] if before.profile else named
+            ar = profiles.NAMES[before.profile]["ar"] if before.profile else named
+            why = _WHY.get(before.why, _WHY["setting"])
+            say(f"Kazma's memory model stays {en} ({why['en']}); --memory-model {wanted} was not "
                 f"applied. To change it: {profiles.CHANGE_LATER['en']}, which says what the switch redoes.",
                 "warn")
+            say(f"يبقى نموذج ذاكرة كاظمه {ar} ({why['ar']})، ولم يُطبَّق --memory-model {wanted}. "
+                f"لتغييره: {profiles.CHANGE_LATER['ar']}، وهناك يُقال ما يعيده التبديل.", "warn")
         return MemoryModelChoice(before.profile, before.model, False)
     if wanted:
         profile = profiles.get_profile(wanted)
@@ -109,9 +117,15 @@ def choose_for_install(requested: str | None, *, interactive: bool, ask: Callabl
             f"اكتب قياسي أو خفيف، أو اضغط Enter لـ{label['ar']}.", "warn")
 
 
-def _why(code: str) -> str:
-    return {"setting": "chosen before", "variable": "named by KAZMA_EMBED_MODEL",
-            "memories": "the memories kept so far were made with it"}.get(code, "chosen before")
+#: Why a model chosen before is kept (``ChosenBefore.why``), in both languages.
+_WHY = {
+    "setting": {"en": "chosen before", "ar": "اختير من قبل"},
+    "variable": {"en": "set by Kazma's KAZMA_EMBED_* environment variables",
+                 "ar": "تحدّده متغيرات البيئة KAZMA_EMBED_*"},
+    "file": {"en": "named in kazma.yaml", "ar": "مذكور في kazma.yaml"},
+    "memories": {"en": "the memories kept so far were made with it",
+                 "ar": "صُنعت به الذكريات المحفوظة حتى الآن"},
+}
 
 
 def keep(choice: MemoryModelChoice, say: Callable[..., None], profiles: ModuleType | None = None) -> bool:

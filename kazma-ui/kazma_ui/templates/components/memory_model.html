@@ -11,6 +11,10 @@
      x-show="profiles.length" x-cloak>
     {%- if mm_setup %}
     <p class="setup-muted" id="memory-model-explanation" style="margin-bottom:12px" x-text="explanation()"></p>
+    <div class="notice tone-warning" id="memory-model-unread" style="margin-bottom:12px" x-show="beforeUnread" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
+        <span>{{ t('setup.memory_model_unread') }}</span>
+    </div>
     {%- else %}
     <h3 id="embedder-profile-title">{{ t('settings.embedder_profile_title') }}</h3>
     <p class="form-hint" style="margin-bottom:12px">{{ t('settings.embedder_profile_hint') }}</p>

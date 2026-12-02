@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import os
 import sqlite3
-from pathlib import Path
 from typing import Any
 
 from kazma_core.runs.adapters._common import short_title
@@ -73,7 +72,8 @@ class _MemoryQueueAdapter:
         path = _ops_db()
         if not os.path.exists(path):
             return []
-        conn = sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True, check_same_thread=False)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(path, live=True, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute(

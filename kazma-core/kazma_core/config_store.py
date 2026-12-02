@@ -1449,9 +1449,9 @@ class ConfigStore(_ChangeNotices):
             stale = _Path(self._db_path)
             if not stale.exists() or stale.stat().st_size == 0:
                 return
-            import sqlite3 as _sq
 
-            conn = _sq.connect(f"file:{stale.as_posix()}?mode=ro", uri=True)
+            from kazma_core.db.sqlite_session import connect_read_only
+            conn = connect_read_only(stale)
             try:
                 n = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
             finally:
@@ -1466,7 +1466,8 @@ class ConfigStore(_ChangeNotices):
             # and 6,598 live knowledge chunks, in one file.
             chunks = 0
             try:
-                conn = _sq.connect(f"file:{stale.as_posix()}?mode=ro", uri=True)
+                from kazma_core.db.sqlite_session import connect_read_only
+                conn = connect_read_only(stale)
                 try:
                     chunks = conn.execute(
                         "SELECT COUNT(*) FROM knowledge_chunks"

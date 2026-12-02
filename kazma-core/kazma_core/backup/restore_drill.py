@@ -161,7 +161,8 @@ def _check_sqlite(
         res.add(f"sqlite:{name}", False, f"could not copy out: {exc}")
         return
     try:
-        conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(target)
         try:
             row = conn.execute("PRAGMA integrity_check").fetchone()
             verdict = (row[0] if row else "") or ""
@@ -219,7 +220,8 @@ def _check_forget_journal(scratch: Path, res: DrillResult) -> None:
         from kazma_core.memory.forget_journal import journaled_seqs
 
         seqs = journaled_seqs()
-        conn = sqlite3.connect(f"file:{state}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(state)
         try:
             try:
                 applied = {int(r[0]) for r in conn.execute("SELECT seq FROM memory_forget_applied")}
@@ -308,6 +310,7 @@ def _check_vault_opens(backup: Path, res: DrillResult) -> None:
         for suffix, data in side_bytes.items():
             copy.with_name(copy.name + suffix).write_bytes(data)
         os.environ["KAZMA_VAULT_KEY"] = key
+        from kazma_core.db.sqlite_session import connect_read_only
         from kazma_core.security.vault import SecretVault
 
         # How many secret ROWS exist, read straight from SQL. This is the
@@ -315,7 +318,7 @@ def _check_vault_opens(backup: Path, res: DrillResult) -> None:
         # back empty, which is indistinguishable from a vault that holds
         # nothing — so a stale key read as "no secrets stored" and PASSED.
         # Caught by the test for exactly that case.
-        con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True)
+        con = connect_read_only(copy)
         try:
             rows = con.execute("SELECT count(*) FROM secrets").fetchone()[0]
         finally:

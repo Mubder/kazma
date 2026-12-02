@@ -174,7 +174,8 @@ def _owned_segment_ids(persist_dir: Path) -> set[str] | None:
     if not catalog.is_file():
         return set()
     try:
-        conn = sqlite3.connect(f"file:{catalog.as_posix()}?mode=ro", uri=True, timeout=5)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(catalog, live=True)
     except sqlite3.Error:
         return None
     try:
@@ -418,7 +419,8 @@ def _catalog_ro(persist_dir: str | Path) -> sqlite3.Connection | None:
     catalog = Path(persist_dir) / CATALOG
     if not catalog.is_file():
         return None
-    return sqlite3.connect(f"file:{catalog.as_posix()}?mode=ro", uri=True, timeout=5)
+    from kazma_core.db.sqlite_session import connect_read_only
+    return connect_read_only(catalog, live=True)
 
 
 def collection_size(persist_dir: str | Path | None, collection: str) -> int | None:

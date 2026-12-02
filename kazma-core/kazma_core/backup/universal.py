@@ -17,7 +17,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -844,7 +843,8 @@ def _table_count(db: Path) -> int | None:
     real loss on the strength of a failed read.
     """
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(db)
         try:
             return int(
                 conn.execute(

@@ -27,7 +27,10 @@
   `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows
   installer's page and the /setup guide. An install that asks nothing keeps
   Standard, a model chosen before is kept, and the install downloads the
-  model chosen.
+  model chosen. An embedder chosen by kazma.yaml or the `KAZMA_EMBED_*`
+  variables counts as chosen, and a remote one downloads no local model.
+- Kazma's read-only database reads no longer leave `-wal`/`-shm` files
+  beside a store, and never create a missing one.
 
 ## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
 

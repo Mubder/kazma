@@ -127,7 +127,7 @@ STRUCTURAL_BASELINE = {
     # 507 since 2026-11-28 (merged with kazma receipt): receipt calls list_by_thread, which had no other caller.
     # 506 since 2026-12-01 (Standard or Light): the embedder comparison's thresholds measure calls
     # topic_drift.is_interrogative_checkin, as the product's own gate.
-    "module_local_public_symbols": 506,
+    "module_local_public_symbols": 505,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,
