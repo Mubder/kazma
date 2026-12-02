@@ -1910,7 +1910,7 @@ def _merge_remote_state_hits(
                 continue
             full = _episode_ranking_text(row.get("user_text"), row.get("assistant_text"),
                                          row.get("summary_text"), row.get("metadata_json"))
-            if coverage(terms, full) < 0.5:
+            if coverage(terms, full, asked=query) < 0.5:
                 continue
             meta: dict[str, Any] = {
                 "tier": row.get("tier"),
@@ -1944,7 +1944,8 @@ def _merge_remote_state_hits(
             if not bid or bid in seen_b or bid in held_b or not written_elsewhere(row):
                 continue
             hit = _state_belief_hit(row, bel_floor * 0.5 / (i + 1), explain=explain, weak=True)
-            if hit is None or coverage(terms, hit.content) < 0.5:
+            # A fact: its words as written, as ``_rank_by_evidence`` reads a fact's.
+            if hit is None or coverage(terms, hit.content, asked="") < 0.5:
                 continue
             beliefs.append(hit)
             seen_b.add(bid)
@@ -3238,10 +3239,16 @@ def _rank_by_evidence(
         from kazma_core.memory.fact_names import asked_as_mine
 
         terms = asked_as_mine(query, terms)
+    # A question's "my" and one-letter preposition meet a turn's and a
+    # summary's plain word (``query_terms.coverage``, C3); a fact's words
+    # have their own reading of "my" (``asked_as_mine`` above), and read
+    # both ways a fact in another sense was shown more often (measured on
+    # the fact kinds' told set, Gulf 18 -> 19 of 70).
+    asked = "" if kind == "belief" else query
     scored: list[tuple[_Candidate, float, float, float]] = []
     for cand in candidates:
         lift = (cand.similarity - background) if cand.similarity is not None else 0.0
-        cov = coverage(terms, cand.text, digits=True)
+        cov = coverage(terms, cand.text, digits=True, asked=asked)
         scored.append((cand, lift + cov_weight * cov, lift, cov))
     passing = [row for row in scored if row[1] >= floor]
     best = max((row[1] for row in passing), default=None)

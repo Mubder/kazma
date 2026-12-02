@@ -105,6 +105,15 @@ def _content_words(text: str) -> int:
     return len(content_terms(text))
 
 
+def _asked_coverage(pair: tuple[str, str]) -> float:
+    """How much of the question (as it was written) the memory holds (C3):
+    "كلبي" meets the memory's "كلب" as "my dog" meets "dog"."""
+    from kazma_core.memory.query_terms import content_terms, coverage
+
+    question, memory = pair
+    return coverage(content_terms(question), memory, asked=question)
+
+
 def _facts(text: str) -> list[tuple[str, str]]:
     from kazma_core.memory.belief_extractor import extract_beliefs_heuristic
 
@@ -674,6 +683,17 @@ PAIRS: list[Pair] = [
          ("How old is Pixel?", "Three."), ("كم عمر بكسل؟", "ثلاث سنوات."), _small_talk, False),
     Pair("content_words", (M + "memory/query_terms.py",),
          "where does my sister live", "وين تسكن أختي", _content_words, 2),
+    # C3 of the recall fixes plan: MSA's function words are not content
+    # words, and a question's "my" and one-letter preposition are no
+    # difference to the memory's plain word.
+    Pair("msa_function_words", (M + "memory/query_terms.py",),
+         "Can you remind me what you suggested?", "هل يمكنك أن تذكرني بما اقترحته؟", _content_words, 2),
+    Pair("asked_my_meets_plain_word", (M + "memory/query_terms.py",),
+         ("What breed is my dog?", "Our dog is a golden retriever breed."),
+         ("ما هي سلالة كلبي؟", "عندنا كلب من سلالة جولدن."), _asked_coverage, 1.0),
+    Pair("asked_preposition_meets_plain_word", (M + "memory/query_terms.py",),
+         ("How many times did I go to a museum?", "I went to a museum two times."),
+         ("كم مرة ذهبت لمتحف؟", "ذهبت مرة إلى متحف الفن."), _asked_coverage, 1.0),
     Pair("asked_where_i_live", (M + "memory/fact_names.py",),
          "Where do I live now?", "وين أسكن الحين؟", _kinds_asked, ("lives_in",)),
     Pair("asked_my_name", (M + "memory/fact_names.py",),

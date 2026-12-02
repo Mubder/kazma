@@ -530,3 +530,34 @@ four injected were noise.
   version on its own cases first, `benchmark.speakers_as_of`), the pairs
   `member_name_left_out_of_turn_meaning`, `asks_what_a_member_said`,
   `asks_about_a_member_not_her_words`.
+- **A question's Arabic word meets the memory's plain word** (2026-12-02,
+  step C3 of the recall-fixes plan). Word coverage compared the words as
+  written: "ما هي سلالة كلبي؟" held half of itself in a memory that says
+  "كلب" where "What breed is my dog?" held all of "dog" (English writes "my"
+  and "to" as words of their own), and an MSA question counted its function
+  words (يمكنك, قمت, بما, لدي, كنت ...) as content words. Now the stopwords
+  hold them (measured and left out: عدد, به, بها each lost a parallel-set
+  question; إذا showed one more chunk in the Knowledge benchmark's
+  words-only lane), and every caller of `query_terms.coverage` passes the
+  question as written (`asked=`): a question's word also meets the memory's
+  word without the one-letter preposition (ب, ل) or the "my" it was asked
+  with (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
+  rule that reads it: a name, a word whose ending is its own and an alef
+  maqsura keep their last letter). Turns, summaries, Knowledge and the
+  research rubric pass the question; a fact passes `asked=""`: its "my" is
+  read by `fact_names.asked_as_mine`, and with the question's forms as well
+  the fact kinds' told set showed a fact in another sense more often (Gulf
+  18 -> 19 of 70). One way only: read on the memory's side too, a member's
+  "سيارتي" met "شنو سيارة عمر؟" and the speakers set's Arabic precision
+  fell, and dataset v9's dense precision fell -- so a memory's "سيارتي"
+  still does not meet a question's "سيارة" (the English twin's "my car"
+  meets "car"): a parity question left open, not a bug. Measured (no
+  model): v9 Arabic precision 0.5065 -> 0.5214, nothing locked fell; the
+  parallel set (each question's own evidence, translations v2) English
+  83.98 %, Gulf 81.22 %, MSA 77.35 -> 77.90 %. The rest of the Arabic gap is
+  meaning (C5). `mentions`, `word_term` and the keyword query do not read
+  these forms (not measured). Gates: `tests/test_memory_asked_word_forms.py`
+  (every call of `coverage` passes `asked=`, read in its own scope from the
+  source; `asked=""` only in a file declared with its measured reason;
+  planted calls are the control), the pairs `msa_function_words`,
+  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`.

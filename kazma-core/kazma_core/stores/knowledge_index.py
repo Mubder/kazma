@@ -181,7 +181,7 @@ def _judge(query: str, candidates: list[KnowledgeHit], sims: dict[str, float],
     for hit in candidates:
         sim = sims.get(hit.chunk_id)
         lift = sim - background if sim is not None else 0.0
-        cov = coverage(terms, f"{hit.document_title}\n{hit.content}")
+        cov = coverage(terms, f"{hit.document_title}\n{hit.content}", asked=query)
         scored.append((hit, lift + cov_weight * cov))
     passing = [row for row in scored if row[1] >= floor]
     if not passing:

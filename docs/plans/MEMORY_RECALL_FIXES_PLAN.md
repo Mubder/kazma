@@ -714,6 +714,47 @@ fixed (MSA function words, affixed forms), with EN/AR pairs and no English
 recall lost on the locked sets. The meaning cause is C5's; C5, C4's runs and
 every measure that needs a paid model are later, and need their own budget.
 
+**Built (2 Dec, no model).** All three, each measured on the strict
+instrument:
+
+* **The translations, version 2.** Eleven fields of eight questions fixed,
+  each with its reason in the file (`fixes`, read by Claude, model-read, not
+  yet a person's check): "tanks" as fish tanks (حوض, the store's word), "best
+  friend", "most recently", "you gave me a list", "ocean sculpture", one
+  grammar error, and book titles kept as the store keeps them. Version 1 is
+  kept beside it; the new texts' vectors were appended to the cache (local
+  bge-m3). The result file names the version and the fixed fields.
+* **The words.** MSA's function words are stopwords (measured and left
+  out: عدد, به, بها each lost a question; إذا showed one more chunk in the
+  Knowledge benchmark's words-only lane). A question's Arabic word also
+  meets the memory's word without the one-letter preposition (ب, ل) or the
+  "my" it was asked with, by `word_search`'s rule for "my"; every caller of
+  `coverage` passes the question as written, except a fact's, whose "my"
+  its own tables read (with both, the fact kinds' told set showed a fact
+  in another sense more often). One way only: read on the memory's side
+  too, the speakers set's Arabic precision fell (another member's "سيارتي"
+  for "Omar's car") and dataset v9's dense precision fell, so the memory's
+  side stays as written. That leaves one difference with English open (a
+  memory's "my car" meets "car" in English; "سيارتي" does not meet
+  "سيارة"): a decision for parity against the locked precision.
+
+| Answer shown (of 181) | English | Gulf Arabic | MSA |
+|---|---|---|---|
+| Old instrument, translations v1 (the page) | 91.7 % | 89.5 % | 85.6 % |
+| Each question's own evidence, translations v1 | 84.0 % | 79.0 % | 75.7 % |
+| Each question's own evidence, translations v2 | 84.0 % | 81.2 % | 77.3 % |
+| ... and the words | 84.0 % | 81.2 % | 77.9 % |
+
+The locked sets: nothing fell; dataset v9's Arabic precision 0.5065 ->
+0.5214 and overall precision 0.4868 -> 0.4878 (the lock raised, no
+rebaseline). English lost nothing. The gap is 2.8 points to Gulf and 6.1 to
+MSA; W9's target is not met, and what is left is the meaning cause (C5's).
+The published page still shows the old instrument's numbers: its result file
+also carries the model reader's answers, a paid run, so it is regenerated
+with C5's budget, not from this lane. Not measured, not changed: the
+keyword query, `mentions` and the block's focus do not read the question's
+"my" and preposition forms.
+
 ### C4. Finding 25: at ten times the store, recall is over its time budget (M)
 
 **What it costs a person.** A year of daily use makes a store about ten

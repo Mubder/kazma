@@ -13,7 +13,9 @@ Gulf/Modern-Standard Arabic stopwords dropped, Arabic folded with
 ``documents.arabic.fold_for_search`` (the one home of Arabic search policy),
 possessive "'s", a light English plural and the Arabic definite article
 stripped. :func:`coverage` is the share of a question's content words (by
-rarity) that a memory's text contains.
+rarity) that a memory's text contains; a question's Arabic word also meets
+the memory's word without the preposition or the "my" it was asked with
+(:func:`_asked_forms`).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import functools
 import math
 import re
 from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 
 from kazma_core.documents.arabic import fold_for_search
 
@@ -44,7 +47,21 @@ _EN_STOPWORDS = frozenset(
 )
 _AR_STOPWORDS_RAW = """في من على الى إلى عن مع هذا هذه ذلك تلك التي الذي اللي هو هي هم انا أنا انت أنت
 نحن و او أو ثم شنو وش ايش إيش شلون كيف متى وين أين اين ليش لماذا هل ما ماذا كم حق حقي حقك يا لي
-لك له لها عند عندي كان كانت يكون تكون بين قبل بعد كل بس شي شيء فيه فيها منه منها اي أي"""
+لك له لها عند عندي كان كانت يكون تكون بين قبل بعد كل بس شي شيء فيه فيها منه منها اي أي
+يمكن يمكنني يمكنك يمكنه يمكننا بامكاني بامكانك قمت قام قامت بما عليه عليها عليهم عنه عنها عنهم
+معه معها معهم لدي لديك لديه لديها لدينا كنت كنا كانوا انك انه انها انني انهم ان حيث
+ذو ذات منذ مجرد قد لقد سوف أيضا ايضا تقدر شو"""
+#: The last three lines (C3 of the recall fixes plan, 2026-12-02): Modern
+#: Standard Arabic's function words -- "can you", "did" (قمتُ بـ), "with
+#: what", a preposition with its pronoun, "have" (لدي, the twin of عندي),
+#: "was", "that", "since", "just" -- and Gulf's "can you" and "what".
+#: They counted as content words, so an MSA question had more
+#: words to hold than its English twin (18 against 11) and a lower
+#: coverage for the same memory. Measured on the parallel set and left out:
+#: "عدد" ("كم عدد إخوتي" finds a memory that says "عدد إخوتي"), "به" and
+#: "بها" (the memory says them too), and "إذا" (the Knowledge benchmark's
+#: words-only lane showed one more chunk for "متى يذكّر النظام العميل إذا ما
+#: دفع؟"). Written folded where the fold changes a word ("ان" is أن and إن).
 _AR_STOPWORDS = frozenset(fold_for_search(w) for w in _AR_STOPWORDS_RAW.split())
 #: Arabic writes the article onto the word, and a conjunction (و ف) and a
 #: preposition (ب ك ل) onto that: "وبالقهوة" is "and with the coffee". The
@@ -203,12 +220,21 @@ def coverage(
     doc_freq: Mapping[str, int] | None = None,
     docs: int = 0,
     digits: bool = False,
+    asked: str = "",
 ) -> float:
     """The share of *question_terms* that *text* contains, weighted by rarity.
 
     With no *doc_freq* every term weighs the same. A rare word ("TP1352",
     "passport") counts for more than a common one ("time"). *digits*: the
     text's one-digit numbers are words too (:func:`content_terms`).
+
+    *asked*: the question as it was written. A question's Arabic word then
+    also meets the memory's word without the preposition or the "my" it was
+    asked with (:func:`_asked_forms`): "ما هي سلالة كلبي؟" holds the memory's
+    "كلب" as "What breed is my dog?" holds "dog" (C3, 2026-12-02). One way
+    only: a memory's "سيارتي" is its speaker's car, which in a shared space is
+    not the asker's. Read the other way too, it showed another member's car
+    for "شنو سيارة عمر؟" and lost precision on the locked sets (measured).
     """
     terms = list(question_terms)
     if not terms:
@@ -221,4 +247,39 @@ def coverage(
         return math.log((docs + 1) / (doc_freq.get(term, 0) + 1)) + 1.0
 
     total = sum(weight(t) for t in terms)
-    return sum(weight(t) for t in terms if t in present) / total if total else 0.0
+    forms = _asked_forms(asked) if asked else {}
+    held = (t for t in terms if t in present or not present.isdisjoint(forms.get(t, ())))
+    return sum(weight(t) for t in held) / total if total else 0.0
+
+
+#: The one-letter prepositions a question's Arabic word may be written with
+#: -- "to", "by": "لمتحف" is "متحف" (C3, 2026-12-02). Only these two: the
+#: article's forms are ``normalised_word``'s, and a word that begins with و
+#: or ك is as often its own ("وصفة", "كتاب").
+_ASKED_PREPOSITIONS = frozenset("بل")
+
+
+@functools.lru_cache(maxsize=256)
+def _asked_forms(question: str) -> Mapping[str, frozenset[str]]:
+    """Each Arabic content word of *question* (as it was written) and what else
+    a memory may say it as: without the one-letter preposition before it
+    (:data:`_ASKED_PREPOSITIONS`, three letters or more left), and without
+    the ending "my" -- "كلبي" is "كلب", "أطروحتي" is "أطروحة" -- by
+    ``word_search``'s rule, the one that reads "my" (a name and a word whose
+    ending is its own keep it: "سامي", "عادي"; "مستشفى" ends in no "my").
+    :func:`coverage` reads it for the question's side only (C3)."""
+    from kazma_core.memory.word_search import _forms as without_my
+    from kazma_core.memory.word_search import _unmarked
+
+    out: dict[str, frozenset[str]] = {}
+    for written in _TOKEN.findall(_unmarked(question or "")):
+        for term in content_terms(written):
+            if term.isascii():
+                continue
+            forms = set(without_my(written, term))
+            if term[0] in _ASKED_PREPOSITIONS and len(term) >= 4 and content_terms(term[1:]):
+                forms.update(without_my(written[1:], term[1:]))
+            forms.discard(term)
+            if forms:
+                out[term] = frozenset(forms)
+    return MappingProxyType(out)
