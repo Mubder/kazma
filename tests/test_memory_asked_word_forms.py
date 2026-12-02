@@ -142,7 +142,7 @@ def test_negative_control_three_letters_left_make_other_words(monkeypatch):
     as written."""
     from kazma_core.memory import query_terms
 
-    monkeypatch.setattr(query_terms, "PREFIX_LEAVES", 3)
+    monkeypatch.setattr(query_terms, "PREFIX_LEAVES", 3, raising=False)  # the parent's rule already
     query_terms._asked_forms.cache_clear()
     try:
         made = [(q, w) for q, w, other, memory in NOT_TO if other in query_terms._asked_forms(q).get(w, ())]
@@ -176,7 +176,7 @@ def test_recall_reads_the_spaces_names_for_the_question(monkeypatch):
     seen: list[frozenset[str]] = []
 
     def captured(query, **kwargs):
-        seen.append(recall._asked_names())
+        seen.append(getattr(recall, "_asked_names", frozenset)())  # none before the fourth review
         raise Read
 
     monkeypatch.setattr(recall, "_recall", captured)

@@ -1,73 +1,97 @@
-"""One rule for a one-letter Arabic prefix (the stage 2 third review of the
-recall fixes, 2026-12-02; §35: one copy of a decision).
+"""One rule for a one-letter Arabic prefix (the stage 2 third and fourth
+reviews of the recall fixes, 2026-12-02; §35: one copy of a decision).
 
 A reader that sets a one-letter prefix aside (و ب ل ك ف) and compares what is
 left with another word turns words into other words when too little is left:
 "لطيف" (kind) read as "طيف" (a spectre) on the question's side
 (``query_terms._asked_forms``), "بكرة" (tomorrow) as "كرة" and "بسام" as "سام"
 on the user's side beside outside text (``outside_source._word_forms``),
-where a planted value was then filed as the user's own. The two readers had
-two copies of the rule (three letters left for ب and ل); both now ask
-``query_terms.without_prefix``: four letters or more left, a known name never.
+where a planted value was then filed as the user's own, and a memory's
+"بكرة" as the question's "كرة" (``query_terms.proclitic``: "forget كرة"
+forgot the turns that said tomorrow). All three ask
+``query_terms.without_prefix``: four letters or more left, or a place of
+``SHORT_PLACES`` ("بدبي" holds "دبي"), and never off a known name.
 
-The gate reads every git-listed module of ``kazma_core`` for a function that
-checks a word's letter against a prefix alphabet and slices the word after
-it. Each such function asks the one rule, or is declared below with the
-closed list it compares against (a conjunction before a grammar word, a
-name, a weekday) -- or, for the one open-vocabulary reader left on its own
-rule, why it is not on the shared rule yet. Both copies of 4f6886997 are its
-negative control.
+The gate reads every git-listed module of every package for
+* a function that checks a word's first letter against a prefix alphabet
+  (``in``, ``==``, ``startswith``; a literal or a module constant) and
+  slices that word after it -- each asks the one rule or is declared below
+  with the closed list it compares against, or, for the one open reader left
+  on its own rule, why it is not on the shared rule yet;
+* a regular expression's character class of prefix letters (``[وف]``,
+  ``[بكل]``) -- counted per file, each file declared with what follows it;
+* a second list of the short places.
+The copies of 4f6886997 and 9de11cfdd are its negative control.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
+import re
 
 import pytest
 
 from tests._keyword_gate import ROOT, product_sources
 
 PREFIX_LETTERS = frozenset("وبلكف")
+PACKAGES = ("kazma-core/", "kazma-gateway/", "kazma-ui/", "kazma-tui/", "kazma-cli/", "kazma-skills/")
+_M = "kazma-core/kazma_core/memory/"
 
 #: The readers that compare what is left with any word, and ask the one rule.
 SHARED = {
-    ("kazma-core/kazma_core/memory/query_terms.py", "_asked_forms"),
-    ("kazma-core/kazma_core/memory/outside_source.py", "_word_forms"),
+    (_M + "query_terms.py", "_asked_forms"),
+    (_M + "query_terms.py", "proclitic"),
+    (_M + "outside_source.py", "_word_forms"),
 }
 
 _AND = "'and'/'so' before a word of a closed list"
 #: (file, function) that set a prefix aside on their own, and why.
 DECLARED: dict[tuple[str, str], str] = {
-    ("kazma-core/kazma_core/memory/arabic_facts.py", "_Word.__init__"): _AND + " (the fact tables' words)",
-    ("kazma-core/kazma_core/memory/clause_subject.py", "_arabic_verb_person"): _AND + " (a verb's person forms)",
-    ("kazma-core/kazma_core/memory/clause_subject.py", "_classify"): _AND + " (the clause tables' words)",
-    ("kazma-core/kazma_core/memory/clause_subject.py", "_third_person_pronoun"): _AND + " (the pronouns)",
-    ("kazma-core/kazma_core/memory/clause_subject.py", "_negates"): _AND + " (the negations)",
-    ("kazma-core/kazma_core/memory/event_text.py", "_says_one_of"): _AND + " (the words asked for)",
-    ("kazma-core/kazma_core/memory/event_text.py", "_denies_value"): _AND + " (the denials)",
-    ("kazma-core/kazma_core/memory/event_text.py", "_and_then"): _AND + " (a value's own words, 'and' joining two)",
-    ("kazma-core/kazma_core/memory/own_words.py", "_speaks_in_first_person"): _AND + " (the first-person words)",
-    ("kazma-core/kazma_core/memory/own_words.py", "_ar_verb_forms"): _AND + " (a verb's forms)",
-    ("kazma-core/kazma_core/memory/pasted_text.py", "_of_mine"): _AND + " (the words of 'I said')",
-    ("kazma-core/kazma_core/memory/speakers.py", "refers_to_asker"): _AND + " (the words for the asker)",
-    ("kazma-core/kazma_core/memory/speakers.py", "_forms"):
+    (_M + "arabic_facts.py", "_Word.__init__"): _AND + " (the fact tables' words)",
+    (_M + "arabic_facts.py", "extract_arabic_facts"): "the article 'لل' read as 'ال' ('للفول' is 'الفول')",
+    (_M + "clause_subject.py", "_arabic_verb_person"): _AND + " (a verb's person forms)",
+    (_M + "clause_subject.py", "_classify"): _AND + " (the clause tables' words)",
+    (_M + "clause_subject.py", "_third_person_pronoun"): _AND + " (the pronouns)",
+    (_M + "clause_subject.py", "_negates"): _AND + " (the negations)",
+    (_M + "event_text.py", "_says_one_of"): _AND + " (the words asked for)",
+    (_M + "event_text.py", "_denies_value"): _AND + " (the denials)",
+    (_M + "event_text.py", "_and_then"): _AND + " (a value's own words, 'and' joining two)",
+    (_M + "own_words.py", "_speaks_in_first_person"): _AND + " (the first-person words)",
+    (_M + "own_words.py", "_ar_verb_forms"): _AND + " (a verb's forms)",
+    (_M + "pasted_text.py", "_of_mine"): _AND + " (the words of 'I said')",
+    (_M + "speakers.py", "refers_to_asker"): _AND + " (the words for the asker)",
+    (_M + "speakers.py", "_forms"):
         "a question's word against the space's member names (a closed list): 'وعمر' names Omar",
-    ("kazma-core/kazma_core/memory/held_facts.py", "_Said._before_a_name"):
+    (_M + "held_facts.py", "_Said._before_a_name"):
         "a reply's word against the names and families it holds ('لنورة', 'للعازمي')",
-    ("kazma-core/kazma_core/memory/pasted_text.py", "_my_person"): "against the closed list of the user's people",
-    ("kazma-core/kazma_core/memory/pasted_text.py", "_asked_about"): "a name asked about ('لعمر'), against names",
-    ("kazma-core/kazma_core/memory/pasted_text.py", "_arabic_stems"): "against the closed list of headings",
-    ("kazma-core/kazma_core/memory/time_words.py", "_weekdays_said"): "against the weekday names",
-    ("kazma-core/kazma_core/memory/event_text.py", "_forms"):
+    (_M + "held_facts.py", "_whole_names"): "the kunya 'بو' read as 'ابو' ('بوفهد' is 'ابوفهد'), a name's own form",
+    (_M + "pasted_text.py", "_my_person"): "against the closed list of the user's people",
+    (_M + "pasted_text.py", "_asked_about"): "a name asked about ('لعمر'), against names",
+    (_M + "pasted_text.py", "_arabic_stems"): "against the closed list of headings",
+    (_M + "time_words.py", "_weekdays_said"): "against the weekday names",
+    (_M + "event_text.py", "_forms"):
         "OPEN, not yet on the shared rule: an event value's words in a text (words_said; held facts), two "
         "letters left. Moving it changes fact matching and needs its own measurement on the fact sets -- "
         "reported to the main session as a follow-up (2026-12-02), not changed unmeasured",
 }
 
+_PHRASES = "'and'/'so' (or a preposition) before a closed alternation of fixed words, never an open word"
+#: file -> (its character classes of prefix letters, what follows each).
+REGEX_DECLARED: dict[str, tuple[int, str]] = {
+    "kazma-core/kazma_core/agent/answer_receipts.py": (2, _PHRASES + " (a receipt's verbs)"),
+    _M + "event_text.py": (3, _PHRASES + " (the user's event words, 'this')"),
+    _M + "forget_request.py": (2, _PHRASES + " (the verbs of forgetting)"),
+    _M + "pasted_text.py": (1, _PHRASES),
+    _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),
+    _M + "time_words.py": (7, _PHRASES + " (time words; '[بفو]?شهر' before the word month)"),
+    _M + "query_terms.py": (5, "the one rule's own: the article and the one-letter prefix of proclitic()"),
+}
+
 
 def _alphabet(node: ast.AST) -> frozenset[str] | None:
-    """The letters of a literal one-letter-prefix alphabet ("وف",
-    ``frozenset("بل")``, ``("و", "ف")``), or None."""
+    """The letters of a literal prefix alphabet ("وف", ``frozenset("بل")``,
+    ``("و", "ف")``, "لل"), or None."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         text = node.value.replace(" ", "")
         return frozenset(text) if text and set(text) <= PREFIX_LETTERS else None
@@ -75,9 +99,9 @@ def _alphabet(node: ast.AST) -> frozenset[str] | None:
             and node.func.id in ("frozenset", "set", "tuple") and len(node.args) == 1):
         return _alphabet(node.args[0])
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and node.elts:
-        if all(isinstance(e, ast.Constant) and isinstance(e.value, str) and len(e.value) == 1 for e in node.elts):
-            letters = frozenset(e.value for e in node.elts)  # type: ignore[attr-defined]
-            return letters if letters <= PREFIX_LETTERS else None
+        if all(isinstance(e, ast.Constant) and isinstance(e.value, str) and len(e.value) <= 2 for e in node.elts):
+            letters = frozenset("".join(e.value for e in node.elts))  # type: ignore[attr-defined]
+            return letters if letters and letters <= PREFIX_LETTERS else None
     return None
 
 
@@ -96,22 +120,31 @@ def _functions(tree: ast.Module):
                 stack.append((where, child))
 
 
-def strippers(source: str) -> set[str]:
-    """The functions of *source* that check a word's letter against a prefix
-    alphabet (a literal, or a module constant holding one) and slice that
-    word after it (``word[1:]``, ``word[at:]``)."""
-    tree = ast.parse(source)
+def strippers(source: str | ast.Module) -> set[str]:
+    """The functions of *source* that check a word's letters against a
+    prefix alphabet (a literal, or a module constant holding one; ``in``,
+    ``==``, ``startswith``) and slice that word after them (``word[1:]``,
+    ``word[at:]``)."""
+    tree = ast.parse(source) if isinstance(source, str) else source
     alphabets = {t.id for node in tree.body if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
                  and _alphabet(node.value)
                  for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)}
+
+    def is_alphabet(node: ast.AST) -> bool:
+        return bool(_alphabet(node)) or (isinstance(node, ast.Name) and node.id in alphabets)
+
     found = set()
     for name, function in _functions(tree):
-        checked = {node.left.value.id for node in ast.walk(function)
-                   if isinstance(node, ast.Compare) and isinstance(node.left, ast.Subscript)
-                   and isinstance(node.left.value, ast.Name)
-                   and any(isinstance(op, (ast.In, ast.NotIn))
-                           and (_alphabet(right) or (isinstance(right, ast.Name) and right.id in alphabets))
-                           for op, right in zip(node.ops, node.comparators, strict=True))}
+        checked: set[str] = set()
+        for node in ast.walk(function):
+            if (isinstance(node, ast.Compare) and isinstance(node.left, ast.Subscript)
+                    and isinstance(node.left.value, ast.Name)
+                    and any(isinstance(op, (ast.In, ast.NotIn, ast.Eq, ast.NotEq)) and is_alphabet(right)
+                            for op, right in zip(node.ops, node.comparators, strict=True))):
+                checked.add(node.left.value.id)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "startswith"
+                    and isinstance(node.func.value, ast.Name) and node.args and is_alphabet(node.args[0])):
+                checked.add(node.func.value.id)
         if any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in checked
                and isinstance(node.slice, ast.Slice) and node.slice.lower is not None and node.slice.upper is None
                for node in ast.walk(function)):
@@ -119,40 +152,82 @@ def strippers(source: str) -> set[str]:
     return found
 
 
-def _asks_the_rule(source: str, function: str) -> bool:
-    tree = ast.parse(source)
-    body = next(f for name, f in _functions(tree) if name == function)
-    return any(isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "without_prefix"
-               for n in ast.walk(body))
+_CLASS = re.compile(r"\[([^\]\\^]+)\]")
+
+
+def regex_prefix_classes(source: str | ast.Module) -> list[str]:
+    """Every character class of prefix letters in *source*'s strings
+    (``[وف]``, ``[بكل]``): what a regular expression sets before a word."""
+    tree = ast.parse(source) if isinstance(source, str) else source
+    return [m.group(0) for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            for m in _CLASS.finditer(node.value) if set(m.group(1)) <= PREFIX_LETTERS]
+
+
+@functools.cache
+def _sources() -> tuple[tuple[str, ast.Module], ...]:
+    """Every git-listed module of every package, parsed once for the gates."""
+    out = []
+    for path in product_sources():
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith(PACKAGES):
+            out.append((rel, ast.parse(path.read_text(encoding="utf-8"))))
+    return tuple(out)
 
 
 def test_every_reader_of_a_one_letter_prefix_asks_the_one_rule_or_is_declared():
-    found: dict[tuple[str, str], None] = {}
-    seen = 0
-    for path in product_sources():
-        rel = path.relative_to(ROOT).as_posix()
-        if not rel.startswith("kazma-core/kazma_core/"):
-            continue
-        source = path.read_text(encoding="utf-8")
-        for function in strippers(source):
-            seen += 1
-            found[(rel, function)] = None
-    assert seen >= 10, "the gate reads no reader of a prefix: is the source where it looks?"
-    undeclared = sorted(set(found) - set(DECLARED))
+    found: set[tuple[str, str]] = set()
+    packages = set()
+    for rel, tree in _sources():
+        packages.add(rel.split("/", 1)[0])
+        found |= {(rel, function) for function in strippers(tree)}
+    assert len(packages) == len(PACKAGES), f"the gate reads {sorted(packages)}: is the source where it looks?"
+    assert len(found) >= 10, "the gate reads no reader of a prefix: is the source where it looks?"
+    undeclared = sorted(found - set(DECLARED))
     assert not undeclared, f"a one-letter prefix set aside on its own rule (ask query_terms.without_prefix): {undeclared}"
-    assert not set(found) & SHARED, "a reader of the shared rule has a copy of its own again"
+    assert not found & SHARED, "a reader of the shared rule has a copy of its own again"
     stale = sorted(k for k in DECLARED if k not in found)
     assert not stale, f"declared, and no prefix set aside there any more: {stale}"
 
 
+def test_every_regex_prefix_is_declared():
+    """A pattern's ``[بكل]`` before an open word is the rule's copy: only
+    ``query_terms.proclitic`` writes one (its count is declared); every other
+    class of prefix letters stands before a closed list of fixed words."""
+    found = {rel: len(classes) for rel, tree in _sources() if (classes := regex_prefix_classes(tree))}
+    assert found == {rel: count for rel, (count, _why) in REGEX_DECLARED.items()}, (
+        "a regular expression sets a prefix before a word: declare it with what follows it, or ask "
+        f"query_terms.proclitic -- found {found}")
+
+
 @pytest.mark.parametrize(("rel", "function"), sorted(SHARED))
 def test_the_open_readers_ask_the_one_rule(rel, function):
-    assert _asks_the_rule((ROOT / rel).read_text(encoding="utf-8"), function)
+    tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+    body = next((f for name, f in _functions(tree) if name == function), None)
+    assert body is not None, f"{rel} has no {function}: the open reader of the rule is gone"
+    assert any(isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == "without_prefix"
+               for n in ast.walk(body))
 
 
-#: The two copies of 4f6886997, as they were.
+def test_the_short_places_are_one_list_of_three_letter_places():
+    """The places a prefix still comes off before three letters: one list
+    (``query_terms.SHORT_PLACES``), each three letters, folded, and named in
+    no other module's strings."""
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.query_terms import SHORT_PLACES, without_prefix
+
+    assert SHORT_PLACES and all(len(p) == 3 and fold_for_search(p) == p for p in SHORT_PLACES)
+    assert all(without_prefix("ب" + p, "ب") == p for p in SHORT_PLACES)
+    elsewhere = sorted(rel for rel, tree in _sources() if not rel.endswith("memory/query_terms.py")
+                       for node in ast.walk(tree)
+                       if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                       and len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 3)
+    assert not elsewhere, f"a second list of the short places: {elsewhere}"
+
+
+#: The copies of 4f6886997 and 9de11cfdd, as they were.
 OLD_COPIES = {
-    "outside_source": '''
+    "_after_prefix": '''
 _SHORT_PREFIXES = frozenset("بل")
 _LONG_PREFIXES = frozenset("وكف")
 
@@ -165,7 +240,7 @@ def _after_prefix(word):
         return rest
     return ""
 ''',
-    "query_terms": '''
+    "_asked_forms": '''
 _ASKED_PREPOSITIONS = frozenset("ل")
 
 
@@ -180,32 +255,69 @@ def _asked_forms(question):
     return out
 ''',
 }
+#: 9de11cfdd's memory-side proclitic: a bare prefix before any word of three.
+OLD_PROCLITIC = '_AR_PROCLITIC = "(?:[وف]?[بك]?ال|[وف]?لل|[وف]?[بكل])?"\n'
 
 
 @pytest.mark.parametrize("name", sorted(OLD_COPIES))
 def test_negative_control_the_gate_sees_the_old_copies(name):
-    assert strippers(OLD_COPIES[name]) == {"_after_prefix" if name == "outside_source" else "_asked_forms"}
+    assert strippers(OLD_COPIES[name]) == {name}
+
+
+def test_negative_control_the_gate_sees_the_old_proclitic():
+    assert regex_prefix_classes(OLD_PROCLITIC) == ["[وف]", "[بك]", "[وف]", "[وف]", "[بكل]"]
 
 
 @pytest.mark.parametrize("planted", [
     "def f(w):\n    return w[1:] if w[0] in 'وب' else w\n",
     "P = ('و', 'ف')\ndef f(w):\n    if w[:1] in P:\n        w = w[1:]\n    return w\n",
     "class C:\n    def m(self, word, at):\n        if word[at - 1] in frozenset('لب'):\n            return word[at:]\n",
+    "def f(word):\n    return word[1:] if word[0] == 'و' else word\n",
+    "def f(word):\n    return word[1:] if word.startswith('ب') else word\n",
+    "def f(word):\n    if word[:1] != 'ل':\n        return word\n    return word[1:]\n",
 ])
 def test_negative_control_the_gate_sees_a_planted_reader(planted):
     assert strippers(planted)
 
 
+def test_negative_control_the_gate_sees_a_planted_pattern():
+    assert regex_prefix_classes("import re\nP = re.compile('(?<!\\\\w)[بل]?' + word)\n") == ["[بل]"]
+
+
 def test_a_reader_of_the_shared_rule_passes_the_gate():
     planted = ("from kazma_core.memory.query_terms import without_prefix\n_P = frozenset('بل')\n"
-               "def f(word, names):\n    return without_prefix(word, _P, names)\n"
-               "def g(word):\n    return word[1:] if word[0] == 'و' else word\n")
+               "def f(word, names):\n    return without_prefix(word, _P, names)\n")
     assert not strippers(planted)
-    assert _asks_the_rule(planted, "f")
+    assert not regex_prefix_classes(planted)
 
 
-def test_the_rule_leaves_four_letters_and_keeps_a_name():
-    from kazma_core.memory.query_terms import PREFIX_LEAVES, without_prefix
+@pytest.mark.parametrize(("text", "word", "held"), [
+    ("أبي أسافر بكرة", "كره", False),  # tomorrow holds no ball
+    ("لحيته طويلة", "حيه", False),
+    ("عندي كرة قدم", "كره", True),
+    ("لعبنا بالكرة", "كره", True),  # the article makes a noun of it
+    ("رحت لمتحف الفن", "متحف", True),
+    ("وبالقهوة", "قهوه", True),
+    ("ساكن بدبي", "دبي", True),  # a place of the short list
+    ("See you tomorrow", "morrow", False),
+    ("I live in Dubai", "dubai", True),
+])
+def test_a_memorys_word_holds_a_question_word_by_the_one_rule(text, word, held):
+    """The memory's side of the rule (the stage 2 fourth review's Low):
+    ``mentions``, ``word_term`` and ``word_search`` set a bare prefix before
+    a word only where ``without_prefix`` would set it aside."""
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.query_terms import mentions, word_term
+    from kazma_core.memory.word_search import _word_pattern
+
+    assert mentions(text, [word]) is held
+    folded = fold_for_search(text).lower()
+    assert any(word_term(w, frozenset({word})) == word for w in folded.split()) is held
+    assert bool(_word_pattern(word, [word], whole=False).search(folded)) is held
+
+
+def test_the_rule_leaves_four_letters_keeps_a_name_and_knows_the_short_places():
+    from kazma_core.memory.query_terms import PREFIX_LEAVES, proclitic, without_prefix
 
     assert PREFIX_LEAVES == 4
     assert without_prefix("لمتحف", "ل") == "متحف"
@@ -214,5 +326,9 @@ def test_the_rule_leaves_four_letters_and_keeps_a_name():
     assert without_prefix("لطيفه", "ل", {"لطيفه"}) == ""
     assert without_prefix("بالكويت", "بل") == "الكويت"
     assert without_prefix("بكره", "بل") == ""
+    assert without_prefix("بدبي", "بل") == "دبي"
     assert without_prefix("متحف", "ل") == ""
     assert without_prefix("", "ل") == ""
+    assert "[بكل]" in proclitic("متحف") and "[بكل]" in proclitic("دبي")
+    assert "[بكل]" not in proclitic("كره") and "ال" in proclitic("كره")
+    assert proclitic("في") == ""

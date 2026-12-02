@@ -167,7 +167,9 @@ def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
 #: The one-letter Arabic prefixes a user's word may carry -- by or in, for
 #: or to, and, like, so: "أشتغل بأرامكو", "رحت للرياض", "وبالرياض", "كمهندس".
 #: Set aside by ``query_terms.without_prefix``'s one rule: four letters or
-#: more left, a known name never. Names begin with them and leave a short
+#: more left, or a place of its short list ("ساكن بدبي" holds "دبي",
+#: ``query_terms.SHORT_PLACES``; the stage 2 fourth review), a known name
+#: never. Names begin with them and leave a short
 #: word behind ("كريم" is not "ريم", "وسام" not "سام", the poisoning fix's
 #: review), and so do words ("بكرة", tomorrow, is not "كرة", a ball; "لحية",
 #: a beard, not "حية", a snake: the stage 2 third review's Low): a user's
@@ -175,13 +177,14 @@ def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
 #: filed as the user's.
 #:
 #: A deliberate exception to §57's parity, security first (the main
-#: session's decisions on the stage 2 re-review and third review,
-#: 2026-12-02): a prefix before a value of three letters is not set aside,
-#: so "ساكن بدبي" does not hold "دبي", nor "سكنت الكويت وقطر" "قطر", where "I
-#: live in Dubai" holds "Dubai". On a turn that read outside text, that fact
-#: of the user's is then not filed as theirs (the turn itself is kept and
-#: recalled). Reversible if the owner wants recall over safety;
-#: ``tests/test_paired_languages.py`` asserts both outcomes.
+#: session's decisions on the stage 2 re-review and the third and fourth
+#: reviews, 2026-12-02): a prefix before a value of three letters that is
+#: no place of the list is not set aside, so "عشت بصور" does not hold "صور",
+#: nor "أنا وعمر" "عمر", where "I lived in Tyre" holds "Tyre". On a turn
+#: that read outside text, that fact of the user's is then not filed as
+#: theirs (the turn itself is kept and recalled). Reversible if the owner
+#: wants recall over safety; ``tests/test_paired_languages.py`` asserts
+#: both outcomes.
 _PREFIXES = frozenset("بلوكف")
 
 

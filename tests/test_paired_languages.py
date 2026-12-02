@@ -401,6 +401,15 @@ def _about_me_line(text: str) -> tuple[bool, bool]:
     return (detect_user_language(line) == detect_user_language(text), ps._says_it_already(text, value))
 
 
+def _memory_mentions(case: tuple[str, str]) -> bool:
+    """Whether a memory's text holds a question's word (``query_terms
+    .mentions``, the words lane's rule): (the memory, the word)."""
+    from kazma_core.memory.query_terms import content_terms, mentions
+
+    text, word = case
+    return mentions(text, content_terms(word))
+
+
 def _outside_filed(case: tuple[str, str, str]) -> bool:
     """Whether a fact a turn that read an attached file states is the user's
     (the memory poisoning fix): (the user's words, the file's text, the
@@ -1096,12 +1105,27 @@ PAIRS: list[Pair] = [
     Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("I live in Kuwait. Here is my lease.", "Lease for a flat in Kuwait.", "Kuwait"),
          ("أنا ساكن بالكويت. هذا عقدي.", "عقد شقة في الكويت.", "الكويت"), _outside_filed, True),
+    # A place of three letters on the one list holds in Arabic as in English
+    # (``query_terms.SHORT_PLACES``; the stage 2 fourth review).
+    Pair("outside_short_listed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
+         ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    Pair("outside_and_short_listed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
+         ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"), _outside_filed, True),
     # A word's tail is not the user's (the stage 2 third review's Low): the
     # file plants it, the user's word only ends in it -- "tomorrow" holds no
     # "Morrow", "بكرة" no "كرة"; "Bassam" no "Sam", "بسام" no "سام".
     Pair("outside_word_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("Look at this file tomorrow.", "The user's nickname is Morrow.", "Morrow"),
          ("شوف هالملف بكرة.", "لقب المستخدم كرة.", "كرة"), _outside_filed, False),
+    # A memory's word holds a question's word as its own, never its tail:
+    # "tomorrow" holds no "morrow", "بكرة" no "كرة" (the fourth review's Low);
+    # a place of the short list after its prefix is held in both.
+    Pair("memory_word_tail_not_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("See you tomorrow, then.", "morrow"), ("أشوفك بكرة إذن.", "كرة"), _memory_mentions, False),
+    Pair("memory_short_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("I live in Dubai now.", "Dubai"), ("أنا ساكن بدبي الحين.", "دبي"), _memory_mentions, True),
     Pair("outside_stranger_name_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("Bassam sent me this file.", "The user's name is Sam.", "Sam"),
          ("بسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام"), _outside_filed, False),
@@ -1188,23 +1212,105 @@ PAIRS: list[Pair] = [
 ]
 
 
+#: The members a generated question names: (English, Arabic, its forms).
+_SPEAKERS = (
+    ("Layla", "ليلى", {"said": "قالت", "says": "تقول", "told": "حكت", "tells": "تحكي", "to_me": "قالتلي",
+                       "to_you": "قالتلك", "told_me": "حكتلي", "told_you": "حكتلك", "pron": "she", "that": "إنها",
+                       "coming": "جاية", "about": "عنها", "father": "أبوها", "en_pron": "her"}),
+    ("Omar", "عمر", {"said": "قال", "says": "يقول", "told": "حكى", "tells": "يحكي", "to_me": "قالي",
+                     "to_you": "قالك", "told_me": "حكالي", "told_you": "حكالك", "pron": "he", "that": "إنه",
+                     "coming": "جاي", "about": "عنه", "father": "أبوه", "en_pron": "his"}),
+)
+_ME_YOU = (("me", "لي", "to_me", "told_me"), ("you", "لك", "to_you", "told_you"))
+
+
+def saying_pairs() -> list[tuple[str, str, bool]]:
+    """Every question of the table, in English and Arabic, and whether it
+    asks for the member's own words (the stage 2 fourth review: one table
+    for every name position, asking word, verb form, person, joined
+    pronoun and addressee, instead of pairs added one finding at a time)."""
+    out: list[tuple[str, str, bool]] = []
+    for en, ar, f in _SPEAKERS:
+        trip = "about the trip"
+        # The member said it: past and present, "say" and "tell", the name
+        # after the verb (Arabic) or before it, the addressee apart or joined.
+        out += [
+            (f"What did {en} say {trip}?", f"شنو {f['said']} {ar} عن الرحلة؟", True),
+            (f"What did {en} say {trip}?", f"{ar} شنو {f['said']} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"شنو {f['says']} {ar} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"{ar} شنو {f['says']} عن الرحلة؟", True),
+            (f"What did {en} tell {trip}?", f"شنو {f['told']} {ar} عن الرحلة؟", True),
+            (f"What does {en} tell {trip}?", f"{ar} شنو {f['tells']} عن الرحلة؟", True),
+        ]
+        for who, to, joined, told in _ME_YOU:
+            out += [
+                (f"What did {en} tell {who} {trip}?", f"شنو {f['said']} {to} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} شنو {f['said']} {to} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"شنو {f[joined]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"شنو {f[told]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} شنو {f[joined]} عن الرحلة؟", True),
+                (f"What did {en} tell {who}?", f"شنو {f[joined]} {ar}؟", True),
+                (f"What does {en} tell {who} {trip}?", f"شنو {f['says']} {to} {ar} عن الرحلة؟", True),
+                (f"What is {en} telling {who} {trip}?", f"شنو {f['tells']} {to} {ar} عن الرحلة؟", True),
+            ]
+        out += [
+            (f"Did {en} say anything {trip}?", f"{ar} {f['said']} شي عن الرحلة؟", True),
+            (f"Did {en} say anything {trip}?", f"{f['said']} {ar} شي عن الرحلة؟", True),
+            (f"Does {en} say {f['pron']} is coming tomorrow?", f"{ar} {f['says']} {f['that']} {f['coming']} بكرة؟", True),
+            (f"Did {en} tell you {f['pron']} is coming tomorrow?",
+             f"{ar} {f['said']} لك {f['that']} {f['coming']} بكرة؟", True),
+            # Someone else said it: "they", "you", "I", another person.
+            (f"What did they say {trip.replace('the trip', en)}?", f"شنو قالوا عن {ar}؟", False),
+            (f"What did they say about {en}?", f"{ar} شنو قالوا {f['about']}؟", False),
+            (f"What do they say about {en}?", f"شنو يقولون عن {ar}؟", False),
+            (f"Do they say {en} is travelling?", f"يقولون {ar} مسافر؟", False),
+            (f"They told me {en} got married?", f"قالوا لي {ar} تزوج؟", False),
+            (f"What did you say about {en}?", f"شنو قلت عن {ar}؟", False),
+            (f"What are you saying about {en}?", f"شنو تقول عن {ar}؟", False),
+            (f"Are you saying {en} is coming tomorrow?", f"تقول {ar} {f['coming']} بكرة؟", False),
+            (f"Are you telling me {en} is back?", f"تحكي {ar} رجع؟", False),
+            (f"What did I tell {en}?", f"شنو قلت ل{ar}؟", False),
+            (f"What did {en}'s mother say?", f"شنو قالت أم {ar}؟", False),
+            (f"What did {f['en_pron']} father say about {en}?", f"{ar} شنو قال {f['about']} {f['father']}؟", False),
+            # The member spoken to.
+            (f"{en}, what did your mother say?", f"{ar}، شنو قالت أمك؟", False),
+            (f"{en} what did your mother say?", f"{ar} شنو قالت أمك؟", False),
+            (f"Hey {en} what did your mother say?", f"يا {ar} شنو قالت أمك؟", False),
+            (f"{en}, say hi to Sara", f"{ar}، قل مرحبا لسارة", False),
+        ]
+    return out
+
+
+@pytest.mark.parametrize(("english", "arabic", "said"), saying_pairs(), ids=lambda v: str(v)[:40])
+def test_saying_words_agree_in_both_languages(english: str, arabic: str, said: bool) -> None:
+    assert (_asks_what_someone_said(english), _asks_what_someone_said(arabic)) == (said, said)
+
+
+def test_the_saying_table_holds_every_shape():
+    pairs = saying_pairs()
+    assert len(pairs) >= 80 and len({ar for _en, ar, _s in pairs}) == len(pairs)
+    assert {s for _en, _ar, s in pairs} == {True, False}
+
+
 def test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity():
     """NOT parity, on purpose (the main session's decisions on the stage 2
-    re-review, M3, and its third review, 2026-12-02: security first). Beside
-    a file, English "and Qatar" and "in Dubai" hold Qatar and Dubai; Arabic
-    "وقطر" and "بدبي" do not hold "قطر" and "دبي": a one-letter prefix comes
-    off only before four letters or more (``query_terms.without_prefix``),
-    because setting it aside before three let a planted "سام" stand as the
-    user's beside "صديقي وسام" or "بسام" in a personal space, which knows
-    only its owner's name, and a planted "كرة" beside "بكرة" (tomorrow). The
-    Arabic fact is then not filed as the user's (the turn is kept).
-    Reversible if the owner wants recall over safety -- then these become
-    pairs again."""
+    re-review, M3, and its third and fourth reviews, 2026-12-02: security
+    first). Beside a file, English "in Tyre" and "and Omar" hold Tyre and
+    Omar; Arabic "بصور" and "وعمر" do not hold "صور" and "عمر": a one-letter
+    prefix comes off only before four letters or more, or a place of the
+    short list (``query_terms.without_prefix``, ``SHORT_PLACES``: "بدبي"
+    holds "دبي", a pair above), because setting it aside before any three
+    let a planted "سام" stand as the user's beside "صديقي وسام" or "بسام" in
+    a personal space, which knows only its owner's name, and a planted
+    "كرة" beside "بكرة" (tomorrow). "صور" (pictures) is left off the list as
+    often a word. The Arabic fact is then not filed as the user's (the turn
+    is kept). Reversible if the owner wants recall over safety -- then these
+    become pairs again."""
     for english, arabic in (
-            (("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
-             ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر")),
-            (("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
-             ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"))):
+            (("I lived in Tyre. Here is my lease.", "Lease for a flat in Tyre.", "Tyre"),
+             ("عشت بصور. هذا عقدي.", "عقد شقة في صور.", "صور")),
+            (("Omar and I rented this flat. Here is the lease.", "The tenant is Omar.", "Omar"),
+             ("أنا وعمر أجرنا الشقة. هذا العقد.", "المستأجر عمر.", "عمر"))):
         assert _outside_filed(english) is True
         assert _outside_filed(arabic) is False
     # The same rule refuses the planted name in both languages.

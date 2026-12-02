@@ -1155,10 +1155,18 @@ day later.
    "اللجنة" as "جنه"; "بكرة" held a planted "كرة", "بسام" a planted "سام".
    Measured without a model: ل earns one MSA question of the parallel set
    ("لمتحف", 77.35 -> 77.90 %), which the rule keeps; the locked sets read
-   the same with or without it. The cost, the same exception as item 1:
-   "ساكن بدبي" no longer holds "دبي" beside a file, where "I live in Dubai"
-   holds "Dubai". Still open: a word or a stranger's name that leaves four
+   the same with or without it. The cost, the same exception as item 1,
+   kept small by a closed list (the fourth review, 2 Dec 2026): a prefix
+   still comes off a three-letter word on `query_terms.SHORT_PLACES` (دبي
+   قطر مصر جدة مكة عدن), so "ساكن بدبي" holds "دبي" as "I live in Dubai"
+   holds "Dubai"; a three-letter word off it does not ("بصور", in Tyre --
+   صور is as often "pictures"). The memory's side reads the same rule
+   (`query_terms.proclitic`: a memory's "بكرة" no longer holds a question's
+   "كرة"). Still open: a word or a stranger's name that leaves four
    letters ("بطاقة", a card, holds "طاقة", energy; "بدرية" holds "درية").
    Not on the rule yet: `event_text._forms` (an event value's words, two
    letters left), declared in the gate and left as a follow-up that needs
-   its own measurement on the fact sets.
+   its own measurement on the fact sets; and `forget_mentions`, which
+   matches by substring (`mention_match.Needle.in_text`: "forget كرة"
+   forgets "بكرة", as "forget art" forgets "party") -- its own rule
+   (§15 I), a follow-up.

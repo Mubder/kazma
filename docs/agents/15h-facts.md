@@ -806,9 +806,11 @@ the user's own words hold its value (`users_words_hold`: own_words, whole
 words with spaces and marks dropped, a one-letter Arabic prefix set aside on
 the user's side -- "ساكن بالكويت" holds الكويت -- by
 `query_terms.without_prefix`, the one rule every reader of such a prefix
-asks (`tests/test_memory_prefix_rule.py`): four letters or more left, so
-"كريم" does not hold ريم, "وسام" سام, "بسام" سام, "بكرة" (tomorrow) كرة,
-"لحية" (a beard) حية; a form that is one of the space's people's names
+asks (`tests/test_memory_prefix_rule.py`): four letters or more left, or a
+place of the one closed list `query_terms.SHORT_PLACES` (دبي قطر مصر جدة مكة
+عدن: "ساكن بدبي" holds دبي as "I live in Dubai" holds Dubai; the fourth
+review), so "كريم" does not hold ريم, "وسام" سام, "بسام" سام, "بكرة"
+(tomorrow) كرة, "لحية" (a beard) حية; a form that is one of the space's people's names
 (`names=`, `speakers.Room.all_names`, passed by the deep pass's filing,
 the memory tools and the relabel) is the last form at every step, so a
 member "بدرية" never holds درية, nor "وبدرية" (`_word_forms`,
@@ -816,14 +818,15 @@ member "بدرية" never holds درية, nor "وبدرية" (`_word_forms`,
 that leaves four letters is not known: بدرية/درية, بطاقة/طاقة) -- or 60 %
 of its content words). **A deliberate exception to §57's parity, security
 first** (the main session's decisions on the stage 2 re-review, M3, and
-its third review): a prefix before a value of three letters is not set
-aside, so "سكنت الكويت وقطر" does not hold قطر and "ساكن بدبي" does not hold
-دبي, where "Kuwait and Qatar" and "I live in Dubai" hold them; on a turn
-that read outside text that fact of the user's is not filed (the turn
-itself is kept). Setting it aside let a personal space, which knows only
-its owner's name, file a planted سام beside "صديقي وسام" or "بسام", and a
-planted كرة beside "بكرة". Reversible if the owner wants recall over
-safety;
+its third and fourth reviews): a prefix before a value of three letters
+that is no place of the list is not set aside, so "عشت بصور" does not hold
+صور and "أنا وعمر" does not hold عمر, where "I lived in Tyre" and "Omar and
+I" hold them; on a turn that read outside text that fact of the user's is
+not filed (the turn itself is kept). Setting it aside let a personal space,
+which knows only its owner's name, file a planted سام beside "صديقي وسام" or
+"بسام", and a planted كرة beside "بكرة"; صور (pictures) and حمص (chickpeas)
+are left off the list as often words. Reversible if the owner wants recall
+over safety;
 `tests/test_paired_languages.py::test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity`
 asserts both outcomes, not parity. A fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is

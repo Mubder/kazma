@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
@@ -167,15 +167,28 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
 #: "سألت عمر" is "I asked Omar", "قالوا لي عمر تزوج؟" "They told me Omar got
 #: married?", "يقولون ليلى مسافرة؟" "Do they say Layla is travelling?" (the
 #: stage 2 reviews' M1 and M2, §57: each word has its twin, and the pairs
-#: answer alike).
+#: answer alike). Gulf Arabic joins "to me" / "to you" onto the verb
+#: ("قالتلي", "حكالك"), as English has "telling" (the fourth review).
+#: ``tests/test_paired_languages.py::saying_pairs`` builds every shape from
+#: one table, in both languages.
 _SAID_WORDS = (
-    "say says said saying tell tells told "
-    "قال قالت يقول قاله قالته قالها قالتها حكى حكت يحكي تقول تحكي"
+    "say says said saying tell tells told telling "
+    "قال قالت يقول قاله قالته قالها قالتها حكى حكت يحكي تقول تحكي "
+    "قالي قالك قالتلي قالتلك حكالي حكالك حكتلي حكتلك"
 )
 #: The forms that are "you" as often as "she": "تقول ليلى جاية بكرة؟" is "Are
-#: you saying Layla is coming tomorrow?". Her words only with the name before
-#: them: "ليلى تقول إنها جاية؟" (the stage 2 third review's M1).
+#: you saying Layla is coming tomorrow?". Her words with the name before
+#: them ("ليلى تقول إنها جاية؟"), or after them when an asking word comes
+#: first ("شنو تقول ليلى عن الرحلة؟", "What does Layla say about the trip?";
+#: the stage 2 third and fourth reviews).
 _SAID_NAME_FIRST_WORDS = "تقول تحكي"
+#: What may follow a word of saying whose subject came before it: what was
+#: said ("عن الرحلة", "إنها جاية", "شي") -- anything else is the verb's own
+#: subject, written after it: "عمر شنو قال عنه أبوه؟" is "What did his
+#: father say about Omar?", "ليلى شنو قالت أمك؟" "Layla, what did your
+#: mother say?" (the fourth review). The words of :data:`_BETWEEN_AR` come
+#: first, and are passed over.
+_SAID_OBJECT_AR = "عن ان انه انها انك اني انهم انهن شي شيء اشياء كلام"
 #: A comma or a semicolon ends what a name is the subject of: "Omar, say hi
 #: to Layla" and "ليلى، شنو قالت أمك؟" speak to the member, and so does a
 #: name after "يا" ("يا ليلى شنو قالت أمك؟", the third review's M1).
@@ -188,7 +201,18 @@ _CALLING_AR = "يا"
 _BETWEEN_EN = frozenset("ever also just really actually already once first last even never not".split())
 _BETWEEN_AR = frozenset("لك لي لنا لكم له لها عنه عنها".split())
 _ASKING_AR = frozenset("شنو وش ايش شو ماذا ما".split())
-_SAID: tuple[frozenset[str], frozenset[str], str] | None = None
+
+
+class _Saying(NamedTuple):
+    """The word lists the rule reads, folded as a question's words are."""
+
+    said: frozenset[str]
+    name_first: frozenset[str]
+    calling: str
+    objects: frozenset[str]
+
+
+_SAID: _Saying | None = None
 
 
 def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
@@ -209,34 +233,40 @@ def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
     from kazma_core.memory.speakers import _words
 
     if _SAID is None:
-        _SAID = (frozenset(fold_for_search(w).lower() for w in _SAID_WORDS.split()),
-                 frozenset(fold_for_search(w).lower() for w in _SAID_NAME_FIRST_WORDS.split()),
-                 fold_for_search(_CALLING_AR).lower())
+        def folded(words: str) -> frozenset[str]:
+            return frozenset(fold_for_search(w).lower() for w in words.split())
+
+        _SAID = _Saying(folded(_SAID_WORDS), folded(_SAID_NAME_FIRST_WORDS), fold_for_search(_CALLING_AR).lower(),
+                        folded(_SAID_OBJECT_AR))
     named = frozenset(names)
     return any(_names_a_speaker(_words(clause), named, _SAID) for clause in _CLAUSE_END.split(str(question or "")))
 
 
-def _names_a_speaker(words: list[str], named: frozenset[str],
-                     saying: tuple[frozenset[str], frozenset[str], str]) -> bool:
+def _names_a_speaker(words: list[str], named: frozenset[str], saying: _Saying) -> bool:
     """Whether a word of saying in *words* (one clause, folded) has one of
-    *named* for its subject (:func:`asks_what_someone_said`). *saying*: the
-    words of saying, those that take the name before them alone, and the
-    word that calls someone ("يا"), folded."""
-    said, name_first, calling = saying
+    *named* for its subject (:func:`asks_what_someone_said`), by the lists
+    of *saying*."""
 
     def is_name(at: int) -> bool:
-        return 0 <= at < len(words) and words[at] in named and not (at > 0 and words[at - 1] == calling)
+        return 0 <= at < len(words) and words[at] in named and not (at > 0 and words[at - 1] == saying.calling)
+
+    def no_subject_after(at: int) -> bool:
+        """Nothing after the word of saying at *at* is its subject."""
+        rest = [w for w in words[at + 1:at + 4] if w not in _BETWEEN_AR]
+        return not rest or rest[0] in saying.objects
 
     for i, word in enumerate(words):
-        if word not in said:
+        if word not in saying.said:
             continue
         if word.isascii():
             if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
                 return True
             continue
-        if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _ASKING_AR):
+        if (is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _ASKING_AR)) and no_subject_after(i):
             return True
-        if word not in name_first and (is_name(i + 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR)):
+        asked_first = i > 0 and words[i - 1] in _ASKING_AR
+        if ((word not in saying.name_first or asked_first)
+                and (is_name(i + 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR))):
             return True
     return False
 

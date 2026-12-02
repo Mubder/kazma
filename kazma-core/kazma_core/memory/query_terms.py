@@ -68,7 +68,8 @@ _AR_STOPWORDS = frozenset(fold_for_search(w) for w in _AR_STOPWORDS_RAW.split())
 #: preposition (ب ك ل) onto that: "وبالقهوة" is "and with the coffee". The
 #: article forms are stripped when what is left is still a word; a bare
 #: one-letter prefix is not (many words begin with those letters), but
-#: :func:`mentions` lets one precede a word of three letters or more.
+#: :func:`mentions` lets one precede a word the one rule lets it come off
+#: (:func:`proclitic`).
 _AR_ARTICLES = tuple(
     sorted(
         {c + p + "ال" for c in ("", "و", "ف") for p in ("", "ب", "ك")}
@@ -77,7 +78,6 @@ _AR_ARTICLES = tuple(
         reverse=True,
     )
 )
-_AR_PROCLITIC = "(?:[وف]?[بك]?ال|[وف]?لل|[وف]?[بكل])?"
 
 
 def normalised_word(token: str) -> str:
@@ -149,11 +149,9 @@ def mentions(text: str, words: Iterable[str]) -> bool:
     the article or a one-letter conjunction or preposition ("اسماء" finds
     "الأسماء", and "وبالقهوة" holds "قهوة").
     """
-    long_words = [re.escape(w) for w in words if len(w) >= 3]
+    words = list(words)
     short_words = [re.escape(w) for w in words if 0 < len(w) < 3]
-    branches = []
-    if long_words:
-        branches.append(_AR_PROCLITIC + "(?:" + "|".join(long_words) + ")")
+    branches = [before + "(?:" + "|".join(group) + ")" for before, group in _by_proclitic(words).items()]
     if short_words:
         branches.append("(?:" + "|".join(short_words) + ")")
     if not branches:
@@ -171,7 +169,20 @@ def _word_pattern(terms: frozenset[str]) -> re.Pattern[str] | None:
     long_words = sorted((w for w in terms if len(w) >= 3), key=lambda w: (-len(w), w))
     if not long_words:
         return None
-    return re.compile(_AR_PROCLITIC + "(" + "|".join(re.escape(w) for w in long_words) + ")", re.UNICODE)
+    # One branch per proclitic, the longest term first in each and the
+    # branch of the longest first: the term is the group that matched.
+    return re.compile("|".join(f"{before}({'|'.join(group)})" for before, group in _by_proclitic(long_words).items()),
+                      re.UNICODE)
+
+
+def _by_proclitic(words: Iterable[str]) -> dict[str, list[str]]:
+    """*words* of three letters or more, escaped, by what may stand before
+    each (:func:`proclitic`), in their order."""
+    out: dict[str, list[str]] = {}
+    for word in words:
+        if len(word) >= 3:
+            out.setdefault(proclitic(word), []).append(re.escape(word))
+    return out
 
 
 def word_term(word: str, terms: frozenset[str]) -> str | None:
@@ -191,7 +202,7 @@ def word_term(word: str, terms: frozenset[str]) -> str | None:
     if pattern is None:
         return None
     m = pattern.match(word)
-    return m.group(1) if m else None
+    return m.group(m.lastindex or 0) if m else None
 
 
 def word_spans(text: str, terms: frozenset[str]) -> list[tuple[int, int, str]]:
@@ -261,23 +272,55 @@ def coverage(
 #: word (:func:`without_prefix`). Three were too few: "لطيف" (kind) is no
 #: "طيف" (a spectre), "اللجنة" no "جنه", "لقمة" no "قمه", "بكرة" (tomorrow) no
 #: "كرة" (a ball), "لحية" (a beard) no "حية" (a snake) (the stage 2 third
-#: review's M2 and its Low). "لمتحف" is still "متحف"; "بدبي" no longer holds
-#: "دبي" (``outside_source``: a deliberate exception to §57's parity).
+#: review's M2 and its Low). "لمتحف" is still "متحف".
 PREFIX_LEAVES = 4
+#: The three-letter place names a one-letter prefix may still come off, the
+#: one list (the stage 2 fourth review): "ساكن بدبي" holds "دبي" as "I live
+#: in Dubai" holds "Dubai". Closed and declared -- a word of three letters
+#: off it keeps its prefix ("بكرة" is no "كرة"), and so does a place left
+#: off on purpose because it is as often a word ("حمص", chickpeas; "صور",
+#: pictures). Folded (``fold_for_search``). ``tests/test_memory_prefix_rule.py``
+#: knows it.
+SHORT_PLACES = frozenset("دبي قطر مصر جده مكه عدن".split())  # written folded: جدة, مكة
 
 
 def without_prefix(word: str, prefixes: Collection[str], names: Collection[str] = frozenset()) -> str:
     """*word* (folded) without its first letter when that letter is one of
-    *prefixes* and :data:`PREFIX_LEAVES` letters or more are left; "" when it
-    is not, and for a word that is one of *names* (the space's people's
-    names: "لطيفة" is only Latifa, never "طيفه"). The one rule for a
-    one-letter Arabic prefix (§35): a question's forms here
-    (:func:`_asked_forms`), the user's own words beside outside text
-    (``outside_source``); ``tests/test_memory_prefix_rule.py`` finds every
+    *prefixes* and :data:`PREFIX_LEAVES` letters or more are left, or what is
+    left is one of :data:`SHORT_PLACES`; "" when it is not, and for a word
+    that is one of *names* (the space's people's names: "لطيفة" is only
+    Latifa, never "طيفه"). The one rule for a one-letter Arabic prefix
+    (§35): a question's forms here (:func:`_asked_forms`), the user's own
+    words beside outside text (``outside_source``), and a memory's words
+    (:func:`proclitic`); ``tests/test_memory_prefix_rule.py`` finds every
     reader of one."""
-    if not word or word in names or word[0] not in prefixes or len(word) - 1 < PREFIX_LEAVES:
+    if not word or word in names or word[0] not in prefixes:
         return ""
-    return word[1:]
+    rest = word[1:]
+    return rest if len(rest) >= PREFIX_LEAVES or rest in SHORT_PLACES else ""
+
+
+#: What may stand before an Arabic word of a memory that a question's word
+#: is found in: the article and what is written before it ("وبالقهوة"),
+#: before a word of three letters or more -- the article makes a noun of it
+#: -- and a bare one-letter prefix ("بقهوة", "لمتحف"), before a word that
+#: :func:`without_prefix`'s rule lets one come off. "forget كرة" no longer
+#: forgets the turns that say "بكرة" (the stage 2 fourth review).
+_AR_ARTICLE = "(?:[وف]?[بك]?ال|[وف]?لل)"
+_AR_LETTER = "(?:[وف]?[بكل])"
+
+
+def proclitic(word: str) -> str:
+    """The pattern of what may stand before *word* (folded) in a memory's
+    text, by the one rule: the article, and a one-letter prefix where
+    :func:`without_prefix` would set one aside; nothing before a word of one
+    or two letters. Read by :func:`mentions`, :func:`word_term` and
+    ``word_search``."""
+    if len(word) < 3:
+        return ""
+    if without_prefix("ب" + word, "ب"):
+        return f"(?:{_AR_ARTICLE}|{_AR_LETTER})?"
+    return f"{_AR_ARTICLE}?"
 
 
 #: The one-letter preposition a question's Arabic word may be written with
@@ -308,7 +351,7 @@ def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[
     from kazma_core.memory.word_search import _forms as without_my
     from kazma_core.memory.word_search import _unmarked
 
-    names = frozenset(term for name in names for term in content_terms(name))
+    name_terms = frozenset(term for name in names for term in content_terms(name))
     out: dict[str, frozenset[str]] = {}
     for written in _TOKEN.findall(_unmarked(question or "")):
         for term in content_terms(written):
@@ -316,7 +359,8 @@ def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[
                 continue
             mine = without_my(written, term)
             forms = set(mine)
-            rest = without_prefix(min(mine, key=len), _ASKED_PREPOSITIONS, names) if term not in names else ""
+            rest = (without_prefix(min(mine, key=len), _ASKED_PREPOSITIONS, name_terms)
+                    if term not in name_terms else "")
             if rest and content_terms(term[1:]):
                 forms.update(without_my(written[1:], term[1:]))
             forms.discard(term)

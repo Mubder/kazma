@@ -429,8 +429,7 @@ class _Reader:
             return True
         return _stamped_in_memory(self.tenant_id, [i for i in (session_id, thread_id) if i],
                                   _turn_texts(_chat_turns(items, counts)),
-                                  {number for number, _turn in turns if number is not None},
-                                  counts[-1] if counts else 0)
+                                  {number for number, _turn in turns if number is not None})
 
     def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
         """(the terms it holds, a snippet, where the snippet stands in the
@@ -499,45 +498,49 @@ def _head(text: object) -> str:
     return "".join(outside_fences(str(text or "")).split())[:80]
 
 
-def _placed(number: int, question: str, answer: str, turns: Mapping[int, _TurnText]) -> set[int]:
+def _placed(number: int, question: str, answer: str, turns: Mapping[int, _TurnText], *, aligned: bool) -> set[int]:
     """The turns of *turns* an episode (its *number*, and its *question* and
-    *answer* by :func:`_head`) is the memory of (:func:`_stamped_in_memory`):
-    its number's, when the question is that turn's; else every turn asked
-    the same question; else every turn that holds its answer."""
-    if number in turns and question == _head(turns[number].question):
+    *answer* by :func:`_head`) may be the memory of (:func:`_stamped_in_memory`).
+    Its number's alone only while the chat's numbering is *aligned* (every
+    live episode on a turn of its own number and question) and no other turn
+    asked the same; else every turn asked its question; else every turn that
+    holds its answer. More than one is the safe side: each is tagged."""
+    asked = {n for n, turn in turns.items() if question and question == _head(turn.question)}
+    if aligned and asked == {number}:
         return {number}
-    if question:
-        asked = {n for n, turn in turns.items() if question == _head(turn.question)}
-        if asked:
-            return asked
+    if asked:
+        return asked
     if not answer:
         return set()
     return {n for n, turn in turns.items() if any(answer == _head(said) for said in turn.answers)}
 
 
 def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: Mapping[int, _TurnText],
-                       shown: Collection[int], counted: int) -> bool:
+                       shown: Collection[int]) -> bool:
     """Whether the excerpt must be tagged by the chat's memories: an episode
     of the chat (*sessions*: its session and thread ids, which its turns'
     episodes are kept under) stamped as having read outside text when it
     was written (``outside_source.STAMPED_SQL``) is the episode of a turn the
     excerpt *shows*. *turns* is every turn of the stored chat (number ->
     :class:`_TurnText`), numbered as the episodes are
-    (``consolidator.user_turn_index``); *counted*, the last number.
+    (``consolidator.user_turn_index``).
 
-    A stamped episode is placed on its turn by its number and question --
-    one asked twice is two turns (the stage 2 re-review's Low) -- else by its
-    question alone: numbered by the count before 2026-09-26, or in a chat
-    app's chat whose stored copy left out a message, the numbers differ.
-    Else by its answer: a file sent with no words is no message of the
-    stored chat, and its reply is. A stamped episode placed nowhere, at a
-    shown turn's number or past the chat's last, is tagged and said at
-    WARNING (the stage 2 second review's Low). Only stamped episodes are
-    read, and never a forgotten one: the episode a forget emptied keeps its
-    number, which the chat gives the next turn after /undo (the stage 2
-    third review). A memory database that cannot be read is said, and the
-    chat is taken to have read some: the tag costs a card, its absence
-    would hide a page."""
+    A stamped episode is placed by :func:`_placed`: on its own turn by its
+    number only while every live episode of the chat sits on a turn of its
+    number and question and that question was asked once; else on every
+    turn asked its question -- numbered by the count before 2026-09-26, or in
+    a chat app's chat whose stored copy left out a message (a file sent with
+    no words), the numbers shift, and a later turn that asked the same
+    question took the page-reading turn's number while the excerpt of the
+    turn that read it went untagged (the stage 2 fourth review's High) --
+    else on every turn that holds its answer (that file's reply is stored).
+    A stamped episode placed nowhere is tagged and said at WARNING (the
+    stage 2 second review's Low). Never a forgotten episode: the one a
+    forget emptied keeps its number, which the chat gives the next turn
+    after /undo (the third review); a live one with no question is read,
+    its answer places it (the fourth review). A memory database that cannot
+    be read is said, and the chat is taken to have read some: the tag costs
+    a card, its absence would hide a page."""
     if not sessions or not turns or not shown:
         return False
     import sqlite3
@@ -554,9 +557,9 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: Mapping[int, 
         conn = connect_read_only(path)
         try:
             rows = conn.execute(
-                "SELECT turn_number, user_text, assistant_text FROM episodes "  # nosec B608 - '?' placeholders and a constant only
-                f"WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))}) "
-                f"AND COALESCE(tier, '') != ? AND COALESCE(user_text, '') != '' AND {STAMPED_SQL}",
+                f"SELECT turn_number, user_text, assistant_text, CASE WHEN {STAMPED_SQL} THEN 1 ELSE 0 END "  # nosec B608 - '?' placeholders and a constant only
+                f"FROM episodes WHERE tenant_id = ? AND session_id IN ({','.join('?' * len(sessions))}) "
+                "AND COALESCE(tier, '') != ?",
                 (tenant_id, *sessions, FORGOTTEN_TIER),
             ).fetchall()
         finally:
@@ -565,12 +568,16 @@ def _stamped_in_memory(tenant_id: str, sessions: list[str], turns: Mapping[int, 
         logger.warning("[transcript-recall] could not read whether a past chat read outside text: "
                        "its excerpt is tagged as from outside", exc_info=True)
         return True
+    aligned = all(number in turns and _head(question) == _head(turns[number].question)
+                  for number, question, _answer, _stamped in rows)
     unplaced = False
-    for number, question, answer in rows:
-        placed = _placed(number, _head(question), _head(answer), turns)
+    for number, question, answer, stamped in rows:
+        if not stamped:
+            continue
+        placed = _placed(number, _head(question), _head(answer), turns, aligned=aligned)
         if not placed.isdisjoint(shown):
             return True
-        unplaced = unplaced or (not placed and (number in shown or number > counted))
+        unplaced = unplaced or not placed
     if unplaced:
         logger.warning("[transcript-recall] a memory of a past chat that read outside text could not be placed "
                        "in the chat: its excerpt is tagged as from outside")

@@ -461,18 +461,23 @@ four injected were noise.
   the episode is kept under, never by its question's text: the stored chat
   numbers it as `consolidator.user_turn_index` does, a steer note and a
   forgotten or copied-out turn counted where they stood
-  (`transcript_recall._user_counts`; the stage 2 re-review). Only stamped
-  episodes are read, never a forgotten one (a forget empties an episode and
-  keeps its number, which /undo gives the next turn: read, it tagged that
-  turn and warned on every recall; the third review). Each is placed on its
-  turn by number and question, else by its question alone (episodes before
-  2026-09-26 carry the old count; a chat app's stored chat leaves out a
-  message with nothing but a fence), else by its answer (a file sent with no
-  words: its reply is stored) -- questions compared by what their author
-  wrote, fences out, spaces not counted (`_head`: a stored forward has no
-  fence, its episode has). A chat that cannot be numbered, or a stamped
-  episode placed nowhere at a shown turn's number or past the chat's last,
-  is tagged, the side that asks, and said at WARNING (the second review).
+  (`transcript_recall._user_counts`; the stage 2 re-review). A forgotten
+  episode is never read (a forget empties an episode and keeps its number,
+  which /undo gives the next turn: read, it tagged that turn and warned on
+  every recall; the third review); a live one with no question is (its
+  answer places it; the fourth review). A stamped episode is placed on its
+  own turn by number only while the chat is aligned -- every live episode
+  on a turn of its number and question -- and its question was asked once;
+  else on every turn asked its question (episodes before 2026-09-26 carry
+  the old count; a chat app's stored chat leaves out a message with nothing
+  but a fence, and a later turn asking the same question took the
+  page-reading turn's number while that turn's excerpt went untagged: the
+  fourth review's High), else on every turn holding its answer (a file sent
+  with no words: its reply is stored) -- more than one is the safe side --
+  questions compared by what their author wrote, fences out, spaces not
+  counted (`_head`: a stored forward has no fence, its episode has). A chat
+  that cannot be numbered, or a stamped episode placed nowhere, is tagged,
+  the side that asks, and said at WARNING (the second review).
   A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
@@ -526,11 +531,16 @@ four injected were noise.
   possessive ("Omar's share"), a verb that as often does something else
   (write, ask, reply, share, mention, suggest; كتب, سأل, رد, شارك, ذكر,
   اقترح), an Arabic form whose speaker is "I", "they" or "you" ("سألت عمر",
-  "قالوا لي عمر تزوج؟", "يقولون ليلى مسافرة؟"; "تقول"/"تحكي" count only with
-  the name before them, "ليلى تقول"), or a member spoken to ("Omar, say hi
-  to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the clause);
-  the stage 2 reviews' M1 and M2, with EN/AR pairs that answer alike,
-  True and False) -- every other turn by the lower
+  "قالوا لي عمر تزوج؟", "يقولون ليلى مسافرة؟"; "تقول"/"تحكي" count with the
+  name before them, "ليلى تقول", or after them behind an asking word, "شنو
+  تقول ليلى"), a name before the verb whose own subject follows it ("عمر شنو
+  قال عنه أبوه؟", "ليلى شنو قالت أمك؟"), or a member spoken to ("Omar, say
+  hi to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the
+  clause); Gulf's joined forms ("قالتلي", "حكالك") and English "telling"
+  count. The stage 2 reviews' M1 and M2; the pairs are generated from one
+  table of name position, asking word, verb form, person, joined pronoun and
+  addressee (`tests/test_paired_languages.py::saying_pairs`, 84 pairs, the
+  fourth review), True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the
@@ -571,9 +581,10 @@ four injected were noise.
   without it every measure read the same; the stage 2 second review's M2;
   ل by `query_terms.without_prefix`, the one rule for a one-letter prefix:
   four letters left, counted without the "my" -- "لطيف" is no "طيف",
-  "لحافي" no "حافي" -- and never off one of the space's people's names,
-  which recall passes as `names=`; ل earns one MSA question of the parallel
-  set, "لمتحف", which the rule keeps; the third review's M2)
+  "لحافي" no "حافي" -- or a place of `SHORT_PLACES` ("لدبي"), and never off
+  one of the space's people's names, which recall passes as `names=`; ل
+  earns one MSA question of the parallel set, "لمتحف", which the rule
+  keeps; the third review's M2)
   (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
   rule that reads it: a name, a word whose ending is its own and an alef
   maqsura keep their last letter). Turns, summaries, Knowledge and the
@@ -589,11 +600,17 @@ four injected were noise.
   parallel set (each question's own evidence, translations v2) English
   83.98 %, Gulf 81.22 %, MSA 77.35 -> 77.90 %. The rest of the Arabic gap is
   meaning (C5). `mentions`, `word_term` and the keyword query do not read
-  these forms (not measured). Gates: `tests/test_memory_asked_word_forms.py`
+  these forms (not measured); on the memory's side they set the article
+  before a word of three letters or more and a bare one-letter prefix only
+  where the one rule would (`query_terms.proclitic`, also `word_search`'s
+  pattern): a memory's "بكرة" (tomorrow) no longer holds a question's "كرة"
+  (the fourth review's Low). Gates: `tests/test_memory_asked_word_forms.py`
   (every call of `coverage` passes `asked=`, read in its own scope from the
   source; `asked=""` only in a file declared with its measured reason;
   planted calls are the control; recall's question-side calls pass
-  `names=`), `tests/test_memory_prefix_rule.py` (every reader of a
-  one-letter prefix asks `without_prefix` or is declared with its closed
-  list; the old copies are the control), the pairs `msa_function_words`,
+  `names=`), `tests/test_memory_prefix_rule.py` (in every package, every
+  function that checks a word's first letter -- `in`, `==`, `startswith` --
+  and slices it, and every regex class of prefix letters, asks the rule or
+  is declared with its closed list; one list of short places; the old
+  copies are the control), the pairs `msa_function_words`,
   `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`.

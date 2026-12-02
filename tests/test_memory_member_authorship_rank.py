@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import ast
 import os
-import re
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -287,19 +286,42 @@ def test_a_question_that_asks_what_someone_said(question, said):
     assert asks_what_someone_said(question, _names()) is said
 
 
-def test_negative_control_every_form_either_side_of_the_name_reads_their_words_as_hers(monkeypatch):
-    """The rule of 4f6886997: "they" and "you" forms of saying, either side
-    of the name, and no clause or calling read."""
-    from kazma_core.memory import question_shape
+def _rule_of_4f6886997(question: str, names: set[str]) -> bool:
+    """The rule of 4f6886997, as it was: "they" and "you" forms of saying,
+    either side of the name, and no clause, calling or later subject read."""
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.question_shape import _ASKING_AR, _BETWEEN_AR, _BETWEEN_EN
+    from kazma_core.memory.speakers import _words
 
-    monkeypatch.setattr(question_shape, "_SAID_WORDS", question_shape._SAID_WORDS + " قالو قالوا يقولون")
-    monkeypatch.setattr(question_shape, "_SAID_NAME_FIRST_WORDS", "")
-    monkeypatch.setattr(question_shape, "_CLAUSE_END", re.compile(r"(?!)"))
-    monkeypatch.setattr(question_shape, "_CALLING_AR", "nothing")
-    monkeypatch.setattr(question_shape, "_SAID", None)
+    said = {fold_for_search(w).lower() for w in (
+        "say says said saying tell tells told "
+        "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها حكى حكت يحكي تحكي").split()}
+    words = _words(question)
+
+    def is_name(at: int) -> bool:
+        return 0 <= at < len(words) and words[at] in names
+
+    for i, word in enumerate(words):
+        if word not in said:
+            continue
+        if word.isascii():
+            if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
+                return True
+        elif (is_name(i + 1) or is_name(i - 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR)
+              or (is_name(i - 2) and words[i - 1] in _ASKING_AR)):
+            return True
+    return False
+
+
+def test_negative_control_every_form_either_side_of_the_name_reads_their_words_as_hers():
+    """The rule of 4f6886997 reads every "they"/"you" form and every member
+    spoken to as the member's words; today's reads none."""
+    from kazma_core.memory.question_shape import asks_what_someone_said
+
     arabic = [q for q in [*THEY_OR_YOU, *SPOKEN_TO] if not q.isascii() and "قل مرحبا" not in q]
-    assert all(question_shape.asks_what_someone_said(q, _names()) for q in arabic), arabic
-    assert question_shape.asks_what_someone_said("Omar, say hi to Layla", _names())
+    assert all(_rule_of_4f6886997(q, _names()) for q in arabic), arabic
+    assert _rule_of_4f6886997("Omar, say hi to Layla", _names())
+    assert not any(asks_what_someone_said(q, _names()) for q in [*arabic, "Omar, say hi to Layla"])
 
 
 def test_negative_control_any_word_of_saying_reads_every_question_as_her_words():
