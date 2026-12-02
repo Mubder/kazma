@@ -723,7 +723,14 @@ async def _run_local_subprocess(code_file: Path, tmp_dir: str, timeout: int) -> 
     if sys.platform == "win32":
         subprocess_kwargs["creationflags"] = _CREATE_SUSPENDED
     argv = _sandbox_argv(code_file)
-    not_started = "[Exit code: 125 — the snippet could not be started]"
+    # At Windows' Low integrity level while the owner's switch is on
+    # (security/low_integrity): the snippet's folder is labelled Low, the
+    # workspace must be; refused before anything starts otherwise.
+    from kazma_core.security.low_integrity import low_command
+
+    argv = await asyncio.to_thread(low_command, argv, tool="python_exec", cwd=exec_cwd,
+                                   env=child_env, scratch=[tmp_dir])
+    not_started ="[Exit code: 125 — the snippet could not be started]"
     try:
         proc = await asyncio.create_subprocess_exec(*argv, **subprocess_kwargs)
 

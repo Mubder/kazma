@@ -168,6 +168,12 @@ def system_path_dirs() -> list[str]:
     return out or (os.environ.get("PATH") or "").split(os.pathsep)
 
 
+def tool_home_root() -> Path:
+    """The folder that holds every workspace's tool home (``kazma setup
+    integrity`` labels it Low: security/low_integrity_setup)."""
+    return Path(tempfile.gettempdir()) / "kazma-tool-home"
+
+
 def _tool_home_for(cwd: str) -> Path:
     """The private home a shell child gets for workspace *cwd*.
 
@@ -181,7 +187,7 @@ def _tool_home_for(cwd: str) -> Path:
     """
     resolved = os.path.normcase(os.path.abspath(cwd or "."))
     key = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
-    home = Path(tempfile.gettempdir()) / "kazma-tool-home" / key
+    home = tool_home_root() / key
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     return home
 

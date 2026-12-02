@@ -20,6 +20,9 @@ from the answer the rest of Kazma uses for that property:
 * ``check_audit_logging`` -- the approval registry is on and readable.
 * ``check_permission_escalation`` -- calls in product code that run a shell
   or evaluate code, against the reviewed list below.
+* ``check_tool_integrity`` -- whether Kazma's tools run at Windows' Low
+  integrity level, the folders labelled for them, and a probe that Windows
+  refuses a Low child a write up (:mod:`kazma_core.security.low_integrity`).
 
 Until 2026-10-02 four checks passed on a keyword found anywhere (any YAML
 file mentioning "sandbox", any Python file mentioning "permission",
@@ -229,6 +232,7 @@ class SecurityHardeningRunner:
         "check_secret_file_access",
         "check_searxng_secret",
         "check_windows_file_check",
+        "check_tool_integrity",
     ]
 
     def __init__(self, project_root: str | Path | None = None) -> None:
@@ -769,6 +773,26 @@ class SecurityHardeningRunner:
             recommendation="Nothing to do: Kazma works with Windows' file check and uses signed parts "
                            "where they exist",
         )
+
+    async def check_tool_integrity(self) -> HardeningCheck:
+        """Kazma's tools at Windows' Low integrity level
+        (``kazma_core.security.low_integrity``): the switch, the folders
+        ``kazma setup integrity`` labelled (each must still be Low) and a
+        probe -- a Low child must be refused a write to a planted file at
+        Kazma's level and allowed one in a Low folder. Off is information
+        (the trial's default); on, a lost label or a failed probe is a
+        finding. Elsewhere than Windows it does not apply."""
+        return await asyncio.to_thread(self._tool_integrity)
+
+    def _tool_integrity(self) -> HardeningCheck:
+        from kazma_core.security import low_integrity as li
+
+        state = li.status()
+        result = li.probe() if state.supported else None
+        passed, message, fix = li.report_words(state, result)
+        return HardeningCheck(name="check_tool_integrity", passed=passed,
+                              severity="high" if state.on is not False else "info",
+                              message=message, recommendation=fix)
 
     async def check_secret_file_access(self) -> HardeningCheck:
         """Only Kazma's account can read Kazma's secret files: the restic

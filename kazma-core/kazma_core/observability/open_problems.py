@@ -12,6 +12,8 @@ resolved leaves by itself:
 * unmet install requirements (``install_requirements``);
 * open dependency advisories (``security.advisory_watch``);
 * the outside observer's open incident (``observability.outside_watch``).
+* tools at Low integrity that lost a folder's label or failed the probe
+  (``security.low_integrity``).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -46,7 +48,7 @@ _KEEP_SEEN = 500
 @dataclass
 class Problem:
     id: str
-    source: str  # alert | incident | acquisition | requirements | advisory | observer
+    source: str  # alert | incident | acquisition | requirements | advisory | observer | integrity
     title: str
     detail: str
     since: float | None
@@ -134,10 +136,34 @@ def _observer(language: str) -> list[Problem]:
             for i in open_ones]
 
 
-_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer)
+def _integrity(language: str) -> list[Problem]:
+    """Tools at Low integrity (``security.low_integrity``) while the switch
+    is on: a folder setup labelled that is no longer Low (tools working
+    there are refused), or the last security report's probe that failed."""
+    from kazma_core.security import low_integrity as li
+
+    state = li.status()
+    if not state.supported or state.on is False:
+        return []
+    out: list[Problem] = []
+    if state.on is None or state.unmarked:
+        _passed, detail, _fix = li.report_words(state, None, language)
+        out.append(Problem(_pid("integrity", "labels", *state.unmarked), "integrity",
+                           li.words("integrity.problem.title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    result, at = li.last_probe()
+    if result is not None and not result.passed:
+        out.append(Problem(_pid("integrity", "probe"), "integrity",
+                           li.words("integrity.problem.probe_title", language), result.reason(language),
+                           at, "/settings?tab=system", "critical",
+                           fix="kazma setup integrity --check"))
+    return out
+
+
+_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _integrity)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _integrity)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

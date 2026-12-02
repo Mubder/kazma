@@ -273,6 +273,37 @@ location rule, migration exporter, importer) — the bundle silently left
   alias the check does not resolve, never contacting the network); an MCP tool
   whose path or write the MCP gate does not read as one
   (`mcp/manager._path_arguments`, `_mcp_path_mode`).
+- **The operating system's line: tools at Low integrity**
+  (`kazma_core/security/low_integrity.py`, the owner's trial of 2 Dec 2026;
+  switch `security.tool_integrity`, off by default, a credential-class key the
+  agent and a restore never write). While it is on, every start of code Kazma
+  did not write puts `low_command`'s launcher in front of its command
+  (`security/low_integrity_launch.py`: the base interpreter, `-I -S`, stdlib
+  only, duplicates its token, sets the Low label, `CreateProcessAsUserW` with
+  the three standard handles only, a kill-on-close job, exit code passed on).
+  Windows' no-write-up rule then refuses the child and all it starts every
+  write to the install, the data folder and the interpreter, native code and
+  second interpreters included (the trial: 15 of 15 probes refused with the
+  guard off). A runner starts nothing when a folder its child writes in is not
+  Low or the switch cannot be read (`_LowIntegrityError`, a
+  `RefusedBeforeEffect` and an `OSError`); it never falls back to Medium. The
+  runners are `low_integrity.RUNNERS`; gate `tests/test_low_integrity_gates.py`
+  finds every function that puts the install guard into a child or starts the
+  guarded commands, and requires a runner whose start takes `low_command`'s
+  result, or a declared hand-off (planted controls). `kazma setup integrity`
+  (`security/low_integrity_setup.py`) labels the workspaces and the tool home
+  with `icacls /setintegritylevel (OI)(CI)low` and records them under
+  `security.tool_integrity_folders`; each run's fresh temp folder is labelled
+  as it starts (never the system's temp itself). `folder_refusal` is the one
+  answer for what may be labelled: never inside the install, a store, or a
+  folder holding the install, the data folder, the interpreter, the home or a
+  system folder (a label is inherited downward). On a drive whose root keeps
+  Windows' default ACL the owner lacks WRITE_OWNER: setup grants it on a
+  folder the account owns and the undo removes exactly that entry. The
+  security report (`check_tool_integrity`) and the open problems list say the
+  switch, a recorded folder that lost its label, and a probe (a Low child must
+  be refused a planted file and allowed a Low folder). Gate and behaviour:
+  `tests/test_low_integrity.py` (real Low children on Windows; the POSIX no-op).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and
   the operator's card remain the control); per-tenant isolation of a store

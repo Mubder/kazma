@@ -195,6 +195,13 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("self_improvement.pending_evolution", RUNTIME, "Soul changes waiting for review"),
     # ── Credentials: not in a backup, never restored ──────────────────────
     KeyRule("security.", CREDENTIAL, "the sign-in secret and the disclosure key"),
+    KeyRule("security.tool_integrity", CREDENTIAL,
+            "whether tools run at Windows' Low integrity level (security.low_integrity): a "
+            "restore never changes it -- an older backup must not let tools write Kazma's "
+            "install again, nor turn it on where no folder is labelled"),
+    KeyRule("security.tool_integrity_folders", CREDENTIAL,
+            "the folders `kazma setup integrity` labelled Low: true of this machine's files "
+            "only, so never restored onto another"),
     KeyRule("security.execution.document_worker_isolation", CREDENTIAL,
             "where untrusted documents run (process or container): part of the execution "
             "policy, which a restore never changes -- an older backup must not move "

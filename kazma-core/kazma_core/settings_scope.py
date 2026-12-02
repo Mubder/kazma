@@ -150,6 +150,9 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("runs.", INSTALL, "the run supervisor's automatic first steps"),
     _ScopeRule("safety.", INSTALL, "approval and safety settings"),
     _ScopeRule("security.", INSTALL, "the sign-in secret, the disclosure key, the execution policy"),
+    _ScopeRule("security.tool_integrity", INSTALL,
+               "whether this machine's tools run at Windows' Low integrity level, and the folders "
+               "labelled for them (security.low_integrity): the machine's, one for the install"),
     _ScopeRule("shortcuts", INSTALL, "keyboard shortcuts (one for the install)"),
     _ScopeRule("skills.", INSTALL, "skills switched on or off"),
     _ScopeRule("storage.", INSTALL, "where the stores live"),

@@ -662,6 +662,14 @@ def register_system_tools(registry: Any) -> None:
 
                 args = shell_git_argv(args)
 
+            # At Windows' Low integrity level while the owner's switch is on
+            # (security/low_integrity): refused before anything starts when
+            # the workspace or the tool home is not labelled Low.
+            from kazma_core.security.low_integrity import low_command
+
+            args = await asyncio.to_thread(low_command, args, tool="shell_exec", cwd=cwd_s,
+                                           env=child_env)
+
             # pytest imports the workspace's tests and mypy its plugins: code
             # the model may have written. Their interpreter installs the
             # install guard at its start (a write into the install, a process

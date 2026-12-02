@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## Kazma's tools at Windows' Low integrity level: a trial, off by default (2026-12-02)
+
+- New switch `security.tool_integrity` (off). On Windows, with it on, every
+  process that runs code Kazma did not write starts at Low integrity:
+  `python_exec` on this machine, Kazma's pytest runs (`run_unit_tests`, the
+  patch set's run, the skill certifier) and every `shell_exec` child. Windows
+  then refuses them every write to Kazma's install, its data and its Python,
+  native code, child processes and second interpreters included. Its
+  launcher duplicates the server's token, sets the Low label and starts the
+  program with `CreateProcessAsUserW`: no account, no password, no
+  elevation. A tool whose folder is not labelled Low refuses to start; it
+  never runs at Kazma's own level instead.
+- `kazma setup integrity` labels the workspace folders and the tool home Low
+  (`--on` turns the switch on after a probe, `--check`, `--undo`). It never
+  labels a folder inside the install or one holding it, the data folder or
+  the interpreter. On a drive that gives the account Modify only, it gives
+  the account the right to label its own folder first; the undo removes it.
+- The security report (`check_tool_integrity`) and the open problems list
+  say the switch, a folder that lost its label, and a probe that Windows
+  refuses a Low child a write to a planted file.
+- The trial on a separate copy (Python 3.14, the in-process guard off):
+  15 of 15 attempts to write the install, its top level, the interpreter's
+  `Lib`, by `open`, `_winapi`, `ctypes`, a subinterpreter, pytest, git and
+  uv, refused by Windows; numpy, pandas, a project's tests with a Python
+  child, git commit, `uv pip install` into a workspace venv, ruff and npm
+  (`--ignore-scripts`) all worked at Low, as they did at Medium.
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
