@@ -110,6 +110,7 @@ _ALWAYS_HITL_FALLBACK: frozenset[str] = frozenset({
     "vault_retrieve",
     "vault_store",
     "vault_delete",
+    "memory_forget_mentions",
 })
 
 

@@ -35,6 +35,8 @@ NOT_PUBLIC = {
     "vault_retrieve": "puts a stored secret into the model's context; nothing is published",
     "vault_store": "writes a secret into the local vault; nothing is published",
     "vault_delete": "removes a secret from the local vault; nothing is published",
+    "memory_forget_mentions": "forgets the memories that hold some words, for good; "
+    "nothing is published",
 }
 
 
