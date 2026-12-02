@@ -162,7 +162,7 @@ def _check_sqlite(
         return
     try:
         from kazma_core.db.sqlite_session import connect_read_only
-        conn = connect_read_only(target)
+        conn = connect_read_only(target, snapshot=True)
         try:
             row = conn.execute("PRAGMA integrity_check").fetchone()
             verdict = (row[0] if row else "") or ""
@@ -221,7 +221,7 @@ def _check_forget_journal(scratch: Path, res: DrillResult) -> None:
 
         seqs = journaled_seqs()
         from kazma_core.db.sqlite_session import connect_read_only
-        conn = connect_read_only(state)
+        conn = connect_read_only(state, snapshot=True)
         try:
             try:
                 applied = {int(r[0]) for r in conn.execute("SELECT seq FROM memory_forget_applied")}
@@ -318,7 +318,7 @@ def _check_vault_opens(backup: Path, res: DrillResult) -> None:
         # back empty, which is indistinguishable from a vault that holds
         # nothing — so a stale key read as "no secrets stored" and PASSED.
         # Caught by the test for exactly that case.
-        con = connect_read_only(copy)
+        con = connect_read_only(copy, snapshot=True)
         try:
             rows = con.execute("SELECT count(*) FROM secrets").fetchone()[0]
         finally:

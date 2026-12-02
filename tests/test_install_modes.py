@@ -315,7 +315,7 @@ class _Profiles:
             # Built as the module under test builds it: a parent without
             # ``running`` plans the download visibly, not on a TypeError.
             named = {f.name for f in dataclasses.fields(self._ep.ChosenBefore)}
-            extra = {"running": self.remote} if "running" in named else {}
+            extra = {k: v for k, v in (("running", self.remote), ("remote", True)) if k in named}
             return self._ep.ChosenBefore("", "", "setting", **extra)
         if not self.kept:
             return None

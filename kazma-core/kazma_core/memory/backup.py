@@ -220,8 +220,9 @@ def _is_memory_backup(path: Path) -> bool:
     import sqlite3
 
     try:
-        uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
-        conn = sqlite3.connect(uri, uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        conn = connect_read_only(path, snapshot=True)  # a backup file: no one writes it
     except (OSError, ValueError, sqlite3.Error):
         return False
     try:

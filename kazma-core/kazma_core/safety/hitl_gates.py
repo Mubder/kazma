@@ -1125,7 +1125,9 @@ def recorded_decision_count() -> int:
         path = Path(_db_path())
         if not path.is_file():
             raise FileNotFoundError(path.name)
-        conn = sqlite3.connect(path.resolve().as_uri() + "?immutable=1", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        conn = connect_read_only(path)  # the live registry: never immutable, never created
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute("SELECT COUNT(*) FROM hitl_gates WHERE decision != ''").fetchone()

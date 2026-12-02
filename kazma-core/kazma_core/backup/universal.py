@@ -844,7 +844,7 @@ def _table_count(db: Path) -> int | None:
     """
     try:
         from kazma_core.db.sqlite_session import connect_read_only
-        conn = connect_read_only(db, live=True)  # the live source, at the moment of its copy
+        conn = connect_read_only(db)  # the live source, at the moment of its copy
         try:
             return int(
                 conn.execute(

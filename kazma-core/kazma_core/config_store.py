@@ -1352,19 +1352,17 @@ class ConfigStore(_ChangeNotices):
             return
         with self._lock:
             if self._read_only_open:
-                # immutable=1 does not create the file, a journal, or -wal/-shm.
-                # mode=ro on a WAL database still creates those sidecars.
+                # The shared reader: the file is never created or changed. It
+                # reads the live settings (the server writes them meanwhile),
+                # so plain mode=ro, never immutable (the 7845d0254 review).
                 if not self._db_path.is_file():
                     raise FileNotFoundError(self._db_path.name)
+                from kazma_core.db.sqlite_session import connect_read_only
+
                 # Same kept holder as _get_conn. Autocommit here too: the
                 # write-lock gate judges every open of self._conn, and a
                 # default-mode reopen makes every ordinary write look unguarded.
-                self._conn = sqlite3.connect(
-                    self._db_path.resolve().as_uri() + "?immutable=1",
-                    uri=True,
-                    check_same_thread=False,
-                    isolation_level=None,
-                )
+                self._conn = connect_read_only(self._db_path, check_same_thread=False, isolation_level=None)
                 self._conn.row_factory = sqlite3.Row
                 return
             self._get_conn()

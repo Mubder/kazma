@@ -626,7 +626,7 @@ class KnowledgeStore:
             return
         try:
             from kazma_core.db.sqlite_session import connect_read_only
-            probe = connect_read_only(legacy, live=True)
+            probe = connect_read_only(legacy)
         except sqlite3.Error:
             return
         try:

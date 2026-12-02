@@ -2960,7 +2960,7 @@ def _export_chunks(tid: str, now: Any) -> Iterator[bytes]:
     ops_path = memory_ops_db()
     if os.path.exists(ops_path):
         from kazma_core.db.sqlite_session import connect_read_only
-        conns["ops"] = connect_read_only(ops_path, live=True, check_same_thread=False, timeout=30)
+        conns["ops"] = connect_read_only(ops_path, check_same_thread=False, timeout=30)
         conns["ops"].row_factory = sqlite3.Row
     try:
         head = {"exported_at": now.isoformat(), "tenant": tid, "not_included": not_included}

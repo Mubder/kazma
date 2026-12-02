@@ -281,7 +281,7 @@ def _existing(ids: list[str], tenant_id: str) -> set[str]:
     if not db.exists() or not ids:
         return set()
     from kazma_core.db.sqlite_session import connect_read_only
-    conn = connect_read_only(db, live=True, timeout=10)
+    conn = connect_read_only(db, timeout=10)
     try:
         held: set[str] = set()
         for start in range(0, len(ids), 500):

@@ -305,7 +305,7 @@ def journaled_seqs() -> list[int]:
     if not os.path.exists(path):
         return []
     from kazma_core.db.sqlite_session import connect_read_only
-    conn = connect_read_only(path, live=True)
+    conn = connect_read_only(path)
     try:
         return [int(r[0]) for r in conn.execute("SELECT seq FROM forget_journal ORDER BY seq")]
     except sqlite3.OperationalError as exc:
@@ -513,7 +513,7 @@ def health(memory_db: str | None = None) -> dict[str, Any]:
         return out
     now = time.time()
     from kazma_core.db.sqlite_session import connect_read_only
-    jconn = connect_read_only(path, live=True)
+    jconn = connect_read_only(path)
     try:
         rows = jconn.execute("SELECT seq, at, kind FROM forget_journal ORDER BY seq").fetchall()
         remote = jconn.execute("SELECT COUNT(*), MIN(added_at) FROM forget_remote_pending").fetchone()
@@ -531,7 +531,7 @@ def health(memory_db: str | None = None) -> dict[str, Any]:
     applied: set[int] = set()
     if os.path.exists(mpath):
         from kazma_core.db.sqlite_session import connect_read_only
-        mconn = connect_read_only(mpath, live=True)
+        mconn = connect_read_only(mpath)
         try:
             applied = {int(r[0]) for r in mconn.execute("SELECT seq FROM memory_forget_applied")}
         except sqlite3.OperationalError as exc:

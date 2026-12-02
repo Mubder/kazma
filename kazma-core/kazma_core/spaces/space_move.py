@@ -1215,7 +1215,7 @@ def _read_only(path: Path) -> sqlite3.Connection:
     schema alone, in memory."""
     if path.is_file():
         from kazma_core.db.sqlite_session import connect_read_only
-        return connect_read_only(path, live=True)
+        return connect_read_only(path)
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     _checkpoint_schema(conn)
     return conn
@@ -1380,7 +1380,7 @@ def _emptied_here(space: str) -> bool:
         return False
     try:
         from kazma_core.db.sqlite_session import connect_read_only
-        with closing(connect_read_only(own, live=True)) as conn:
+        with closing(connect_read_only(own)) as conn:
             return not any(conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone()
                            for table, _virtual in space_data._tables(conn))
     except sqlite3.Error:

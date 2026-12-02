@@ -264,6 +264,23 @@ class ChosenBefore:
     #: The model the install runs, local or remote: what the install names
     #: when it keeps it (a remote one has no profile and no local model).
     running: str = ""
+    #: A remote embedder: True, with the host it is sent to (``""`` unknown).
+    remote: bool = False
+    remote_host: str = ""
+
+    def named(self, lang: str) -> str:
+        """The model kept, as said in *lang* (``"en"`` / ``"ar"``): the
+        profile's name, or the model, with where it runs when remote (built
+        per language: the ea9bc5f1b review found English inside the Arabic
+        sentence)."""
+        if self.profile:
+            return NAMES[self.profile][lang]
+        model = self.running or self.model
+        if not self.remote:
+            return model
+        if lang == "ar":
+            return f"{model} على {self.remote_host} (عن بُعد)" if self.remote_host else f"{model} (عن بُعد)"
+        return f"{model} at {self.remote_host} (remote)" if self.remote_host else f"{model} (remote)"
 
 
 #: The environment variables that choose the embedder (``embedder.
@@ -285,9 +302,16 @@ def _dim_used(value: Any, where: str) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
-        logger.warning("[embedding_profiles] %s's embedding size %r is not a whole number; the embedder "
-                       "runs %d", where, str(value)[:40], DEFAULT_DIM)
+        said = (where, str(value)[:40])
+        if said not in _SIZES_SAID:  # once per value: the page asks on every load (§58)
+            _SIZES_SAID.add(said)
+            logger.warning("[embedding_profiles] %s's embedding size %r is not a whole number; the embedder "
+                           "runs %d", where, said[1], DEFAULT_DIM)
         return DEFAULT_DIM
+
+
+#: The unreadable sizes already said in a WARNING (``where``, value).
+_SIZES_SAID: set[tuple[str, str]] = set()
 
 
 def _local_provider(value: Any) -> bool:
@@ -357,22 +381,21 @@ def chosen_before() -> ChosenBefore | None:
         return None
     running = {"provider": "local" if local else "remote", "model": plan["model"], "dim": plan["dim"]}
     return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why,
-                        running=str(plan["model"]) if local else _remote_name(plan))
+                        running=str(plan["model"]), remote=not local,
+                        remote_host="" if local else _remote_host(plan))
 
 
-def _remote_name(plan: Mapping[str, Any]) -> str:
-    """A remote embedder as the install names it: the model and the host it
-    is sent to, so a remote default (``BAAI/bge-m3`` with no model given)
-    never reads as the local model (the ea9bc5f1b review). Only the host:
-    a base URL may carry a path or a key."""
+def _remote_host(plan: Mapping[str, Any]) -> str:
+    """The host a remote embedder is sent to, so a remote default
+    (``BAAI/bge-m3`` with no model given) never reads as the local model
+    (the ea9bc5f1b review). Only the host: a base URL may carry a path or a
+    key."""
     from urllib.parse import urlsplit
 
     try:
-        host = urlsplit(str(plan.get("base_url") or "")).hostname or ""
+        return urlsplit(str(plan.get("base_url") or "")).hostname or ""
     except ValueError:
-        host = ""
-    model = str(plan.get("model") or "")
-    return f"{model} at {host} (remote)" if host else f"{model} (remote)"
+        return ""
 
 
 def _yaml_names_its_own() -> bool:

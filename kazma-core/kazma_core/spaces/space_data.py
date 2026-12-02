@@ -318,7 +318,7 @@ def _context(space: str, stores: list[tuple[str, Path]]) -> _Context:
     for name, path in stores:
         for key, table, sql in by_store.get(name, []):
             from kazma_core.db.sqlite_session import connect_read_only
-            with closing(connect_read_only(path, live=True)) as conn:
+            with closing(connect_read_only(path)) as conn:
                 ctx.ids[key].extend(_select(conn, table, sql, (space,)))
     return ctx
 
@@ -363,7 +363,7 @@ def _walk(space: str, earlier: _Context | None = None) -> tuple[_Context, list[_
     found: list[_Found] = []
     for name, path in stores:
         from kazma_core.db.sqlite_session import connect_read_only
-        with closing(connect_read_only(path, live=True)) as conn:
+        with closing(connect_read_only(path)) as conn:
             for table, virtual in _tables(conn):
                 rule = _table_rule(name, table, _columns(conn, table), virtual_fts=virtual)
                 if rule is None:
@@ -465,7 +465,7 @@ def _vault_rows(space: str) -> list[tuple[str, str | None]]:
     for prefix in prefixes:
         params += [len(prefix), prefix]
     from kazma_core.db.sqlite_session import connect_read_only
-    with closing(connect_read_only(path, live=True)) as conn:
+    with closing(connect_read_only(path)) as conn:
         return [(str(name), tenant) for name, tenant in conn.execute(
             f"SELECT name, tenant_id FROM secrets WHERE tenant_id = ? OR {named}",  # nosec B608 - only ? placeholders are joined into the statement
             params)]
@@ -479,7 +479,7 @@ def _vault_keys(space: str) -> int:
     if not path.is_file():
         return 0
     from kazma_core.db.sqlite_session import connect_read_only
-    with closing(connect_read_only(path, live=True)) as conn:
+    with closing(connect_read_only(path)) as conn:
         try:
             return int(conn.execute(
                 "SELECT COUNT(*) FROM space_keys WHERE space_id = ?", (space,)).fetchone()[0])
@@ -496,7 +496,7 @@ def _workspace_rows(space: str) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     from kazma_core.db.sqlite_session import connect_read_only
-    with closing(connect_read_only(path, live=True)) as conn:
+    with closing(connect_read_only(path)) as conn:
         conn.row_factory = sqlite3.Row
         if "space_id" not in _columns(conn, "workspaces"):
             return []
@@ -609,7 +609,7 @@ def _jsonable(value: Any) -> Any:
 
 def _rows(item: _Found, ctx: _Context) -> Iterator[dict[str, Any]]:
     from kazma_core.db.sqlite_session import connect_read_only
-    with closing(connect_read_only(item.path, live=True)) as conn:
+    with closing(connect_read_only(item.path)) as conn:
         conn.row_factory = sqlite3.Row
         for clause, params in _where(item.rule, ctx):
             for row in conn.execute(f'SELECT * FROM "{item.table}" WHERE {clause}', params):

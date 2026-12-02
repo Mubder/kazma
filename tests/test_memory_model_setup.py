@@ -534,10 +534,14 @@ def _wal_db(path: Path) -> None:
 
 
 @pytest.mark.parametrize("read", ["embedded_rows", "rebuild_counts", "embedding_version_counts"])
-def test_the_memory_reads_leave_nothing_beside_the_database(tmp_path, monkeypatch, read):
+def test_the_memory_reads_go_through_the_shared_reader_and_change_nothing(tmp_path, monkeypatch, read):
     """The counts run while the server is up: they open the database through
-    the shared reader, which leaves no -wal/-shm beside a database that had
-    none (mode=ro made them: the 36be7d968 review)."""
+    the shared reader (the 36be7d968 review), which reads it live (the
+    7845d0254 review: an immutable read tears under a per-call writer) and
+    never changes the file itself."""
+    import hashlib
+
+    from kazma_core.db import sqlite_session
     from kazma_core import paths
     from kazma_core.memory import reembed
 
@@ -545,12 +549,16 @@ def test_the_memory_reads_leave_nothing_beside_the_database(tmp_path, monkeypatc
     folder.mkdir()
     db = folder / "memory.db"
     _wal_db(db)
-    assert sorted(p.name for p in folder.iterdir()) == ["memory.db"]
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
     monkeypatch.setattr(paths, "primary_memory_db", lambda: str(db))
+    opened: list[str] = []
+    real = sqlite_session.connect_read_only
+    monkeypatch.setattr(sqlite_session, "connect_read_only",
+                        lambda path, **kw: (opened.append(str(path)), real(path, **kw))[1])
     args = ("m", 2) if read == "rebuild_counts" else ()
     result = getattr(reembed, read)(*args)
-    assert result is not None
-    assert sorted(p.name for p in folder.iterdir()) == ["memory.db"]
+    assert result is not None and opened == [str(db)]
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
 
 
 # -- the 947b806b0 review ----------------------------------------------------------------------------
@@ -570,7 +578,7 @@ _REMOTE = {"KAZMA_EMBED_PROVIDER": "openai-compatible", "KAZMA_EMBED_BASE_URL": 
      "text-embedding-3-small at api.openai.com (remote)"),
     ({"KAZMA_EMBED_FLEET": "yes", "VOYAGE_API_KEY": "demo-voyage-key-for-tests"}, "", "",
      "voyage-3 at api.voyageai.com (remote)"),
-    ({"KAZMA_EMBED_MODEL": LIGHT, "KAZMA_EMBED_DIM": "384"}, "light", LIGHT, LIGHT),
+    ({"KAZMA_EMBED_MODEL": LIGHT, "KAZMA_EMBED_DIM": "384"}, "light", LIGHT, ep.NAMES["light"]["en"]),
     ({"KAZMA_VECTOR_MODEL": "intfloat/multilingual-e5-large"}, "", "intfloat/multilingual-e5-large",
      "intfloat/multilingual-e5-large"),
     ({"KAZMA_EMBED_DIM": "768"}, "", "BAAI/bge-m3", "BAAI/bge-m3"),
@@ -579,8 +587,8 @@ def test_each_embedder_variable_counts_as_chosen(stand_in, monkeypatch, variable
     for name, value in variables.items():
         monkeypatch.setenv(name, value)
     got = ep.chosen_before()
-    assert got is not None and (got.profile, got.model, got.why, got.running) == (profile, model, "variable",
-                                                                                   running), got
+    assert got is not None and (got.profile, got.model, got.why, got.named("en")) == (profile, model, "variable",
+                                                                                        running), got
 
 
 @pytest.mark.parametrize("variables", [
@@ -666,12 +674,15 @@ def test_control_the_old_step_downloaded_bge_m3_for_a_remote_embedder(monkeypatc
 
 
 def test_a_remote_embedder_kept_is_named_with_its_reason_in_both_languages():
-    before = ep.ChosenBefore("", "", "file", running="nvidia/nv-embed-v1")
+    before = ep.ChosenBefore("", "", "file", running="nvidia/nv-embed-v1", remote=True,
+                             remote_host="embed.example.invalid")
     choice, said, asked, _ = _choose(requested="light", before=before)
     assert not choice.needs_writing and asked == []
     en = next(line for line in said if line.startswith("Kazma's memory model stays"))
-    assert "stays nvidia/nv-embed-v1 (named in kazma.yaml)" in en, en
-    assert any("nvidia/nv-embed-v1" in line and "مذكور في kazma.yaml" in line for line in said), said
+    assert "stays nvidia/nv-embed-v1 at embed.example.invalid (remote) (named in kazma.yaml)" in en, en
+    ar = next(line for line in said if line.startswith("يبقى"))
+    assert "nvidia/nv-embed-v1 على embed.example.invalid (عن بُعد)" in ar and "مذكور في kazma.yaml" in ar, ar
+    assert " at " not in ar and "(remote)" not in ar, ar  # the name is built in the sentence's language
 
 
 @pytest.mark.parametrize("why", ["setting", "variable", "file", "memories"])
@@ -728,9 +739,9 @@ def test_settings_that_cannot_be_read_download_no_model(box, capsys):  # noqa: F
 
 def test_an_unread_earlier_choice_is_said_in_both_languages():
     choice, said, _asked, _ = _choose([""], before=RuntimeError("store away"))
-    assert choice.unread and not choice.needs_writing
-    assert any("could not be read" in line for line in said)
     assert any("تعذّرت قراءة نموذج ذاكرة كاظمه" in line for line in said), said
+    assert any("could not be read" in line for line in said)
+    assert choice.unread and not choice.needs_writing
 
 
 def test_a_remote_embedder_saved_in_settings_without_a_model_is_a_setting(stand_in, monkeypatch):
@@ -744,4 +755,18 @@ def test_a_remote_embedder_saved_in_settings_without_a_model_is_a_setting(stand_
     monkeypatch.setenv("KAZMA_EMBED_API_KEY", "demo-embed-key-for-tests")
     got = ep.chosen_before()
     assert got is not None and got.why == "setting" and got.model == "", got
-    assert got.running == "BAAI/bge-m3 at embed.example.invalid (remote)"
+    assert got.named("en") == "BAAI/bge-m3 at embed.example.invalid (remote)"
+    assert got.named("ar") == "BAAI/bge-m3 على embed.example.invalid (عن بُعد)"
+
+
+def test_an_unreadable_size_is_said_once_per_value(caplog):
+    """The page reads the embedder settings on every load: a WARNING each
+    time is noise (§58)."""
+    import logging
+
+    ep._SIZES_SAID.discard(("kazma.yaml", "a-size-only-this-test-uses"))
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.embedding_profiles"):
+        for _ in range(3):
+            assert ep._dim_used("a-size-only-this-test-uses", "kazma.yaml") == ep.DEFAULT_DIM
+    said = [r for r in caplog.records if "a-size-only-this-test-uses" in r.getMessage()]
+    assert len(said) == 1

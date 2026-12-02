@@ -443,7 +443,7 @@ def thread_spaces() -> dict[str, str]:
     if not path.is_file():
         raise FileNotFoundError("the thread record store is not there")
     from kazma_core.db.sqlite_session import connect_read_only
-    conn = connect_read_only(path, live=True)
+    conn = connect_read_only(path)
     try:
         rows = conn.execute("SELECT thread_id, space_id FROM thread_scopes").fetchall()
     finally:

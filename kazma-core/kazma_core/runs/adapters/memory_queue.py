@@ -73,7 +73,7 @@ class _MemoryQueueAdapter:
         if not os.path.exists(path):
             return []
         from kazma_core.db.sqlite_session import connect_read_only
-        conn = connect_read_only(path, live=True, check_same_thread=False)
+        conn = connect_read_only(path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute(

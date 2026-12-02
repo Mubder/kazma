@@ -109,9 +109,9 @@ def reset_rebuild_status() -> None:
 
 def _read_only(db: str) -> sqlite3.Connection:
     """The memory database opened for reading while the server may write it:
-    the shared opener (``sqlite_session.connect_read_only``), which never
-    leaves a ``-wal``/``-shm`` beside a database that had none, as
-    ``mode=ro`` did (the 36be7d968 review)."""
+    the shared opener (``sqlite_session.connect_read_only``, the 36be7d968
+    review), read live so a writer's checkpoint never tears the count (the
+    7845d0254 review)."""
     from kazma_core.db.sqlite_session import connect_read_only
 
     return connect_read_only(db)
