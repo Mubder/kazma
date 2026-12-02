@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Spaces switch-on: the owner's GitHub token is one value, and a fresh install sends no plain copy (2026-12-02)
+
+- The owner's GitHub sign-in (and X account) could sit in two vault rows,
+  one with no tenant and one under the owner's space, with different
+  tokens: live's web requests used a July token while work with no tenant
+  used a September one. The switch-on check "one value per secret" refuses
+  that. Now a save of either copy gives the other the same value at once,
+  and a disconnect removes both. Once Spaces is on, this holds for every
+  secret of the owner's space, so saving a token after the switch no longer
+  splits what `kazma spaces migrate` settled and refuses the next person.
+  Other secrets with Spaces off keep a copy per tenant, as before. Copies
+  already split are settled by `kazma spaces migrate`.
+- `kazma.yaml` ships the offsite backup switched on with no provider and no
+  remote, so nothing leaves the machine. The switch-on check "copies that
+  leave the machine are encrypted" read the switch alone and refused every
+  fresh install, and the cloud profile said a backup copy left the machine.
+  A plain copy now counts only when it has somewhere to go.
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last

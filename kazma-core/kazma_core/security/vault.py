@@ -324,6 +324,51 @@ def _enforced() -> bool:
     return spaces_enforced()
 
 
+class _NoTwin:
+    """:func:`_owners_twin`'s answer for a row that has no twin."""
+
+
+_NO_TWIN = _NoTwin()
+
+
+def _owners_twin(name: str, tenant_id: str | None) -> str | None | _NoTwin:
+    """The other copy of the owner's secret *name* when the row
+    (*name*, *tenant_id*) is one of the two the owner can hold and the two
+    are one secret, else :data:`_NO_TWIN`.
+
+    A secret whose name carries no space and is not the install's
+    (:data:`INSTALL_SCOPED_SECRETS`, kept as one value already) can be held
+    by the owner in two rows: the one with no tenant, written before Spaces
+    or by work that bound none, and the one under the owner's space,
+    ``default``, written in a request. Which one a reader gets depends on
+    whether it has a tenant: live held the GitHub sign-in as a September
+    token in one and a July token in the other, web requests reading July
+    (the S1-17c review, 2026-11-21). So a write of either gives the other,
+    when it is there, the same value, and a delete of either removes both
+    (:meth:`SecretVault.store`, :meth:`SecretVault.delete`): one value per
+    secret, the switch-on precondition ``vault_copies``. No reader changes
+    which row it reads, and no copy is made.
+
+    * Once Spaces is enforced, every such name: both rows are the owner's
+      space's (N19, ``_scopes_to_read``), and an owner's save in a request
+      wrote ``default`` alone, so the copies ``kazma spaces migrate``
+      settled split again and the next person was refused.
+    * While it is not, the owner's connected accounts only (the GitHub
+      sign-in and the X account, :data:`_SPACE_ACCOUNT_SETTINGS`): one
+      account, one token. Any other name keeps a copy per tenant, as before.
+    """
+    if is_install_scoped_secret(name) or secret_scope(name)[1] is not None:
+        return _NO_TWIN
+    if not _enforced() and not name.startswith(_SPACE_ACCOUNT_SETTINGS):
+        return _NO_TWIN
+    owner = _owner_space()
+    if tenant_id is None:
+        return owner
+    if tenant_id == owner:
+        return None
+    return _NO_TWIN
+
+
 def _owner_space() -> str:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
@@ -1005,6 +1050,7 @@ class SecretVault:
             tid = self._tenant_filter(tenant_id)
         now = datetime.now(UTC).isoformat()
         sid = _secrets.token_hex(16)
+        twin = _owners_twin(name, tid)
 
         with self._lock:
             meta = self._stamped_metadata(name, metadata, tid)
@@ -1024,13 +1070,44 @@ class SecretVault:
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (sid, name, ct, nonce, category, meta, tid, now, now, key_id),
                 )
+                twin_given = twin is not _NO_TWIN and self._give_twin(name, value, twin, now)
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
                 self._space_keys.clear()  # a key made in the step is gone
                 raise
         logger.info("[Vault] Stored secret '%s' (category=%s, tenant=%s)", name, category, tid or "global")
+        if twin_given:
+            logger.info("[Vault] '%s': the owner's other copy (%s) now holds the value written: one value per "
+                        "secret (Spaces S1-33)", name, twin or "global")
         return sid
+
+    def _give_twin(self, name: str, value: str, twin: str | None, now: str) -> bool:
+        """Give the owner's other copy of *name* (the row under *twin*,
+        :func:`_owners_twin`) *value*, when it holds another one. A copy that
+        is not there is not made. Its row, category and record of who stored
+        it stay; it is sealed as every owner's row is, with the install's
+        vault key. True when it changed. Caller holds the lock and the open
+        transaction of the write."""
+        from cryptography.exceptions import InvalidTag
+
+        rows = self._conn.execute(
+            "SELECT id, name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE name = ? AND "
+            "COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__') ORDER BY rowid",
+            (name, twin)).fetchall()
+        stale = []
+        for row in rows:
+            try:
+                if self._open_row(row) == value:
+                    continue
+            except (InvalidTag, ValueError):  # a copy that does not open takes the value too
+                pass
+            stale.append(row)
+        if not stale:
+            return False
+        self._reseal("", stale, None, value=value)
+        self._conn.executemany("UPDATE secrets SET updated_at = ? WHERE id = ?", [(now, r["id"]) for r in stale])
+        return True
 
     def _stamped_metadata(self, name: str, metadata: dict[str, Any] | None, tenant: str | None) -> str:
         """*metadata* as stored, with who stored a space's secret
@@ -1809,15 +1886,20 @@ class SecretVault:
                 )
             return cur.rowcount > 0
         tid = self._tenant_filter(tenant_id)
+        # The owner's two copies are one secret (:func:`_owners_twin`): a
+        # delete of one left the other to the readers of its scope.
+        twin = _owners_twin(name, tid)
+        scopes = [tid] if twin is _NO_TWIN else [tid, twin]
         with self._lock:
+            marks = ",".join("?" for _ in scopes)
             cur = self._conn.execute(
-                """DELETE FROM secrets
-                   WHERE name = ? AND COALESCE(tenant_id, '__global__') = COALESCE(?, '__global__')""",
-                (name, tid),
+                f"DELETE FROM secrets WHERE name = ? AND COALESCE(tenant_id, '__global__') IN ({marks})",  # noqa: S608 -- placeholders only
+                (name, *[s if s is not None else "__global__" for s in scopes]),
             )
         deleted = cur.rowcount > 0
         if deleted:
-            logger.info("[Vault] Deleted secret '%s' (tenant=%s)", name, tid or "global")
+            logger.info("[Vault] Deleted secret '%s' (tenant=%s, %d row(s))", name,
+                        " and ".join(s or "global" for s in scopes), cur.rowcount)
         return deleted
 
     def erase_space(self, space_id: str) -> int:

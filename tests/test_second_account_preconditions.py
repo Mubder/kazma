@@ -97,9 +97,13 @@ def _old_fallback() -> str:
 
 def _plant_two_rows(vault: SecretVault, name: str = GITHUB) -> None:
     """The live shape: a global row and an older ``default`` one that
-    disagree (written before Spaces is on, as live's were)."""
-    vault.store(name, "the-july-token", tenant_id="default")
-    vault.store(name, "the-september-token")
+    disagree (written before Spaces is on, as live's were, by the vault of
+    before: a write now gives the owner's other copy its value)."""
+    from unittest import mock
+
+    with mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN):
+        vault.store(name, "the-july-token", tenant_id="default")
+        vault.store(name, "the-september-token")
     vault._conn.execute(
         "UPDATE secrets SET updated_at = '2026-07-28T00:00:00+00:00' WHERE tenant_id = 'default'")
     vault._conn.execute(

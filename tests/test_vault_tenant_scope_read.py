@@ -148,10 +148,17 @@ def test_ambient_tenant_still_wins_over_another_tenants_row(vault, as_tenant):
 
 def test_global_row_still_wins_over_a_tenant_row(vault, as_tenant):
     """The new path is a last resort, reached only when global has nothing."""
-    vault.store(NAME, "global-key", tenant_id=None)
-    as_tenant("default")
-    vault.store(NAME, "tenant-key")
-    as_tenant(None)
+    from unittest import mock
+
+    from kazma_core.security import vault as vault_mod
+
+    # Two copies that disagree, as the vault of before wrote them (a write
+    # now gives the owner's other copy of an account's secret its value).
+    with mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN):
+        vault.store(NAME, "global-key", tenant_id=None)
+        as_tenant("default")
+        vault.store(NAME, "tenant-key")
+        as_tenant(None)
 
     assert vault.retrieve(NAME) == "global-key"
 

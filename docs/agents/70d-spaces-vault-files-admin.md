@@ -1,6 +1,7 @@
 <!-- AGENTS.md, piece 70d-spaces-vault-files-admin. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
 - **The vault has a space scope (S1-18, 2026-11-19).** Guards act only
-  where Spaces is enforced; not enforced, the vault is exactly as before.
+  where Spaces is enforced; not enforced, the vault is exactly as before,
+  but for the owner's two copies of a connected account (below).
   - `security.vault.secret_scope(name)` is the one answer to whose a name
     is: the install's (`INSTALL_SCOPED_SECRETS`, which stays; the offsite
     backup's passwords; every `cfg:` settings secret that is not a space's
@@ -30,6 +31,23 @@
     (`SecretVault.for_space(id)` is the declared way).
   - A new vault name read by the install's own work with no space bound goes
     on the install list, or it reads None once enforced.
+  - **The owner's two copies are one value** (`vault._owners_twin`,
+    2026-12-02). The owner can hold a name in the row with no tenant and the
+    row under `default`; which one a reader gets depends on whether it has a
+    tenant (live: the GitHub sign-in as a September and a July token, web
+    requests reading July). A write of either gives the other, when it is
+    there, the same value in the same transaction (`_give_twin`), and a
+    delete of either removes both; no copy is made, no reader changes which
+    row it reads, another tenant's or space's row is never touched. Spaces
+    on: every name of the owner's space (an owner's save after the switch
+    wrote `default` alone and split what the move settled). Spaces off: the
+    owner's connected accounts only (`_SPACE_ACCOUNT_SETTINGS`, GitHub and
+    X); any other name keeps a copy per tenant, as before. **Every method
+    that writes a row of `secrets` is declared with why the copies stay
+    one** (`tests/test_owner_secret_one_value.py`, a planted writer as its
+    control; the vault of before as each behaviour's control). A test that
+    needs the old split plants it with that rule (`_owners_twin` patched to
+    `_NO_TWIN`): the data an install already holds.
   - Gates: `tests/test_vault_space_scope.py` (the old read as each control),
     `tests/_vault_space_cases.py`.
 - **A space's files live in its own folder (S1-19, 2026-11-19).** Guards
@@ -320,7 +338,10 @@
     features per person (missing until the modules `_BUILT_BY` names exist
     and their own `precondition()` holds -- a module alone is not the rule in
     force, `preconditions._module_answer`: S2-02, S2-11), no plain copy of the
-    backup leaving the machine (`universal.plain_copy_configured`, N10), the
+    backup leaving the machine (`universal.plain_copy_configured`, N10: the
+    offsite switch with a provider or remote to go to, or a provider -- the
+    switch alone is not a copy, `kazma.yaml` ships it on with neither; every
+    reader of the switch is declared in `tests/test_plain_copies_refused.py`), the
     owner's API token for the deploy check (N15), a key per space
     (`space_keys.report`), and for the switch alone no account left by the
     older multi-user mode. A check that cannot be made is missing. A new
