@@ -507,7 +507,7 @@ def pytest_runtest_teardown(item, nextitem):
     global _allowed
     outcome = yield
     held = held_real_embedder()
-    if held and not _allowed:
+    if held and guard_on():  # the guard's off switch and a real_model test's allowance
         note(held)
     hits = _take()
     _allowed = False

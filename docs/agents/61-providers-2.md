@@ -86,8 +86,10 @@ The rest of the plan in §60, done the same day.
   name went to the first provider listing it -- and a served default), the
   terminal app's picker, `/model set` completion and `/model` list
   (`settings.model_registry.get_model_list_text`), `kazma completion
-  --list-models` (served references only), the chat apps' `/model` lists,
-  head line (the person's own default, `offered`'s) and Telegram's buttons
+  --list-models` (served references only; the bash and zsh scripts read a
+  reference's colon whole), the chat apps' `/model` lists, head line (the
+  person's own default, `offered`'s; one no working provider offers says
+  so, `common.ui.model_not_offered`) and Telegram's buttons
   (English, as the rest of that reply), each still picking the model alone
   (reviews of 73cb2effa, 2ebde9601, 3b2daaed2). References are compared
   by `model_refs.ref_key`. Gate: `tests/test_unserved_model_marks.py`

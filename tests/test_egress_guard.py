@@ -350,3 +350,32 @@ def test_control_an_embedder_with_a_model_of_its_own_is_only_emptied(monkeypatch
     assert embedder._embedder is None
     monkeypatch.setattr(embedder, "_embedder", None)
     assert guard.held_real_embedder() == ""
+
+
+def test_planted_embedder_left_held():
+    """Planted (run by the test below): builds the real embedder the way the
+    leaker did -- the product's get_embedder, which keeps what it builds in
+    the process-wide holder -- encodes nothing, and leaves it there. Passes
+    on its own; the guard's teardown fails it."""
+    if not _probing():
+        return
+    import sys as _sys
+
+    from kazma_core.memory import embedder
+
+    _sys.modules.pop("sentence_transformers", None)  # no stand-in package
+    assert isinstance(embedder.get_embedder(), embedder.LocalSentenceTransformerEmbedder)
+
+
+def test_the_guard_fails_a_test_that_leaves_the_embedder_held():
+    """The teardown wiring (pytest_runtest_teardown -> held_real_embedder)
+    and its off switch: with the guard on the planted test fails by name at
+    its own teardown; with KAZMA_TEST_EGRESS_GUARD=0 it passes."""
+    planted = f"{HERE}::test_planted_embedder_left_held"
+    proc = _child_pytest(planted)
+    out = proc.stdout
+    assert proc.returncode == 1, out[-3000:]
+    assert "ERROR at teardown of test_planted_embedder_left_held" in out, out[-3000:]
+    assert "left held in memory.embedder._embedder" in out, out[-3000:]
+    off = _child_pytest(planted, KAZMA_TEST_EGRESS_GUARD="0")
+    assert off.returncode == 0 and "1 passed" in off.stdout, off.stdout[-3000:]

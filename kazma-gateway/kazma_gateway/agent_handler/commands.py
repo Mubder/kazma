@@ -1839,9 +1839,7 @@ async def _try_model_command(
         await reply("No providers with models configured. Use the Web UI Settings to add providers.")
         return True
     own = await asyncio.to_thread(chat_model_for, thread_id)
-    head = (f"This chat uses `{own}`." if own else f"This chat uses the default, `{default}`.")
-    if ref_key(own or default) in unserved:
-        head = f"{head[:-1]}{not_served}."
+    head = _model_menu_head(own, default, groups)
     if msg.platform == "telegram":
         try:
             from kazma_gateway.adapters.telegram import TelegramAdapter
@@ -1869,6 +1867,25 @@ async def _try_model_command(
     lines.append("\n`/model <number>` sets this chat's model; `/model reset` follows the default.")
     await reply("\n".join(lines))
     return True
+
+
+def _model_menu_head(own: str, default: str, groups: list[dict[str, Any]]) -> str:
+    """The /model menu's first line: the model this chat uses, marked when
+    its provider's location does not serve it, or when no working provider
+    offers it (a removed provider, a row with no key: People says calls on
+    it fail; so does this line). English, as the rest of the reply."""
+    from kazma_core.model_refs import ref_key
+    from kazma_core.models.options import not_offered_mark, not_served_mark
+
+    head = f"This chat uses `{own}`." if own else f"This chat uses the default, `{default}`."
+    shown = own or default
+    listed = {ref_key(r) for g in groups for r in g["refs"]} | {m for g in groups for m in g["models"]}
+    unserved = {ref_key(r) for g in groups for r in g.get("unserved") or ()}
+    if shown and ref_key(shown) not in listed and shown not in listed:
+        return f"{head[:-1]} ({not_offered_mark('en')})."
+    if ref_key(shown) in unserved:
+        return f"{head[:-1]} ({not_served_mark('en')})."
+    return head
 
 
 def _unresolved(arg: str, candidates: list[str]) -> str:

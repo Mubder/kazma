@@ -119,7 +119,10 @@ ok("People marks a model its location does not serve",
 ok("control: People shows a served model as its reference",
   ops.peopleModelLabel("vx:gemini-2.5-flash") === "vx:gemini-2.5-flash");
 sandbox.window.t = (key, vars) => "[" + key + "] " + (vars && vars.model);
-const problem = (state, ref) => ops.personDefaultProblem({ models: { allowed: null, default: "", in_use: { ref, state } } });
+// Guarded: on a page without it the checks fail on their answer (null),
+// not here with a TypeError.
+const problem = (state, ref) => (typeof ops.personDefaultProblem === "function"
+  ? ops.personDefaultProblem({ models: { allowed: null, default: "", in_use: { ref, state } } }) : null);
 ok("People says a default in use is not served",
   problem("not_served", "vx:gemini-3.8-flash") === "[settings.people_models_default_not_served] vx:gemini-3.8-flash");
 ok("People says a default in use is offered by no working provider",

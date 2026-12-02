@@ -226,3 +226,21 @@ class TestEdgeCases:
             output = generate_completions(shell)
             assert isinstance(output, str)
             assert len(output) > 100, f"{shell} output too short: {len(output)} chars"
+
+
+class TestModelReferencesComplete:
+    """A model is ``provider:model`` (review of 5088c16fd): zsh's _describe
+    reads ``name:description`` and offered only the provider; in bash ':'
+    breaks words, so ``--model p:`` completed nothing."""
+
+    def test_zsh_escapes_each_colon_before_describing(self) -> None:
+        script = generate_completions("zsh")
+        escape = r"model_list=(${model_list//:/\\:})"
+        assert escape in script, script
+        assert script.index(escape) < script.index("_describe 'model' model_list")
+
+    def test_bash_reads_the_word_whole_and_trims_the_colon(self) -> None:
+        script = generate_completions("bash")
+        assert "_init_completion -s -n : || return" in script
+        models = script[script.index('if [[ "$prev" == "--model" ]]'):script.index('if [[ "$prev" == "--provider" ]]')]
+        assert '__ltrim_colon_completions "$cur"' in models, models

@@ -2132,6 +2132,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يُقدَّم في موقع هذا المزوّد",
         "en": "not served at this provider's location",
     },
+    "common.ui.model_not_offered": {
+        "ar": "لا يقدّمه أي مزوّد عامل: تفشل الطلبات عليه",
+        "en": "offered by no working provider: calls on it fail",
+    },
     "common.ui.st_install_started": {
         "ar": "بدأ تثبيت sentence-transformers في الخلفية",
         "en": "Installation of sentence-transformers started asynchronously",

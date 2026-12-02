@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["model_options", "not_served_mark"]
+__all__ = ["model_options", "not_offered_mark", "not_served_mark"]
 
 
 def _offered(registry: Any, row: dict[str, Any]) -> list[str]:
@@ -123,3 +123,25 @@ def not_served_mark(lang: str | None = None) -> str:
     except ImportError:  # the web UI's package is not installed
         return _NOT_SERVED_FALLBACK.get(str(lang or "en"), _NOT_SERVED_FALLBACK["en"])
     return t("common.ui.model_not_served_here", lang or current_language())
+
+
+#: ``common.ui.model_not_offered`` for an install without the web UI's
+#: package (a test holds them equal).
+_NOT_OFFERED_FALLBACK = {
+    "en": "offered by no working provider: calls on it fail",
+    "ar": "\u0644\u0627 \u064a\u0642\u062f\u0651\u0645\u0647 \u0623\u064a \u0645\u0632\u0648\u0651\u062f \u0639\u0627\u0645\u0644: \u062a\u0641\u0634\u0644 \u0627\u0644\u0637\u0644\u0628\u0627\u062a \u0639\u0644\u064a\u0647",
+}
+
+
+def not_offered_mark(lang: str | None = None) -> str:
+    """The words by a model no working provider offers (a default on a
+    removed provider, a row with no key), in *lang*: the UI catalog's
+    ``common.ui.model_not_offered`` (:data:`_NOT_OFFERED_FALLBACK` without
+    the web UI's package). The chat apps' /model head line named such a
+    default unmarked while People said calls on it fail (review of
+    5088c16fd)."""
+    try:
+        from kazma_ui.i18n import current_language, t
+    except ImportError:  # the web UI's package is not installed
+        return _NOT_OFFERED_FALLBACK.get(str(lang or "en"), _NOT_OFFERED_FALLBACK["en"])
+    return t("common.ui.model_not_offered", lang or current_language())

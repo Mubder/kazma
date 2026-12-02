@@ -169,7 +169,10 @@ def _bash_completion_script() -> str:
 
 _kazma_completion() {{
     local cur prev words cword split
-    _init_completion -s || return
+    # A model is provider:model, and ':' breaks words in bash: the word is
+    # read whole (-n :) and the part before the colon trimmed from each
+    # answer (__ltrim_colon_completions), or "--model p:" completed nothing.
+    _init_completion -s -n : || return
 
     # Handle "kazma completion ..."
     for ((i=1; i < cword; i++)); do
@@ -185,6 +188,7 @@ _kazma_completion() {{
         models=$(kazma completion --list-models 2>/dev/null || true)
         if [[ -n "$models" ]]; then
             COMPREPLY=($(compgen -W "$models" -- "$cur"))
+            __ltrim_colon_completions "$cur"
         fi
         return
     fi
@@ -267,6 +271,9 @@ _kazma() {{
         models)
             local -a model_list
             model_list=($(kazma completion --list-models 2>/dev/null || echo "gpt-4o gpt-4o-mini claude-sonnet-4 deepseek-chat"))
+            # _describe reads "name:description": a provider:model offered
+            # only its provider until each colon is escaped.
+            model_list=(${{model_list//:/\\\\:}})
             _describe 'model' model_list
             ;;
         providers)

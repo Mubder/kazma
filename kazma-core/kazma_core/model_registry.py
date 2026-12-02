@@ -1083,63 +1083,7 @@ class ModelRegistry:
             return DiscoveryResult(True, list(ids), source="built_in")
 
         if not base_url:
-            # Google Vertex AI has no static /models endpoint — models are
-            # hardcoded because the base URL is computed per project/location.
-            preset_name = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
-            own_preset = PROVIDER_PRESETS.get(preset_name) or {}
-            if preset_name == "google":
-                if api_key:
-                    try:
-                        async with httpx.AsyncClient(timeout=10.0, verify=shared_ssl_context()) as client:
-                            # Pass the key via header, not the URL query string —
-                            # ?key= leaks the API key into proxy/access logs and
-                            # httpx error tracebacks (audit finding).
-                            from kazma_core.providers import GOOGLE_API_KEY_HEADER
-
-                            resp = await client.get(
-                                "https://generativelanguage.googleapis.com/v1beta/models",
-                                headers={GOOGLE_API_KEY_HEADER: api_key},
-                            )
-                            if resp.status_code == 200:
-                                data = resp.json()
-                                model_ids = []
-                                google_details: dict[str, dict[str, Any]] = {}
-                                for m_entry in data.get("models", []):
-                                    full_name = m_entry.get("name", "")
-                                    short = full_name[7:] if full_name.startswith("models/") else full_name
-                                    if short:
-                                        model_ids.append(short)
-                                        listed = from_listing(m_entry)
-                                        if listed:
-                                            google_details[short] = listed
-                                if model_ids:
-                                    found = sorted(set(model_ids))
-                                    keep(found, google_details)
-                                    await self._save_reported_details(clean_name)
-                                    if candidate is None:
-                                        await asyncio.to_thread(
-                                            self._prune_stale_selected_models, clean_name, found
-                                        )
-                                    return DiscoveryResult(True, list(found), details=google_details)
-                            problem = f"Google answered HTTP {resp.status_code}."
-                    except Exception as exc:
-                        logger.warning("discover_models: Google AI Studio dynamic discovery failed: %s", exc)
-                        problem = f"Google could not be reached ({type(exc).__name__})."
-                    # A key that was refused, or no answer: never the built-in
-                    # list in its place, named as found (FA-107).
-                    from kazma_core.providers import GEMINI_MODELS
-
-                    return DiscoveryResult.failed(
-                        "unreachable", problem, cached=cached or list(GEMINI_MODELS))
-
-                # Vertex AI has no /models endpoint: the built-in list is the answer.
-                from kazma_core.providers import GEMINI_MODELS
-                keep(list(GEMINI_MODELS))
-                return DiscoveryResult(True, list(GEMINI_MODELS), source="built_in")
-            if own_preset and not own_preset.get("models_endpoint"):
-                return self._typed_models(provider_entry)  # Bedrock: no address, no list
-            logger.warning("discover_models: no base_url for %r", clean_name)
-            return failed("no_base_url", "The provider has no base URL.")
+            return await self._discover_without_address(clean_name, provider_entry, candidate, cached, keep)
 
         # Resolve the models endpoint: the row's preset when it was made
         # from one under another name (providers stage 2).
@@ -1242,6 +1186,77 @@ class ModelRegistry:
         except Exception as exc:  # no answer: network, TLS, a client that failed
             logger.error("discover_models failed for %r: %s", clean_name, exc)
             return failed("unreachable", f"The provider could not be reached ({type(exc).__name__}).")
+
+    async def _discover_without_address(
+        self, clean_name: str, provider_entry: dict[str, Any], candidate: dict[str, Any] | None,
+        cached: list[str], keep: Any,
+    ) -> DiscoveryResult:
+        """:meth:`discover` for a row with no address: Google AI Studio asked
+        with its key, Vertex AI's built-in list, a provider whose models are
+        the owner's own (Bedrock), else no address to ask. Split from
+        :meth:`discover` (the debt ratchet's complexity count)."""
+        api_key = str(provider_entry.get("api_key", ""))
+
+        def failed(code: str, detail: str) -> DiscoveryResult:
+            return DiscoveryResult.failed(code, detail, cached=cached)
+
+        # Google Vertex AI has no static /models endpoint — models are
+        # hardcoded because the base URL is computed per project/location.
+        preset_name = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
+        own_preset = PROVIDER_PRESETS.get(preset_name) or {}
+        if preset_name == "google":
+            if api_key:
+                try:
+                    async with httpx.AsyncClient(timeout=10.0, verify=shared_ssl_context()) as client:
+                        # Pass the key via header, not the URL query string —
+                        # ?key= leaks the API key into proxy/access logs and
+                        # httpx error tracebacks (audit finding).
+                        from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
+                        resp = await client.get(
+                            "https://generativelanguage.googleapis.com/v1beta/models",
+                            headers={GOOGLE_API_KEY_HEADER: api_key},
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            model_ids = []
+                            google_details: dict[str, dict[str, Any]] = {}
+                            for m_entry in data.get("models", []):
+                                full_name = m_entry.get("name", "")
+                                short = full_name[7:] if full_name.startswith("models/") else full_name
+                                if short:
+                                    model_ids.append(short)
+                                    listed = from_listing(m_entry)
+                                    if listed:
+                                        google_details[short] = listed
+                            if model_ids:
+                                found = sorted(set(model_ids))
+                                keep(found, google_details)
+                                await self._save_reported_details(clean_name)
+                                if candidate is None:
+                                    await asyncio.to_thread(
+                                        self._prune_stale_selected_models, clean_name, found
+                                    )
+                                return DiscoveryResult(True, list(found), details=google_details)
+                        problem = f"Google answered HTTP {resp.status_code}."
+                except Exception as exc:
+                    logger.warning("discover_models: Google AI Studio dynamic discovery failed: %s", exc)
+                    problem = f"Google could not be reached ({type(exc).__name__})."
+                # A key that was refused, or no answer: never the built-in
+                # list in its place, named as found (FA-107).
+                from kazma_core.providers import GEMINI_MODELS
+
+                return DiscoveryResult.failed(
+                    "unreachable", problem, cached=cached or list(GEMINI_MODELS))
+
+            # Vertex AI has no /models endpoint: the built-in list is the answer.
+            from kazma_core.providers import GEMINI_MODELS
+            keep(list(GEMINI_MODELS))
+            return DiscoveryResult(True, list(GEMINI_MODELS), source="built_in")
+        if own_preset and not own_preset.get("models_endpoint"):
+            return self._typed_models(provider_entry)  # Bedrock: no address, no list
+        logger.warning("discover_models: no base_url for %r", clean_name)
+        return failed("no_base_url", "The provider has no base URL.")
 
     def _typed_models(self, entry: dict[str, Any]) -> DiscoveryResult:
         """The models typed for a provider that lists none (Azure's
