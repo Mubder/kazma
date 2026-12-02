@@ -41,6 +41,12 @@ The preconditions (:data:`PRECONDITIONS`):
 ``earlier_mode`` (the switch only)
     The older multi-user mode left no accounts whose threads would need the
     move of plan 7.10, which is not built.
+``second_lock`` (a new account only)
+    On Postgres, Spaces' second lock is armed -- its rules and its proof
+    held at Kazma's start -- and its rules are in place now
+    (``db.second_lock.precondition``, S4-01 step 6). It can hold only once
+    Spaces is on and Kazma has started with it, so the switch never asks it.
+    On SQLite it does not apply.
 
 A check that cannot be made is a precondition that does not hold: unknown is
 never read as passed. Every function here reads settings or the vault: call
@@ -62,6 +68,9 @@ from typing import Any
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID, NoSpaceBound
 
 __all__ = [
+    "ASKED_AT_SWITCH",
+    "ASKED_BOTH",
+    "ASKED_FOR_ACCOUNT",
     "OWNER_TOKEN_FILE",
     "PRECONDITIONS",
     "TENANT_FALLBACKS_LEFT",
@@ -71,6 +80,7 @@ __all__ = [
     "check",
     "missing",
     "notes",
+    "once_on",
     "owner_token_path",
     "plan",
     "require",
@@ -103,9 +113,13 @@ class Finding:
     ok: bool
     detail: str
     fix: str = ""
+    #: False when it does not apply to this install (the second lock on
+    #: SQLite): it holds, and is shown as not applying.
+    applies: bool = True
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "title": self.title, "ok": self.ok, "detail": self.detail, "fix": self.fix}
+        return {"id": self.id, "title": self.title, "ok": self.ok, "detail": self.detail, "fix": self.fix,
+                "applies": self.applies}
 
 
 class PreconditionsMissing(RuntimeError):
@@ -391,18 +405,34 @@ def _earlier_mode() -> tuple[bool, str, str]:
             "Remove those users (Settings), or wait for the Kazma update that builds the move.")
 
 
+# ── second_lock (a new account only) ───────────────────────────────────
+
+
+def _second_lock() -> tuple[bool, str, str, bool]:
+    from kazma_core.db import second_lock
+
+    return second_lock.precondition()
+
+
 # ── The table ───────────────────────────────────────────────────────────
 
-#: id -> (title, check, asked for a new account too -- False: the switch only).
-PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[bool, str, str]], bool]] = {
-    "unbound_work": ("Work with no space is refused", _unbound_work, True),
-    "vault_copies": ("One value per secret", _vault_copies, True),
-    "daily_limits": ("A daily limit per person", _daily_limits, True),
-    "feature_grants": ("Features per person", _feature_grants, True),
-    "encrypted_copy": ("Copies that leave the machine are encrypted", _encrypted_copy, True),
-    "owner_token": ("The deploy check signs in with an owner API token", _owner_token, True),
-    "space_keys": ("A key per space", _space_keys, True),
-    "earlier_mode": ("Nothing left of the older multi-user mode", _earlier_mode, False),
+#: When a precondition is asked: before the switch and before every new
+#: account; before the switch only; or before a new account only -- one that
+#: can hold only once Spaces is on, which the switch must never wait for.
+ASKED_BOTH, ASKED_AT_SWITCH, ASKED_FOR_ACCOUNT = "both", "switch", "account"
+
+#: id -> (title, check, when it is asked). A check answers (holds, what was
+#: found, what closes it), and may add whether it applies to this install.
+PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[Any, ...]], str]] = {
+    "unbound_work": ("Work with no space is refused", _unbound_work, ASKED_BOTH),
+    "vault_copies": ("One value per secret", _vault_copies, ASKED_BOTH),
+    "daily_limits": ("A daily limit per person", _daily_limits, ASKED_BOTH),
+    "feature_grants": ("Features per person", _feature_grants, ASKED_BOTH),
+    "encrypted_copy": ("Copies that leave the machine are encrypted", _encrypted_copy, ASKED_BOTH),
+    "owner_token": ("The deploy check signs in with an owner API token", _owner_token, ASKED_BOTH),
+    "space_keys": ("A key per space", _space_keys, ASKED_BOTH),
+    "earlier_mode": ("Nothing left of the older multi-user mode", _earlier_mode, ASKED_AT_SWITCH),
+    "second_lock": ("Spaces' second lock on Postgres is armed", _second_lock, ASKED_FOR_ACCOUNT),
 }
 
 
@@ -418,21 +448,38 @@ def _check_errors() -> tuple[type[BaseException], ...]:
 
 
 def _find(pid: str) -> Finding:
-    title, ask, _always = PRECONDITIONS[pid]
+    title, ask, _asked = PRECONDITIONS[pid]
     try:
-        ok, detail, fix = ask()
+        answer = ask()
     except _check_errors() as exc:  # unknown is never passed
         logger.warning("[spaces] the precondition %s could not be checked (%s)", pid, type(exc).__name__,
                        exc_info=True)
         return Finding(pid, title, False, f"could not be checked ({type(exc).__name__})",
                        "See kazma.log for the reason, then check again.")
-    return Finding(pid, title, bool(ok), detail, fix)
+    ok, detail, fix = answer[:3]
+    applies = bool(answer[3]) if len(answer) > 3 else True
+    # A precondition that does not apply holds: never MISSING for it.
+    return Finding(pid, title, bool(ok) or not applies, detail, fix, applies)
+
+
+def _asked(*, for_switch: bool) -> list[str]:
+    when = ASKED_AT_SWITCH if for_switch else ASKED_FOR_ACCOUNT
+    return [pid for pid, (_t, _c, asked) in PRECONDITIONS.items() if asked in (ASKED_BOTH, when)]
 
 
 def check(*, for_switch: bool = True) -> list[Finding]:
-    """Every precondition's finding, in order. Reads only. *for_switch*
-    False leaves out the ones asked at the switch alone."""
-    return [_find(pid) for pid, (_t, _c, always) in PRECONDITIONS.items() if for_switch or always]
+    """The findings of the preconditions asked, in order. Reads only.
+    *for_switch* True: what the switch asks (every one but those of a new
+    account alone); False: what a new account asks (every one but those of
+    the switch alone)."""
+    return [_find(pid) for pid in _asked(for_switch=for_switch)]
+
+
+def once_on() -> list[Finding]:
+    """The findings of the preconditions only a new account asks, which can
+    hold only once Spaces is on (the second lock): ``kazma spaces migrate
+    --check`` lists them after the switch's. Reads only."""
+    return [_find(pid) for pid, (_t, _c, asked) in PRECONDITIONS.items() if asked == ASKED_FOR_ACCOUNT]
 
 
 def missing(*, for_switch: bool = False) -> list[Finding]:
@@ -473,45 +520,7 @@ def notes() -> list[str]:
     except (sqlite3.Error, OSError, KeyError, ValueError) as exc:  # a note, never a refusal
         out.append(f"Memory outside every space could not be counted ({type(exc).__name__}).")
     out.extend(_listed_senders_note())
-    out.extend(_second_lock_note())
     return out
-
-
-def _second_lock_note() -> list[str]:
-    """Postgres's second lock (S4-01): not a precondition -- an install that
-    cannot have it runs with the first lock and says so (decision 3) -- so a
-    note that names what it needs. Read-only."""
-    from kazma_core.db.backend import get_database_url, is_postgres
-
-    url = get_database_url() or ""
-    if not url or not is_postgres():
-        return []
-    try:
-        import psycopg
-
-        from kazma_core.db import row_security
-    except ImportError:
-        return []
-    try:
-        found = row_security.check(url)
-    except (psycopg.Error, OSError) as exc:
-        return [f"Spaces' second lock on Postgres could not be read ({type(exc).__name__})."]
-    from kazma_core.db import second_lock
-
-    if second_lock.wanted():
-        head = (f"Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is asked "
-                f"for ({second_lock.SWITCH}=1): it arms at Kazma's next start once Spaces is on, its rules are in "
-                "place and the proof holds; the log says '[spaces] the second lock is armed', or why not.")
-    else:
-        head = ("Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is not "
-                "armed: the first lock holds alone. To arm it before a second person joins: the role "
-                f"{row_security.SPACE_ROLE} (kazma setup postgres), python scripts/row_security.py apply and prove, "
-                f"then {second_lock.SWITCH}=1 in the install's .env and a reload when idle, with Spaces on "
-                "(the Spaces guide, 'The second lock on Postgres').")
-    role = [f for f in found if f.subject == row_security.SPACE_ROLE]
-    if role:
-        return [f"{head} It needs the role {row_security.SPACE_ROLE} ({role[0].problem}): {role[0].fix}."]
-    return [head]
 
 
 def _listed_senders_note() -> list[str]:

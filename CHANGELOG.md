@@ -1,22 +1,35 @@
 # CHANGELOG
 
-## Spaces: the second lock can be switched on (2026-11-27)
+## Spaces: the second lock can be switched on (2026-12-02)
 
 - When Kazma's database is Postgres, `KAZMA_PG_ROW_SECURITY=1` in `.env`
   switches on Spaces' second lock: each space's rows are held apart by the
   database as well as by Kazma's own code. It arms only when Kazma starts,
   and only with Spaces on. Before arming, Kazma puts the rules in place,
   proves them and checks that its connections fit the server's limit. If
-  anything is missing it stays unarmed, says why in the log and shows an
-  alert. Nothing changes on an install that does not set the variable.
+  anything is missing it stays unarmed, says why in the log, sends an
+  alert and shows it among the Dashboard's open problems. Nothing changes
+  on an install that does not set the variable.
+- On Postgres, a second person waits for the lock. With Spaces on, People
+  refuses a new account until the lock is armed and its rules are in
+  place. `kazma spaces migrate --check` lists it after what the switch
+  needs, says why it is missing and what closes it, and reads "n/a" on
+  SQLite. Switching Spaces on never waits for it: the lock can only arm
+  at a start with Spaces on.
+- While armed, Kazma reads the lock's rules again every 15 minutes. A rule
+  changed by hand (row security switched off, a policy or the role
+  changed) is put back and said. One that cannot be put back is an alert
+  and an open problem. A problem never disarms the lock: what its rules no
+  longer allow is refused.
 - The proof now also compares memory's copies on that database with the
   memories they copy. A copy kept under another space, or a memory kept
   under an older tenant that is not a space, stops the arming: with the
   lock armed, forgetting such a memory would have reported a copy erased
   while the copy stayed.
-- Switching Spaces off while the lock is armed disarms it at once.
-  Without this, every piece of work that names no space would have been
-  refused until a restart.
+- Switching Spaces off while the lock is armed disarms it at once, with an
+  alert and an open problem until a start arms it again. Without this,
+  every piece of work that names no space would have been refused until a
+  restart.
 - A restore of the shared tables takes the lock's rights on them. The first
   statement refused for that makes Kazma put the rights back by itself; if
   it cannot, an alert says so.

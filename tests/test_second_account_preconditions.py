@@ -8,7 +8,9 @@ which.
 * With everything in place a second account is made.
 * With any ONE precondition missing, on its own, it is refused and the
   refusal names that one and no other; nothing is created.
-* The switch: the same, plus the older multi-user mode's leftovers.
+* The switch: the same, plus the older multi-user mode's leftovers, and
+  never Spaces' second lock on Postgres, which only a new account asks
+  (it arms only at a start with Spaces on; S4-01 step 6).
 * The move's own steps (``plan`` / ``apply``): the two-row shape the live
   vault keeps (a global row and an older ``default`` one) ends with one
   value; a second run changes nothing; the vault is copied first.
@@ -174,6 +176,19 @@ def _break_space_key(vault, monkeypatch) -> None:
     vault._space_keys.clear()
 
 
+def _break_second_lock(vault, monkeypatch) -> None:
+    """Kazma's database on Postgres and no start that armed the second lock
+    (S4-01 step 6): nothing kept, this process never started a server. The
+    address through the real seam, so the code before step 6's finish -- no
+    such precondition -- lets the second account in (the control)."""
+    from kazma_core.db import second_lock
+
+    monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: "postgresql://kazma@127.0.0.1:1/kazma")
+    monkeypatch.setattr(second_lock, "_role_words", lambda _address: "", raising=False)
+    monkeypatch.setattr(second_lock, "read_record", lambda path=None: None, raising=False)
+    monkeypatch.setattr(second_lock, "_last", second_lock.Arming())
+
+
 BREAKS = {
     "unbound_work (a function answers the owner's space)": ("unbound_work", _break_probe),
     "unbound_work (fallbacks left in the code)": ("unbound_work", _break_fallbacks),
@@ -185,12 +200,26 @@ BREAKS = {
     "owner_token (revoked)": ("owner_token", _break_token_revoked),
     "owner_token (expired)": ("owner_token", _break_token_expired),
     "space_keys": ("space_keys", _break_space_key),
+    "second_lock (Postgres, not armed)": ("second_lock", _break_second_lock),
 }
+
+#: The breaks of what the switch asks too: every one but a new account's alone
+#: (``preconditions.ASKED_FOR_ACCOUNT``, held equal to "account" below).
+SWITCH_BREAKS = {label: (pid, b) for label, (pid, b) in BREAKS.items()
+                 if preconditions.PRECONDITIONS.get(pid, ("", None, ""))[2] != "account"}
 
 
 def test_every_precondition_for_an_account_has_a_break() -> None:
-    asked = {pid for pid, (_t, _c, always) in preconditions.PRECONDITIONS.items() if always}
+    asked = {pid for pid, (_t, _c, when) in preconditions.PRECONDITIONS.items()
+             if when in (preconditions.ASKED_BOTH, preconditions.ASKED_FOR_ACCOUNT)}
     assert asked == {pid for pid, _break in BREAKS.values()}
+
+
+def test_every_precondition_is_asked_at_one_of_the_three_moments() -> None:
+    assert preconditions.ASKED_FOR_ACCOUNT == "account"  # SWITCH_BREAKS reads it so
+    moments = {preconditions.ASKED_BOTH, preconditions.ASKED_AT_SWITCH, preconditions.ASKED_FOR_ACCOUNT}
+    assert {when for _t, _c, when in preconditions.PRECONDITIONS.values()} <= moments
+    assert [f.id for f in preconditions.once_on()] == ["second_lock"]
 
 
 def _accounts() -> set[str]:
@@ -286,9 +315,9 @@ def test_the_switch_turns_spaces_on_when_everything_holds(install) -> None:
     assert scope.spaces_enforced()
 
 
-@pytest.mark.parametrize("label", list(BREAKS))
+@pytest.mark.parametrize("label", list(SWITCH_BREAKS))
 def test_one_missing_precondition_refuses_the_switch_and_is_named(install, monkeypatch, label) -> None:
-    pid, break_it = BREAKS[label]
+    pid, break_it = SWITCH_BREAKS[label]
     break_it(install, monkeypatch)
     with pytest.raises(preconditions.PreconditionsMissing) as refused:
         preconditions.switch_on(by="test")
@@ -296,6 +325,19 @@ def test_one_missing_precondition_refuses_the_switch_and_is_named(install, monke
     assert preconditions.PRECONDITIONS[pid][0] in str(refused.value)
     assert not get_config_store().get(identity.ENFORCED_KEY, False)
     assert not scope.spaces_enforced()
+
+
+def test_the_switch_never_waits_for_the_second_lock(install, monkeypatch) -> None:
+    """The second lock arms only at a start with Spaces on: a switch that
+    waited for it could never be made on Postgres. A new account waits."""
+    _break_second_lock(install, monkeypatch)
+    assert "second_lock" not in [f.id for f in preconditions.check(for_switch=True)]
+    preconditions.switch_on(by="test")
+    assert scope.spaces_enforced()
+    with pytest.raises(people.PeopleRefused) as refused:
+        people.create_person("Layla", "a-long-password", by="owner")
+    assert [m["id"] for m in refused.value.missing] == ["second_lock"]
+    assert "Spaces' second lock on Postgres is armed" in str(refused.value)
 
 
 def test_the_older_modes_accounts_refuse_the_switch(install) -> None:
@@ -552,6 +594,23 @@ def test_check_passes_when_everything_holds(install, capsys) -> None:
 
     assert run(["migrate", "--check"]) == 0
     assert "Everything holds" in capsys.readouterr().out
+
+
+def test_check_lists_the_second_lock_after_the_switch(install, monkeypatch, capsys) -> None:
+    """On SQLite it does not apply; on Postgres, unarmed, the switch can be
+    made but a second person cannot yet: said in its own section, exit 1."""
+    from kazma_cli.spaces import run
+
+    assert run(["migrate", "--check"]) == 0
+    said = capsys.readouterr().out
+    assert "[n/a] Spaces' second lock on Postgres is armed" in said and "does not apply" in said
+    _break_second_lock(install, monkeypatch)
+    assert run(["migrate", "--check"]) == 1
+    said = capsys.readouterr().out
+    head, later = said.split("And once Spaces is on, before a second person:")
+    assert "Everything holds: Spaces can be switched on" in head and "second lock" not in head
+    assert "[MISSING] Spaces' second lock on Postgres is armed" in later
+    assert "What closes it: The role kazma_space (kazma setup postgres)" in later
 
 
 def test_the_switch_flag_is_refused_while_something_is_missing(install, monkeypatch, capsys) -> None:

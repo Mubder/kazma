@@ -6,8 +6,21 @@
 * Spaces switched off at run time disarms the lock with it
   (``identity.prime_enforcement``); switching on never arms (at start only).
   The tests that pin "Spaces off, as before" with the lock not armed rest on
-  these two (``tests._as_request.spaces_off``).
+  these two (``tests._as_request.spaces_off``). The disarm is said: the
+  alert ``spaces.second_lock_disarmed`` and an open problem.
+* On Postgres a second person waits for the lock (S1-33's row
+  ``second_lock``): refused, with why and what closes it, until it is armed
+  at the start and its rules are in place now; read by the server from its
+  own state, by a command from the record the server keeps (never the
+  database's address); "n/a" on SQLite.
+* The 15-minute look while armed puts a drifted rule back and says so, or
+  raises the alert and an open problem; it never disarms. The Dashboard's
+  open problems list the lock's state in English and Arabic.
 * The gates, each from the source with a planted control:
+  - only Spaces switched off disarms: a problem found while running never
+    does;
+  - every reason not to arm says what closes it;
+  - every alert the lock names is in the catalog;
   - nothing in the product arms or disarms but ``row_security`` itself;
   - every Postgres pool the product makes is counted in the armed
     connection budget, with its size by name;
@@ -382,3 +395,303 @@ def test_the_copy_gate_finds_a_planted_table(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setitem(row_security.RULES, "kazma_memory_notes", row_security._space())
     planted = {"kazma-core/kazma_core/memory/notes.py": "CREATE TABLE IF NOT EXISTS kazma_memory_notes (id TEXT)"}
     assert _memory_space_tables(planted) == {"kazma_memory_notes"}
+
+
+# ── what a second person waits for (S1-33's row second_lock) ─────────────
+
+_PG = "postgresql://kazma@127.0.0.1:1/kazma"
+
+
+@pytest.fixture
+def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The server's record in a folder of the test's own, and this process as
+    if no server had started in it; the catalog's role read taken away."""
+    from kazma_core.db import second_lock
+
+    path = tmp_path / "second_lock.json"  # second_lock.RECORD_FILE
+    # raising=False: run on the code before, the tests fail on what they
+    # check, not here.
+    monkeypatch.setattr(second_lock, "record_path", lambda: path, raising=False)
+    monkeypatch.setattr(second_lock, "_role_words", lambda _address: "", raising=False)
+    second_lock._reset_for_tests()
+    yield path
+    second_lock._reset_for_tests()
+
+
+def _another_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This process as a command run beside the server: no start of its own."""
+    from kazma_core.db import second_lock
+
+    monkeypatch.setattr(second_lock, "_last", second_lock.Arming())
+
+
+def _catalog(monkeypatch: pytest.MonkeyPatch, *problems: str) -> None:
+    from kazma_core.db import row_security
+
+    found = [row_security.Finding(p.split(":")[0], p.split(": ", 1)[-1]) for p in problems]
+    monkeypatch.setattr(row_security, "check", lambda _url, **_kw: list(found))
+
+
+def test_on_sqlite_the_second_lock_does_not_apply(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import preconditions
+
+    holds, detail, fix, applies = second_lock.precondition("sqlite:///kazma.db")
+    assert holds and not applies and detail.startswith("does not apply") and fix == ""
+    monkeypatch.setattr(second_lock, "_database_url", lambda: "")
+    (found,) = preconditions.once_on()
+    assert found.id == "second_lock" and found.ok and not found.applies, found
+    assert not record.exists(), "asked, nothing is written"
+
+
+def test_on_postgres_a_second_person_waits_for_the_armed_lock(record: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """The precondition, from a command beside the server (the record) and in
+    the server (its own state). Each "no" names why and what closes it; the
+    one "yes" is armed at the start, the process still armed, and the
+    catalog holding its rules now."""
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import scope
+
+    not_armed(monkeypatch)
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    holds, detail, fix, applies = second_lock.precondition(_PG)
+    assert (holds, applies) == (False, True) and "no start of Kazma has said" in detail and fix == \
+        second_lock.ARM_STEPS
+    # The start with the switch off keeps that, and a command reads it.
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    second_lock.arm_at_start(_PG)
+    assert second_lock.read_record(record).reason == second_lock.OFF
+    _another_process(monkeypatch)
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert not holds and "the switch is off" in detail and "as it kept it" in detail
+    assert "kazma setup postgres" in fix and second_lock.SWITCH in fix and "reload" in fix
+    # The server's own start, asked for with Spaces off: in this process.
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    monkeypatch.setattr(scope, "_enforced", False)
+    second_lock.arm_at_start(_PG)
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert not holds and "this server's start" in detail and "Spaces is not enforced" in detail
+    assert "--switch-on" in fix
+    # Armed at the start, the process armed, the catalog whole: it holds.
+    lock_armed(monkeypatch, True)
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)
+    _catalog(monkeypatch)
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert holds and "armed at this server's start" in detail and fix == ""
+    _another_process(monkeypatch)
+    assert second_lock.precondition(_PG)[0], "a command reads the same from the record"
+    # The catalog changed since: refused, said, and what closes it.
+    _catalog(monkeypatch, "kazma_episodes: row security is off")
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert not holds and "differ now" in detail and "kazma_episodes" in detail and "row_security.py" in fix
+
+
+def test_a_state_the_process_lost_is_refused(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Armed at the start and no longer armed in the process, disarmed, or
+    with rules not put back: each refuses. Control: the same armed state
+    holds."""
+    from kazma_core.db import second_lock
+
+    _catalog(monkeypatch)
+    lock_armed(monkeypatch, True)
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)
+    assert second_lock.precondition(_PG)[0], "the control: armed and whole"
+    not_armed(monkeypatch)
+    holds, detail, _fix, _ = second_lock.precondition(_PG)
+    assert not holds and "no longer armed in this process" in detail
+    lock_armed(monkeypatch, True)
+    second_lock._changed(rules_missing="a look: kazma_space: does not exist")
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert not holds and "not all in place" in detail and "every 15 minutes" in fix
+    second_lock._changed(armed=False, rules_missing="", disarmed="Spaces was switched off")
+    holds, detail, fix, _ = second_lock.precondition(_PG)
+    assert not holds and "Spaces was switched off" in detail and "--switch-on" in fix
+
+
+def test_a_record_that_is_not_one_is_said(record: Path) -> None:
+    from kazma_core.db import second_lock
+
+    assert second_lock.read_record(record) is None
+    record.write_text('{"armed": "yes"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="not the second lock's record"):
+        second_lock.read_record(record)
+    record.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError):
+        second_lock.read_record(record)
+
+
+def test_the_record_never_holds_the_address(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kazma_core.db import second_lock
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    second_lock.arm_at_start("postgresql://kazma:s3cret-pass@db.example:5432/kazma")
+    text = record.read_text(encoding="utf-8")
+    assert "s3cret-pass" not in text and "db.example" not in text, text
+    second_lock._reset_for_tests()
+    second_lock.arm_at_start("sqlite:///kazma.db")
+    assert not record.exists(), "not Postgres: nothing kept"
+
+
+# ── at run time: said, and never disarmed for a problem ──────────────────
+
+
+def test_a_disarm_at_run_time_is_said_and_open(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 3: an install that was armed and is not now raises the alert
+    and an open problem. Before step 6's finish it was a log line only."""
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import identity, scope
+
+    alerts: list[tuple[str, str]] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, _title, detail="", **kw: alerts.append((key, kw.get("severity"))) or True)
+    lock_armed(monkeypatch, True)
+    monkeypatch.setattr(scope, "_enforced", True)
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)
+    assert second_lock.open_problem() is None, "armed and whole: nothing open"
+    switch = [False]
+    monkeypatch.setattr(identity, "enforcement_enabled", lambda: switch[0])
+    identity.prime_enforcement()
+    assert alerts == [("spaces.second_lock_disarmed", "warn")], "said, beside the log line of before"
+    key, what, since, fix = second_lock.open_problem()
+    assert key == second_lock.DISARMED_ALERT and "switched off" in what and since and "--switch-on" in fix
+    kept = second_lock.read_record(record)
+    assert not kept.armed and kept.disarmed == "Spaces was switched off"
+
+
+def _armed_by_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kazma_core.db import second_lock
+
+    lock_armed(monkeypatch, True)
+    monkeypatch.setattr(second_lock, "_armed_on", _PG)
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)
+
+
+def test_the_cadence_look_puts_a_drifted_rule_back_and_says_so(record: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rule changed by hand while armed (row security off) is found by the
+    15-minute look, put back by a whole apply and said; one not put back is
+    the alert and an open problem, and the lock stays armed. Controls: a
+    whole catalog does nothing, and a process the start did not arm reads
+    nothing."""
+    from kazma_core.db import row_security, second_lock
+
+    alerts: list[str] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, *_a, **_k: alerts.append(key) or True)
+    applied: list[str] = []
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: applied.append(url) or row_security.Applied())
+    _catalog(monkeypatch, "kazma_episodes: row security is off")
+    lock_armed(monkeypatch, True)
+    assert second_lock.check_rules() is None and applied == [], "not armed by a start: nothing read"
+    _armed_by_start(monkeypatch)
+    assert second_lock.check_rules() == ["kazma_episodes: row security is off"]
+    assert applied == [_PG] and alerts == [second_lock.PUT_BACK_ALERT]
+    assert second_lock.open_problem() is None and row_security.armed()
+    # Not put back: the alert, an open problem, still armed.
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied(refused="no right"))
+    second_lock.check_rules()
+    assert alerts[-1] == second_lock.NOT_IN_PLACE_ALERT and row_security.armed()
+    key, what, _since, _fix = second_lock.open_problem()
+    assert key == second_lock.NOT_IN_PLACE_ALERT and "no right" in what
+    assert "no right" in second_lock.read_record(record).rules_missing
+    # Put back by hand since: the next look finds it whole and the problem leaves.
+    _catalog(monkeypatch)
+    assert second_lock.check_rules() == []
+    assert second_lock.open_problem() is None and not second_lock.read_record(record).rules_missing
+
+
+def test_not_armed_at_the_start_is_an_open_problem(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import scope
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    second_lock.arm_at_start(_PG)
+    assert second_lock.open_problem() is None, "not asked for: nothing open"
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    monkeypatch.setattr(scope, "_enforced", False)
+    second_lock.arm_at_start(_PG)
+    key, what, _since, fix = second_lock.open_problem()
+    assert key == second_lock.NOT_ARMED_ALERT and "Spaces is not enforced" in what and "--switch-on" in fix
+    _another_process(monkeypatch)
+    assert second_lock.open_problem() is None, "a command never ran a start: it has none"
+
+
+def test_the_dashboard_lists_it_in_both_languages(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The open problems list carries the second lock (an install's own
+    problem). Control: the bell alone never showed it -- an error ops alert
+    goes to the chats, not the bell."""
+    from kazma_core.db import second_lock
+    from kazma_core.observability import open_problems as op
+    from kazma_core.observability.alert_catalog import entry_for
+    from kazma_core.spaces import scope
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    monkeypatch.setattr(scope, "_enforced", False)
+    second_lock.arm_at_start(_PG)
+    assert op._alerts("en") == [] or all("second lock" not in p.title for p in op._alerts("en"))
+    entry = entry_for(second_lock.NOT_ARMED_ALERT)
+    (en,) = op._second_lock("en")
+    (ar,) = op._second_lock("ar")
+    assert (en.title, ar.title) == (entry.title, entry.title_ar) and en.id == ar.id
+    assert en.source == "alert" and en.severity == "critical" and "--switch-on" in en.fix
+    assert op._second_lock in op._SOURCES and op._second_lock in op._INSTALL_SOURCES
+    second_lock._reset_for_tests()
+    assert op._second_lock("en") == [], "a start that arms (or none) leaves it"
+
+
+# ── gates ────────────────────────────────────────────────────────────────
+
+
+def _disarms(source: str) -> list[str]:
+    """Functions of *source* that call ``disarm()``."""
+    return sorted(name for name, node in _functions(source)
+                  if any(_name(c.func) == "disarm" for c in _calls(node)))
+
+
+def test_only_spaces_switched_off_disarms() -> None:
+    """A problem the armed lock finds while running never disarms it: what
+    its rules no longer allow is refused, the safe side. Only Spaces switched
+    off disarms (the install's door, as before Spaces)."""
+    found = {rel: _disarms(source) for rel, source in _product().items()
+             if rel != "kazma-core/kazma_core/db/row_security.py"}
+    assert {rel: names for rel, names in found.items() if names} == {
+        "kazma-core/kazma_core/db/second_lock.py": ["spaces_switched_off"]}
+
+
+def test_the_disarm_gate_finds_a_planted_disarm() -> None:
+    planted = "def _put_back(reason, url):\n    row_security.disarm()\n"
+    assert _disarms(planted) == ["_put_back"]
+
+
+def _reasons_given(source: str) -> set[str]:
+    """The reason codes ``_not_armed`` is given in *source*."""
+    return {c.args[0].id for c in (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call))
+            if _name(c.func) == "_not_armed" and c.args and isinstance(c.args[0], ast.Name)}
+
+
+def test_every_reason_not_to_arm_says_what_closes_it() -> None:
+    from kazma_core.db import second_lock
+
+    source = (ROOT / "kazma-core/kazma_core/db/second_lock.py").read_text(encoding="utf-8")
+    given = _reasons_given(source)
+    assert len(given) >= 9, given
+    closes = {getattr(second_lock, name) for name in given}
+    assert closes <= set(second_lock._CLOSES), f"a reason with no way to close it: {closes - set(second_lock._CLOSES)}"
+
+
+def test_the_reason_gate_finds_a_planted_reason() -> None:
+    assert _reasons_given("_not_armed(NEW_REASON, 'why')\n") == {"NEW_REASON"}
+
+
+def test_every_alert_the_lock_names_is_in_the_catalog() -> None:
+    from kazma_core.db import second_lock
+    from kazma_core.observability.alert_catalog import entry_for
+
+    names = [n for n in dir(second_lock) if n.endswith("_ALERT")]
+    assert len(names) == 4, names
+    assert all(entry_for(getattr(second_lock, n)) is not None for n in names)
+    assert entry_for("spaces.second_lock_planted") is None, "the control: an unknown key is found"

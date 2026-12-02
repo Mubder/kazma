@@ -338,8 +338,8 @@ apart in the database itself: a statement that forgot to name its space
 reads and changes the rows of the space it runs in, and nothing of another
 space's. Kazma's own checks are the first lock; this one is there for the
 day one of them is missing. It is off until you switch it on, and it arms
-only at Kazma's start, only with Spaces on. Switch it on before a second
-person joins.
+only at Kazma's start, only with Spaces on. On Postgres a second person
+waits for it: People refuses a new account until the lock is armed.
 
 1. **Spaces on.** `kazma spaces migrate --check` lists what must hold;
    `kazma spaces migrate --switch-on` turns Spaces on once it does. Reload
@@ -368,22 +368,33 @@ person joins.
    `max_connections` (each pool gets a second half as large, about 66
    connections with the defaults), and arms. The log says
    `[spaces] the second lock is armed`; if something is missing it says
-   why, and the alert "Spaces' second lock is not armed" shows on the
-   Dashboard with the reason. `kazma doctor` shows the switch, the role and
-   the rules.
+   why, sends the alert "Spaces' second lock is not armed", and the
+   Dashboard's open problems show it with the reason and what closes it.
+   `kazma doctor` shows the switch, the role and the rules.
 
-`kazma spaces migrate --check` names the second lock in a note, never as a
-precondition: an install whose database is SQLite keeps the first lock
-alone, which is the one every install has.
+`kazma spaces migrate --check` lists the second lock after what the switch
+asks: "Spaces' second lock on Postgres is armed" is what a second person
+waits for once Spaces is on, never the switch itself. It reads what the
+running Kazma's start kept (`second_lock.json` in the data folder) and
+checks the rules on the database now; if it is missing, it says why and
+what closes it. On SQLite it reads "n/a": the first lock is the one every
+install has.
 
 While it is armed:
 
 - **Switching Spaces off disarms it at once.** It arms again only at a
-  start with Spaces on.
+  start with Spaces on. The alert "Spaces' second lock was disarmed" and an
+  open problem say so until then.
 - **A restore of the shared tables** takes the role's rights (a dump never
   carries them). The first refused statement makes Kazma put them back by
   itself; if it cannot, the alert "Spaces' second lock lost its rights"
   says why.
+- **Every 15 minutes** Kazma reads the rules again. A rule changed by hand
+  (row security switched off, a policy or the role changed) is put back
+  and said ("Spaces' second lock's rules were put back"); one that cannot
+  be put back is the alert "Spaces' second lock lost its rights" and an
+  open problem. A problem never disarms the lock: what its rules no longer
+  allow is refused.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
 

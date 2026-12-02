@@ -322,8 +322,13 @@
     force, `preconditions._module_answer`: S2-02, S2-11), no plain copy of the
     backup leaving the machine (`universal.plain_copy_configured`, N10), the
     owner's API token for the deploy check (N15), a key per space
-    (`space_keys.report`), and for the switch alone no account left by the
-    older multi-user mode. A check that cannot be made is missing. A new
+    (`space_keys.report`), for the switch alone no account left by the
+    older multi-user mode, and for a new account alone, on Postgres, Spaces'
+    second lock armed (`second_lock`, S4-01 step 6, §70 (1); "n/a" on
+    SQLite: a check may answer that it does not apply, and then holds). A
+    check that cannot be made is missing. Each row says when it is asked
+    (`ASKED_BOTH`, `ASKED_AT_SWITCH`, `ASKED_FOR_ACCOUNT`): one that can
+    hold only once Spaces is on is never asked at the switch. A new
     precondition is a row there and a break in the gate's `BREAKS`.
   - **Who asks**: `people.create_person` for every new account (409
     `preconditions_missing`, each one named) and `preconditions.switch_on`,
@@ -333,7 +338,9 @@
     once enforced and is added to `PROBES`. `safety.hitl.get_current_tenant_id`
     asks `require_space_id` (it answered `default`).
   - **The command** is `kazma spaces migrate`: `--check` and `--dry-run`
-    run inside `read_only_diagnostic`; the move (`preconditions.apply`)
+    run inside `read_only_diagnostic` (`--check` lists what the switch asks,
+    then what only a new account asks, `preconditions.once_on`); the move
+    (`preconditions.apply`)
     copies the vault first, records each step in `system.spaces.migrate`,
     settles copies (`SecretVault.settle_copies`: the newest copy's value, no
     row deleted, each row kept under its key), keys and seals spaces, and

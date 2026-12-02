@@ -145,6 +145,8 @@ inheriting its rights, and it may use a space's table only where Kazma's
 policy is on that table. Nothing uses it until the lock is armed, which
 happens only at Kazma's start, with Spaces on and `KAZMA_PG_ROW_SECURITY=1`
 in `.env` ([how to arm and disarm it](../guide/spaces#the-second-lock-on-postgres)).
+With Spaces on, a second person waits for it: `kazma spaces migrate --check`
+says whether the running Kazma armed it, and why not.
 `kazma doctor` shows whether it is asked for, whether the role is there and
 whether every table holds its rule, and `python scripts/row_security.py check`
 lists any difference. To take the lock out for good, run

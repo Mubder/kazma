@@ -11,7 +11,9 @@ resolved leaves by itself:
 * the acquisition monitor's open research and crawl alerts;
 * unmet install requirements (``install_requirements``);
 * open dependency advisories (``security.advisory_watch``);
-* the outside observer's open incident (``observability.outside_watch``).
+* the outside observer's open incident (``observability.outside_watch``);
+* Spaces' second lock on Postgres asked for and not armed, disarmed while
+  running, or armed with its rules not put back (``db.second_lock``).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -134,10 +136,33 @@ def _observer(language: str) -> list[Problem]:
             for i in open_ones]
 
 
-_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer)
+def _second_lock(language: str) -> list[Problem]:
+    """Spaces' second lock on Postgres (S4-01 step 6, decision 3): asked for
+    and not armed at the start, disarmed while running, or armed with its
+    rules not put back. Read from the running server's own state each time,
+    so it leaves at the start that arms it or the look that puts the rules
+    back. Shown as the alert it is, titled from the catalog in the page's
+    language."""
+    from kazma_core.db import second_lock
+    from kazma_core.observability.alert_catalog import entry_for
+
+    found = second_lock.open_problem()
+    if found is None:
+        return []
+    key, detail, since, fix = found
+    entry = entry_for(key)
+    if entry is None:  # the catalog names every key second_lock raises (gate)
+        return [Problem(_pid("alert", key, since), "alert", key, detail, since, "/settings?tab=system", "critical",
+                        fix=fix)]
+    title = entry.title_ar if language == "ar" else entry.title
+    severity = "critical" if entry.severity in ("error", "critical") else "warn"
+    return [Problem(_pid("alert", key, since), "alert", title, detail, since, entry.page, severity, fix=fix)]
+
+
+_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

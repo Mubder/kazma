@@ -290,7 +290,7 @@ def test_a_restore_that_took_the_rights_has_them_put_back(rs: Any, arming: dict[
     assert {"SELECT", "INSERT", "UPDATE", "DELETE"} <= _rights(app, "kazma_chat_sessions")
     assert _space_read(app, "sa") == 1, "a space's statement reads again"
     assert lock.look_after_restore("again at once") is False, "at most once a minute"
-    assert arming["alerts"] == [], "put back: a WARNING, no alert"
+    assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], "put back: a WARNING and said"
 
 
 def test_rights_that_cannot_be_put_back_raise_the_alert(rs: Any, arming: dict[str, Any],
@@ -324,12 +324,13 @@ def test_doctor_and_the_migrate_check_say_how_to_arm(rs: Any, db: dict[str, str]
     monkeypatch.delenv(second_lock.SWITCH, raising=False)
     switch = [False]
     monkeypatch.setattr(identity, "enforcement_enabled", lambda: switch[0])
-    note = " ".join(preconditions._second_lock_note())
-    assert "To arm it before a second person joins" in note and "KAZMA_PG_ROW_SECURITY=1" in note, note
+    second_lock._reset_for_tests()  # no start in this process, nothing kept
+    (found,) = preconditions.once_on()
+    assert not found.ok and "KAZMA_PG_ROW_SECURITY=1" in found.fix and "kazma setup postgres" in found.fix, found
     assert {status for status, _line in doctor._second_lock_rows()} == {doctor.INFO}, "not asked for: shown only"
     monkeypatch.setenv(second_lock.SWITCH, "1")
-    note = " ".join(preconditions._second_lock_note())
-    assert "is asked for" in note and "arms at Kazma's next start" in note, note
+    (found,) = preconditions.once_on()
+    assert not found.ok and "no start of Kazma has said" in found.detail, found  # the switch alone arms nothing
     rows = doctor._second_lock_rows()
     assert [status for status, _line in rows] == [doctor.WARN] and "arms only once Spaces is on" in rows[0][1]
     switch[0] = True

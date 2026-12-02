@@ -327,9 +327,12 @@ an install with one account behaves as before.
     holding, and the connection budget fitting; then `row_security.arm()`,
     the product's only way to arm (it refuses with Spaces off; `_arm` is the
     tests' seam, and a gate refuses any other arm in the product). Anything
-    missing: not armed, a WARNING and the alert
-    `spaces.second_lock_not_armed` (decision 3's open problem). Never later
-    in a running process (review M7).
+    missing: not armed, a WARNING, the alert
+    `spaces.second_lock_not_armed` and an open problem (decision 3). Never
+    later in a running process (review M7). What it decided, and every
+    change since, is kept in `<data dir>/second_lock.json`
+    (`second_lock.RECORD_FILE`, declared in `store_registry`; never the
+    database's address) for the commands run beside the server.
   - **Spaces switched off disarms it** (`identity.prime_enforcement` ->
     `second_lock.spaces_switched_off`): with Spaces off nothing is bound, so
     armed every unbound checkout would be refused for the process's life
@@ -337,7 +340,8 @@ an install with one account behaves as before.
     other processes make it too, and this process only follows it. So an
     install with Spaces off is never armed, which is what the tests of
     "Spaces off, as before" rest on (`tests/_as_request.spaces_off`; a gate
-    keeps them saying it).
+    keeps them saying it). Said: the alert `spaces.second_lock_disarmed`
+    and an open problem until a start arms it again.
   - **The proof compares memory's copies** (`memory/copy_spaces.py`): for
     the mirror and pgvector in Kazma's own database (told by identity), a
     row kept under another space than its local row's, a local memory of
@@ -349,6 +353,32 @@ an install with one account behaves as before.
     once a minute): `check`, and a whole `apply` when something is missing;
     not put back, the alert `spaces.second_lock_not_in_place`. Every space
     half's checkout hands its driver errors to `space_right_refused` (gate).
+  - **Every 15 minutes while armed** the maintenance sweep "second lock
+    rules" (`second_lock.check_rules`) reads the rules again: a drift that
+    opens rows (row security off, a policy or the role changed by hand)
+    shows in no refused statement. Missing or changed: put back by a whole
+    `apply` and said (`spaces.second_lock_put_back`); not put back,
+    `spaces.second_lock_not_in_place` and an open problem until a look puts
+    them back. **A problem found while running never disarms**: what the
+    rules no longer allow is refused, and the next start arms only once
+    `apply` and the proof hold again. Only Spaces switched off disarms
+    (gate, with a planted disarm).
+  - **A second person waits for it on Postgres** (S1-33's row
+    `second_lock`, `second_lock.precondition`, the main session's decision
+    of 2026-11-28): asked before each new account, never at the switch
+    (`preconditions.ASKED_FOR_ACCOUNT`: it holds only once Spaces is on and
+    Kazma started with it). It holds while the lock is armed (its `apply`
+    and proof held at the start, the process still armed) and
+    `row_security.check` finds its rules in place now; else MISSING with
+    why and what closes it (`second_lock._CLOSES`, one per reason, gate).
+    The server answers from its own state, any other process from the
+    record; on SQLite it reads "n/a", never MISSING. The Postgres soak arms
+    as a start does, or stops and says why.
+  - **The open problem** (`open_problems._second_lock`, an install source,
+    admin only): asked for and not armed, disarmed, or rules not put back,
+    read from the server's state each time and titled from the catalog in
+    the page's language. An error ops alert reaches the chats, never the
+    bell, so the alert alone was not on the Dashboard.
   - **A memory store's own outage**: armed, a mirror or pgvector whose
     address was not told because a server did not answer
     (`availability.identity_away`) raises that outage
@@ -361,7 +391,8 @@ an install with one account behaves as before.
     the reserved slots and other databases' connections: refused when over,
     with the numbers. Every pool the product makes is counted, its size by
     name (gate). Tests: `tests/test_second_lock_arming.py`,
-    `tests/test_pg_second_lock_arming.py`.
+    `tests/test_pg_second_lock_arming.py`,
+    `tests/test_second_account_preconditions.py`.
 - **The identity store** (`spaces/identity.py`): accounts, spaces and
   memberships in one document (`identity.REGISTRY_KEY`) changed only by
   `update_registry`, one `atomic_update` per change. The owner
