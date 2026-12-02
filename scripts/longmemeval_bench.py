@@ -2285,6 +2285,10 @@ def parallel_document(ids: list[str], sessions: int, model: str, held: dict[str,
     body: dict[str, Any] = {
         "source": SOURCE, "questions": len(ids), "sessions": sessions, "embedding_model": model,
         "translator": translators[-1], "translators": translators, "limit": LIMIT,
+        # The translation's version and what was fixed in it (ids and fields
+        # only; the text stays in the data folder): C3, 2 Dec.
+        "translation_version": int(held.get("version") or 1),
+        "translation_fixes": [f"{f['id']}:{f['field']}" for f in held.get("fixes") or []],
         "made_on": datetime.now(UTC).date().isoformat(),
         "what": "The answerable, non-preference questions of dev, up to 200; the first 40 are the set published "
                 "on 21 Nov. One store of all their answer sessions, in English and in Arabic (user messages in "

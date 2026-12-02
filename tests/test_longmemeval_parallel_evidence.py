@@ -77,3 +77,20 @@ def test_negative_control_counting_any_evidence_round_finds_the_other_questions(
         if entry["evidence"]:
             entry["session"] = "s_own"
     assert lme.ask(item, rows)["evidence_turn"] is True
+
+
+def test_the_result_names_the_translation_version_and_its_fixes(lme):
+    """The set's translation is fixed by versions (C3): the result file says
+    which one it was measured on and which fields were fixed, by id and
+    field only -- no question text leaves the data folder."""
+    held = {"version": 2, "translators": ["deepseek-flash"], "fixes": [
+        {"id": "46a3abf7", "field": "question", "before": "BEFORE-TEXT", "after": "AFTER-TEXT", "why": "tanks"}]}
+    body = lme.parallel_document(["46a3abf7"], 1, "bge-m3", held, {}, {})
+    assert body["translation_version"] == 2
+    assert body["translation_fixes"] == ["46a3abf7:question"]
+    assert "BEFORE-TEXT" not in repr(body) and "AFTER-TEXT" not in repr(body)
+
+
+def test_a_translation_with_no_version_is_the_first(lme):
+    body = lme.parallel_document(["q1"], 1, "bge-m3", {"translators": ["deepseek-flash"]}, {}, {})
+    assert body["translation_version"] == 1 and body["translation_fixes"] == []
