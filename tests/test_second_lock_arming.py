@@ -241,13 +241,18 @@ POOLS = {
     "kazma-core/kazma_core/agent_runner.py::KazmaAgent._ensure_graph": "the agent's checkpointer",
     "kazma-gateway/kazma_gateway/stores/checkpoint.py::create_checkpoint_manager": "the chat apps' checkpointer",
     "kazma-core/kazma_core/memory/state_backend.py::PostgresStateBackend._get_pool": "the memory mirror's pool",
+    "kazma-core/kazma_core/db/reference_schema.py::_make_shared":
+        "the second lock's reference, one maker at a time in its scratch database: within HEADROOM",
+    "kazma-core/kazma_core/db/reference_schema.py::_make_checkpoints._setup":
+        "the second lock's reference, one maker at a time in its scratch database: within HEADROOM",
 }
 _MAKERS = {"ConnectionPool", "AsyncConnectionPool", "PostgresPool", "_reported_pool_class()",
            "open_postgres_checkpointer"}
 #: The sizes the budget reads, by name: a literal at a site would not be.
 #: ``max_size`` / ``_max_size``: a function's parameter, or a space half as
 #: large as its own pool.
-_SIZES = {"CHAT_APPS_POOL_MAX", "AGENT_POOL_MAX", "MIRROR_POOL_MAX", "max_size", "_max_size"}
+_SIZES = {"CHAT_APPS_POOL_MAX", "AGENT_POOL_MAX", "MIRROR_POOL_MAX", "REFERENCE_POOL_MAX", "max_size",
+          "_max_size"}
 
 
 def _pools_made(rel: str, source: str) -> tuple[set[str], list[str]]:

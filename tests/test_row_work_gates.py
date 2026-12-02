@@ -46,6 +46,8 @@ INSTALL: dict[str, str] = {
         "(S4-01 decision 4)",
     "kazma-core/kazma_core/db/postgres_pool.py::_ensure_core_schema":
         "the shared tables are made once, for every space",
+    "kazma-core/kazma_core/db/reference_schema.py::make":
+        "Kazma's own schema in a scratch database of its own: no space's rows, no space's database",
     "kazma-core/kazma_core/db/pg_backup.py::verify_required_pg_tables":
         "which tables the database has, no row of any space",
     "kazma-core/kazma_core/documents/audit.py::DocumentAuditStore._ensure_pg_guard":

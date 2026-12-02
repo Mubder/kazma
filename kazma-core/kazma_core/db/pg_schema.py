@@ -62,13 +62,13 @@ def split_statements(ddl: str) -> list[str]:
 
 
 def _exists(cur: Any, name: str) -> bool:
-    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))
+    cur.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL", (name,))
     return bool(_first(cur.fetchone()))
 
 
 def _has_column(cur: Any, table: str, column: str) -> bool:
     cur.execute(
-        "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
+        "SELECT 1 FROM pg_attribute WHERE attrelid = pg_catalog.to_regclass(%s) AND attname = %s "
         "AND attnum > 0 AND NOT attisdropped",
         (table, column),
     )

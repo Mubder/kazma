@@ -34,9 +34,11 @@
 - Each space connection fixes where its names point when it signs in (the
   schema `public` only, no space until a statement sets one), whatever the
   database's or the login's own defaults say.
-- Only what Kazma itself makes may be on or around its tables: the check
-  compares every constraint, default, index, trigger, policy and column type
-  with what Kazma makes, and anything else, or anything attached from
+- Only what Kazma itself makes may be on or around its tables: Kazma makes
+  its own schema in a scratch database beside the real one (its database
+  login needs CREATEDB, which the role file gives it) and compares
+  every column, constraint, default, index, trigger and policy with it, by
+  structure, and anything more or different, or anything attached from
   another table, holds a second person back. It reads Postgres' catalog
   only from Postgres' own schema, also reads event triggers and look-alike
   tables, and Kazma remakes its own functions when they differ. Functions

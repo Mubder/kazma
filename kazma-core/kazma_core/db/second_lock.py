@@ -107,7 +107,9 @@ _ON = ("1", "true", "yes", "on")
 
 #: Kazma's sign-ins beside its pools: the health probe and the availability
 #: prober, the identity reads, a backup's ``pg_dump``, a restore drill, the
-#: CLI and ``kazma doctor``. Counted in the budget, never pooled.
+#: CLI and ``kazma doctor``, and the second lock's reference (made once a
+#: process in a scratch database, one maker's pool at a time, none larger
+#: than ``MIRROR_POOL_MAX``). Counted in the budget, never pooled.
 HEADROOM = 10
 
 #: The alert when the lock is wanted and not armed at a start.

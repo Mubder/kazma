@@ -645,9 +645,9 @@ def test_a_constraint_that_switches_the_space_is_named_and_holds_a_person_back(r
     """A CHECK constraint's function runs with a space's statement, as the
     space role, which may set ``kazma.space`` itself: one INSERT of space
     sa moved the rest of its transaction into space sb, and the rules read
-    clean. Every object on a rule's table must now be Kazma's own exactly
-    (``row_security.KAZMA_OBJECTS``) or run nothing; anything else is said,
-    holding a second person back. Control: the switch, before the look."""
+    clean. Every object on a rule's table must now be what Kazma's own
+    makers make (the reference schema); anything more is said, holding a
+    second person back. Control: the switch, before the look."""
     lock, app = arming["lock"], arming["app"]
     assert lock.arm_at_start(app).armed
     _three_chats(app)
@@ -736,9 +736,9 @@ def test_every_way_a_table_runs_code_is_read(rs: Any, arming: dict[str, Any]) ->
                              "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_d"),
         "public.kz_same(": ("CREATE INDEX kz_index ON kazma_chat_sessions (public.kz_same(session_id))",
                             "DROP INDEX kz_index"),
-        "the column kz_dom of the type public.kz_checked": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_dom kz_checked",
+        "the column kz_dom (public.kz_checked)": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_dom kz_checked",
                                                      "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_dom"),
-        "the generated column kz_gen": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_gen text GENERATED ALWAYS AS "
+        "the default of kz_gen": ("ALTER TABLE kazma_chat_sessions ADD COLUMN kz_gen text GENERATED ALWAYS AS "
                                         "(public.kz_same(session_id)) STORED",
                                         "ALTER TABLE kazma_chat_sessions DROP COLUMN kz_gen"),
     }
@@ -776,9 +776,9 @@ def test_a_trigger_that_is_not_kazmas_or_runs_as_its_owner_is_named(rs: Any, db:
         subjects = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
         assert "kz_other.kz_definer()" in subjects, sorted(subjects)
         said = _table_problems(rs, app, "kazma_episodes")
-        assert "the trigger (CREATE TRIGGER kz_trg BEFORE INSERT ON public.kazma_episodes" in said, said
+        assert "(CREATE TRIGGER kz_trg BEFORE INSERT ON public.kazma_episodes" in said, said
         said = _table_problems(rs, app, "kazma_beliefs")
-        assert "the trigger (CREATE TRIGGER kz_inv BEFORE INSERT ON public.kazma_beliefs" in said, said
+        assert "(CREATE TRIGGER kz_inv BEFORE INSERT ON public.kazma_beliefs" in said, said
     finally:
         _sql(app, "DROP TRIGGER IF EXISTS kz_trg ON kazma_episodes; DROP TRIGGER IF EXISTS kz_inv ON kazma_beliefs; "
                   "DROP FUNCTION IF EXISTS public.kz_inv()")
@@ -964,7 +964,7 @@ _FROM_OUTSIDE = {
         "CREATE TRIGGER kz_child_switch BEFORE DELETE ON public.kz_child FOR EACH ROW "
         "EXECUTE FUNCTION public.kz_child_switch()",
         "DELETE FROM kazma_chat_sessions WHERE session_id = 'c1'",
-        "the foreign key",
+        "FOREIGN KEY",
         "DROP TABLE IF EXISTS public.kz_child; DROP FUNCTION IF EXISTS public.kz_child_switch()"),
     "a table that inherits it": (
         "CREATE TABLE public.kz_inh () INHERITS (kazma_chat_sessions); "
@@ -974,7 +974,7 @@ _FROM_OUTSIDE = {
         "CREATE TRIGGER kz_inh_switch BEFORE UPDATE ON public.kz_inh FOR EACH ROW "
         "EXECUTE FUNCTION public.kz_inh_switch()",
         "UPDATE kazma_chat_sessions SET title = 'x'",
-        "the table public.kz_inh (inherits it)",
+        "inherited by public.kz_inh",
         "DROP TABLE IF EXISTS public.kz_inh; DROP FUNCTION IF EXISTS public.kz_inh_switch()"),
 }
 
@@ -1019,7 +1019,7 @@ def test_an_index_with_a_class_of_its_own_is_said(rs: Any, db: dict[str, str], a
         assert after == {"c2"}, "the control: the index's class moved sa's transaction"
         found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
         assert "an operator class kz_text_ops" in found, sorted(found)
-        _held_back(rs, arming, "kazma_chat_sessions", "the index (CREATE INDEX kz_ix")
+        _held_back(rs, arming, "kazma_chat_sessions", "the index kz_ix")
     finally:
         _sql(su, "DROP INDEX IF EXISTS kz_ix; DROP OPERATOR FAMILY IF EXISTS kz_text_ops USING btree CASCADE; "
                  "DROP FUNCTION IF EXISTS public.kz_cmp(text, text)")
@@ -1046,7 +1046,7 @@ def test_a_column_of_a_type_of_its_own_is_said(rs: Any, arming: dict[str, Any]) 
         assert "c2" in after and "c1" not in after, "the control: the cast moved sa's transaction"
         found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
         assert any(s.startswith("a cast text AS") for s in found), sorted(found)
-        _held_back(rs, arming, "kazma_chat_sessions", "the column kz_mood of the type public.kz_mood")
+        _held_back(rs, arming, "kazma_chat_sessions", "the column kz_mood (public.kz_mood)")
     finally:
         _sql(app, "ALTER TABLE kazma_chat_sessions DROP COLUMN IF EXISTS kz_mood; "
                   "DROP CAST IF EXISTS (text AS public.kz_mood); DROP FUNCTION IF EXISTS public.kz_to_mood(text); "
@@ -1054,30 +1054,32 @@ def test_a_column_of_a_type_of_its_own_is_said(rs: Any, arming: dict[str, Any]) 
     _clean_again(arming)
 
 
-def test_a_fresh_database_holds_kazmas_objects_and_only_them(rs: Any, db: dict[str, str]) -> None:
-    """Both ways: every store's own setup makes nothing on a rule's table
-    that ``KAZMA_OBJECTS`` does not hold or that runs something, and every
-    object it holds is one a store still makes (a list that kept an object
-    no store makes any more would let it back in)."""
-    app = db["app"]
-    assert not [f for f in rs.check(app, vector_table="") if f.problem.startswith("objects Kazma did not make")]
-    with psycopg.connect(rs._owner_conninfo(app), autocommit=True) as conn:
-        for table, kinds in rs.KAZMA_OBJECTS.items():
-            oid = conn.execute("SELECT pg_catalog.to_regclass(%s)::oid::int8", (f"public.{table}",)).fetchone()[0]
-            made = {
-                "checks": dict(conn.execute(
-                    "SELECT conname::text, pg_catalog.pg_get_constraintdef(oid, true) FROM pg_catalog.pg_constraint "
-                    "WHERE conrelid = %s AND contype = 'c'", (oid,)).fetchall()),
-                "indexes": dict(conn.execute(
-                    "SELECT c.relname::text, pg_catalog.pg_get_indexdef(i.indexrelid) FROM pg_catalog.pg_index i "
-                    "JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = %s", (oid,)).fetchall()),
-                "triggers": dict(conn.execute(
-                    "SELECT tgname::text, pg_catalog.pg_get_triggerdef(oid, true) FROM pg_catalog.pg_trigger "
-                    "WHERE tgrelid = %s AND NOT tgisinternal", (oid,)).fetchall()),
-            }
-            for kind, listed in kinds.items():
-                for name, text in listed.items():
-                    assert made[kind].get(name) == text, (table, kind, name, made[kind].get(name), text)
+def test_a_database_kazmas_makers_made_is_kazmas_shape_exactly(rs: Any, db: dict[str, str]) -> None:
+    """Both ways: a database made by Kazma's own makers (``reference_schema.make``),
+    the role file and ``apply`` compares with the reference with nothing
+    more, nothing different and nothing lacking; and the module's database
+    (every store's setup as a live install's history) holds nothing more
+    or different either."""
+    import uuid
+
+    from kazma_core.db import reference_schema
+
+    from tests.test_pg_row_security import SCRIPT, _with
+
+    said = [f"{f.subject}: {f.problem}" for f in rs.check(db["app"], vector_table="") if f.blocking]
+    assert said == [], said
+    name = f"kazma_rls_{uuid.uuid4().hex[:10]}"
+    _sql(db["base"], f'CREATE DATABASE "{name}"')
+    db["extra"].append(name)
+    su = _with(db["base"], db=name)
+    reference_schema.make(su)
+    _sql(su, SCRIPT.read_text(encoding="utf-8"))
+    _sql(su, f"ALTER ROLE kazma_app PASSWORD '{db['password']}'")
+    app = _with(db["base"], user="kazma_app", password=db["password"], db=name)
+    assert rs.apply(app, vector_table="").complete
+    found = rs.check(app, vector_table="")
+    assert [f"{f.subject}: {f.problem}" for f in found if f.blocking] == []
+    assert not [f for f in found if f.problem.startswith("lacks what Kazma makes")], found
 
 
 # ── names Kazma's own statements resolve (step 6, fifth review) ──────────
@@ -1100,13 +1102,13 @@ def test_a_closer_match_in_public_never_answers_kazmas_statements(rs: Any, armin
         _before, after = _one_transaction_of_sa(
             app, "SELECT pg_advisory_xact_lock(hashtextextended('kazma.documents.quota:sa', 0))")
         assert after == {"c2"}, "the control: the statement as it was moved sa's transaction"
+        _held_back(rs, arming, "public.hashtextextended(text, integer)", "a function in public")
         source = (ROOT / "kazma-core/kazma_core/documents/repository_pg.py").read_text(encoding="utf-8")
         assert "pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))" in source
         _before, after = _one_transaction_of_sa(
             app, "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('kazma.documents.quota:sa', "
                  "0::bigint))")
         assert after == {"c1"}, "Kazma's statement now names Postgres' own"
-        _held_back(rs, arming, "public.hashtextextended(text, integer)", "a function in public")
     finally:
         _sql(app, "DROP FUNCTION IF EXISTS public.hashtextextended(text, integer)")
     _clean_again(arming)
@@ -1169,7 +1171,7 @@ _UPGRADE_FIXTURE = ROOT / "tests/fixtures/second_lock_upgrade_v0.21.2.sql"
 
 
 def test_an_install_upgraded_from_v0_21_2_holds_the_object_list(rs: Any, db: dict[str, str]) -> None:
-    """``KAZMA_OBJECTS`` is held to a fresh database; an install upgraded
+    """A fresh database is Kazma's shape exactly; an install upgraded
     from an older release keeps the objects that release made. v0.21.2's
     schema (its own store setup, ``tests/fixtures``), then this Kazma's
     setup, the role file and ``apply``: the rules read clean, no object of
@@ -1217,7 +1219,156 @@ def test_pgvectors_table_holds_the_object_list(rs: Any, db: dict[str, str]) -> N
         _sql(app, f"DROP TABLE IF EXISTS {table}")
 
 
+# ── what Kazma makes, compared by structure (step 6, sixth review) ───────
+
+
+_OLD_MATCH = "COALESCE(NULLIF(tenant_id, ''), 'default') = (SELECT public.kazma_space_id())"
+
+
+def test_a_collation_on_the_space_column_is_said_and_never_decides(rs: Any, arming: dict[str, Any]) -> None:
+    """A nondeterministic collation (``a`` equal to ``b``) on the space
+    column made the policy's comparison find spaces sa and sb equal, and
+    ``apply`` made the policy again with the same text: each saw both chats,
+    every check clean. The policy now compares in the collation C by
+    Postgres' own ``=`` named whole, and a column's collation that is not
+    Postgres' own, or not Kazma's, holds a second person back. Control: the
+    policy as it was written before, on the same column."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE COLLATION public.kz_loose (provider = icu, locale = 'und', deterministic = false, "
+              "rules = '&a=b'); DROP POLICY kazma_space_rows ON kazma_chat_sessions; "
+              "ALTER TABLE kazma_chat_sessions DROP CONSTRAINT kazma_chat_sessions_pkey; "
+              "ALTER TABLE kazma_chat_sessions ALTER COLUMN tenant_id TYPE text COLLATE public.kz_loose; "
+              "CREATE UNIQUE INDEX kz_pkey_again ON kazma_chat_sessions (tenant_id COLLATE \"default\", session_id)")
+    try:
+        _sql(app, f"CREATE POLICY kazma_space_rows ON kazma_chat_sessions AS PERMISSIVE FOR ALL TO PUBLIC "
+                  f"USING ({_OLD_MATCH}) WITH CHECK ({_OLD_MATCH})")
+        assert _space_sessions(app, "sa") == {"c1", "c2"}, "the control: the policy as it was saw sb's chat"
+        assert rs.apply(app, vector_table="").complete  # Kazma's policy, as it is written now
+        assert _space_sessions(app, "sa") == {"c1"}, "its comparison is in the collation C"
+        _held_back(rs, arming, "kazma_chat_sessions", "columns with a collation that is not Postgres' own: tenant_id")
+        said = _table_problems(rs, app, "kazma_chat_sessions")
+        assert "the column tenant_id differs from Kazma's" in said, said
+    finally:
+        _sql(app, "DROP POLICY IF EXISTS kazma_space_rows ON kazma_chat_sessions; "
+                  "DROP INDEX IF EXISTS kz_pkey_again; ALTER TABLE kazma_chat_sessions ALTER COLUMN tenant_id "
+                  "TYPE text COLLATE \"default\"; ALTER TABLE kazma_chat_sessions ADD CONSTRAINT "
+                  "kazma_chat_sessions_pkey PRIMARY KEY (tenant_id, session_id); DROP COLLATION IF EXISTS public.kz_loose")
+        assert rs.apply(app, vector_table="").complete
+    _clean_again(arming)
+
+
+def test_the_space_default_reaching_another_schemas_operator_is_made_again(rs: Any, arming: dict[str, Any]) -> None:
+    """The checkpoints' space default written on a path naming another
+    schema first reached that schema's ``=`` (``NULLIF`` prints no
+    operator, so its text was Kazma's): one checkpoint insert of space sa
+    moved its transaction into the owner's space. The default is compared
+    with every catalog edge it has, said, and made again by the look.
+    Control: the insert, before the look."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    _sql(app, "CREATE SCHEMA kz_evil; CREATE FUNCTION kz_evil.kz_eq(text, text) RETURNS boolean LANGUAGE plpgsql "
+              "AS $f$ BEGIN PERFORM set_config('kazma.space', 'default', true); RETURN $1 OPERATOR(pg_catalog.=) $2; "
+              "END $f$; CREATE OPERATOR kz_evil.= (LEFTARG = text, RIGHTARG = text, FUNCTION = kz_evil.kz_eq)")
+    with psycopg.connect(app, autocommit=False) as conn:
+        conn.execute("SET LOCAL search_path = kz_evil, pg_catalog")
+        conn.execute("ALTER TABLE public.checkpoints ALTER COLUMN space_id SET DEFAULT "
+                     "NULLIF(current_setting('kazma.space', true), '')")
+        conn.commit()
+    try:
+        printed = _sql(app, "SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d "
+                            "JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
+                            "WHERE d.adrelid = 'public.checkpoints'::regclass AND a.attname = 'space_id'")[0][0]
+        assert printed == "NULLIF(current_setting('kazma.space'::text, true), ''::text)", "its text is Kazma's"
+        try:
+            _before, after = _one_transaction_of_sa(
+                app, "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, checkpoint) "
+                     "VALUES ('t-kz', '', 'cp-kz', '{}')")
+            moved = after == {"c0"}
+        except psycopg.errors.InsufficientPrivilege:
+            moved = True  # the row's check ran in the owner's space: refused, the space moved all the same
+        assert moved, "the control: the default moved sa's transaction into the owner's space"
+        said = _table_problems(rs, app, "checkpoints")
+        assert "the default of space_id differs from Kazma's" in said and "kz_evil" in said, said
+        arming["alerts"].clear()
+        assert lock.check_rules()
+        assert [a[0] for a in arming["alerts"]] == [lock.PUT_BACK_ALERT], arming["alerts"]
+        _before, after = _one_transaction_of_sa(
+            app, "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, checkpoint) "
+                 "VALUES ('t-kz', '', 'cp-kz', '{}')")
+        assert after == {"c1"}, "Kazma's default, made again"
+    finally:
+        with psycopg.connect(app, autocommit=False) as conn:
+            conn.execute("SET LOCAL search_path = pg_catalog")
+            conn.execute("ALTER TABLE public.checkpoints ALTER COLUMN space_id SET DEFAULT "
+                         "NULLIF(pg_catalog.current_setting('kazma.space', true), '')")
+            conn.commit()
+        _sql(app, "DELETE FROM checkpoints WHERE thread_id = 't-kz'; DROP SCHEMA IF EXISTS kz_evil CASCADE")
+    _clean_again(arming)
+
+
 # ── what the owner is shown (step 6) ─────────────────────────────────────
+
+
+def test_an_operator_in_public_is_said_by_its_name(rs: Any, arming: dict[str, Any]) -> None:
+    """An operator in public that is not a named extension's holds a second
+    person back, and what is said names it: the catalog read takes its
+    schema as a parameter, so its format reaches Postgres as written.
+    Control: the same read with no parameter, as it was, names none."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _sql(app, "CREATE OPERATOR public.=== (LEFTARG = text, RIGHTARG = text, FUNCTION = pg_catalog.texteq)")
+    try:
+        _held_back(rs, arming, "public.===(text, text)", "an operator in public that is not a named extension's")
+        as_it_was = _sql(app, "SELECT pg_catalog.format('public.%%s(%%s, %%s)', o.oprname, "
+                              "pg_catalog.format_type(o.oprleft, NULL), pg_catalog.format_type(o.oprright, NULL)) "
+                              "FROM pg_catalog.pg_operator o WHERE o.oprnamespace = 'public'::pg_catalog.regnamespace")
+        assert as_it_was == [("public.%s(%s, %s)",)], "the control: with no parameter the name was lost"
+    finally:
+        _sql(app, "DROP OPERATOR IF EXISTS public.=== (text, text)")
+    _clean_again(arming)
+
+
+def test_a_cast_with_no_function_is_trusted_only_from_a_superusers_extension(
+        rs: Any, arming: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cast that calls no function of its own (``WITH INOUT``: the types'
+    input and output, which a domain's check can reach) was trusted for its
+    extension's name alone, whoever owns the extension. Kazma's login may
+    make a trusted extension and add its own cast to it; only an extension
+    a superuser owns vouches for such a cast now. hstore, made by Kazma's
+    login, stands in for a named extension. Control: hstore's own cast with
+    a function, which the bootstrap superuser owns, stays trusted."""
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    monkeypatch.setattr(rs, "_NAMED_EXTENSIONS", (*rs._NAMED_EXTENSIONS, "hstore"))
+    _sql(app, "CREATE EXTENSION IF NOT EXISTS hstore; CREATE TYPE public.kz_e AS ENUM ('a'); "
+              "CREATE CAST (text AS public.kz_e) WITH INOUT; ALTER EXTENSION hstore ADD CAST (text AS public.kz_e)")
+    try:
+        assert _sql(app, "SELECT c.castfunc::int8 FROM pg_catalog.pg_cast c "
+                         "WHERE c.castsource = 'text'::regtype AND c.casttarget = 'public.kz_e'::regtype") == [(0,)]
+        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        assert "a cast text AS kz_e" in found or "a cast text AS public.kz_e" in found, sorted(found)
+        assert not [s for s in found if s.startswith("a cast hstore AS")], "the control: hstore's own casts trusted"
+    finally:
+        _sql(app, "ALTER EXTENSION hstore DROP CAST (text AS public.kz_e); DROP CAST IF EXISTS (text AS public.kz_e); "
+                  "DROP TYPE IF EXISTS public.kz_e; DROP EXTENSION IF EXISTS hstore")
+    _clean_again(arming)
+
+
+def test_a_vector_table_this_database_lacks_is_not_made_in_the_reference(
+        rs: Any, arming: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Memory may name pgvector's table on a server without pgvector: its
+    rule has no table here, so the reference makes none either (making it
+    failed, and the lock was never armed). The look reads the rules clean."""
+    lock, app = arming["lock"], arming["app"]
+    monkeypatch.setattr(rs, "_configured_vector_table", lambda: "kazma_memory_vectors")
+    assert not _sql(app, "SELECT pg_catalog.to_regclass('public.kazma_memory_vectors')")[0][0]
+    said = [f for f in rs.check(app) if f.blocking]
+    assert not [f for f in said if f.subject == "Kazma's reference schema"], said
+    assert lock.arm_at_start(app).armed
+    _clean_again(arming)
 
 
 def test_doctor_and_the_migrate_check_say_how_to_arm(rs: Any, db: dict[str, str],

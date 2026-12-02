@@ -338,7 +338,9 @@
     row security off, so what an actor with it changes is not prevented but
     found. The 15-minute look is drift detection: it reports any object on
     or around Kazma's tables that Kazma did not make, and does not reason
-    about what each might run (§70 (1), "Objects, not functions").
+    about what each might run (§70 (1), "Compared with what Kazma makes,
+    by structure"): the reference is Kazma's own schema made in a scratch
+    database, so Kazma's login needs CREATEDB (the role file gives it).
   - **What the second lock's check cannot keep from a superuser**, and so
     is out of reach for Kazma's login: an event trigger (`check` reads
     `pg_event_trigger`: any enabled one is a finding); a relation named like

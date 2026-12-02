@@ -141,7 +141,10 @@ def test_policies_are_to_public_and_call_the_raising_function() -> None:
     sql = row_security._policy_sql("kazma_chat_sessions", row_security.RULES["kazma_chat_sessions"])
     assert "TO PUBLIC" in sql and "FOR ALL" in sql and "(SELECT public.kazma_space_id())" in sql
     assert f"TO {row_security.SPACE_ROLE}" not in sql, "a policy that names the role makes dumps unrestorable elsewhere"
-    assert sql.count("COALESCE(NULLIF(tenant_id, ''), 'default')") == 2  # USING and WITH CHECK
+    # USING and WITH CHECK, each comparing in the collation C by Postgres' own
+    # "=" named whole (S4-01 step 6, the sixth review).
+    assert sql.count("COALESCE(NULLIF((tenant_id) COLLATE \"C\", ''), 'default') OPERATOR(pg_catalog.=) "
+                     "((SELECT public.kazma_space_id()) COLLATE \"C\")") == 2
 
 
 def test_a_stored_policy_reads_as_the_rule() -> None:
@@ -149,8 +152,8 @@ def test_a_stored_policy_reads_as_the_rule() -> None:
     fifth review: a comparison that folded case, quotes and spaces let a
     policy of another meaning pass)."""
     rule = row_security.RULES["kazma_swarm_tasks"]
-    stored = ("(COALESCE(NULLIF((metadata ->> 'tenant_id'::text), ''::text), 'default'::text) = "
-              "( SELECT public.kazma_space_id() AS kazma_space_id))")  # PostgreSQL 18, the path pinned
+    stored = ("(COALESCE(NULLIF(((metadata ->> 'tenant_id'::text) COLLATE \"C\"), ''::text), 'default'::text) = "
+              "(( SELECT public.kazma_space_id() AS kazma_space_id) COLLATE \"C\"))")  # PostgreSQL 18, the path pinned
     assert row_security._same_expression(stored, rule)
     # Printed on a path that names public, the function loses its schema: the
     # rules never read it so (their path is pinned), and it is not the rule's.
@@ -160,6 +163,7 @@ def test_a_stored_policy_reads_as_the_rule() -> None:
     assert not row_security._same_expression(stored[:-1] + " OR true)", rule)
     assert not row_security._same_expression(stored.replace("'default'", "'DeFault'"), rule)
     assert not row_security._same_expression(stored.replace("''::text), 'default'", "' '::text), 'default'"), rule)
+    assert not row_security._same_expression(stored.replace(' COLLATE "C"', ""), rule), "the comparison's collation"
     assert not row_security._same_expression(None, rule)
 
 
@@ -688,3 +692,107 @@ def test_every_rules_policy_has_its_printed_form() -> None:
             text = row_security._printed_policy(rule)
             assert text.startswith("(COALESCE(NULLIF(") and "public.kazma_space_id()" in text, (table, text)
     assert row_security._printed_space(row_security.RULES["kazma_swarm_tasks"]) == "(metadata ->> 'tenant_id'::text)"
+
+
+_SQLISH = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|WHERE|FROM)\b")
+_A_CALL = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)")
+#: SQL's own syntax, not a function a schema could hold a closer match of.
+_SYNTAX = {"join", "in", "any", "all", "values", "exists", "coalesce", "nullif", "greatest", "least", "position",
+           "substring", "extract", "overlay", "trim", "row", "array", "cast", "interval", "and", "or", "not", "on",
+           "using", "over", "filter", "within", "returning", "set", "conflict", "do", "as", "is", "between", "like",
+           "ilike", "case"}
+#: A parameter passed as it is: not cast, not a literal's ``'%s'``, not ``%%s``.
+_BARE_PARAMETER = re.compile(r"(?<![%'])%s(?!::|')")
+
+
+def _literal(token: str) -> str:
+    """A string literal's value as Python reads it (its text when it is
+    not one Python can read alone)."""
+    import ast
+
+    try:
+        value = ast.literal_eval(token)
+    except (ValueError, SyntaxError):
+        return token
+    return value.decode("latin-1") if isinstance(value, bytes) else str(value)
+
+
+def _statements(source: str) -> list[tuple[int, str]]:
+    """Each string in *source* as Python joins it: adjacent literals (with
+    only line breaks or comments between) and an f-string's parts are one
+    text, its first line with it. A statement split over literals is read
+    whole, so a call whose ``%s`` is on a line with no SQL word is found."""
+    import io
+    import tokenize
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return []
+    start, end = getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -1)
+    strings = {tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", -1)}
+    joining = {tokenize.NL, tokenize.COMMENT, start, end}
+    out: list[tuple[int, str]] = []
+    parts: list[str] = []
+    first = 0
+    depth = 0  # inside an f-string: its replacement fields are part of it
+    for tok in tokens:
+        depth += (tok.type == start) - (tok.type == end)
+        if tok.type in strings:
+            if not parts:
+                first = tok.start[0]
+            parts.append(_literal(tok.string) if tok.type == tokenize.STRING else tok.string)
+        elif tok.type in joining or depth > 0:
+            if depth > 0 and tok.type not in joining:
+                parts.append(" ")
+        elif parts:
+            out.append((first, "".join(parts)))
+            parts = []
+    if parts:
+        out.append((first, "".join(parts)))
+    return out
+
+
+def _bare_parameter_calls(sources: dict[str, str]) -> list[str]:
+    """Calls in Kazma's Postgres SQL (a string with ``%s`` and SQL's words)
+    that pass a parameter as it is into a function named without its
+    schema. psycopg sends a Python int as the smallest integer type that
+    holds it: a function in ``public`` taking that type matched more
+    closely than Postgres' own (``substr(text, integer, smallint)``) and
+    answered in its place. Each such call names ``pg_catalog`` or casts its
+    parameter (S4-01 step 6, the sixth review). A statement is read as
+    Python joins its literals (:func:`_statements`)."""
+    found: list[str] = []
+    for rel, source in sources.items():
+        for line, text in _statements(source):
+            if "%s" not in text or not _SQLISH.search(text):
+                continue
+            for call in _A_CALL.finditer(text):
+                if call.group(1).lower() not in _SYNTAX and _BARE_PARAMETER.search(call.group(2)):
+                    found.append(f"{rel}:{line} {call.group(1)}")
+    return found
+
+
+def test_kazmas_sql_passes_no_parameter_into_an_unnamed_function() -> None:
+    import subprocess
+
+    listed = subprocess.run(["git", "ls-files", "--", "kazma-*/kazma_*/*.py"], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout.split()
+    sources = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+               if "/tests/" not in rel and (ROOT / rel).exists()}
+    assert _bare_parameter_calls(sources) == []
+
+
+def test_the_parameter_call_gate_finds_a_planted_call() -> None:
+    planted = {"kazma-core/kazma_core/x.py": (
+        'pool.execute("SELECT key FROM kazma_settings WHERE substr(key, 1, %s) = %s", (n, prefix))\n'
+        'pool.execute("SELECT key FROM kazma_settings WHERE pg_catalog.substr(key, 1, %s) = %s", (n, prefix))\n'
+        'pool.execute("SELECT key FROM kazma_settings WHERE substr(key, 1, %s::integer) = %s", (n, prefix))\n'
+        'conn.execute("SELECT strftime(\'%s\', \'now\') FROM t WHERE id = ?", (key,))\n'
+        'logger.info("a message with %s and from(%s) is no SQL statement", a, b)\n'
+        'cur.execute("SELECT c.relname FROM pg_catalog.pg_class c "\n'
+        '            "WHERE has_schema_privilege(%s, c.relnamespace, \'USAGE\')", (role,))\n'
+        'cur.execute(f"SELECT {column} FROM pg_catalog.pg_class c "\n'
+        '            f"WHERE pg_catalog.has_schema_privilege(%s, c.relnamespace, \'USAGE\')", (role,))\n')}
+    assert _bare_parameter_calls(planted) == ["kazma-core/kazma_core/x.py:1 substr",
+                                              "kazma-core/kazma_core/x.py:6 has_schema_privilege"]

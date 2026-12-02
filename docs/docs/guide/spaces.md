@@ -409,9 +409,11 @@ While it is armed:
   the schema `public` only, and no space until a statement sets one. A
   database's or a login's own defaults (`ALTER DATABASE ... SET`) do not
   change that.
-- **Only what Kazma makes may be on or around its tables.** The check
-  compares every constraint, column default, index, trigger, policy and
-  column type on Kazma's tables with what Kazma makes. Anything else, and
+- **Only what Kazma makes may be on or around its tables.** Kazma makes its
+  own schema in a scratch database on the same server (its login needs
+  CREATEDB, which `kazma setup postgres` gives it) and compares every
+  column, constraint, default, index, trigger and policy of its tables with
+  it. Anything else, and
   anything attached from another table (a foreign key, an inheriting
   table), keeps a second person waiting and is named on the Dashboard until
   it is removed. So are an event trigger and a table in Postgres' own

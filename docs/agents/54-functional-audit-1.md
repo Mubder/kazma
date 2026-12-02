@@ -110,7 +110,7 @@ findings. Each fix has a gate that fails on the old code.
   alert `security.service_exposed`. The compose files publish on loopback.
   The way off a superuser login is `deploy/postgres/kazma_app_role.sql`
   (role `kazma_app`: no superuser, no CREATEROLE, CREATEDB for the restore
-  rehearsal; it owns the database, its schema and every object, each named:
+  rehearsal and the second lock's reference schema, §70 (4); it owns the database, its schema and every object, each named:
   Postgres refuses `REASSIGN OWNED BY` the bootstrap superuser), the steps in
   `docs/docs/ops/postgres-and-saas.md`; the memory mirror keeps its own copy
   of the address (`memory.backends.state.url`, no fallback to

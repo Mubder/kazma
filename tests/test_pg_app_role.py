@@ -24,7 +24,6 @@ server that already has that role is refused, never changed.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import secrets
 import uuid
@@ -69,25 +68,14 @@ def _seed_as_superuser(dsn: str) -> None:
 
 
 def _every_store_set_up(dsn: str) -> None:
-    """Kazma's own schema setup of each Postgres store, then one write each."""
-    from kazma_core.checkpoints_pg import close_postgres_checkpointer, open_postgres_checkpointer
-    from kazma_core.db.postgres_pool import PostgresPool, _ensure_core_schema
-    from kazma_core.documents.admission import IntakeAdmissionStore
-    from kazma_core.documents.audit import DocumentAuditStore
-    from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
-    from kazma_core.documents.repository_pg import PostgresDocumentRepository
+    """Kazma's own schema setup of each Postgres store, then a write to the
+    memory mirror. The makers are the second lock's reference's own
+    (``db.reference_schema.make``): one list, held to every call site of
+    ``ensure_schema`` by ``tests/test_reference_schema.py``."""
+    from kazma_core.db.reference_schema import make
     from kazma_core.memory.state_backend import PostgresStateBackend
 
-    pool = PostgresPool(dsn, min_size=1, max_size=2)
-    try:
-        _ensure_core_schema(pool)
-        jobs = PostgresDocumentJobRepository(pool)
-        repo = PostgresDocumentRepository(pool, tenant_quota_bytes=1 << 30)
-        IntakeAdmissionStore(jobs)
-        DocumentAuditStore(repo)  # creates or replaces the audit guard function
-    finally:
-        pool.close()
-
+    make(dsn)
     mirror = PostgresStateBackend(dsn)
     try:
         episode = f"e_drill_{uuid.uuid4().hex[:8]}"
@@ -95,13 +83,6 @@ def _every_store_set_up(dsn: str) -> None:
                                       "user_text": "q", "assistant_text": "a"}), "the memory mirror wrote"
     finally:
         mirror.close()
-
-    async def _checkpointer() -> None:
-        saver = await open_postgres_checkpointer(dsn, max_size=2)
-        await close_postgres_checkpointer(saver)
-
-    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-        runner.run(_checkpointer())
 
 
 @pytest.fixture(scope="module")

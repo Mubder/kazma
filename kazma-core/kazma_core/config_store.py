@@ -2121,7 +2121,7 @@ class ConfigStore(_ChangeNotices):
                 if pool is None:
                     raise ConfigStoreUnavailableError()
                 pg_rows = pool.execute(
-                    "SELECT key, value FROM kazma_settings WHERE key = %s OR substr(key, 1, %s) = %s ORDER BY key",
+                    "SELECT key, value FROM kazma_settings WHERE key = %s OR pg_catalog.substr(key, 1, %s::integer) = %s ORDER BY key",
                     (prefix, len(below), below),
                 )
         with self._lock:

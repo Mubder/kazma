@@ -122,7 +122,7 @@ def _local_spaces(path: str | None) -> dict[str, dict[str, str]]:
 def _copy_spaces(cur: Any, table: str) -> dict[str, str] | None:
     """id -> space of every row of a copy's *table*, as the owner; None when
     the table was never made."""
-    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS made", (table,))
+    cur.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL AS made", (table,))
     row = cur.fetchone()
     made = row["made"] if isinstance(row, dict) else row[0]
     if not made:

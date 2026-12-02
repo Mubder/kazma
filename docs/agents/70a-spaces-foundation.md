@@ -393,37 +393,47 @@ an install with one account behaves as before.
     SECURITY DEFINER functions in any schema the space role may run
     (a column's default or a check calls one by OID); and a view or table
     the space role may reach in a schema other than `public`.
-  - **Objects, not functions** (the fourth review; `row_security._object_findings`,
-    `KAZMA_OBJECTS`). What a space's statement runs is whatever is on its
-    table, as the space role; Postgres' own functions are recorded nowhere
-    a walk could find them, so the look does not reason about what an object
-    runs: every object on or around a rule's table is Kazma's exactly, or it
-    runs nothing, or it is a blocking finding. Kazma's own, as Postgres
-    prints them back with the catalog path pinned: per table its CHECK
-    constraints, its indexes with an expression or a predicate, and its
-    trigger (`pg_get_triggerdef`, WHEN included, enabled). Running nothing:
-    NOT NULL, a primary or unique key, a plain index (columns only;
-    Postgres' own method, classes and collations), a constant default; the
-    defaults Kazma writes (`now()`, a column's own sequence, the
-    checkpoints' space). Every policy but Kazma's is a finding (permissive
-    or restrictive: a policy's expression runs too). Columns are of
-    Postgres' own types (pgvector's table also of the `vector` extension's
-    type, method and class). Nothing attaches from outside: a foreign key
-    into the table or out of it, an inheriting table or a partition, a
-    table access method, a cast or an operator class no extension made.
-    Kazma's two functions (`kazma_space_id()` and the audit guard) are
-    compared with `KAZMA_PG_FUNCTIONS` (PL/pgSQL, body, invoker, settings,
-    owner), and `apply` makes either again. `KAZMA_OBJECTS` holds each by
-    its name: one of those names printed otherwise is said apart, with what
-    this Kazma makes (an older Kazma, or a hand), never as foreign. Kazma's
-    policy is compared exactly as printed (`_printed_policy`), and the look
-    makes it again. A statistics object or a publication on a rule's table
-    is said; storage options and a replica identity are notes. A fresh
-    database is held to `KAZMA_OBJECTS` both ways, an install upgraded from
-    v0.21.2 (`tests/fixtures/second_lock_upgrade_v0.21.2.sql`) reads clean,
-    pgvector's table as memory makes it reads clean (marker `pgvector`),
-    and each case has a planted control showing a space's transaction moved
-    before the look.
+  - **Compared with what Kazma makes, by structure** (the fourth and sixth
+    reviews; `row_security._shape`, `_shape_differences`,
+    `db/reference_schema.py`). What a space's statement runs is whatever is
+    on its table, as the space role; Postgres' own functions are recorded
+    nowhere a walk could find them, so the look does not reason about what an
+    object runs. Kazma's own schema is made beside the real one -- a scratch
+    database on the same server (`CREATE DATABASE ... TEMPLATE template0`,
+    Kazma's login has CREATEDB from the role file), every maker of
+    `reference_schema.MAKERS` run by its own code on the search path
+    `public,pg_temp` whatever the login's settings say, the rules put in
+    place by `apply(mark=False)`, read, dropped -- once a process, kept for
+    its looks. Its name carries its time; one a stopped process left is
+    dropped by the next a day later, and no other database is touched. The
+    tests' store setup is `reference_schema.make` too (one list).
+    Each rule's table is compared with it: the table's own flags, every
+    column (type, typmod, collation, NOT NULL, identity, generated), every
+    default, constraint, index (method, classes, collations, options,
+    expression), trigger (WHEN included, enabled), policy (roles,
+    expressions) and rule, each with every `pg_depend` edge of its
+    expressions by identity, what inherits it, its publications and
+    statistics, and every function, operator, collation and type those
+    edges reach, defined as Kazma's. An object more, or one that differs,
+    holds a second person back; one of Kazma's this database lacks (its
+    store has not made it yet) is a note. A column whose collation is not
+    Postgres' own is said on its own too. A reference that cannot be made
+    (no CREATEDB) is a finding: unknown is never "the same". Every call
+    site of `ensure_schema` is a maker or declared outside the rules
+    (`reference_schema.OUTSIDE_THE_RULES`, gate). Kazma's policy compares
+    the row's space and the transaction's in the collation C by
+    `OPERATOR(pg_catalog.=)` (`_policy_match`), so a column's collation or
+    an operator on the path never decides it; `apply` makes the policy and
+    the checkpoints' space default again when either is not Kazma's (the
+    default by its text and its edges, `_space_default_is_kazmas`). Kazma's
+    two functions are compared with `KAZMA_PG_FUNCTIONS` (PL/pgSQL, body,
+    invoker, settings, owner). A database Kazma's makers made compares with
+    nothing more, different or lacking; an install upgraded from v0.21.2
+    (`tests/fixtures/second_lock_upgrade_v0.21.2.sql`) has nothing more or
+    different; pgvector's table as memory makes it runs in CI's "Tests
+    (second lock on pgvector)" job (a local engine cannot always pull the
+    image), and each case has a planted control showing a space's
+    transaction moved before the look.
   - **The names Kazma's statements resolve** (the fifth review): they run
     on a path of `public`, where Postgres prefers a function or an operator
     whose argument types match more closely than its own. Every function,
@@ -435,7 +445,12 @@ an install with one account behaves as before.
     holds for casts, operator classes and pgvector's type, method and class.
     At the source, Kazma's lock keys name Postgres' own whole
     (`pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s,
-    0::bigint))`; gate `tests/test_row_security_rules.py`).
+    0::bigint))`), and no Postgres statement passes a parameter as it is
+    into a function named without its schema -- psycopg sends a Python int
+    as the smallest integer type that holds it, which a function in public
+    could match more closely -- each names `pg_catalog` or casts it (gates in
+    `tests/test_row_security_rules.py`, each with a planted control). A cast
+    with no function is trusted only in a named extension a superuser owns.
   - **The rules' catalog reads are pinned** (`row_security._owner_conninfo`,
     `CATALOG_PATH`): their connections start with `search_path=pg_catalog,
     pg_temp`, a store's cursor gets it for the block (`_pinned_path`), every

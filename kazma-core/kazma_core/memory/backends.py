@@ -87,9 +87,9 @@ _PGVECTOR_STATE_SQL = """
       EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector'),
       COALESCE(has_schema_privilege(current_schema(), 'CREATE'), false),
       (SELECT a.atttypmod FROM pg_attribute a
-        WHERE a.attrelid = to_regclass(%s) AND a.attname = 'embedding'
+        WHERE a.attrelid = pg_catalog.to_regclass(%s) AND a.attname = 'embedding'
           AND NOT a.attisdropped),
-      to_regclass(%s) IS NOT NULL
+      pg_catalog.to_regclass(%s) IS NOT NULL
 """
 
 

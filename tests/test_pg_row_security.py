@@ -592,9 +592,11 @@ def _drop_login(base: str, login: str) -> None:
 
 def _creator(db: dict[str, Any]) -> tuple[str, str, str]:
     """A login that may make roles (not a superuser), owning a new database
-    every store has set up: ``(login, address, database)``."""
+    every store has set up: ``(login, address, database)``. It may make
+    databases, as the role file's ``kazma_app`` may: the second lock's
+    reference schema is made in one."""
     login, password = f"kazma_c_{uuid.uuid4().hex[:8]}", secrets.token_urlsafe(16)
-    _sql(db["base"], f"CREATE ROLE {login} LOGIN CREATEROLE PASSWORD '{password}'")
+    _sql(db["base"], f"CREATE ROLE {login} LOGIN CREATEROLE CREATEDB PASSWORD '{password}'")
     name = f"kazma_rls_{uuid.uuid4().hex[:10]}"
     _sql(db["base"], f'CREATE DATABASE "{name}" OWNER {login}')
     dsn = _with(db["base"], user=login, password=password, db=name)
