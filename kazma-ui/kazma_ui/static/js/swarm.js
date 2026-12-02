@@ -24,13 +24,6 @@
   var historyPageSize = 20;
   var historyTotal = 0;
   var historyData = [];
-  var modelOptions = {
-    models: [],
-    providers: [],
-    providerEntries: [],
-    profiles: [],
-    defaults: {}
-  };
 
   function $(id) { return document.getElementById(id); }
   function esc(str) {
@@ -117,7 +110,7 @@
     if (window.KazmaIcons && typeof window.KazmaIcons.hydrate === 'function') {
       try { window.KazmaIcons.hydrate(document.querySelector('.page-body') || document); } catch (e) { /* icons are decoration */ }
     }
-    fetchModels();
+    populateSwarmModelSelects();
     refreshStatus();
     pollInterval = setInterval(refreshStatus, 5000);
     loadOutputTarget();
@@ -133,10 +126,6 @@
     if (dispatchForm) dispatchForm.addEventListener('submit', function(e) { e.preventDefault(); dispatchTask(); });
     var addForm = $('add-worker-form');
     if (addForm) addForm.addEventListener('submit', function(e) { e.preventDefault(); addWorker(); });
-    var addProfile = $('add-profile');
-    if (addProfile) {
-      addProfile.addEventListener('change', function(e) { applySavedProfile('add', e.target.value); });
-    }
 
     // Start/Stop All are wired in the template (onclick="KazmaSwarm.start()");
     // a second listener here sent every click twice (2026-09-28).
@@ -321,22 +310,6 @@
   // DATA FETCHING
   // ══════════════════════════════════════════════════════
 
-  function fetchModels() {
-    fetch('/api/swarm/models')
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (!data || typeof data !== 'object') data = {};
-        modelOptions.providers = Array.isArray(data.providers) ? data.providers : [];
-        modelOptions.providerEntries = Array.isArray(data.provider_entries) ? data.provider_entries : [];
-        modelOptions.profiles = Array.isArray(data.profiles) ? data.profiles : [];
-        modelOptions.defaults = data.defaults && typeof data.defaults === 'object' ? data.defaults : {};
-        populateSwarmModelSelects();
-      })
-      .catch(function() {
-        populateSwarmModelSelects();
-      });
-  }
-
   // Provider -> models map, from /api/models/options: the one list every
   // picker reads (kazma_core.models.options), each model marked when its
   // provider's location does not serve it (`served` false). It was built
@@ -404,18 +377,23 @@
   }
 
   // The reference of *provider*'s *model* when listed (a worker's own pair),
-  // else of the first listing that serves *model*, else ''.
+  // else of the first listing that serves *model*, else of its first
+  // listing even unserved (marked): '' left an old worker with no provider
+  // and an unserved model on no option, and saving the form replaced its
+  // model (review of 5088c16fd). '' only when no provider lists it.
   function refFor(provider, model) {
     if (!model) return '';
     var served = '';
+    var first = '';
     for (var i = 0; i < providerModelMap.length; i++) {
       var g = providerModelMap[i];
       var at = g.models.indexOf(model);
       if (at === -1) continue;
       if (provider && g.name === provider) return g.refs[at];
+      if (!first) first = g.refs[at];
       if (!served && g.unserved.indexOf(g.refs[at]) === -1) served = g.refs[at];
     }
-    return served;
+    return served || first;
   }
 
   function renderSwarmModelSelect(selectId, currentValue) {
@@ -457,79 +435,6 @@
       }
     }
     return '';
-  }
-
-  // The model and the provider of that one reference: a default model was
-  // paired with providers[0], another provider's, and fell back to the
-  // unfiltered first model.
-  function defaultModelOption() {
-    return splitModelRef(defaultModelRef()).model;
-  }
-
-  function defaultProviderOption() {
-    return splitModelRef(defaultModelRef()).provider;
-  }
-
-  function profileOptionLabel(profile) {
-    if (!profile || typeof profile !== 'object') return '';
-    var name = String(profile.name || '').trim();
-    var provider = String(profile.provider || '').trim();
-    var model = String(profile.model || '').trim();
-    if (!name) return '';
-    if (provider && model) return name + ' (' + provider + ' / ' + model + ')';
-    if (model) return name + ' (' + model + ')';
-    if (provider) return name + ' (' + provider + ')';
-    return name;
-  }
-
-  function findProfileByName(profileName) {
-    var target = String(profileName || '').trim();
-    if (!target) return null;
-    for (var i = 0; i < modelOptions.profiles.length; i++) {
-      var profile = modelOptions.profiles[i] || {};
-      if (String(profile.name || '').trim() === target) return profile;
-    }
-    return null;
-  }
-
-  function providerDisplayName(providerName) {
-    var name = providerName || '';
-    for (var i = 0; i < modelOptions.providerEntries.length; i++) {
-      var entry = modelOptions.providerEntries[i] || {};
-      if (entry.name === name && entry.display_name) {
-        return String(entry.display_name);
-      }
-    }
-    return name;
-  }
-
-  function ensureProviderOption(select, providerName) {
-    if (!select) return;
-    var cleanName = String(providerName || '').trim();
-    if (!cleanName) return;
-    for (var i = 0; i < select.options.length; i++) {
-      if (select.options[i].value === cleanName) return;
-    }
-    var option = document.createElement('option');
-    option.value = cleanName;
-    option.textContent = providerDisplayName(cleanName) || cleanName;
-    select.appendChild(option);
-  }
-
-  function populateProviderSelect(selectId) {
-    var select = $(selectId);
-    if (!select) return;
-
-    var providers = modelOptions.providers || [];
-    if (!providers.length) {
-      select.innerHTML = '<option value="">' + esc(defaultProviderOption()) + '</option>';
-      return;
-    }
-
-    select.innerHTML = providers.map(function(providerName) {
-      var label = providerDisplayName(providerName);
-      return '<option value="' + esc(providerName) + '">' + esc(label) + '</option>';
-    }).join('');
   }
 
   function refreshStatus() {
@@ -1710,21 +1615,6 @@
       .catch(function() {});
   }
 
-  function applyRole(role) {
-    // Every role starts on the one served default, its model and provider
-    // read from the same reference.
-    var start = splitModelRef(defaultModelRef());
-    var presets = {
-      orchestrator: start, observer: start, backend: start,
-      frontend: start, researcher: start, reviewer: start,
-    };
-    var p = presets[role];
-    if (!p) return;
-    var m = $('add-model'); if (m) m.value = p.model;
-    var pr = $('add-provider'); if (pr) pr.value = p.provider;
-    var profile = $('add-profile'); if (profile) profile.value = '';
-  }
-
   // ══════════════════════════════════════════════════════
   // TASK HISTORY (VAL-ORCH-053)
   // ══════════════════════════════════════════════════════
@@ -2086,38 +1976,6 @@
         refreshStatus();
       })
       .catch(function(err) { showError(err.message); });
-  }
-
-  function applySavedProfile(target, profileName) {
-    var scope = profileName === undefined ? 'add' : String(target || '').trim();
-    var selectedName = profileName === undefined ? target : profileName;
-    if (scope !== 'add' && scope !== 'spawn') scope = 'add';
-
-    var modelInput = $(scope + '-model');
-    var providerSelect = $(scope + '-provider');
-    if (!modelInput || !providerSelect) return;
-
-    var cleanName = String(selectedName || '').trim();
-    if (!cleanName) {
-      var fallback = splitModelRef(defaultModelRef());
-      var fallbackModel = fallback.model;
-      var fallbackProvider = fallback.provider;
-      modelInput.value = fallbackModel;
-      ensureProviderOption(providerSelect, fallbackProvider);
-      providerSelect.value = fallbackProvider;
-      return;
-    }
-
-    var profile = findProfileByName(cleanName);
-    if (!profile) return;
-
-    var profileModel = String(profile.model || '').trim();
-    var profileProvider = String(profile.provider || '').trim();
-    if (profileModel) modelInput.value = profileModel;
-    if (profileProvider) {
-      ensureProviderOption(providerSelect, profileProvider);
-      providerSelect.value = profileProvider;
-    }
   }
 
   // ══════════════════════════════════════════════════════
@@ -3574,8 +3432,6 @@
     historyPrev: historyPrev,
     historyNext: historyNext,
     filterResults: filterResults,
-    applyRole: applyRole,
-    applySavedProfile: applySavedProfile,
     saveOutputTarget: saveOutputTarget,
     clearOutputTarget: clearOutputTarget,
     // Autoscaler templates

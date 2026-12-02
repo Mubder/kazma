@@ -474,14 +474,20 @@ async def _vertex_model_at_global(entry: dict[str, Any], model: str, kwargs: dic
                        type(exc).__name__, status)
         return "failed"
     finally:
-        closer = getattr(client, "close", None)
-        if callable(closer):
-            try:
-                await closer()
-            except Exception:  # noqa: BLE001 - a client that cannot close changes no answer
-                logger.debug("[provider-check] client close failed", exc_info=True)
+        await _close_client(client)
     # Any answer, empty or not: the model is served there.
     return "answered"
+
+
+async def _close_client(client: Any) -> None:
+    """Close a check's client, whatever it says: a client that cannot close
+    changes no answer (logged at DEBUG). The one close every check uses."""
+    closer = getattr(client, "close", None)
+    if callable(closer):
+        try:
+            await closer()
+        except Exception:  # noqa: BLE001 - a client that cannot close changes no answer
+            logger.debug("[provider-check] client close failed", exc_info=True)
 
 
 def _vertex_check_error(exc: BaseException, project: str, model: str = "",
@@ -683,12 +689,7 @@ async def check_model(
                 failed["error_code"], failed["error"] = _vertex_model_missing(model, vertex.location, found)
         return failed
     finally:
-        closer = getattr(client, "close", None)
-        if callable(closer):
-            try:
-                await closer()
-            except Exception:  # noqa: BLE001 - a client that cannot close changes no answer
-                logger.debug("[provider-check] client close failed", exc_info=True)
+        await _close_client(client)
     await _ledger_own_key_check(own_key_of, entry, model, resp, started, "")
     empty = not str(getattr(resp, "content", "") or "").strip() and not getattr(resp, "tool_calls", None)
     thinking = empty and int(getattr(resp, "reasoning_chars", 0) or 0) > 0

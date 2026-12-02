@@ -24,7 +24,7 @@ const assert = require("assert");
 const source = fs.readFileSync(path.join(__dirname, "../../kazma-ui/kazma_ui/static/js/swarm.js"), "utf8")
   .replace(/\r\n/g, "\n");
 const start = source.indexOf("  // Provider -> models map");
-const end = source.indexOf("  function profileOptionLabel(", start);
+const end = source.indexOf("  function refreshStatus(", start);
 const wstart = source.indexOf("  function addWorker()");
 const wend = source.indexOf("  async function removeWorker(", wstart);
 const sstart = source.indexOf("  function saveEditWorker()");
@@ -57,11 +57,19 @@ function page(code, answers) {
     },
   };
   vm.createContext(context);
-  vm.runInContext(code + "\n" + FORMS + "\nthis.populate = populateSwarmModelSelects; this.defaultModel = defaultModelOption;"
-    + " this.defaultProvider = defaultProviderOption; this.addWorker = addWorker; this.saveEditWorker = saveEditWorker;"
-    + " this.render = renderSwarmModelSelect; this.refFor = refFor;", context);
+  vm.runInContext(code + "\n" + FORMS + "\nthis.populate = populateSwarmModelSelects;"
+    + " this.defaultRef = typeof defaultModelRef === 'function' ? defaultModelRef : null;"
+    + " this.split = typeof splitModelRef === 'function' ? splitModelRef : null;"
+    + " this.addWorker = addWorker; this.saveEditWorker = saveEditWorker;"
+    // Guarded: on a page without it the checks below fail on what they
+    // test, not here with a ReferenceError.
+    + " this.render = renderSwarmModelSelect; this.refFor = typeof refFor === 'function' ? refFor : null;", context);
   return Object.assign({ fields, selects: fields, asked, sent }, {
-    populate: context.populate, defaultModel: context.defaultModel, defaultProvider: context.defaultProvider,
+    populate: context.populate,
+    // The new worker's model and provider, both read from the one default
+    // reference (null where the page has no such reference).
+    defaultModel: () => (context.defaultRef && context.split ? context.split(context.defaultRef()).model : null),
+    defaultProvider: () => (context.defaultRef && context.split ? context.split(context.defaultRef()).provider : null),
     addWorker: context.addWorker, saveEditWorker: context.saveEditWorker, render: context.render, refFor: context.refFor });
 }
 
@@ -151,8 +159,20 @@ const twoProviders = () => ({ ok: true, json: async () => ({ default: "vx:gemini
     await settle();
     assert.deepStrictEqual(p.sent[1], { model: "gemini-3.8-flash", provider: "studio" });
     // Editing a worker preselects its own provider's option.
+    assert.strictEqual(typeof p.refFor, "function", "the page has no refFor");
     assert.strictEqual(p.refFor("vx", "gemini-3.8-flash"), "vx:gemini-3.8-flash");
     assert.strictEqual(p.refFor("", "gemini-3.8-flash"), "studio:gemini-3.8-flash");
+    assert.strictEqual(p.refFor("", "not-listed"), "");
+  }
+
+  // An old worker with no provider whose model is listed only unserved
+  // keeps it on its edit form (review of 5088c16fd): '' left no option.
+  {
+    const p = page(PICKER, [vertex]);
+    p.populate();
+    await settle();
+    assert.strictEqual(typeof p.refFor, "function", "the page has no refFor");
+    assert.strictEqual(p.refFor("", "gemini-3.8-flash"), "vx:gemini-3.8-flash");
   }
 
   // Control: the old lookup by name books the pick on the first provider.

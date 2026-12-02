@@ -166,8 +166,8 @@ def test_the_list_is_what_the_location_serves() -> None:
         GEMINI_MODELS,
         vertex_key_default_model,
         vertex_key_models,
-        vertex_key_needs_global,
-        vertex_key_starter_models,
+        _vertex_key_needs_global,
+        _vertex_key_starter_models,
     )
 
     at_global = vertex_key_models("global")
@@ -179,11 +179,11 @@ def test_the_list_is_what_the_location_serves() -> None:
     assert "google/gemini-3.1-flash-lite" not in in_region
     assert "google/gemini-3.8-flash" not in in_region
     assert in_region[0] == "google/gemini-2.5-flash-lite"
-    assert vertex_key_starter_models("global") == at_global[:3]
-    assert vertex_key_starter_models("europe-west4") == ["google/gemini-2.5-flash-lite"]
+    assert _vertex_key_starter_models("global") == at_global[:3]
+    assert _vertex_key_starter_models("europe-west4") == ["google/gemini-2.5-flash-lite"]
     assert vertex_key_default_model("global") == "google/gemini-3.1-flash-lite"
     assert vertex_key_default_model("us-central1") == "google/gemini-2.5-flash-lite"
-    assert vertex_key_needs_global("gemini-3.8-flash") and not vertex_key_needs_global("gemini-2.5-pro")
+    assert _vertex_key_needs_global("gemini-3.8-flash") and not _vertex_key_needs_global("gemini-2.5-pro")
     # Control: the Google Gemini preset's own list is not this one.
     assert "gemini-2.0-flash" in GEMINI_MODELS
 

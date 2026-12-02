@@ -207,10 +207,21 @@ def _default_for(models: _PersonModels, listed: dict[str, Any]) -> tuple[str, st
         ref = str(first["ref"]) if first else ""
     if not ref:
         return "", _NO_DEFAULT
-    chosen = next((o for o in options if _key(str(o.get("ref") or "")) == _key(ref)), None)
+    chosen = _option_for(options, ref)
     if chosen is None:
         return ref, _NOT_OFFERED
     return ref, _NOT_SERVED if chosen.get("served") is False else _SERVED
+
+
+def _option_for(options: list[dict[str, Any]], ref: str) -> dict[str, Any] | None:
+    """The option *ref* names: as written, else as the registry resolves it
+    (:func:`_registry_ref`: a bare model name, or a merged provider's old
+    name), which People reported as offered by no provider (review of
+    5088c16fd). Blocking (the registry, only when the first look misses)."""
+    def find(wanted: str) -> dict[str, Any] | None:
+        return next((o for o in options if _key(str(o.get("ref") or "")) == wanted), None)
+
+    return find(_key(ref)) or find(_key(_registry_ref(ref)))
 
 
 def listed_options() -> dict[str, Any] | None:

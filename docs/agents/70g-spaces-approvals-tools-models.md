@@ -271,7 +271,10 @@
     `models.in_use` with its `state`, `person_models.default_shown`,
     `settings.people_models_default_not_served` and
     `settings.people_models_default_not_offered`, EN/AR).
-    The chat apps' `/model` head line names the person's own default.
+    The chat apps' `/model` head line names the person's own default, and
+    says when no working provider offers it. A default is matched as
+    written or as the registry resolves it (a bare name, a merged
+    provider's old name): `person_models._option_for`.
     Reviews of 73cb2effa, 2ebde9601 and 3b2daaed2,
     `tests/test_unserved_model_marks.py`.
   - People: `people.set_models`, `PUT /api/people/{account_id}/models`, a

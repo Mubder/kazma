@@ -71,9 +71,6 @@ __all__ = [
     "vertex_key_from_environment",
     "vertex_key_location_ok",
     "vertex_key_models",
-    "vertex_key_needs_global",
-    "vertex_key_serves",
-    "vertex_key_starter_models",
 ]
 
 # Well-known Gemini models available via Vertex AI.
@@ -361,7 +358,7 @@ def vertex_key_models(location: str = "global") -> list[str]:
     return [google_model_id(model) for model, regional in AGENT_PLATFORM_MODELS if everywhere or regional]
 
 
-def vertex_key_starter_models(location: str = "global") -> list[str]:
+def _vertex_key_starter_models(location: str = "global") -> list[str]:
     """The models chosen for a new Agent Platform row at *location*."""
     served = vertex_key_models(location)
     return [google_model_id(m) for m in AGENT_PLATFORM_STARTER_MODELS if google_model_id(m) in served]
@@ -370,11 +367,11 @@ def vertex_key_starter_models(location: str = "global") -> list[str]:
 def vertex_key_default_model(location: str = "global") -> str:
     """The model an Agent Platform row at *location* is checked and called
     with when nothing chosen can be: the first starter it serves."""
-    starters = vertex_key_starter_models(location)
+    starters = _vertex_key_starter_models(location)
     return starters[0] if starters else ""
 
 
-def vertex_key_serves(model: str, location: str = "global") -> bool:
+def _vertex_key_serves(model: str, location: str = "global") -> bool:
     """False for a model Kazma knows *location* does not serve: a retired
     one (:data:`AGENT_PLATFORM_RETIRED`), or a ``global``-only one in one
     region. Either spelling (``gemini-x``, ``google/gemini-x``). A model
@@ -383,22 +380,22 @@ def vertex_key_serves(model: str, location: str = "global") -> bool:
     wanted = google_model_id(model)
     if wanted in {google_model_id(m) for m in AGENT_PLATFORM_RETIRED}:
         return False
-    return _is_global(location) or not vertex_key_needs_global(wanted)
+    return _is_global(location) or not _vertex_key_needs_global(wanted)
 
 
 def row_serves(entry: Mapping[str, Any] | None, model: str) -> bool:
     """Whether a provider row may be offered, checked or called with *model*
     as far as Kazma knows without asking: a Google Agent Platform row not
-    with a model its location does not serve (:func:`vertex_key_serves`);
+    with a model its location does not serve (:func:`_vertex_key_serves`);
     every other row with any model. ``ModelRegistry.get_visible_models``
     and ``probe_model_for`` ask it, so every reader of a row's models
     (the dropdowns, the check, the backup, the first-model picks) does."""
     if not entry or not is_vertex_key(entry):
         return True
-    return vertex_key_serves(model, str(entry.get("location") or ""))
+    return _vertex_key_serves(model, str(entry.get("location") or ""))
 
 
-def vertex_key_needs_global(model: str) -> bool:
+def _vertex_key_needs_global(model: str) -> bool:
     """True for a listed model served at ``global`` alone (the 3.x ones)."""
     wanted = google_model_id(model)
     return any(google_model_id(m) == wanted and not regional for m, regional in AGENT_PLATFORM_MODELS)

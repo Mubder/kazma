@@ -80,6 +80,26 @@ def test_without_the_web_ui_the_mark_keeps_its_language(lang, monkeypatch) -> No
 
     monkeypatch.setattr(builtins, "__import__", no_web_ui)
     assert options_mod.not_served_mark(lang) == t("common.ui.model_not_served_here", lang)
+    not_offered = getattr(options_mod, "not_offered_mark", lambda _lang: None)
+    assert not_offered(lang) == t("common.ui.model_not_offered", lang)
+
+
+def test_the_model_menu_says_when_no_provider_offers_the_model(stub_options, monkeypatch) -> None:
+    """People said calls on a default no working provider offers fail; the
+    /model head line named it unmarked (review of 5088c16fd)."""
+    import kazma_core.chat_model_choice as chat_model_choice
+    from kazma_gateway.agent_handler.commands import _try_model_command
+    from kazma_gateway.gateway import IncomingMessage
+
+    monkeypatch.setattr(person_models, "_models_here", lambda person=None: None)
+    words = t("common.ui.model_not_offered", "en")
+    for own, marked in (("gone:model", True), (_SERVED, False), ("gemini-2.5-flash", False)):
+        monkeypatch.setattr(chat_model_choice, "chat_model_for", lambda thread_id, *, store=None, own=own: own)
+        manager = _Manager()
+        msg = IncomingMessage(platform="slack", sender_id="slack:u1", text="/model", context_metadata={"channel": "c1"})
+        asyncio.run(_try_model_command(msg, _Store(), manager, "t-gone"))
+        head = manager.said[-1].splitlines()[0]
+        assert (words in head) is marked, (own, head)
 
 
 # ── the terminal app ────────────────────────────────────────────────────
@@ -498,8 +518,6 @@ _ROW_EDITORS = {
     ("kazma-ui/kazma_ui/static/js/setup_guide.js", "list"):
         "the first-run guide lists what a server has before any row exists; the row it makes is at global, "
         "where every listed model is served",
-    ("kazma-ui/kazma_ui/static/js/swarm.js", "fetchModels"):
-        "the saved profiles and provider names (/api/swarm/models); the worker selects read /api/models/options",
     ("kazma-ui/kazma_ui/static/js/settings_integrations.js", "xReplyAIModels"):
         "Settings -> X's list (x_api model_options: get_visible_models, row_serves), marked by "
         "xReplyAIModelLabel",
@@ -838,3 +856,23 @@ def test_control_the_gate_finds_planted_and_old_pickers() -> None:
     }
     assert text_pickers_off_the_list(deep) == [
         "kazma-core/kazma_core/planted_a.py::outer (from kazma-cli/kazma_cli/planted.py)"]
+
+
+def test_a_default_named_as_the_registry_resolves_it_is_offered(monkeypatch, fresh_warnings) -> None:
+    """A default stored as a bare model name, or under a merged provider's
+    old name, never matched as written: People said no provider offers it
+    (review of 5088c16fd)."""
+    import kazma_core.model_registry as model_registry
+
+    registry = SimpleNamespace(
+        split_model_ref=lambda ref: ("vx", ref.split(":", 1)[1]) if ref.startswith("old-vx:") else ("", ref),
+        find_provider_for_model=lambda model: {"name": "vx"} if model == "gemini-2.5-flash" else None,
+        get_active_profile=lambda: {})
+    monkeypatch.setattr(model_registry, "get_model_registry", lambda: registry)
+    for stored in ("gemini-2.5-flash", "old-vx:gemini-2.5-flash"):
+        shown = person_models.default_shown({"allowed": None, "default": stored, "admin": False},
+                                            _listed("other:model"))
+        assert shown["state"] == "served", (stored, shown)
+    gone = person_models.default_shown({"allowed": None, "default": "gone:model", "admin": False},
+                                       _listed("other:model"))
+    assert gone["state"] == "not_offered"
