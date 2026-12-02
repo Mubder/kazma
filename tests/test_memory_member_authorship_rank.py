@@ -156,14 +156,13 @@ def test_a_personal_space_reads_as_before():
     assert sims == {"e1": 0.4}
 
 
-#: The questions of the speakers set's first version, and its cases.
-_V2_SESSIONS = {"e01", "e02", "e03", "e04", "r01", "r02", "r03", "r04"}
-_V2_QUESTIONS = {"q38", "q39"}
-
-
 def _first_version(cases: dict[str, Any]) -> dict[str, Any]:
-    return {**cases, "sessions": [s for s in cases["sessions"] if s["id"] not in _V2_SESSIONS],
-            "questions": [q for q in cases["questions"] if q["id"] not in _V2_QUESTIONS]}
+    """The speakers set as its first version held it: what each later
+    version added is read from the set itself (``benchmark.speakers_as_of``,
+    the one copy; the stage 2 re-review's Low)."""
+    from kazma_core.memory.benchmark import speakers_as_of
+
+    return speakers_as_of(cases, 1)
 
 
 def _per_question(cases: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -218,16 +217,43 @@ def test_control_judging_every_turn_without_the_name_loses_q29(replayed, monkeyp
     assert "q29" in _lower(_per_question(cases), was)
 
 
+#: The questions of the stage 2 re-review's M2, which the first rule (any
+#: word of saying anywhere) read as asking for a member's words.
+NOT_HER_WORDS = [
+    "Tell me when Omar's birthday is", "Can you tell me where Layla works?", "What's Omar's share of the rent?",
+    "Can I ask where Sara lives?", "متى رد عمر من السفر؟", "كتب ليلى وين؟",
+]
+
+
+def _names() -> set[str]:
+    from kazma_core.memory.speakers import _words
+
+    return {w for name in ("Layla", "ليلى", "Omar", "عمر", "Sara", "سارة") for w in _words(name)}
+
+
 @pytest.mark.parametrize(("question", "said"), [
     ("What did Layla say about the concert?", True), ("شنو قالت ليلى عن الحفلة؟", True),
     ("What did Omar tell you about the trip?", True), ("ايش كتبت سارة عن الرحلة؟", True),
+    ("Did Layla ever mention the concert?", True), ("شنو قالت لك ليلى؟", True), ("ليلى شنو قالت؟", True),
     ("When is Omar's birthday?", False), ("متى عيد ميلاد عمر؟", False),
     ("Do you remember Layla's car?", False), ("تذكر سيارة ليلى؟", False),
+    ("قل لي متى عيد ميلاد عمر", False), ("خبرني متى عيد ميلاد عمر", False), ("شنو قلت لليلى؟", False),
+    *((question, False) for question in NOT_HER_WORDS),
 ])
 def test_a_question_that_asks_what_someone_said(question, said):
     from kazma_core.memory.question_shape import asks_what_someone_said
 
-    assert asks_what_someone_said(question) is said
+    assert asks_what_someone_said(question, _names()) is said
+
+
+def test_negative_control_any_word_of_saying_reads_every_question_as_her_words():
+    """The rule of 793b8a481: a word of saying anywhere, the name or not."""
+    import re
+
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = {fold_for_search(w).lower() for w in ("tell", "share", "ask", "رد", "كتب")}
+    assert all(any(w in said for w in re.findall(r"\w+", fold_for_search(q).lower())) for q in NOT_HER_WORDS)
 
 
 def test_a_turns_ranking_text_carries_its_authors_name_only_in_a_shared_space():
@@ -304,6 +330,46 @@ def test_the_declared_functions_are_there():
     lanes = {fn.name for fn in ast.walk(ast.parse(RECALL.read_text(encoding="utf-8")))
              if isinstance(fn, ast.FunctionDef) and _calls(fn, "_member_meaning")}
     assert {"_rank_episodes_by_evidence", "_pg_primary_episodes"} <= lanes
+
+
+def test_the_postgres_lane_judges_a_members_turns_when_the_first_lookup_fails(monkeypatch, caplog):
+    """The stage 2 re-review's Low: on the Postgres-primary lane the index's
+    two lookups shared one handler, at DEBUG: when scoring the turns only
+    their words found raised, a named member's turns were not judged
+    without her name, and nothing said so. Each runs on its own, and a
+    failure is a WARNING."""
+    import logging
+    from types import SimpleNamespace
+
+    from kazma_core.memory import recall
+
+    calls: list[list[str]] = []
+
+    class Index:
+        def similarities(self, vector, ids, *, tenant_id, kind):
+            calls.append(list(ids))
+            if len(calls) == 1:
+                raise RuntimeError("the index is busy")
+            return {i: 0.5 for i in ids}
+
+    judged: list[dict] = []
+    row = {"id": "e1", "user_text": "The concert is at eight.", "assistant_text": "Noted.",
+           "metadata_json": {"source": "dual_write_mirror", "said_by": "layla"}, "created_at": 1.0}
+    monkeypatch.setattr(recall, "_encode_query", lambda _q: [1.0, 0.0])
+    monkeypatch.setattr(recall, "_available_vector_backend", lambda: Index())
+    monkeypatch.setattr(recall, "_backend_search", lambda *a, **k: [])
+    monkeypatch.setattr(recall, "_reranking", lambda: False)
+    monkeypatch.setattr("kazma_core.memory.state_backend.search_state_episodes", lambda *a, **k: [row])
+    monkeypatch.setattr(recall, "_primary_period_rows", lambda *a: [])
+    monkeypatch.setattr(recall, "_locally_forgotten", lambda rows, tenant_id: set())
+    monkeypatch.setattr(recall, "_member_meaning",
+                        lambda query, sims, metadata, similar: judged.append(similar(["e1"], [0.0, 1.0])))
+    monkeypatch.setattr(recall, "_primary_episodes_as_local", lambda ranked, *a, **k: ranked)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.memory.recall"):
+        recall._pg_primary_episodes("What did Layla say about the concert?", tenant_id="team", limit=5,
+                                    state_backend=SimpleNamespace(), explain=False)
+    assert judged == [{"e1": 0.5}]
+    assert [r.levelno for r in caplog.records if "could not score" in r.getMessage()] == [logging.WARNING]
 
 
 def _name_maps(source: str) -> dict[str, Any]:

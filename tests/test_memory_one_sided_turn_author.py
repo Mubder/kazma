@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import math
 import re
 import sqlite3
@@ -269,6 +270,30 @@ def test_a_turn_with_no_author_in_a_shared_space_is_never_the_askers(group, answ
     assert read_episode(eid, tenant_id=TEAM, asker=KHALID)["text"].startswith(f"{label}: ")
     listed = list_memories(tenant_id=TEAM, about="", asker=KHALID)
     assert all(line["text"].startswith(f"{label}: ") for line in listed.lines if line["kind"] == "conversation")
+
+
+@pytest.mark.parametrize(("sample", "label"), [("The trip leaves on the ninth.", "Unknown member"),
+                                               ("الرحلة تطلع يوم تسعة.", "عضو غير معروف")])
+def test_a_turn_with_no_author_is_not_the_readers_when_the_people_cannot_be_read(monkeypatch, sample, label):
+    """The stage 2 re-review's Low: with the space's people unreadable,
+    ``episode_read`` showed a turn with no recorded author as "User:", the
+    reader. It is the neutral label, in the line's language; the reader's
+    own turn is still theirs, another member's under its account."""
+    from kazma_core.memory import episode_read, speakers
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    def unreadable(_space):
+        raise IdentityUnavailable("the identity store is locked")
+
+    monkeypatch.setattr(speakers, "room", unreadable)
+
+    def row(said_by: str | None) -> dict:
+        meta = {"source": "dual_write_mirror", **({"said_by": said_by} if said_by else {})}
+        return {"metadata_json": json.dumps(meta), "user_text": sample, "assistant_text": "", "tenant_id": TEAM}
+
+    assert episode_read._who(row(None), KHALID) == (label, "Assistant")
+    assert episode_read._who(row(KHALID), KHALID) == ("User", "Assistant")
+    assert episode_read._who(row(NOURA), KHALID) == (NOURA, "Assistant")
 
 
 def test_a_personal_spaces_turn_with_no_author_is_still_user(group):

@@ -1127,3 +1127,19 @@ day later.
 5. **Spend.** On these Gemini models the plan comes to roughly $250 to
    $300, or about $200 with gemini-2.5-flash-lite for the bulk writes. G0's
    small priced run confirms that before the big ones (section 4).
+
+## 7. Decided while building (lane C)
+
+1. **"And" before a short value: security first, not parity** (the main
+   session, on the stage 2 re-review's M3, 2 Dec 2026). When a turn read
+   outside text, a fact is the user's only when the user's own words hold
+   its value (`outside_source.users_words_hold`). Arabic "و" ("and") is set
+   aside there only before four letters or more. So "سكنت الكويت وقطر" does
+   not hold "قطر", where "I lived in Kuwait and Qatar" holds "Qatar": beside
+   a file or a page, that Arabic fact is not filed as the user's (the turn
+   itself is kept and recalled). Why: set aside before three letters, a
+   personal space, which knows only its owner's name, filed a planted "سام"
+   beside "صديقي وسام" ("وجدي" held "جدي", "وهبة" held "هبة"). This is a
+   deliberate exception to §57's parity. The test asserts both outcomes
+   (`tests/test_paired_languages.py`), and §15 H records it. Reversible if
+   the owner prefers recall over safety.

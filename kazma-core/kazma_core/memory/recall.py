@@ -330,7 +330,7 @@ def recall(
     named = people.named_in(query) if people.shared else set()
     plain = " ".join(query.split())
     meaning = _TURN_MEANING.set((plain, people.without_names(plain, named), frozenset(named),
-                                 asks_what_someone_said(plain)) if named else None)
+                                 asks_what_someone_said(plain, people.name_words(named))) if named else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
@@ -1497,14 +1497,26 @@ def _pg_primary_episodes(
     lookup = getattr(backend, "similarities", None)
     unscored = [eid for eid in rows if eid not in sims]
     if callable(lookup):
-        try:
+
+        def score_unscored() -> None:
             if unscored and qvec:
                 sims.update(lookup(qvec, unscored, tenant_id=tenant_id, kind="episode") or {})
+
+        def judge_members() -> None:
             # A named member's own turns, judged without her name too (finding 24).
             _member_meaning(query, sims, {eid: row.get("metadata_json") for eid, row in rows.items()},
                             lambda own, vector: lookup(vector, own, tenant_id=tenant_id, kind="episode") or {})
-        except Exception:
-            logger.debug("[recall] vector index similarity lookup failed", exc_info=True)
+
+        # Each lookup on its own: one the index fails leaves the other to run,
+        # and it is said (the stage 2 re-review's Low: the second was skipped
+        # in silence when the first raised).
+        for what, step in (("score the turns only their words found", score_unscored),
+                           ("judge a named member's turns without her name", judge_members)):
+            try:
+                step()
+            except Exception:
+                logger.warning("[recall] the vector index could not %s: recall goes on without it", what,
+                               exc_info=True)
     by_meaning = {str(eid) for eid, _sim in dense_pairs}
     candidates: list[_Candidate] = []
     for eid in dict.fromkeys([*(str(e) for e, _s in dense_pairs), *rows]):

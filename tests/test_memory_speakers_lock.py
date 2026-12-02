@@ -90,3 +90,54 @@ def test_the_drop_the_v2_lock_hid_refuses_it(bench, monkeypatch):
     monkeypatch.setattr(recall, "_member_meaning", every_turn)
     _lock, problems = bench._speakers_lock(V1_LOCK, fresh=True)
     assert any("lang:ar.precision" in p for p in problems), problems
+
+
+# ── The lock knows its cases (the stage 2 re-review's Low) ───────────────────
+
+THRESHOLDS = REPO / "tests" / "fixtures" / "memory_bench" / "thresholds.json"
+
+
+def test_every_later_version_records_what_it_added():
+    from kazma_core.memory.benchmark import load_speakers, speakers_history_gaps
+
+    assert speakers_history_gaps(load_speakers()) == []
+
+
+def test_negative_control_a_version_that_records_nothing_refuses_the_lock(bench, monkeypatch):
+    """Left out, ``added`` let a rebaseline measure the old questions on the
+    new cases: a later version with no record of what it added is refused
+    before anything is measured."""
+    from kazma_core.memory import benchmark
+
+    planted = {**benchmark.load_speakers(), "version": 3}
+    assert benchmark.speakers_history_gaps(planted) == ["speakers v3 records nothing it added (added['3'])"]
+    monkeypatch.setattr(benchmark, "load_speakers", lambda: planted)
+    assert bench._speakers_lock(V1_LOCK, fresh=True) == ({}, ["speakers v3 records nothing it added (added['3'])"])
+
+
+def test_the_lock_names_the_questions_and_the_cases_it_was_measured_on():
+    from kazma_core.memory.benchmark import load_speakers, speakers_as_of, speakers_case_digests, speakers_edited
+
+    lock = json.loads(THRESHOLDS.read_text(encoding="utf-8"))["speakers"]
+    cases = speakers_as_of(load_speakers(), lock["version"])
+    assert lock["questions"] == sorted(str(q["id"]) for q in cases["questions"])
+    assert lock["cases"] == speakers_case_digests(cases)
+    assert speakers_edited(load_speakers(), lock) == []
+
+
+def test_negative_control_an_old_case_edited_in_place_refuses_the_lock(bench, monkeypatch):
+    import copy
+
+    from kazma_core.memory import benchmark
+
+    lock = json.loads(THRESHOLDS.read_text(encoding="utf-8"))["speakers"]
+    edited = copy.deepcopy(benchmark.load_speakers())
+    first = edited["questions"][0]
+    first["text"] += " (asked again)"
+    gone = edited["questions"].pop()
+    found = benchmark.speakers_edited(edited, lock)
+    assert found == [f"speakers case question:{first['id']} was edited in place (a new version adds cases, never "
+                     f"edits one)", f"speakers case question:{gone['id']} of the lock is gone",
+                     f"speakers question {gone['id']} the lock scored is gone"]
+    monkeypatch.setattr(benchmark, "load_speakers", lambda: edited)
+    assert bench._speakers_lock(lock) == ({}, found)

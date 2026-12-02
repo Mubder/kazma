@@ -164,17 +164,27 @@ def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
     return sum(1 for word in wanted if word in present) / len(wanted)
 
 
-#: The one-letter Arabic prefixes a value is written after -- by or in, for
-#: or to, and: "ساكن بدبي", "رحت لدبي", "أشتغل بأرامكو", "سكنت الكويت
-#: وقطر". Set aside before a word of :data:`_AFTER_SHORT` letters or more,
-#: as English "and Qatar" holds Qatar (§57; the stage 2 review's M2).
-_SHORT_PREFIXES = frozenset("بلو")
-#: The prefixes "like" and "so": set aside only before a word of
-#: :data:`_AFTER_LONG` letters or more ("كمهندس"), because names begin with
-#: them and leave a short word behind: "كريم" is not "ريم", "كمال" not "مال",
-#: "فيصل" not "يصل" (the poisoning fix's review, 2026-12-01: a user's word
+#: The one-letter Arabic prefixes a place or a workplace is written after --
+#: by or in, for or to: "ساكن بدبي", "رحت لدبي", "أشتغل بأرامكو". Set aside
+#: before a word of :data:`_AFTER_SHORT` letters or more.
+_SHORT_PREFIXES = frozenset("بل")
+#: The prefixes "and", "like" and "so": set aside only before a word of
+#: :data:`_AFTER_LONG` letters or more ("وبالرياض", "كمهندس"), because names
+#: begin with them and leave a short word behind: "كريم" is not "ريم",
+#: "كمال" not "مال", "فيصل" not "يصل", "وسام" not "سام", "وجدي" not "جدي",
+#: "وهبة" not "هبة" (the poisoning fix's review, 2026-12-01: a user's word
 #: held an outside value that was its own tail).
-_LONG_PREFIXES = frozenset("كف")
+#:
+#: A deliberate exception to §57's parity, security first (the main
+#: session's decision on the stage 2 re-review, 2026-12-02): "and" before a
+#: value of three letters is not set aside, so "سكنت الكويت وقطر" does not
+#: hold "قطر" where "I lived in Kuwait and Qatar" holds "Qatar". On a turn
+#: that read outside text, that fact of the user's is then not filed as
+#: theirs (the turn itself is kept and recalled). Setting و aside there let
+#: a personal space, which knows only its owner's name, file a planted
+#: "سام" beside "صديقي وسام". Reversible if the owner wants recall over
+#: safety; ``tests/test_paired_languages.py`` asserts both outcomes.
+_LONG_PREFIXES = frozenset("وكف")
 _AFTER_SHORT = 3
 _AFTER_LONG = 4
 
@@ -202,24 +212,24 @@ def _word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ..
     """*word* as the user wrote it, and without a one-letter prefix it is
     long enough to carry (:func:`_after_prefix`; two for "و" and another:
     "وبدبي"). The word itself is always a form, so a name that starts with
-    one of the letters ("بدر", "لمى", "كريم") still matches itself; a word
-    that is a known name (*names*, :func:`_name_words`) is only itself: a
-    member called "وسام" never holds "سام". Only the user's side is read this
-    way: a value is compared as it was filed.
+    one of the letters ("بدر", "لمى", "كريم") still matches itself. A form
+    that is a known name (*names*, :func:`_name_words`) is the last one, at
+    every step: a member called "وسام" never holds "سام", and "وبسام" (and
+    Bassam) is "بسام", never "سام" (the stage 2 re-review's M1). Only the
+    user's side is read this way: a value is compared as it was filed.
 
     What it still cannot tell apart, with no name known: a short name after
-    "ب", "ل" or "و" ("بسام" holds "سام", "لميس" holds "ميس", "وسام" holds
-    "سام"). Telling them apart needs to know the word; the space's own
-    names are known, a stranger's are not."""
+    "ب" or "ل" ("بسام" holds "سام", "لميس" holds "ميس"). Telling them apart
+    needs to know the word; the space's own names are known, a stranger's
+    are not."""
     forms = [word]
-    if word in names:
-        return tuple(forms)
-    rest = _after_prefix(word)
-    if rest:
+    while forms[-1] not in names and len(forms) < 3:
+        last = forms[-1]
+        rest = _after_prefix(last)
+        # A second prefix only after "و" ("وبدبي"), and never "و" twice.
+        if not rest or (len(forms) == 2 and (word[0] != "و" or last[0] == "و")):
+            break
         forms.append(rest)
-        again = _after_prefix(rest) if word[0] == "و" and rest[0] != "و" else ""
-        if again:
-            forms.append(again)
     return tuple(forms)
 
 

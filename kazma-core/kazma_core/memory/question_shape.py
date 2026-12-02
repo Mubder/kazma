@@ -24,7 +24,7 @@ Linear patterns only: bounded alternations of fixed words.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
@@ -157,30 +157,60 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
     return not terms or all(t in _talk_terms() for t in terms)
 
 
-#: Words that ask for someone's own words: "What did Layla say about the
-#: concert?", "شنو قالت ليلى عن الحفلة؟". English, and Gulf and MSA Arabic
-#: (folded). Not "تذكر" or "يذكر": "do you remember" as much as "she
-#: mentions".
+#: Words of saying: "What did Layla say about the concert?", "شنو قالت ليلى
+#: عن الحفلة؟". English, and Gulf and MSA Arabic (folded). Not a word that
+#: as often says something else: "تذكر"/"يذكر" (remember), "ذكر" (male),
+#: "كتب" (books), "رد"/"ردت" (came back), "شارك"/"شاركت" (took part) (the
+#: stage 2 re-review's M2).
 _SAID_WORDS = (
     "say says said saying tell tells told mention mentions mentioned write writes wrote written ask asks asked "
     "reply replies replied suggest suggests suggested share shares shared "
-    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها ذكر ذكرت كتب كتبت يكتب تكتب حكى حكت يحكي "
-    "تحكي سأل سألت يسأل تسأل اقترح اقترحت رد ردت شارك شاركت"
+    "قال قالت قالو قالوا يقول تقول يقولون قاله قالته قالها قالتها ذكرت كتبت يكتب تكتب حكى حكت يحكي "
+    "تحكي سأل سألت يسأل تسأل اقترح اقترحت"
 )
+#: What may stand between an English name and its word of saying ("did
+#: Layla ever say"), between an Arabic word of saying and the name after it
+#: ("شنو قالت لك ليلى"), and between an Arabic name and the word of saying
+#: after it ("ليلى شنو قالت").
+_BETWEEN_EN = frozenset("ever also just really actually already once first last even never not".split())
+_BETWEEN_AR = frozenset("لك لي لنا لكم له لها عنه عنها".split())
+_ASKING_AR = frozenset("شنو وش ايش شو ماذا ما".split())
 _SAID: frozenset[str] | None = None
 
 
-def asks_what_someone_said(question: str | None) -> bool:
-    """Whether *question* asks for someone's own words -- it holds a word of
-    saying (:data:`_SAID_WORDS`): "What did Layla say about the concert?",
-    "شنو قالت ليلى عن الحفلة؟". "When is Omar's birthday?" asks about Omar,
-    and anyone's statement answers it. Read word by word, folded."""
+def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
+    """Whether *question* asks for a named member's own words: a word of
+    saying (:data:`_SAID_WORDS`) whose subject is one of *names* (the named
+    members' name words, ``speakers.Room.name_words``). English: the name
+    before it ("What did Layla say", "Omar told", "did Layla ever
+    mention"), never a possessive ("What's Omar's share of the rent?").
+    Arabic: the name right after it or before it ("قالت ليلى", "وش قال
+    عمر", "شنو قالت لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is
+    "to Layla". So "Tell me when Omar's birthday is", "Can you tell me where
+    Layla works?" and "قل لي متى عيد ميلاد عمر" ask about the member, and
+    anyone's statement answers them (the stage 2 re-review's M2)."""
     global _SAID
     from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.speakers import _words
 
     if _SAID is None:
         _SAID = frozenset(fold_for_search(w).lower() for w in _SAID_WORDS.split())
-    return any(w in _SAID for w in re.findall(r"\w+", fold_for_search(str(question or "")).lower()))
+    named = frozenset(names)
+    words = _words(str(question or ""))
+
+    def is_name(at: int) -> bool:
+        return 0 <= at < len(words) and words[at] in named
+
+    for i, word in enumerate(words):
+        if word not in _SAID:
+            continue
+        if word.isascii():
+            if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
+                return True
+        elif (is_name(i + 1) or is_name(i - 1) or (is_name(i + 2) and words[i + 1] in _BETWEEN_AR)
+              or (is_name(i - 2) and words[i - 1] in _ASKING_AR)):
+            return True
+    return False
 
 
 def _talk_terms() -> frozenset[str]:

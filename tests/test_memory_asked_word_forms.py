@@ -27,12 +27,12 @@ fact in another sense was shown more often. The planted calls are its control.
 
 from __future__ import annotations
 
-import ast
-import subprocess
 from pathlib import Path
 
 import pytest
 from kazma_core.memory.query_terms import _asked_forms, content_terms, coverage
+
+from tests._keyword_gate import calls_without, product_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE = "kazma_core.memory.query_terms"
@@ -103,107 +103,22 @@ DECLARED: dict[str, str] = {
 }
 
 
-def _dotted(node: ast.expr) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return f"{_dotted(node.value)}.{node.attr}"
-    return ""
-
-
-_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
-
-
-def _own_nodes(scope: ast.AST):
-    """The nodes of *scope*'s own body: a nested function or class is named
-    here, its body is its own scope."""
-    todo = list(ast.iter_child_nodes(scope))
-    while todo:
-        node = todo.pop()
-        yield node
-        if not isinstance(node, _SCOPES):
-            todo.extend(ast.iter_child_nodes(node))
-
-
-def _bindings(scope: ast.AST) -> dict[str, bool]:
-    """The names *scope* binds, each True when it is ``query_terms.coverage``
-    (imported, under any name) and False when it is anything else (a
-    parameter, an assignment, another import): Python's rule, a name bound
-    anywhere in a function is that function's own."""
-    out: dict[str, bool] = {}
-    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-        a = scope.args
-        out |= {arg.arg: False for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg) if arg}
-    for node in _own_nodes(scope):
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                name = alias.asname or alias.name
-                out[name] = out.get(name, False) or (node.module == _MODULE and alias.name == "coverage")
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            out.setdefault(node.id, False)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            out.setdefault(node.name, False)
-    return out
-
-
 def _unasked(source: str) -> list[tuple[int, str]]:
-    """Where *source* calls ``query_terms.coverage`` with no ``asked=``, or
-    hands it on as a value (``partial``, a table, a default): ``(line,
-    "missing")``; where it passes ``asked=""``: ``(line, "blank")``. However
-    it was imported; a name is read in its own scope (another function's
-    ``coverage = report.get(...)`` is not it)."""
-    tree = ast.parse(source)
-    modules = {_MODULE}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "kazma_core.memory":
-            modules |= {a.asname or a.name for a in node.names if a.name == "query_terms"}
-        elif isinstance(node, ast.Import):
-            modules |= {a.asname for a in node.names if a.name == _MODULE and a.asname}
-
-    def is_coverage(node: ast.AST, stack: list[dict[str, bool]]) -> bool:
-        if isinstance(node, ast.Name):
-            return next((scope[node.id] for scope in reversed(stack) if node.id in scope), False)
-        return isinstance(node, ast.Attribute) and node.attr == "coverage" and _dotted(node.value) in modules
-
-    out: list[tuple[int, str]] = []
-
-    def visit(node: ast.AST, stack: list[dict[str, bool]]) -> None:
-        if isinstance(node, _SCOPES):
-            stack = [*stack, _bindings(node)]
-        if isinstance(node, ast.Call) and is_coverage(node.func, stack):
-            asked = next((k.value for k in node.keywords if k.arg == "asked"), None)
-            if asked is None:
-                out.append((node.lineno, "missing"))
-            elif isinstance(asked, ast.Constant) and asked.value == "":
-                out.append((node.lineno, "blank"))
-            for child in (*node.args, *node.keywords):
-                visit(child, stack)
-            return
-        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load) and is_coverage(node, stack):
-            out.append((node.lineno, "missing"))
-            return
-        for child in ast.iter_child_nodes(node):
-            visit(child, stack)
-
-    visit(tree, [_bindings(tree)])
-    return sorted(out)
+    """Where *source* calls ``query_terms.coverage`` with no ``asked=`` (or
+    hands it on): ``(line, "missing")``; with ``asked=""``: ``(line,
+    "blank")`` -- read by the shared reader (``tests/_keyword_gate.py``)."""
+    return calls_without(source, _MODULE, "coverage", "asked")
 
 
 def _calls(source: str) -> int:
     return source.count("coverage(")
 
 
-def _product_sources() -> list[Path]:
-    listed = subprocess.run(["git", "ls-files", "kazma-*/**/*.py", "scripts/*.py"], cwd=ROOT, capture_output=True,
-                            text=True, check=True).stdout.split()
-    return [ROOT / p for p in listed]
-
-
 def test_every_coverage_call_passes_the_question_as_written() -> None:
     found: dict[str, list[tuple[int, str]]] = {}
     blank: set[str] = set()
     seen = 0
-    for path in _product_sources():
+    for path in product_sources():
         source = path.read_text(encoding="utf-8")
         if "coverage" not in source or path.name == "query_terms.py":
             continue

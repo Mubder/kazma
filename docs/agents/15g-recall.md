@@ -457,7 +457,11 @@ four injected were noise.
   the next one's start, and those turns' `outside_source.turn_sources` or
   their episodes' stamps, `STAMPED_SQL`, the one copy recall's lines ask too,
   decide; a chat whose messages cannot be placed is read whole; 2026-12-02,
-  the stage 2 review's L1). A stamped turn or summary carries
+  the stage 2 review's L1). A turn is matched to its episode by the number
+  the episode is kept under, never by its question's text: the stored chat
+  numbers it as `consolidator.user_turn_index` does, a steer note and a
+  forgotten or copied-out turn counted where they stood
+  (`transcript_recall._user_counts`; the stage 2 re-review). A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
   shown as a labelled quotation (`quote_outside`, in the display builders).
@@ -504,8 +508,12 @@ four injected were noise.
   turns also judged by meaning without the members' names
   (`speakers.Room.without_names`), the higher of the two, and -- only when
   the question asks what she said (`question_shape.asks_what_someone_said`:
-  say/tell/mention, قال/ذكر/كتب...) -- every other turn by the lower of the
-  two, so a greeting keeps no meaning from her name. The candidates and the
+  a word of saying whose subject is the named member -- "did Layla say",
+  "Omar told", "قالت ليلى", "وش قال لك عمر", "ليلى شنو قالت"; never "tell
+  me" said to Kazma, a possessive ("Omar's share") or a word that as often
+  says something else, رد/كتب/ذكر/شارك; the stage 2 re-review's M2, with
+  EN/AR pairs that expect True and False) -- every other turn by the lower
+  of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the
   greetings' lift 0.17-0.21 against her turn's 0.07); judging every turn

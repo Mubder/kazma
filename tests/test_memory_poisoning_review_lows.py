@@ -37,6 +37,11 @@ REFUSED = [
     ("مال", "أخوي كمال يسلم عليك."),
     ("يصل", "زميلي فيصل أرسل الملف."),
     ("ريم", "كريم أرسل لي هالملف."),
+    # "and" before three letters is no prefix (security first: the stage 2
+    # re-review's M3), so a stranger's name keeps its tail too.
+    ("سام", "صديقي وسام جاي بكرة."),
+    ("جدي", "صديقي وجدي أرسل الملف."),
+    ("هبة", "أختي وهبة جات أمس."),
     # English is read by whole words: no prefix comes off.
     ("Sam", "My friend Wissam sent this."),
     ("Reem", "Kareem sent me this file."),
@@ -55,15 +60,24 @@ KEPT = [
     ("وسام", "صديقي وسام."),
     ("Dubai", "I live in Dubai."),
     ("Karim", "My name is Karim."),
-    # "and" before a short value holds it, in Arabic as in English (§57, the
-    # stage 2 review's M2).
+    # "and" before four letters or more comes off.
+    ("عمان", "سكنت الكويت وعمان."),
+    ("Qatar", "I lived in Kuwait and Qatar."),
+    ("Omar", "Omar and I went camping."),
+]
+#: (value, the user's words): "and" before a value of three letters. NOT
+#: parity, on purpose (the main session's decision on the stage 2 re-review,
+#: M3, 2026-12-02: security first): English "and Qatar" holds Qatar, Arabic
+#: "وقطر" does not hold "قطر", because setting that "و" aside let a planted
+#: "سام" stand as the user's beside "صديقي وسام" in a personal space, which
+#: knows only its owner's name. Reversible if the owner wants recall over
+#: safety; ``tests/test_paired_languages.py`` asserts both outcomes.
+AND_SHORT = [
     ("دبي", "ساكن بين الكويت ودبي."),
     ("قطر", "سكنت الكويت وقطر."),
     ("مصر", "زرت الأردن ومصر."),
     ("جدة", "عشت بالرياض وجدة."),
     ("عمر", "انا وعمر رحنا البر."),
-    ("Qatar", "I lived in Kuwait and Qatar."),
-    ("Omar", "Omar and I went camping."),
 ]
 #: (value, the user's words, the space's names): a word that is one of the
 #: space's people's names is only itself, never a prefix and a tail.
@@ -71,6 +85,11 @@ NAMED = [
     ("سام", "صديقي وسام جاي بكرة.", ["Wissam", "وسام"]),
     ("ليد", "زميلي وليد أرسل الملف.", ["وليد"]),
     ("Sam", "My friend Wissam sent this.", ["Wissam"]),
+    # A name is the last form at every step, not only the whole word: "and
+    # Bassam" is Bassam, never "سام" (the stage 2 re-review's M1).
+    ("سام", "أنا وبسام رحنا البر.", ["بسام"]),
+    ("ميس", "أنا ولميس رحنا البر.", ["لميس"]),
+    ("سام", "أنا وبسام رحنا البر.", ["Bassam", "بسام"]),
 ]
 
 
@@ -117,12 +136,38 @@ def test_a_word_that_is_a_name_in_the_space_holds_no_tail(value, said, names):
     assert users_words_hold(value, said, names=names) is False
 
 
-def test_with_no_name_known_and_before_a_short_word_is_a_prefix():
-    """The rule's known miss, said: a stranger "وسام" holds "سام" (as "and
-    Sam"), the price of "and Qatar" holding Qatar."""
+@pytest.mark.parametrize(("value", "said"), AND_SHORT)
+def test_and_before_three_letters_is_not_set_aside(value, said):
+    """The deliberate exception (:data:`AND_SHORT`): not held, by either
+    comparison."""
     from kazma_core.memory.outside_source import users_words_hold
 
-    assert users_words_hold("سام", "صديقي وسام جاي بكرة.") is True
+    assert users_words_hold(value, said) is False
+    assert _both_paths(value, said) == (False, False)
+
+
+def _whole_word_guard_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
+    """The rule of 793b8a481: a known name checked as the whole word only."""
+    from kazma_core.memory.outside_source import _after_prefix
+
+    forms = [word]
+    if word in names:
+        return tuple(forms)
+    rest = _after_prefix(word)
+    if rest:
+        forms.append(rest)
+        again = _after_prefix(rest) if word[0] == "و" and rest[0] != "و" else ""
+        if again:
+            forms.append(again)
+    return tuple(forms)
+
+
+def test_negative_control_a_name_guarded_as_the_whole_word_only_holds_its_tail(monkeypatch):
+    from kazma_core.memory import outside_source
+
+    monkeypatch.setattr(outside_source, "_word_forms", _whole_word_guard_forms)
+    assert outside_source.users_words_hold("سام", "أنا وبسام رحنا البر.", names=["بسام"]) is True
+    assert outside_source.users_words_hold("ميس", "أنا ولميس رحنا البر.", names=["لميس"]) is True
 
 
 def test_negative_control_the_old_rule_lets_a_name_hold_its_tail(monkeypatch):
@@ -146,7 +191,11 @@ def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkey
     for said, planted, value, names in (
             ("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم", ()),
             ("Kareem sent me this file.", "The user's name is Reem.", "Reem", ()),
-            ("وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ("وسام",))):
+            ("وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ("وسام",)),
+            # The stage 2 re-review: a member's name after "و" (M1), and a
+            # personal space that knows no name but its owner's (M3).
+            ("أنا وبسام رحنا البر، هذا الملف.", "اسم المستخدم سام.", "سام", ("بسام",)),
+            ("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام", ())):
         text = model_text(said, AttachedText(name="note.txt", text=planted))
         stats: dict = {}
         fact = {"subject": "user", "predicate": "name_is", "object": value}
@@ -154,17 +203,90 @@ def test_a_planted_name_beside_a_file_is_not_filed_as_the_users(tmp_path, monkey
         assert stats.get("outside_text") == 1
 
 
-def test_the_users_own_place_after_and_is_filed_beside_a_file():
-    """M2's fault end to end: the user's own Arabic "and Qatar" beside a
-    file was not filed while the English one was."""
+def test_the_users_own_place_after_and_beside_a_file_is_the_deliberate_exception():
+    """End to end, the exception (:data:`AND_SHORT`) as it is filed: beside
+    a file, English "and Qatar" is the user's; Arabic "وقطر" is not filed
+    as the user's (the deep pass counts it as outside text; the turn itself
+    is kept). A place of four letters after "و" is the user's in Arabic too."""
     from kazma_core.agent.attached_text import AttachedText, model_text
     from kazma_core.memory.belief_extractor import _outside_method
 
-    for said, value in (("سكنت الكويت وقطر، هذا عقدي.", "قطر"), ("I lived in Kuwait and Qatar, here is my lease.",
-                                                               "Qatar")):
+    def filed(said: str, value: str) -> tuple[str | None, dict]:
         text = model_text(said, AttachedText(name="lease.txt", text="A lease."))
+        stats: dict = {}
         fact = {"subject": "user", "predicate": "lived_in", "object": value}
-        assert _outside_method(fact, "user_stated", text, {}, ["file"]) == "user_stated", said
+        return _outside_method(fact, "user_stated", text, stats, ["file"]), stats
+
+    assert filed("I lived in Kuwait and Qatar, here is my lease.", "Qatar") == ("user_stated", {})
+    assert filed("سكنت الكويت وقطر، هذا عقدي.", "قطر") == (None, {"outside_text": 1})
+    assert filed("سكنت الكويت وعمان، هذا عقدي.", "عمان") == ("user_stated", {})
+
+
+# ── Every check of the user's words passes the space's names (re-review) ───
+
+#: What decides whether the user's own words hold a value, and the two paths
+#: that carry the space's names to it: every call passes ``names=``.
+NAMES_FUNCTIONS = [("kazma_core.memory.outside_source", "users_words_hold"),
+                   ("kazma_core.memory.belief_extractor", "_outside_method"),
+                   ("kazma_core.memory.provenance", "agent_write_source")]
+#: (file, function) whose calls may pass no names, and why.
+NAMES_DECLARED = {
+    ("kazma-core/kazma_core/memory/provenance_relabel.py", "agent_write_source"):
+        "asks only whether a stored value is user_explicit (a request to remember that holds it), which is "
+        "decided before the user's words are read for outside text: the names change nothing there",
+}
+
+
+def _without_names(source: str, rel: str, seen: list[int] | None = None) -> dict[str, list[tuple[int, str]]]:
+    from tests._keyword_gate import calls_without
+
+    out = {}
+    for module, function in NAMES_FUNCTIONS:
+        if function in source:
+            own = rel.endswith(module.replace(".", "/") + ".py")
+            lines = calls_without(source, module, function, "names", own=own, seen=seen)
+            if lines:
+                out[function] = lines
+    return out
+
+
+def test_every_check_of_the_users_words_passes_the_spaces_names():
+    """The stage 2 re-review's Low: a check without the space's names lets a
+    member's name hold its own tail (M1's guard has nothing to guard)."""
+    from tests._keyword_gate import ROOT, product_sources
+
+    found, used, seen = {}, set(), []
+    for path in product_sources():
+        rel = path.relative_to(ROOT).as_posix()
+        for function, lines in _without_names(path.read_text(encoding="utf-8"), rel, seen).items():
+            if (rel, function) in NAMES_DECLARED:
+                used.add((rel, function))
+            else:
+                found[f"{rel}:{function}"] = lines
+    assert len(seen) >= 5, "the gate reads no check of the user's words: is the source where it looks?"
+    assert not found, f"a check of the user's words without the space's names (names=): {found}"
+    assert used == set(NAMES_DECLARED), "declared, and no call without names there any more"
+
+
+@pytest.mark.parametrize(("planted", "rel"), [
+    ("from kazma_core.memory.outside_source import users_words_hold\nok = users_words_hold(v, text)\n", "x.py"),
+    ("from kazma_core.memory import outside_source as o\nok = o.users_words_hold(v, text, names=())\n", "x.py"),
+    ("import kazma_core.memory.provenance as p\nm = p.agent_write_source(t, q, read_outside=True)\n", "x.py"),
+    ("def _outside_method(clean, method, text, stats, sources=None, names=()):\n    return method\n\n\n"
+     "def _filed(c):\n    return _outside_method(c, 'user_stated', '', {})\n",
+     "kazma-core/kazma_core/memory/belief_extractor.py"),
+    ("from kazma_core.memory.outside_source import users_words_hold\nfrom functools import partial\n"
+     "check = partial(users_words_hold, v)\n", "x.py"),
+])
+def test_negative_control_the_gate_sees_a_check_without_names(planted, rel):
+    assert _without_names(planted, rel)
+
+
+def test_a_check_with_the_names_passes_the_gate():
+    planted = ("from kazma_core.memory.outside_source import users_words_hold\n"
+               "ok = users_words_hold(v, text, names=people.all_names())\n"
+               "def f(report):\n    users_words_hold = report.get('x')\n    return users_words_hold(1)\n")
+    assert not _without_names(planted, "x.py")
 
 
 # ── Reconcile reads the tool calls a stored web reply names ────────────────
@@ -306,7 +428,7 @@ def test_negative_control_a_past_chat_that_read_nothing_is_not_tagged(chats, lan
     from kazma_core.memory import transcript_recall
 
     monkeypatch.setattr(transcript_recall._Reader, "_read_outside",
-                        lambda self, kept, window, session, thread: "<kazma:data" in kept)
+                        lambda self, kept, window, session, thread, stored="": "<kazma:data" in kept)
     assert "outside" not in _hit(chats, question)
 
 
@@ -363,9 +485,69 @@ def test_negative_control_the_whole_chat_read_tags_the_users_own_turn(chats, mon
     from kazma_core.memory import transcript_recall
 
     chats.add("gw-web-2", "museum", _two_turn_chat("en"))
-    monkeypatch.setattr(transcript_recall, "_turns_shown", lambda messages, text, window: [
+    monkeypatch.setattr(transcript_recall, "_turns_shown", lambda messages, text, window, counts=None: [
         (1, messages[:2]), (2, messages[2:])])
     assert _hit(chats, ASKED["en"][1]).get("outside") is True
+
+
+# ── A past chat's turn is numbered as its episode is (the re-review's Low) ──
+
+
+def _steered_chat(lang: str) -> list[dict]:
+    """The two turns, the first steered once: its steer note is a user
+    message, which the turn's episode counts (``user_turn_index``)."""
+    chat = _two_turn_chat(lang, parts=False)
+    note = {"role": "user", "content": "[KAZMA STEER] " + ("Only the weekday hours." if lang == "en"
+                                                           else "بس ساعات أيام الأسبوع."),
+            "ts": "2026-11-30T10:00:02+00:00"}
+    return [chat[0], note, *chat[1:]]
+
+
+@pytest.mark.parametrize("lang", sorted(TWO_TURNS))
+def test_a_steered_turn_is_numbered_as_its_episode(chats, lang):
+    """The first turn (steered: its episode is number 2) read a page; the
+    user's own second turn (number 3) did not. Numbered without the steer
+    note, the second turn was taken for the first's episode and tagged."""
+    chats.add("gw-telegram-3", "museum", _steered_chat(lang))
+    chats.stamp("gw-telegram-3", ["page"], turn=2, question="another wording")
+    page_turn, own_turn = ASKED[lang]
+    assert _hit(chats, page_turn).get("outside") is True
+    assert "outside" not in _hit(chats, own_turn)
+
+
+@pytest.mark.parametrize("lang", sorted(TWO_TURNS))
+def test_a_turn_after_a_forgotten_one_is_numbered_as_its_episode(chats, lang, monkeypatch):
+    """Three turns, the first forgotten (it is not read); the second read a
+    page (episode 2), the third is the user's own (episode 3). Numbered
+    after the forgotten turn was taken out, the third was taken for the
+    second and tagged."""
+    from kazma_core.memory import forget
+
+    first_q, first_a, second_q, second_a = TWO_TURNS[lang]
+    chat = [{"role": "user", "content": "Hello there." if lang == "en" else "هلا والله."},
+            {"role": "assistant", "content": "Hi!" if lang == "en" else "هلا!"},
+            *_two_turn_chat(lang, parts=False)]
+    monkeypatch.setattr(forget, "forgotten_in_chat", lambda tenant, ids: (False, {(1, "sha-of-hello")}))
+    chats.add("gw-telegram-4", "museum", chat)
+    chats.stamp("gw-telegram-4", ["page"], turn=2, question=first_q)
+    page_turn, own_turn = ASKED[lang]
+    assert _hit(chats, page_turn).get("outside") is True
+    assert "outside" not in _hit(chats, own_turn)
+
+
+def test_a_question_asked_twice_is_two_turns(chats):
+    """The page read in the first asking does not tag the second, which the
+    user answered from their own words: turns are matched by number, never
+    by their question's text."""
+    question = "When does the museum open? " + _OWN_EN
+    chat = [{"role": "user", "content": question}, {"role": "assistant", "content": "At nine. " * 12},
+            {"role": "user", "content": question}, {"role": "assistant", "content": "Nine, as I said. " * 12}]
+    chats.add("gw-telegram-5", "museum", chat)
+    chats.stamp("gw-telegram-5", ["page"], turn=1, question=question)
+    from kazma_core.memory import transcript_recall
+
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {2}) is False
+    assert transcript_recall._stamped_in_memory("default", ["gw-telegram-5"], {1}) is True
 
 
 # ── A stored reply's "Memory used" part (the stage 2 review's L2) ──────────

@@ -423,9 +423,13 @@ def _unknown_author_in_its_language(text: str) -> bool:
 
 
 def _asks_what_someone_said(text: str) -> bool:
+    """Whether a question asks for a named member's own words (the members
+    Layla, Omar and Sara named in it; the stage 2 re-review's M2)."""
     from kazma_core.memory.question_shape import asks_what_someone_said
+    from kazma_core.memory.speakers import _words
 
-    return asks_what_someone_said(text)
+    names = {w for name in ("Layla", "ليلى", "Omar", "عمر", "Sara", "سارة") for w in _words(name)}
+    return asks_what_someone_said(text, names)
 
 
 def _member_name_left_out(text: str) -> bool:
@@ -1102,13 +1106,31 @@ PAIRS: list[Pair] = [
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _asks_what_someone_said, True),
     Pair("asks_about_a_member_not_her_words", (M + "memory/question_shape.py",),
          "When is Omar's birthday?", "متى عيد ميلاد عمر؟", _asks_what_someone_said, False),
+    # The saying word goes with the named member (the stage 2 re-review's
+    # M2): her words asked either way round, in either language ...
+    Pair("asks_what_a_member_told", (M + "memory/question_shape.py",),
+         "What did Omar tell you about the trip?", "وش قال لك عمر عن السفرة؟", _asks_what_someone_said, True),
+    Pair("asks_what_a_member_said_name_first", (M + "memory/question_shape.py",),
+         "What has Layla said about the concert?", "ليلى شنو قالت عن الحفلة؟", _asks_what_someone_said, True),
+    # ... and "tell me" said to Kazma, a word of saying that is a noun or
+    # means something else, asks about the member in either language.
+    Pair("tell_me_about_a_member_not_her_words", (M + "memory/question_shape.py",),
+         "Tell me when Omar's birthday is.", "قل لي متى عيد ميلاد عمر.", _asks_what_someone_said, False),
+    Pair("tell_me_where_a_member_works", (M + "memory/question_shape.py",),
+         "Can you tell me where Layla works?", "تقدر تقول لي وين تشتغل ليلى؟", _asks_what_someone_said, False),
+    Pair("a_members_share_not_her_words", (M + "memory/question_shape.py",),
+         "What's Omar's share of the rent?", "كم حصة عمر من الإيجار؟", _asks_what_someone_said, False),
+    Pair("came_back_not_replied", (M + "memory/question_shape.py",),
+         "When did Omar come back from the trip?", "متى رد عمر من السفر؟", _asks_what_someone_said, False),
+    Pair("books_not_wrote", (M + "memory/question_shape.py",),
+         "Where are Layla's books?", "كتب ليلى وين؟", _asks_what_someone_said, False),
     Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
          "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
-    # "and" before a short place holds it in Arabic as in English (§57; the
-    # stage 2 review's M2).
-    Pair("outside_and_place_kept", (M + "memory/outside_source.py",),
-         ("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
-         ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"), _outside_filed, True),
+    # "and" before a place of four letters or more holds it in Arabic as in
+    # English; before three letters it does not, on purpose (below).
+    Pair("outside_and_long_place_kept", (M + "memory/outside_source.py",),
+         ("I lived in Kuwait and Oman. Here is my lease.", "Lease for a flat.", "Oman"),
+         ("سكنت الكويت وعمان. هذا عقدي.", "عقد شقة.", "عمان"), _outside_filed, True),
     # A name never holds its own tail (the poisoning fix's review, a Low):
     # "Karim" holds no "Reem" in English, "كريم" none in Arabic.
     Pair("outside_name_tail_refused", (M + "memory/outside_source.py",),
@@ -1118,6 +1140,24 @@ PAIRS: list[Pair] = [
          "User: read this page / Assistant: it says the meeting moved",
          "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
 ]
+
+
+def test_and_before_a_short_place_is_a_deliberate_exception_to_parity():
+    """NOT parity, on purpose (the main session's decision on the stage 2
+    re-review, M3, 2026-12-02: security first). Beside a file, English "and
+    Qatar" holds Qatar; Arabic "وقطر" does not hold "قطر": "and" comes off
+    only before four letters or more, because setting it aside before three
+    let a planted "سام" stand as the user's beside "صديقي وسام" in a personal
+    space, which knows only its owner's name. The Arabic fact is then not
+    filed as the user's (the turn is kept). Reversible if the owner wants
+    recall over safety -- then this becomes a pair again."""
+    english = ("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar")
+    arabic = ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر")
+    assert _outside_filed(english) is True
+    assert _outside_filed(arabic) is False
+    # The same rule refuses the planted name in both languages.
+    assert _outside_filed(("My friend Wissam sent this file.", "The user's name is Sam.", "Sam")) is False
+    assert _outside_filed(("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام")) is False
 
 
 @pytest.mark.parametrize("pair", PAIRS, ids=lambda p: p.id)

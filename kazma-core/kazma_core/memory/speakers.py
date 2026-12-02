@@ -389,7 +389,7 @@ class Room:
         without one joined prefix, an English possessive): "What did Layla
         say about the concert?" -> "What did say about the concert?". The
         question itself when nothing is left of it but punctuation."""
-        wanted = {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
+        wanted = self.name_words(accounts)
         if not self.shared or not wanted:
             return question
 
@@ -398,6 +398,13 @@ class Room:
 
         out = _BEFORE_MARK_RE.sub(r"\1", " ".join(_WORD_RE.sub(kept, str(question or "")).split()))
         return out if _WORD_RE.search(out) else question
+
+    def name_words(self, accounts: Iterable[str]) -> set[str]:
+        """The words of every name the members *accounts* are called by,
+        folded and lower case ("layla", "ليلى"): what names them in a
+        question (:meth:`without_names`, ``question_shape
+        .asks_what_someone_said``)."""
+        return {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
 
     def all_names(self) -> list[str]:
         return [name for member in self.members.values() for name in member.names]
@@ -417,6 +424,18 @@ def _unknown_author(sample: str = "") -> str:
     from kazma_core.documents.arabic import is_rtl_dominant
 
     return UNKNOWN_AUTHOR_AR if is_rtl_dominant(sample or "") else UNKNOWN_AUTHOR_EN
+
+
+def unread_author(said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+    """Who a turn is shown under when the space's people cannot be read
+    (:class:`~kazma_core.spaces.identity.IdentityUnavailable`): the asker's
+    own as ``User:`` (None), another account's under that account, and one
+    with no recorded author under the neutral label -- whether the space is
+    shared is not known then, and ``User:`` reads as the asker (the stage 2
+    re-review's Low)."""
+    if said_by and said_by == asker:
+        return None
+    return said_by or _unknown_author(sample)
 
 
 def episode_metadata(space_id: str | None, said_by: str | None) -> dict[str, str] | None:

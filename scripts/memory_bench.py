@@ -3390,18 +3390,30 @@ def _speakers_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[st
     when the case set's version changes. A rebaseline first measures the
     old lock's version on its own cases (``benchmark.speakers_as_of``): a
     score that falls there is refused, so new cases never hide a drop on
-    the old questions (the stage 2 review's M1)."""
+    the old questions (the stage 2 review's M1). The lock keeps the
+    questions it scored and a digest of each case: a version past the first
+    with no ``added`` record, or an old case edited in place or gone, is
+    refused before anything is measured (the stage 2 re-review's Low)."""
     from kazma_core.memory.benchmark import (
         SpeakerReplay,
         load_speakers,
         run_speaker_benchmark,
         speaker_scores,
         speakers_as_of,
+        speakers_case_digests,
+        speakers_edited,
+        speakers_history_gaps,
     )
 
     replay = SpeakerReplay(VECTORS, SPEAKER_VECTORS)
     a, b = _patched(replay, replay.model)
     cases = load_speakers()
+    # The set's history is what a rebaseline measures the old questions by,
+    # and the cases a lock was measured on stay as they were (the stage 2
+    # re-review's Low): refused before anything is measured.
+    unmeasurable = speakers_history_gaps(cases) + speakers_edited(cases, old)
+    if unmeasurable:
+        return {}, unmeasurable
     then_version = old.get("version")
     with a, b:
         now = speaker_scores(run_speaker_benchmark(cases))
@@ -3420,7 +3432,9 @@ def _speakers_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[st
     if now.get("overall.misattributed", 0.0) > was.get("overall.misattributed", now.get("overall.misattributed")):
         problems.append(f"speakers: {now['overall.misattributed']} line(s) now show another member's fact as "
                         "the asker's")
-    return {"version": load_speakers()["version"], "scores": now}, problems
+    scored = sorted(str(q["id"]) for q in cases["questions"])
+    return {"version": cases["version"], "scores": now, "questions": scored,
+            "cases": speakers_case_digests(cases)}, problems
 
 
 def _small_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[str, Any], list[str]]:
