@@ -598,7 +598,12 @@
   week whose attempts ran out (`failed`), named in the steps
   (`weeks_refused`) and on the answer row (`weeks_unsummarized`); an outage
   still leaves the question unwritten. An answer file keeps one compact row
-  a question (`dump_result`). LoCoMo: `scripts/locomo_bench.py`, its
+  a question (`dump_result`), each condition's verdicts and tokens one list
+  in the order its `row_lists` names (`pack_answer_run`, D1: the report
+  split's 300 under eight conditions passed the size rule). Every reader
+  opens one through `read_answer_run` (the page's `_result` unpacks), never
+  a plain `json.loads`; `tests/test_longmemeval_harness.py` holds the round
+  trip on every committed file and the readers. LoCoMo: `scripts/locomo_bench.py`, its
   speakers' mapping in its docstring (a shared space of the two speakers and
   an asker; Kazma's reply empty), scored against the original and the
   audited answers, its data and the reader prompt read from the data folder,

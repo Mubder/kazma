@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from longmemeval_bench import WRITTEN_EPISODES  # noqa: E402 - the harness's own words, one copy
+from longmemeval_bench import WRITTEN_EPISODES, unpack_answer_run  # noqa: E402 - the harness's own words, one copy
 from longmemeval_written import REFUSED_WEEK  # noqa: E402
 
 PAGE = ROOT / "docs" / "docs" / "reference" / "benchmarks.md"
@@ -89,7 +89,9 @@ def _result(path: Path) -> dict:
     (``longmemeval_bench.write_answer_run``: ``"stopped": true``, written as
     ``*_stopped.json``): the page refuses it, never prints its rates as a
     run's."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    # A LongMemEval answer file keeps each condition's columns as one list:
+    # read back as plain columns, by the harness's own reading.
+    data = unpack_answer_run(json.loads(path.read_text(encoding="utf-8")))
     if isinstance(data, dict) and data.get("stopped"):
         raise ValueError(f"{path.name} is a run its spend stop ended, not a result: the page does not print it")
     return data

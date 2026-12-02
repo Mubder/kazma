@@ -1380,6 +1380,99 @@ def test_a_result_file_keeps_each_row_on_one_line(lme):
     assert text.count("\n") < 12  # one line a row, not one a value
 
 
+def _old_form_run() -> dict:
+    """An answer run as the harness wrote it before its rows were packed:
+    every kind of column a row holds (verdicts, a second verdict never given,
+    tokens, a turn's own counts, unasked and cut), a block another build made,
+    and a row whose condition lacks its second verdict."""
+    first = {"id": "q1", "type": "multi-session", "abstention": False, "kazma_shown": 5,
+             "full_sessions_dropped": 0, "kazma": True, "kazma_prompt_tokens": 1500, "kazma_judge2": None,
+             "kazma_turn": False, "kazma_turn_prompt_tokens": 24000, "kazma_turn_judge2": True,
+             "kazma_turn_calls": 2, "kazma_turn_tool_requests": 1, "kazma_turn_tools": 1,
+             "kazma_turn_cache_hit_tokens": 0, "kazma_turn_seconds": 3.5, "kazma_turn_same_block": True,
+             "kazma_before": True, "kazma_before_prompt_tokens": 1400, "kazma_before_judge2": True,
+             "weeks_unsummarized": ["2023-W01"]}
+    second = {"id": "q2_abs", "type": "temporal-reasoning", "abstention": True, "kazma_shown": 0,
+              "full_sessions_dropped": 1, "kazma": False, "kazma_prompt_tokens": 900, "kazma_unasked": True,
+              "kazma_turn": True, "kazma_turn_prompt_tokens": 20000, "kazma_turn_judge2": False,
+              "kazma_turn_cut": True, "kazma_before": False, "kazma_before_prompt_tokens": 800,
+              "kazma_before_judge2": False}
+    return {"split": "dev", "judge": "j", "judge2": "j2", "conditions": ["kazma", "kazma_turn"],
+            "blocks_from": {"kazma_before": "abc1234"}, "overall": {"n": 2}, "results": [first, second]}
+
+
+def test_an_answer_run_packs_its_rows_and_reads_back_every_column(lme):
+    """D1: each condition's verdicts and tokens are one list a row, in the
+    order the file names, and read back as the same columns, a second
+    verdict never given (None) included. A condition lacking one of the
+    named columns (q2's kazma: no second verdict) keeps its plain columns.
+    Control: a list of the wrong length is refused, never read short."""
+    old = _old_form_run()
+    packed = lme.pack_answer_run(old)
+    assert packed[lme.ROW_LISTS] == {"fields": ["", "_judge2", "_prompt_tokens"],
+                                     "conditions": ["kazma", "kazma_turn", "kazma_before"]}
+    q1, q2 = packed["results"]
+    assert q1["kazma"] == [True, None, 1500] and "kazma_judge2" not in q1
+    assert q1["kazma_turn"] == [False, True, 24000] and q1["kazma_turn_calls"] == 2
+    assert q1["kazma_before"] == [True, True, 1400]
+    assert q2["kazma"] is False and q2["kazma_prompt_tokens"] == 900 and q2["kazma_unasked"] is True
+    assert q2["kazma_turn"] == [True, False, 20000] and q2["kazma_turn_cut"] is True
+    assert lme.unpack_answer_run(packed) == old
+    assert lme.unpack_answer_run(json.loads(lme.answer_run_text(old))) == old
+    assert lme.pack_answer_run(packed) is packed  # packed once, never twice
+    assert lme.unpack_answer_run(old) is old  # an older file reads as it is
+    broken = json.loads(json.dumps(packed))
+    broken["results"][0]["kazma"] = [True, None]
+    with pytest.raises(ValueError, match="kazma holds 2 values"):
+        lme.unpack_answer_run(broken)
+
+
+def _answer_files() -> list[Path]:
+    return sorted((REPO / "tests" / "fixtures" / "longmemeval").glob("answers*.json"))
+
+
+def test_every_committed_answer_file_reads_the_same_in_both_forms(lme, tmp_path):
+    """Each committed LongMemEval answer file read back (``read_answer_run``)
+    is the run its writer was given: written again it is the same file, and
+    its rows hold no list. Every one with conditions is kept packed, under
+    the result file's size. Control: the same run written unpacked (the old
+    form) reads the same, so a file of either form is read alike."""
+    files = _answer_files()
+    assert any(p.name == "answers_dev_a1.json" for p in files)
+    packed_files = 0
+    for path in files:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        run = lme.read_answer_run(path)
+        assert lme.unpack_answer_run(lme.pack_answer_run(run)) == run, path.name
+        if raw.get("conditions"):
+            packed_files += 1
+            assert lme.ROW_LISTS in raw, f"{path.name} is not written by answer_run_text"
+            assert json.loads(lme.answer_run_text(run)) == raw, path.name
+        lists = {f"{c}" for c in (raw.get(lme.ROW_LISTS) or {}).get("conditions", [])}
+        assert not any(isinstance(row.get(c), list) for row in run["results"] for c in lists), path.name
+        old_form = tmp_path / path.name
+        old_form.write_text(json.dumps(run), encoding="utf-8")
+        assert lme.read_answer_run(old_form) == run, path.name
+    assert packed_files >= 10
+
+
+def test_no_reader_opens_an_answer_file_but_through_its_reading(lme):
+    """Every LongMemEval answer file the scripts open is read through
+    ``read_answer_run`` (or the page's ``_result``, which unpacks): a plain
+    ``json.loads`` of one would read a packed condition as a list. Control:
+    the pattern finds a planted plain read."""
+    import re
+
+    plain_read = re.compile(r"json\.loads\(\s*(answers|first|second|run_path|answer_path)\.read_text")
+    assert plain_read.search('    run = json.loads(answers.read_text(encoding="utf-8"))')
+    found = [f"{path.name}:{n}" for path in sorted((REPO / "scripts").glob("*.py"))
+             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if plain_read.search(line)]
+    assert found == []
+    page = (REPO / "scripts" / "benchmarks_page.py").read_text(encoding="utf-8")
+    assert "unpack_answer_run(json.loads(path.read_text" in page
+
+
 # ── Another provider (Qwen), its judges, and a change judged in one run ────
 
 

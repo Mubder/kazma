@@ -295,3 +295,8 @@ def test_answer_asks_only_the_questions_the_ids_file_names(tmp_path, monkeypatch
                              key_env="DEMO_KEY", conditions=("kazma",), ids=ids, stop_usd=1.0) == 0
     result = json.loads((tmp_path / "answers_dev.json").read_text(encoding="utf-8"))
     assert [r["id"] for r in result["results"]] == ["a1", "a3"] and result["ids_from"] == "ids.json"
+    # The answer run's writer packs each condition's columns (D1), and its
+    # reading gives them back as columns.
+    assert result[bench.ROW_LISTS]["conditions"] == ["kazma"] and isinstance(result["results"][0]["kazma"], list)
+    read = bench.read_answer_run(tmp_path / "answers_dev.json")["results"][0]
+    assert isinstance(read["kazma"], bool) and isinstance(read["kazma_prompt_tokens"], int)
