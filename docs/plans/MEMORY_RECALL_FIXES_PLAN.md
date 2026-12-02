@@ -686,6 +686,34 @@ losses are translation errors.
 start at once, beside the other work. The diagnosis sets the fix's size and
 files, likely `memory/query_terms.py` and `kazma_core/arabic/`. $0.
 
+**Diagnosis (2 Dec, no model).** The stores' cached vectors reproduce W9's
+three rates exactly on today's code. What they rest on, and what loses:
+
+* **The instrument.** "Answer shown" counted any shown round that held
+  evidence, and the parallel set's store holds every question's sessions,
+  so another question's evidence counted. Counting each question's own
+  answer sessions, the rates are English 84.0 %, Gulf Arabic 79.0 %, MSA
+  75.7 % (gaps 5.0 and 8.3 points, not 2.2 and 6.1). A per-question store
+  (dev, the report split) holds no evidence outside its answer sessions,
+  checked over all 500 questions, so it reads as before.
+* **Meaning, the larger cause.** The Arabic evidence round's lift is about
+  0.02 lower (similarity 0.04 to 0.06 lower, the background lower too);
+  most losses are 0.003 to 0.07 under the 0.04 floor. That is C5's floor.
+* **Words, the second cause.** MSA function words count as content words
+  (عدد in "كم عدد", يمكنك, قمت, بما, عليه, كنت, ...), and an affixed form does
+  not meet its plain form (كلبي/كلب, لمتحف/متحف). Words alone recover about
+  2 of 16 MSA losses and 3 of 11 Gulf.
+* **The translation.** A few question translations choose another word
+  than the store's ("tanks" as خزانات where the store says حوض).
+
+**Decided (the main session, 2 Dec).** In order: the instrument counts each
+question's own evidence round, and no C3 number is published until it does
+(done: `scripts/longmemeval_bench.py` `ask`); the set's translation errors
+are fixed, with a version and the new texts' vectors appended; the words are
+fixed (MSA function words, affixed forms), with EN/AR pairs and no English
+recall lost on the locked sets. The meaning cause is C5's; C5, C4's runs and
+every measure that needs a paid model are later, and need their own budget.
+
 ### C4. Finding 25: at ten times the store, recall is over its time budget (M)
 
 **What it costs a person.** A year of daily use makes a store about ten
