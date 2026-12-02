@@ -883,6 +883,9 @@ def describe_proposals(sets: list[dict[str, Any]], *, include_used: bool) -> str
 # ── singleton ────────────────────────────────────────────────────────
 
 _store: ArtifactStore | None = None
+#: ``(KAZMA_ARTIFACTS_DB, KAZMA_DATA_DIR)`` as they were named when the store
+#: was last found in place; None until it is.
+_store_named: tuple[str | None, str | None] | None = None
 _store_lock = threading.Lock()
 
 
@@ -974,18 +977,33 @@ def _heal_once(store: ArtifactStore) -> None:
 
 
 def get_artifact_store() -> ArtifactStore:
-    global _store
-    if _store is None:
-        with _store_lock:
-            if _store is None:
-                store = ArtifactStore(_default_db_path())
-                _heal_once(store)
-                _store = store
-    return _store
+    """The process's draft and scratchpad store.
+
+    The store follows its file as it is named now (``KAZMA_ARTIFACTS_DB``,
+    else the data folder): one made for another folder kept every later
+    draft where the space walks and a chat's move never read (2026-12-02,
+    tests/test_data_folder_stores.py). While those names are unchanged the
+    store is answered with no disk work; the folder is found (and made) only
+    when one changed.
+    """
+    global _store, _store_named
+    named = (os.environ.get("KAZMA_ARTIFACTS_DB"), os.environ.get("KAZMA_DATA_DIR"))
+    store = _store
+    if store is not None and named == _store_named:
+        return store
+    with _store_lock:
+        path = _default_db_path()
+        if _store is None or _store._db_path != path:
+            store = ArtifactStore(path)
+            _heal_once(store)
+            _store = store
+        _store_named = named
+        return _store
 
 
 def reset_artifact_store() -> None:
     """Test helper: drop the singleton so a new env/db path takes effect."""
-    global _store
+    global _store, _store_named
     with _store_lock:
         _store = None
+        _store_named = None
