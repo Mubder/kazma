@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
+
+- The task ledger and draft stores follow the data folder: a store made
+  for another folder no longer keeps every later plan or draft where the
+  space walks, a chat's move and the retention sweep never look. A test
+  that leaves such a store behind fails, named, and it is put back.
+
 ## A paid benchmark run never sends past its stop (2026-12-03)
 
 - Every request a priced benchmark client sends reserves its worst case

@@ -361,6 +361,65 @@ def _no_link_left_in_the_data_folder(request):
     )
 
 
+# ── A store the process keeps answers from the data folder it is in now ────
+# A benchmark turn in test_bench_spend_second_review.py ran with
+# KAZMA_DATA_DIR on the test's own folder and made the process's task ledger
+# store there; the getter kept it after the folder was put back, and four
+# tests of test_chat_move_old_ids.py, later in the same fast_test process,
+# saved a chat's plan in that dead folder and read none in their own
+# (2026-12-02). The getters below follow the data folder. After every test, a
+# store the test left bound to another folder is put back, and the test fails,
+# named, when the getter would still answer from it (a getter that stopped
+# following, or a store pinned to the test's folder and never unpinned).
+# tests/test_data_folder_stores.py enumerates the getters from the source and
+# holds the negative control; KAZMA_TEST_ISOLATION=0 turns this off.
+#: (module, singleton, getter, the store's file attribute, its default file).
+FOLLOWING_STORES = (
+    ("kazma_core.agent.task_ledger", "_store", "get_ledger_store", "_path", "_default_path"),
+    ("kazma_core.agent.artifacts", "_store", "get_artifact_store", "_db_path", "_default_db_path"),
+)
+
+
+def folder_stores_left(before: dict) -> list[str]:
+    """Each store of ``FOLLOWING_STORES`` made since *before* (module ->
+    singleton) in a folder that is not where its getter puts it now, which
+    its getter still answers. Every such store is put back."""
+    left: list[str] = []
+    for module_name, attr, getter, path_attr, default in FOLLOWING_STORES:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        made = getattr(module, attr, None)
+        if made is None or made is before.get(module_name):
+            continue
+        where = str(getattr(made, path_attr, ""))
+        if where == str(getattr(module, default)()):
+            continue
+        if getattr(module, getter)() is made:
+            left.append(f"{module_name}.{getter}() -> {where}")
+        setattr(module, attr, before.get(module_name))
+        if getattr(module, "_store_pinned", None) is not None:
+            module._store_pinned = False
+    return left
+
+
+@_pytest.fixture(autouse=True)
+def _folder_stores_follow_the_data_folder(request):
+    if os.environ.get("KAZMA_TEST_ISOLATION") == "0":
+        yield
+        return
+    before = {name: getattr(sys.modules[name], attr, None)
+              for name, attr, *_ in FOLLOWING_STORES if name in sys.modules}
+    yield
+    left = folder_stores_left(before)
+    if left:
+        _pytest.fail(
+            f"{request.node.nodeid} left a store answering from a folder that is not the data folder: "
+            f"{'; '.join(left)}. It is put back; a store the process keeps follows the data folder.",
+            pytrace=False,
+        )
+
+
 # ── Every product module is imported before the first test ─────────────────
 # Which test first imported a module used to decide what that module held for
 # the rest of the process. A module first imported while a test's patch was

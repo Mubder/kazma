@@ -974,14 +974,24 @@ def _heal_once(store: ArtifactStore) -> None:
 
 
 def get_artifact_store() -> ArtifactStore:
+    """The process's draft and scratchpad store.
+
+    The store follows its file as it is named now (``KAZMA_ARTIFACTS_DB``,
+    else the data folder): one made for another folder kept every later
+    draft where the space walks and a chat's move never read (2026-12-02,
+    tests/test_data_folder_stores.py).
+    """
     global _store
-    if _store is None:
-        with _store_lock:
-            if _store is None:
-                store = ArtifactStore(_default_db_path())
-                _heal_once(store)
-                _store = store
-    return _store
+    path = _default_db_path()
+    store = _store
+    if store is not None and store._db_path == path:
+        return store
+    with _store_lock:
+        if _store is None or _store._db_path != path:
+            store = ArtifactStore(path)
+            _heal_once(store)
+            _store = store
+        return _store
 
 
 def reset_artifact_store() -> None:

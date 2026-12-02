@@ -333,6 +333,9 @@ class TaskLedgerStore:
 
 
 _store: TaskLedgerStore | None = None
+#: True when ``reset_ledger_store`` named the store's file: it is kept
+#: wherever the data folder is.
+_store_pinned = False
 _store_lock = threading.Lock()
 
 
@@ -340,20 +343,43 @@ _store_lock = threading.Lock()
 FINISHED_RETENTION_DAYS = 90
 
 
+def _default_path() -> Path:
+    """The ledger store's file in the data folder, as the folder is now."""
+    from kazma_core.paths import data_dir
+
+    return data_dir() / "task_ledgers.db"
+
+
 def get_ledger_store() -> TaskLedgerStore:
-    global _store
-    if _store is None:
-        with _store_lock:
-            if _store is None:
-                _store = TaskLedgerStore()
-    return _store
+    """The process's ledger store.
+
+    The store follows the data folder: one made for another folder
+    (``KAZMA_DATA_DIR`` changed) kept every later plan there, where the
+    space walks, a chat's move and the retention sweep never read. A
+    benchmark turn in a test's own folder left it so, and a later test's
+    plan was saved in that folder (2026-12-02,
+    tests/test_data_folder_stores.py).
+    """
+    global _store, _store_pinned
+    store = _store
+    if store is not None and (_store_pinned or store._path == _default_path()):
+        return store
+    with _store_lock:
+        path = _default_path()
+        if _store is None:
+            _store_pinned = False
+        if _store is None or (not _store_pinned and _store._path != path):
+            _store = TaskLedgerStore(path)
+        return _store
 
 
 def reset_ledger_store(db_path: str | Path | None = None) -> TaskLedgerStore:
-    """(Re)create the singleton — test isolation helper."""
-    global _store
+    """(Re)create the singleton — test isolation helper. A *db_path* pins
+    the store to that file; with none it follows the data folder."""
+    global _store, _store_pinned
     with _store_lock:
         _store = TaskLedgerStore(db_path)
+        _store_pinned = db_path is not None
     return _store
 
 
