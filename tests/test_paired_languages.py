@@ -1273,6 +1273,10 @@ DECLARED: dict[str, str] = {
                                                  "in both languages; whether it applies is the existing "
                                                  "setting function, not the Arabic text; "
                                                  "tests/test_self_check.py",
+    "kazma-cli/kazma_cli/vault_key.py": "what `kazma vault check-key` says, fixed strings in both "
+                                        "languages printed together; its one question is answered y/n "
+                                        "in either; nothing is decided by Arabic text; "
+                                        "tests/test_plaintext_meets_vault.py",
     "kazma-cli/kazma_cli/receipt.py": "the receipt's titles and what a signature proves, fixed strings "
                                       "in both languages; nothing is decided by Arabic text; "
                                       "tests/test_receipt.py",

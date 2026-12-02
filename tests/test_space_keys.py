@@ -653,11 +653,13 @@ def test_the_report_names_what_is_missing(vault, fresh_identity, monkeypatch) ->
 # ── class gates ──────────────────────────────────────────────────────────
 
 #: The only functions of the vault that encrypt or decrypt. ``_seal_key_check``
-#: and ``_check_opens`` seal and open the vault's key check -- a known text in
-#: ``vault_meta``, never a row -- which ``_encrypt`` itself asks before it
-#: seals anything (S1-33 review, 2026-12-02: a wrong KAZMA_VAULT_KEY).
+#: and ``_check_opens_with`` seal and open the vault's key check -- a known
+#: text in ``vault_meta``, never a row -- which ``_encrypt`` itself asks before
+#: it seals anything; ``judge_key`` counts what a key opens, reading only, for
+#: the vault at open and the operator's ``kazma vault check-key`` (S1-33
+#: review, 2026-12-02: a wrong KAZMA_VAULT_KEY).
 _CRYPTO_HOMES = {"_encrypt", "_decrypt", "_wrap_space_key", "_space_key", "_seal_with", "_open",
-                 "_seal_key_check", "_check_opens"}
+                 "_seal_key_check", "_check_opens_with", "judge_key"}
 #: Who may call the install-key primitives: a row is opened by ``_open`` and
 #: sealed by ``_seal`` (or moved by ``_reseal``), nowhere else.
 _PRIMITIVE_CALLERS = {"_decrypt": {"_open"}, "_encrypt": {"_seal", "_reseal"}}

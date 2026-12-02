@@ -31,6 +31,7 @@ import secrets as _secrets
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -258,6 +259,99 @@ class VaultKeyMismatch(ValueError):
     the right key cannot open (a wrong key at boot once let the plaintext
     move delete the real copies, the S1-33 review). Raised as a ValueError,
     which the boot's vault steps already catch and say."""
+
+
+@dataclass(frozen=True)
+class KeyJudgement:
+    """What a ``KAZMA_VAULT_KEY`` opens in a vault: counts, never a value.
+
+    *state* ``proven``, ``wrong`` or ``unknown`` (nothing sealed yet);
+    *check* ``opens``, ``does not open`` or ``absent``; *opened* of *total*
+    rows sealed with the install's key, *space_opened* of *space_total*
+    space keys."""
+
+    state: str
+    check: str
+    opened: int
+    total: int
+    space_opened: int
+    space_total: int
+
+    @property
+    def opens_any(self) -> bool:
+        return bool(self.opened or self.space_opened)
+
+
+def derive_vault_key(raw: bytes, salt: bytes) -> bytes:
+    """The AES key a ``KAZMA_VAULT_KEY`` (*raw*) gives with the vault's *salt*."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+    return PBKDF2HMAC(algorithm=hashes.SHA256(), length=_KEY_BYTES, salt=salt,
+                      iterations=_PBKDF2_ITERATIONS).derive(raw)
+
+
+def _check_opens_with(key: bytes, stored: str) -> bool:
+    """Whether the stored key check (``vault_meta.key_check``) opens with *key*."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    try:
+        sealed = json.loads(stored)
+        text = AESGCM(key).decrypt(bytes.fromhex(sealed["nonce"]), bytes.fromhex(sealed["ct"]), None)
+    except (InvalidTag, ValueError, KeyError, TypeError):
+        return False
+    return text.decode("utf-8", "replace") == _KEY_CHECK_TEXT
+
+
+def judge_key(conn: sqlite3.Connection, key: bytes) -> KeyJudgement:
+    """Judge *key* against the vault on *conn*, reading only.
+
+    The key check decides when there is one. A vault without it -- from
+    before it, or never written -- is judged by what the key opens: right if
+    it opens at least one row sealed with the install's key (rows a store
+    re-saved take the newest rowids, so the oldest are the stale ones, and
+    judging the oldest refused the right key: the S1-33 review); wrong if
+    there are such rows and it opens none; with none, by the space keys it
+    unwraps; unknown when the vault holds nothing sealed. The counts are
+    taken either way, for the alert and ``kazma vault check-key``. Used by
+    the vault at open and by ``scripts/vault_key_judge.py`` on a copy."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    row = conn.execute("SELECT value FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,)).fetchone()
+    check = "absent" if row is None else ("opens" if _check_opens_with(key, row[0]) else "does not open")
+    opened = total = 0
+    cipher = AESGCM(key)
+    for _key_id, ct, nonce in conn.execute(
+            "SELECT key_id, encrypted_value, nonce FROM secrets WHERE key_id IS NULL").fetchall():
+        total += 1
+        try:
+            cipher.decrypt(bytes(nonce), bytes(ct), None)
+            opened += 1
+        except (InvalidTag, ValueError):
+            continue
+    space_opened = space_total = 0
+    wrapper = AESGCM(HKDF(algorithm=hashes.SHA256(), length=_KEY_BYTES, salt=None, info=_WRAP_INFO).derive(key))
+    for key_id, space, wrapped, nonce in conn.execute(
+            "SELECT key_id, space_id, wrapped, nonce FROM space_keys WHERE wrap = ?", (_WRAP_SCHEME,)).fetchall():
+        space_total += 1
+        try:
+            wrapper.decrypt(bytes(nonce), bytes(wrapped), _aad(_KEY_AAD, space, key_id))
+            space_opened += 1
+        except (InvalidTag, ValueError):
+            continue
+    if check != "absent":
+        state = "proven" if check == "opens" else "wrong"
+    elif total:
+        state = "proven" if opened else "wrong"
+    elif space_total:
+        state = "proven" if space_opened else "wrong"
+    else:
+        state = "unknown"
+    return KeyJudgement(state, check, opened, total, space_opened, space_total)
 
 
 class SpaceKeyMissing(ValueError):
@@ -610,69 +704,53 @@ class SecretVault:
             )
 
         # Derive the AES-256 key.
-        kdf = PBKDF2HMAC(
-            algorithm=self._hashes.SHA256(),
-            length=_KEY_BYTES,
-            salt=salt,
-            iterations=_PBKDF2_ITERATIONS,
-        )
-        self._key = kdf.derive(raw_key)
+        self._key = derive_vault_key(raw_key, salt)
         self._key_wrong_said = False
+        self._key_alerted = False
         with self._lock:
             self._key_state = self._judge_key()
         logger.info("[Vault] Initialized at %s (AES-256-GCM, PBKDF2 %d iters)", self._db_path, _PBKDF2_ITERATIONS)
         if self._key_state == "wrong":
-            self._say_key_wrong()
+            # A WARNING only: the alert reads settings, which read the vault,
+            # and this runs under get_vault()'s lock -- the alert is raised
+            # by get_vault() once the vault is published (raise_key_alert).
+            self._warn_key_wrong()
 
     # ── The key check ───────────────────────────────────────────────────
 
     def _judge_key(self) -> str:
-        """``proven``, ``wrong`` or ``unknown`` (nothing sealed yet). The key
-        check decides; a vault from before it has none, and its oldest rows
-        sealed with the install's key do -- the oldest, never the newest: a
-        row a wrong key wrote is new (the 25 newest rows once proved a wrong
-        key by the row it had just written). Caller holds the lock."""
-        row = self._conn.execute("SELECT value FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,)).fetchone()
-        if row is not None:
-            return "proven" if self._check_opens(row["value"]) else "wrong"
-        oldest = self._conn.execute(
-            "SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets WHERE key_id IS NULL "
-            "ORDER BY rowid LIMIT 25").fetchall()
-        if not oldest:
-            return "unknown"
-        opened = [self._value_or_none(r) is not None for r in oldest]
-        # More than half of the oldest open, the oldest itself breaking a tie:
-        # a wrong key opens only rows it wrote, which are the newest; the
-        # right key on a vault with a few rows that never opened still proves.
-        if 2 * sum(opened) > len(opened) or (2 * sum(opened) == len(opened) and opened[0]):
-            self._seal_key_check()
-            return "proven"
-        return "wrong"
+        """``proven``, ``wrong`` or ``unknown`` (nothing sealed yet), by
+        :func:`judge_key` at open, before this process writes anything; a
+        key proven by the vault's rows seals the key check then. Caller
+        holds the lock."""
+        self._key_judgement = judge_key(self._conn, self._key)
+        state = self._key_judgement.state
+        if state == "proven" and self._key_judgement.check == "absent" and not self._seal_key_check():
+            return "wrong"
+        return state
 
-    def _check_opens(self, stored: str) -> bool:
-        from cryptography.exceptions import InvalidTag
-
-        try:
-            sealed = json.loads(stored)
-            text = self._AESGCM(self._key).decrypt(bytes.fromhex(sealed["nonce"]), bytes.fromhex(sealed["ct"]), None)
-        except (InvalidTag, ValueError, KeyError, TypeError):
-            return False
-        return text.decode("utf-8", "replace") == _KEY_CHECK_TEXT
-
-    def _seal_key_check(self) -> None:
-        """Write the key check with this key, unless one is there (another
-        process's, which then decides). Caller holds the lock."""
+    def _seal_key_check(self) -> bool:
+        """Write the key check with this key, unless one is there, and read
+        back the one that is: True when it opens with this key. Another
+        process may have sealed it first -- with another key, which then
+        decides. Caller holds the lock."""
         if writes_suppressed():
-            return
+            return True
         nonce = _secrets.token_bytes(_NONCE_BYTES)
         ct = self._AESGCM(self._key).encrypt(nonce, _KEY_CHECK_TEXT.encode("utf-8"), None)
         self._conn.execute("INSERT OR IGNORE INTO vault_meta (key, value) VALUES (?, ?)",
                            (_KEY_CHECK_META, json.dumps({"nonce": nonce.hex(), "ct": ct.hex()})))
+        row = self._conn.execute("SELECT value FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,)).fetchone()
+        return row is not None and _check_opens_with(self._key, row["value"])
 
     def key_proven(self) -> bool:
         """Whether this vault's key is the one it was written with (or the
         vault has sealed nothing yet)."""
         return self._key_state != "wrong"
+
+    def key_judgement(self) -> KeyJudgement:
+        """What the key opened when the vault was opened (counts, never a value)."""
+        return self._key_judgement
 
     def _require_key(self) -> None:
         """Refuse to seal anything with a key that is not the vault's
@@ -684,26 +762,78 @@ class SecretVault:
             if self._key_state == "unknown":
                 self._key_state = self._judge_key()  # another process may have sealed since
                 if self._key_state == "unknown":
-                    self._seal_key_check()
-                    self._key_state = "proven"
-            if self._key_state == "wrong":
-                self._say_key_wrong()
-                raise VaultKeyMismatch(
-                    "KAZMA_VAULT_KEY does not open this vault's key check: nothing is written with it")
+                    self._key_state = "proven" if self._seal_key_check() else "wrong"
+            wrong = self._key_state == "wrong"
+        if wrong:
+            self._warn_key_wrong()
+            raise VaultKeyMismatch(
+                "KAZMA_VAULT_KEY does not open this vault's key check: nothing is written with it")
 
-    def _say_key_wrong(self) -> None:
-        """One WARNING and one alert per vault: the key is not the vault's."""
+    def _key_counts(self) -> str:
+        j = self._key_judgement
+        said = f"it opens {j.opened} of {j.total} secrets sealed with the install's key"
+        if j.space_total:
+            said += f" and unwraps {j.space_opened} of {j.space_total} space keys"
+        return said + f"; the key check {j.check}"
+
+    def _warn_key_wrong(self) -> None:
+        """One WARNING per vault: the key is not the vault's. Never the
+        alert -- this is said with the vault's lock held, and the alert reads
+        settings, which read the vault."""
         if self._key_wrong_said:
             return
         self._key_wrong_said = True
-        logger.warning("[Vault] KAZMA_VAULT_KEY does not open this vault (%s): every write, migration and "
-                       "settling is refused until the right key is set; no row is changed", self._db_path)
+        logger.warning("[Vault] KAZMA_VAULT_KEY does not open this vault (%s): %s. Every write, migration and "
+                       "settling is refused and no row is changed; `kazma vault check-key` says more",
+                       self._db_path, self._key_counts())
+
+    def raise_key_alert(self) -> None:
+        """The alert ``security.vault_key_wrong``, once per vault, with what
+        the key opens. Called by :func:`get_vault` after the vault is
+        published and its lock released: the alert reads settings, settings
+        read the vault, and raised inside the build it waited on its own
+        lock -- every later ``get_vault()`` with it (the S1-33 review,
+        2026-12-02)."""
+        if self._key_state != "wrong" or self._key_alerted:
+            return
+        self._key_alerted = True
         from kazma_core.observability.ops_alerts import alert  # never raises
 
         alert("security.vault_key_wrong", "The vault's key does not open its secrets",
-              "KAZMA_VAULT_KEY is not the key this vault was written with. Kazma refuses every vault write "
-              "until it is; nothing has been changed. Set the right key in the .env and reload.",
+              f"KAZMA_VAULT_KEY is not the key this vault's check was sealed with: {self._key_counts()}. "
+              "Kazma refuses every vault write until it is; nothing has been changed. If the key opens "
+              "most secrets, the check may be stale: `kazma vault check-key --reseal`. Otherwise set the "
+              "right key in the .env and reload.",
               severity="error")
+
+    def reseal_key_check(self) -> KeyJudgement:
+        """Seal the key check again with this key -- the operator's answer
+        when the check is stale (``kazma vault check-key --reseal``, after
+        asking). Refused (:class:`VaultKeyMismatch`) while the key opens
+        none of the vault's install secrets and none of its space keys: that
+        would bless a wrong key. Returns the judgement it was made on."""
+        refuse_write("vault", _KEY_CHECK_META)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            done = False
+            try:
+                judged = judge_key(self._conn, self._key)
+                if not judged.opens_any and (judged.total or judged.space_total):
+                    raise VaultKeyMismatch("this KAZMA_VAULT_KEY opens nothing in this vault: the check is kept")
+                self._conn.execute("DELETE FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,))
+                if not self._seal_key_check():
+                    raise VaultKeyMismatch("the key check did not read back after sealing")
+                self._conn.execute("COMMIT")
+                done = True
+            finally:
+                if not done:
+                    self._conn.execute("ROLLBACK")
+            self._key_state = "proven"
+            self._key_judgement = judge_key(self._conn, self._key)
+        self._key_wrong_said = self._key_alerted = False
+        logger.warning("[Vault] The key check of %s was sealed again with this KAZMA_VAULT_KEY (%s)",
+                       self._db_path, self._key_counts())
+        return judged
 
     # ── Core encrypt / decrypt ──────────────────────────────────────────
 
@@ -1280,7 +1410,7 @@ class SecretVault:
         refuse_write("vault", name)
         whose, scopes, create_at = self._plaintext_copies(name)
         if self._key_state == "wrong":
-            self._say_key_wrong()
+            self._warn_key_wrong()
             return Move("skipped", whose, ())
         caller = _callers_space(None)
         if caller is not None and caller != (_owner_space() if whose == "install" else whose):
@@ -1304,7 +1434,9 @@ class SecretVault:
                 # (garbled, or later than now) stays unknown in every copy.
                 dated = is_a_date(winner.stamp)
                 mark = None if winner.kind == SAVED else (winner.stamp if dated else "")
-                written_at = winner.stamp if dated else now
+                # A save's copy carries its stamp as it is, even one that does
+                # not parse: written as now, an unknown date became known.
+                written_at = winner.stamp if (dated or winner.kind == SAVED) else now
                 for scope in decision.writes:
                     # Sealing asks the key check first: a wrong key raises
                     # VaultKeyMismatch here and the step rolls back whole.
@@ -1735,7 +1867,7 @@ class SecretVault:
         step that would only rewrite copies (settling, consolidation), which
         must never take a copy that does not open for one holding nothing."""
         if self._key_state == "wrong":
-            self._say_key_wrong()
+            self._warn_key_wrong()
             raise VaultKeyMismatch("KAZMA_VAULT_KEY does not open this vault's key check: nothing is settled")
 
     def consolidate_install_scoped(self) -> list[str]:
@@ -2559,7 +2691,11 @@ _vault: SecretVault | None = None
 _vault_init_attempted = False
 #: Held while the vault is built (PBKDF2, 600,000 rounds): a second caller
 #: waits for the one being built instead of reading "no vault" (FA-103).
-_vault_lock = threading.Lock()
+#: Re-entrant, with a guard: a build that reaches get_vault() again on its own
+#: thread (settings read through the vault) answers None instead of waiting
+#: on itself, or building a second vault.
+_vault_lock = threading.RLock()
+_vault_building = False
 #: When a build that failed for another reason than a missing key may be
 #: tried again, and how long the next wait is.
 _vault_retry_at = 0.0
@@ -2587,14 +2723,15 @@ def get_vault() -> SecretVault | None:
     after a wait that doubles from 5 s to 5 minutes -- one transient failure
     left the process without a vault until a restart.
     """
-    global _vault, _vault_init_attempted, _vault_retry_at, _vault_retry_wait
+    global _vault, _vault_init_attempted, _vault_retry_at, _vault_retry_wait, _vault_building
     if _vault_init_attempted:
         return _vault
     with _vault_lock:
         if _vault_init_attempted:
             return _vault
-        if time.monotonic() < _vault_retry_at:
+        if _vault_building or time.monotonic() < _vault_retry_at:
             return None
+        _vault_building = True
         try:
             _vault = SecretVault()
         except ValueError:
@@ -2605,9 +2742,16 @@ def get_vault() -> SecretVault | None:
             logger.warning("[Vault] Init failed (%s): %s -- trying again in %.0f s",
                            type(exc).__name__, exc, _vault_retry_wait)
             return None
+        finally:
+            _vault_building = False
         _vault_init_attempted = True
         _vault_retry_at = _vault_retry_wait = 0.0
-        return _vault
+        built = _vault
+    # Published and the lock released: the alert reads settings, which read
+    # the vault through this function.
+    if built is not None:
+        built.raise_key_alert()
+    return built
 
 
 def reset_vault() -> None:

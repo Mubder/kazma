@@ -228,6 +228,11 @@ def main() -> None:
     elif cmd == "mcp":
         _run_mcp(sys.argv[2:])
 
+    elif cmd == "vault":
+        from kazma_cli.vault_key import run as _run_vault
+
+        sys.exit(_run_vault(sys.argv[2:]))
+
     elif cmd == "receipt":
         from kazma_cli.receipt import run as _run_receipt
 
@@ -251,6 +256,7 @@ def main() -> None:
         print("  observer   Kazma Watch, the outside observer (setup, pair, status, unpair)")
         print("  spaces     Several people on one Kazma (spaces migrate --check: what is missing)")
         print("  account    What only this machine may do to an account (account second-factor off)")
+        print("  vault      The vault's key: vault check-key (what KAZMA_VAULT_KEY opens; --reseal)")
         print("  setup      Set up what Kazma runs on (setup postgres: PostgreSQL as an OS service)")
         print("  restore    Restore the database to a point in time (restore postgres --to TIME)")
         print("  maintenance  An update window: begin (pause the guard when idle), end (resume and check)")

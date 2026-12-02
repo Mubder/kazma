@@ -518,7 +518,6 @@ def test_a_wrong_key_then_the_right_one_loses_nothing(vault, settings, monkeypat
     before = _snapshot(vault, github)
     wrong = _open_with(vault, WRONG_KEY, monkeypatch)
     try:
-        assert not wrong.key_proven()
         with mock.patch.object(vault_mod, "_vault", wrong):
             settings.move_plaintext_secrets()
     finally:
@@ -569,6 +568,9 @@ def test_a_key_check_that_does_not_open_refuses_every_write(vault, monkeypatch) 
     said = []
     with mock.patch("kazma_core.observability.ops_alerts.alert", lambda key, *a, **k: said.append(key)):
         reopened = _open_with(vault, KEY, monkeypatch)
+        assert said == []  # never from inside the build: get_vault() raises it once the vault is out
+        reopened.raise_key_alert()
+        reopened.raise_key_alert()
     try:
         assert not reopened.key_proven() and said == ["security.vault_key_wrong"]
         with pytest.raises(KEY_MISMATCH):
@@ -583,36 +585,232 @@ def test_a_key_check_that_does_not_open_refuses_every_write(vault, monkeypatch) 
     assert {n: _snapshot(vault, n) for n in (name, "cfg:llm.api_key")} == before
 
 
+def _row_sealed_with(vault: SecretVault, name: str, key: bytes) -> None:
+    """A row sealed with *key* (the install key of another time, say)."""
+    nonce = os.urandom(12)
+    ct = AESGCM(key).encrypt(nonce, b"a-value-of-another-key", None)
+    with vault._lock:
+        vault._conn.execute(
+            "INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, "
+            "created_at, updated_at, key_id) VALUES (?, ?, ?, ?, 'config', '{}', NULL, ?, ?, NULL)",
+            (os.urandom(8).hex(), name, ct, nonce, T1, T1))
+
+
 @pytest.mark.real_preconditions
-def test_a_vault_from_before_proves_its_key_by_its_oldest_rows(vault, monkeypatch) -> None:
-    """No key check yet: the oldest rows decide, never the newest -- a row a
-    wrong key wrote is a new one."""
-    _plant_row(vault, "an-old-name", None, ("saved", T1), "old")
+def test_the_right_key_is_proven_by_any_row_it_opens(vault, monkeypatch) -> None:
+    """The review's probe: 15 rows left sealed under a past key, then 10 the
+    current key re-saved (a store deletes and re-inserts, so re-saved rows
+    take the newest rowids). Judging the oldest 25 called the current key
+    wrong and refused every write. A key that opens any of the vault's rows
+    is its key; one that opens none of them is not."""
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")  # this process's key is proven
+    past = os.urandom(32)
+    for i in range(15):
+        _row_sealed_with(vault, f"stale-{i}", past)
+    for i in range(10):
+        _plant_row(vault, f"current-{i}", None, ("saved", T2), f"value-{i}")
+    with vault._lock:  # a vault from before the check
+        vault._conn.execute("DELETE FROM secrets WHERE name = ?", (PROOF,))
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    right = _open_with(vault, KEY, monkeypatch)
+    try:
+        judged = right.key_judgement()
+        assert right.key_proven() and (judged.opened, judged.total) == (10, 25)
+        right.store("after-the-judgement", "kept")  # not refused
+        assert right._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is not None
+    finally:
+        right.close()
     with vault._lock:
         vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
     wrong = _open_with(vault, WRONG_KEY, monkeypatch)
     try:
-        assert not wrong.key_proven()
-        with wrong._lock:  # what a wrong key wrote before the check existed: the newest row
-            nonce = os.urandom(12)
-            ct = AESGCM(wrong._key).encrypt(nonce, b"written-by-the-wrong-key", None)
-            wrong._conn.execute(
-                "INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, "
-                "created_at, updated_at, key_id) VALUES ('w', 'newest', ?, ?, 'config', '{}', NULL, ?, ?, NULL)",
-                (ct, nonce, T4, T4))
+        assert not wrong.key_proven() and (wrong.key_judgement().opened, wrong.key_judgement().total) == (0, 26)
+        assert wrong._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is None
     finally:
         wrong.close()
-    check = "SELECT 1 FROM vault_meta WHERE key = 'key_check'"
-    again = _open_with(vault, WRONG_KEY, monkeypatch)
+
+
+def test_control_judging_the_oldest_rows_refused_the_right_key(vault) -> None:
+    """The judge of e470aaef5 -- more than half of the oldest 25 -- on the
+    probe's vault: the current key, which opens every row it wrote, wrong."""
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")
+    with vault._lock:
+        vault._conn.execute("DELETE FROM secrets")
+    past = os.urandom(32)
+    for i in range(15):
+        _row_sealed_with(vault, f"stale-{i}", past)
+    for i in range(10):
+        _plant_row(vault, f"current-{i}", None, ("saved", T2), f"value-{i}")
+    oldest = vault._conn.execute("SELECT name, tenant_id, key_id, encrypted_value, nonce FROM secrets "
+                                 "WHERE key_id IS NULL ORDER BY rowid LIMIT 25").fetchall()
+    opened = [_opens(vault, r) is not None for r in oldest]
+    assert not (2 * sum(opened) > len(opened) or (2 * sum(opened) == len(opened) and opened[0]))
+
+
+@pytest.mark.real_preconditions
+def test_a_vault_with_only_space_keys_is_judged_by_unwrapping_them(vault, monkeypatch) -> None:
+    """No row sealed with the install's key: a wrong key could otherwise seal
+    the check with the first write. The space keys it unwraps decide."""
+    monkeypatch.setattr(scope, "_enforced", True)
+    with bind_scope("space-b", "someone"):
+        vault.store("a-space-secret", "theirs")
+    with vault._lock:
+        vault._conn.execute("DELETE FROM secrets WHERE key_id IS NULL")
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
     try:
-        assert not again.key_proven() and again._conn.execute(check).fetchone() is None
+        assert not wrong.key_proven() and wrong.key_judgement().space_total >= 1
+        with pytest.raises(KEY_MISMATCH):
+            wrong.store_install_scoped("cfg:llm.api_key", "x")
     finally:
-        again.close()
+        wrong.close()
     right = _open_with(vault, KEY, monkeypatch)
     try:
-        assert right.key_proven() and right._conn.execute(check).fetchone() is not None
+        assert right.key_proven() and right.key_judgement().space_opened >= 1
     finally:
         right.close()
+
+
+@pytest.mark.real_preconditions
+def test_a_check_another_process_sealed_first_decides(vault) -> None:
+    """Two processes seal the check at once: the one whose row lost must
+    read the winner's back, not take its own key as proven."""
+    with vault._lock:
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+        other = os.urandom(32)
+        nonce = os.urandom(12)
+        ct = AESGCM(other).encrypt(nonce, vault_mod._KEY_CHECK_TEXT.encode(), None)
+        vault._conn.execute("INSERT INTO vault_meta (key, value) VALUES ('key_check', ?)",
+                            (json.dumps({"nonce": nonce.hex(), "ct": ct.hex()}),))
+        assert vault._seal_key_check() is False
+
+
+@pytest.mark.real_preconditions
+def test_a_stale_check_is_sealed_again_by_the_operator_and_never_for_a_key_that_opens_nothing(
+        vault, monkeypatch) -> None:
+    _plant_row(vault, "a-name", None, ("saved", T1), "a-value")
+    stale = os.urandom(32)
+    nonce = os.urandom(12)
+    ct = AESGCM(stale).encrypt(nonce, vault_mod._KEY_CHECK_TEXT.encode(), None)
+    with vault._lock:
+        vault._conn.execute("UPDATE vault_meta SET value = ? WHERE key = 'key_check'",
+                            (json.dumps({"nonce": nonce.hex(), "ct": ct.hex()}),))
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        with pytest.raises(KEY_MISMATCH):
+            wrong.reseal_key_check()
+    finally:
+        wrong.close()
+    right = _open_with(vault, KEY, monkeypatch)
+    try:
+        assert not right.key_proven()  # the check is stale
+        assert right.reseal_key_check().opened == 1
+        assert right.key_proven()
+        right.store("after-the-reseal", "kept")
+    finally:
+        right.close()
+
+
+@pytest.mark.real_preconditions
+def test_a_wrong_key_never_hangs_the_process(vault, settings, monkeypatch) -> None:
+    """The alert used to be raised inside the vault's build, under
+    get_vault()'s lock; it reads the Telegram token, a vault pointer, through
+    get_vault() -- the same lock, the same thread: blocked for good, and every
+    later get_vault() with it. Driven as the product drives it, alerts on;
+    the settings it reads are this test's own, so a hang fails the test
+    instead of its teardown."""
+    import threading
+
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")
+    _plant_setting(settings, "connectors.telegram.token", "vault://cfg:connectors.telegram.token", T1)
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", lambda: settings)
+    monkeypatch.setenv("KAZMA_OPS_ALERTS", "1")
+    monkeypatch.setenv("KAZMA_VAULT_KEY", WRONG_KEY)
+    monkeypatch.setattr("kazma_core.paths.vault_db_path", lambda: vault._db_path)
+    monkeypatch.setattr(vault_mod, "_vault", None)
+    monkeypatch.setattr(vault_mod, "_vault_init_attempted", False)
+    monkeypatch.setattr(vault_mod, "_vault_retry_at", 0.0)
+    built: dict = {}
+    worker = threading.Thread(target=lambda: built.setdefault("vault", vault_mod.get_vault()), daemon=True)
+    try:
+        worker.start()
+        worker.join(30)
+        assert not worker.is_alive(), "get_vault() is waiting on itself"
+        assert built["vault"] is not None and not built["vault"].key_proven()
+        assert vault_mod.get_vault() is built["vault"]
+    finally:
+        if built.get("vault") is not None:
+            built["vault"].close()
+
+
+@pytest.mark.real_preconditions
+def test_the_operators_command_says_what_the_key_opens(vault, monkeypatch, capsys) -> None:
+    from kazma_cli import vault_key
+
+    _plant_row(vault, "a-name", None, ("saved", T1), "a-value")
+    monkeypatch.setattr("kazma_core.paths.vault_db_path", lambda: vault._db_path)
+    monkeypatch.setenv("KAZMA_VAULT_KEY", KEY)
+    assert vault_key.run(["check-key"]) == 0
+    said = capsys.readouterr().out
+    assert "opens 1 of 1 secrets" in said and "يفتح" in said and "a-value" not in said
+    monkeypatch.setenv("KAZMA_VAULT_KEY", WRONG_KEY)
+    assert vault_key.run(["check-key"]) == 1
+    assert "opens 0 of 1 secrets" in capsys.readouterr().out
+    assert vault_key.run(["check-key", "--reseal", "--yes"]) == 1  # refused: it opens nothing
+
+
+@pytest.mark.real_preconditions
+def test_the_judge_script_reads_a_vault_file_and_never_writes_it(vault, monkeypatch, capsys) -> None:
+    import importlib.util
+    import shutil
+
+    _plant_row(vault, "a-name", None, ("saved", T1), "a-value")
+    copy = Path(vault._db_path).with_name("scratch-copy.db")
+    with vault._lock:
+        vault._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    shutil.copyfile(vault._db_path, copy)
+    before = copy.read_bytes()
+    spec = importlib.util.spec_from_file_location("vault_key_judge", ROOT / "scripts" / "vault_key_judge.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setenv("KAZMA_VAULT_KEY", KEY)
+    assert script.main([str(copy)]) == 0
+    said = capsys.readouterr().out
+    assert "1 of 1 open" in said and "verdict:          proven" in said and "a-value" not in said
+    monkeypatch.setenv("KAZMA_VAULT_KEY", WRONG_KEY)
+    assert script.main([str(copy)]) == 1
+    assert copy.read_bytes() == before
+
+
+@pytest.mark.real_preconditions
+def test_a_deleted_plaintext_held_in_another_processes_cache_does_not_come_back(
+        vault, settings, other_process) -> None:
+    """The owner deletes a plaintext secret; another process still holds it
+    in its cache and reads it: with no row, it was taken for a kazma.yaml
+    value and moved -- the deleted token came back."""
+    key = NAMES["owner"]
+    _plant_setting(settings, key, "a-token-to-delete", T1)
+    with mock.patch.object(config_store_mod, "_try_get_vault", lambda: None):
+        assert other_process.get(key) == "a-token-to-delete"  # cached there
+    settings.delete(key)
+    with tenant_scope(OWNER_SPACE_ID):
+        assert other_process.get(key) is None
+    assert _rows(vault, _vname(key)) == {} and _setting(settings, key) is None
+
+
+@pytest.mark.real_preconditions
+def test_a_saves_copy_with_an_unknown_date_keeps_it_unknown(vault, settings) -> None:
+    """A save's copy whose date does not parse won, and was written into the
+    other copy dated now: an unknown date became the newest known one."""
+    name = _vname(NAMES["owner"])
+    _plant_row(vault, name, OWNER_SPACE_ID, ("saved", T1), "the-winner")
+    with vault._lock:
+        vault._conn.execute("UPDATE secrets SET updated_at = 'not a date' WHERE name = ?", (name,))
+    _plant_row(vault, name, None, UNREADABLE, "")
+    _plant_setting(settings, NAMES["owner"], "unknown-plaintext", "unknown")
+    with tenant_scope(OWNER_SPACE_ID):
+        assert settings.get(NAMES["owner"]) == "the-winner"
+    assert _rank_of_row(_rows(vault, name)[None]) == _rank(None, 2)
 
 
 # ── The settings row: read with its date, written by compare-and-set ───

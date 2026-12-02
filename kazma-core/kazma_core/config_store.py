@@ -1760,6 +1760,11 @@ class ConfigStore(_ChangeNotices):
         stored = self._stored_row(key)
         if stored is not None and _parsed(stored[0]) != val:
             return self._now_reads(key, stored)
+        if stored is None and self._yaml_value(key) != val:
+            # No row, and not kazma.yaml's value: a deleted row another read
+            # still held in its cache. Moved, the deleted token came back.
+            shipped = self._yaml_value(key)
+            return None if shipped is None else self._resolve_vault_value(key, shipped, migrate=False)
         text, saved_at = stored if stored is not None else (None, None)  # None: a kazma.yaml value
         vname = _secret_vault_name(key, val) or _vault_secret_name(key)
         pointer = f"{_VAULT_REF_PREFIX}{vname}"
@@ -1773,6 +1778,16 @@ class ConfigStore(_ChangeNotices):
             return self._now_reads(key, self._stored_row(key))
         logger.info("[ConfigStore] Moved sensitive key %s into the vault (%s)", key, move.outcome)
         return self._resolve_vault_value(key, pointer, migrate=False)
+
+    def _yaml_value(self, key: str) -> Any:
+        """*key*'s value in ``kazma.yaml`` (dotted), or None -- what
+        :meth:`get` falls back to when the store has no row."""
+        value: Any = self._load_yaml()
+        for part in key.split("."):
+            if not isinstance(value, dict):
+                return None
+            value = value.get(part)
+        return value
 
     def _now_reads(self, key: str, stored: tuple[str, Any] | None) -> Any:
         """What *key*'s row *stored* reads as now, moving nothing."""

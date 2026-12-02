@@ -30,8 +30,11 @@
 - The vault now checks that `KAZMA_VAULT_KEY` is the key it was written
   with. If it is not, the vault refuses every write instead of replacing
   copies it cannot open, changes nothing, and raises the alert "The vault's
-  key does not open its secrets". Before, a start with the wrong key could
-  lose a saved token for good.
+  key does not open its secrets", which says how many secrets the key
+  opens. Before, a start with the wrong key could lose a saved token for
+  good. A vault from before the check is judged by whether the key opens
+  any of its secrets. The new `kazma vault check-key` says what the key
+  opens and, with `--reseal`, seals a stale check again after asking.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every
