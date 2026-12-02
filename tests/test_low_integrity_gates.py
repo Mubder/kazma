@@ -423,3 +423,52 @@ def test_control_a_runner_without_its_low_command_line_fails(tool):
     unused = list(lines)
     unused[holder.lineno - 1] = re.sub(rf"\b{first}\b", "_ignored", unused[holder.lineno - 1], count=1)
     assert flow_problems(_functions(ast.parse("\n".join(unused)))[name][0], tool)
+
+
+# ── Every hook event switched off where git is hardened ─────────────────
+
+
+def hook_events_in(adoc: str) -> set[str]:
+    """The events githooks(5) documents: each heading, a name line
+    underlined with ``~``."""
+    lines = adoc.splitlines()
+    return {lines[i] for i in range(len(lines) - 1)
+            if re.fullmatch(r"[a-z0-9-]+", lines[i]) and re.fullmatch(r"~{3,}", lines[i + 1])}
+
+
+def _documented_hook_events() -> set[str]:
+    """The installed git's own githooks(5) where its documentation is
+    installed (Git for Windows ships it), else the git settings sweep's copy
+    of that list."""
+    try:
+        exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, text=True,
+                                   timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        exec_path = ""
+    if exec_path:
+        doc = Path(exec_path).parents[1] / "share" / "doc" / "git-doc" / "githooks.adoc"
+        if doc.is_file():
+            return hook_events_in(doc.read_text(encoding="utf-8"))
+    from tests.test_git_settings_start_nothing_and_quote_no_file import HOOK_EVENTS
+
+    return set(HOOK_EVENTS)
+
+
+def test_every_hook_event_git_documents_is_switched_off_in_hardened_git():
+    """git 2.5x runs a hook a configuration names (``hook.<name>.command``)
+    past an empty hooks folder and ``--no-verify``; ``hook.<event>.enabled``
+    stops it, event by event, so the list is git's own."""
+    from kazma_core.safety.git_read import HOOK_EVENTS, no_hook_settings
+
+    documented = _documented_hook_events()
+    assert len(documented) > 20, "git's list of hook events was not read"
+    assert sorted(documented - set(HOOK_EVENTS)) == [], "an event git documents is not switched off"
+    keys = {key for key, _value in no_hook_settings()}
+    assert {f"hook.{event}.enabled" for event in documented} | {"core.hooksPath"} <= keys
+
+
+def test_control_the_reader_finds_each_heading_and_a_missing_event():
+    doc = ("githooks(5)\n===========\n\npre-commit\n~~~~~~~~~~\n\nThis hook ...\n\n"
+           "post-index-change\n~~~~~~~~~~~~~~~~~\n\nupdate the index\n----------------\n")
+    assert hook_events_in(doc) == {"pre-commit", "post-index-change"}
+    assert sorted(hook_events_in(doc) - {"pre-commit"}) == ["post-index-change"]

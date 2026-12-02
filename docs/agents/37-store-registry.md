@@ -302,7 +302,12 @@ location rule, migration exporter, importer) — the bundle silently left
   (`tool_integrity_active`, an unreadable switch or marker counting as yes)
   gives the admin the member's hardening and refuses a repository whose own
   config names a program (`MEMBER_REFUSED_SETTINGS`, now with ssh commands,
-  credential helpers, upload/receive-pack and alternate refs commands).
+  credential helpers, upload/receive-pack and alternate refs commands, and a
+  hook the config names, `hook.<name>.command`). No hook runs there: the
+  empty hooks folder, `--no-verify`, and every event of
+  `git_read.HOOK_EVENTS` off (`hook.<event>.enabled=false`,
+  `git_read.no_hook_settings`): git 2.5x runs a config-named hook past the
+  first two. The gate holds `HOOK_EVENTS` to git's own githooks(5).
   `install_python_packages` (Kazma's own venv) runs from the system's temp
   with `--no-config` / `--isolated`. Gate `tests/test_low_integrity_gates.py`
   reads every process start in the product and requires a runner whose start

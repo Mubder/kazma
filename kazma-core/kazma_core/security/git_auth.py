@@ -140,7 +140,11 @@ MEMBER_REFUSED_SETTINGS = (
     # trial, 2 Dec 2026, H1): a repository's own ssh command, credential
     # helper, upload/receive-pack program, alternate refs command.
     r"|core\.sshcommand|credential\.helper|credential\..+\.helper"
-    r"|remote\..+\.(uploadpack|receivepack)|core\.alternaterefscommand)$"
+    r"|remote\..+\.(uploadpack|receivepack)|core\.alternaterefscommand"
+    # A hook the repository's own configuration names (git 2.5x): switched
+    # off by event too (git_read.no_hook_settings), refused in case a git
+    # knows the hook and not the switch.
+    r"|hook\..+\.command)$"
 )
 
 
@@ -193,7 +197,8 @@ def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[st
     while Kazma's tools run at Low integrity (they can write the project's
     ``.git``: review of the trial, 2 Dec 2026, H1 -- a planted hook ran in
     the admin's ``git_commit``), is hardened: no hook (an empty hooks folder,
-    and ``--no-verify``: :func:`no_verify`), no pager, editor or signing
+    every hook event switched off, which also stops a hook a configuration
+    names, and ``--no-verify``: :func:`no_verify`), no pager, editor or signing
     program, no transport that runs a program here, and a repository whose
     own configuration names a program is refused.
 
@@ -227,9 +232,12 @@ def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[st
         from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 
         raise RefusedBeforeEffect(refused)
-    from kazma_core.safety.git_read import PROGRAM_ENV, no_hooks_dir
+    from kazma_core.safety.git_read import PROGRAM_ENV, no_hook_settings
 
-    _add_config(env, "core.hooksPath", no_hooks_dir())
+    # No hook: the hooks folder's, and one a configuration names
+    # (hook.<name>.command), which an empty hooks folder does not stop.
+    for key, value in no_hook_settings():
+        _add_config(env, key, value)
     for key, value in _MEMBER_SETTINGS:
         _add_config(env, key, value)
     for name in PROGRAM_ENV:

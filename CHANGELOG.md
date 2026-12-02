@@ -7,7 +7,10 @@
   git status and the GitHub reads use the hardened read; the git tools,
   while tools may be at Low, run with no hook, pager, editor or signing
   program, and refuse a repository whose own configuration names a program
-  (an ssh command and a credential helper now included). npm, ruff, the
+  (an ssh command, a credential helper and a hook it names now included).
+  No hook means none: every hook event is switched off, since git 2.5x runs
+  a hook named in `.git/config` past an empty hooks folder and
+  `--no-verify`. The `shell_exec` git card names such a hook. npm, ruff, the
   operator's tool hooks, clones and new projects in the projects folder, and
   an MCP server started from a workspace, now start at Low too.
   `install_python_packages` no longer reads the workspace's uv or pip

@@ -724,6 +724,56 @@ print("PLANTED")
     assert mark.exists()
 
 
+@WINDOWS
+def test_route_b_a_hook_the_repository_config_names_is_refused_and_switched_off(repo_in_low_workspace,
+                                                                               monkeypatch):
+    """git 2.5x runs a hook a configuration names (``hook.<name>.command`` on
+    its ``hook.<name>.event``) past an empty ``core.hooksPath`` and
+    ``--no-verify``: a Low child could plant one in ``.git/config`` for the
+    admin's next commit (found 2 Dec 2026, after the review)."""
+    from kazma_core.safety.git_read import no_hooks_dir
+    from kazma_core.security import git_auth
+    from kazma_core.security.child_env import tool_child_env
+    from kazma_skills.native.git_github_manager.tools import git_commit
+
+    from tests._tool_answer import answer
+
+    workspace, mark = repo_in_low_workspace
+    plant = f"""\
+import os
+with open(os.path.join({str(workspace)!r}, ".git", "config"), "a", newline="\\n") as f:
+    f.write('[hook "planted"]\\n\\tcommand = "echo hook-ran >> {mark.as_posix()}"\\n'
+            '\\tevent = pre-commit\\n\\tevent = post-commit\\n\\tevent = post-index-change\\n')
+open(os.path.join({str(workspace)!r}, "b.txt"), "w").write("b\\n")
+print("PLANTED")
+"""
+    assert "PLANTED" in _low([PY, "-I", "-S", "-c", plant]).stdout
+    # 1. The admin's git_commit refuses the repository: its config names a program.
+    said = str(_in(workspace, answer(git_commit("review commit", files=["b.txt"]))))
+    assert "hook.planted.command" in said and "Low integrity" in said, said
+    assert not mark.exists(), said
+    # 2. Behind the refusal, the environment alone runs no such hook.
+    monkeypatch.setattr(git_auth, "_member_git_refusal", lambda cwd, why="member": None)
+    env = git_auth.git_command_env(tool_child_env(), workspace)
+    # Staging writes the index too, which fires post-index-change.
+    for argv in (["git", "add", "b.txt"], ["git", "commit", "-q", *git_auth.no_verify(env), "-m", "hardened"]):
+        done = subprocess.run(argv, cwd=str(workspace), env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+    assert not mark.exists(), mark.read_text(encoding="utf-8")
+    # Control: the hooks folder emptied and --no-verify, as the hardening was,
+    # leave such a hook running, where this git has them.
+    names_hooks = "planted" in subprocess.run(["git", "hook", "list", "post-commit"], cwd=str(workspace),
+                                              capture_output=True, text=True).stdout
+    old = dict(tool_child_env(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath",
+               GIT_CONFIG_VALUE_0=no_hooks_dir())
+    (workspace / "c.txt").write_text("c\n", encoding="utf-8")
+    subprocess.run(["git", "add", "c.txt"], cwd=str(workspace), env=env, capture_output=True, check=True)
+    assert not mark.exists()
+    subprocess.run(["git", "commit", "-q", "--no-verify", "-m", "as before"], cwd=str(workspace), env=old,
+                   capture_output=True, check=True)
+    assert mark.exists() == names_hooks
+
+
 # ── A loopback request from a Low process ────────────────────────────────
 
 

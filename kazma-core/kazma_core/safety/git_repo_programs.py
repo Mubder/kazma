@@ -45,7 +45,9 @@ _PROGRAM_KEYS = (
     r"|merge\..+\.driver"
     r"|core\.(sshcommand|pager|editor|askpass|gitproxy|hookspath)"
     r"|pager\..+|gpg\.(.+\.)?program|credential\.(.+\.)?helper"
-    r"|sequence\.editor|interactive\.difffilter|alias\..+)$"
+    r"|sequence\.editor|interactive\.difffilter|alias\..+"
+    # A hook the configuration names (git 2.5x), beside the hooks folder's.
+    r"|hook\..+\.command)$"
 )
 #: The repository's own configuration scopes.
 _REPO_SCOPES = ("local", "worktree")
