@@ -115,7 +115,11 @@ location rule, migration exporter, importer) — the bundle silently left
   workspace (`kazma-data/workspace`, inside the checkout) git found the
   install's repository and `uv lock` wrote the install's `uv.lock`; from a
   workspace that is the install's folder npm made `node_modules` and
-  `package.json` at its root (code entries now). Every allowlisted shell
+  `package.json` at its root (code entries now). `install_npm_packages`
+  always passes `--ignore-scripts` (H4: a `file:./x` package's postinstall
+  is node running code the model wrote; a call may name no option). A
+  project of the owner's that needs its scripts is a separate path, always
+  asked, never in the install's folder: not built. Every allowlisted shell
   program that writes is in that table or in
   `shell_paths.REACHES_NOTHING_ABOVE` (gate: mypy was in neither). Git
   children also get `GIT_CEILING_DIRECTORIES` at the data dir

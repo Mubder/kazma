@@ -526,6 +526,23 @@ async def test_npm_still_installs_into_the_owners_own_package(install, ran, monk
     assert len(ran) == 2, ran
 
 
+async def test_npm_never_runs_a_packages_own_scripts(install, ran, monkeypatch):
+    """H4: ``npm install`` ran each package's install scripts (a ``file:./x``
+    package's postinstall is node running code the model wrote, which no check
+    reads). Every install passes --ignore-scripts before the packages, and a
+    call may not name an option that turns them back on."""
+    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+
+    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    web = install / "web"
+    web.mkdir()
+    (web / "package.json").write_text("{}\n", encoding="utf-8")
+    await _in(web, _call("install_npm_packages", packages=["file:./x", "lodash"]))
+    assert ran == [["/bin/npm", "install", "--ignore-scripts", "file:./x", "lodash"]], ran
+    said = await _in(web, _call("install_npm_packages", packages=["--ignore-scripts=false"]))
+    assert len(ran) == 1 and "ignore-scripts" in str(said), said
+
+
 async def test_shell_exec_beside_the_install_still_works(install, ran):
     """Control: a write in the same folder, outside the install, runs."""
     said = await _in(install.parent, _call("shell_exec", command="touch notes-elsewhere.txt"))
