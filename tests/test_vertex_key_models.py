@@ -613,6 +613,8 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_try_model_command"): _OTHER,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "resolve"): _OTHER,
     ("kazma-gateway/kazma_gateway/slash_commands.py", "_resolve_current_model"): _OTHER,
+    # A person's allowed models (S2-03), not a provider row's.
+    ("kazma-ui/kazma_ui/people_api.py", "list_people"): _OTHER,
     ("kazma-ui/kazma_ui/providers.py", "list_providers"): _SHOWS,
     ("kazma-ui/kazma_ui/providers.py", "delete_provider_model"): _SHOWS,
     ("kazma-ui/kazma_ui/providers.py", "clear_discovered_provider_models"): _SHOWS,

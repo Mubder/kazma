@@ -241,9 +241,11 @@
     model they may not use -- a stored run_model, a router's hint, a
     checkpointed `last_model` (the name the provider returned, which may not
     be the configured id) -- gives way to their default, else the install's
-    when they may use it, else the first they may use that its provider's
-    location serves (`_served`, `providers.row_serves`; the first when none
-    is) (the second review:
+    when they may use it, else the first option the install offers them
+    that its location serves (the first offered when none is; "" when none
+    of theirs is offered) -- `_default_for`, the one rule `offered` asks too
+    (review of 2ebde9601: work took the first of `sorted(allowed)`, which
+    held removed providers' models) (the second review:
     with the install's default allowed it was kept, and the call refused the
     turn; `person_models._their_choice`); swarm model selection
     (`select_provider_for_task`) never picks one they may not use. Async
@@ -257,8 +259,15 @@
     (an Agent Platform row's kept active model has `served: False`; with
     only that one allowed it became their default, and every call 404ed);
     when none is served the first is kept, the answer carries
-    `default_served: False` and a WARNING is logged (review of 73cb2effa,
-    `tests/test_unserved_model_marks.py`).
+    `default_served: False` and a WARNING is logged once per person and
+    model. The install's default is kept when they may use it even where
+    its location does not serve it, by design: it is the install's own
+    choice, marked in every picker, and changing it is the admin's
+    (Settings -> Providers). People shows each person's default in use and
+    says when it is not served (`/api/people` `models.in_use`,
+    `person_models.default_shown`, `settings.people_models_default_not_served`
+    EN/AR). Reviews of 73cb2effa and 2ebde9601,
+    `tests/test_unserved_model_marks.py`.
   - People: `people.set_models`, `PUT /api/people/{account_id}/models`, a
     `models_set` event; `GET /api/people` gives each person's; Settings ->
     People -> Models (Every model, a box per model, their default), EN/AR.

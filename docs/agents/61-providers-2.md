@@ -75,12 +75,24 @@ The rest of the plan in §60, done the same day.
   first chosen one it serves, then `vertex_key_default_model(location)`.
   `model_options` keeps that active model in the pickers with
   `served: False`, worded `common.ui.model_not_served_here`, so no picker
-  shows a blank default. Every picker marks it with those words
-  (`models.options.not_served_mark`, in its interface's language): the
-  web's, the terminal app's picker and `/model set` completion, the chat
-  apps' `/model` lists and Telegram's buttons, which still pick the model
-  alone (review of 73cb2effa: the last four listed it unmarked;
-  `tests/test_unserved_model_marks.py`). Every function that reads a row's chosen,
+  shows a blank default. Every picker reads that one list (or
+  `/api/models/options`) and marks it with those words
+  (`models.options.not_served_mark`, in its interface's language; its own
+  EN/AR copy without the web UI): the web chat's pickers, Settings ->
+  People (boxes, "their default", and a note when a person's default in
+  use is not served: `/api/people` `models.in_use`), Settings -> X (its
+  list's `unserved`), the Swarm page's worker selects (which preselect a
+  served model), the terminal app's picker, `/model set` completion and
+  `/model` list (`settings.model_registry.get_model_list_text`), the chat
+  apps' `/model` lists, head line and Telegram's buttons (English, as the
+  rest of that reply), each still picking the model alone (reviews of
+  73cb2effa and 2ebde9601). Gate: `tests/test_unserved_model_marks.py`
+  finds every picker from source -- browser files reading a row's raw
+  lists (only the provider editors, declared), readers of the options that
+  never read `served`, product functions calling `model_options` without
+  `served` (declared pass-ons), and terminal/chat-app functions (and the
+  core functions they import) reading a row's lists themselves -- with
+  planted controls and the old Swarm page and `/model` list. Every function that reads a row's chosen,
   listed or discovered models (`get_selected_models`, `["models"]`,
   `get_discovered_models`, `_discovered_models`) asks `row_serves` or is
   declared with what it does instead: keeps or shows the list, finds a

@@ -33,6 +33,7 @@ Blocking functions read the identity store: off the event loop.
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -44,7 +45,9 @@ __all__ = [
     "apply_models",
     "call_refusal",
     "checked_models",
+    "default_shown",
     "listed_models",
+    "listed_options",
     "model_for_work",
     "offered",
     "refusal",
@@ -162,36 +165,91 @@ def _install_default() -> str:
         return ""
 
 
-def _served(ref: str) -> bool:
-    """Whether *ref*'s provider row may be called with its model where the
-    row is (:func:`kazma_core.providers.row_serves`: False only for a Google
-    Agent Platform row and a model its location does not serve). True when
-    the registry cannot say: the call itself answers then. Blocking."""
+def _offered_to(models: _PersonModels, listed: dict[str, Any]) -> list[dict[str, Any]]:
+    """The options of *listed* (:func:`kazma_core.models.options.model_options`)
+    *models* allows."""
+    return [o for o in listed.get("options") or [] if models.allows(str(o.get("ref") or ""))]
+
+
+def _default_for(models: _PersonModels, listed: dict[str, Any]) -> tuple[str, bool]:
+    """The one rule for a person's default, and whether its provider's
+    location serves it: ``(ref, served)``. Their own default; else the
+    install's (*listed*'s ``default``) when they may use it, kept even when
+    its location does not serve it (the install's choice, marked in every
+    picker); else the first option they may use that its location serves,
+    else the first they may use ("" when none is offered).
+
+    :func:`offered` (the pickers) and :func:`_their_choice` (work chosen
+    for them) both ask it: they took the first option and the first of
+    ``sorted(allowed)`` -- which held models no provider offers -- and could
+    disagree (review of 2ebde9601)."""
+    options = _offered_to(models, listed)
+    install = str(listed.get("default") or "")
+    if models.default:
+        ref = models.default
+    elif install and models.allows(install):
+        ref = install
+    else:
+        first = next((o for o in options if o.get("served") is not False), options[0] if options else None)
+        ref = str(first["ref"]) if first else ""
+    chosen = next((o for o in options if _key(str(o.get("ref") or "")) == _key(ref)), None)
+    return ref, not (chosen is not None and chosen.get("served") is False)
+
+
+def listed_options() -> dict[str, Any] | None:
+    """The install's picker list (:func:`kazma_core.models.options.model_options`),
+    or None when it cannot be read (said at WARNING). Blocking."""
     try:
         from kazma_core.model_registry import get_model_registry
-        from kazma_core.providers import row_serves
+        from kazma_core.models.options import model_options
 
-        registry = get_model_registry()
-        name, model = registry.split_model_ref(str(ref or ""))
-        return row_serves(registry.get_provider(name) if name else None, model)
-    except _lookup_errors():  # no registry: nothing known against it
-        logger.debug("[person-models] could not tell whether %r is served", ref, exc_info=True)
-        return True
+        return model_options(get_model_registry(), details=False)
+    except _lookup_errors() as exc:  # said: no list to judge a default by
+        logger.warning("[person-models] the model list could not be read: %s", type(exc).__name__)
+        return None
 
 
 def _their_choice(models: _PersonModels) -> str:
     """The model a person's work runs with in place of one they may not
-    use: their default, else the install's when they may use it, else the
-    first they may use that its provider's location serves (the first they
-    may use when none is: the call says why; "" when they may use none: the
-    call is refused)."""
+    use: :func:`_default_for` over the models the install offers ("" when
+    none of theirs is offered: the call is refused)."""
     if models.default:
         return models.default
-    install = _install_default()
-    if install and models.allows(install):
-        return install
-    allowed = sorted(models.allowed or ())
-    return next((ref for ref in allowed if _served(ref)), allowed[0] if allowed else "")
+    listed = listed_options()
+    if listed is None:  # no list: the install's default when theirs to use
+        install = _install_default()
+        return install if install and models.allows(install) else ""
+    return _default_for(models, listed)[0]
+
+
+#: (account, model) pairs already warned about (:func:`_warn_unserved_once`).
+_WARNED: set[tuple[str, str]] = set()
+_WARNED_LOCK = threading.Lock()
+
+
+def _warn_unserved_once(account: str, ref: str) -> None:
+    """Say once per person and model that their default is not served
+    where its provider is: every picker read logged it again."""
+    key = (str(account), _key(ref))
+    with _WARNED_LOCK:
+        if key in _WARNED:
+            return
+        _WARNED.add(key)
+    logger.warning("[person-models] the default model %r of account %r is not served at its provider's "
+                   "location; calls on it fail until the admin chooses another", ref[:200], str(account)[:64])
+
+
+def default_shown(person: dict[str, Any], listed: dict[str, Any]) -> dict[str, Any] | None:
+    """What People shows as a person's default (*person* is
+    :func:`listed_models`'s answer): ``{"ref", "served"}`` by
+    :func:`_default_for`, or None for the admin (who has every model)."""
+    if person.get("admin"):
+        return None
+    allowed = person.get("allowed")
+    models = _PersonModels("", frozenset(str(r) for r in allowed) if isinstance(allowed, list) else None,
+                           str(person.get("default") or ""))
+    ref, served = _default_for(models, listed)
+    return {"ref": ref, "served": served}
 
 
 def refusal(ref: str, *, person: str | None = None) -> str | None:
@@ -265,15 +323,11 @@ def model_for_work(asked: str | None) -> str | None:
 
 def offered(listed: dict[str, Any], *, person: str | None = None) -> dict[str, Any]:
     """The picker's list (:func:`kazma_core.models.options.model_options`)
-    as the person sees it: only the models they may use, and their default.
-
-    A default chosen for them (the install's is not theirs) is the first
-    option its provider's location serves: the first option was taken, and
-    a list holding a Google Agent Platform model its location does not serve
-    (the active model, kept marked so no picker is blank) gave them a
-    default every call of which failed. When none is served the first is
-    kept, and ``default_served`` (False) says so; it is set whenever the
-    default is an option the location does not serve. Blocking."""
+    as the person sees it: only the models they may use, and their default
+    (:func:`_default_for`: a default chosen for them is one its location
+    serves when any is). When the default is an option its location does
+    not serve, ``default_served`` is False and it is logged once per person
+    and model. Blocking."""
     from kazma_core.spaces.identity import IdentityUnavailable
 
     try:
@@ -282,19 +336,11 @@ def offered(listed: dict[str, Any], *, person: str | None = None) -> dict[str, A
         return {**listed, "options": [], "unavailable": True}
     if models is None:
         return listed
-    options = [o for o in listed.get("options") or [] if models.allows(str(o.get("ref") or ""))]
-    default = str(listed.get("default") or "")
-    if models.default:
-        default = models.default
-    elif not models.allows(default):
-        first = next((o for o in options if o.get("served") is not False), options[0] if options else None)
-        default = str(first["ref"]) if first else ""
-    answer = {**listed, "options": options, "default": default}
-    chosen = next((o for o in options if _key(str(o.get("ref") or "")) == _key(default)), None)
-    if chosen is not None and chosen.get("served") is False:
+    default, served = _default_for(models, listed)
+    answer = {**listed, "options": _offered_to(models, listed), "default": default}
+    if not served:
         answer["default_served"] = False
-        logger.warning("[person-models] a person's default model %r is not served at its provider's "
-                       "location; calls on it will fail until the admin chooses another", default[:200])
+        _warn_unserved_once(models.account, default)
     return answer
 
 

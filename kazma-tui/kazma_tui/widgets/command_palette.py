@@ -401,7 +401,8 @@ class CommandPalette(ModalScreen[str | None]):
             elif cmd == "/model":
                 try:
                     from kazma_core.settings.model_registry import get_model_list_text
-                    chat.write("system", get_model_list_text("tui"))
+                    chat.write("system", get_model_list_text(
+                        "tui", getattr(getattr(self.app, "theme_manager", None), "language", "en")))
                 except Exception:
                     chat.write("error", "Model registry unavailable")
         except Exception as exc:

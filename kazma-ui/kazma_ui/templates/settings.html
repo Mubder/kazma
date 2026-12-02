@@ -3065,9 +3065,9 @@
                       <template x-for="ref in peopleModelOptions" :key="p.id + '-model-' + ref">
                         <span class="people-feature">
                           <input type="checkbox" :checked="personModelOn(p, ref)" :data-model="ref"
-                                 :aria-label="window.t('settings.people_model_of', {model: ref, name: p.name})"
+                                 :aria-label="window.t('settings.people_model_of', {model: peopleModelLabel(ref), name: p.name})"
                                  @change="togglePersonModel(p, ref, $event.target.checked)">
-                          <code aria-hidden="true" translate="no" x-text="ref"></code>
+                          <code aria-hidden="true" translate="no" x-text="peopleModelLabel(ref)"></code>
                         </span>
                       </template>
                     </span>
@@ -3078,9 +3078,11 @@
                             @change="setPersonModelDefault(p, $event.target.value)">
                       <option value="" :selected="!personModels(p).default">{{ t('settings.people_models_default_install') }}</option>
                       <template x-for="ref in personModelChoices(p)" :key="p.id + '-default-' + ref">
-                        <option :value="ref" :selected="personModels(p).default === ref" x-text="ref" translate="no"></option>
+                        <option :value="ref" :selected="personModels(p).default === ref" x-text="peopleModelLabel(ref)" translate="no"></option>
                       </template>
                     </select>
+                    <p class="form-hint" role="status" data-models-default-not-served x-cloak x-show="personDefaultNotServed(p)"
+                       x-text="personDefaultNotServed(p) ? window.t('settings.people_models_default_not_served', {model: personDefaultNotServed(p)}) : ''"></p>
                   </div>
                 </details>
               </template>
@@ -4842,7 +4844,7 @@
                                 @change="xReplyPickModel($event.target.value)">
                             <option value="" :selected="!xReply.ai.model && !xReplyAIModelTyping()">{{ t('settings.xt.ai_choose_model') }}</option>
                             <template x-for="m in xReplyAIModels()" :key="m">
-                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="m"></option>
+                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="xReplyAIModelLabel(m)"></option>
                             </template>
                             <option value="other" :selected="xReplyAIModelTyping()">{{ t('settings.xt.ai_model_other') }}</option>
                         </select>

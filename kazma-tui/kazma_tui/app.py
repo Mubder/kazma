@@ -327,7 +327,7 @@ class KazmaTUI(App[None]):
             chat = self.query_one(ChatPanel)
             from kazma_core.settings.model_registry import get_model_list_text
 
-            chat.write("system", get_model_list_text("tui"))
+            chat.write("system", get_model_list_text("tui", self.theme_manager.language))
             self.push_screen(Toast("Model list displayed", "info", duration=2.0))
         except Exception as e:
             self.push_screen(Toast(f"Error listing models: {e}", "error", duration=3.0))

@@ -6,6 +6,11 @@
 // offered; an answer with no usable model still says there are none. Run on
 // the real loader and renderer sliced from swarm.js; the old loader (a
 // refused read read as "no providers") is the negative control.
+//
+// The list is /api/models/options (review of 2ebde9601): a model its
+// provider's location does not serve is marked, and a new worker is not
+// preselected on it. The picker read /api/providers' discovered and listed
+// models, which nothing asks the location about.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -13,8 +18,12 @@ const assert = require("assert");
 
 const source = fs.readFileSync(path.join(__dirname, "../../kazma-ui/kazma_ui/static/js/swarm.js"), "utf8")
   .replace(/\r\n/g, "\n");
-const start = source.indexOf("  // Provider -> models map fetched from /api/providers");
+const start = source.indexOf("  // Provider -> models map");
 const end = source.indexOf("  function providerForModel(", start);
+const dstart = source.indexOf("  function defaultModelOption(");
+const dend = source.indexOf("  function defaultProviderOption(", dstart);
+assert(dstart > 0 && dend > dstart, "the default model's code was not found");
+const DEFAULT = source.slice(dstart, dend);
 assert(start > 0 && end > start, "the model picker's code was not found");
 const PICKER = source.slice(start, end);
 
@@ -22,24 +31,30 @@ async function settle() {
   for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-function page(code, answers) {
+function page(code, answers, llmModel) {
   const selects = { "add-model-select": { innerHTML: "", value: "" }, "edit-worker-model": { innerHTML: "", value: "" } };
+  const asked = [];
   const context = {
     $: (id) => selects[id] || null,
     esc: (s) => String(s),
     t: (key) => "[" + key + "]",
-    defaultModelOption: () => "",
-    fetch: async () => answers.shift()(),
+    modelOptions: { models: [], defaults: { llm_model: llmModel || "" } },
+    fetch: async (url) => { asked.push(url); return answers.shift()(); },
   };
   vm.createContext(context);
-  vm.runInContext(code + "\nthis.populate = populateSwarmModelSelects;", context);
-  return { selects, populate: context.populate };
+  vm.runInContext(code + "\n" + DEFAULT + "\nthis.populate = populateSwarmModelSelects; this.defaultModel = defaultModelOption;", context);
+  return { selects, asked, populate: context.populate, defaultModel: context.defaultModel };
 }
 
 const refused = () => ({ ok: false, status: 503, json: async () => ({ error: "unavailable" }) });
 const offline = () => { throw new TypeError("Failed to fetch"); };
-const none = () => ({ ok: true, json: async () => [{ name: "p", enabled: true, models: [] }] });
-const two = () => ({ ok: true, json: async () => [{ name: "deepseek", enabled: true, models: ["deepseek-chat", "deepseek-reasoner"] }] });
+const option = (provider, model, served) => ({ ref: provider + ":" + model, provider, provider_label: provider, model,
+  local: false, served: served !== false });
+const none = () => ({ ok: true, json: async () => ({ default: "", options: [] }) });
+const two = () => ({ ok: true, json: async () => ({ default: "deepseek:deepseek-chat",
+  options: [option("deepseek", "deepseek-chat"), option("deepseek", "deepseek-reasoner")] }) });
+const vertex = () => ({ ok: true, json: async () => ({ default: "vx:gemini-3.8-flash",
+  options: [option("vx", "gemini-2.5-flash"), option("vx", "gemini-3.8-flash", false)] }) });
 
 (async () => {
   // A refused read and a network failure: the picker says the read failed.
@@ -74,12 +89,28 @@ const two = () => ({ ok: true, json: async () => [{ name: "deepseek", enabled: t
     assert.ok(!p.selects["add-model-select"].innerHTML.includes("models_load_failed"));
   }
 
+  // The list every picker reads, and its mark (review of 2ebde9601).
+  {
+    const p = page(PICKER, [vertex], "gemini-3.8-flash");
+    p.populate();
+    await settle();
+    assert.deepStrictEqual(p.asked, ["/api/models/options"]);
+    const html = p.selects["add-model-select"].innerHTML;
+    const kept = html.split("</option>").find((o) => o.includes('value="gemini-3.8-flash"'));
+    const served = html.split("</option>").find((o) => o.includes('value="gemini-2.5-flash"'));
+    assert.ok(kept && kept.includes("[common.ui.model_not_served_here]"), html);
+    assert.ok(served && !served.includes("model_not_served_here"), html);
+    // A new worker is preselected on a model its location serves.
+    assert.strictEqual(p.defaultModel(), "gemini-2.5-flash");
+    assert.ok(served.includes(" selected"), html);
+  }
+
   // Negative control: the old loader read a refused answer as an empty list.
   {
     const old = PICKER
       .replace(/\.then\(function\(r\) \{\n\s*if \(!r\.ok\) throw new Error\('HTTP ' \+ r\.status\);\n\s*return r\.json\(\);\n\s*\}\)/,
         ".then(function(r) { return r.ok ? r.json() : []; })")
-      .replace("if (!Array.isArray(providers)) throw new Error('providers unavailable');", "");
+      .replace("if (!options) throw new Error('model options unavailable');", "options = options || [];");
     assert.notStrictEqual(old, PICKER, "the control must change the loader");
     const p = page(old, [refused]);
     p.populate();

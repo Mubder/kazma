@@ -3079,6 +3079,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_models_default": {"en": "Their default model", "ar": "نموذجه الافتراضي"},
     "settings.people_models_default_install": {"en": "This install's default, when they may use it",
                                                "ar": "النموذج الافتراضي لهذا التثبيت، إن كان متاحًا له"},
+    "settings.people_models_default_not_served": {
+        "en": "Their default in use, {model}, is not served at its provider's location: calls on it fail. "
+              "Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يُقدَّم في موقع مزوّده: تفشل الطلبات عليه. "
+              "اختر له نموذجًا آخر.",
+    },
     "settings.people_models_saved": {"en": "Models saved.", "ar": "حُفظت النماذج."},
     "settings.people_err.bad_models": {"en": "Name the models as provider:model references.",
                                        "ar": "حدّد النماذج بصيغة المزوّد:النموذج."},

@@ -101,14 +101,25 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     return {"default": default, "options": options}
 
 
+#: The catalog's words for an unserved option, for an install without the
+#: web UI's package (``common.ui.model_not_served_here``; a test holds them
+#: equal). Arabic escaped: kept ASCII like the terminal app's sources.
+_NOT_SERVED_FALLBACK = {
+    "en": "not served at this provider's location",
+    "ar": "\u0644\u0627 \u064a\u064f\u0642\u062f\u064e\u0651\u0645 \u0641\u064a "
+          "\u0645\u0648\u0642\u0639 \u0647\u0630\u0627 \u0627\u0644\u0645\u0632\u0648\u0651\u062f",
+}
+
+
 def not_served_mark(lang: str | None = None) -> str:
     """The words every picker puts by an option whose ``served`` is False,
     in *lang* (the interface's language when None): the UI catalog's
     ``common.ui.model_not_served_here``, the one copy the web pickers read
-    too. The terminal app and the chat apps' ``/model`` menu listed that
-    model unmarked (review of 73cb2effa)."""
+    too (:data:`_NOT_SERVED_FALLBACK` without the web UI's package). The
+    terminal app and the chat apps' ``/model`` menu listed that model
+    unmarked (review of 73cb2effa)."""
     try:
         from kazma_ui.i18n import current_language, t
-    except ImportError:  # the web UI's package is not installed: its English
-        return "not served at this provider's location"
+    except ImportError:  # the web UI's package is not installed
+        return _NOT_SERVED_FALLBACK.get(str(lang or "en"), _NOT_SERVED_FALLBACK["en"])
     return t("common.ui.model_not_served_here", lang or current_language())

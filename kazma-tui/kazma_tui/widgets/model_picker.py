@@ -177,7 +177,9 @@ class ModelPicker(ModalScreen[str | None]):
         lst.clear()
         for item_type, name, provider in self._filtered:
             if item_type == "provider":
-                lst.append(ListItem(Static(f"  {provider}", classes="model-provider")))
+                # A header is ("provider", its label, ""): the label is *name*
+                # (the line printed the empty third field: a blank header).
+                lst.append(ListItem(Static(f"  {name}", classes="model-provider")))
             else:
                 is_active = name == self._active_model
                 cls = "model-name model-active" if is_active else "model-name"

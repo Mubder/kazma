@@ -95,8 +95,12 @@ def _require_local(registry: Any, provider: str, *, client: Any = None) -> None:
 
 
 def model_options() -> list[dict[str, Any]]:
-    """Configured enabled providers and cached models; never expose keys."""
+    """Configured enabled providers and cached models; never expose keys.
+    ``unserved`` names the listed models the row's location does not serve
+    (:func:`kazma_core.providers.row_serves`: the row's pinned model, which
+    is kept, marked on Settings -> X)."""
     from kazma_core.model_registry import get_model_registry
+    from kazma_core.providers import row_serves
 
     registry = get_model_registry()
     options = []
@@ -109,6 +113,7 @@ def model_options() -> list[dict[str, Any]]:
         if pinned and pinned not in models:
             models = [pinned, *models]
         options.append({"provider": name, "models": models,
+                        "unserved": [m for m in models if not row_serves(entry, str(m))],
                         "local_capable": _local_endpoint(str(entry.get("base_url") or "")) and name.casefold() not in ("google", "anthropic", "azure", "bedrock")})
     return options
 

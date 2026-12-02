@@ -338,38 +338,38 @@
       });
   }
 
-  // Provider -> models map fetched from /api/providers (authoritative)
-  var providerModelMap = []; // [{ name, label, models: [] }]
-  // True while the last /api/providers read failed: the picker then says so,
-  // never "no models available" (tests/js/test_swarm_model_picker.js).
+  // Provider -> models map, from /api/models/options: the one list every
+  // picker reads (kazma_core.models.options), each model marked when its
+  // provider's location does not serve it (`served` false). It was built
+  // from /api/providers' discovered and listed models, which nothing asks
+  // the location about: a worker made with such a model got 404s (review of
+  // 2ebde9601, tests/test_unserved_model_marks.py).
+  var providerModelMap = []; // [{ name, label, models: [], unserved: [] }]
+  // True while the last read failed: the picker then says so, never "no
+  // models available" (tests/js/test_swarm_model_picker.js).
   var providerModelsFailed = false;
 
   function populateSwarmModelSelects() {
-    // Fetch the authoritative provider list with discovered models
-    fetch('/api/providers')
+    fetch('/api/models/options')
       .then(function(r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
-      .then(function(providers) {
-        if (!Array.isArray(providers)) throw new Error('providers unavailable');
+      .then(function(data) {
+        var options = data && Array.isArray(data.options) ? data.options : null;
+        if (!options) throw new Error('model options unavailable');
         providerModelsFailed = false;
+        var byName = {};
         providerModelMap = [];
-        providers.forEach(function(p) {
-          if (!p.enabled) return;
-          var models = [];
-          var visible = p.visible_models || [];
-          var disc = p.discovered_models || [];
-          var manual = p.models || [];
-          if (Array.isArray(visible) && visible.length) {
-            visible.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-          } else {
-            if (Array.isArray(disc)) disc.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-            if (Array.isArray(manual)) manual.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
+        options.forEach(function(o) {
+          if (!o || !o.provider || !o.model) return;
+          var g = byName[o.provider];
+          if (!g) {
+            g = byName[o.provider] = { name: o.provider, label: o.provider_label || o.provider, models: [], unserved: [] };
+            providerModelMap.push(g);
           }
-          if (models.length > 0) {
-            providerModelMap.push({ name: p.name, label: p.display_name || p.name, models: models });
-          }
+          if (g.models.indexOf(o.model) === -1) g.models.push(o.model);
+          if (o.served === false) g.unserved.push(o.model);
         });
         renderSwarmModelSelect('add-model-select', defaultModelOption());
         renderSwarmModelSelect('edit-worker-model', '');
@@ -381,6 +381,12 @@
         renderSwarmModelSelect('add-model-select', defaultModelOption());
         renderSwarmModelSelect('edit-worker-model', '');
       });
+  }
+
+  // Whether no provider offering *modelId* serves it where it is.
+  function modelNotServed(modelId) {
+    var listed = providerModelMap.filter(function(g) { return g.models.indexOf(modelId) !== -1; });
+    return listed.length > 0 && listed.every(function(g) { return g.unserved.indexOf(modelId) !== -1; });
   }
 
   function renderSwarmModelSelect(selectId, currentValue) {
@@ -395,7 +401,8 @@
       html += '<optgroup label="' + esc(g.label) + '">';
       g.models.forEach(function(m) {
         var selAttr = (m === currentValue) ? ' selected' : '';
-        html += '<option value="' + esc(m) + '"' + selAttr + '>' + esc(m) + '</option>';
+        var label = g.unserved.indexOf(m) !== -1 ? m + ' \u00b7 ' + t('common.ui.model_not_served_here') : m;
+        html += '<option value="' + esc(m) + '"' + selAttr + '>' + esc(label) + '</option>';
       });
       html += '</optgroup>';
     });
@@ -413,6 +420,16 @@
 
   function defaultModelOption() {
     var llmModel = (((modelOptions || {}).defaults || {}).llm_model) || '';
+    // A new worker is not preselected on a model its provider's location
+    // does not serve: the install's model when served, else the first the
+    // list serves.
+    if (llmModel && !modelNotServed(llmModel)) return llmModel;
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var g = providerModelMap[i];
+      for (var j = 0; j < g.models.length; j++) {
+        if (g.unserved.indexOf(g.models[j]) === -1) return g.models[j];
+      }
+    }
     if (llmModel) return llmModel;
     if (modelOptions.models.length) return modelOptions.models[0];
     return 'deepseek-chat';

@@ -1714,9 +1714,10 @@ async def _try_model_command(
     unserved = {ref for g in groups for ref in g.get("unserved") or ()}
     from kazma_core.models.options import not_served_mark
 
-    # The catalog's words, in the install's language (a chat app's slash
-    # command says nothing of its sender's).
-    not_served = f" ({not_served_mark()})" if unserved else ""
+    # The catalog's words in English, as the rest of this reply is until the
+    # /model reply is in the catalog (an Arabic install got one Arabic
+    # phrase inside English lines).
+    not_served = f" ({not_served_mark('en')})" if unserved else ""
 
     async def reply(body: str) -> None:
         await _send_model_reply(msg, store, manager, thread_id, body)
@@ -1832,6 +1833,8 @@ async def _try_model_command(
     profile = await asyncio.to_thread(lambda: get_model_registry().get_active_profile() or {})
     default = format_ref(str(profile.get("provider") or ""), str(profile.get("model") or ""))
     head = (f"This chat uses `{own}`." if own else f"This chat uses the default, `{default}`.")
+    if (own or default) in unserved:
+        head = f"{head[:-1]}{not_served}."
     if msg.platform == "telegram":
         try:
             from kazma_gateway.adapters.telegram import TelegramAdapter

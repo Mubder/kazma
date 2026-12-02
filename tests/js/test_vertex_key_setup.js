@@ -38,6 +38,8 @@ vm.runInContext(fs.readFileSync(path.join(dir, "providers.js"), "utf8"), sandbox
 vm.runInContext("var ProvidersManager = window.ProvidersManager;", sandbox);
 vm.runInContext(fs.readFileSync(path.join(dir, "settings_provider_setup.js"), "utf8"), sandbox);
 vm.runInContext(fs.readFileSync(path.join(dir, "settings_hub.js"), "utf8"), sandbox);
+vm.runInContext(fs.readFileSync(path.join(dir, "settings_ops.js"), "utf8"), sandbox);
+vm.runInContext(fs.readFileSync(path.join(dir, "settings_integrations.js"), "utf8"), sandbox);
 const S = sandbox.window.ProviderSetup;
 const mixins = sandbox.window.KazmaSettingsMixins;
 
@@ -103,6 +105,36 @@ ok("control: a served model is its name alone",
   hub.modelOptionLabel({ model: "google/gemini-2.5-pro", served: true }) === "google/gemini-2.5-pro");
 ok("control: a row from before `served` existed is its name alone",
   hub.modelOptionLabel({ model: "deepseek-chat" }) === "deepseek-chat");
+
+// ── Settings -> People -> Models (review of 2ebde9601) ──
+// The boxes and the "their default" select dropped `served`: an admin could
+// make an unserved model a person's default with nothing saying so.
+const ops = Object.assign(mixins.ops(), {
+  peopleModelOptions: ["vx:gemini-2.5-flash", "vx:gemini-3.8-flash"],
+  peopleModelUnserved: ["vx:gemini-3.8-flash"],
+});
+const peopleKept = ops.peopleModelLabel("vx:gemini-3.8-flash");
+ok("People marks a model its location does not serve",
+  peopleKept.indexOf("vx:gemini-3.8-flash") === 0 && peopleKept.indexOf(CATALOG["common.ui.model_not_served_here"]) !== -1, peopleKept);
+ok("control: People shows a served model as its reference",
+  ops.peopleModelLabel("vx:gemini-2.5-flash") === "vx:gemini-2.5-flash");
+ok("People names a default in use that is not served",
+  ops.personDefaultNotServed({ models: { allowed: null, default: "", in_use: { ref: "vx:gemini-3.8-flash", served: false } } })
+    === "vx:gemini-3.8-flash");
+ok("control: a served default in use says nothing",
+  ops.personDefaultNotServed({ models: { allowed: null, default: "", in_use: { ref: "vx:gemini-2.5-flash", served: true } } }) === "");
+// The page keeps `served` from the list it reads.
+const opsSource = fs.readFileSync(path.join(dir, "settings_ops.js"), "utf8");
+ok("People keeps the list's `served`", /peopleModelUnserved = listed\.filter\(\(o\) => o\.served === false\)/.test(opsSource));
+
+// ── Settings -> X: the provider's pinned model its location does not serve ──
+const x = Object.assign(mixins.integrations(), {
+  xReply: { ai: { provider: "vx" }, ai_options: [{ provider: "vx", models: ["gemini-3.8-flash", "gemini-2.5-flash"],
+    unserved: ["gemini-3.8-flash"] }] },
+});
+const xKept = x.xReplyAIModelLabel("gemini-3.8-flash");
+ok("Settings -> X marks it", xKept.indexOf(CATALOG["common.ui.model_not_served_here"]) !== -1, xKept);
+ok("control: Settings -> X shows a served model alone", x.xReplyAIModelLabel("gemini-2.5-flash") === "gemini-2.5-flash");
 
 if (fail) { console.error(fail + " failed"); process.exit(1); }
 console.log("all passed");
