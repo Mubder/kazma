@@ -146,13 +146,28 @@ def test_a_socket_of_ours_at_the_relays_port_number_is_no_listener(m, monkeypatc
     held = []
     relay = None
     try:
-        # Ours first (UDP), then the relay at the same number: Windows
-        # refuses the other order.
-        udp = _bound(hook, socket.SOCK_DGRAM, ("127.0.0.1", 0), listen=False)
-        held.append(udp)
-        port = udp.getsockname()[1]
-        relay = socket.socket()
-        relay.bind(("127.0.0.1", port))
+        # One number for both: Windows keeps ranges of numbers for itself,
+        # per protocol and mostly in the dynamic range, so a number is drawn
+        # below it until both a UDP socket of ours and the relay take it.
+        import random
+
+        draw = random.Random(4242)
+        for _ in range(200):
+            port = draw.randint(20000, 45000)
+            udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            relay = socket.socket()
+            try:
+                hook._audit("socket.bind", (udp, ("127.0.0.1", port)))
+                udp.bind(("127.0.0.1", port))
+                relay.bind(("127.0.0.1", port))
+            except OSError:
+                udp.close()
+                relay.close()
+                relay = None
+                continue
+            held.append(udp)
+            break
+        assert relay is not None, "no port took both a UDP socket of ours and the relay"
         relay.listen(4)
         with pytest.raises(ConnectionRefusedError):
             hook._audit("socket.connect", (None, ("127.0.0.1", port)))

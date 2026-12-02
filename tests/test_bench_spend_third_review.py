@@ -61,6 +61,14 @@ def m():
                            reader_client=longmemeval_turn.reader_client)
 
 
+@pytest.fixture(autouse=True)
+def _own_spend(m, monkeypatch):
+    """Each test its own spend cap: a capped command run here re-initialises
+    the cap it finds, never the process's (tests/_bench_state.py)."""
+    lme = m.lme
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap())
+
+
 # ── 1. Each request at its own model's price ───────────────────────────────
 
 

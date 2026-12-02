@@ -59,6 +59,14 @@ def m():
 
 
 @pytest.fixture(autouse=True)
+def _own_spend(m, monkeypatch):
+    """Each test its own spend cap: a capped command run here re-initialises
+    the cap it finds, never the process's (tests/_bench_state.py)."""
+    lme = m.lme
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap())
+
+
+@pytest.fixture(autouse=True)
 def _unguarded(m):
     """Every test leaves httpx's transports as it found them."""
     yield
