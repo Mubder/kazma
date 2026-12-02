@@ -41,6 +41,14 @@ def scripts():
     return longmemeval_written, longmemeval_turn
 
 
+@pytest.fixture(autouse=True)
+def _own_spend(scripts, monkeypatch):
+    """Each test its own spend cap: a capped command run here re-initialises
+    the cap it finds, never the process's (tests/_bench_state.py)."""
+    lme = scripts[0].bench
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap())
+
+
 FUNDRAISER = ["Our pottery club is planning a spring fundraiser, can you help?",
               "For the fundraiser we want a raffle of handmade bowls.",
               "The fundraiser raffle tickets will cost five dollars each.",

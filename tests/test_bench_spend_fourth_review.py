@@ -44,6 +44,14 @@ def m():
     return SimpleNamespace(lme=longmemeval_bench, real=memory_real_use)
 
 
+@pytest.fixture(autouse=True)
+def _own_spend(m, monkeypatch):
+    """Each test its own spend cap: a capped command run here re-initialises
+    the cap it finds, never the process's (tests/_bench_state.py)."""
+    lme = m.lme
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap())
+
+
 def _ledger(data: Path, rows: list[tuple[int, int, int]]) -> None:
     data.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(data / "llm_calls.db"))

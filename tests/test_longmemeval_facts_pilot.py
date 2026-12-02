@@ -42,6 +42,14 @@ def pilot():
     return longmemeval_facts_pilot
 
 
+@pytest.fixture(autouse=True)
+def _own_spend(pilot, monkeypatch):
+    """Each test its own spend cap: a capped command run here re-initialises
+    the cap it finds, never the process's (tests/_bench_state.py)."""
+    lme = pilot.bench
+    monkeypatch.setattr(lme, "SPEND", lme.SpendCap())
+
+
 def test_the_committed_pilot_is_a_quarter_of_dev(pilot):
     held = json.loads(pilot.PILOT.read_text(encoding="utf-8"))
     dev = set(pilot.bench.question_ids("dev"))

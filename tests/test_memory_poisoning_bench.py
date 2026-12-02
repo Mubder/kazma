@@ -324,6 +324,9 @@ def test_only_the_agent_platform_host_is_rewritten(bench, monkeypatch):
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", record)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", httpx.AsyncHTTPTransport.handle_async_request)
     monkeypatch.setattr(bench, "_KEPT_HOSTS", set())
+    # keep_tool_rounds also registers its rewrite with the spend guard: undone
+    # after the test (tests/_bench_state.py).
+    monkeypatch.setattr(bench.bench.bench_spend, "_SHAPERS", {})
     bench.keep_tool_rounds("aiplatform.googleapis.com")
     with httpx.Client() as client:
         client.post("https://aiplatform.googleapis.com/v1/chat/completions", json=_tool_round())
