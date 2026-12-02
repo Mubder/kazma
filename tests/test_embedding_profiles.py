@@ -562,3 +562,35 @@ def test_the_report_s_headline_numbers_are_the_measured_ones():
         sessions = " / ".join(_pct(par[f"{w}_answer_session"]) for w in ("en", "ar", "msa"))
         assert turns in report and sessions in report, (name, turns, sessions)
         assert f"{_pct(lme[f'dev/{name}']['overall']['evidence_turn'])} %" in report, name
+
+
+@pytest.mark.parametrize("before, said", [
+    (None, None),
+    (("light", LIGHT, "variable"), {"profile": "light", "model": LIGHT, "why": "variable"}),
+    (RuntimeError("store away"), {"profile": "", "model": "", "why": "unread"}),
+])
+def test_the_page_is_told_whether_a_model_was_chosen_before(store, tmp_path, monkeypatch, before, said):
+    """The guide picks this PC's suggestion only on a first choice, and asks
+    setup's own answer for it (the 36be7d968 review, §35: the page decided
+    again from the store and a row count, missing KAZMA_EMBED_MODEL and
+    reading an uncounted store as empty). One that cannot be read is said."""
+    from fastapi import FastAPI
+    from fastapi.templating import Jinja2Templates
+    from fastapi.testclient import TestClient
+    from kazma_ui.settings import create_settings_router
+
+    def chosen():
+        if isinstance(before, Exception):
+            raise before
+        return embedding_profiles.ChosenBefore(*before) if before else None
+
+    monkeypatch.setattr(embedding_profiles, "chosen_before", chosen)
+    monkeypatch.setattr(embedder, "local_model_downloaded", lambda model=embedder.DEFAULT_MODEL: True)
+    (tmp_path / "templates").mkdir()
+    app = FastAPI()
+    app.include_router(create_settings_router(MagicMock(), store, Jinja2Templates(directory=str(tmp_path / "templates"))))
+    with TestClient(app) as client:
+        body = client.get("/api/settings/embedder").json()
+    assert body["chosen_before"] == said
+    js = (Path(__file__).resolve().parents[1] / "kazma-ui/kazma_ui/static/js/memory_model.js").read_text(encoding="utf-8")
+    assert "this.firstChoice = data.chosen_before === null;" in js

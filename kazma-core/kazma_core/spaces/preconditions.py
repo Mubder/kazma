@@ -461,7 +461,8 @@ def notes() -> list[str]:
         memory = Path(paths.primary_memory_db())
         outside: list[str] = []
         if memory.is_file():
-            with closing(sqlite3.connect(f"file:{memory.as_posix()}?mode=ro", uri=True)) as conn:
+            from kazma_core.db.sqlite_session import connect_read_only
+            with closing(connect_read_only(memory)) as conn:
                 conn.row_factory = sqlite3.Row
                 outside = [str(t["tenant"]) for t in tenants_outside_spaces(conn)["tenants"]]
         if outside:

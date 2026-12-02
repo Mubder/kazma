@@ -118,17 +118,34 @@ _PINNED_REVISIONS: dict[str, str] = {
 #: model not measured: its values are bge-m3's as they always were.
 _SIMILARITY_SCALES: dict[str, float] = {LIGHT_MODEL: 2.5977}
 
+#: Topic drift's own scale: the distance between two messages of a
+#: conversation sits elsewhere on a model's scale than unrelated memories do,
+#: and one number over-corrected it (the 7c0449138 review, Low 1: Light's
+#: messages lie at a median 0.29 where bge-m3's lie at 0.64, so at 0.55 / 2.60
+#: it flagged 97-100 % of the benchmark's message pairs against bge-m3's
+#: 86-94 %). Measured where the value acts: 0.2496 is the distance at which
+#: the Light model flags as many of those 450 pairs as bge-m3 does at 0.55
+#: (89.8 %; each set then 88-91 %), and 0.55 / 0.2496 = 2.2033
+#: (``scripts/embedder_compare.py thresholds``, ``drift.all.drift_scale``).
+#: A model not here reads drift on its similarity scale.
+_DISTANCE_SCALES: dict[str, float] = {LIGHT_MODEL: 2.2033}
+
+
+def _model_named(model: str | None) -> str:
+    return str(model if model is not None else get_embedding_model_name()).strip()
+
 
 def _similarity_scale(model: str | None = None) -> float:
     """The scale of *model* (default: the running one) against bge-m3's."""
-    name = str(model if model is not None else get_embedding_model_name()).strip()
-    return float(_SIMILARITY_SCALES.get(name, 1.0))
+    return float(_SIMILARITY_SCALES.get(_model_named(model), 1.0))
 
 
 def scaled_cosine_distance(distance: float, model: str | None = None) -> float:
-    """A cosine distance (1 - c) set on bge-m3's scale, on *model*'s:
-    the map multiplies distances by a, so the value is divided by it."""
-    return float(distance) / _similarity_scale(model)
+    """A cosine distance (1 - c) between two messages, set on bge-m3's scale
+    (topic drift), on *model*'s: divided by the model's measured drift scale,
+    or by its similarity scale when drift was not measured for it."""
+    name = _model_named(model)
+    return float(distance) / float(_DISTANCE_SCALES.get(name) or _similarity_scale(name))
 
 
 def scaled_similarity(similarity: float, model: str | None = None) -> float:

@@ -33,6 +33,7 @@
     .\setup.cmd -Mode express -Yes
     .\setup.cmd -Port 9191      # Kazma's page on another port (9090 by default)
     .\setup.cmd -WorkspaceFolder D:\Projects   # where Kazma creates and clones your projects
+    .\setup.cmd -MemoryModel Light   # the smaller memory model, for a PC with little RAM
     .\setup.cmd -Mode express -Yes -InstallOptions "--without meaning_search"
     .\setup.cmd -Debug
 #>
@@ -53,6 +54,12 @@ param(
     # %USERPROFILE%\kazma-workspace), and one chosen before is kept.
     # `kazma setup workspace FOLDER` changes it later.
     [string]$WorkspaceFolder = "",
+    # Kazma's memory model: Standard (bge-m3, best quality) or Light (for a
+    # PC with little RAM). Unset: a first install says what each costs and
+    # loses and which suits this PC, and asks; with -Yes it keeps Standard;
+    # a model chosen before is kept. Settings -> Memory -> Model size
+    # changes it later.
+    [string]$MemoryModel = "",
     # Passed to `kazma setup install` as it is, split at spaces (a -File call
     # hands every argument over as one string).
     [string]$InstallOptions = "",
@@ -288,6 +295,12 @@ Write-Kazma "  Kazma's workspace is the folder where it creates and clones your 
 Write-Kazma "  It must be outside Kazma's own install (default: %USERPROFILE%\kazma-workspace)."
 Write-Kazma "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
 Write-Kazma "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+Write-Host ""
+# The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
+# languages, with what suits this PC): `kazma setup install` says it in full
+# below and asks, once.
+Write-Kazma "  It also asks for Kazma's memory model: Standard, or Light for a PC with little RAM."
+Write-Kazma "  ويسأل أيضًا عن نموذج ذاكرة كاظمه: القياسي، أو الخفيف لجهاز ذاكرته العشوائية قليلة."
 
 if ($Port -and ($Port -lt 1024 -or $Port -gt 65535)) {
     Write-Kazma "  -Port is a port from 1024 to 65535 (not '$Port')" fail
@@ -295,6 +308,10 @@ if ($Port -and ($Port -lt 1024 -or $Port -gt 65535)) {
 }
 if ($Mode -and @("express", "full", "custom") -notcontains $Mode.ToLower()) {
     Write-Kazma "  -Mode is express, full or custom (not '$Mode')" fail
+    exit 2
+}
+if ($MemoryModel -and @("standard", "light") -notcontains $MemoryModel.ToLower()) {
+    Write-Kazma "  -MemoryModel is Standard or Light (not '$MemoryModel')" fail
     exit 2
 }
 
@@ -317,6 +334,7 @@ if ($Interactive -and -not $IsAdmin -and -not $NoElevate -and $env:OS -eq "Windo
     if ($Yes) { $forward += "-Yes" }
     if ($Port) { $forward += "-Port $Port" }
     if ($WorkspaceFolder) { $forward += "-WorkspaceFolder '$($WorkspaceFolder -replace "'", "''")'" }
+    if ($MemoryModel) { $forward += "-MemoryModel $MemoryModel" }
     if ($Debug) { $forward += "-Debug" }
     # Every parameter goes to the administrator window (2026-11-19: the
     # options were left behind, and a Full install with --without installed
@@ -658,6 +676,7 @@ $installArgs = @("-m", "kazma_cli", "setup", "install")
 if ($Mode) { $installArgs += @("--mode", $Mode.ToLower()) }
 if ($Port) { $installArgs += @("--port", "$Port") }
 if ($WorkspaceFolder) { $installArgs += @("--workspace-folder", $WorkspaceFolder) }
+if ($MemoryModel) { $installArgs += @("--memory-model", $MemoryModel.ToLower()) }
 if ($Yes) { $installArgs += "-y" }
 elseif (-not $Interactive) { $installArgs += "--packages-only" }
 if ($InstallOptions) { $installArgs += @($InstallOptions -split '\s+' | Where-Object { $_ }) }

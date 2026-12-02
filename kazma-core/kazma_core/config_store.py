@@ -1157,7 +1157,9 @@ class ConfigStore(_ChangeNotices):
         from kazma_core.diagnostic_scope import self_check_reading
 
         # kazma self-check must not create settings.db or its folder. A later
-        # read opens the file immutable when it is already there.
+        # read opens the file read-only and live when it is already there
+        # (sqlite_session.connect_read_only: it may leave an empty -wal and a
+        # -shm, never a change to the file).
         self._read_only_open = self_check_reading()
         if not self._read_only_open:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1352,19 +1354,17 @@ class ConfigStore(_ChangeNotices):
             return
         with self._lock:
             if self._read_only_open:
-                # immutable=1 does not create the file, a journal, or -wal/-shm.
-                # mode=ro on a WAL database still creates those sidecars.
+                # The shared reader: the file is never created or changed. It
+                # reads the live settings (the server writes them meanwhile),
+                # so plain mode=ro, never immutable (the 7845d0254 review).
                 if not self._db_path.is_file():
                     raise FileNotFoundError(self._db_path.name)
+                from kazma_core.db.sqlite_session import connect_read_only
+
                 # Same kept holder as _get_conn. Autocommit here too: the
                 # write-lock gate judges every open of self._conn, and a
                 # default-mode reopen makes every ordinary write look unguarded.
-                self._conn = sqlite3.connect(
-                    self._db_path.resolve().as_uri() + "?immutable=1",
-                    uri=True,
-                    check_same_thread=False,
-                    isolation_level=None,
-                )
+                self._conn = connect_read_only(self._db_path, check_same_thread=False, isolation_level=None)
                 self._conn.row_factory = sqlite3.Row
                 return
             self._get_conn()
@@ -1449,9 +1449,9 @@ class ConfigStore(_ChangeNotices):
             stale = _Path(self._db_path)
             if not stale.exists() or stale.stat().st_size == 0:
                 return
-            import sqlite3 as _sq
 
-            conn = _sq.connect(f"file:{stale.as_posix()}?mode=ro", uri=True)
+            from kazma_core.db.sqlite_session import connect_read_only
+            conn = connect_read_only(stale)
             try:
                 n = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
             finally:
@@ -1466,7 +1466,8 @@ class ConfigStore(_ChangeNotices):
             # and 6,598 live knowledge chunks, in one file.
             chunks = 0
             try:
-                conn = _sq.connect(f"file:{stale.as_posix()}?mode=ro", uri=True)
+                from kazma_core.db.sqlite_session import connect_read_only
+                conn = connect_read_only(stale)
                 try:
                     chunks = conn.execute(
                         "SELECT COUNT(*) FROM knowledge_chunks"

@@ -1114,7 +1114,12 @@ class SettingsRouterBuilder:
             suggestion, presets."""
             from kazma_core.memory.backends import get_backends_cfg, pgvector_table
             from kazma_core.memory.embedder import get_embedder_status, local_model_downloaded
-            from kazma_core.memory.embedding_profiles import PROFILES, describe_profiles, suggest_profile
+            from kazma_core.memory.embedding_profiles import (
+                PROFILES,
+                chosen_before,
+                describe_profiles,
+                suggest_profile,
+            )
             from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status, rebuild_counts
 
             status = get_embedder_status()
@@ -1133,7 +1138,20 @@ class SettingsRouterBuilder:
                 counted = rebuild_counts(profile.model, profile.dim)
                 rows[name] = None if counted is None else sum(counted.values())
             downloaded = {name: local_model_downloaded(p.model) for name, p in PROFILES.items()}
+            # Whether a model was chosen before (setup's own answer, §35): the
+            # guide picks the suggestion only when none was.
+            try:
+                before = chosen_before()
+            except (OSError, RuntimeError):
+                logger.warning("[Settings] whether a memory model was chosen could not be read", exc_info=True)
+                before = None
+                unread = True
+            else:
+                unread = False
             return {
+                "chosen_before": (
+                    {"profile": before.profile, "model": before.model, "why": before.why} if before
+                    else ({"profile": "", "model": "", "why": "unread"} if unread else None)),
                 "config": config,
                 "store": store,
                 "active": status.get("active"),

@@ -125,7 +125,16 @@
   itself. A switch applies after a restart, and every memory is then
   re-embedded (Rebuild embeddings, or a few at a time by the maintenance
   pass). The thresholds that compare meanings read each model's own scale.
-  Setup's own question for it comes next.
+- Every install path asks for it once, with the same paragraph in English
+  and Arabic (what each costs and loses, which suits the PC and why, where to
+  change it): `kazma setup install --memory-model standard|light`,
+  `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows
+  installer's page and the /setup guide. An install that asks nothing keeps
+  Standard, a model chosen before is kept, and the install downloads the
+  model chosen. An embedder chosen by kazma.yaml or the `KAZMA_EMBED_*`
+  variables counts as chosen, and a remote one downloads no local model.
+- Kazma's read-only database reads no longer leave `-wal`/`-shm` files
+  beside a store, and never create a missing one.
 
 ## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
 

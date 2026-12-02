@@ -1214,7 +1214,8 @@ def _read_only(path: Path) -> sqlite3.Connection:
     checkpoint file is made only once the bundle is taken: until then its
     schema alone, in memory."""
     if path.is_file():
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        return connect_read_only(path)
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     _checkpoint_schema(conn)
     return conn
@@ -1378,7 +1379,8 @@ def _emptied_here(space: str) -> bool:
             for e in identity.read_registry().get("events") or ()):
         return False
     try:
-        with closing(sqlite3.connect(f"file:{own}?mode=ro", uri=True)) as conn:
+        from kazma_core.db.sqlite_session import connect_read_only
+        with closing(connect_read_only(own)) as conn:
             return not any(conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone()
                            for table, _virtual in space_data._tables(conn))
     except sqlite3.Error:

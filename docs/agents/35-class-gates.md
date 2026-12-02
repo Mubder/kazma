@@ -129,7 +129,7 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   `sqlite3` connection every write on which runs inside `with conn:` (commit,
   or rollback when the block raises); or LangGraph's saver connection, on
   which Kazma writes nothing of its own. A second open of the same holder
-  is that connection too: the immutable read during self-check is autocommit
+  is that connection too: the read-only open during self-check is autocommit
   as well, or the gate treats every write on the holder as unguarded
   (2026-11-27). An aiosqlite connection kept in the
   default mode is refused: `async with` closes it, it is no transaction.
@@ -137,6 +137,21 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   file). Behaviour: `tests/test_kept_connection_error_paths.py` makes each
   store's write fail inside the statement and takes the lock from another
   connection.
+- **Read-only opens (2026-12-02):** a SQLite store opened for reading goes
+  through `db.sqlite_session.connect_read_only`, and reads live (`mode=ro`:
+  locks and the writer's log). Kazma writes its stores through per-call
+  connections, so "no `-wal` now" says nothing about the next millisecond:
+  an `immutable=1` read chosen that way tore under a writer that
+  checkpointed and closed (the ea9bc5f1b and 7845d0254 reviews). Only a
+  file no one writes (a scratch copy, a backup, a fresh restore) is read
+  `snapshot=True`: `mode=ro&immutable=1`, nothing left beside it (never
+  `immutable=1` alone: that opened read-write and created a missing
+  database). The cost of the live default: a read of a WAL store no
+  connection holds leaves `-wal`/`-shm` until its next writer closes. Gate:
+  `tests/test_read_only_opens.py` finds every `mode=ro`/`immutable=1` URI and
+  every `snapshot=True` read in the packages from the source; each is
+  declared with its reason (`DECLARED`, `SNAPSHOT`), a planted one of each
+  is the control.
 - **Debt ratchet:** `tests/test_debt_ratchet.py` holds the blind/silent
   exception-handler counts; they may only go down, and lowering them means
   updating the baseline in the same change. It counts untracked files too:

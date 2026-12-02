@@ -60,6 +60,31 @@ class Pair:
 # ── the paths ─────────────────────────────────────────────────────────────
 
 
+def _memory_model_answer(text: str) -> str:
+    """The memory model setup keeps for a typed answer (no store, no machine read)."""
+    from kazma_cli.memory_model_setup import choose_for_install
+    from kazma_core.memory import embedding_profiles as ep
+
+    class _Profiles:
+        NAMES, CHANGE_LATER = ep.NAMES, ep.CHANGE_LATER
+        get_profile = staticmethod(ep.get_profile)
+
+        @staticmethod
+        def chosen_before():
+            return None
+
+        @staticmethod
+        def suggest_profile():
+            return ep.suggest_profile(ep.Hardware(32.0, 16, False))
+
+        @staticmethod
+        def explanation(lang, suggestion=None):
+            return ep.explanation(lang, suggestion)
+
+    return choose_for_install(None, interactive=True, ask=lambda _q: text, say=lambda *_a: None,
+                              profiles=_Profiles()).profile
+
+
 def _lock(text: str) -> bool:
     from kazma_core.language_lock import language_lock_message
 
@@ -1211,6 +1236,11 @@ PAIRS: list[Pair] = [
     Pair("outside_tag_language", (M + "memory/outside_source.py",),
          "User: read this page / Assistant: it says the meeting moved",
          "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
+    # Setup's memory-model question takes the answer in either language.
+    Pair("memory_model_light", ("kazma-cli/kazma_cli/memory_model_setup.py",), "light", "خفيف",
+         lambda text: _memory_model_answer(text), "light"),
+    Pair("memory_model_standard", ("kazma-cli/kazma_cli/memory_model_setup.py",), "Standard", "القياسي",
+         lambda text: _memory_model_answer(text), "standard"),
 ]
 
 
@@ -1556,6 +1586,10 @@ DECLARED: dict[str, str] = {
                                   "fixed strings that language_lock.in_their_language chooses between "
                                   "(both without the person's words); nothing is decided by Arabic "
                                   "text; tests/test_install_paid_tools.py",
+    M + "memory/embedding_profiles.py": "the memory model's paragraph, its suggestions and the two "
+                                        "profiles' names as en/ar pairs (every setup path says both); "
+                                        "nothing is decided by Arabic text; tests/test_memory_model_setup.py "
+                                        "holds the catalog and the installer to them",
     M + "workspace/projects_folder.py": "the projects folder's explanation, each refusal's reason and "
                                         "the inside-install notice as en/ar pairs (setup says both, the "
                                         "alert carries both); nothing is decided by Arabic text; "

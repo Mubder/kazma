@@ -84,7 +84,7 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > below is pinned the same way (`835ad14087e140460703cf0fae09f97d469d65c2`).
 
 > **Standard or Light (2026-12):** two local models are offered by name in
-> **Settings → Memory → Model size** (setup will offer them too). **Standard** is
+> **Settings → Memory → Model size**, and setup asks on a new install. **Standard** is
 > `BAAI/bge-m3`, the model every install has used, and the better one.
 > **Light** is `ibm-granite/granite-embedding-97m-multilingual-r2` (97M
 > parameters, 384 dimensions, Apache-2.0), for a PC with little memory: it
@@ -94,7 +94,11 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > and Arabic, are in `docs/plans/EMBEDDER_LIGHT_2026-12.md`. The page suggests
 > a size from the machine (Light below 8 GB of memory, or with no graphics card
 > the model can use and fewer than four cores) and says why; it never switches
-> by itself. A switch is the ordinary `embedding.*` setting and applies after a
+> by itself. Setup (`kazma setup install --memory-model standard|light`,
+> `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows installer's
+> page, the /setup guide) says the same in English and Arabic and asks once;
+> Enter takes the suggestion, an install that asks nothing keeps Standard, and
+> a model chosen before is kept. A switch is the ordinary `embedding.*` setting and applies after a
 > restart; a rebuild pressed before the restart is refused (it would re-embed
 > with the old model). Then every stored memory is re-embedded (press
 > **Rebuild embeddings**, or the maintenance pass moves them over a few at a
@@ -102,7 +106,9 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > Library's meaning search is off until it has re-embedded its documents, and
 > a pgvector table keeps the old size until Settings names a new one. Topic
 > drift, the entity merge and the roll-ups' bar floor read their values on the
-> running model's similarity scale (`embedder._SIMILARITY_SCALES`).
+> running model's scale: the entity merge and the roll-ups on its similarity
+> scale (`embedder._SIMILARITY_SCALES`), topic drift on its own measured one
+> (`embedder._DISTANCE_SCALES`).
 
 ---
 

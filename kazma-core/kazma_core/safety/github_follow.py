@@ -618,7 +618,7 @@ def _peek(path: str, effect_id: str) -> tuple[str, float, dict[str, Any] | None]
     """``(state, started_at, result)`` or None. Does not create the database.
 
     No schema step and no write. The open sees every committed row
-    (``connect_read_only(live=True)``), a row committed into a log that a
+    (``connect_read_only``, live by default), a row committed into a log that a
     writer opened after this read began included: ``immutable=1``, chosen
     when no ``-wal`` was there, read only the main file and missed it.
 
@@ -632,7 +632,7 @@ def _peek(path: str, effect_id: str) -> tuple[str, float, dict[str, Any] | None]
     from kazma_core.db.sqlite_session import connect_read_only
 
     try:
-        conn = connect_read_only(path, live=True)
+        conn = connect_read_only(path)
     except (sqlite3.Error, OSError):
         return None
     try:

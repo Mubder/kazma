@@ -129,7 +129,9 @@ STRUCTURAL_BASELINE = {
     # topic_drift.is_interrogative_checkin, as the product's own gate.
     # 505 since 2026-12-02: one fewer once recall lanes A-B were merged with main (the vertex-key
     # poisoning bench beside the spend guard).
-    "module_local_public_symbols": 505,
+    # 504 since 2026-12-02: merged with the embedder choice (its read-only opener work made one
+    # module-local name private), one fewer again.
+    "module_local_public_symbols": 504,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

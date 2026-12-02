@@ -48,9 +48,10 @@ def _backup_one(src_path: Path, dest_path: Path) -> bool:
     try:
         # One step (db/sqlite_snapshot.py, Memory audit M19): the batched copy
         # restarted on every write and finished only in a quiet window.
-        from kazma_core.db.sqlite_snapshot import snapshot_copy
+        from kazma_core.db.sqlite_snapshot import snapshot_to_new_file
 
-        snapshot_copy(src_path, dest_path)
+        # Whole or absent: rehydrate reads these backups (the 294a3cf02 review).
+        snapshot_to_new_file(src_path, dest_path)
         return True
     except Exception as exc:
         logger.warning("[backup] failed for %s → %s: %s", src_path, dest_path, exc)
@@ -220,8 +221,9 @@ def _is_memory_backup(path: Path) -> bool:
     import sqlite3
 
     try:
-        uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
-        conn = sqlite3.connect(uri, uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        conn = connect_read_only(path, snapshot=True)  # a backup file: no one writes it
     except (OSError, ValueError, sqlite3.Error):
         return False
     try:
