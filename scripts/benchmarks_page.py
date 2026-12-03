@@ -1545,6 +1545,7 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
      ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
     ("BEAM 100K, before the fixes (A1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json",
      "abilities", ""),
+    ("LongMemEval-S, dev 200, after the fixes (D1)", LONGMEMEVAL / "answers_dev_d1.json", "types", ""),
     ("LongMemEval-S, the report split's one look, after the fixes (D1)", LONGMEMEVAL / "answers_report_d1.json",
      "types", ""),
     ("LoCoMo (original answers), after the fixes (D1)",
@@ -1557,12 +1558,20 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
 #: What the recall fixes plan's runs have spent at list price so far, and
 #: the owner's budget for them (the plan's section 6). Kept with the plan:
 #: updated when a run's spend is reported.
-RECALL_FIXES_SPENT = (25.14, 65.0)
+RECALL_FIXES_SPENT = (29.44, 65.0)
 #: What A1, the before, measures.
 A1_MEASURES = (
     "The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries "
     "lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 "
     "measures (its stores were written by W9 before either); lane C is not in it."
+)
+#: What D1, the after, measures: the build it ran on.
+D1_MEASURES = (
+    "The after (D1) ran on main at `67f94198f`, with lanes A, B and C landed and deployed, on A1's stores, "
+    "reader and judges. The report split was looked at once there, with every baseline in that same look. "
+    "LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is "
+    "shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not "
+    "the turns that say their name (finding 24, C2)."
 )
 _FIXES_NAMES = {
     "kazma": "Kazma's recall",
@@ -1700,6 +1709,8 @@ def _recall_fixes() -> list[str]:
     present = [(title, path, groups, suffix) for title, path, groups, suffix in RECALL_FIXES_RUNS if path.is_file()]
     if not present:
         return []
+    # D1's build is named only when one of its results is committed.
+    after = f"{D1_MEASURES} " if any(title.endswith("(D1)") for title, *_ in present) else ""
     lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
              "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
              "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
@@ -1707,7 +1718,7 @@ def _recall_fixes() -> list[str]:
              "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
              "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
              "third-party price lists, not the billed amount.", "",
-             f"{A1_MEASURES} The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
+             f"{A1_MEASURES} {after}The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
              f"${RECALL_FIXES_SPENT[1]:.0f} so far, each run's below.", ""]
     for title, path, groups, suffix in present:
         result = _result(path)

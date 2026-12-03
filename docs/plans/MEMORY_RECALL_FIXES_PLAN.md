@@ -1027,6 +1027,119 @@ Spend: about 18,000 calls, about $15 at W9's Qwen prices. That is LoCoMo
 4,620, MemoryAgentBench 1,400, BEAM 100K about 2,500, the report split about
 6,300, and the own turn about 3,000.
 
+**Ran 2-3 Dec.** D1 ran from a worktree pinned at `67f94198f`, main with
+lane C landed and deployed, with Hugging Face read offline, one run at a
+time on four cores at below-normal priority. The order was LoCoMo,
+MemoryAgentBench, BEAM 100K, dev, then the report split once those three
+were read. It used A1's stores (W9's, written on Qwen), A1's reader
+`gemini-2.5-flash-lite`, and A1's judges `gemini-2.5-flash-lite` and
+`gemini-3.1-flash-lite`, on Google Agent Platform (`global`).
+
+Spend, from every call's usage at list price, each run under its own hard
+stop:
+
+| Run | Calls | Spend | Stop | The plan's runs so far, of the owner's $65 |
+|---|---|---|---|---|
+| Before D1 (through A1) | | | | $25.14 |
+| LoCoMo | 5,452 | $0.7196 | $1.50 | $25.86 |
+| MemoryAgentBench | 1,715 | $0.6084 | $2.00 | $26.47 |
+| BEAM 100K | 3,646 | $1.2598 | $2.50 | $27.73 |
+| Dev | 2,664 | $0.7697 | $1.50 | $28.50 |
+| The report split's one look | 7,200 | $0.9459 | $2.00 | $29.44 |
+| **D1** | **20,677** | **$4.30** | **$9.50** | **$29.44 of $65** |
+
+No run stopped, and no request was refused or went over its reservation.
+
+Each run's log, A1's and D1's alike, has one line: "Model 'gpt-4o-mini'
+not found in any configured provider". It is the registry building a client
+at start. No request ever named that model, since the cap prices only the
+Gemini models and refuses any other before it is sent. Kazma's own turn
+answers through the run's one reader client (`longmemeval_turn` patches
+the live client, failover off). So the turn's columns are comparable
+between A1 and D1.
+
+Rates at the first judge (LoCoMo's on its original answers), A1 → D1:
+
+| Set | Kazma | Kazma's turn |
+|---|---|---|
+| Dev | 0.640 → 0.640 | 0.665 → 0.660 |
+| LoCoMo | 0.343 → 0.398 | 0.367 → 0.487 |
+| MemoryAgentBench | 0.394 → 0.392 | 0.387 → 0.407 |
+| BEAM 100K | 0.313 → 0.313 | 0.470 → 0.470 |
+
+* **LoCoMo gains**, at both judges. Kazma's recall went from 0.343 to 0.398
+  (second judge 0.284 to 0.349), and its own turn on the fixed 150 went from
+  0.367 to 0.487. C1 and C2 said LoCoMo's questions about one speaker
+  should gain here. This run does not split the gain by fix.
+* **MemoryAgentBench and BEAM 100K hold.** BEAM's turn now answers all 150
+  of its sample (A1 left one).
+* **Dev's blocks are unchanged.** Kazma's block, the conversations read
+  whole and the conversations alone flip 0 of 200 answers against A1, and
+  only one question's prompt changed size. Kazma's turn flips 29 answers each
+  way (net one fewer right). It now makes more calls (464 against 433) and
+  tool requests (253 against 226), reading 29.2K tokens a question against
+  26.7K. A1's noise run measured only the blocks, so the turn's own repeat
+  noise is not known: the turn is unchanged within its flips, not down.
+
+**The report split, looked at once** (logged in
+`tests/fixtures/longmemeval/report_looks.json`), 300 questions, first judge
+and second:
+
+| Condition | Rate | Second judge | Tokens a question |
+|---|---|---|---|
+| Kazma's recall | 0.670 | 0.660 | 1,445 |
+| The conversations alone | 0.600 | 0.583 | 1,332 |
+| The same conversations read whole | 0.700 | 0.690 | 2,421 |
+| Oracle | 0.733 | 0.727 | 6,326 |
+| bge-m3's 10 nearest | 0.687 | 0.677 | 4,947 |
+| BM25's 10 best | 0.643 | 0.630 | 5,217 |
+| bge-m3 at Kazma's median size | 0.563 | 0.513 | 1,134 |
+| BM25 at Kazma's median size | 0.557 | 0.530 | 1,147 |
+
+The judges agree on 94.7 % of its answers.
+
+Kazma's recall scores 0.670 on the report split, below the oracle's 0.733
+and bge-m3's ten nearest at 0.687. bge-m3's ten read about 3.4 times
+Kazma's tokens (4,947 against 1,445). At equal size, Kazma beats both plain
+methods by about 11 points (0.670 against 0.563 and 0.557).
+
+Kazma is lowest on two types: multi-session 0.575 (of 80) and temporal
+reasoning 0.550 (of 80). Those are C5's targets: questions across
+conversations and over time (finding 22). The report split's gate (80 %)
+is not met.
+
+**The free runs** (no model) ran after the paid ones, on the same build.
+Their files are the transfer sets' `proxies_d1.json` /
+`proxies_100K_d1.json` and `tests/fixtures/longmemeval/parallel_d1.json`.
+
+* **LoCoMo's proxies say why it gained.** Kazma's block now shows the
+  evidence message for 43.4 % of questions (A1 20.5 %, of 1,536), and every
+  answering session for 65.5 % (53.6 %). The answer's text is in its block
+  for 21.2 % (16.2 %, of 1,517), and in the memories it showed, read whole,
+  for 16.9 % (8.8 %). The plain baselines' columns did not
+  move. Their equal-size columns moved by under a point because Kazma's
+  block sizes changed.
+* **MemoryAgentBench's and BEAM 100K's proxies hold**, as their answers
+  did. BEAM's are A1's to the fourth decimal. MemoryAgentBench's differ only
+  in the answer's text in Kazma's block, 23.07 % against 23.14 %.
+* **The parallel set**, each question's own evidence round, translations
+  version 2. Answer shown (of 181): English 84.0 %, Gulf Arabic 81.2 %, MSA
+  77.9 %. These are exactly C3's last measured row, so C3's after holds on
+  the deployed build: 2.8 points to Gulf and 6.1 to MSA. On the old instrument
+  (any answer session shown), English holds at 92.3 %, Gulf goes from
+  88.9 % to 90.6 %, and MSA from 86.2 % to 87.9 %.
+* **The page's parallel section is not changed.** It still reads
+  `parallel.json`, on the old instrument and translations version 1. C3's
+  decision publishes the parallel set's new numbers with C5's run. D1's run
+  is kept beside it, unpublished.
+
+The report split's file holds 300 questions under eight conditions. That
+passed the result files' size rule (under 200,000 characters), so
+LongMemEval's answer files now keep each condition's verdicts and tokens as
+one list a row, as BEAM's do. They are read back as the same columns
+(`longmemeval_bench.pack_answer_run` and `read_answer_run`), and every
+committed answer file was re-encoded losslessly.
+
 ### D2. BEAM 1M and GroupMemBench, measured on Gemini (L of running; S of work)
 
 These are the two runs W9 could not finish; the page marks both "not

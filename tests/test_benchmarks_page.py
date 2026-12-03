@@ -333,6 +333,28 @@ def test_the_recall_fixes_runs_print_their_spend_and_the_noise(tmp_path, monkeyp
     assert "Spend:" not in "\n".join(module._recall_fixes())
 
 
+def test_the_after_names_its_build_only_when_a_d1_result_is_committed(tmp_path, monkeypatch) -> None:
+    """D1's sentence (the build it ran on, the report split's one look) is
+    printed when a D1 result is committed. Control: with A1's alone it is
+    not, so the page never names an after that was not run."""
+    import json
+
+    module = _page_module()
+    run = {"reader": "r", "reader_reasoning": "default", "judge": "j", "conditions": ["kazma"],
+           "overall": {"n": 2, "kazma": 0.5, "kazma_n": 2}, "types": {}}
+    before, after = tmp_path / "answers_dev_a1.json", tmp_path / "answers_dev_d1.json"
+    for path in (before, after):
+        path.write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("Dev, before the fixes (A1)", before, "types", ""),
+                                                      ("Dev, after the fixes (D1)", after, "types", "")))
+    text = "\n".join(module._recall_fixes())
+    assert module.D1_MEASURES in text and "`67f94198f`" in text
+    after.unlink()
+    text = "\n".join(module._recall_fixes())
+    assert module.A1_MEASURES in text and module.D1_MEASURES not in text
+
+
 def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monkeypatch) -> None:
     """The recall fixes plan's A0: a run's equal-size columns, Kazma's own
     turn on its sample and the free proxies are printed from its result
