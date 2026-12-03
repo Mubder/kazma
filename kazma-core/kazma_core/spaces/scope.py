@@ -57,6 +57,7 @@ __all__ = [
     "require_space_id",
     "reset_scope",
     "reset_scope_only",
+    "enforced_by_switch",
     "set_enforced",
     "set_scope",
     "space_named_or_bound",
@@ -175,12 +176,21 @@ def as_if_enforced() -> Iterator[None]:
         _as_if_enforced.reset(token)
 
 
-def set_enforced(value: bool) -> None:
-    """Record the stored switch in this process. Called by
-    ``kazma_core.spaces.identity`` only (and by tests of this module)."""
+def set_enforced(value: bool) -> bool:
+    """Record the stored switch in this process; the value it had before.
+    Called by ``kazma_core.spaces.identity`` only (and by tests of this
+    module)."""
     global _enforced
     with _enforced_lock:
-        _enforced = bool(value)
+        before, _enforced = _enforced, bool(value)
+    return before
+
+
+def enforced_by_switch() -> bool:
+    """The stored switch as this process holds it, without
+    :func:`as_if_enforced`: what arming Spaces' second lock asks (S4-01 step
+    6), since the switch-on check must not arm anything."""
+    return _enforced
 
 
 # ── Binding ─────────────────────────────────────────────────────────────

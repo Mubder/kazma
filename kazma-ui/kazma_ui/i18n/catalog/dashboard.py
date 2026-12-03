@@ -1136,6 +1136,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.error": {"en": "Open problems could not be read right now.", "ar": "تعذّرت قراءة المشكلات المفتوحة الآن."},
     "problems.unreadable": {"en": "Could not be read:", "ar": "تعذّرت قراءة:"},
     "problems.fix": {"en": "What fixes it:", "ar": "ما يصلحها:"},
+    "problems.names": {"en": "It concerns:", "ar": "يخصّ:"},
     "problems.open": {"en": "Open", "ar": "فتح"},
     "problems.ack": {"en": "Acknowledge", "ar": "إقرار"},
     "problems.snooze": {"en": "Snooze for a day", "ar": "تأجيل ليوم"},

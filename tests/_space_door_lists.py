@@ -54,6 +54,9 @@ MADE: dict[str, str] = {
     "kazma-core/kazma_core/db/availability.py::server_identity":
         "own sign-in: asks the server its system identifier and the database's name, to tell Kazma's "
         "own database by any address (S4-01 step 5 review M1); no row of any table",
+    "kazma-core/kazma_core/db/reference_schema.py::scratch_database":
+        "own sign-in: the second lock's reference makes and drops a scratch database of its own (S4-01 step 6); "
+        "no row of any table",
     "kazma-core/kazma_core/db/row_security.py::_owner_connect":
         "own sign-in: the second lock's rules are read and put in place as the tables' owner (S4-01 step 2)",
     "kazma-core/kazma_core/db/row_security.py::_space_connect":
@@ -91,6 +94,9 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/db/pg_backup.py": (
         "verify_required_pg_tables",
+    ),
+    "kazma-core/kazma_core/db/reference_schema.py": (
+        "_make_shared",
     ),
     "kazma-core/kazma_core/db/postgres_pool.py": (
         "PostgresPool._space_checkout", "PostgresPool.held_connection", "_ensure_core_schema",

@@ -943,7 +943,7 @@ _LOOP_STALL_HELPERS = frozenset({
     # pointers a read resolves.
     "read_registry", "update_registry", "move_platform_users", "prime_enforcement",
     "watch_enforcement", "enforcement_enabled", "local_users",
-    "update_local_users", "list_accounts", "spaces_of",
+    "update_local_users", "list_accounts", "accounts_besides_owner", "spaces_of",
     "is_member", "create_space", "add_member", "remove_member", "_update_users",
     # Work for one row (kazma_core/spaces/row_work.py, S4-01): the same reads.
     "resolve_work_of", "resolve_act_of", "work_of",

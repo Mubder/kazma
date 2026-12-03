@@ -439,6 +439,12 @@ class KazmaAppBuilder:
                 "it is read again at the next sign-in",
                 type(e).__name__, e,
             )
+        # Spaces' second lock (S4-01 step 6): armed here, at start only, once
+        # the switch above is read -- only when KAZMA_PG_ROW_SECURITY asks for
+        # it and Spaces is enforced. Never raises: it says why when it cannot.
+        from kazma_core.db import second_lock
+
+        second_lock.arm_at_start()
 
         # Before the first client too: a substitution an earlier process
         # announced is still owed its "resolved" note (outage_pages).

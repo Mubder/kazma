@@ -2122,7 +2122,7 @@ class ConfigStore(_ChangeNotices):
                 if pool is None:
                     raise ConfigStoreUnavailableError()
                 pg_rows = pool.execute(
-                    "SELECT key, value FROM kazma_settings WHERE key = %s OR substr(key, 1, %s) = %s ORDER BY key",
+                    "SELECT key, value FROM kazma_settings WHERE key = %s OR pg_catalog.substr(key, 1, %s::integer) = %s ORDER BY key",
                     (prefix, len(below), below),
                 )
         with self._lock:
@@ -2508,7 +2508,7 @@ class ConfigStore(_ChangeNotices):
                             # first lessons). Every process's update of the
                             # key now waits for the one before it.
                             cur.execute(
-                                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
                                 (_ATOMIC_UPDATE_LOCK_PREFIX + key,),
                             )
                             cur.execute(

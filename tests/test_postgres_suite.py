@@ -465,3 +465,20 @@ def test_a_guarded_import_passes_only_with_a_skip_mark():
     assert _bare_psycopg_imports({"t.py": guarded}) == ["t.py:4"]
     other = marked.replace("except ImportError:", "except ValueError:")
     assert _bare_psycopg_imports({"t.py": other}) == ["t.py:4"]
+
+
+def test_a_job_runs_the_second_lock_on_pgvector():
+    """Spaces S4-01 step 6, the sixth review: the second lock's arming and
+    rules tests on a Postgres that has pgvector, without and with the lock
+    armed, on the pgvector job's own pinned image; its pgvector case may
+    not skip there."""
+    ci = CI.read_text(encoding="utf-8")
+    job, vector = _job(ci, "second-lock-pgvector"), _job(ci, "pgvector")
+    image = re.search(r"image: (pgvector/pgvector:[\w.-]+@sha256:[0-9a-f]{64})\n", job)
+    assert image and image.group(1) in vector, "the pgvector job's image, pinned by digest"
+    assert job.count("run: python scripts/postgres_suite.py --set second_lock") == 2
+    assert "KAZMA_TEST_SECOND_LOCK: armed" in job and 'KAZMA_TEST_ALLOW_REAL_DB: "1"' in job
+    suite = _suite()
+    for node in suite.SET_MUST_RUN["second_lock"]:
+        rel, name = node.split("::")
+        assert rel in suite.SETS["second_lock"] and "pgvector" in _markers_of(REPO / rel, name), node

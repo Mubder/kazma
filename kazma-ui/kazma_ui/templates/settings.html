@@ -2669,6 +2669,22 @@
                 <input type="password" class="form-input" id="people-new-password" x-model="newPerson.password" aria-label="{{ t('settings.password') }}" placeholder="{{ t('settings.password_min8') }}" style="flex:1;min-width:140px" autocomplete="new-password">
                 <button class="btn btn-primary" type="button" id="people-add" @click="createPerson()">{{ t('settings.people_add') }}</button>
             </div>
+            <!-- What a refused new account waits for, as the server named it
+                 (S1-33; S4-01 step 6): worded in the page's language from each
+                 precondition's id and reason, the server's own words otherwise. -->
+            <div class="notice tone-warning" id="people-missing" role="status" x-show="peopleMissing.length > 0" x-cloak>
+                <p>{{ t('settings.people_missing_head') }}</p>
+                <ul>
+                    <template x-for="m in peopleMissing" :key="m.id">
+                        <li>
+                            <strong translate="no" x-text="m.title"></strong>
+                            <span dir="auto" x-text="m.why"></span>
+                            <span dir="auto" x-show="m.fix" x-cloak x-text="m.fix"></span>
+                        </li>
+                    </template>
+                </ul>
+                <p class="form-hint">{{ t('settings.people_missing_more') }}</p>
+            </div>
             <div class="notice tone-danger" x-show="peopleFailed" x-cloak>{{ t('settings.people_load_failed') }}</div>
             <div class="account-list-table" x-show="peopleLoaded && people.length > 0" x-cloak>
               <div class="account-list-head">

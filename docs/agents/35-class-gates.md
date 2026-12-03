@@ -10,7 +10,11 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   `kazma_core.safety.prompt_fence.fence_spans` (Kazma's exact layout, cut
   off or whole; `tests/test_fence_one_reader.py` fails a module that reads
   a fence's markers itself; the recheck of 7edff6f32). Admin: `kazma_ui.auth.admin_decision`
-  (fail-closed; wrappers keep their response shape). Thread ownership:
+  (fail-closed; wrappers keep their response shape). Whether anyone besides
+  the owner has an account: `spaces.identity.accounts_besides_owner`
+  (raises `IdentityUnavailable`; each caller says what unknown means; a
+  gate in `tests/test_second_account_preconditions.py` finds a copy written
+  elsewhere). Thread ownership:
   `kazma_ui.thread_ownership` (fail-closed, off the loop). `.env` loading:
   `kazma_core.env_files.load_env_files`, called by entry points, never on
   import — and a program under `scripts/` that imports Kazma is an entry

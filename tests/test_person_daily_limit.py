@@ -517,7 +517,7 @@ def test_the_precondition_holds_while_every_person_has_a_limit(matrix) -> None:
 
     holds, why = daily_limits.precondition()
     assert holds and "3,000,000 tokens" in why
-    ok, detail, _fix = preconditions._built("daily_limits", "a daily spending limit per person")
+    ok, detail, _fix = preconditions._built("daily_limits", "a daily spending limit per person")[:3]
     assert ok, detail
 
 

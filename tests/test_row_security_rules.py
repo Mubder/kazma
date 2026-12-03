@@ -141,20 +141,29 @@ def test_policies_are_to_public_and_call_the_raising_function() -> None:
     sql = row_security._policy_sql("kazma_chat_sessions", row_security.RULES["kazma_chat_sessions"])
     assert "TO PUBLIC" in sql and "FOR ALL" in sql and "(SELECT public.kazma_space_id())" in sql
     assert f"TO {row_security.SPACE_ROLE}" not in sql, "a policy that names the role makes dumps unrestorable elsewhere"
-    assert sql.count("COALESCE(NULLIF(tenant_id, ''), 'default')") == 2  # USING and WITH CHECK
+    # USING and WITH CHECK, each comparing in the collation C by Postgres' own
+    # "=" named whole (S4-01 step 6, the sixth review).
+    assert sql.count("COALESCE(NULLIF((tenant_id) COLLATE \"C\", ''), 'default') OPERATOR(pg_catalog.=) "
+                     "((SELECT public.kazma_space_id()) COLLATE \"C\")") == 2
 
 
 def test_a_stored_policy_reads_as_the_rule() -> None:
+    """Exactly as Postgres prints it back on the pinned catalog path (the
+    fifth review: a comparison that folded case, quotes and spaces let a
+    policy of another meaning pass)."""
     rule = row_security.RULES["kazma_swarm_tasks"]
-    stored = ("(COALESCE(NULLIF((metadata ->> 'tenant_id'::text), ''::text), 'default'::text) = "
-              "( SELECT kazma_space_id() AS kazma_space_id))")  # PostgreSQL 18 prints it so
+    stored = ("(COALESCE(NULLIF(((metadata ->> 'tenant_id'::text) COLLATE \"C\"), ''::text), 'default'::text) = "
+              "(( SELECT public.kazma_space_id() AS kazma_space_id) COLLATE \"C\"))")  # PostgreSQL 18, the path pinned
     assert row_security._same_expression(stored, rule)
-    # As a reader whose search path lacks public prints it (step 2 review L2).
-    assert row_security._same_expression(stored.replace("SELECT kazma_space_id()", "SELECT public.kazma_space_id()"),
-                                         rule)
-    # Controls: another column, a widened match, nothing.
+    # Printed on a path that names public, the function loses its schema: the
+    # rules never read it so (their path is pinned), and it is not the rule's.
+    assert not row_security._same_expression(stored.replace("public.kazma_space_id()", "kazma_space_id()"), rule)
+    # Controls: another column, a widened match, folded case, a space for an empty text, nothing.
     assert not row_security._same_expression(stored.replace("tenant_id", "owner_id"), rule)
     assert not row_security._same_expression(stored[:-1] + " OR true)", rule)
+    assert not row_security._same_expression(stored.replace("'default'", "'DeFault'"), rule)
+    assert not row_security._same_expression(stored.replace("''::text), 'default'", "' '::text), 'default'"), rule)
+    assert not row_security._same_expression(stored.replace(' COLLATE "C"', ""), rule), "the comparison's collation"
     assert not row_security._same_expression(None, rule)
 
 
@@ -200,18 +209,37 @@ def test_the_rights_gate_sees_a_changed_right() -> None:
 
 
 def test_the_space_address_keeps_the_addresss_own_options() -> None:
+    """The address's own options and ``PGOPTIONS`` stay; the pinned search
+    path and the unset space come after them (a later ``-c`` of the same
+    setting wins), the role last (S4-01 step 6 review)."""
     conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
 
+    pinned = "-c search_path=public,pg_temp -c kazma.space= -c role=kazma_space"
     url = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma?options=-c%20search_path%3Dkazma"
     options = conninfo_to_dict(row_security.space_conninfo(url, environ={}))["options"]
-    assert options == "-c search_path=kazma -c role=kazma_space"
+    assert options == "-c search_path=kazma " + pinned, "the address's own search path is overruled"
     plain = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma"
     assert conninfo_to_dict(row_security.space_conninfo(plain, environ={"PGOPTIONS": "-c statement_timeout=5s"}))[
-        "options"] == "-c statement_timeout=5s -c role=kazma_space"
+        "options"] == "-c statement_timeout=5s " + pinned
     # The role comes last, so an address that names another role is overruled.
     other = "postgresql://u@h/d?options=-c%20role%3Dkazma_app"
     assert conninfo_to_dict(row_security.space_conninfo(other, environ={}))["options"].endswith(
         "-c role=kazma_space")
+
+
+def test_the_rules_own_connection_reads_postgres_catalog_first() -> None:
+    """The fourth review: a login's or a database's default path could name
+    ``public`` before ``pg_catalog``, and a table there named like a catalog
+    answered the rules' reads. Their own connection pins the catalog path
+    last, after the address's own options."""
+    conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
+
+    url = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma?options=-c%20statement_timeout%3D5s"
+    options = conninfo_to_dict(row_security._owner_conninfo(url, environ={}))["options"]
+    assert options == "-c statement_timeout=5s -c search_path=pg_catalog,pg_temp"
+    plain = "postgresql://kazma_app:pw@127.0.0.1:5432/kazma"
+    assert conninfo_to_dict(row_security._owner_conninfo(plain, environ={}))["options"] == \
+        "-c search_path=pg_catalog,pg_temp"
 
 
 def test_a_bare_role_option_would_drop_the_addresss_own() -> None:
@@ -606,3 +634,203 @@ def test_the_gate_sees_two_columns_alike() -> None:
            '                      "FROM pg_policy WHERE polrelid = to_regclass(%s)", (table,))\n')
     assert _reads_naming_two_alike(old) == (1, ["2: pg_get_expr"])
     assert _output_names("SELECT p.oid::regprocedure::text, count(*), a.b AS c FROM x") == ["oid", "count", "c"]
+
+
+# ── Postgres' own, named whole (S4-01 step 6, the fifth review) ─────────
+
+_LOCK_CALL = re.compile(r"(?<![\w.])(pg_(?:try_)?advisory_\w+|hashtext\w*)\s*\(")
+
+
+def _unqualified_lock_calls(sources: dict[str, str]) -> list[str]:
+    """Calls in the SQL strings of *sources* to Postgres' advisory locks or
+    text hashes that do not name ``pg_catalog``. Kazma's statements run on
+    a path of ``public``: a function there whose argument types match the
+    call more closely (``hashtextextended(text, integer)`` for a literal
+    ``0``) answered such a call in Postgres' place."""
+    import io
+    import tokenize
+
+    found: list[str] = []
+    for rel, source in sources.items():
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        except (tokenize.TokenError, SyntaxError):
+            continue
+        for tok in tokens:
+            if tok.type == tokenize.STRING or tok.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                if tok.type == tokenize.STRING and tok.string.lstrip("rbuRBUfF").startswith(('"""', "'''")):
+                    continue  # a docstring
+                for call in _LOCK_CALL.finditer(tok.string):
+                    found.append(f"{rel}:{tok.start[0]} {call.group(1)}")
+    return found
+
+
+def test_kazmas_lock_keys_name_postgres_own_functions() -> None:
+    import subprocess
+
+    listed = subprocess.run(["git", "ls-files", "--", "kazma-*/kazma_*/*.py"], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout.split()
+    sources = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+               if "/tests/" not in rel and (ROOT / rel).exists()}
+    assert _unqualified_lock_calls(sources) == []
+
+
+def test_the_lock_key_gate_finds_a_planted_call() -> None:
+    planted = {"kazma-core/kazma_core/x.py": (
+        'cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))\n'
+        'cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))")\n'
+        '# a comment naming hashtextextended(x) is no call\n')}
+    assert _unqualified_lock_calls(planted) == ["kazma-core/kazma_core/x.py:1 pg_advisory_xact_lock",
+                                                "kazma-core/kazma_core/x.py:1 hashtextextended"]
+
+
+def test_every_rules_policy_has_its_printed_form() -> None:
+    """The policy is compared exactly as Postgres prints it back: every
+    rule's row space has a printed form (a new kind of space adds one)."""
+    for table, rule in {**row_security.RULES, "kazma_memory_vectors": row_security._VECTOR_RULE}.items():
+        if rule.kind == "space":
+            text = row_security._printed_policy(rule)
+            assert text.startswith("(COALESCE(NULLIF(") and "public.kazma_space_id()" in text, (table, text)
+    assert row_security._printed_space(row_security.RULES["kazma_swarm_tasks"]) == "(metadata ->> 'tenant_id'::text)"
+
+
+_SQLISH = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|WHERE|FROM)\b")
+_A_CALL = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)")
+#: SQL's own syntax, not a function a schema could hold a closer match of.
+_SYNTAX = {"join", "in", "any", "all", "values", "exists", "coalesce", "nullif", "greatest", "least", "position",
+           "substring", "extract", "overlay", "trim", "row", "array", "cast", "interval", "and", "or", "not", "on",
+           "using", "over", "filter", "within", "returning", "set", "conflict", "do", "as", "is", "between", "like",
+           "ilike", "case"}
+#: A parameter passed as it is: not cast, not a literal's ``'%s'``, not ``%%s``.
+_BARE_PARAMETER = re.compile(r"(?<![%'])%s(?!::|')")
+
+
+def _literal(token: str) -> str:
+    """A string literal's value as Python reads it (its text when it is
+    not one Python can read alone)."""
+    import ast
+
+    try:
+        value = ast.literal_eval(token)
+    except (ValueError, SyntaxError):
+        return token
+    return value.decode("latin-1") if isinstance(value, bytes) else str(value)
+
+
+def _statements(source: str) -> list[tuple[int, str]]:
+    """Each string in *source* as Python joins it: adjacent literals (with
+    only line breaks or comments between) and an f-string's parts are one
+    text, its first line with it. A statement split over literals is read
+    whole, so a call whose ``%s`` is on a line with no SQL word is found."""
+    import io
+    import tokenize
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return []
+    start, end = getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -1)
+    strings = {tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", -1)}
+    joining = {tokenize.NL, tokenize.COMMENT, start, end}
+    out: list[tuple[int, str]] = []
+    parts: list[str] = []
+    first = 0
+    depth = 0  # inside an f-string: its replacement fields are part of it
+    for tok in tokens:
+        depth += (tok.type == start) - (tok.type == end)
+        if tok.type in strings:
+            if not parts:
+                first = tok.start[0]
+            parts.append(_literal(tok.string) if tok.type == tokenize.STRING else tok.string)
+        elif tok.type in joining or depth > 0:
+            if depth > 0 and tok.type not in joining:
+                parts.append(" ")
+        elif parts:
+            out.append((first, "".join(parts)))
+            parts = []
+    if parts:
+        out.append((first, "".join(parts)))
+    return out
+
+
+def _bare_parameter_calls(sources: dict[str, str]) -> list[str]:
+    """Calls in Kazma's Postgres SQL (a string with ``%s`` and SQL's words)
+    that pass a parameter as it is into a function named without its
+    schema. psycopg sends a Python int as the smallest integer type that
+    holds it: a function in ``public`` taking that type matched more
+    closely than Postgres' own (``substr(text, integer, smallint)``) and
+    answered in its place. Each such call names ``pg_catalog`` or casts its
+    parameter (S4-01 step 6, the sixth review). A statement is read as
+    Python joins its literals (:func:`_statements`)."""
+    found: list[str] = []
+    for rel, source in sources.items():
+        for line, text in _statements(source):
+            if "%s" not in text or not _SQLISH.search(text):
+                continue
+            for call in _A_CALL.finditer(text):
+                if call.group(1).lower() not in _SYNTAX and _BARE_PARAMETER.search(call.group(2)):
+                    found.append(f"{rel}:{line} {call.group(1)}")
+    return found
+
+
+def test_kazmas_sql_passes_no_parameter_into_an_unnamed_function() -> None:
+    import subprocess
+
+    listed = subprocess.run(["git", "ls-files", "--", "kazma-*/kazma_*/*.py"], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout.split()
+    sources = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+               if "/tests/" not in rel and (ROOT / rel).exists()}
+    assert _bare_parameter_calls(sources) == []
+
+
+def test_the_parameter_call_gate_finds_a_planted_call() -> None:
+    planted = {"kazma-core/kazma_core/x.py": (
+        'pool.execute("SELECT key FROM kazma_settings WHERE substr(key, 1, %s) = %s", (n, prefix))\n'
+        'pool.execute("SELECT key FROM kazma_settings WHERE pg_catalog.substr(key, 1, %s) = %s", (n, prefix))\n'
+        'pool.execute("SELECT key FROM kazma_settings WHERE substr(key, 1, %s::integer) = %s", (n, prefix))\n'
+        'conn.execute("SELECT strftime(\'%s\', \'now\') FROM t WHERE id = ?", (key,))\n'
+        'logger.info("a message with %s and from(%s) is no SQL statement", a, b)\n'
+        'cur.execute("SELECT c.relname FROM pg_catalog.pg_class c "\n'
+        '            "WHERE has_schema_privilege(%s, c.relnamespace, \'USAGE\')", (role,))\n'
+        'cur.execute(f"SELECT {column} FROM pg_catalog.pg_class c "\n'
+        '            f"WHERE pg_catalog.has_schema_privilege(%s, c.relnamespace, \'USAGE\')", (role,))\n')}
+    assert _bare_parameter_calls(planted) == ["kazma-core/kazma_core/x.py:1 substr",
+                                              "kazma-core/kazma_core/x.py:6 has_schema_privilege"]
+
+
+class _Recording:
+    """A store's cursor that answers the rules' presence and records the rest."""
+
+    def __init__(self, holds: bool) -> None:
+        self.holds, self.sent, self._row = holds, [], None
+
+    def execute(self, sql, params=None):
+        self.sent.append(sql)
+        self._row = (self.holds,) if "pg_policy" in sql else ("public",)
+        return self
+
+    def fetchone(self):
+        return self._row
+
+
+def test_a_made_table_in_a_database_without_the_rules_touches_nothing_else(monkeypatch) -> None:
+    """A store's table made where Kazma's rules are not (another server's
+    memory mirror, a test's stand-in database) gets one read, safe on the
+    store's own path, and its session is not touched: the path was pinned
+    before the rules were asked about (an armed run of the documents' store
+    on a stand-in cursor failed on it, S4-01 step 6 merge). Control: where
+    the rules are, each table's rule is put in place."""
+    from kazma_core.db import row_security as rs
+
+    monkeypatch.setattr(rs, "_in_place", True)
+    put: list[str] = []
+    monkeypatch.setattr(rs, "_apply_table", lambda cur, table, rule: put.append(table) or [table])
+    without = _Recording(holds=False)
+    assert rs.apply_made_tables(without, ["kazma_chat_sessions"], vector_table="") == []
+    assert without.sent == [rs._HOLDS_RULES_SQL] and put == []
+    assert rs._HOLDS_RULES_SQL.count("OPERATOR(pg_catalog.=)") == 2
+    assert rs._HOLDS_RULES_SQL.count("%s::pg_catalog.name") == 2
+    with_rules = _Recording(holds=True)
+    assert rs.apply_made_tables(with_rules, ["public.kazma_chat_sessions"], vector_table="") == [
+        "kazma_chat_sessions"]
+    assert put == ["kazma_chat_sessions"], "the control: where the rules are, the table joins them"

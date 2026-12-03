@@ -512,6 +512,12 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "(db/space_doors.py, Spaces S4-01 report mode)", "machine",
         reason="it counts what this install's code did against its own database; "
                "another install starts its own count"),
+    "second_lock.json": DataDirEntry(
+        "whether Spaces' second lock is armed, as the server's last start and its changes since left it "
+        "(db/second_lock.py, S4-01 step 6): what kazma spaces migrate --check reads", "machine",
+        reason="it says what this install's running server did; restored, or on another machine, it would "
+               "say a lock is armed that no start there armed, and the next start writes it again",
+        backed_up=False),
     "kazma.log": DataDirEntry(
         "a log file", "machine", reason="logs stay with the machine that wrote them"),
     "restart.log": DataDirEntry(
@@ -928,6 +934,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "outage_pages.json": _install("the install's own outage pages"),
     "pg_tables_seen.json": _install("the install's own Postgres tables"),
     "space_doors.json": _install("function names and counts of the install's own code: no space's content"),
+    "second_lock.json": _install("whether the install's second lock is armed, and why not: no space's content"),
     "kazma.log": _install("the install's log: ids, never a member's words"),
     "restart.log": _install("the log of a restart"),
     "update-state.json": _install("the state of the install's update"),

@@ -8,7 +8,9 @@ which.
 * With everything in place a second account is made.
 * With any ONE precondition missing, on its own, it is refused and the
   refusal names that one and no other; nothing is created.
-* The switch: the same, plus the older multi-user mode's leftovers.
+* The switch: the same, plus the older multi-user mode's leftovers, and
+  never Spaces' second lock on Postgres, which only a new account asks
+  (it arms only at a start with Spaces on; S4-01 step 6).
 * The move's own steps (``plan`` / ``apply``): the two-row shape the live
   vault keeps (a global row and an older ``default`` one) ends with one
   value; a second run changes nothing; the vault is copied first.
@@ -174,6 +176,19 @@ def _break_space_key(vault, monkeypatch) -> None:
     vault._space_keys.clear()
 
 
+def _break_second_lock(vault, monkeypatch) -> None:
+    """Kazma's database on Postgres and no start that armed the second lock
+    (S4-01 step 6): nothing kept, this process never started a server. The
+    address through the real seam, so the code before step 6's finish -- no
+    such precondition -- lets the second account in (the control)."""
+    from kazma_core.db import second_lock
+
+    monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: "postgresql://kazma@127.0.0.1:1/kazma")
+    monkeypatch.setattr(second_lock, "_role_words", lambda _address: "", raising=False)
+    monkeypatch.setattr(second_lock, "read_record", lambda path=None: None, raising=False)
+    monkeypatch.setattr(second_lock, "_last", second_lock.Arming())
+
+
 BREAKS = {
     "unbound_work (a function answers the owner's space)": ("unbound_work", _break_probe),
     "unbound_work (fallbacks left in the code)": ("unbound_work", _break_fallbacks),
@@ -185,12 +200,26 @@ BREAKS = {
     "owner_token (revoked)": ("owner_token", _break_token_revoked),
     "owner_token (expired)": ("owner_token", _break_token_expired),
     "space_keys": ("space_keys", _break_space_key),
+    "second_lock (Postgres, not armed)": ("second_lock", _break_second_lock),
 }
+
+#: The breaks of what the switch asks too: every one but a new account's alone
+#: (``preconditions.ASKED_FOR_ACCOUNT``, held equal to "account" below).
+SWITCH_BREAKS = {label: (pid, b) for label, (pid, b) in BREAKS.items()
+                 if preconditions.PRECONDITIONS.get(pid, ("", None, ""))[2] != "account"}
 
 
 def test_every_precondition_for_an_account_has_a_break() -> None:
-    asked = {pid for pid, (_t, _c, always) in preconditions.PRECONDITIONS.items() if always}
+    asked = {pid for pid, (_t, _c, when) in preconditions.PRECONDITIONS.items()
+             if when in (preconditions.ASKED_BOTH, preconditions.ASKED_FOR_ACCOUNT)}
     assert asked == {pid for pid, _break in BREAKS.values()}
+
+
+def test_every_precondition_is_asked_at_one_of_the_three_moments() -> None:
+    assert preconditions.ASKED_FOR_ACCOUNT == "account"  # SWITCH_BREAKS reads it so
+    moments = {preconditions.ASKED_BOTH, preconditions.ASKED_AT_SWITCH, preconditions.ASKED_FOR_ACCOUNT}
+    assert {when for _t, _c, when in preconditions.PRECONDITIONS.values()} <= moments
+    assert [f.id for f in preconditions.once_on()] == ["second_lock"]
 
 
 def _accounts() -> set[str]:
@@ -244,6 +273,135 @@ def test_the_page_is_told_which(on, monkeypatch) -> None:
     assert [m["id"] for m in body["missing"]] == ["encrypted_copy"]
 
 
+def test_the_page_is_told_why_the_second_lock_holds_a_person_back(on, monkeypatch) -> None:
+    """The S4-01 step 6 review's decision 5: the People page shows the admin
+    what the server found, in the page's language, so the refusal carries
+    each precondition's reason as a code beside its words."""
+    from kazma_ui import people_api
+
+    _break_second_lock(on, monkeypatch)
+    with pytest.raises(people.PeopleRefused) as refused:
+        people.create_person("Layla", "a-long-password", by="owner")
+    body = json.loads(people_api._refused(refused.value).body)
+    (missing,) = body["missing"]
+    assert missing["id"] == "second_lock" and missing["reason"] == "nothing_kept" and missing["applies"] is True
+    assert missing["detail"] and missing["fix"]
+
+
+def _reason_codes_named(source: str, function: str = "precondition") -> set[str]:
+    """The names *function* of ``second_lock`` gives as its reason code: the
+    last item of each five-item tuple it returns (``state.reason or OFF``
+    names OFF and passes an arming reason on)."""
+    tree = ast.parse(source)
+    found = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
+    names: set[str] = set()
+    for node in ast.walk(found):
+        if not isinstance(node, ast.Return):
+            continue
+        if isinstance(node.value, ast.Tuple) and len(node.value.elts) == 5:
+            code = node.value.elts[-1]
+        elif isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "OpenProblem"                 and len(node.value.args) >= 5:
+            code = node.value.args[4]  # OpenProblem(key, what, since, closes, reason, names)
+        else:
+            continue
+        names |= {part.id for part in (code.values if isinstance(code, ast.BoolOp) else [code])
+                  if isinstance(part, ast.Name)}
+    return names
+
+
+def _precondition_codes(source: str, checks: set[str]) -> tuple[set[str], list[str]]:
+    """The reason codes the checks *checks* of *source* give -- the last
+    item of each answer that does not hold -- and each answer that does not
+    hold with no code (``function:line``). An answer that returns the call
+    of another function of the module is read there too (``_built``)."""
+    tree = ast.parse(source)
+    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    todo, seen = list(checks), set()
+    codes: set[str] = set()
+    bare: list[str] = []
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in functions:
+            continue
+        seen.add(name)
+        for node in ast.walk(functions[name]):
+            if not isinstance(node, ast.Return) or node.value is None:
+                continue
+            value = node.value
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+                todo.append(value.func.id)
+                continue
+            if not isinstance(value, ast.Tuple):
+                continue
+            first, last = value.elts[0], value.elts[-1]
+            if isinstance(first, ast.Constant) and first.value is True:
+                continue
+            if len(value.elts) == 5 and isinstance(last, ast.Constant) and isinstance(last.value, str) and last.value:
+                codes.add(last.value)
+            else:
+                bare.append(f"{name}:{node.lineno}")
+    return codes, bare
+
+
+def test_every_precondition_and_second_lock_reason_is_worded_in_both_languages() -> None:
+    """The page words each precondition by its id and why it does not hold
+    by its code (``settings.people_pre.*``, ``settings.people_pre_why.*``),
+    and the Dashboard words the second lock's open problem by its code: a
+    code the catalog lacks shows the server's English to an Arabic reader
+    (the second review: 8 of the 9 preconditions, and the open problem,
+    gave none). Read from the source: every answer that does not hold names
+    its code; the second lock's, with the arming reasons the record passes
+    on (``second_lock._CLOSES``); a check that cannot be made, ``unchecked``."""
+    from kazma_core.db import second_lock
+    from kazma_ui.i18n.catalog.settings import TRANSLATIONS
+
+    lock_source = (REPO / "kazma-core/kazma_core/db/second_lock.py").read_text(encoding="utf-8")
+    names = _reason_codes_named(lock_source)
+    assert {"NOT_POSTGRES", "NOTHING_KEPT", "STALE", "NOT_HERE", "DISARMED", "RULES_MISSING", "DIFFER_NOW",
+            "OFF"} <= names, names
+    problem_names = _reason_codes_named(lock_source, "open_problem")
+    assert {"RULES_MISSING", "DISARMED", "OFF"} <= problem_names, problem_names
+    checks = {check.__name__ for _title, check, _asked in preconditions.PRECONDITIONS.values()}
+    found, bare = _precondition_codes(
+        (REPO / "kazma-core/kazma_core/spaces/preconditions.py").read_text(encoding="utf-8"), checks)
+    assert not bare, f"a precondition that does not hold says why as a code: {bare}"
+    assert {"plain_copy", "not_built", "unbound_answers", "no_owner_token"} <= found, found
+    codes = ({getattr(second_lock, name) for name in names | problem_names} | set(second_lock._CLOSES)
+             | found | {preconditions.UNCHECKED})
+    keys = ([f"settings.people_pre_why.{code}" for code in sorted(codes)]
+            + [f"settings.people_pre.{pid}" for pid in preconditions.PRECONDITIONS])
+    unworded = [k for k in keys if not (TRANSLATIONS.get(k) or {}).get("en") or not (TRANSLATIONS.get(k) or {}).get("ar")]
+    assert not unworded, unworded
+
+
+def test_the_words_gate_finds_a_planted_reason() -> None:
+    planted = "def precondition(url=None):\n    return (False, 'x', '', True, NEW_REASON)\n"
+    assert _reason_codes_named(planted) == {"NEW_REASON"}
+    planted = "def open_problem():\n    return OpenProblem(KEY, 'x', 0.0, '', OTHER_REASON, [])\n"
+    assert _reason_codes_named(planted, "open_problem") == {"OTHER_REASON"}
+    planted = ("def _check():\n    if x:\n        return True, 'ok', ''\n    return _helper()\n"
+               "def _helper():\n    if y:\n        return False, 'no', 'fix it', True, 'new_code'\n"
+               "    return False, 'no', 'fix it'\n")
+    codes, bare = _precondition_codes(planted, {"_check"})
+    assert codes == {"new_code"} and bare == ["_helper:8"]
+
+
+def test_each_precondition_says_why_as_a_code(on, monkeypatch) -> None:
+    """The second review: only the second lock gave a code, so the Arabic
+    page showed the server's English for the rest. A plain copy set to leave
+    the machine is ``plain_copy``; a check that cannot be made, ``unchecked``."""
+    monkeypatch.setattr("kazma_core.backup.universal.plain_copy_configured", lambda: True)
+    (left,) = preconditions.missing()
+    assert left.id == "encrypted_copy" and left.reason == "plain_copy", left
+
+    def _fails() -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("kazma_core.backup.universal.plain_copy_configured", _fails)
+    (left,) = preconditions.missing()
+    assert left.reason == "unchecked", left
+
+
 def test_a_check_that_cannot_be_made_is_missing(on, monkeypatch) -> None:
     def _fails() -> bool:
         raise sqlite3.OperationalError("database is locked")
@@ -286,9 +444,35 @@ def test_the_switch_turns_spaces_on_when_everything_holds(install) -> None:
     assert scope.spaces_enforced()
 
 
-@pytest.mark.parametrize("label", list(BREAKS))
+def test_the_switch_ends_peer_sessions_when_the_accounts_cannot_be_read(install, monkeypatch) -> None:
+    """The third review (L-4): once the switch is written, accounts that
+    could not be read skipped the end of the sessions the peer address made.
+    Unknown counts as others present: they end. Control: read, the owner
+    alone, nothing ends."""
+    ended: list[bool] = []
+    monkeypatch.setattr("kazma_core.security.web_sessions.end_peer_trust_sessions", lambda: ended.append(True))
+    real = identity.accounts_besides_owner
+
+    def _accounts() -> list:
+        if scope.spaces_enforced():  # after the switch is written
+            raise identity.IdentityUnavailable("the settings store is not answering")
+        return real()
+
+    monkeypatch.setattr(identity, "accounts_besides_owner", _accounts)
+    preconditions.switch_on(by="test")
+    assert ended == [True]
+
+
+def test_control_the_owner_alone_ends_no_peer_session(install, monkeypatch) -> None:
+    ended: list[bool] = []
+    monkeypatch.setattr("kazma_core.security.web_sessions.end_peer_trust_sessions", lambda: ended.append(True))
+    preconditions.switch_on(by="test")
+    assert ended == []
+
+
+@pytest.mark.parametrize("label", list(SWITCH_BREAKS))
 def test_one_missing_precondition_refuses_the_switch_and_is_named(install, monkeypatch, label) -> None:
-    pid, break_it = BREAKS[label]
+    pid, break_it = SWITCH_BREAKS[label]
     break_it(install, monkeypatch)
     with pytest.raises(preconditions.PreconditionsMissing) as refused:
         preconditions.switch_on(by="test")
@@ -296,6 +480,19 @@ def test_one_missing_precondition_refuses_the_switch_and_is_named(install, monke
     assert preconditions.PRECONDITIONS[pid][0] in str(refused.value)
     assert not get_config_store().get(identity.ENFORCED_KEY, False)
     assert not scope.spaces_enforced()
+
+
+def test_the_switch_never_waits_for_the_second_lock(install, monkeypatch) -> None:
+    """The second lock arms only at a start with Spaces on: a switch that
+    waited for it could never be made on Postgres. A new account waits."""
+    _break_second_lock(install, monkeypatch)
+    assert "second_lock" not in [f.id for f in preconditions.check(for_switch=True)]
+    preconditions.switch_on(by="test")
+    assert scope.spaces_enforced()
+    with pytest.raises(people.PeopleRefused) as refused:
+        people.create_person("Layla", "a-long-password", by="owner")
+    assert [m["id"] for m in refused.value.missing] == ["second_lock"]
+    assert "Spaces' second lock on Postgres is armed" in str(refused.value)
 
 
 def test_the_older_modes_accounts_refuse_the_switch(install) -> None:
@@ -554,6 +751,23 @@ def test_check_passes_when_everything_holds(install, capsys) -> None:
     assert "Everything holds" in capsys.readouterr().out
 
 
+def test_check_lists_the_second_lock_after_the_switch(install, monkeypatch, capsys) -> None:
+    """On SQLite it does not apply; on Postgres, unarmed, the switch can be
+    made but a second person cannot yet: said in its own section, exit 1."""
+    from kazma_cli.spaces import run
+
+    assert run(["migrate", "--check"]) == 0
+    said = capsys.readouterr().out
+    assert "[n/a] Spaces' second lock on Postgres is armed" in said and "does not apply" in said
+    _break_second_lock(install, monkeypatch)
+    assert run(["migrate", "--check"]) == 1
+    said = capsys.readouterr().out
+    head, later = said.split("And once Spaces is on, before a second person:")
+    assert "Everything holds: Spaces can be switched on" in head and "second lock" not in head
+    assert "[MISSING] Spaces' second lock on Postgres is armed" in later
+    assert "What closes it: The role kazma_space (kazma setup postgres)" in later
+
+
 def test_the_switch_flag_is_refused_while_something_is_missing(install, monkeypatch, capsys) -> None:
     from kazma_cli.spaces import run
 
@@ -788,7 +1002,7 @@ def test_a_built_rule_holds_only_by_its_own_check(attrs, holds) -> None:
 
     name = "kazma_core.spaces.daily_limits"
     with stub_modules({name: _planted_module(name, **attrs)}):
-        ok, detail, _fix = preconditions._built("daily_limits", "a daily spending limit per person")
+        ok, detail, _fix = preconditions._built("daily_limits", "a daily spending limit per person")[:3]
     assert ok is holds, detail
 
 
@@ -800,3 +1014,78 @@ def test_control_the_check_of_before_passed_on_a_module_alone() -> None:
     name = "kazma_core.spaces.daily_limits"
     with stub_modules({name: _planted_module(name)}):
         assert importlib.util.find_spec(name) is not None  # what the check of before asked
+
+
+# ── One answer: anyone besides the owner (§35) ──────────────────────────
+
+_ACCOUNTS = ("list_accounts()", '["accounts"]', ".get(\"accounts\")", "accounts_of(")
+
+
+def _own_accounts_answers(sources: dict[str, str]) -> list[str]:
+    """Where product code asks "has anyone besides the owner an account"
+    itself rather than ``identity.accounts_besides_owner``: a comprehension
+    or a ``for`` loop over the accounts that leaves out ``OWNER_ACCOUNT_ID``
+    (``!=``; in a loop ``==`` too, then skipped), a set of them less the
+    owner's, or a count of the accounts compared. ``spaces/identity.py``
+    holds the one answer."""
+    found: list[str] = []
+    for rel, source in sources.items():
+        if rel.endswith("spaces/identity.py") or not any(a in source for a in _ACCOUNTS):
+            continue
+        lines = source.splitlines()
+
+        def segment(node: ast.AST) -> str:
+            first, last = node.lineno - 1, (node.end_lineno or node.lineno) - 1
+            return "\n".join(lines[first:last + 1])
+
+        def owner(part: ast.AST) -> bool:
+            return getattr(part, "id", getattr(part, "attr", "")) == "OWNER_ACCOUNT_ID"
+
+        def leaves_out_the_owner(expr: ast.AST, ops: tuple[type, ...] = (ast.NotEq,)) -> bool:
+            return any(isinstance(sub, ast.Compare) and any(isinstance(op, ops) for op in sub.ops)
+                       and any(owner(part) for part in (sub.left, *sub.comparators)) for sub in ast.walk(expr))
+
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                over_accounts = any(any(a in segment(g.iter) for a in _ACCOUNTS) for g in node.generators)
+                asks = [*(i for g in node.generators for i in g.ifs), getattr(node, "elt", node)]
+                if over_accounts and any(leaves_out_the_owner(e) for e in asks):
+                    found.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.For) and any(a in segment(node.iter) for a in _ACCOUNTS):
+                if any(leaves_out_the_owner(stmt, (ast.NotEq, ast.Eq)) for stmt in node.body):
+                    found.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) \
+                    and any(a in segment(node.left) for a in _ACCOUNTS) \
+                    and any(owner(sub) for sub in ast.walk(node.right)):
+                found.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Call) \
+                    and getattr(node.left.func, "id", "") == "len":
+                text = segment(node)
+                if any(a in text for a in _ACCOUNTS):
+                    found.append(f"{rel}:{node.lineno}")
+    return sorted(set(found))
+
+
+def test_whether_anyone_besides_the_owner_has_an_account_has_one_answer() -> None:
+    """The second review: the second lock, the preconditions and the switch
+    each asked it themselves, from two sources; the boot guard, sign-in and
+    the backup's plain copy did too. One function answers it, and says
+    unknown as unknown (``IdentityUnavailable``)."""
+    assert _own_accounts_answers(_product_sources()) == []
+
+
+def test_the_accounts_gate_finds_each_planted_copy() -> None:
+    planted = {
+        "kazma-core/kazma_core/x.py": (
+            "a = [x for x in identity.list_accounts() if x.get('id') != OWNER_ACCOUNT_ID]\n"
+            "b = any(x.get('id') != OWNER_ACCOUNT_ID for x in identity.list_accounts())\n"
+            "c = sorted(x for x in identity.read_registry()[\"accounts\"] if x != OWNER_ACCOUNT_ID)\n"
+            "d = len(read_registry()[\"accounts\"]) > 1\n"
+            "for x in identity.list_accounts():\n"
+            "    if x.get('id') == OWNER_ACCOUNT_ID:\n"
+            "        continue\n"
+            "f = set(identity.read_registry()[\"accounts\"]) - {OWNER_ACCOUNT_ID}\n"),
+        "kazma-core/kazma_core/spaces/identity.py": "e = [x for x in list_accounts() if x != OWNER_ACCOUNT_ID]\n",
+    }
+    assert _own_accounts_answers(planted) == [f"kazma-core/kazma_core/x.py:{n}" for n in (1, 2, 3, 4, 5, 8)]
+

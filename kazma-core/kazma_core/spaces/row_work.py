@@ -71,6 +71,7 @@ __all__ = [
     "door_hides",
     "install_loops",
     "install_statements",
+    "listing_space",
     "resolve_act_of",
     "resolve_work_of",
     "row_statements",
@@ -177,6 +178,29 @@ def row_statements(space: object) -> Iterator[None]:
         yield
     finally:
         _said.reset(token)
+
+
+def listing_space() -> str | None:
+    """Whose rows a listing or a clear that names no row is for, once Spaces
+    is enforced: the door said now (:meth:`Door.now`: a declared space's, the
+    bound scope's, or the install's), else the bound tenant's. A space's id;
+    None for the install's door -- its work asks about every space (a start
+    listing every chat's newest state). Nothing said raises
+    ``NoSpaceBound``: work that names no space never falls back to the
+    owner's (S1-02; a store asked by such work listed or cleared the owner's
+    rows, S4-01 step 6 review). No I/O.
+
+    ``spaces.preconditions.PROBES`` asks it with nothing bound."""
+    door = Door.now()
+    if door is not None:
+        return door.space or None
+    from kazma_core.tenant_context import get_current_tenant_id
+
+    tenant = (get_current_tenant_id() or "").strip()
+    if tenant:
+        return tenant
+    raise NoSpaceBound("a listing or a clear named no space and no install door: refused, never the owner's "
+                       "(Spaces S1-02)")
 
 
 def door_hides(space: object) -> bool:

@@ -123,6 +123,80 @@
   case before it is sent. The page prints each judge's rate with its own
   count, and the judges' agreement leaves out a verdict that was never given.
 
+## Spaces: the second lock can be switched on (2026-12-02)
+
+- When Kazma's database is Postgres, `KAZMA_PG_ROW_SECURITY=1` in `.env`
+  switches on Spaces' second lock: each space's rows are held apart by the
+  database as well as by Kazma's own code. It arms only when Kazma starts,
+  and only with Spaces on. Before arming, Kazma puts the rules in place,
+  proves them and checks that its connections fit the server's limit. If
+  anything is missing it stays unarmed, says why in the log, sends an
+  alert and shows it among the Dashboard's open problems. Nothing changes
+  on an install that does not set the variable.
+- On Postgres, a second person waits for the lock. With Spaces on, People
+  refuses a new account until the lock is armed and its rules are in
+  place. `kazma spaces migrate --check` lists it after what the switch
+  needs, says why it is missing and what closes it, and reads "n/a" on
+  SQLite. Switching Spaces on never waits for it: the lock can only arm
+  at a start with Spaces on.
+- While armed, Kazma reads the lock's rules again every 15 minutes. Some
+  changes made by hand open a space's rows to the others until then: row
+  security switched off, a second policy that lets more through, rights
+  given to PUBLIC, or BYPASSRLS on the role. Kazma puts its own rules back,
+  removes as the tables' owner a policy that is not its own and lets the
+  role see more, PUBLIC's rights on a table or its columns, rights the role
+  was given beyond its rules and the role's BYPASSRLS, and reads the rules
+  again. A policy that only narrows what is seen is kept. The rules it
+  reads include rights on single columns, what Kazma's own policy calls,
+  rewrite rules and triggers on its tables, and what the role can reach in
+  other schemas. Only a clean reading is said as put back. Anything still
+  there (a view, a SECURITY DEFINER function, a rewrite rule, a right only a
+  superuser can take away) is an alert and an open problem that names it. A
+  problem never disarms the lock. While the database is away the check
+  waits, and the outage is said as an outage.
+- Each space connection fixes where its names point when it signs in (the
+  schema `public` only, no space until a statement sets one), whatever the
+  database's or the login's own defaults say.
+- Only what Kazma itself makes may be on or around its tables: Kazma makes
+  its own schema in a scratch database beside the real one (its database
+  login needs CREATEDB, which the role file gives it) and compares
+  every column, constraint, default, index, trigger and policy with it, by
+  structure, and anything more or different, or anything attached from
+  another table, holds a second person back. It reads Postgres' catalog
+  only from Postgres' own schema, also reads event triggers and look-alike
+  tables, and Kazma remakes its own functions when they differ. Functions
+  and operators in the public schema are read too: only Kazma's own and
+  pgvector's may be there. The Dashboard names what each such problem is
+  about.
+- A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
+  Spaces is on with people besides the owner, is an alert and an open
+  problem, never a silent "off". So is a start that cannot read either; it
+  is read again within 15 minutes.
+- With Spaces on, listing or clearing the chats' saved states with no
+  space named is refused, and Kazma's start-up scan of interrupted turns
+  reads every space's chats, not only the owner's.
+- When People refuses a new account, the page now lists what it waits for,
+  in English or Arabic, instead of only pointing to
+  `kazma spaces migrate --check`; the Dashboard's open problem for the lock
+  says why in the page's language too. The check says "stale" when what it reads
+  was kept by a Kazma that is no longer running.
+- The proof now also compares memory's copies on that database with the
+  memories they copy. A copy kept under another space, or a memory kept
+  under an older tenant that is not a space, stops the arming: with the
+  lock armed, forgetting such a memory would have reported a copy erased
+  while the copy stayed.
+- Switching Spaces off while the lock is armed disarms it at once, with an
+  alert and an open problem until a start arms it again. Without this,
+  every piece of work that names no space would have been refused until a
+  restart.
+- A restore of the shared tables takes the lock's rights on them. The first
+  statement refused for that makes Kazma put the rights back by itself; if
+  it cannot, an alert says so.
+- A memory copy on another server that is down now reads as that server's
+  outage, not as a refusal: recall goes on without it.
+- `kazma doctor`, `kazma spaces migrate --check` and the Spaces guide say
+  how to arm and disarm the lock.
+
 ## The outside benchmarks say what each number rests on (2026-12-02)
 
 - LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer

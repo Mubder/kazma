@@ -17,12 +17,12 @@ from contextlib import contextmanager
 from typing import Any
 
 from kazma_core.db import availability as _availability
-from kazma_core.db import row_security, space_doors
+from kazma_core.db import row_security, second_lock, space_doors
 from kazma_core.db.backend import get_database_url, is_postgres, require_postgres_driver
 from kazma_core.spaces.row_work import install_statements
 
 __all__ = ["PostgresPool", "close_at_exit", "get_postgres_pool", "pool_connection_kwargs",
-           "reset_postgres_pool"]
+           "reset_postgres_pool", "shared_pool_max"]
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +257,9 @@ class PostgresPool:
                     yield conn
         except self._driver_errors as exc:
             self._space_failed(exc)
+            # A right refused: a restore may have taken the space role's
+            # rights (S4-01 step 6); looked at once, off this path.
+            second_lock.space_right_refused(exc)
             raise
         _availability.note_success("pool", since=start)
 
@@ -494,6 +497,13 @@ def refusal_reason(dsn: str, *, timeout_s: int = 5) -> str | None:
     return None
 
 
+def shared_pool_max() -> int:
+    """How many connections the shared pool may hold (``KAZMA_PG_POOL_MAX``,
+    10); armed, its space half as many again (``db.second_lock``'s budget
+    reads the same number)."""
+    return int(os_env("KAZMA_PG_POOL_MAX", "10"))
+
+
 def get_postgres_pool() -> PostgresPool | None:
     """Return shared pool when Postgres is configured; else None.
 
@@ -542,7 +552,7 @@ def get_postgres_pool() -> PostgresPool | None:
                     _driver_missing_said = True
                 raise PostgresDriverMissing(missing)
             min_size = int(os_env("KAZMA_PG_POOL_MIN", "1"))
-            max_size = int(os_env("KAZMA_PG_POOL_MAX", "10"))
+            max_size = shared_pool_max()
 
             import time
 

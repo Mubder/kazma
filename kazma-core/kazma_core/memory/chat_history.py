@@ -825,7 +825,7 @@ def _search_postgres(
                " - length(replace(lower(messages::text), %s, ''))) / %s)",
                "position(%s in lower({})) > 0"),
         spelled=("(CASE WHEN title ~ %s THEN 5 ELSE 0 END)",
-                 "(SELECT LEAST(4, count(*)) FROM regexp_matches(messages::text, %s, 'g'))",
+                 "(SELECT LEAST(4, count(*)) FROM pg_catalog.regexp_matches(messages::text, %s, 'g'))",
                  "{} ~ %s"),
         text="messages::text",
     )
