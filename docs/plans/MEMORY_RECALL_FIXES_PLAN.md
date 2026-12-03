@@ -925,6 +925,81 @@ it waits for its own measurement. Of one recall's 208 statements, 151 ran
 inside the full-text index (segment reads of the prefix query), which an
 `optimize` or a prefix index would cut: a schema decision.
 
+### C6. The MAB reading: the words lane's best match, and a long question's cut (S; tried and declined)
+
+**Where it came from.** This lane's reading of MemoryAgentBench (2 Dec),
+with no model, on the stores and cached vectors of the run whose answers
+it read: the questions BM25 answers and Kazma misses, and where the
+answer's chunk stands in recall. Of the 74 whose answer chunk BM25 ranked
+first:
+
+* Kazma showed the chunk for 46, and the answer was cut from its line;
+* 24 sat under the evidence floor (0.026 to 0.039 against 0.04);
+* only 4 cleared the floor and were cut behind the best.
+
+In `ruler_qa1_197K` alone the counts are 25 shown, 12 under the floor, 7 cut
+behind the best and 1 never a candidate. On eventqa a question lists its
+options before it asks. Its median question has 77 content words, against
+LongMemEval dev's 7 (7 of 200 over 15) and at most 9 in Kazma's benchmark.
+
+**Two candidates** (agreed with the main session, 3 Dec). Each was chosen on
+dev and the locked sets, because MAB is a transfer set: it measures and
+never chooses.
+
+* (a) The words lane's best match (the full-text index's first hit) is kept
+  when it clears the floor, even where the gap behind the best meaning would
+  cut it.
+* (b) A long question (over 15 content words) has its lines cut around its
+  six words that the fewest of the recall's candidates hold, not around all
+  of its words.
+
+**Measured (3 Dec, no model, four cores at below normal),** each against
+the parent (c0e526477):
+
+* **(a) on dev.** Every answering conversation was shown for 0.8247 -> 0.8299:
+  one question gained (852ce960) and none was lost. Every other measure read
+  the same.
+* **(a) on the locked sets.** Every hit rate read the same, but precision
+  fell:
+  * the speakers set's overall precision went 0.6167 -> 0.6069, below its
+    lock. q13 ("What is Sara allergic to?") showed one more line, which did
+    not answer it. The set's "another member" precision went 0.6708 ->
+    0.6292 and its English precision 0.5843 -> 0.5647, both below their
+    locks too;
+  * Kazma's benchmark (dataset v9) went 0.4878 -> 0.4890 in overall
+    precision. Two
+    questions gained an answering line (q957, q1305 in Arabic) and two gained
+    one that does not answer (q003, q101). Its single precision went
+    0.5217 -> 0.5125 and its paraphrase precision 0.4236 -> 0.4206, both
+    below their locks;
+  * the small store read the same, with 2.76 -> 2.77 lines shown;
+  * the parallel set read the same in every wording and every kind of
+    question.
+* **(a) on MAB.** The gold answer was in the block for 323 of 1,400 before
+  and after, the gold chunk was shown for the same questions, and no eventqa
+  block changed.
+* **(b) on dev.** No question moved. No locked question is long enough for
+  (b) to touch.
+* **(b) on MAB.** It changed 197 of eventqa's 500 blocks, and it cut the gold
+  option's own words out of them: the share of those words in the block went
+  0.4404 -> 0.4136 (14 up, 63 down), and 11 blocks held them all, against 17.
+  The densest stretch around the rarest words is not where the answer is.
+
+**Declined (3 Dec), by the plan's rule.**
+
+* (a) earns one dev question and nothing on MAB, and the locks refuse five
+  of its precisions (three of the speakers set's, two of the benchmark's).
+  The gap is what drops only 4 of the 74. MAB
+  loses at the floor and at the line's cut, and both are C5's.
+* (b) loses more of eventqa than it finds.
+
+No paid run was made. With nothing moved on MAB and one question moved on
+dev, the reader run planned for C6 (about 1,400 calls, about $0.30) would
+have measured noise. Spend: $0. The code is unchanged.
+
+C5's 22b cuts a weak line around the question's words, or around the
+passage that brought it, as its own section says. It does not build on (b).
+
 ### C5. Finding 22: questions across conversations or over time see too few of them (M-L)
 
 **What it costs a person.** Questions like "How many ... have I ...", "what
@@ -1150,6 +1225,7 @@ Wall clock:
 | C2 Finding 24 | S-M | $0 | `memory/recall.py`, `memory/speakers.py` | C1 | B1, D2's writes |
 | C3 The Arabic gap | S diagnosis; fix sized by it | $0 | diagnosis: none; fix: likely `memory/query_terms.py`, `arabic/` | diagnosis: P0; fix: C2 | the diagnosis runs beside everything |
 | C4 Finding 25 | M | $0 | `memory/recall.py`, `memory/query_terms.py`, `memory/episode_text.py` | C3 | B1, D2's writes |
+| C6 The MAB reading (two candidates) | S | $0 (its ~$0.30 reader run was not needed) | none: both declined | C4 | B1, D2's writes |
 | C5 Finding 22 (22a to 22d) | M-L | ~6,000 calls; ~$5 | `memory/recall.py`, `memory/question_shape.py`, `memory/episode_text.py`, `memory/limits.py` | C4 | D2's writes |
 | D1 Transfer sets, report look | S + 2 days of runs | ~18,000 calls; ~$15 | none | lane C on main | D2 |
 | D2 BEAM 1M and GroupMemBench | L of running | ~95,000 calls, ~240M prompt tokens; ~$120 | none | writes: B1b; answers: C5 | lane C |
@@ -1178,7 +1254,7 @@ first, as soon as the Gemini provider lands):
 
 1. B1, and B1b if it is adopted;
 2. C1 and C2 (shared spaces);
-3. C3 and C4;
+3. C3, C4 and C6 (C6 built nothing: both candidates were declined);
 4. C5;
 5. D1, D2 and the page.
 
@@ -1271,3 +1347,39 @@ day later.
    matches by substring (`mention_match.Needle.in_text`: "forget كرة"
    forgets "بكرة", as "forget art" forgets "party") -- its own rule
    (§15 I), a follow-up.
+
+## 8. Later, each with what starts it
+
+1. **A vector index for recall** (the main session, 3 Dec 2026: not now).
+   * Why not now:
+     * today's store recalls at a p50 of 0.035 to 0.039 s, far under the
+       0.15 s budget;
+     * ten times today's store is a future size;
+     * an index means a new dependency and approximate search, which risks
+       the nothing-lost rule (§15 F).
+   * What starts it: a real store passes about 5 times today's size, or a
+     10x timing with the real embedder goes over 0.15 s.
+   * At 10x, C4 measured the exact scan at 0.087 s of a 0.156 s recall.
+2. **The weekly summaries' cosine** (found in C4, not changed).
+   * `_cosines` (`memory/recall.py`) multiplies in pure Python. On Kazma's
+     store it takes 35 ms a recall (10 million multiplications for 60
+     questions).
+   * numpy would be faster, but rounding could move a tie, so the change
+     needs a measurement of its own: every benchmark result identical, or
+     the tie's order pinned.
+   * What starts it: the next step on recall's time.
+3. **The full-text index's prefix reads** (found in C4, not changed).
+   * Of one recall's 208 statements on Kazma's store, 151 ran inside the
+     FTS5 index, reading segments for the prefix query. An `optimize` after
+     a fill, or a prefix index on the table, would cut them.
+   * Either is a schema decision for every store.
+   * What starts it: the keyword lane showing in recall's profile. At 10x it
+     took 0.006 s of 0.156 s.
+4. **One statement for each event among the ranked facts** (found in C4, not
+   changed).
+   * `_by_event` reads each event's latest occasions by a per-event order
+     and LIMIT, which one statement does not keep.
+   * It is declared in `tests/test_recall_statement_count.py`
+     (`DECLARED_LOOPS`). A question names few events.
+   * What starts it: a store whose recalls rank many events at once (a habit
+     logged daily), seen in a recall's statement count.
