@@ -467,6 +467,37 @@ def test_an_unreadable_chat_is_alerted_once_across_starts(world, alerts):
     assert _recorded() == [] and len(alerts) == 2
 
 
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_record_that_fails_leaves_the_store_unmarked_and_the_retry_alerts_once(world, monkeypatch, alerts, lang):
+    """The store was marked before the unreadable chats were recorded: a
+    record that failed (a locked settings store) or a stop in between left
+    it marked, and they were never recorded or alerted (the final review of
+    357452622). Recorded first, a failure leaves it unmarked; the retry
+    records them and alerts once."""
+    from kazma_core import config_store
+
+    real = config_store.get_config_store()
+    tries: list[int] = []
+
+    class LockedOnce:
+        def __getattr__(self, name: str):
+            return getattr(real, name)
+
+        def atomic_update(self, *args, **kwargs):
+            tries.append(1)
+            if len(tries) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real.atomic_update(*args, **kwargs)
+
+    monkeypatch.setattr(config_store, "get_config_store", lambda: LockedOnce())
+    _store_unreadable(world.manager, lang)
+    assert world.manager.store_card_notes_as_references()[0] == "failed"
+    assert (_version(world.path), alerts, _recorded()) == (0, [], [])
+    assert world.manager.store_card_notes_as_references()[0] == "done"
+    assert _version(world.path) == sm.CARD_NOTES_VERSION and _recorded() == [f"{sm.OWNER_SPACE_ID}/bad"]
+    assert len(alerts) == 1
+
+
 def test_the_start_alerts_an_unreadable_chat_once(world, monkeypatch, alerts):
     """The start, run twice on a store with a chat it cannot read: one
     alert, and the second start reads nothing."""

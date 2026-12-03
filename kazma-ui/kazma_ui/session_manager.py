@@ -1931,8 +1931,12 @@ def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, 
                     changes.append((key, messages, new))
             if changes:
                 counts["rewritten"] += store.write(changes)
-        store.mark(counts)
+        # Recorded (and alerted) before the mark: a failure or a stop in
+        # between leaves the store unmarked, so a later start reads them
+        # again, and the record keeps that from alerting twice (the final
+        # review of 357452622: marked first, they were never recorded).
         note_unreadable_chats(store.names(unreadable), every=True)
+        store.mark(counts)
     except _RewriteStoppedError:
         logger.info("[SessionManager] storing the chats' cards' notes as references stopped: the store is "
                     "closing (%d of %d chats rewritten); the next start goes on",

@@ -481,13 +481,17 @@ _FENCE_END = "\n--- END OBSERVATION ---\n</kazma:data>"
 #: research's ("\n… [truncated]", "… [synthesis truncated]"), Time Travel's
 #: ("... [cut by Time Travel: ..."), a card's ("… [N chars hidden]"), the git
 #: tools' ("\n... [cut at N characters; ..."), a mail's ("\n\n[body
-#: truncated to N chars]") and "... (truncated)"
+#: truncated to N chars]"), the context trim's ("\n\n[Tool output truncated
+#: from N chars ...]") and "... (truncated)"
 #: (``tests/test_fence_one_reader.py`` lists the writers from the source).
 #: Read from the mark's first character that is not space; each repeat is
 #: bounded, so a search over any run stays linear (the regex sweep).
 _CUT_MARK_RE: re.Pattern[str] = re.compile(
     r"(?:…|\.\.\.)?+[ \t]{0,3}+[\[(](?:\.\.\.)?+(?:(?:[a-z]{1,12}+ )?truncated\b|cut (?:at|by)\b"
-    r"|\d{1,12}+ chars hidden\b)")
+    r"|\d{1,12}+ chars hidden\b|Tool output truncated\b)")
+#: How far a mark's closing bracket may stand from its start: every writer's
+#: mark is one short line.
+_MARK_MAX = 300
 _NOT_SPACE_RE: re.Pattern[str] = re.compile(r"\S")
 #: How many of a head's last characters a cut mark may begin with (its
 #: line break, a space, a dot): the cut is looked for that far back.
@@ -557,7 +561,8 @@ def _heads() -> tuple[str, ...]:
 def _head_cut_at(body: str, at: int, heads: tuple[str, ...]) -> int | None:
     """Where a fence whose head *body* holds only the start of, from
     *at*, ends: the text's end when only space follows that start, the end
-    of the line of the cut mark that follows it, else None (no fence)."""
+    of the cut mark that follows it (:func:`_mark_end`), else None (no
+    fence)."""
     held = max(_held(body, at, head) for head in heads)
     for cut in range(at + held, max(at, at + held - _CUT_OVERLAP) - 1, -1):
         first = _NOT_SPACE_RE.search(body, cut)
@@ -565,9 +570,24 @@ def _head_cut_at(body: str, at: int, heads: tuple[str, ...]) -> int | None:
             return len(body)  # only space to the end
         mark = _CUT_MARK_RE.match(body, first.start())
         if mark is not None:
-            line_end = body.find("\n", mark.end())
-            return len(body) if line_end == -1 else line_end
+            return _mark_end(body, mark)
     return None
+
+
+def _mark_end(body: str, mark: re.Match[str]) -> int | None:
+    """Where the cut mark *mark* ends -- after its closing bracket -- when
+    nothing but space follows it to the end of its line or of the text, as
+    every writer's mark stands; else None. A tag a person typed, then "(cut
+    by me)" and their words, ran to the end of the line, and the words were
+    gone (the final review of 357452622)."""
+    closer = "]" if "[" in mark.group() else ")"
+    close = body.find(closer, mark.end(), mark.end() + _MARK_MAX)
+    if close == -1:
+        return None
+    after = _NOT_SPACE_RE.search(body, close + 1)
+    if after is not None and "\n" not in body[close + 1:after.start()]:
+        return None  # words follow it on its line: no writer's mark
+    return close + 1
 
 
 def _held(body: str, at: int, head: str) -> int:

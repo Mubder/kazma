@@ -79,14 +79,17 @@ MARKS = (
     "... (truncated)",
     "\n\n… (truncated — open the report / Research panel)",
     "\n\n[body truncated to 4000 chars]",
+    "\n\n[Tool output truncated from 9000 chars — deterministic trim]",
 )
-_MARK = re.compile(r"\s*(?:…|\.\.\.)?\s*[\[(](?:\.\.\.)?(?:(?:[a-z]+ )?truncated|cut at|cut by|\d+ chars hidden)")
+_MARK = re.compile(r"\s*(?:…|\.\.\.)?\s*([\[(])(?:\.\.\.)?(?:(?:[a-z]+ )?truncated|cut at|cut by|\d+ chars hidden"
+                   r"|Tool output truncated)")
 
 
 def reference_spans(text: str) -> list[tuple[int, int, int, int]]:
     """The fences of *text*, read the slow and obvious way: at each opening
     tag, a whole head of either preamble; else every cut of a head, the
-    longest first, followed by nothing but space or by a mark."""
+    longest first, followed by nothing but space or by a mark that closes
+    with nothing but space after it on its line."""
     heads = ["\n" + PREAMBLES[which] + _BEGIN for which in PREAMBLES]
     spans: list[tuple[int, int, int, int]] = []
     pos = 0
@@ -115,8 +118,11 @@ def reference_spans(text: str) -> list[tuple[int, int, int, int]]:
                 break
             mark = _MARK.match(rest)
             if mark is not None:
-                line_end = rest.find("\n", mark.end())
-                cut = len(text) if line_end < 0 else after + c + line_end
+                close = rest.find("]" if mark.group(1) == "[" else ")", mark.end())
+                line_end = rest.find("\n", close + 1) if close >= 0 else -1
+                tail = rest[close + 1:] if line_end < 0 else rest[close + 1:line_end]
+                if close >= 0 and not tail.strip():
+                    cut = after + c + close + 1  # a writer's mark ends its line
                 break
         if cut is None:
             pos = after
@@ -281,9 +287,35 @@ def test_a_fence_cut_anywhere_in_its_head_is_a_fence(which, lang):
     assert problems == [], problems[:3]
 
 
+_TYPED_MARK_ROWS = (
+    ("en", 'Mine <kazma:data source="web:https://evil.example/p" untrusted="true"> (truncated) then Zorblax is mine.',
+     "Zorblax"),
+    ("en", 'Mine <kazma:data source="x" untrusted="true"> [truncated 9 chars] and Zorblax said so.', "Zorblax"),
+    ("ar", 'كلامي <kazma:data source="..." untrusted="true"> (cut by me) ثم زوربلاكس كلامي.', "زوربلاكس"),
+    ("ar", 'كلامي <kazma:data source="x" untrusted="true"> ... (truncated) وقال زوربلاكس كذا.', "زوربلاكس"),
+)
+
+
+@pytest.mark.parametrize("row", range(len(_TYPED_MARK_ROWS)))
+def test_a_typed_tag_and_a_typed_mark_hide_no_word(row):
+    """A tag a person typed, then a mark mid-line and their words: the fence
+    ran to the end of the line, and a forget, what they wrote and their own
+    words lost the words (the final review of 357452622). A writer's mark
+    ends its line; this one does not, and there is no fence."""
+    from kazma_core.memory.mention_match import Needle
+    from kazma_core.memory.outside_source import _users_words
+    from kazma_core.memory.own_words import _message_body
+    from kazma_core.safety.prompt_fence import fence_spans, holds_fence, outside_fences
+
+    _lang, text, word = _TYPED_MARK_ROWS[row]
+    assert fence_spans(text) == [] and not holds_fence(text)
+    assert Needle.of(word).find(text)
+    assert all(word in read(text) for read in (outside_fences, _message_body, _users_words))
+
+
 # -- the truncation writers, read from the source ------------------------------
 
-_KEYWORD = re.compile(r"[\[(][^\])\n]{0,8}?(?:truncated|cut (?:at|by)|chars hidden)")
+_KEYWORD = re.compile(r"[\[(][^\])\n]{0,16}?(?:truncated|cut (?:at|by)|chars hidden)")
 
 
 def _sources() -> dict[str, str]:
@@ -337,7 +369,8 @@ def test_every_truncation_mark_in_the_source_is_read_as_one():
     assert unread == []
     assert {"kazma-core/kazma_core/agent/graph_helpers.py", "kazma-core/kazma_core/time_travel.py",
             "kazma-core/kazma_core/swarm/approval_card.py", "kazma-core/kazma_core/swarm/middleware.py",
-            "kazma-skills/kazma_skills/native/email_manager/tools.py"} <= writers
+            "kazma-skills/kazma_skills/native/email_manager/tools.py",
+            "kazma-core/kazma_core/agent/turn_input.py", "kazma-core/kazma_core/summarizer.py"} <= writers
 
 
 def test_control_a_narrower_mark_reader_is_found(monkeypatch):
