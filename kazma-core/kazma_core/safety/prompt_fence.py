@@ -33,6 +33,7 @@ __all__ = [
     "filter_injection",
     "format_untrusted_block",
     "fence_untrusted",
+    "fence_spans",
     "fenced_parts",
     "holds_fence",
     "observation_text",
@@ -508,6 +509,24 @@ def observation_text(text: str) -> str:
     if not text or "<kazma:data" not in text:
         return text or ""
     return _replace_fences(text, lambda body: body)
+
+
+def fence_spans(text: str | None) -> list[tuple[int, int, int, int]]:
+    """``(start, end, body_start, body_end)`` of each data fence in *text*,
+    left to right, as :func:`fenced_parts` reads them: a fence cut off at
+    the end of *text* runs to its end, what it holds from after its BEGIN
+    line (both the end when that line is cut off too). Where an excerpt of
+    stored text may cut (``memory.outside_source.quoted_excerpt``)."""
+    body = str(text or "")
+    if "<kazma:data" not in body:
+        return []
+    spans = list(_fenced_blocks(body))
+    cut = _FENCE_OPEN_RE.search(body, spans[-1][1] if spans else 0)
+    if cut is not None:
+        begin = body.find(_FENCE_BEGIN, cut.end())
+        body_start = begin + len(_FENCE_BEGIN) if begin >= 0 else len(body)
+        spans.append((cut.start(), len(body), body_start, len(body)))
+    return spans
 
 
 def fenced_parts(text: str | None) -> list[tuple[int, int, str, str]]:

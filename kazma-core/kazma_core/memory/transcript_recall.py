@@ -204,11 +204,16 @@ def _window(text: str, at: int) -> tuple[int, int]:
 
 
 def _snippet(text: str, at: int) -> str:
-    """The window of *text* around *at* (its beginning when it is not there)."""
+    """The window of *text* around *at* (its beginning when it is not there),
+    what its turns quoted from outside a labelled quotation that keeps its
+    label wherever the window cuts it (``outside_source.quoted_excerpt``:
+    the C5 review's High, its sibling)."""
+    from kazma_core.memory.outside_source import quoted_excerpt
+
     start, end = _window(text, at)
     if at < 0:
-        return text[start:end].strip()
-    return ("…" if start > 0 else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+        return quoted_excerpt(text, start, end, before="", after="")
+    return quoted_excerpt(text, start, end)
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")

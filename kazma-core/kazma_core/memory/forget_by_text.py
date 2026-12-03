@@ -673,6 +673,15 @@ def _excerpt(needle: Needle, value: str | None, key: str, near: int, *, prose: b
     if not found:
         return ""
     hit = min(found, key=lambda f: abs(f.start - near))
+    from kazma_core.memory.outside_source import quoted_excerpt
+
+    if "<kazma:data" in value:
+        # What a turn quoted from outside is a labelled quotation that keeps
+        # its label wherever the example cuts it: cut where the text stands
+        # as stored (its fences need their lines), then made one line (the
+        # C5 review's High, its sibling).
+        begin = max(0, min(hit.start - PREVIEW_CHARS // 3, len(value) - PREVIEW_CHARS))
+        return " ".join(quoted_excerpt(value, begin, begin + PREVIEW_CHARS).split())
     line_start = hit.start
     flat = " ".join(value.split())
     # Where the form is on the one line: the text before it, with its spaces made one.
@@ -681,5 +690,4 @@ def _excerpt(needle: Needle, value: str | None, key: str, near: int, *, prose: b
     if len(flat) <= PREVIEW_CHARS:
         return flat
     begin = max(0, min(at - PREVIEW_CHARS // 3, len(flat) - PREVIEW_CHARS))
-    cut = flat[begin:begin + PREVIEW_CHARS]
-    return ("…" if begin else "") + cut + ("…" if begin + PREVIEW_CHARS < len(flat) else "")
+    return quoted_excerpt(flat, begin, begin + PREVIEW_CHARS)

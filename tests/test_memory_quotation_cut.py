@@ -117,26 +117,41 @@ def test_a_list_line_cut_inside_a_quotation_closes_it(lang):
 
 _WORDS_EN = ("concert", "ticket", "season", "jazz", "dinner", "river", "train", "garden", "budget", "flight")
 _WORDS_AR = ("حفلة", "تذكرة", "موسم", "جاز", "عشاء", "نهر", "قطار", "حديقة", "ميزانية", "رحلة")
+#: A page's words, none of them the person's: one outside a quotation is a
+#: page's word read as the person's own.
+_PAGE_EN = ("quasar", "nebula", "pulsar", "comet", "meteor", "galaxy", "orbit", "zenith", "corona", "aurora")
+_PAGE_AR = ("مجرة", "نيزك", "مذنب", "كوكب", "مدار", "سديم", "شهاب", "فلك", "مجرات", "نيازك")
 _SOURCES = ("web:https://example.com/a", "document_attachment", "forwarded_message")
+#: What a fence's preamble says: never shown.
+_PREAMBLE_WORDS = ("OBSERVATION", "untrusted", "historical observation data")
 
 
 def _drawn(rng: random.Random) -> tuple[str, str, str, frozenset[str]]:
     """A turn with quotations at drawn places, its answer, its summary and the
-    question's words."""
+    question's words (the person's or the page's)."""
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
-    words = _WORDS_EN if rng.random() < 0.5 else _WORDS_AR
+    english = rng.random() < 0.5
+    words, page = (_WORDS_EN, _PAGE_EN) if english else (_WORDS_AR, _PAGE_AR)
 
-    def said(n: int) -> str:
-        return " ".join(rng.choice(words) for _ in range(n)) + "."
+    def said(n: int, vocabulary: tuple[str, ...] = words) -> str:
+        return " ".join(rng.choice(vocabulary) for _ in range(n)) + "."
 
     parts = [said(rng.randint(0, 40))]
     for _ in range(rng.randint(1, 3)):
-        parts.append(format_untrusted_block(said(rng.randint(1, 300)), source=rng.choice(_SOURCES)))
+        parts.append(format_untrusted_block(said(rng.randint(1, 300), page), source=rng.choice(_SOURCES)))
         parts.append(said(rng.randint(0, 60)))
     answer = said(rng.randint(0, 80)) if rng.random() < 0.7 else ""
     summary = said(rng.randint(5, 80)) if rng.random() < 0.3 else ""
-    return " ".join(parts), answer, summary, frozenset(rng.sample(words, rng.randint(0, 3)))
+    return " ".join(parts), answer, summary, frozenset(rng.sample(words + page, rng.randint(0, 3)))
+
+
+def _page_words_bare(shown: str) -> list[str]:
+    """A page's words *shown* has outside its quotations, and a preamble's."""
+    from kazma_core.memory.outside_source import unquoted
+
+    bare = set(re.findall(r"\w+", unquoted(shown)))
+    return sorted(bare & set(_PAGE_EN + _PAGE_AR)) + [w for w in _PREAMBLE_WORDS if w in shown]
 
 
 def _cuts(rng: random.Random, turn: tuple[str, str, str, frozenset[str]]) -> list[str]:
@@ -153,10 +168,14 @@ def _cuts(rng: random.Random, turn: tuple[str, str, str, frozenset[str]]) -> lis
              display_at(user, "", "", room, terms)[0],
              display_parts(user, answer, summary, question_max=rng.randint(20, 400),
                            answer_max=rng.randint(20, 400), one_max=rng.randint(20, 400))[0]]
-    from kazma_core.memory.outside_source import quote_outside
+    from kazma_core.memory.outside_source import quote_outside, quoted_excerpt
 
     flat = " ".join(quote_outside(user).split())
-    return shown + [clip(flat, rng.randint(10, len(flat) + 5))]
+    # An excerpt of the text as stored, fences whole: the past-chat search's
+    # and a forget card's examples' (``quoted_excerpt``).
+    start = rng.randrange(len(user))
+    excerpt = quoted_excerpt(user, start, start + rng.randint(10, 900))
+    return shown + [clip(flat, rng.randint(10, len(flat) + 5)), excerpt]
 
 
 def _broken_cuts(draws: int, seed: int) -> list[str]:
@@ -165,7 +184,7 @@ def _broken_cuts(draws: int, seed: int) -> list[str]:
     for _ in range(draws):
         turn = _drawn(rng)
         for shown in _cuts(rng, turn):
-            problems = _quotations_broken(shown)
+            problems = _quotations_broken(shown) + [f"{w!r} outside a quotation" for w in _page_words_bare(shown)]
             if problems:
                 broken.append(f"{problems[0]}: {shown[:160]!r}")
     return broken
@@ -191,13 +210,32 @@ def test_control_a_cut_that_ignores_the_quotations_is_found(monkeypatch):
     assert _broken_cuts(300, seed=2026_12_03)
 
 
+def test_control_an_excerpt_that_ignores_the_fences_is_found(monkeypatch):
+    """The excerpts before this fix, planted: a window of the stored text,
+    its fences labelled only where they are whole."""
+    from kazma_core.memory import outside_source
+
+    def naive(text, start, stop, *, before="…", after="…"):
+        start, stop = max(0, start), min(len(text), stop)
+        cut = (before if start > 0 else "") + text[start:stop].strip() + (after if stop < len(text) else "")
+        return outside_source.quote_outside(cut)
+
+    monkeypatch.setattr(outside_source, "quoted_excerpt", naive)
+    assert _broken_cuts(300, seed=2026_12_03)
+
+
 # -- the gate: no cut is written outside the one cut -------------------------
 
-#: The block's makers: within them, an ellipsis is written by ``_cut`` alone
-#: (``_JOIN`` joins a side's opening to its stretch, both cut by ``_cut``).
-MAKERS = ("kazma-core/kazma_core/memory/episode_text.py", "kazma-core/kazma_core/memory/recall.py")
+#: What cuts a memory's text for display: within them, an ellipsis is
+#: written by ``_cut`` alone (``_JOIN`` joins a side's opening to its
+#: stretch, both cut by ``_cut``), and by ``quoted_excerpt`` for an excerpt
+#: of text as stored (the past-chat search's, a forget card's examples).
+MAKERS = ("kazma-core/kazma_core/memory/episode_text.py", "kazma-core/kazma_core/memory/recall.py",
+          "kazma-core/kazma_core/memory/outside_source.py", "kazma-core/kazma_core/memory/transcript_recall.py",
+          "kazma-core/kazma_core/memory/forget_by_text.py")
 ELLIPSIS_ALLOWED = {("kazma-core/kazma_core/memory/episode_text.py", "_cut"),
-                    ("kazma-core/kazma_core/memory/episode_text.py", "")}
+                    ("kazma-core/kazma_core/memory/episode_text.py", ""),
+                    ("kazma-core/kazma_core/memory/outside_source.py", "quoted_excerpt")}
 
 
 def _ellipses(source: str) -> set[str]:
@@ -232,7 +270,10 @@ def test_control_a_hand_written_cut_is_found():
 
 # -- the gate: every function showing a memory through a cutter is declared --
 
-CUTTERS = frozenset(("display_at", "display_parts", "display_text", "focused", "clip"))
+#: Each module's cutters of a memory's text.
+CUTTERS = {"kazma_core.memory.episode_text": frozenset(("display_at", "display_parts", "display_text", "focused",
+                                                         "clip")),
+           "kazma_core.memory.outside_source": frozenset(("quoted_excerpt",))}
 #: Every product function that shows a memory through a cutter, and what it
 #: does with the cut: each shows the cutter's text as it is (the cutters keep
 #: the quotations whole: the gate above), and the block's lines are driven
@@ -254,16 +295,17 @@ CALLERS = {
         "the Memory page's trail of a fact's turns",
     "kazma-ui/kazma_ui/routes_direct/memory.py::register_memory_routes._memory_v2_episodes":
         "the Memory page's conversations",
+    "kazma-core/kazma_core/memory/transcript_recall.py::_snippet": "the past-chat search's excerpt (quoted_excerpt)",
+    "kazma-core/kazma_core/memory/forget_by_text.py::_excerpt": "a forget card's example (quoted_excerpt)",
 }
 
 
 def _calls_of_cutters(rel: str, source: str) -> set[str]:
     """``file::function`` of each function in *source* that calls a cutter
-    imported from ``memory.episode_text``."""
+    imported from its module (:data:`CUTTERS`)."""
     tree = ast.parse(source)
     imported = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-                and node.module == "kazma_core.memory.episode_text" for alias in node.names
-                if alias.name in CUTTERS}
+                and node.module in CUTTERS for alias in node.names if alias.name in CUTTERS[node.module]}
     found: set[str] = set()
 
     def walk(node: ast.AST, stack: list[str]) -> None:
@@ -284,10 +326,10 @@ def _product_callers() -> set[str]:
                            text=True, check=True).stdout.split()
     found: set[str] = set()
     for rel in sorted(set(files)):
-        if rel.endswith("memory/episode_text.py") or "/tests/" in rel:
+        if rel.endswith(("memory/episode_text.py", "memory/outside_source.py")) or "/tests/" in rel:
             continue
         source = (REPO / rel).read_text(encoding="utf-8")
-        if "episode_text" in source:
+        if "episode_text" in source or "quoted_excerpt" in source:
             found |= _calls_of_cutters(rel, source)
     return found
 

@@ -509,9 +509,22 @@ four injected were noise.
       - no ellipsis is written outside `_cut` in `episode_text` and `recall`;
       - every product function that shows a memory through a cutter is
         declared (`CALLERS`).
-    - Not yet: the past-chat search's excerpts (`transcript_recall._snippet`)
-      and a forget card's examples (`forget_by_text._excerpt`) cut stored
-      text, fences and all, by hand.
+    - Its siblings cut text as it is stored, fences whole: the past-chat
+      search's excerpts (`transcript_recall._snippet`) and a forget card's
+      examples (`forget_by_text._excerpt`). They go through
+      `outside_source.quoted_excerpt` (2026-12-03): a window starting
+      inside a fence keeps the fence's opening, so the quotation opens with
+      its label, and one ending inside it closes it. A fence's opening and
+      closing lines are shown whole or not at all, and the label is in the
+      language of the whole text's own words.
+      - Gates (`tests/test_memory_excerpt_quotation.py`): both excerpts in
+        EN and AR. The cut gates above draw `quoted_excerpt` too, with a
+        page's words checked outside every quotation, and a planted naive
+        excerpt as the control. The callers list and the "…" gate name
+        both modules.
+      - A forget card's receipt covers its calls' fingerprints, never its
+        examples' text, so an example cut another way stales no card
+        (tested).
 - **A line says who said it, by where its turn came from** (2026-12-02,
   finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
   one-sided turn was shown bare, so a member's message Kazma did not answer
