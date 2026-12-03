@@ -158,6 +158,23 @@ def test_a_chat_on_the_default_is_said_once(registry) -> None:
     assert running_model_lines(running) == [f"Model: {DEFAULT_MODEL}  Provider: deepseek"]
 
 
+def test_the_install_default_is_not_named_to_a_person_not_allowed_it(registry, pinned,
+                                                                      monkeypatch) -> None:
+    """Spaces gives this person another default (they may not use the
+    install's): "a chat with no model of its own uses it" would be untrue
+    for them, so the line is left out. The same turn with the install's
+    default theirs (None) is the control."""
+    from kazma_core.runtime.running_model import running_model, running_model_lines
+
+    theirs = {None: CHAT_REF, CHAT_REF: CHAT_REF}
+    monkeypatch.setattr("kazma_core.spaces.person_models.model_for_work", lambda asked: theirs[asked])
+    lines = running_model_lines(running_model())
+    assert lines == [f"Model: {CHAT_MODEL}  Provider: ollama"], lines
+    theirs[None] = None
+    lines = running_model_lines(running_model())
+    assert len(lines) == 2 and DEFAULT_MODEL in lines[1], lines
+
+
 def test_the_lines_are_the_catalogs_in_both_languages(registry, pinned) -> None:
     from kazma_core.runtime.running_model import _FALLBACK, running_model, running_model_lines
     from kazma_ui.i18n import t
@@ -222,6 +239,66 @@ async def test_chat_app_context_names_the_chats_model(registry) -> None:
     _says_the_chat_model(answer)
 
 
+# A swarm worker runs its tools in its own loop (``InProcessWorker``) on
+# its own model: they name that model, never the parent chat's pin or the
+# install's default.
+
+WORKER_MODEL = "qwen3.7-plus"
+
+
+async def _worker_context_info(registry, monkeypatch, tmp_path) -> str:
+    from unittest.mock import AsyncMock, Mock
+
+    from kazma_core.agent.tool_registry import LocalToolRegistry
+    from kazma_core.llm_provider import LLMResponse, ToolCall
+    from kazma_core.swarm.worker import InProcessWorker
+
+    registry.upsert_provider({"name": "qwen", "base_url": "https://qwen.example.invalid/v1",
+                              "models": [WORKER_MODEL], "enabled": True})
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "data"))
+    tools = LocalToolRegistry(include_builtins=True)
+    monkeypatch.setattr("kazma_core.agent.tool_registry.get_tool_registry", lambda: tools)
+    safety = Mock(enabled=True)
+    safety.is_danger_tool.return_value = False
+    safety.check = AsyncMock(return_value=True)
+    monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
+    calls: list[list[dict[str, Any]]] = []
+
+    async def _answer(_client, *, messages, **_kw):
+        calls.append(list(messages))
+        if len(calls) == 1:
+            return LLMResponse(content="", model=WORKER_MODEL,
+                               tool_calls=[ToolCall(id="c1", name="context_info", arguments={})])
+        return LLMResponse(content="done", model=WORKER_MODEL)
+
+    monkeypatch.setattr("kazma_core.agent.resilient_chat.resilient_chat", _answer)
+    worker = InProcessWorker("probe", model=WORKER_MODEL, provider="qwen")
+    await worker.dispatch("which model are you on?")
+    assert len(calls) == 2, calls
+    (reply,) = [m for m in calls[1] if m.get("role") == "tool"]
+    return str(reply.get("content") or "")
+
+
+@pytest.mark.asyncio
+async def test_a_swarm_worker_names_its_own_model(registry, pinned, monkeypatch, tmp_path) -> None:
+    answer = await _worker_context_info(registry, monkeypatch, tmp_path)
+    assert f"Model: {WORKER_MODEL}  Provider: qwen" in answer, answer
+    assert CHAT_MODEL not in answer.split("Install default")[0], answer
+    _install_stays_on_the_default(registry)
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_binds_nothing_names_the_parents_pin(registry, pinned, monkeypatch,
+                                                                tmp_path) -> None:
+    """Negative control: the worker loop as it was (nothing bound) names
+    the parent chat's model."""
+    from kazma_core.swarm.worker import InProcessWorker
+
+    monkeypatch.setattr(InProcessWorker, "_answering_ref", lambda self, response, client: "")
+    answer = await _worker_context_info(registry, monkeypatch, tmp_path)
+    assert f"Model: {CHAT_MODEL}  Provider: ollama" in answer, answer
+
+
 # ── 2. The gate: every reader of the install's model ────────────────────
 
 #: Where a turn's facts are built: the tools and their implementations, the
@@ -238,6 +315,7 @@ _TURN_FACING = (
     "kazma-core/kazma_core/personalities.py",
     "kazma-core/kazma_core/turn_notes.py",
     "kazma-core/kazma_core/ide/env_context.py",
+    "kazma-core/kazma_core/swarm/",
 )
 
 _INSTALL_KEYS = frozenset({
@@ -252,6 +330,11 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/agent/tool_builtins/system.py", "<module>"): (
         "_INSTALL_MODEL_KEYS names the install's keys so that config_read of one says it is the "
         "install's default and names the model this turn runs on (_install_model_note)"),
+    ("kazma-core/kazma_core/swarm/dispatch_inner.py", "dispatch_inner"): (
+        "an ad-hoc worker is created on the install's default model: that is the worker's own "
+        "model, which its tools then name (InProcessWorker binds its answering model)"),
+    ("kazma-core/kazma_core/swarm/tracing.py", "start_llm_span"): (
+        "\"llm.model\" is a tracing span's attribute name, not a read of the setting"),
     ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
         "builds its own client for mail analysis from the install's profile and tells the turn "
         "nothing; follow-up: the profile's key is masked, so this path never reaches a keyed "

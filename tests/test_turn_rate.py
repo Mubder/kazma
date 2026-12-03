@@ -5,15 +5,18 @@ the owner asked for the rate beside it (2026-12-02).
 
 - A streamed call is timed from its first output chunk to its last
   (``llm_stream.GenerationClock``, ticked in each provider's own stream loop
-  on text, reasoning and a tool call's arguments). A call that did not
-  stream is timed by its own duration. A tool's time is never in it.
-- Every answered call's ledger row keeps ``generation_ms`` beside
-  ``completion_tokens``. A turn's rate is the sum of the one over the sum of
-  the other, over the calls that reported output tokens and were timed
-  (``llm_ledger.turn_generation``, ``kazma_ui.turn_usage.turn_rate``): the
-  done frame's ``tokens_per_second`` and the stored row's.
-- A turn whose provider reported no output tokens shows no rate: never a
-  guess.
+  on text, reasoning and a tool call's arguments, with the characters each
+  carries), and only the tokens of the chunks after the first are in it.
+  Reasoning a provider counts but never streams is taken out. A window under
+  250 ms or four chunks, and a call that did not stream, are no measure: in
+  no rate, never timed by the call's duration (the review of 63a8a72e8:
+  one measure). A tool's time is never in it.
+- Every answered call's ledger row keeps ``generation_ms`` and
+  ``generation_tokens``. A turn's rate is the sum of the one over the sum of
+  the other, over the calls with a measure (``llm_ledger.turn_generation``,
+  ``kazma_ui.turn_usage.turn_rate``): the done frame's ``tokens_per_second``
+  and the stored row's.
+- A turn with no measured call shows no rate: never a guess.
 
 Gates: every ledger write of an answered call records its generation time,
 and every provider class with a stream loop of its own times it; each with a
@@ -68,11 +71,76 @@ def test_the_clock_runs_from_the_first_output_chunk_to_the_last(monkeypatch) -> 
     monkeypatch.setattr(llm_stream, "_now", _Ticks(0.5))
     clock = llm_stream.GenerationClock()
     assert clock.generation_ms is None  # nothing streamed
-    clock.tick()
-    assert clock.generation_ms is None  # one chunk is no window: the call's duration answers
-    clock.tick()
-    clock.tick()
-    assert clock.generation_ms == pytest.approx(1000.0)
+    for _ in range(llm_stream.MIN_CHUNKS - 1):
+        clock.tick(30)
+    assert clock.generation_ms is None  # too few chunks to be a measure
+    assert clock.timing({"completion_tokens": 90}) == (None, None)
+    clock.tick(30)
+    assert clock.generation_ms == pytest.approx(1500.0)
+
+
+def _clock(monkeypatch, step: float, sizes: list[int], *, reasoning: bool = False):
+    from kazma_core import llm_stream
+
+    monkeypatch.setattr(llm_stream, "_now", _Ticks(step))
+    clock = llm_stream.GenerationClock()
+    for size in sizes:
+        clock.tick(size, reasoning=reasoning)
+    return clock
+
+
+def test_a_near_zero_window_is_no_measure(monkeypatch) -> None:
+    """Two chunks 1 ms apart carrying 50 tokens read as 50,000 t/s; ten
+    chunks in 9 ms are no better: under MIN_WINDOW_MS, no rate."""
+    from kazma_core import llm_stream
+
+    two = _clock(monkeypatch, 0.001, [100, 100])
+    assert two.timing({"completion_tokens": 50}) == (None, None)
+    burst = _clock(monkeypatch, 0.001, [20] * 10)
+    assert burst.generation_ms is None and burst.timing({"completion_tokens": 50}) == (None, None)
+    # Control: the same chunks a quarter of a second apart are a measure.
+    paced = _clock(monkeypatch, llm_stream.MIN_WINDOW_MS / 1000.0 / 9 + 0.001, [20] * 10)
+    assert paced.timing({"completion_tokens": 50})[0] is not None
+
+
+def test_only_the_tokens_inside_the_window_are_counted(monkeypatch) -> None:
+    """The first chunk's tokens arrived with no time of their own: by its
+    share of the characters, they are out."""
+    clock = _clock(monkeypatch, 0.5, [100, 300, 300, 300])
+    ms, tokens = clock.timing({"completion_tokens": 200})
+    assert ms == pytest.approx(1500.0) and tokens == pytest.approx(180.0)
+    # Negative control: every token over the window reads higher.
+    assert 200 / 1.5 > tokens / 1.5
+
+
+@pytest.mark.parametrize(("usage", "kept"), [
+    # OpenAI o-series / gpt-5 on chat completions: reasoning inside the
+    # completion, never streamed.
+    ({"prompt_tokens": 10, "completion_tokens": 1000, "total_tokens": 1010,
+      "completion_tokens_details": {"reasoning_tokens": 800}}, 200),
+    # Google's compatible endpoints: hidden thinking BESIDE the completion.
+    ({"prompt_tokens": 10, "completion_tokens": 200, "total_tokens": 1010,
+      "completion_tokens_details": {"reasoning_tokens": 800}}, 200),
+    # The Responses API shape.
+    ({"input_tokens": 10, "output_tokens": 1000, "output_tokens_details": {"reasoning_tokens": 800}}, 200),
+])
+def test_reasoning_that_was_never_streamed_is_left_out(monkeypatch, usage, kept) -> None:
+    clock = _clock(monkeypatch, 0.5, [0, 100, 100, 100])  # a first chunk with no characters
+    ms, tokens = clock.timing(usage)
+    assert ms == pytest.approx(1500.0) and tokens == pytest.approx(kept), (ms, tokens)
+
+
+def test_streamed_reasoning_stays_in(monkeypatch) -> None:
+    """Control: reasoning the call streamed was timed with its tokens."""
+    usage = {"prompt_tokens": 10, "completion_tokens": 1000, "total_tokens": 1010,
+             "completion_tokens_details": {"reasoning_tokens": 800}}
+    clock = _clock(monkeypatch, 0.5, [0, 100, 100, 100], reasoning=True)
+    assert clock.timing(usage)[1] == pytest.approx(1000.0)
+
+
+def test_a_call_that_was_all_hidden_reasoning_is_no_measure(monkeypatch) -> None:
+    usage = {"completion_tokens": 800, "completion_tokens_details": {"reasoning_tokens": 800}}
+    assert _clock(monkeypatch, 0.5, [10, 10, 10, 10]).timing(usage) == (None, None)
 
 
 _STREAM = (
@@ -82,6 +150,8 @@ _STREAM = (
     'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{"reasoning_content":"hm"}}]}\n\n'
     'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{"content":"Hello"}}]}\n\n'
     'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{"content":" there."}}]}\n\n'
+    'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{"content":" How"}}]}\n\n'
+    'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{"content":" are you?"}}]}\n\n'
     'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
     'data: {"model":"SparkLLM/Spark-X2.6-4B","choices":[],'
     '"usage":{"prompt_tokens":40,"completion_tokens":12,"total_tokens":52}}\n\n'
@@ -124,21 +194,27 @@ async def test_a_streamed_call_is_timed_from_its_first_output_chunk(monkeypatch)
     async for delta in _local_provider().chat_stream([{"role": "user", "content": "hi"}]):
         if delta.response is not None:
             response = delta.response
-    # Three chunks carried output (the reasoning and two words): two steps
+    # Five chunks carried output (the reasoning and four pieces): four steps
     # between the first and the last. The role chunk, the finish and the
-    # usage carried none.
-    assert response is not None and response.generation_ms == pytest.approx(500.0)
+    # usage carried none. The first chunk ("hm", 2 of 27 characters) is
+    # outside the window.
+    assert response is not None and response.generation_ms == pytest.approx(1000.0)
     assert response.usage["completion_tokens"] == 12
-    assert llm_ledger.generation_ms_of(response) == pytest.approx(500.0)
+    assert response.generation_tokens == pytest.approx(12 * 25 / 27)
+    assert llm_ledger.generation_ms_of(response) == pytest.approx(1000.0)
+    assert llm_ledger.generation_tokens_of(response) == pytest.approx(12 * 25 / 27)
 
 
 @pytest.mark.asyncio
-async def test_a_call_that_did_not_stream_is_timed_by_its_duration() -> None:
+async def test_a_call_that_did_not_stream_is_in_no_rate() -> None:
+    """One measure: a call's duration holds the time to its first token, so
+    an answer that did not stream is in no rate rather than timed another
+    way."""
     response = await _local_provider().chat([{"role": "user", "content": "hi"}])
     assert response.generation_ms is None
     assert response.duration_ms >= 40
-    assert llm_ledger.generation_ms_of(response) == pytest.approx(response.duration_ms)
-    # Nothing known at all: no time, never a made-up one.
+    assert llm_ledger.generation_ms_of(response) == 0.0
+    assert llm_ledger.generation_tokens_of(response) == 0.0
     assert llm_ledger.generation_ms_of(None) == 0.0
 
 
@@ -148,17 +224,20 @@ async def test_a_call_that_did_not_stream_is_timed_by_its_duration() -> None:
 def test_a_turns_rate_is_its_output_tokens_over_its_generation_time(ledger) -> None:
     from kazma_ui.turn_usage import turn_rate
 
-    ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=100, generation_ms=2000.0,
-                           duration_ms=9000.0)
-    ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=50, generation_ms=1000.0,
-                           duration_ms=6000.0)
+    ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=104, generation_ms=2000.0,
+                           generation_tokens=100.0, duration_ms=9000.0)
+    ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=52, generation_ms=1000.0,
+                           generation_tokens=50.0, duration_ms=6000.0)
     # A call whose provider reported no output tokens adds nothing to either side.
     ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=0, generation_ms=700.0)
+    # A call that did not stream has no measure: its duration is not mixed in.
+    ledger.record_llm_call(turn_id="t", prompt_tokens=900, completion_tokens=400, duration_ms=1000.0)
     # A failed call is not generation.
-    ledger.record_llm_call(turn_id="t", completion_tokens=30, generation_ms=500.0, status="error")
+    ledger.record_llm_call(turn_id="t", completion_tokens=30, generation_ms=500.0, generation_tokens=30.0,
+                           status="error")
     # Another turn's call is not this turn's.
-    ledger.record_llm_call(turn_id="u", completion_tokens=999, generation_ms=1.0)
-    assert ledger.turn_generation("t") == (150, pytest.approx(3000.0))
+    ledger.record_llm_call(turn_id="u", completion_tokens=999, generation_ms=1.0, generation_tokens=999.0)
+    assert ledger.turn_generation("t") == (pytest.approx(150.0), pytest.approx(3000.0))
     assert turn_rate("t") == 50.0
     # Negative control: the calls' whole durations (prompt reading included)
     # give another number -- the rate is not the wall clock's.
@@ -169,7 +248,7 @@ def test_no_output_tokens_no_rate(ledger) -> None:
     from kazma_ui.turn_usage import turn_rate
 
     ledger.record_llm_call(turn_id="quiet", prompt_tokens=500, completion_tokens=0, generation_ms=1200.0)
-    ledger.record_llm_call(turn_id="untimed", prompt_tokens=500, completion_tokens=40)
+    ledger.record_llm_call(turn_id="untimed", prompt_tokens=500, completion_tokens=40, duration_ms=900.0)
     assert turn_rate("quiet") is None
     assert turn_rate("untimed") is None
     assert turn_rate("") is None and turn_rate("never") is None
@@ -196,8 +275,9 @@ def test_a_ledger_from_before_the_column_is_migrated(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(llm_ledger, "_conn", None)
     conn = llm_ledger._get_conn(str(path))
     try:
-        assert "generation_ms" in {r[1] for r in conn.execute("PRAGMA table_info(llm_calls)")}
-        assert llm_ledger.turn_generation("old") == (0, 0.0), "an old row is never guessed from its duration"
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(llm_calls)")}
+        assert {"generation_ms", "generation_tokens"} <= columns
+        assert llm_ledger.turn_generation("old") == (0.0, 0.0), "an old row is never guessed from its duration"
     finally:
         conn.close()
 
@@ -253,8 +333,10 @@ def _turn_through_the_streamer(tmp_path, monkeypatch, turn: str, calls: list[dic
 
 def test_the_done_frame_and_the_row_carry_the_turns_rate(ledger, tmp_path, monkeypatch) -> None:
     done, row = _turn_through_the_streamer(tmp_path, monkeypatch, "turn-r", [
-        {"prompt_tokens": 39_000, "completion_tokens": 90, "generation_ms": 3000.0, "duration_ms": 9200.0},
-        {"prompt_tokens": 39_000, "completion_tokens": 30, "generation_ms": 1000.0, "duration_ms": 5400.0},
+        {"prompt_tokens": 39_000, "completion_tokens": 92, "generation_ms": 3000.0, "generation_tokens": 90.0,
+         "duration_ms": 9200.0},
+        {"prompt_tokens": 39_000, "completion_tokens": 31, "generation_ms": 1000.0, "generation_tokens": 30.0,
+         "duration_ms": 5400.0},
     ])
     assert done["tokens_per_second"] == 30.0, done
     assert row["tokens_per_second"] == 30.0, row
@@ -286,12 +368,12 @@ def _name_of(func: ast.expr) -> str:
 
 def untimed_answered_calls(source: str) -> list[int]:
     """Lines of ledger writes for an ANSWERED call (they pass its ``usage``)
-    that do not pass its ``generation_ms``."""
+    that do not pass its ``generation_ms`` and ``generation_tokens``."""
     lines = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Call) and _name_of(node.func) in _LEDGER_WRITERS:
             names = {k.arg for k in node.keywords}
-            if "usage" in names and "generation_ms" not in names:
+            if "usage" in names and not {"generation_ms", "generation_tokens"} <= names:
                 lines.append(node.lineno)
     return lines
 
@@ -306,22 +388,26 @@ def _product_sources() -> dict[str, str]:
 def test_every_answered_call_records_its_generation_time() -> None:
     found = {rel: lines for rel, src in _product_sources().items()
              if "usage=" in src and (lines := untimed_answered_calls(src))}
-    assert not found, ("A ledger write of an answered call without generation_ms: the turn's "
+    assert not found, ("A ledger write of an answered call without generation_ms and generation_tokens: the "
+                       "turn's "
                        f"tokens per second would leave it out (llm_ledger.generation_ms_of): {found}")
 
 
 def test_the_writer_gate_catches_an_untimed_write() -> None:
     planted = ("async def f(r):\n"
                "    await arecord_llm_call(model='m', usage=r.usage, status='ok')\n"
-               "    await arecord_llm_call(model='m', usage=r.usage, generation_ms=generation_ms_of(r))\n"
-               "    await arecord_llm_call(model='m', status='error')\n")
-    assert untimed_answered_calls(planted) == [2]
+               "    await arecord_llm_call(model='m', usage=r.usage, generation_ms=generation_ms_of(r),\n"
+               "                           generation_tokens=generation_tokens_of(r))\n"
+               "    await arecord_llm_call(model='m', status='error')\n"
+               "    await arecord_llm_call(model='m', usage=r.usage, generation_ms=generation_ms_of(r))\n")
+    assert untimed_answered_calls(planted) == [2, 6]
 
 
 def _stream_loops_untimed(source: str) -> list[str]:
     """Classes whose own ``chat_stream`` reads a stream (it does not only hand
     the call to ``super()`` or to the class itself) and never starts a
-    :class:`GenerationClock`."""
+    :class:`GenerationClock` or never reads its ``timing`` (the window and
+    the tokens inside it)."""
     untimed = []
     for cls in ast.walk(ast.parse(source)):
         if not isinstance(cls, ast.ClassDef):
@@ -333,8 +419,9 @@ def _stream_loops_untimed(source: str) -> list[str]:
         loops = [n for n in ast.walk(stream) if isinstance(n, ast.AsyncFor | ast.For)]
         reads_stream = any(not (isinstance(n.iter, ast.Call) and _name_of(n.iter.func) in
                                 {"chat_stream", "_chat_stream_once"}) for n in loops)
-        clocked = any(isinstance(n, ast.Name) and n.id == "GenerationClock"
-                      for m in methods.values() for n in ast.walk(m))
+        nodes = [n for m in methods.values() for n in ast.walk(m)]
+        clocked = (any(isinstance(n, ast.Name) and n.id == "GenerationClock" for n in nodes)
+                   and any(isinstance(n, ast.Attribute) and n.attr == "timing" for n in nodes))
         if reads_stream and not clocked:
             untimed.append(cls.name)
     return untimed
@@ -361,6 +448,12 @@ class Timed:
         clock = GenerationClock()
         async for line in self.lines():
             clock.tick()
+        yield clock.timing(self.usage)
+class ClockNeverRead:
+    async def chat_stream(self):
+        clock = GenerationClock()
+        async for line in self.lines():
+            clock.tick()
 class Delegates:
     async def chat_stream(self):
         async for d in super().chat_stream():
@@ -370,4 +463,4 @@ class Untimed:
         async for line in self.lines():
             yield line
 '''
-    assert _stream_loops_untimed(planted) == ["Untimed"]
+    assert _stream_loops_untimed(planted) == ["ClockNeverRead", "Untimed"]

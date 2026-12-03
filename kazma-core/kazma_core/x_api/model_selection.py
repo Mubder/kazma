@@ -410,6 +410,7 @@ async def _ledger_row(role: str, client: Any, response: Any, *, started: float) 
         answered_with_own_key,
         arecord_llm_call,
         generation_ms_of,
+        generation_tokens_of,
         provider_of,
     )
     from kazma_core.safety.hitl import get_current_thread_id
@@ -426,6 +427,7 @@ async def _ledger_row(role: str, client: Any, response: Any, *, started: float) 
         status="ok",
         priced=bool(getattr(response, "cost_known", True)),
         generation_ms=generation_ms_of(response),
+        generation_tokens=generation_tokens_of(response),
         own_key=answered_with_own_key(response),
     )
 

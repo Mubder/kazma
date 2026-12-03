@@ -74,12 +74,12 @@ def turn_totals(turn_id: str, *, since: str = "") -> tuple[int, float, int, int]
 
 
 def turn_rate(turn_id: str) -> float | None:
-    """The turn's tokens per second, one decimal: its calls' output tokens
-    over the time they spent producing them (``llm_ledger.turn_generation``:
-    first to last streamed token, else a call's own duration; never the
-    tools' time). None when no call reported output tokens or was timed --
-    the footer then shows no rate, never a guess. Reads SQLite -- off the
-    loop."""
+    """The turn's tokens per second, one decimal: the output tokens its
+    calls streamed over the windows they streamed them in
+    (``llm_ledger.turn_generation``, ``llm_stream.GenerationClock``; never
+    the tools' time, never a call's duration). None when no call has a
+    measure -- the footer then shows no rate, never a guess. Reads SQLite --
+    off the loop."""
     from kazma_core.observability.llm_ledger import turn_generation
 
     tokens, generation_ms = turn_generation(turn_id)

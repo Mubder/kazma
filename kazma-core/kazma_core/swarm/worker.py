@@ -286,6 +286,18 @@ class InProcessWorker(SwarmWorker):
         """Return the UI-facing worker type label."""
         return "in-process"
 
+    def _answering_ref(self, response: Any, client: Any) -> str:
+        """The model that answered *response* as a reference: the name the
+        provider answered with, else the client's model, else the worker's
+        own; with the worker's provider when it has one (the resolver finds
+        the provider row of a bare name)."""
+        from kazma_core.model_refs import format_ref
+
+        model = (str(getattr(response, "model", "") or "").strip()
+                 or str(getattr(client, "model", "") or "").strip()
+                 or str(self.model or "").strip())
+        return format_ref(self.provider or "", model)
+
     async def _handoff(
         self,
         offer: Any,
@@ -372,6 +384,12 @@ class InProcessWorker(SwarmWorker):
         from kazma_core.tools.file_read import enter_read_scope, leave_read_scope
 
         read_scope = enter_read_scope(task_id)
+        # The model this worker's tools report as "the model I run on"
+        # (context_info, config_read("model")): the worker's own answering
+        # model, never the parent chat's pin or the install's default.
+        from kazma_core.runtime.turn_model import bind_answered_model, reset_answered_model
+
+        answered_token = None
 
         # Initialize variables before try block so exception handler can access them safely
         total_tokens = 0
@@ -597,6 +615,8 @@ class InProcessWorker(SwarmWorker):
                     label=f"InProcessWorker:{self.name}",
                 )
                 _note_progress(context, "worker_model_reply")
+                reset_answered_model(answered_token)
+                answered_token = bind_answered_model(self._answering_ref(response, provider))
 
                 # Accumulate token/cost across all iterations.
                 # Sum ONLY prompt_tokens + completion_tokens — NOT
@@ -886,4 +906,5 @@ class InProcessWorker(SwarmWorker):
                 "duration_seconds": time.monotonic() - dispatch_started,
             }
         finally:
+            reset_answered_model(answered_token)
             leave_read_scope(read_scope)

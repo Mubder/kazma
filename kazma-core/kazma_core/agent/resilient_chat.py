@@ -23,7 +23,12 @@ import time
 from typing import Any
 
 from kazma_core.agent.content_refusal import is_content_refused, other_vendor
-from kazma_core.observability.llm_ledger import answered_with_own_key, generation_ms_of, provider_of
+from kazma_core.observability.llm_ledger import (
+    answered_with_own_key,
+    generation_ms_of,
+    generation_tokens_of,
+    provider_of,
+)
 
 __all__ = ["reset_failover_cache", "resilient_chat"]
 
@@ -252,6 +257,7 @@ async def resilient_chat(
                 priced=bool(getattr(response, "cost_known", True)),
                 own_key=answered_with_own_key(response),
                 generation_ms=generation_ms_of(response),
+                generation_tokens=generation_tokens_of(response),
             )
             # The primary answered: a failover it was under is over.
             from kazma_core.observability.model_fallback import report_model_served
@@ -343,6 +349,7 @@ async def resilient_chat(
                         priced=bool(getattr(response, "cost_known", True)),
                         own_key=answered_with_own_key(response),
                         generation_ms=generation_ms_of(response),
+                        generation_tokens=generation_tokens_of(response),
                     )
                     if refused:
                         return response  # nothing is broken: the log says it

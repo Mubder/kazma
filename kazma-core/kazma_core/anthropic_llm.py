@@ -591,11 +591,14 @@ class AnthropicProvider(LLMProvider):
                                 "arguments": "",
                             }
                     elif etype == "content_block_delta":
-                        # Output, of any kind (text, thinking, a tool call's
-                        # arguments): timed for the reply's tokens per second.
-                        generation.tick()
                         delta = data.get("delta") or {}
                         dtype = delta.get("type")
+                        # Output, of any kind (text, thinking, a tool call's
+                        # arguments): timed for the reply's tokens per second.
+                        carried = str(delta.get("text") or delta.get("thinking")
+                                      or delta.get("partial_json") or "")
+                        if carried:
+                            generation.tick(len(carried), reasoning=dtype == "thinking_delta")
                         if dtype == "text_delta":
                             piece = str(delta.get("text") or "")
                             if piece:
@@ -683,17 +686,20 @@ class AnthropicProvider(LLMProvider):
         refused = refused_by_finish("Anthropic", stop_reason, content, tool_calls)
         if refused is not None:
             raise refused
+        answered_usage = {**usage_blob, "total_tokens": usage_in + usage_out}
+        generation_ms, generation_tokens = generation.timing(answered_usage)
         assembled = LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=payload["model"],
-            usage={**usage_blob, "total_tokens": usage_in + usage_out},
+            usage=answered_usage,
             cost_usd=cost,
             cost_known=cost_known,
             duration_ms=(time.monotonic() - start) * 1000,
-            generation_ms=generation.generation_ms,
+            generation_ms=generation_ms,
+            generation_tokens=generation_tokens,
         )
         yield StreamDelta(response=assembled)
 

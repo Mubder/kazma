@@ -37,6 +37,7 @@ async def _ledger_synthesis_call(
         answered_with_own_key,
         arecord_llm_call,
         generation_ms_of,
+        generation_tokens_of,
         provider_of,
     )
 
@@ -57,6 +58,7 @@ async def _ledger_synthesis_call(
         priced=bool(getattr(resp, "cost_known", True)),
         own_key=answered_with_own_key(resp),
         generation_ms=generation_ms_of(resp),
+        generation_tokens=generation_tokens_of(resp),
     )
 
 from kazma_core.spaces.scope import bound_asker, space_of_state

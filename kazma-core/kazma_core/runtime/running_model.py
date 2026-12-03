@@ -56,6 +56,9 @@ class RunningModel:
     provider: str
     default_model: str
     default_provider: str
+    #: False when the install's default is not this person's to use (Spaces
+    #: gives them another): the line naming it would then be untrue for them.
+    default_applies: bool = True
 
     @property
     def ref(self) -> str:
@@ -122,20 +125,22 @@ def running_model(*, chat_ref: str | None = None) -> RunningModel:
     default = (str(profile.get("model") or ""), str(profile.get("provider") or ""))
     asked = current_turn_model() or str(chat_ref or "").strip() or None
 
+    from kazma_core.spaces.person_models import model_for_work
+
+    # None: a chat with no model of its own runs on the install's default.
+    applies = model_for_work(None) is None
     answered = answered_turn_model()
     if answered:
         provider, model = _provider_of_answer(registry, answered, asked, default)
-        return RunningModel(model, provider, default[0], default[1])
-
-    from kazma_core.spaces.person_models import model_for_work
+        return RunningModel(model, provider, default[0], default[1], applies)
 
     chosen = model_for_work(asked)
     if not chosen:
-        return RunningModel(default[0], default[1], default[0], default[1])
+        return RunningModel(default[0], default[1], default[0], default[1], applies)
     provider, model = _split(registry, chosen)
     if not provider:
         provider = _owner(registry, model) or (default[1] if model == default[0] else "")
-    return RunningModel(model, provider, default[0], default[1])
+    return RunningModel(model, provider, default[0], default[1], applies)
 
 
 #: The catalog's words for an install without the web UI's package (a test
@@ -175,12 +180,14 @@ def _words(key: str, lang: str | None, **values: str) -> str:
 
 def running_model_lines(running: RunningModel, lang: str | None = "en") -> list[str]:
     """The model the turn runs on, and the install's default when it is
-    another, in *lang*: ``["Model: X  Provider: P", "Install default: ..."]``.
-    English by default, as the reports these lines sit in are."""
+    another and a chat with no model of its own would run on it for this
+    person (:attr:`RunningModel.default_applies`), in *lang*:
+    ``["Model: X  Provider: P", "Install default: ..."]``. English by
+    default, as the reports these lines sit in are."""
     unknown = _words("common.ui.model_provider_unknown", lang)
     lines = [_words("common.ui.model_running_line", lang,
                     model=running.model or unknown, provider=running.provider or unknown)]
-    if not running.is_default and running.default_model:
+    if not running.is_default and running.default_model and running.default_applies:
         lines.append(_words("common.ui.model_install_default_line", lang,
                             model=running.default_model, provider=running.default_provider or unknown))
     return lines

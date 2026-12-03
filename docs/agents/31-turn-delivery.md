@@ -205,12 +205,18 @@ ledger (the respond synthesis did not, 2026-09-26). Gate:
 **Its tokens per second too** (2026-12-03, the owner's ask): the done frame's
 `tokens_per_second` and the stored row's are the turn's output tokens over
 its calls' generation time (`kazma_ui.turn_usage.turn_rate`, from the
-ledger's `completion_tokens` and `generation_ms`), one decimal, or null when
-no call reported output tokens -- never a guess, never the wall clock.
-`generation_ms` is the first to last streamed output chunk
-(`llm_stream.GenerationClock`, ticked in each provider's own stream loop on
-text, reasoning and tool-call arguments), else the call's own duration;
-every ledger write of an answered call passes it (`generation_ms_of`).
+ledger's `generation_tokens` and `generation_ms`), one decimal, or null when
+no call has a measure -- never a guess, never the wall clock. One measure
+(the review of 63a8a72e8): `generation_ms` is the first to last streamed
+output chunk (`llm_stream.GenerationClock`, ticked with the characters each
+chunk carries in each provider's own stream loop on text, reasoning and
+tool-call arguments), and `generation_tokens` the output tokens of the
+chunks after the first, by their share of the characters, less reasoning
+the provider counted but never streamed (`_hidden_reasoning_tokens`). A
+window under `MIN_WINDOW_MS` (250) or `MIN_CHUNKS` (4), or a call that did
+not stream, has no measure and is in no rate: never the call's duration,
+which holds the time to the first token. Every ledger write of an answered
+call passes both (`generation_ms_of`, `generation_tokens_of`).
 `chat.js` `_rateText` / `_paintMetaTail` show it as its own `<bdi>`
 (`chat.tokens_per_second`, EN/AR). Gates: `tests/test_turn_rate.py` (the
 clock, the streamer, every answered write and every provider stream loop,

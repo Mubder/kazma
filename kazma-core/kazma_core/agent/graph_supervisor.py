@@ -2153,6 +2153,7 @@ async def supervisor_node(
             answered_with_own_key,
             arecord_llm_call,
             generation_ms_of,
+        generation_tokens_of,
             provider_of,
         )
 
@@ -2172,6 +2173,7 @@ async def supervisor_node(
             # The call's own generation time, never duration_ms above: that
             # one is the supervisor's clock (retries and their waits too).
             generation_ms=generation_ms_of(response),
+            generation_tokens=generation_tokens_of(response),
         )
     except Exception:
         pass

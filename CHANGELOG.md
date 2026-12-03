@@ -4,10 +4,13 @@
 
 - Beside the time, tokens, cost and model: "42.3 t/s", in Arabic
   "42.3 رمز/ث". It is the turn's output tokens over the time its model
-  calls spent producing them: from the first streamed token to the last, or
-  a call's own duration when it did not stream, never the tools' time. A
-  turn whose model reports no output tokens shows none. It is kept with the
-  answer, so a reload shows it too.
+  calls spent streaming them: from the first output chunk to the last,
+  counting only the tokens after the first chunk, never the tools' time.
+  Reasoning a provider counts but never streams (OpenAI's o-series and
+  gpt-5, Gemini's hidden thinking) is left out, and a call that did not
+  stream, or streamed under a quarter of a second or in fewer than four
+  chunks, is in no rate. A turn with no such call shows none. It is kept
+  with the answer, so a reload shows it too.
 
 ## A chat asked which model it is names the model it runs on (2026-12-03)
 

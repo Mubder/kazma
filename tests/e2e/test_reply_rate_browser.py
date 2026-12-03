@@ -43,8 +43,10 @@ class _RatedScript(Script):
                       if isinstance(m, dict) and m.get("role") == "user"), "")
         if "quiet" in asked:
             resp.usage = {"prompt_tokens": 1000}
+            resp.generation_tokens = None
         else:
             resp.usage = {"prompt_tokens": 1000, "completion_tokens": 234}
+            resp.generation_tokens = 234.0
         resp.generation_ms = 2000.0
         resp.cost_usd = 0.0042
         # Answered as the model the harness configures: the page's next send
