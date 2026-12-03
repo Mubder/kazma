@@ -66,9 +66,9 @@ __all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "fo
 _ARABIC_MARKS = re.compile("[ؐ-ًؚ-ٰٟۖ-ۭ]")
 #: The stretch, the invisible joiners and direction marks, and the spacing
 #: modifier letters ("ʿOmar"): none is a letter of the word.
-_INVISIBLE = frozenset("ـ​‍‎‏⁠﻿" + "".join(map(chr, range(0x2B0, 0x300))))
+_INVISIBLE = frozenset("\u0640\u200b\u200d\u200e\u200f\u2060\ufeff" + "".join(map(chr, range(0x2B0, 0x300))))
 #: The non-joiner sits between two words written without a space.
-_ZWNJ = "‌"
+_ZWNJ = "\u200c"
 #: The hamza forms of alef. A bare alef is any of them (the hamza is often
 #: left out); two different ones are two words ("آمل", I hope, is not
 #: "أمل"; "إمام" is not "أمام").
@@ -212,7 +212,7 @@ def _starts_a_sentence(raw: str, at: int) -> bool:
 
 
 def _arabic(text: str) -> bool:
-    return any("؀" <= ch <= "ۿ" or "ﭐ" <= ch <= "﻿" for ch in text)
+    return any("\u0600" <= ch <= "\u06ff" or "\ufb50" <= ch <= "\ufeff" for ch in text)
 
 
 @dataclass(frozen=True)

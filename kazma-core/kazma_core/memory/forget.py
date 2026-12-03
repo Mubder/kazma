@@ -1531,7 +1531,7 @@ def _inherit_fact_keepouts(conn: sqlite3.Connection, source: list[str], targets:
     marks = ",".join("?" for _ in source)
     rows = _ledger_rows(
         conn,
-        "SELECT DISTINCT tenant_id, turn_number, COALESCE(question_sha, ''), fact_key "  # nosec B608
+        "SELECT DISTINCT tenant_id, turn_number, COALESCE(question_sha, ''), fact_key "  # nosec B608 - only "?" marks
         f"FROM memory_fact_keepouts WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key",
         source)
     by_tenant: dict[str, list[list[Any]]] = {}

@@ -197,7 +197,7 @@ def _read(conn: sqlite3.Connection, needle: Needle, out: Scan, store: str, sourc
     (``(column, SQL expression, how)``). Returns the rows read."""
     exprs = ", ".join(expr for _name, expr, _how in columns)
     maybe = " OR ".join(f"kazma_maybe({expr})" for _name, expr, _how in columns)
-    rows = _rows(conn, f"SELECT id, rowid, {exprs} FROM {source} WHERE {where} AND ({maybe})",  # nosec B608
+    rows = _rows(conn, f"SELECT id, rowid, {exprs} FROM {source} WHERE {where} AND ({maybe})",  # nosec B608 - constants
                  params)
     for row in rows:
         for at, (name, _expr, how) in enumerate(columns, start=2):
@@ -322,7 +322,7 @@ def scan(needle: Needle, *, tenant: str, conn: sqlite3.Connection) -> Scan:
     facts_params: tuple[Any, ...] = () if own is None else (entry_id(own), own)
     fact_columns = (("subject", "subject", _NAME), ("predicate", "predicate", _ID), ("object", "object", _VALUE),
                     ("object", "object", _ID))
-    _read(conn, needle, out, "facts", "beliefs", f"{tenant_is} AND NOT ({tombstoned}){facts_mine}",  # nosec B608
+    _read(conn, needle, out, "facts", "beliefs", f"{tenant_is} AND NOT ({tombstoned}){facts_mine}",  # nosec B608 - constants
           (tenant, *facts_params), fact_columns)
     archived_mine = "" if own is None else " AND json_extract(original_belief_json, '$.subject') = ?"
     _read(conn, needle, out, "archived", "beliefs_archive", f"{tenant_is} AND json_valid(original_belief_json)"
@@ -371,7 +371,7 @@ def _fact_sources(conn: sqlite3.Connection, out: Scan, tenant: str) -> None:
     for start in range(0, len(facts), 500):
         part = facts[start:start + 500]
         marks = ",".join("?" for _ in part)
-        for row in _rows(conn, f"SELECT id, source_session, source_turn, subject, predicate FROM beliefs "  # nosec B608
+        for row in _rows(conn, f"SELECT id, source_session, source_turn, subject, predicate FROM beliefs "  # nosec B608 - "?" marks
                          f"WHERE COALESCE(tenant_id, 'default') = ? AND id IN ({marks})", (tenant, *part)):
             if row[1] and row[2] is not None:
                 out.sources[str(row[0])] = (str(row[1]), int(row[2]))
@@ -379,7 +379,7 @@ def _fact_sources(conn: sqlite3.Connection, out: Scan, tenant: str) -> None:
     for start in range(0, len(archived), 500):
         part = archived[start:start + 500]
         marks = ",".join("?" for _ in part)
-        for row in _rows(conn, f"SELECT id, original_belief_json FROM beliefs_archive "  # nosec B608
+        for row in _rows(conn, f"SELECT id, original_belief_json FROM beliefs_archive "  # nosec B608 - "?" marks
                          f"WHERE COALESCE(tenant_id, 'default') = ? AND id IN ({marks})", (tenant, *part)):
             try:
                 original = json.loads(row[1] or "{}")
@@ -644,7 +644,7 @@ def _queued_text(place: int, mark: str, column: str, tenant: str) -> str | None:
         return None
     ops = connect_read_only(memory_ops_db())
     try:
-        rows = _rows(ops, f"SELECT id, json_extract(payload_json, '$.{column}') FROM memory_task_queue "  # nosec B608
+        rows = _rows(ops, f"SELECT id, json_extract(payload_json, '$.{column}') FROM memory_task_queue "  # nosec B608 - column checked
                           "WHERE rowid = ? AND json_valid(payload_json) "
                           "AND COALESCE(json_extract(payload_json, '$.tenant_id'), 'default') = ?", (place, tenant))
     finally:

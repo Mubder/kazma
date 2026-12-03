@@ -454,8 +454,9 @@ def _write_audit(
 def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: str) -> tuple[str, str]:
     """*sub* and *obj* following ``merged_into``, so beliefs land on the
     canonical entity, not a retired id. This is the write-side fix for the
-    mubder→user re-orphan bug: extraction kept minting under 'mubder' after
-    the merge because nothing read merged_into. The object too: objects can
+    re-orphan bug (an owner's alias merged into ``user``): extraction kept
+    minting under the alias after the merge because nothing read
+    merged_into. The object too: objects can
     be entity ids (e.g. operator links), and a retired object id would leave
     a dangling edge to a merged-away node. Best-effort; on any failure the id
     is unchanged."""

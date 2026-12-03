@@ -167,7 +167,7 @@
   - **Reading**: on every install the supervisor adds a turn's lessons at
     its first step, one current fenced copy (§11): the one Soul, or once
     enforced the lessons of `space_of_state(state)`.
-  - **Forgetting**: `forget_text` and `forget_lessons_from` take the
+  - **Forgetting**: `lesson_items`, `forget_lessons` and `forget_lessons_from` take the
     tenant; with none (Kazma's own replay) they read every Soul.
   - **A held lesson** (`mint_soul_commitment(space=)`) is a commitment of
     its space; the confirm queue's routes act only on a `soul_delta`

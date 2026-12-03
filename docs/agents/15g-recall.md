@@ -123,7 +123,8 @@ four injected were noise.
   `mentions`: ids only, an entity's id hashed). `memory_search`
   ranks the best few matches, so forgetting its hits one by one left 5 of 7
   (live). It also removes every self-improvement lesson holding the text
-  (`self_improvement.forget_text`, the Soul and its history: a lesson quoted
+  (`self_improvement.lesson_items` reads them, `forget_lessons` removes the
+  chosen ones; the Soul and its history: a lesson quoted
   the codeword into every prompt), and a forget keeps its own turn out of
   memory (`forget.keep_turn_out`, the ledger row the writer asks first: the
   request "Forget every memory that mentions X" was written as a memory of
