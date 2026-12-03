@@ -1,8 +1,9 @@
-"""Every Python file compiles with no SyntaxWarning (an invalid escape such as
-``"\\s"`` in a plain string).
+"""Every Python file compiles with no invalid escape (such as ``"\\s"`` in a
+plain string).
 
-Python 3.12 warns about an invalid escape, and a later Python makes it an
-error, so a module with one would stop importing. Found in
+Python 3.11 warns about one with a DeprecationWarning (CI's Linux), 3.12 and
+later with a SyntaxWarning, and a later Python makes it an error, so a module
+with one would stop importing. Found in
 ``memory/mention_match.py`` (a docstring quoting a pattern, 3 Dec 2026): the
 only one in the repository then. The files are read from git (AGENTS.md: a
 gate reads git-listed files).
@@ -25,12 +26,14 @@ def _python_files() -> list[Path]:
 
 
 def _warnings_of(source: str, name: str) -> list[str]:
-    """The SyntaxWarnings (and errors) compiling *source* raises."""
+    """The invalid-escape warnings (and errors) compiling *source* raises:
+    a DeprecationWarning on Python 3.11, a SyntaxWarning from 3.12."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", SyntaxWarning)
+        warnings.simplefilter("error", DeprecationWarning)
         try:
             compile(source, name, "exec")
-        except (SyntaxWarning, SyntaxError) as exc:
+        except (SyntaxWarning, DeprecationWarning, SyntaxError) as exc:
             return [f"{name}: {exc}"]
     return []
 
