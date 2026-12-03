@@ -290,13 +290,60 @@ async def test_a_swarm_worker_names_its_own_model(registry, pinned, monkeypatch,
 @pytest.mark.asyncio
 async def test_a_worker_that_binds_nothing_names_the_parents_pin(registry, pinned, monkeypatch,
                                                                 tmp_path) -> None:
-    """Negative control: the worker loop as it was (nothing bound) names
-    the parent chat's model."""
+    """Negative control: the worker loop as it was (nothing bound, no pin of
+    its own) names the parent chat's model."""
     from kazma_core.swarm.worker import InProcessWorker
 
     monkeypatch.setattr(InProcessWorker, "_answering_ref", lambda self, response, client: "")
+    monkeypatch.setattr(InProcessWorker, "_own_ref", lambda self, registry, client: "")
     answer = await _worker_context_info(registry, monkeypatch, tmp_path)
     assert f"Model: {CHAT_MODEL}  Provider: ollama" in answer, answer
+
+
+async def _worker_sub_call_client(registry, monkeypatch) -> Any:
+    """The client a tool's own model call gets (``running_client``) inside
+    a worker on qwen, run from a chat pinned to the local Ollama."""
+    from kazma_core.llm_provider import LLMResponse
+    from kazma_core.runtime.running_model import running_client
+    from kazma_core.swarm.worker import InProcessWorker
+
+    registry.upsert_provider({"name": "qwen", "base_url": "https://qwen.example.invalid/v1",
+                              "api_key": "demo-qwen-token", "models": [WORKER_MODEL], "enabled": True})
+    seen: list[Any] = []
+
+    async def _answer(_client, *, messages, **_kw):
+        seen.append(running_client())  # as a tool's sub-call would, inside the run
+        return LLMResponse(content="done", model=WORKER_MODEL)
+
+    monkeypatch.setattr("kazma_core.agent.resilient_chat.resilient_chat", _answer)
+    await InProcessWorker("probe", model=WORKER_MODEL, provider="qwen").dispatch("summarize the mail")
+    (client,) = seen
+    return client
+
+
+@pytest.mark.asyncio
+async def test_a_workers_tool_sub_calls_run_on_the_worker_not_the_chats_pin(registry, pinned,
+                                                                           monkeypatch) -> None:
+    """The recheck of f13357c70: the chat's pin rode into the worker, so a
+    worker on its own model sent its tools' model calls (mail analysis,
+    research, translation) to the chat's provider."""
+    from kazma_core.runtime.turn_model import current_turn_model
+
+    client = await _worker_sub_call_client(registry, monkeypatch)
+    assert client.config.base_url == "https://qwen.example.invalid/v1", client.config.base_url
+    assert client.config.model == WORKER_MODEL
+    assert current_turn_model() == CHAT_REF, "the chat's pin is back after the run"
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_pins_nothing_sends_sub_calls_to_the_chats_pin(registry, pinned,
+                                                                          monkeypatch) -> None:
+    """Negative control: the worker as it was (no pin of its own)."""
+    from kazma_core.swarm.worker import InProcessWorker
+
+    monkeypatch.setattr(InProcessWorker, "_own_ref", lambda self, registry, client: "")
+    client = await _worker_sub_call_client(registry, monkeypatch)
+    assert client.config.base_url == "http://127.0.0.1:11434/v1", client.config.base_url
 
 
 # ── 2. The gate: every reader of the install's model ────────────────────
@@ -335,10 +382,6 @@ _DECLARED: dict[tuple[str, str], str] = {
         "model, which its tools then name (InProcessWorker binds its answering model)"),
     ("kazma-core/kazma_core/swarm/tracing.py", "start_llm_span"): (
         "\"llm.model\" is a tracing span's attribute name, not a read of the setting"),
-    ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
-        "builds its own client for mail analysis from the install's profile and tells the turn "
-        "nothing; follow-up: the profile's key is masked, so this path never reaches a keyed "
-        "provider, and the mail text it sends is not fenced"),
 }
 
 

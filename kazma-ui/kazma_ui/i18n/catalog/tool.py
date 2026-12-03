@@ -507,4 +507,48 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "البحث في الويب عبر DuckDuckGo.",
         "en": "Search the web via DuckDuckGo.",
     },
+    # arabic_translate's failure line and its reasons
+    # (kazma_skills.native.arabic_bilingual_nlp.tools._WORDS).
+    "tool.translation_failed": {
+        "ar": "تعذّرت الترجمة -- {reason}.",
+        "en": "translation failed -- {reason}.",
+    },
+    "tool.translation_no_model": {
+        "ar": "لا يتوفر نموذج للترجمة",
+        "en": "no model is available to translate with",
+    },
+    "tool.translation_model_no_answer": {
+        "ar": "لم يُجب النموذج ({kind})",
+        "en": "the model did not answer ({kind})",
+    },
+    "tool.translation_model_empty": {
+        "ar": "لم يُرجع النموذج شيئًا",
+        "en": "the model returned nothing",
+    },
+    "tool.translation_remote_too_long": {
+        "ar": "النص أطول مما تقبله الخدمة البعيدة في الطلب الواحد (حد البايتات: {limit})",
+        "en": "the text is longer than the remote service takes in one request (byte limit: {limit})",
+    },
+    "tool.translation_remote_unreachable": {
+        "ar": "تعذّر الوصول إلى الخدمة البعيدة ({kind})",
+        "en": "the remote service could not be reached ({kind})",
+    },
+    "tool.translation_remote_http": {
+        "ar": "ردّت الخدمة البعيدة برمز HTTP {status}",
+        "en": "the remote service answered HTTP {status}",
+    },
+    "tool.translation_remote_not_translation": {
+        "ar": "ردّت الخدمة البعيدة بما ليس ترجمة",
+        "en": "the remote service answered something that is not a translation",
+    },
+    "tool.translation_remote_empty": {
+        "ar": "لم تُرجع الخدمة البعيدة شيئًا",
+        "en": "the remote service returned nothing",
+    },
+    # email_analyze when the turn's model could not answer
+    # (kazma_skills.native.email_manager.analyze.failure_notice).
+    "tool.email_analysis_model_failed": {
+        "ar": "تعذّر تحليل النموذج ({reason})؛ هذه قراءة فحص الكلمات المفتاحية، وهي أقل موثوقية.",
+        "en": "The model analysis failed ({reason}); this is the keyword check's reading, which is less reliable.",
+    },
 }

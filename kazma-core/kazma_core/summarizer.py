@@ -284,7 +284,11 @@ async def summarize(messages: list[Any], llm: Any, thread_id: str = "") -> str:
                     fn = tc.get("function", {})
                     conversation_text.append(f"tool_call: {fn.get('name', '?')}({fn.get('arguments', '')})")
 
-    conversation_block = "\n".join(conversation_text)
+    # The conversation holds tool output (pages, mail, files): outside text,
+    # in a data fence (AGENTS.md section 26 G; raw until 2026-12-03).
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    conversation_block = format_untrusted_block("\n".join(conversation_text), source="conversation")
 
     # Call the LLM
     try:

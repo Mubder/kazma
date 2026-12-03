@@ -16,6 +16,7 @@ from kazma_core.agent.intent.types import (
     RouteKind,
     TurnDecision,
 )
+from kazma_core.safety.prompt_fence import format_untrusted_block
 
 __all__ = ["classify_turn", "classify_turn_sync"]
 
@@ -245,12 +246,16 @@ async def _refine_acts_llm(
     import json
 
     valid_kinds = {k.value for k in ActKind}
+    # Fenced, with no raw fallback (the review of 11c71cf8a): the request
+    # reaches the model only inside the fence. A fence that fails keeps
+    # tier 1's acts, said (the recheck of 91d994d72): raised here, the
+    # supervisor dropped the whole decision.
     try:
-        from kazma_core.safety.prompt_fence import format_untrusted_block
-
         request_block = format_untrusted_block(text[:500], source="intent_classifier")
-    except Exception:
-        request_block = f"Request: {text[:500]}"
+    except Exception as exc:  # noqa: BLE001 - tier 1's acts stand; the refinement is skipped
+        logger.warning("[intent] the request could not be fenced (%s); tier 1's acts kept",
+                       type(exc).__name__)
+        return current_acts
     prompt = (
         "Classify this user request. Reply with JSON only:\n"
         '{"acts": [{"kind": "document_generate|document_intel|research|research_deep|'
