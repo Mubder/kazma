@@ -444,3 +444,23 @@ def test_the_priority_drop_uses_a_pointer_handle(tmp_path):
     assert bad == "False" and err == "6"
     assert ok_scale == "True" and ok_lme == "True"
     assert cls == "16384"
+
+
+def test_a_kept_store_is_filled_once_and_reused(scale, tmp_path, monkeypatch):
+    """``run --keep``: the first run fills and keeps the store; the next times a
+    copy of it and fills nothing (C4: two versions of the code on one store).
+    A run without it fills every time: the control."""
+    questions = ({"lang": "en", "text": "Where do I live?"}, {"lang": "ar", "text": "وين أسكن؟"})
+    keep = tmp_path / "kept"
+    first = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert (keep / "1x.db").is_file() and (keep / "1x-ops.db").is_file() and (keep / "1x.json").is_file()
+    assert "reused_store" not in first["sizes"]["1"]
+    filled = []
+    real = scale.build_store
+    monkeypatch.setattr(scale, "build_store", lambda *a, **k: filled.append(1) or real(*a, **k))
+    again = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert filled == [] and again["sizes"]["1"]["reused_store"] == "1x.db"
+    assert again["sizes"]["1"]["fill_s"] == first["sizes"]["1"]["fill_s"]
+    assert again["sizes"]["1"]["episodes"] == first["sizes"]["1"]["episodes"] == 3
+    scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions)
+    assert filled == [1]

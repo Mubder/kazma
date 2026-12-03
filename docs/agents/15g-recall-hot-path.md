@@ -6,6 +6,32 @@
   bump, archive move or re-embed used to rewrite the index rows it touched.
   `ensure_primary_schema` upgrades old triggers. `tests/test_memory_fts_triggers.py`.
   With S4, recall p50 on the benchmark went 27 ms -> 8 ms.
+- **One recall normalises each text and word once, and its statements do
+  not grow with what it shows (C4 of the recall fixes plan, 2026-12-03;
+  finding 25: 10x p50 0.182 s, over its 0.15 s budget):**
+  `recall` runs inside `query_terms.normalised_once` -- each distinct text's
+  `content_terms` and each distinct word's `normalised_word` worked out once,
+  held for the recall alone and dropped when it ends (nothing outlives it, a
+  forgotten memory's words included); `normalised_word` tries the Arabic
+  article forms only on a word whose first letter can begin one. The display
+  reads the rows the ranking read (`_remember_rows`, `_display_rows`: one
+  statement for any it did not), the turns around every hit are one
+  statement (`_with_neighbours`), the access bumps one `UPDATE ... IN` per
+  table and count (`flush_access_bumps`), and the memory config is read once
+  per recall (`_memory_cfg`). A read of rows of an id-keyed memory table by
+  an id list writes its tenant test `+tenant_id = ?`: with no statistics
+  (no ANALYZE runs on these stores) SQLite otherwise read a tenant index from
+  about ten ids on -- every row of the tenant -- and recall's own candidate
+  check took 20 ms a call at 10x, 0.05 ms by the key; the same rows either
+  way. Gates: `tests/test_recall_statement_count.py`
+  (a recall's statements are the same for 2 hits and 6, English and Arabic;
+  each text and word normalised once; every benchmark store -- Kazma's, the
+  speakers set, the small store and a scale store -- gives the same results
+  with the memo and without it; no statement runs per candidate or hit in a
+  loop of `recall.py`, read from source, but the declared bounded loops, a
+  planted per-hit statement as the control; no read by ids beside a bare
+  tenant test in any package, planted reads as the control, and recall's
+  candidate check planned by the key).
 - **`/new` promotes, never deletes (W3):** `consolidator.promote_working_memory`.
   Every hard delete of an episode, fact or entity is declared with why
   nothing is lost (`tests/test_memory_deletes.py`); the pattern-delete

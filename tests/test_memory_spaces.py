@@ -533,7 +533,8 @@ class _BrokenTenantCheck(sqlite3.Connection):
     """A connection whose tenant check of recall's candidates fails."""
 
     def execute(self, sql: str, *args: Any) -> Any:  # type: ignore[override]
-        if "FROM episodes WHERE tenant_id = ? AND id IN" in sql:
+        # The check reads by the key (+tenant_id, C4): the same statement.
+        if "FROM episodes WHERE +tenant_id = ? AND id IN" in sql:
             raise sqlite3.OperationalError("database disk image is malformed")
         return super().execute(sql, *args)
 

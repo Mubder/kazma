@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import hashlib
 import logging
 import sqlite3
@@ -180,9 +181,39 @@ def _failed_recall(code: str) -> RecallResult:
 
 #: One recall's question vectors (a failure included) and its deadline:
 #: each text is embedded at most once per recall (Memory audit M16 -- a failed
-#: embedding was tried again by every channel, up to four times).
+#: embedding was tried again by every channel, up to four times). Also the
+#: candidates' rows the ranking read (``rows``), which the display reads
+#: again from here, and the memory config, read once (C4).
 _QUERY_MEMO: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "kazma_recall_query_memo", default=None)
+
+
+def _remember_rows(rows: Mapping[str, Any]) -> None:
+    """The candidates' rows the ranking read -- (user, assistant, summary,
+    metadata) by id -- for the rest of this recall (C4: the display read each
+    hit's row again, one statement per hit)."""
+    memo = _QUERY_MEMO.get()
+    if memo is not None:
+        memo.setdefault("rows", {}).update(
+            {eid: (row[1], row[2], row[3], row[5]) for eid, row in rows.items()})
+
+
+def _remembered_row(episode_id: str) -> tuple[Any, Any, Any, Any] | None:
+    memo = _QUERY_MEMO.get()
+    return ((memo or {}).get("rows") or {}).get(episode_id)
+
+
+def _memory_cfg() -> dict[str, Any]:
+    """The memory config (``memory.config.read_memory_cfg``), read once per
+    recall (C4: five reads per recall, about a millisecond each)."""
+    from kazma_core.memory import config
+
+    memo = _QUERY_MEMO.get()
+    if memo is None:
+        return config.read_memory_cfg() or {}
+    if "cfg" not in memo:
+        memo["cfg"] = config.read_memory_cfg() or {}
+    return memo["cfg"]
 #: How long a recall waits for the question's embedding (``memory.v2.
 #: recall_deadline_s``). Past it, recall answers from keywords and says so.
 _DEFAULT_DEADLINE_S = 5.0
@@ -272,6 +303,23 @@ def _recall_deadline_s() -> float:
     return min(60.0, max(0.5, value))
 
 
+def _normalised_once(fn: Callable[..., RecallResult]) -> Callable[..., RecallResult]:
+    """*fn* with every text and word it reads normalised once
+    (``query_terms.normalised_once``, C4): the evidence ranking of each lane,
+    the fact lane and the block's cut read the same candidates, and each
+    worked their words out again."""
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> RecallResult:
+        from kazma_core.memory.query_terms import normalised_once
+
+        with normalised_once():
+            return fn(*args, **kwargs)
+
+    return run
+
+
+@_normalised_once
 def recall(
     query: str,
     *,
@@ -661,7 +709,7 @@ def _fact_dates(conn: sqlite3.Connection, ids: list[str], tenant_id: str) -> dic
         f"prev.source_session, prev.source_turn, cur.metadata_json, cur.extraction_method FROM beliefs cur "
         f"LEFT JOIN beliefs prev ON prev.id = cur.supersedes_id AND prev.tenant_id = cur.tenant_id "
         f"AND COALESCE(prev.object, '') != '' "
-        f"WHERE cur.tenant_id = ? AND cur.id IN ({marks})",
+        f"WHERE +cur.tenant_id = ? AND cur.id IN ({marks})",
         (tenant_id, *ids)).fetchall()
     return {str(r[0]): (*r[1:7], (r[7], r[8]), (r[9], r[10]), r[11], r[12]) for r in rows}
 
@@ -1106,10 +1154,8 @@ def _recall(
     do_explain = explain
     if do_explain is None:
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             do_explain = bool(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("explain_recall", False)
+                (_memory_cfg().get("v2") or {}).get("explain_recall", False)
             )
         except Exception:
             do_explain = False
@@ -1246,10 +1292,8 @@ def _recall_postgres_primary(
     do_explain = bool(explain)
     if explain is None:
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             do_explain = bool(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("explain_recall", False)
+                (_memory_cfg().get("v2") or {}).get("explain_recall", False)
             )
         except Exception:
             do_explain = False
@@ -1777,7 +1821,7 @@ def _add_local_methods(hits: list[RecallHit], *, tenant_id: str) -> None:
             return
         marks = ",".join("?" for _ in want)
         methods = {str(r[0]): r[1] for r in conn.execute(
-            f"SELECT id, extraction_method FROM beliefs WHERE tenant_id = ? AND id IN ({marks})",
+            f"SELECT id, extraction_method FROM beliefs WHERE +tenant_id = ? AND id IN ({marks})",
             (tenant_id, *want))}
     except sqlite3.Error:
         logger.warning("[recall] could not read who stated the shared store's facts", exc_info=True)
@@ -2365,7 +2409,7 @@ def _belief_history(conn: sqlite3.Connection, tenant_id: str, ids: list[str]) ->
         rows = conn.execute(
             f"""WITH RECURSIVE chain(id, depth) AS (
                     SELECT supersedes_id, 1 FROM beliefs
-                     WHERE tenant_id = ? AND id IN ({marks}) AND supersedes_id IS NOT NULL
+                     WHERE +tenant_id = ? AND id IN ({marks}) AND supersedes_id IS NOT NULL
                     UNION
                     SELECT b.supersedes_id, c.depth + 1 FROM beliefs b JOIN chain c ON b.id = c.id
                      WHERE b.tenant_id = ? AND b.supersedes_id IS NOT NULL AND c.depth < ?
@@ -2804,10 +2848,8 @@ def _recall_episodes(
     if session_id:
         boost = 0.35
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             boost = float(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("session_boost", 0.35)
+                (_memory_cfg().get("v2") or {}).get("session_boost", 0.35)
             )
         except Exception:
             pass
@@ -2824,8 +2866,9 @@ def _recall_episodes(
     # question asked in five sessions took all five slots.
     out: list[RecallHit] = []
     listing = _LISTING.get()
+    held = _display_rows(conn, [h.id for h in fused])
     for hit in fused:
-        text, shown = _episode_texts(conn, hit.id, compact=listing)
+        text, shown = _episode_texts(held.get(hit.id), compact=listing)
         if text:
             meta = dict(hit.metadata or {})
             meta.update(shown)
@@ -2966,18 +3009,26 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             )
         }
         shown = set(ids)
+        # Every hit's turns around it in one statement (C4: one per hit).
+        wanted = [(lead[0], lead[1]) for hit in hits if (lead := leads.get(hit.id)) is not None and lead[0]]
+        around: dict[str, dict[int, Any]] = {}
+        if wanted:
+            spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in wanted)
+            for r in conn.execute(
+                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id "  # nosec B608 - '?' placeholders only
+                f"FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
+                "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
+                (*(p for session, turn in wanted for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
+                 *RECALLABLE_TIERS, only, only),
+            ).fetchall():
+                around.setdefault(str(r[6]), {})[int(r[1])] = r
         for hit in hits:
             lead = leads.get(hit.id)
             if lead is None or not lead[0]:
                 continue
             session, turn, user_text = lead
-            rows = conn.execute(
-                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json FROM episodes "  # nosec B608 - '?' placeholders only
-                f"WHERE session_id = ? AND turn_number BETWEEN ? AND ? AND tier IN ({tiers}) "
-                "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
-                (session, turn - 1, turn + _FOLLOWERS_PER_TURN, *RECALLABLE_TIERS, only, only),
-            ).fetchall()
-            by_turn = {int(r[1]): r for r in rows}
+            by_turn = {t: r for t, r in (around.get(session) or {}).items()
+                       if turn - 1 <= t <= turn + _FOLLOWERS_PER_TURN}
             before = by_turn.get(turn - 1) if is_follow_up(user_text) else None
             after = []
             for step in range(1, _FOLLOWERS_PER_TURN + 1):
@@ -3576,7 +3627,7 @@ def _own_episodes(conn: sqlite3.Connection, tenant_id: str, hits: list[RecallHit
     own = {
         str(r[0])
         for r in conn.execute(
-            f"SELECT id FROM episodes WHERE tenant_id = ? AND id IN ({','.join('?' for _ in ids)})",  # nosec B608 - only '?' placeholders are joined; the ids are bound
+            f"SELECT id FROM episodes WHERE +tenant_id = ? AND id IN ({','.join('?' for _ in ids)})",  # nosec B608 - only '?' placeholders are joined; the ids are bound
             (tenant, *ids),
         )
     }
@@ -3616,6 +3667,7 @@ def _rank_episodes_by_evidence(
             ids,
         )
     }
+    _remember_rows(rows)
     _member_meaning(query, sims, {eid: row[5] for eid, row in rows.items()},
                     lambda own, qvec: _similarities(conn, own, qvec))
     by_meaning = {h.id for h in dense}
@@ -3679,9 +3731,7 @@ def _episode_passages(conn: sqlite3.Connection, query: str, tenant_id: str | Non
 
 def _summaries_enabled() -> bool:
     """``memory.v2.summaries_enabled``: off, no summary is written or recalled."""
-    from kazma_core.memory.config import read_memory_cfg
-
-    return bool(((read_memory_cfg() or {}).get("v2") or {}).get("summaries_enabled", True))
+    return bool((_memory_cfg().get("v2") or {}).get("summaries_enabled", True))
 
 
 def _cosines(qvec: list[float], rows: list[Any], model: str) -> dict[str, float]:
@@ -3962,10 +4012,8 @@ _ARCHIVED_WEIGHT_DEFAULT = 0.98
 def _archived_weight() -> float:
     """``memory.v2.archived_recall_weight`` (default 0.98), kept in 0.1-1.0."""
     try:
-        from kazma_core.memory.config import read_memory_cfg
-
         weight = float(
-            ((read_memory_cfg() or {}).get("v2") or {}).get(
+            (_memory_cfg().get("v2") or {}).get(
                 "archived_recall_weight", _ARCHIVED_WEIGHT_DEFAULT
             )
         )
@@ -4323,7 +4371,7 @@ def _hydrate_beliefs(
                       source_trust_weight, embedding, extraction_method, metadata_json
                FROM beliefs
                WHERE {BELIEF_ACTIVE_SQL}
-                 AND tenant_id = ? AND id IN ({placeholders})""",
+                 AND +tenant_id = ? AND id IN ({placeholders})""",
             (tenant_id, *ids),
         ).fetchall()
     except sqlite3.Error:
@@ -4378,9 +4426,7 @@ def _belief_graph_ppr(
         return {}
     alpha, max_iter, max_nodes, hop_radius = 0.15, 15, 200, 3
     try:
-        from kazma_core.memory.config import read_memory_cfg
-
-        v2 = (read_memory_cfg() or {}).get("v2") or {}
+        v2 = _memory_cfg().get("v2") or {}
         alpha = float(v2.get("ppr_alpha", 0.15))
         max_iter = int(v2.get("ppr_max_iter", 15))
         max_nodes = int(v2.get("ppr_max_nodes", 200))
@@ -4571,9 +4617,7 @@ def _bump_access(
     if writes_suppressed():
         logger.debug("[recall] access bump skipped inside %s", active_diagnostic())
         return
-    from kazma_core.memory.config import read_memory_cfg  # its readers swallow their own failures
-
-    if ((read_memory_cfg() or {}).get("v2") or {}).get("access_bump_enabled", True) is False:
+    if (_memory_cfg().get("v2") or {}).get("access_bump_enabled", True) is False:
         return
     now = time.time()
     with _pending_lock:
@@ -4617,13 +4661,20 @@ def flush_access_bumps(conn: sqlite3.Connection, *, busy_ms: int | None = None) 
             old_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
             conn.execute(f"PRAGMA busy_timeout = {int(busy_ms)}")
         for table in ("beliefs", "episodes"):
-            rows = [(n, last, rid) for (t, rid), (n, last) in batch.items() if t == table]
-            if rows:
-                conn.executemany(
-                    f"UPDATE {table} SET access_count = COALESCE(access_count, 0) + ?, "
-                    "last_accessed = MAX(COALESCE(last_accessed, 0), ?) WHERE id = ?",
-                    rows,
-                )
+            # One statement per count and time, never one per row (C4): a
+            # recall's bumps share both.
+            groups: dict[tuple[Any, Any], list[str]] = {}
+            for (t, rid), (n, last) in batch.items():
+                if t == table:
+                    groups.setdefault((n, last), []).append(rid)
+            for (n, last), ids in groups.items():
+                for start in range(0, len(ids), 500):
+                    part = ids[start:start + 500]
+                    conn.execute(
+                        f"UPDATE {table} SET access_count = COALESCE(access_count, 0) + ?, "  # nosec B608 - a table of a closed pair, '?' marks only
+                        f"last_accessed = MAX(COALESCE(last_accessed, 0), ?) WHERE id IN ({','.join('?' * len(part))})",
+                        (n, last, *part),
+                    )
         if began and conn.in_transaction:
             conn.commit()
         return len(batch)
@@ -4718,24 +4769,46 @@ def _dedup_gate(hits: list[RecallHit]) -> list[RecallHit]:
     return list(seen.values())
 
 
-def _episode_texts(conn: sqlite3.Connection, episode_id: str, *, compact: bool = False
+def _display_rows(conn: sqlite3.Connection, ids: list[str]) -> dict[str, tuple[Any, Any, Any, Any]]:
+    """Each of *ids*' (user, assistant, summary, metadata): the row the
+    ranking read in this recall, and the rest in one statement (C4: one
+    statement per hit). An id not there is gone; a read that fails leaves
+    the rest out, as each hit's own read did."""
+    held: dict[str, tuple[Any, Any, Any, Any]] = {}
+    missing: list[str] = []
+    for eid in dict.fromkeys(ids):
+        row = _remembered_row(eid)
+        if row is None:
+            missing.append(eid)
+        else:
+            held[eid] = row
+    for start in range(0, len(missing), 500):
+        part = missing[start:start + 500]
+        try:
+            for r in conn.execute(
+                "SELECT id, user_text, assistant_text, summary_text, metadata_json FROM episodes "  # nosec B608 - '?' marks only
+                f"WHERE id IN ({','.join('?' * len(part))})",
+                part,
+            ):
+                held[str(r[0])] = (r[1], r[2], r[3], r[4])
+        except sqlite3.Error:
+            logger.debug("[recall] a recalled turn could not be read", exc_info=True)
+    return held
+
+
+def _episode_texts(row: tuple[Any, Any, Any, Any] | None, *, compact: bool = False
                    ) -> tuple[str, dict[str, Any]]:
-    """An episode's (match text, display fields); empty when it is gone.
+    """An episode's (match text, display fields) from its row (user,
+    assistant, summary, metadata; :func:`_display_rows`); empty when it is
+    gone.
 
     Recall compares and de-duplicates by the first and shows the second
     (``memory/episode_text.py``).
     """
-    try:
-        row = conn.execute(
-            "SELECT user_text, assistant_text, summary_text, metadata_json FROM episodes WHERE id = ?",
-            (episode_id,),
-        ).fetchone()
-    except Exception:
+    if row is None:
         return "", {}
-    if not row:
-        return "", {}
-    sides = (row["user_text"], row["assistant_text"], row["summary_text"])
-    return match_text(*sides), _shown(*sides, metadata=row["metadata_json"], compact=compact)
+    sides = row[:3]
+    return match_text(*sides), _shown(*sides, metadata=row[3], compact=compact)
 
 
 # ── Formatting ────────────────────────────────────────────────────────────

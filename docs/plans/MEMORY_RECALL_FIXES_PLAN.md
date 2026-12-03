@@ -871,6 +871,60 @@ decision, for the main session; nothing more is built here.
 C4 comes before C5 because C5 adds gathered candidates. C5's time cost is
 then measured on the faster recall.
 
+**Built (3 Dec, no model).** Measured first, the cause was not where the plan
+put it. On Kazma's benchmark store a recall's distinct texts were 258 of its 263
+`content_terms` calls, so a memo of texts alone saved little. The cost was in
+each word: 16,000 `normalised_word` calls a recall, the same few thousand words
+over and over, each trying 15 Arabic article forms, an English word too. At
+10x, recall's own tenant check of its candidates read every row of the store,
+twice a recall.
+
+* (a) A recall runs inside `query_terms.normalised_once`: each distinct
+  text's content words and each distinct word's normal form are worked out
+  once, held for the recall alone and dropped when it ends. `normalised_word`
+  tries the article forms only on a word whose first letter can begin one.
+* (b) The display reads the rows the ranking read, plus one statement for
+  any it did not (it read each hit's row again). The turns around every hit
+  are one statement (one each). The access bumps are one `UPDATE ... IN`
+  per table and count (one per row). The memory config is read once (five
+  times). With no ANALYZE on the memory stores, SQLite read
+  `tenant_id = ? AND id IN (...)` through a tenant index from about ten
+  ids on: every row of the tenant. Recall's candidate check took 20 ms a
+  call at 10x, against 0.05 ms by the key. Every such read of an id-keyed
+  memory table now writes `+tenant_id = ?`, which gives the same rows (recall
+  5, and forget, the graph copy, history import, recall records and
+  roll-ups 7).
+* Nothing a recall returns moved. All 384 results of Kazma's store (both
+  sets), the speakers set and the small store were identical, before and
+  after, with each seeded fact id by its order. The gate keeps this: memo
+  on against memo off, on those stores and a scale store.
+
+**Measured (no model, two cores, below normal).** The real-vector fill
+takes 1.1 s an episode on this PC (the 10x took 7.5 hours on 29 Nov), so
+the scale bench's stores were filled with its stand-in embedder: the same
+17,230 turns and 672 facts at 10x, filled in 20 s. The parent and C4 were
+timed on copies of the same store, three rounds each, in both orders:
+
+| | 1x p50 | 1x p95 | 10x p50 | 10x p95 |
+|---|---|---|---|---|
+| Before (dca845247) | 0.042-0.043 s | 0.070 s | 0.147-0.148 s | 0.204 s |
+| After | 0.035-0.039 s | 0.056 s | 0.119 s | 0.155 s |
+
+These are recall without the question's real embedding, which takes about
+0.043 s (W8). The W8 real-vector 10x p50 of 0.182 s less the 0.028 s saved
+gives about 0.154 s, at the budget and not proven under it: no real 10x
+store was timed. The exact vector scan is now the largest part of a 10x
+recall (0.087 s of 0.156 s profiled), the evidence ranking 0.042 s, the
+keyword index 0.006 s. Per the stop rule, nothing more is built here: the
+vector index is the main session's decision.
+
+**Found, not changed.** On Kazma's store the weekly summaries cost 35 ms a
+recall in a pure-Python cosine (`_cosines`, 10 million multiplications for
+60 questions). numpy would be faster but could move a tie by rounding, so
+it waits for its own measurement. Of one recall's 208 statements, 151 ran
+inside the full-text index (segment reads of the prefix query), which an
+`optimize` or a prefix index would cut: a schema decision.
+
 ### C5. Finding 22: questions across conversations or over time see too few of them (M-L)
 
 **What it costs a person.** Questions like "How many ... have I ...", "what

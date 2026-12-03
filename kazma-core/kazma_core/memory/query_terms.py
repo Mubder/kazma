@@ -21,16 +21,18 @@ and the words a long memory is cut around (:func:`word_spans`) as well.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import functools
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from types import MappingProxyType
 
 from kazma_core.documents.arabic import fold_for_search
 
-__all__ = ["PREFIX_LEAVES", "asked_forms", "content_terms", "coverage", "mentions", "normalised_word", "search_terms",
-           "without_prefix", "word_term"]
+__all__ = ["PREFIX_LEAVES", "asked_forms", "content_terms", "coverage", "mentions", "normalised_once",
+           "normalised_word", "search_terms", "without_prefix", "word_term"]
 
 #: A word: letters and digits, hyphen-joined ("wi-fi", "zx4-91q") -- an
 #: underscore separates, as it does in the full-text index, so a slug like
@@ -81,16 +83,60 @@ _AR_ARTICLES = tuple(
 )
 
 
+#: The letters an Arabic article form begins with (:data:`_AR_ARTICLES`): a
+#: word that begins with none of them has none to take off.
+_AR_ARTICLE_FIRST = frozenset(article[0] for article in _AR_ARTICLES)
+
+#: What one recall has normalised (:func:`normalised_once`): each distinct
+#: text's content words and each distinct word's normal form, by what was
+#: asked. None outside such a block: every call works it out again.
+_NORMALISED: contextvars.ContextVar[dict[str, dict[object, object]] | None] = contextvars.ContextVar(
+    "kazma_normalised_once", default=None)
+
+
+@contextlib.contextmanager
+def normalised_once() -> Iterator[None]:
+    """Within the block, each distinct text's content words
+    (:func:`content_terms`) and each distinct word's normal form
+    (:func:`normalised_word`) are worked out once (C4 of the recall fixes
+    plan, 2026-12-03). At ten times the store one recall normalised 44,090
+    words, the same few thousand over and over, in every lane that reads a
+    candidate and again for the block's cut (finding 25). Held for the block
+    alone and dropped when it ends: nothing outlives a recall, a forgotten
+    memory's words included. Both are pure functions of what they are given,
+    so a result read from the memo is the one worked out
+    (``tests/test_recall_statement_count.py`` runs every benchmark store
+    with it and without it)."""
+    token = _NORMALISED.set({"words": {}, "texts": {}})
+    try:
+        yield
+    finally:
+        _NORMALISED.reset(token)
+
+
 def normalised_word(token: str) -> str:
     """*token* (folded) without a possessive, the Arabic article and what is
-    written before it, or a light English plural."""
+    written before it, or a light English plural. Once per word inside
+    :func:`normalised_once`."""
+    memo = _NORMALISED.get()
+    if memo is None:
+        return _normalised_word(token)
+    words = memo["words"]
+    held = words.get(token)
+    if held is None:
+        held = words[token] = _normalised_word(token)
+    return str(held)
+
+
+def _normalised_word(token: str) -> str:
     t = token.strip("-_")
     if t.endswith("'s"):
         t = t[:-2]
-    for article in _AR_ARTICLES:
-        if t.startswith(article) and len(t) - len(article) >= 3:
-            t = t[len(article):]  # "القهوة" and "والقهوة" are "قهوة"
-            break
+    if t and t[0] in _AR_ARTICLE_FIRST:  # only an Arabic word can begin with an article form
+        for article in _AR_ARTICLES:
+            if t.startswith(article) and len(t) - len(article) >= 3:
+                t = t[len(article):]  # "القهوة" and "والقهوة" are "قهوة"
+                break
     if t.isascii() and len(t) > 3 and t.endswith("s") and not t.endswith(("ss", "us", "is")):
         t = t[:-1]  # a light plural: "vaccines" is "vaccine"
     return t
@@ -102,7 +148,20 @@ def content_terms(text: str, *, digits: bool = False) -> list[str]:
     *digits*: keep a number of one digit too ("week 4", "room 7"): among
     near-identical memories it is the word that tells them apart (recall's
     evidence ranking, part F). Off for every other reader: a lone digit is
-    noise to a keyword index and a summary's grouping."""
+    noise to a keyword index and a summary's grouping. Once per text inside
+    :func:`normalised_once`."""
+    memo = _NORMALISED.get()
+    if memo is None:
+        return _content_terms(text, digits)
+    texts = memo["texts"]
+    key = (text, digits)
+    held = texts.get(key)
+    if held is None:
+        held = texts[key] = tuple(_content_terms(text, digits))
+    return list(held)  # type: ignore[arg-type]
+
+
+def _content_terms(text: str, digits: bool) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw in _TOKEN.findall(fold_for_search(text or "")):

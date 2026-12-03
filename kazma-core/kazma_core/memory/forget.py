@@ -2066,7 +2066,7 @@ def notes_for_forgotten_facts(belief_ids: list[str], *, tenant_id: str,
         rows = conn.execute(
             f"SELECT id, subject, predicate, object, source_session, source_turn, "
             f"json_extract(metadata_json, '$.said_by') AS said_by FROM beliefs "
-            f"WHERE tenant_id = ? AND id IN ({marks})",
+            f"WHERE +tenant_id = ? AND id IN ({marks})",
             (tenant_id, *belief_ids),
         ).fetchall()
         for row in rows:
