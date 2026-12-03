@@ -4420,7 +4420,7 @@
    *  holds references only, and /api/pending-approvals renders them for
    *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
    *  render_examples), with the receipt the approve route asks of a
-   *  forget: the server drew these forms for this session
+   *  forget: the server delivered these forms to this session
    *  (kazma_ui/forget_receipt.py). Approve waits for it; without one the
    *  card says so and offers Deny alone. Nothing is kept: a card shown
    *  again asks again. */
@@ -5655,7 +5655,7 @@
   function _payloadFromGate(g) {
     g = g || {};
     var p = (g.payload && typeof g.payload === 'object') ? g.payload : {};
-    return {
+    var out = {
       thread_id: p.thread_id || _serverThreadId || chatSessionId || '',
       kind: p.kind || g.kind || 'security',
       tool: p.tool || g.tool || 'unknown',
@@ -5668,6 +5668,14 @@
       items: p.items || null,
       approval_deadline: g.approval_deadline || p.approval_deadline || 0,
     };
+    // A card's notes and their language: a forget by text's forms above
+    // all. A card built again from the server's view (after a refused
+    // receipt, a reload) drew none of them, fetched no receipt and offered
+    // an Approve that could only be refused (the recheck's Medium).
+    var notes = Array.isArray(p.card_notes) ? p.card_notes : (Array.isArray(g.card_notes) ? g.card_notes : null);
+    if (notes) out.card_notes = notes;
+    if (p.card_lang || g.card_lang) out.card_lang = String(p.card_lang || g.card_lang);
+    return out;
   }
 
   function _payloadFromView(v) {
@@ -6531,7 +6539,7 @@
         interrupt_id: data.interrupt_id || '',
       };
       // A forget by text's card listed every form it forgets above: the
-      // receipt the server gave where it drew them (the route refuses a
+      // receipt the server gave where it delivered them (the route refuses a
       // forget without one).
       if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
 
@@ -6592,16 +6600,30 @@
           return;
         }
         if (res.status === 409 && res.body && res.body.reason === 'forget_not_shown') {
-          // A forget by text refused because its forms were not shown here:
-          // nothing was decided, and the card is still waiting. Say why (the
-          // server's words, in the card's language), never "already resolved".
+          // A forget by text refused because this session holds no receipt
+          // of its forms (a stale one too: a restart makes a new key).
+          // Nothing was decided and the gate still waits for its asker. Say
+          // why (the server's words, in the card's language) -- and stop
+          // here: the generic 409 path below stamped the card "error"
+          // (rank 3, which the server's "pending" can never undo) and left
+          // the turn streaming while it is paused (section 59, the recheck's
+          // Medium).
+          var notShown = String(res.body.error || ti('hitl_note_forget_unread',
+            "The forms' examples could not be read, so this card cannot be approved here: " +
+            'deny it, or open this chat again.'));
           try {
-            if (typeof window.showToast === 'function') {
-              window.showToast(String(res.body.error || ti('hitl_note_forget_unread',
-                "The forms' examples could not be read, so this card cannot be approved here: " +
-                'deny it, or open this chat again.')), 'warning', 8000);
-            }
+            if (typeof window.showToast === 'function') window.showToast(notShown, 'warning', 8000);
           } catch (eForget) { /* the notice must never break the card */ }
+          logProgress({ kind: 'status', title: notShown, state: 'done' });
+          // The turn is paused again (the click began a resume), and the
+          // card the click froze is rebuilt from the server's pending view
+          // merged above (_applyApproveView): live buttons, its examples and
+          // a new receipt (_hitlFillForgetExamples), Approve once it holds
+          // one. Without a view in the answer, the reconciler's /status does
+          // the same.
+          pauseForApproval(data);
+          _rerenderHitlDocs();
+          return;
         }
         if (res.status === 409) {
           var running409 = !!(res.body && (res.body.running

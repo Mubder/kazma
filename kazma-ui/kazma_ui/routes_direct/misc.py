@@ -138,10 +138,12 @@ def _with_forget_examples(items: list[Any], session: str = "") -> list[Any]:
     (``forget_by_text.render_examples``), in the card's own space and for
     its asker alone: the card holds references only, so the approval record
     and the checkpoint keep no memory's words. A note that cannot be read
-    keeps its forms and counts. Where the forms are drawn, the card carries
-    a receipt for *session* (``kazma_ui.forget_receipt``): the approve route
-    takes a forget's fingerprints from it alone, and no item carries them.
-    Blocking (the memory database)."""
+    keeps its forms and counts. Where every forget note's forms and examples
+    are delivered, the card carries a receipt for *session*
+    (``kazma_ui.forget_receipt``): the approve route takes a forget's
+    fingerprints from it alone, and no item carries them. A note whose
+    examples could not be read gets none: its card was not delivered whole
+    (the recheck's Low). Blocking (the memory database)."""
     from kazma_core.memory.forget_by_text import render_examples
     from kazma_core.safety.card_notes import is_forget_note
 
@@ -157,14 +159,17 @@ def _with_forget_examples(items: list[Any], session: str = "") -> list[Any]:
             continue
         space = _forget_examples_shown_to(item)
         shown = []
+        unread = space is None
         for note in notes:
             if space is not None and is_forget_note(note):
                 try:
                     note = {**note, "examples": render_examples(note, tenant_id=space)}
                 except (OSError, RuntimeError, ValueError, sqlite3.Error):
-                    logger.warning("[HITL] a forget by text's examples could not be read", exc_info=True)
+                    unread = True
+                    logger.warning("[HITL] a forget by text's examples could not be read: no receipt",
+                                   exc_info=True)
             shown.append(note)
-        receipt = issue_receipt(str(item.get("thread_id") or ""), shown, session) if space is not None else ""
+        receipt = "" if unread else issue_receipt(str(item.get("thread_id") or ""), shown, session)
         out.append({**item, "card_notes": shown, **({"forget_receipt": receipt} if receipt else {})})
     return out
 
@@ -988,7 +993,7 @@ def register_misc_routes(self: Any) -> None:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
 
             # A forget by text runs only from a surface that showed every form
-            # it forgets: the receipt the pending list issued where it drew
+            # it forgets: the receipt the pending list issued where it delivered
             # them, for this chat, these calls and this session
             # (kazma_ui.forget_receipt) -- never fingerprints a client names.
             # The approvals panel draws no forms; anything else is refused

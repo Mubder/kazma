@@ -112,7 +112,11 @@ def _reports_shown(value: ast.AST, assigned: dict[str, list[ast.AST]], depth: in
         name = getattr(value.func, "id", getattr(value.func, "attr", ""))
         if name in _SHOWN_BY:
             return True
-        return (name == "get" and bool(value.args) and isinstance(value.args[0], ast.Constant)
+        # A decision's own word for what its surface showed (kazma ask, ACP):
+        # never a request body's, which a client writes (the recheck's Low).
+        return (name == "get" and getattr(value.func, "value", None) is not None
+                and isinstance(value.func.value, ast.Name) and value.func.value.id == "decision"
+                and bool(value.args) and isinstance(value.args[0], ast.Constant)
                 and value.args[0].value == "forget_shown")
     if isinstance(value, ast.Name) and depth < 3:
         given = assigned.get(value.id) or []
@@ -196,9 +200,14 @@ def test_negative_control_a_resume_site_that_approves_unseen_is_found():
     "shown_forget=pending['forget_fp'])\n",
     "def approve(pending, ok):\n    return build_resume_command(pending, approved=True, "
     "shown_forget=forget_fingerprints(pending) if ok else None)\n",
+    # What a client wrote in the body is not what a surface showed.
+    "def approve(pending, body):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=body.get('forget_shown'))\n",
+    "def approve(pending, request):\n    seen = request.json().get('forget_shown')\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=seen)\n",
 ])
 def test_negative_control_a_site_passing_fingerprints_it_never_showed_is_found(planted):
-    assert _resume_sites(planted) == [(3 if "fp = " in planted else 2,
+    assert _resume_sites(planted) == [(3 if ("fp = " in planted or "seen = " in planted) else 2,
                                        "passes a shown_forget no surface reported showing")]
 
 
@@ -482,3 +491,93 @@ def test_the_approve_route_resumes_a_forget_only_with_its_receipt(mem):
                 break
             asyncio.run(asyncio.sleep(0.01))
         assert world.resumed == [True]
+
+
+
+def test_no_receipt_for_a_card_whose_examples_could_not_be_read(mem, monkeypatch):
+    """A receipt says the card was delivered whole: a note whose examples
+    could not be read gets none, and its approval is refused (the recheck's
+    Low). The card read whole gets one: the control."""
+    import sqlite3
+
+    from kazma_core.memory import forget_by_text
+
+    from kazma_ui.routes_direct.misc import _with_forget_examples
+
+    card = {k: v for k, v in _card(mem).items() if k != "forget_fp"}
+    card.update(thread_id="t1", interrupt_id="i1")
+    [whole] = _with_forget_examples([card], "s1")
+    assert whole.get("forget_receipt")
+
+    def unreadable(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(forget_by_text, "render_examples", unreadable)
+    [broken] = _with_forget_examples([card], "s1")
+    assert "forget_receipt" not in broken and broken["card_notes"]
+
+
+# -- every surface that carries a card carries its notes ------------------------
+#
+# The chat's live frame copied a fixed set of the interrupt's fields and
+# dropped the card's notes: a forget card drew no form in the web chat, its
+# Approve went without a receipt, and it could only be refused (the recheck,
+# 2026-12-03). Every builder now carries ``card_notes.card_fields``.
+
+
+def test_the_checkpoint_fallback_carries_the_cards_notes(mem):
+    """``hitl_approval``'s reading of an interrupt (the pending list when the
+    registry is off): the notes, their language, with the card."""
+    from kazma_ui.hitl_approval import _extract_interrupt_info
+
+    card = {**_card(mem), "type": "hitl_approval", "tool": "memory_forget_mentions", "args": {"text": "Omar"}}
+    task = SimpleNamespace(interrupts=[SimpleNamespace(id="i1", value=card)])
+    info = _extract_interrupt_info(task)
+    assert info["card_notes"] == card["card_notes"] and info["card_lang"] == "en"
+    untagged = {k: v for k, v in card.items() if k != "type"}
+    assert _extract_interrupt_info(SimpleNamespace(interrupts=[SimpleNamespace(id="i1", value=untagged)]))[
+        "card_notes"] == card["card_notes"]
+
+
+def test_card_fields_carry_only_what_a_card_shows():
+    from kazma_core.safety.card_notes import card_fields
+
+    assert card_fields({"card_notes": [{"code": "outside_memory"}, "x"], "card_lang": "ar", "jail_note": "j",
+                        "forget_fp": {"c1": "fp:x"}, "tool": "t"}) == {
+        "card_notes": [{"code": "outside_memory"}], "card_lang": "ar", "jail_note": "j"}
+    assert card_fields(None) == {} and card_fields({"tool": "t"}) == {}
+
+
+def _builders_without_notes(source: str) -> list[str]:
+    """Functions of *source* that build a card for a surface (they name who
+    answers it, ``card_who``) and do not carry its notes (``card_fields``)."""
+    out = []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        called = {getattr(n.func, "id", getattr(n.func, "attr", "")) for n in ast.walk(fn) if isinstance(n, ast.Call)}
+        inner = {id(n) for g in ast.walk(fn) if g is not fn and isinstance(g, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 for n in ast.walk(g)}
+        own = {getattr(n.func, "id", getattr(n.func, "attr", "")) for n in ast.walk(fn)
+               if isinstance(n, ast.Call) and id(n) not in inner}
+        if "card_who" in own and "card_fields" not in called:
+            out.append(fn.name)
+    return out
+
+
+def test_every_surface_that_carries_a_card_carries_its_notes():
+    sources = _product_sources()
+    found = {rel: bad for rel, src in sources.items()
+             if "card_who(" in src and not rel.endswith("hitl_answerers.py") and (bad := _builders_without_notes(src))}
+    assert {rel for rel, src in sources.items() if "card_who(" in src} >= {
+        "kazma-ui/kazma_ui/sse_chat/_streaming.py", "kazma-ui/kazma_ui/hitl_approval.py"}
+    assert found == {}, found
+    bridge = sources["kazma-ui/kazma_ui/hitl_gate_bridge.py"]
+    assert "**card_fields(payload)" in bridge.split("def gate_row_to_pending_item", 1)[1].split("\ndef ", 1)[0]
+
+
+def test_negative_control_a_builder_that_drops_the_notes_is_found():
+    planted = ("def frame(payload):\n    out = {'tool': payload.get('tool')}\n    out.update(card_who(payload))\n"
+               "    return out\n"
+               "def kept(payload):\n    return {**card_who(payload), **card_fields(payload)}\n")
+    assert _builders_without_notes(planted) == ["frame"]

@@ -1,13 +1,13 @@
-"""A forget by text's receipt: the server drew this card's forms for this session.
+"""A forget by text's receipt: the server delivered this card's forms to this session.
 
 The approve route took a forget's fingerprints from the request body
 (``forget_fp``) as the proof that its forms were shown, and every pending item
 carried them: any signed-in client of the asker could copy them from
-``GET /api/pending-approvals`` and approve a forget whose forms it never drew.
+``GET /api/pending-approvals`` and approve a forget whose forms were never shown.
 The check proved the card was not stale, not that its forms were seen (the
 recall fixes' high review, 2026-12-03, M1).
 
-Now the pending list issues a receipt where it renders a forget card's forms
+Now the pending list issues a receipt where it delivers a forget card's forms
 and their examples (``routes_direct.misc._with_forget_examples``): an HMAC,
 under a key this process makes and never writes, of the chat, the card's
 calls with their fingerprints (a call id names the interrupt's call), and
@@ -16,7 +16,10 @@ item carries no fingerprint. ``/api/approve`` takes the fingerprints only
 from a receipt that matches the live card, the chat and the session
 approving (:func:`shown_by_receipt`); anything else is refused before
 anything is claimed (``card_notes.forget_not_shown``). A restart makes a new
-key: a card shown again is given a new receipt.
+key: a card shown again is given a new receipt. The receipt proves the forms
+were delivered to this session, not that a person read them: the surfaces
+that hold one draw every form before Approve (the chat card, the terminal
+UI), and the approvals panel offers none.
 """
 
 from __future__ import annotations

@@ -1440,6 +1440,12 @@ async def _stream_langgraph_events(
                                 from kazma_ui.hitl_answerers import card_who
 
                                 _hitl_payload_saved.update(card_who(payload))
+                                # Its notes, their language and the jail
+                                # note: a forget card drew no form here, and
+                                # its approval could only be refused.
+                                from kazma_core.safety.card_notes import card_fields
+
+                                _hitl_payload_saved.update(card_fields(payload))
                                 try:
                                     from kazma_core.safety.hitl import (
                                         approval_deadline_from,

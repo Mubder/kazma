@@ -32,8 +32,8 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["NOTE_TEXT", "card_language", "forget_card_fits", "forget_fingerprints", "forget_not_shown",
-           "forget_note_fingerprints", "forget_shown", "is_forget_note", "note_lines"]
+__all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "forget_fingerprints",
+           "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note", "note_lines"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
 NOTE_TEXT: dict[str, dict[str, str]] = {
@@ -165,6 +165,27 @@ def _budgets(lang: str) -> list[tuple[str, int]]:
     if lang in ("ar", "en"):
         return [(lang, _FORGET_BUDGET)]
     return [("ar", _FORGET_BUDGET // 2), ("en", _FORGET_BUDGET // 2)]
+
+
+def card_fields(card: Any) -> dict[str, Any]:
+    """What every surface that carries an approval card carries of it beside
+    its tool and arguments: its notes (a forget by text's forms above all),
+    their language and the jail note -- the live chat frame, the pending list
+    and its checkpoint fallback alike. The chat's live frame copied a fixed
+    set of fields and dropped them: a forget card drew no form there, and its
+    approval could only be refused (the recall fixes' recheck, 2026-12-03).
+    {} for what is not a card."""
+    if not isinstance(card, dict):
+        return {}
+    out: dict[str, Any] = {}
+    notes = [n for n in card.get("card_notes") or () if isinstance(n, dict)]
+    if notes:
+        out["card_notes"] = notes
+    if card.get("card_lang"):
+        out["card_lang"] = str(card["card_lang"])
+    if isinstance(card.get("jail_note"), str) and card["jail_note"]:
+        out["jail_note"] = card["jail_note"]
+    return out
 
 
 def is_forget_note(note: Any) -> bool:

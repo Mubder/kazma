@@ -164,13 +164,26 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     call draws it (`card_notes.forget_note_fingerprints`; the high review's
     L4). On the web no client names a fingerprint (the high review, M1: any
     signed-in client of the asker copied them from the pending list and
-    approved): the pending list issues a receipt where it renders the forms
+    approved): the pending list issues a receipt where it delivers the forms
     and examples (`kazma_ui.forget_receipt`: an HMAC, under a key the
     process never writes, of the chat, the card's calls and fingerprints and
     a digest of the session's credential), no pending item carries a
     fingerprint, and `/api/approve` takes them from a receipt that matches
-    the live card, the chat and the session alone (`shown_by_receipt`). The
-    chat card's Approve waits for the receipt; the approvals panel draws no
+    the live card, the chat and the session alone (`shown_by_receipt`). A
+    receipt proves the forms were delivered to that session, not that a
+    person read them; a card whose examples could not be read gets none.
+    The chat card's Approve waits for the receipt; refused (a stale one too:
+    a restart makes a new key), the card stays pending, is rebuilt with a new
+    receipt and the turn is paused again -- never stamped "error", which the
+    server's "pending" cannot undo (the recheck's Medium). Every surface that
+    carries a card carries its notes, their language and the jail note
+    (`card_notes.card_fields`: the live chat frame, the pending list and its
+    checkpoint fallback; the page's `_payloadFromGate` for a card built again
+    from the server's view): the live frame copied a fixed set of fields, so
+    a forget card drew no form in the web chat and every approval of it was
+    refused (found by `tests/e2e/test_forget_card_stale_receipt.py`; gate:
+    every builder that names who answers a card, `card_who`, carries
+    `card_fields`). The approvals panel draws no
     forms, offers Deny alone on a forget card and says to answer it in the
     chat, and a refused forget is said, never read as answered (L3). Gate:
     `tests/test_forget_card_every_surface.py` (every resume site read from

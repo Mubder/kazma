@@ -1407,7 +1407,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
         "en": "Examples of each form are on this card in Kazma's web chat.",
     },
-    # A forget card whose examples (and the receipt that they were drawn)
+    # A forget card whose examples (and the receipt that they were delivered)
     # could not be read: it cannot be approved here (kazma_ui.forget_receipt).
     "chat.hitl_note_forget_unread": {
         "ar": "تعذّرت قراءة أمثلة الصيغ، فلا يمكن الموافقة على هذه البطاقة هنا: ارفضها، أو افتح هذه المحادثة من جديد.",

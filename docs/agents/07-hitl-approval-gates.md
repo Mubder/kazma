@@ -143,7 +143,7 @@ the admin, since it shows what the asker's memories say
 `tests/test_forget_mentions_always_asks.py` (the old list as control).
 Its card is approved only where its forms were shown: every surface renders
 the card's notes and says what it showed -- on the web, the receipt the
-pending list issued where it drew them (`kazma_ui.forget_receipt`), never
+pending list issued where it delivered them (`kazma_ui.forget_receipt`), never
 fingerprints a client names -- and the approve route and the ask resume
 refuse one that did not; the approvals panel offers Deny alone (§15 I;
 `tests/test_forget_card_every_surface.py`).

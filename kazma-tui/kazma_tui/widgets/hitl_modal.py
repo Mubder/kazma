@@ -18,7 +18,7 @@ __all__ = ["HitlApprovalScreen"]
 def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
     """A pending card's notes worded in its language (``safety.card_notes``),
     and, when the modal shows a forget by text's every chosen form, the
-    receipt the pending list issued where it rendered them
+    receipt the pending list issued where it delivered them
     (``kazma_ui.forget_receipt``): "" otherwise -- the server refuses an
     approval of a forget with no receipt (``card_notes.forget_not_shown``)."""
     from kazma_core.safety.card_notes import forget_card_fits, note_lines

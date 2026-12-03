@@ -205,7 +205,7 @@
         );
       }
 
-      // A forget by text is approved only where its every form is drawn
+      // A forget by text is approved only where its every form is delivered and shown
       // (the chat card, which sends the server's receipt): this panel draws none,
       // so it offers Deny and says where to answer (the high review's L3).
       var forgetCard = Array.isArray(item.card_notes) && item.card_notes.some(function (n) {
