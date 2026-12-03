@@ -984,6 +984,26 @@ def register_misc_routes(self: Any) -> None:
             if _not_yours:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
 
+            # A forget by text runs only from a surface that showed every form
+            # it forgets: the client sends back the fingerprints it rendered
+            # (``forget_fp``). The approvals panel shows no forms, and a client
+            # that sends none is refused here, before anything is claimed (the
+            # recall fixes' xhigh recheck).
+            from kazma_core.safety.card_notes import forget_not_shown
+
+            _shown_forget = body.get("forget_fp") if isinstance(body.get("forget_fp"), dict) else None
+            _forget_refused = forget_not_shown(_live_payload, _shown_forget) if approved else ""
+            if _forget_refused:
+                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s); "
+                               "nothing approved", thread_id)
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "error": _forget_refused,
+                         "reason": "forget_not_shown", "running": False, "hitl_state": "pending"},
+                        thread_id, _body_interrupt_id(body), state_hint="pending"),
+                    status_code=409,
+                )
+
             # An always-ask tool (X writes) takes a one-time approval only. A
             # "allow for this chat" (or YOLO) answer approved THIS call and
             # stored a grant that can never apply: live 2026-10-16 a click on
@@ -1133,6 +1153,7 @@ def register_misc_routes(self: Any) -> None:
                 reason=body.get("reason", ""),
                 approved_ids=body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 interrupt_id=_live_iid,
+                shown_forget=_shown_forget,
             )
             if resume_cmd is None:
                 # No gate-less fallback: a resume that names no interrupt is

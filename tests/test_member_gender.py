@@ -50,12 +50,49 @@ def test_the_gender_said_when_a_person_is_added_is_kept_on_their_account(garden)
 
 
 def test_a_gender_that_is_none_of_them_is_refused_before_anything_is_written(garden):
+    """A refusal of the change, 400 -- never an identity error a route
+    answers with 500 (the recall fixes' recheck)."""
     omar = _person("omar")
-    with pytest.raises(identity.IdentityError):
+    with pytest.raises(people.PeopleRefused) as refused:
         people.add_member(garden["id"], omar["id"], by=OWNER_ACCOUNT_ID, gender="x")
+    assert (refused.value.code, refused.value.status) == ("bad_gender", 400)
     assert not identity.is_member(omar["id"], garden["id"])
     with pytest.raises(identity.IdentityError):
         identity.set_gender(omar["id"], "woman")
+
+
+def test_the_admin_sets_and_corrects_a_persons_gender_on_the_people_page(garden):
+    """Set later or corrected (the People page, admin only), and shown there."""
+    noura = _person("noura")
+    assert people.set_person_gender(noura["id"], "f", by=OWNER_ACCOUNT_ID) == "f"
+    assert _record(noura["id"])["gender"] == "f"
+    listed = {p["id"]: p for p in people.list_people()}
+    assert listed[noura["id"]]["gender"] == "f"
+    assert people.set_person_gender(noura["id"], "", by=OWNER_ACCOUNT_ID) == ""
+    assert "gender" not in _record(noura["id"]) and {p["id"]: p for p in people.list_people()}[noura["id"]]["gender"] == ""
+    with pytest.raises(people.PeopleRefused) as refused:
+        people.set_person_gender(noura["id"], "x", by=OWNER_ACCOUNT_ID)
+    assert refused.value.status == 400
+    with pytest.raises(people.PeopleRefused) as not_admin:
+        people.set_person_gender(noura["id"], "m", by=noura["id"])
+    assert not_admin.value.status == 403 and "gender" not in _record(noura["id"])
+
+
+def test_the_people_page_sets_the_gender_through_its_route():
+    """The page's select (EN and AR words) calls the admin route."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    page = (root / "kazma-ui/kazma_ui/templates/settings.html").read_text(encoding="utf-8")
+    script = (root / "kazma-ui/kazma_ui/static/js/settings_ops.js").read_text(encoding="utf-8")
+    api = (root / "kazma-ui/kazma_ui/people_api.py").read_text(encoding="utf-8")
+    assert 'id="people-gender"' in page and "setPersonGender(p, $event.target.value)" in page
+    assert "'/gender'" in script and '@router.put("/api/people/{account_id}/gender")' in api
+    from kazma_ui.i18n.catalog import merged
+
+    words = merged()
+    for key in ("settings.people_gender_title", "settings.people_gender_of", "settings.people_gender_saved"):
+        assert words[key]["en"] and words[key]["ar"], key
 
 
 def test_adding_a_person_to_another_space_without_saying_keeps_what_was_said(garden):

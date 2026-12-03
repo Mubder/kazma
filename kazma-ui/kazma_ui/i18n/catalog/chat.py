@@ -1320,12 +1320,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This repository sets programs git runs for this command: {items}",
     },
     "chat.hitl_note_forget_mentions_forms": {
-        "ar": "ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
-        "en": "What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
+        "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
+        "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
     },
     "chat.hitl_note_forget_mentions_none": {
-        "ar": "لن يُنسى شيء الآن.",
-        "en": "Nothing would be forgotten now.",
+        "ar": "نسيان كل ما يذكر “{text}”. لن يُنسى شيء الآن.",
+        "en": "Forget everything that mentions “{text}”. Nothing would be forgotten now.",
+    },
+    "chat.hitl_note_forget_not_shown": {
+        "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
+        "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
     },
     "chat.hitl_note_forget_form_chosen": {
         "ar": "✓ {form} — {count}، {kind}",

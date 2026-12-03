@@ -72,7 +72,9 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   - **The exact form alone by default** (`Form.default`): the words as
     written, marks and the stretch aside; a bare alef stands for a hamza
     alef, and two different hamza forms are two forms ("آمل", I hope, is a
-    spelling of "أمل"; `mention_match.same_letters`). Every
+    spelling of "أمل"; `mention_match.same_letters`); a needle typed with a
+    bare alef is the one hamza spelling memory holds, and when memory holds
+    two each is a form of its own (`forget_by_text._settle_alefs`). Every
     other form is listed with its kind (`mention_match.KINDS`): a prefix,
     the article added or dropped ("للعنود", "للكويت": the "ل" drops the
     alef), another spelling (ى/ي, the Persian ya "علی", ة/ه, Latin accents
@@ -82,8 +84,10 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     sentence in prose ("^Will": read as the class of case the rest of memory
     writes the word in, a form of its own only when memory writes both --
     `forget_by_text._settle_starts`), a handle or digits ("@omar_99",
-    "Omar2"), an id holding it among other words (keyed by a hash of the id,
-    `mention_match.id_key`, never the slug), the name in the
+    "Omar2"), an id holding it among other words (keyed by a hash of the id
+    salted with the space, `mention_match.id_key`, never the slug; a card
+    reads it by the needle's words alone, "omar_…", `Needle.label`), the name
+    in the
     other alphabet (the name table only: `name_alphabets.forget_spellings`,
     read with forget's own fold, never the search fold). Case separates
     forms only of a word of letters: "BLUE-HERON-42" is no word.
@@ -133,15 +137,32 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     `RefusedBeforeEffect` when it differs, then forgets by the ids found. A
     call with no approved card forgets nothing.
   - **A forgotten fact is not learned again from a kept turn**: each
-    forgotten fact's turn gets a keep-out (`memory_fact_keepouts`: chat key,
-    turn, a hash of its subject and name; under every key of its chat,
-    journaled, a fork inherits it), and `mutate_belief` asks it first
-    (`forget.fact_kept_out`). The turn itself stays when it holds the words
+    forgotten fact's turn gets a keep-out of the chosen forms that reached it
+    (`memory_fact_keepouts`: chat key, turn, the turn's question hash, and a
+    mark of each form -- an id's salted hash, or the number and hash of a
+    text form's words, `forget_by_text.form_mark`; under every key of its
+    chat, journaled, a fork inherits it). `mutate_belief` asks it first
+    (`forget.fact_kept_out`): any fact from that turn holding a chosen form,
+    in its subject, name or value, is not written; a turn number an undo
+    reused holds another question and is another turn. The turn itself stays when it holds the words
     in a form not chosen. **Never a row of the forget ledger**: every reader
     of that one takes a row for a forgotten turn, and the convergence
     emptied the kept turn's other facts (the xhigh review's High 1). Every
     reader of the ledger and of the keep-outs is declared in the gate, read
     from source.
+  - **Every approval surface shows the forms, or refuses** (the xhigh
+    recheck, 2026-12-03: the terminal UI, `kazma ask` and ACP approved a
+    forget card showing the word alone, and a batch card's arguments name
+    only the tools). The web chat, the chat apps, the terminal UI, `kazma
+    ask` and ACP render the card's notes (the header names the text;
+    `card_notes.forget_card_fits` on each) and say what they showed
+    (`card_notes.forget_shown`); the fingerprint reaches the resume only
+    from that (`commitment.resume` `shown_forget`), so the graph asks again
+    when it is missing; the approve route and the ask resume refuse an
+    approval that did not show it (`card_notes.forget_not_shown`), the
+    approvals panel's included. Gate: `tests/test_forget_card_every_surface.py`
+    (every resume site read from source passes what it showed or only
+    denies; a planted site as the control).
   - **A shared space** (N32): someone who does not own it forgets only
     their own messages and the facts filed under them or said by them; the
     card says so.

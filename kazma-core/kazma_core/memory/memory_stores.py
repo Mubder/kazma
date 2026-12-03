@@ -138,9 +138,10 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
     ),
     MemoryStore(
         "memory_fact_keepouts", "state", "no_turn_text", "ids_only",
-        forget="written by a forget by text: the facts it forgot from turns it kept, by chat key, turn and a "
-               "hash of each fact's subject and name, never text; mutate_belief asks it first "
-               "(forget.fact_kept_out). Never the forget ledger: a row there is a forgotten turn",
+        forget="written by a forget by text: for each turn it kept that taught a forgotten fact, the chosen "
+               "forms as marks (an id's salted hash, or the number and hash of a form's words) with the turn's "
+               "question hash, never text; mutate_belief asks it first (forget.fact_kept_out). Never the "
+               "forget ledger: a row there is a forgotten turn",
         export="", excluded="hashes: what the export's 'forgotten' section would show adds nothing to read",
         bound="one row per forgotten fact per chat key",
     ),

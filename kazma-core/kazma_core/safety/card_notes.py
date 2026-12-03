@@ -32,7 +32,8 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["NOTE_TEXT", "card_language", "forget_card_fits", "note_lines"]
+__all__ = ["NOTE_TEXT", "card_language", "forget_card_fits", "forget_fingerprints", "forget_not_shown",
+           "forget_shown", "note_lines"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
 NOTE_TEXT: dict[str, dict[str, str]] = {
@@ -49,12 +50,20 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
     },
     "forget_mentions_forms": {
-        "en": "What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
-        "ar": "ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
+        "en": "Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. "
+              "Every form of the words in memory (✓ forgotten, ○ kept):",
+        "ar": "نسيان كل ما يذكر \u201c{text}\u201d. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة "
+              "(✓ تُنسى، ○ تبقى):",
     },
     "forget_mentions_none": {
-        "en": "Nothing would be forgotten now.",
-        "ar": "لن يُنسى شيء الآن.",
+        "en": "Forget everything that mentions \u201c{text}\u201d. Nothing would be forgotten now.",
+        "ar": "نسيان كل ما يذكر \u201c{text}\u201d. لن يُنسى شيء الآن.",
+    },
+    "forget_not_shown": {
+        "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it "
+              "forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
+        "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، "
+              "تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
     },
     "forget_form_chosen": {"en": "✓ {form} — {count}, {kind}", "ar": "✓ {form} — {count}، {kind}"},
     "forget_form_kept": {"en": "○ {form} — {count}, {kind}", "ar": "○ {form} — {count}، {kind}"},
@@ -130,10 +139,18 @@ def _forms_of(note: dict[str, Any]) -> list[dict[str, Any]]:
     return [f for f in forms if isinstance(f, dict)] if isinstance(forms, list) else []
 
 
+def _form_text(form: dict[str, Any]) -> str:
+    """A form as a card names it: its key, and for a form found in a name or
+    id what the person can read of it first ("omar_… (#3f2a1b9c)")."""
+    key = str(form.get("form") or "")
+    shown = str(form.get("shown") or "")
+    return f"{shown} ({key})" if shown and shown != key else key
+
+
 def _form_line(form: dict[str, Any], lang: str) -> str:
     count = _number(form.get("count"))
     return NOTE_TEXT["forget_form_chosen" if form.get("chosen") else "forget_form_kept"][lang].format(
-        form=str(form.get("form") or ""), kind=_forget_kind(form, lang),
+        form=_form_text(form), kind=_forget_kind(form, lang),
         count=str(count) if count else NOTE_TEXT["forget_form_none_now"][lang])
 
 
@@ -148,6 +165,40 @@ def _budgets(lang: str) -> list[tuple[str, int]]:
     if lang in ("ar", "en"):
         return [(lang, _FORGET_BUDGET)]
     return [("ar", _FORGET_BUDGET // 2), ("en", _FORGET_BUDGET // 2)]
+
+
+def forget_fingerprints(card: Any) -> dict[str, str]:
+    """The fingerprints a card's forgets by text carry, by call
+    (``forget_fp``; ``memory.forget_by_text.fingerprint``): {} for any other
+    card."""
+    shown = card.get("forget_fp") if isinstance(card, dict) else None
+    return {str(k): str(v) for k, v in shown.items() if v} if isinstance(shown, dict) else {}
+
+
+def forget_not_shown(card: Any, shown: Any) -> str:
+    """Why an approval of *card* may not run its forget by text: the surface
+    that took it did not show every form it forgets -- *shown*, the
+    fingerprints it rendered (``forget_fp``, by call), holds each of the
+    card's. "" when nothing is refused. In the card's language (both when
+    it has none). Every approval surface asks it at its decision point
+    (the recall fixes' xhigh recheck: the terminal UI, ``kazma ask`` and ACP
+    approved a forget card that showed the word alone)."""
+    wanted = forget_fingerprints(card)
+    got = shown if isinstance(shown, dict) else {}
+    if all(str(got.get(call) or "") == fp for call, fp in wanted.items()):
+        return ""
+    lang = str(card.get("card_lang") or "") if isinstance(card, dict) else ""
+    words = NOTE_TEXT["forget_not_shown"]
+    return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
+
+
+def forget_shown(card: Any, lang: str = "") -> dict[str, str]:
+    """What a surface that renders *card*'s notes (:func:`note_lines`) and
+    has room for them (:func:`forget_card_fits`) reports it showed: the
+    card's forget fingerprints; {} when it cannot show every chosen form."""
+    if not isinstance(card, dict) or not forget_card_fits(card.get("card_notes"), lang):
+        return {}
+    return forget_fingerprints(card)
 
 
 def forget_card_fits(notes: Any, lang: str = "") -> bool:
@@ -170,7 +221,8 @@ def _forget_lines(note: dict[str, Any], lang: str, *, budget: int = _FORGET_BUDG
     memory forgotten takes its message's facts; where the examples are (the
     web renders them live; a chat app's message keeps no memory's words);
     and how to choose other forms."""
-    lines = [NOTE_TEXT[str(note.get("code"))][lang].format(total=str(_number(note.get("total"))))]
+    lines = [NOTE_TEXT[str(note.get("code"))][lang].format(total=str(_number(note.get("total"))),
+                                                           text=str(note.get("text") or ""))]
     forms = _forms_of(note)
     chosen = [f for f in forms if f.get("chosen")]
     kept = [f for f in forms if not f.get("chosen")]

@@ -514,6 +514,10 @@ def gate_row_to_pending_item(row: Any) -> dict[str, Any]:
         # The card's notes: a forget by text's forms, whose examples the
         # pending list renders live (routes_direct.misc, forget_by_text).
         "card_notes": [n for n in payload.get("card_notes") or () if isinstance(n, dict)],
+        "card_lang": str(payload.get("card_lang") or ""),
+        # A forget by text's fingerprints: a surface that shows its forms
+        # sends them back with its approval (card_notes.forget_not_shown).
+        "forget_fp": payload.get("forget_fp") if isinstance(payload.get("forget_fp"), dict) else {},
     }
     if isinstance(payload.get("answered_by"), list):
         item["answered_by"] = list(payload["answered_by"])

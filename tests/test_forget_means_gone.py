@@ -163,7 +163,7 @@ def test_it_reaches_ended_facts_summaries_and_entities(mem):
     from kazma_core.memory.mention_match import id_key
 
     ids = {f["form"]: f["kind"] for f in note["forms"] if f["form"].startswith("#")}
-    assert ids == {id_key(NAME_SUBJECT): "id", id_key(NAME_PREDICATE): "id"}, ids
+    assert ids == {id_key(NAME_SUBJECT, "default"): "id", id_key(NAME_PREDICATE, "default"): "id"}, ids
     assert NAME_SUBJECT not in json.dumps(note)  # the card holds no id: they are names made slugs
     forget.forget_mentions(WORD, tenant_id="default", forms=sorted(ids))
     assert _everywhere(mem) == set()
@@ -581,6 +581,26 @@ def test_negative_control_the_search_fold_and_a_substring_forget_other_words(mem
         assert _tier(mem, unnamed) == forget.FORGOTTEN_TIER, text
 
 
+@pytest.mark.parametrize(("bare", "one", "other"), [("امل", "أمل جات أمس.", "آمل أن تأتي بكرة."),
+                                                    ("امام", "إمام المسجد جاء.", "وقفنا أمام البيت."),
+                                                    ("امين", "أمين جاء أمس.", "آمين يا رب.")])
+def test_a_bare_alef_needle_keeps_two_hamza_spellings_apart(mem, bare, one, other):
+    """Typed without a hamza, the needle may be either word; memory holds
+    both, so each is a form of its own and the default forgets neither (the
+    recheck's Medium: "امل" took "أمل" and "آمل" alike)."""
+    first, second = _two_memories(one, other)
+    note = forget.forget_mentions_note({"text": bare}, tenant_id="default")
+    forms = {f["form"]: f["kind"] for f in note["forms"]}
+    assert set(forms.values()) == {"exact", "spelling"} and len(forms) == 3, forms  # the bare one: 0 now
+    assert note["apart"] and note["total"] == 0
+    assert forget.forget_mentions(bare, tenant_id="default")["error"] == "nothing_holds_it"
+
+
+def test_a_bare_alef_needle_with_one_hamza_spelling_in_memory_is_that_word(mem):
+    named, _ = _two_memories("أمل جات أمس.", "x")
+    assert forget.forget_mentions("امل", tenant_id="default")["memories_forgotten"] == [named]
+
+
 #: (needle, a memory, the form the card must show for it, its kind): what a
 #: forget by text missed (the review's M2), now each a form on the card.
 MISSED = [
@@ -669,8 +689,12 @@ def test_a_sentence_start_reads_as_the_one_case_memory_writes(mem):
     """Only small letters elsewhere: "Will you come?" is the verb's, another
     case for the name "Will", kept; with no "will" anywhere it is the name."""
     _two_memories("Will you come?", "I will go.")
-    forms = {f["form"]: f["kind"] for f in forget.forget_mentions_note({"text": "Will"}, tenant_id="default")["forms"]}
-    assert forms == {"Will": "case", "will": "case"} or forms == {"Will": "exact", "will": "case"}, forms
+    note = forget.forget_mentions_note({"text": "Will"}, tenant_id="default")
+    forms = {f["form"]: (f["kind"], f["count"]) for f in note["forms"]}
+    # The start reads as the small letters', merged with "will"; the name's
+    # own form is listed with nothing now (the recheck's nit).
+    assert forms == {"Will": ("exact", 0), "will": ("case", 2)}, forms
+    assert forget.forget_mentions("Will", tenant_id="default")["error"] == "nothing_holds_it"
 
 
 @pytest.mark.parametrize(("en", "ar"), [("Ali", "علي"), ("Omar", "عمر")])
@@ -712,9 +736,10 @@ def test_a_forgotten_fact_is_not_learned_again_from_a_kept_turn(mem):
 
     forms = {f["form"]: (f["kind"], f["count"]) for f in note["forms"]}
     # The exact form is listed though nothing holds it now ("0 now").
-    assert forms == {"عمر": ("exact", 0), "Omar": ("other alphabet", 1), id_key("omar"): ("other alphabet", 1)}
+    omar = id_key("omar", "default")
+    assert forms == {"عمر": ("exact", 0), "Omar": ("other alphabet", 1), omar: ("other alphabet", 1)}
     assert note["total"] == 0
-    out = forget.forget_mentions("عمر", tenant_id="default", forms=[id_key("omar")])
+    out = forget.forget_mentions("عمر", tenant_id="default", forms=[omar])
     assert out["facts_invalidated"] == [fact] and out["memories_forgotten"] == []
     assert _tier(mem, turn) != forget.FORGOTTEN_TIER
 
@@ -742,7 +767,7 @@ def test_negative_control_without_the_keep_out_the_fact_comes_back(mem, monkeypa
     from kazma_core.memory.mention_match import id_key
 
     monkeypatch.setattr(forget, "fact_kept_out", lambda *a, **k: False)
-    forget.forget_mentions("عمر", tenant_id="default", forms=[id_key("omar")])
+    forget.forget_mentions("عمر", tenant_id="default", forms=[id_key("omar", "default")])
     got = mutate_belief(mem.db, "omar", "works_at", "Zain", predicate_type="functional",
                         extraction_method="llm_inferred", source_session="o1", source_turn=3)
     assert got.get("belief_id") and not got.get("rejected")
@@ -781,12 +806,43 @@ def test_a_keep_out_never_forgets_the_kept_turns_other_facts(mem):
     assert mem.db.execute("SELECT COUNT(*) FROM memory_fact_keepouts").fetchone()[0] >= 1
 
 
+def test_a_keep_out_holds_every_fact_of_its_forms_from_that_turn(mem):
+    """Not only the forgotten fact's subject and name: any fact of that turn
+    holding a chosen form (the recheck: (omar, phoned, user) was written
+    again from the kept turn)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+
+    _turn, _omar, _rome = _kept_turn_with_two_facts(mem)
+    again = mutate_belief(mem.db, "omar", "phoned", "user", predicate_type="functional",
+                          extraction_method="llm_inferred", source_session="k1", source_turn=2)
+    assert again["rejected"] == "forgotten"
+    other = mutate_belief(mem.db, "user", "hotel_in", "Rome", predicate_type="functional",
+                          extraction_method="llm_inferred", source_session="k1", source_turn=2)
+    assert other.get("belief_id") and not other.get("rejected")
+
+
+def test_a_keep_out_is_its_turns_alone_never_a_reused_number(mem):
+    """After an undo reuses the turn number, it is another turn: its facts
+    are written (the recheck: a new turn 3's fact was refused)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.dual_write import mirror_episode
+
+    _turn, _omar, _rome = _kept_turn_with_two_facts(mem)
+    mem.db.execute("UPDATE episodes SET tier = 'forgotten', created_at = created_at - 100 "
+                   "WHERE session_id = 'k1' AND turn_number = 2")
+    mem.db.commit()
+    mirror_episode(session_id="k1", turn_number=2, user_text="Omar is coming over today.", assistant_text="Noted.")
+    got = mutate_belief(mem.db, "omar", "called", "user_today", predicate_type="functional",
+                        extraction_method="user_stated", source_session="k1", source_turn=2)
+    assert got.get("belief_id") and not got.get("rejected"), got
+
+
 def test_negative_control_a_keep_out_in_the_ledger_forgets_the_turns_facts(mem):
     """The old place: a ``fact:`` row in the forget ledger, and the
     convergence empties the kept turn's flight."""
     _turn, _omar, rome = _kept_turn_with_two_facts(mem)
     mem.db.execute("INSERT INTO memory_forgotten (tenant_id, session_key, turn_number, question_sha, episode_id, "
-                   "forgotten_at) SELECT tenant_id, session_key, turn_number, fact_key, '', forgotten_at "
+                   "forgotten_at) SELECT tenant_id, session_key, turn_number, 'fact:' || fact_key, '', forgotten_at "
                    "FROM memory_fact_keepouts")
     mem.db.commit()
     forget.enforce_ledger(mem.db)
@@ -898,9 +954,11 @@ def test_the_card_lists_every_form_and_holds_no_memorys_words(mem):
     assert forms["عمر"]["refs"][0][:3][0] == "episodes"
     [en] = note_lines([note], "en")
     [ar] = note_lines([note], "ar")
-    assert en.startswith("What it forgets for good: 1.") and "✓ عمر — 1, the words as written" in en
+    # The needle is named first: a batch card's arguments name the tools alone.
+    assert en.startswith("Forget everything that mentions \u201cعمر\u201d. What it forgets for good: 1.")
+    assert "✓ عمر — 1, the words as written" in en
     assert "○ بعمر — 1, with a prefix" in en and "on this card in Kazma's web chat" in en
-    assert ar.startswith("ما سينساه نهائيًا: 1.") and "○ بعمر — 1، مع سابقة" in ar
+    assert ar.startswith("نسيان كل ما يذكر \u201cعمر\u201d. ما سينساه نهائيًا: 1.") and "○ بعمر — 1، مع سابقة" in ar
     assert "الكابتن" not in en + ar
     chosen = forget.forget_mentions_note({"text": "عمر", "forms": ["بعمر"]}, tenant_id="default")
     assert {f["form"]: f["chosen"] for f in chosen["forms"]} == {"بعمر": True, "عمر": False}
@@ -993,25 +1051,32 @@ def test_a_chat_app_refuses_a_card_it_cannot_show_whole(mem, platform, lang):
     """Every chosen form on the card, or no approval there: the card says
     there are too many forms to show, offers no approve, and an approve typed
     anyway is refused; the web card lists every one."""
-    from kazma_core.safety.card_notes import forget_card_fits
-    from kazma_gateway.agent_handler.hitl import _build_approval_prompt, _forget_card_refusal
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
 
     chosen = _many_chosen(40)
     note = forget.forget_mentions_note({"text": "Omar", "forms": chosen}, tenant_id="default")
     card = {"tool": "memory_forget_mentions", "args": {"text": "Omar"}, "interrupt_id": "g1",
             "card_notes": [note], "card_lang": lang}
-    assert not forget_card_fits([note], lang)
     out = _build_approval_prompt(card, "t", platform=platform)
     too_many = {"en": "Too many forms to show here", "ar": "الصيغ أكثر مما تتسع له"}
     for code in (["en", "ar"] if not lang else [lang]):
         assert too_many[code] in out["text"], code
     assert "hitl approve" not in out["text"]
-    assert _forget_card_refusal(card)
     # Control: a card that holds its chosen forms takes the approval.
     few = forget.forget_mentions_note({"text": "Omar", "forms": chosen[:3]}, tenant_id="default")
-    small = {**card, "card_notes": [few]}
-    assert forget_card_fits([few], lang) and not _forget_card_refusal(small)
-    assert "hitl approve" in _build_approval_prompt(small, "t", platform=platform)["text"]
+    assert "hitl approve" in _build_approval_prompt({**card, "card_notes": [few]}, "t", platform=platform)["text"]
+
+
+def test_an_approve_typed_on_a_card_too_big_for_the_chat_app_is_refused(mem):
+    from kazma_gateway.agent_handler.hitl import _forget_card_refusal
+
+    chosen = _many_chosen(40)
+    card = {"card_lang": "en", "card_notes": [forget.forget_mentions_note(
+        {"text": "Omar", "forms": chosen}, tenant_id="default")]}
+    assert "Too many forms" in _forget_card_refusal(card)
+    few = {**card, "card_notes": [forget.forget_mentions_note({"text": "Omar", "forms": chosen[:3]},
+                                                             tenant_id="default")]}
+    assert _forget_card_refusal(few) == ""
 
 
 @pytest.mark.parametrize("platform", ["telegram", "discord", "slack"])
@@ -1029,6 +1094,25 @@ def test_each_chat_apps_card_lists_every_form_and_no_example(mem, platform, lang
     # A memory forgotten takes its message's facts: the card says so.
     assert ("takes with it the facts" if lang == "en" else "الحقائق التي تعلّمها") in text
     assert ("deny, and tell Kazma which forms" if lang == "en" else "أي الصيغ يُنسى") in text
+
+
+def test_a_form_in_an_id_shows_the_needles_words_alone(mem):
+    """A chat app's card names a form found in an id by what can be read of
+    it -- the needle's words, the rest as "…" -- and its salted key; never
+    the id's other words (the recheck's Low)."""
+    from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.mention_match import id_key
+    from kazma_core.safety.card_notes import note_lines
+
+    mutate_belief(mem.db, "omar_khaled", "lives_in", "Doha", predicate_type="functional",
+                  extraction_method="user_stated", source_session="c1", source_turn=1)
+    mem.db.commit()
+    note = forget.forget_mentions_note({"text": "Omar"}, tenant_id="default")
+    [form] = [f for f in note["forms"] if f["form"].startswith("#")]
+    assert form["form"] == id_key("omar_khaled", "default") and form["shown"] == "omar_…"
+    assert id_key("omar_khaled", "default") != id_key("omar_khaled", "another-space")
+    [line] = note_lines([note], "en")
+    assert "omar_… (#" in line and "khaled" not in line and "khaled" not in json.dumps(note)
 
 
 def test_an_exact_forms_examples_show_its_other_uses(mem):
@@ -1191,8 +1275,14 @@ def test_the_resume_carries_the_cards_fingerprint_never_the_answers():
     from kazma_core.safety.commitment.resume import build_resume_command
 
     card = {"kind": "security", "forget_fp": {"c1": "fp:shown"}}
-    cmd = build_resume_command(card, approved=True, extra={"forget_fp": {"c1": "fp:forged"}})
-    assert cmd.resume["forget_fp"] == {"c1": "fp:shown"}
+    shown = build_resume_command(card, approved=True, shown_forget={"c1": "fp:shown"},
+                                 extra={"forget_fp": {"c1": "fp:forged"}})
+    assert shown.resume["forget_fp"] == {"c1": "fp:shown"}
+    # A surface that did not show the card's forms carries none: the graph asks again.
+    for unseen in (None, {}, {"c1": "fp:forged"}):
+        assert "forget_fp" not in build_resume_command(card, approved=True, shown_forget=unseen,
+                                                       extra={"forget_fp": {"c1": "fp:forged"}}).resume
+    assert "forget_fp" not in build_resume_command(card, approved=False, shown_forget={"c1": "fp:shown"}).resume
     assert "forget_fp" not in build_resume_command({"kind": "security"}, approved=True,
                                                    extra={"forget_fp": {"c1": "fp:forged"}}).resume
 
@@ -1331,7 +1421,9 @@ async def _approve(gates, graph, card: dict, config: dict) -> None:
 
     gates.claim_gate(card["interrupt_id"], "approve", "web:test")
     gates.mark_resuming(card["interrupt_id"])
-    await graph.ainvoke(build_resume_command(card, approved=True, interrupt_id=card["interrupt_id"]), config)
+    # The surface showed the card's forms (card_notes.forget_shown).
+    await graph.ainvoke(build_resume_command(card, approved=True, interrupt_id=card["interrupt_id"],
+                                             shown_forget=card["forget_fp"]), config)
 
 
 @pytest.mark.asyncio
@@ -1438,7 +1530,7 @@ FORGET_READERS = {
     "kazma-core/kazma_core/memory/mention_match.py": None,  # the whole module
     "kazma-core/kazma_core/memory/forget_by_text.py": None,
     "kazma-core/kazma_core/memory/forget.py": {"forget_mentions", "mentions_inventory", "forget_mentions_note",
-                                               "mention_too_short", "_fact_key", "fact_kept_out", "_keep_outs"},
+                                               "mention_too_short", "_turn_question", "fact_kept_out", "_keep_outs"},
     "kazma-core/kazma_core/memory/name_alphabets.py": {"_written", "_forget_arabic_words", "forget_spellings",
                                                        "forget_same_name"},
     "kazma-core/kazma_core/skills/self_improvement.py": {"lesson_items", "forget_lessons"},
@@ -1547,7 +1639,8 @@ def test_a_forget_by_text_never_calls_the_search_fold(mem):
         from kazma_core.memory.mention_match import id_key
 
         forms = {f["form"]: f["kind"] for f in note["forms"]}
-        assert forms.get(id_key("huda")) == "other alphabet" and forms.get(id_key("هدي")) == "spelling"
+        assert forms.get(id_key("huda", "default")) == "other alphabet"
+        assert forms.get(id_key("هدي", "default")) == "spelling"
         assert forget.forget_mentions_note({"text": "رحمة"}, tenant_id="default")["code"] == "forget_mentions_none"
         out = forget.forget_mentions("هدى", tenant_id="default")
         assert out["ok"] and out["facts_invalidated"] == []

@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -93,6 +94,9 @@ class Hit(NamedTuple):
     end: int
     place: int = 0
     near: tuple[str, str] = ("", "")
+    #: For a form found in an id or a name: what a card shows of it
+    #: (``Needle.label``), never the id when it holds other words.
+    label: str = ""
 
 
 @dataclass
@@ -106,9 +110,11 @@ class Scan:
     protected: list[str] = field(default_factory=list)
     about_me: list[Form] = field(default_factory=list)
     own_only: bool = False
-    sources: dict[str, tuple[str, int, str, str]] = field(default_factory=dict)
+    sources: dict[str, tuple[str, int]] = field(default_factory=dict)
     #: How a capital that only starts a sentence was read (:func:`_settle_starts`).
     starts: str = "start"
+    #: The hamza spellings of a bare-alef needle kept apart (:func:`_settle_alefs`).
+    apart: frozenset[str] = frozenset()
 
     def ids(self, needle: Needle) -> dict[str, list[str]]:
         """Every row a forget with *needle* (its chosen forms) reaches, by store."""
@@ -181,7 +187,8 @@ def _hits(needle: Needle, store: str, row_id: str, column: str, value: Any, how:
     text = str(value)
     found = (needle.find(text, prose=how == _TEXT) if how in (_TEXT, _VALUE)
              else needle.find_id(text, name=how == _NAME))
-    return [Hit(store, row_id, column, f.form, f.start, f.end, place, _near(text, f.start, f.end)) for f in found]
+    return [Hit(store, row_id, column, f.form, f.start, f.end, place, _near(text, f.start, f.end),
+                needle.label(text, f.form) if f.form.key.startswith("#") else "") for f in found]
 
 
 def _read(conn: sqlite3.Connection, needle: Needle, out: Scan, store: str, source: str, where: str,
@@ -220,15 +227,59 @@ def _settle_starts(needle: Needle, hits: list[Hit]) -> str:
     return "L" if seen == {"L"} else "P"
 
 
-def settled(needle: Needle, form: Form, starts: str) -> Form:
-    """*form* as the scan read it: a sentence start (``^X``) read as the class
-    *starts* names (:func:`_settle_starts`) -- the exact form when that is the
-    needle's class, else another case."""
+def _settle_alefs(needle: Needle, hits: list[Hit]) -> frozenset[str]:
+    """The hamza spellings of the needle kept apart: when the needle leaves
+    an alef bare ("امل") and memory writes it with two different hamzas
+    ("أمل", hope; "آمل", I hope), each is a form of its own; with one, it is
+    the needle written fully, the exact form (the recall fixes' recheck: "امل"
+    took both)."""
+    if not needle.is_arabic:
+        return frozenset()
+    spellings = {h.form.key for h in hits if h.form.kind == "exact" and h.form.key != needle.key}
+    return frozenset(spellings) if len(spellings) > 1 else frozenset()
+
+
+def settled(needle: Needle, form: Form, starts: str, apart: frozenset[str] = frozenset()) -> Form:
+    """*form* as the scan read it: an exact Arabic form under the needle's
+    key unless its hamza spelling is kept apart (:func:`_settle_alefs`), then
+    a spelling of its own; a sentence start (``^X``) read as the class
+    *starts* names (:func:`_settle_starts`) -- the exact form when that is
+    the needle's class, else the other case's form ("will" for small letters,
+    never the needle's own key)."""
+    if form.kind == "exact" and form.key != needle.key and needle.is_arabic:
+        return Form(form.key, "spelling") if form.key in apart else Form(needle.key, "exact")
     if form.kind != "start" or starts not in ("P", "L"):
         return form
     if starts == _class(needle.key):
         return Form(needle.key, "exact")
-    return Form(form.key.removeprefix("^"), "case")
+    word = form.key.removeprefix("^")
+    return Form(word.lower() if starts == "L" else word, "case")
+
+
+def form_mark(key: str) -> str:
+    """How a keep-out names a chosen form (``memory_fact_keepouts``): an
+    id's key as it is (a salted hash), a text form as ``w<n>:`` and a hash of
+    its n words read loosely -- never the words."""
+    if key.startswith("#"):
+        return key
+    words = [w for w in re.split(r"[\W_]+", loose(key.removeprefix("^"))[0]) if w]
+    return f"w{len(words)}:" + hashlib.sha256(" ".join(words).encode()).hexdigest()[:24]
+
+
+def fact_marks(values: Iterable[object], *, sizes: Iterable[int], salt: str) -> set[str]:
+    """Every mark a fact's fields could carry (:func:`form_mark`): each
+    field's id key, and each run of *sizes* of its words."""
+    out: set[str] = set()
+    for value in values:
+        text = str(value or "")
+        if not text:
+            continue
+        out.add(id_key(text, salt))
+        words = [w for w in re.split(r"[\W_]+", loose(text)[0]) if w]
+        for n in set(sizes):
+            for at in range(len(words) - n + 1):
+                out.add(f"w{n}:" + hashlib.sha256(" ".join(words[at:at + n]).encode()).hexdigest()[:24])
+    return out
 
 
 def _own_account(tenant: str) -> str | None:
@@ -307,8 +358,9 @@ def scan(needle: Needle, *, tenant: str, conn: sqlite3.Connection) -> Scan:
     out.about_me = [f.form for row in about for f in needle.find(row[0])]
     _queued(needle, out, tenant, own)
     out.starts = _settle_starts(needle, out.hits)
-    out.hits = [h._replace(form=settled(needle, h.form, out.starts)) for h in out.hits]
-    out.about_me = [settled(needle, form, out.starts) for form in out.about_me]
+    out.apart = _settle_alefs(needle, out.hits)
+    out.hits = [h._replace(form=settled(needle, h.form, out.starts, out.apart)) for h in out.hits]
+    out.about_me = [settled(needle, form, out.starts, out.apart) for form in out.about_me]
     return out
 
 
@@ -322,7 +374,7 @@ def _fact_sources(conn: sqlite3.Connection, out: Scan, tenant: str) -> None:
         for row in _rows(conn, f"SELECT id, source_session, source_turn, subject, predicate FROM beliefs "  # nosec B608
                          f"WHERE COALESCE(tenant_id, 'default') = ? AND id IN ({marks})", (tenant, *part)):
             if row[1] and row[2] is not None:
-                out.sources[str(row[0])] = (str(row[1]), int(row[2]), str(row[3] or ""), str(row[4] or ""))
+                out.sources[str(row[0])] = (str(row[1]), int(row[2]))
     archived = sorted({h.id for h in out.hits if h.store == "archived"})
     for start in range(0, len(archived), 500):
         part = archived[start:start + 500]
@@ -334,8 +386,7 @@ def _fact_sources(conn: sqlite3.Connection, out: Scan, tenant: str) -> None:
             except (TypeError, ValueError):
                 continue
             if isinstance(original, dict) and original.get("source_session") and original.get("source_turn") is not None:
-                out.sources[str(row[0])] = (str(original["source_session"]), int(original["source_turn"]),
-                                            str(original.get("subject") or ""), str(original.get("predicate") or ""))
+                out.sources[str(row[0])] = (str(original["source_session"]), int(original["source_turn"]))
 
 
 def _queued(needle: Needle, out: Scan, tenant: str, own: str | None) -> None:
@@ -394,8 +445,8 @@ def mentions_inventory(text: str, *, tenant_id: str, forms: object = None) -> di
     shortest = mention_too_short(text)
     if shortest:
         return {"too_short": shortest, "total": 0, "forms": []}
-    needle = Needle.of(text, forms)
     caller = space_named_or_bound(tenant_id)
+    needle = Needle.of(text, forms, salt=caller)
     path = primary_memory_db()
     try:
         conn = connect_read_only(path) if Path(path).is_file() else sqlite3.connect(":memory:")
@@ -447,6 +498,8 @@ def _inventory(needle: Needle, found: Scan) -> dict[str, Any]:
     for hit in found.hits:
         entry = forms.setdefault(hit.form.key, {"form": hit.form.key, "kind": hit.form.kind,
                                                 "chosen": needle.chooses(hit.form), "rows": set(), "refs": []})
+        if hit.label and not entry.get("shown"):
+            entry["shown"] = hit.label
         entry["rows"].add((hit.store, hit.id))
         hits_of.setdefault(hit.form.key, []).append(hit)
     for key, entry in forms.items():
@@ -474,6 +527,7 @@ def _inventory(needle: Needle, found: Scan) -> dict[str, Any]:
         "more": len(kept) - (len(listed) - len(picked)),
         "own_only": found.own_only,
         "starts": found.starts,
+        "apart": sorted(found.apart),
     }
 
 
@@ -526,9 +580,10 @@ def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[s
     forms = [f for f in note.get("forms") or [] if isinstance(f, dict)]
     if not text or not forms:
         return {}
-    needle = Needle.of(text)
-    starts = str(note.get("starts") or "start")
     tenant = space_named_or_bound(tenant_id)
+    needle = Needle.of(text, salt=tenant)
+    starts = str(note.get("starts") or "start")
+    apart = frozenset(str(k) for k in note.get("apart") or [])
     path = primary_memory_db()
     if not Path(path).is_file():
         return {}
@@ -553,7 +608,7 @@ def render_examples(note: dict[str, Any], *, tenant_id: str) -> dict[str, list[s
                 else:
                     value = _stored_text(conn, store, place, mark, column, tenant)
                 excerpt = _excerpt(needle, value, key, start if isinstance(start, int) else 0,
-                                   prose=(store, column) in _PROSE, starts=starts)
+                                   prose=(store, column) in _PROSE, starts=starts, apart=apart)
                 if excerpt:
                     out.setdefault(key, []).append(excerpt)
         return out
@@ -607,14 +662,14 @@ _PROSE = frozenset({("episodes", "user_text"), ("episodes", "assistant_text"), (
 
 
 def _excerpt(needle: Needle, value: str | None, key: str, near: int, *, prose: bool = True,
-             starts: str = "start") -> str:
+             starts: str = "start", apart: frozenset[str] = frozenset()) -> str:
     """*value* on one line, cut to :data:`PREVIEW_CHARS` around the form
     *key* nearest *near* (a sentence start read as the card read it); "" when
     it no longer holds that form."""
     if not value:
         return ""
     found = [f for f in needle.find(value, prose=prose) + needle.find_id(value, name=True)
-             if settled(needle, f.form, starts).key == key]
+             if settled(needle, f.form, starts, apart).key == key]
     if not found:
         return ""
     hit = min(found, key=lambda f: abs(f.start - near))

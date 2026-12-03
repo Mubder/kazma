@@ -25,9 +25,20 @@ def _hitl_decide_tty(payload: dict[str, Any], *, stdin_consumed: bool) -> dict[s
     turned on YOLO for the whole thread (audit 2026-10-26 AUD-107). An
     always-ask tool (``always_ask``: X writes) is offered y/N only.
     """
+    from kazma_core.safety.card_notes import forget_fingerprints, forget_shown, note_lines
+
     tool = payload.get("tool") or "danger tool"
     msg = str(payload.get("message") or f"Approve {tool}?").strip()
     print(f"\n[HITL] {msg}", file=sys.stderr)
+    # The card's notes, as every surface shows them: a forget by text lists
+    # every form it forgets, or there are too many to show and it is denied.
+    lang = str(payload.get("card_lang") or "")
+    for line in note_lines(payload.get("card_notes"), lang):
+        print(f"[HITL] {line}", file=sys.stderr)
+    shown = forget_shown(payload, lang)
+    if forget_fingerprints(payload) and not shown:
+        print("[HITL] denied: too many forms to show here; narrow the request.", file=sys.stderr)
+        return {"approved": False}
     if stdin_consumed or not sys.stdin.isatty():
         print(
             "[HITL] denied (no TTY). Pass --yolo to allow danger tools.",
@@ -42,10 +53,12 @@ def _hitl_decide_tty(payload: dict[str, Any], *, stdin_consumed: bool) -> dict[s
     except (EOFError, KeyboardInterrupt):
         print("", file=sys.stderr)
         return {"approved": False}
+    # What it showed of a forget by text's forms (none: no such card).
+    seen = {"forget_shown": shown} if shown else {}
     if ans in ("y", "yes"):
-        return {"approved": True}
+        return {"approved": True, **seen}
     if ans in ("a", "always") and not one_time:
-        return {"approved": True, "always": True}
+        return {"approved": True, "always": True, **seen}
     return {"approved": False}
 
 

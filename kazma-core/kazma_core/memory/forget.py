@@ -1429,27 +1429,44 @@ def forget_mentions_note(arguments: Any, *, tenant_id: str) -> dict[str, Any] | 
 APPROVED_FORGET: contextvars.ContextVar[str | None] = contextvars.ContextVar("approved_forget", default=None)
 
 
-def _fact_key(subject: str, predicate: str) -> str:
-    """The ledger's key for a forgotten fact of a turn: ``fact:`` and a hash
-    of its subject and predicate, never the words (``memory_forgotten``'s
-    ``question_sha``; a question's hash never starts so)."""
-    return "fact:" + hashlib.sha256(f"{subject}\x1f{predicate}".encode()).hexdigest()[:32]
+def _turn_question(conn: sqlite3.Connection, tenant: str, session: str, turn: int) -> str:
+    """The question hash of the memory a chat's turn holds now ("" when it
+    holds none): what tells a turn from another under a number an undo
+    reused (as the ledger's question hash does)."""
+    rows = _ledger_rows(
+        conn,
+        "SELECT user_text FROM episodes WHERE session_id = ? AND turn_number = ? AND tenant_id IN (?, ?) "
+        "ORDER BY created_at DESC LIMIT 1",
+        (str(session), int(turn), *ledger_reach(tenant)),
+    )
+    return question_sha(rows[0][0]) if rows and rows[0][0] else ""
 
 
 def fact_kept_out(conn: sqlite3.Connection, *, tenant_id: str, session: str | None, turn: int | None,
-                  subject: str, predicate: str) -> bool:
-    """Whether a forget by text forgot this fact of this turn: a writer that
-    learns it again from the turn (the deep pass, turn reconcile, a scan of
-    old chats) asks first and writes nothing (§15 I). The turn itself may be
-    kept: it held the name in a form the person did not choose."""
+                  subject: str, predicate: str, obj: str = "") -> bool:
+    """Whether a forget by text kept this fact out of this turn: the turn
+    held a form the person chose, and any fact from it holding one of those
+    forms -- in its subject, name or value, as an id or as words -- is not
+    written again (the deep pass, turn reconcile, a scan of old chats ask
+    first; §15 I). Bound to the turn it kept: under a turn number an undo
+    reused, another question, nothing is kept out (the recall fixes'
+    recheck: only the exact subject and name were, and with no bound)."""
     if not session or turn is None:
         return False
-    return bool(_ledger_rows(
+    rows = _ledger_rows(
         conn,
-        "SELECT 1 FROM memory_fact_keepouts WHERE tenant_id IN (?, ?) AND session_key = ? AND turn_number = ? "
-        "AND fact_key = ? LIMIT 1",
-        (*ledger_reach(tenant_id), str(session), int(turn), _fact_key(subject, predicate)),
-    ))
+        "SELECT fact_key, COALESCE(question_sha, '') FROM memory_fact_keepouts WHERE tenant_id IN (?, ?) "
+        "AND session_key = ? AND turn_number = ?",
+        (*ledger_reach(tenant_id), str(session), int(turn)),
+    )
+    if not rows:
+        return False
+    from kazma_core.memory.forget_by_text import fact_marks
+
+    now = _turn_question(conn, tenant_id, str(session), int(turn))
+    marks = {str(key) for key, sha in rows if not sha or not now or sha == now}
+    sizes = {int(m[1:m.index(":")]) for m in marks if m.startswith("w") and ":" in m and m[1:m.index(":")].isdigit()}
+    return bool(marks & fact_marks((subject, predicate, obj), sizes=sizes, salt=tenant_id))
 
 
 def inherit_ledger(source_key: str, new_key: str) -> dict[str, Any]:
@@ -1514,11 +1531,13 @@ def _inherit_fact_keepouts(conn: sqlite3.Connection, source: list[str], targets:
     marks = ",".join("?" for _ in source)
     rows = _ledger_rows(
         conn,
-        "SELECT DISTINCT tenant_id, turn_number, fact_key FROM memory_fact_keepouts "  # nosec B608 - placeholders only
-        f"WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key", source)
+        "SELECT DISTINCT tenant_id, turn_number, COALESCE(question_sha, ''), fact_key "  # nosec B608
+        f"FROM memory_fact_keepouts WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key",
+        source)
     by_tenant: dict[str, list[list[Any]]] = {}
-    for tenant, turn, key in rows:
-        by_tenant.setdefault(space_of_record(tenant), []).extend([k, int(turn), str(key)] for k in targets)
+    for tenant, turn, sha, key in rows:
+        by_tenant.setdefault(space_of_record(tenant), []).extend(
+            [k, int(turn), str(sha), str(key)] for k in targets)
     for tid, keep_out in by_tenant.items():
         seq = forget_journal.append("mentions", tenant_id=tid, detail=json.dumps({"keep_out": keep_out}))
         _keep_facts_out(conn, tid, keep_out, now=now)
@@ -1603,10 +1622,10 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     from kazma_core.memory.mention_match import Needle
 
     shortest = mention_too_short(text)
-    needle = Needle.of(text, forms)
+    caller = space_named_or_bound(tenant_id)
+    needle = Needle.of(text, forms, salt=caller)
     if shortest or needle.pattern is None:
         return {"ok": False, "error": "text_too_short", "min_chars": shortest}
-    caller = space_named_or_bound(tenant_id)
     conn = _open()
     try:
         seen = scan(needle, tenant=caller, conn=conn)
@@ -1622,10 +1641,11 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
         # the forgotten projects' parts, so a restore that loses their rows
         # still knows them (the seventh follow-up review's M-b)
         project_parts = project_parts_of(conn, found.get("summaries") or [], caller)
+        keep_out = _keep_outs(conn, seen, needle, [*found["facts"], *found["archived"]], caller)
     finally:
         conn.close()
     lessons_found = found.pop("lessons")
-    found["keep_out"] = _keep_outs(seen.sources, [*found["facts"], *found["archived"]], caller)
+    found["keep_out"] = keep_out
     about_me = seen.about_me_holds(needle)
     if not any(v for k, v in found.items() if k != "keep_out") and not lessons_found:
         return {"ok": False, "error": "nothing_holds_it", "lessons_removed": 0, "about_me_holds_it": about_me,
@@ -1665,19 +1685,30 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     }
 
 
-def _keep_outs(sources: dict[str, tuple[str, int, str, str]], fact_ids: list[str], tenant: str) -> list[list[Any]]:
-    """``[chat key, turn, fact key]`` for every forgotten fact a turn taught,
-    under every key of its chat (:func:`fact_kept_out`)."""
+def _keep_outs(conn: sqlite3.Connection, seen: Any, needle: Any, fact_ids: list[str],
+               tenant: str) -> list[list[Any]]:
+    """``[chat key, turn, question hash, form mark]`` for every chosen form
+    that reached a forgotten fact a turn taught, under every key of its chat
+    (:func:`fact_kept_out`; ``forget_by_text.form_mark``: never the words)."""
+    from kazma_core.memory.forget_by_text import form_mark
+
+    wanted = set(fact_ids)
+    marks: dict[str, set[str]] = {}
+    for hit in seen.hits:
+        if hit.store in ("facts", "archived") and hit.id in wanted and needle.chooses(hit.form):
+            marks.setdefault(hit.id, set()).add(form_mark(hit.form.key))
     out: list[list[Any]] = []
     for fid in fact_ids:
-        source = sources.get(fid)
-        if source is None:
+        source = seen.sources.get(fid)
+        if source is None or not marks.get(fid):
             continue
-        session, turn, subject, predicate = source
+        session, turn = source
+        sha = _turn_question(conn, tenant, session, turn)
         for key in dict.fromkeys([session, *(chat_keys(session) or [])]):
-            entry = [key, int(turn), _fact_key(subject, predicate)]
-            if entry not in out:
-                out.append(entry)
+            for mark in sorted(marks[fid]):
+                entry = [key, int(turn), sha, mark]
+                if entry not in out:
+                    out.append(entry)
     return out
 
 
@@ -1757,11 +1788,14 @@ def _keep_facts_out(conn: sqlite3.Connection, tenant: str, keep_out: Iterable[An
     """Write the keep-outs of the facts a forget by text forgot from turns it
     kept (``memory_fact_keepouts``, never the forget ledger: a turn there is
     a forgotten turn, and the convergence would forget its other facts)."""
-    rows = [(tenant, str(k[0]), int(k[1]), str(k[2]), now) for k in keep_out if isinstance(k, list) and len(k) == 3]
+    rows = [(tenant, str(k[0]), int(k[1]), str(k[3]), str(k[2]), now)
+            for k in keep_out if isinstance(k, list) and len(k) == 4]
     if rows:
+        # The turn's question as it is now: a turn number reused after an
+        # undo is another turn, its keep-out the newer one's.
         conn.executemany(
-            "INSERT OR IGNORE INTO memory_fact_keepouts (tenant_id, session_key, turn_number, fact_key, forgotten_at) "
-            "VALUES (?, ?, ?, ?, ?)", rows)
+            "INSERT OR REPLACE INTO memory_fact_keepouts (tenant_id, session_key, turn_number, fact_key, "
+            "question_sha, forgotten_at) VALUES (?, ?, ?, ?, ?, ?)", rows)
     return len(rows)
 
 
@@ -1842,7 +1876,7 @@ def replay_mentions(conn: sqlite3.Connection, entry: Any) -> None:
         detail = {}
     found: dict[str, Any] = {k: [str(x) for x in (v or [])] for k, v in detail.items()
                              if isinstance(v, list) and k != "keep_out"}
-    found["keep_out"] = [k for k in detail.get("keep_out") or [] if isinstance(k, list) and len(k) == 3]
+    found["keep_out"] = [k for k in detail.get("keep_out") or [] if isinstance(k, list) and len(k) == 4]
     for eid in found.get("episodes") or []:
         row = conn.execute("SELECT tier FROM episodes WHERE id = ? AND COALESCE(tenant_id, 'default') = ?",
                            (eid, tenant)).fetchone()

@@ -4369,9 +4369,12 @@
     var mark = '\u0001';
     var head = note.code === 'forget_mentions_forms'
       ? tiFmt('hitl_note_forget_mentions_forms',
-          'What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):',
-          { total: String(note.total || 0) })
-      : tiFmt('hitl_note_forget_mentions_none', 'Nothing would be forgotten now.', {});
+          'Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. ' +
+          'Every form of the words in memory (✓ forgotten, ○ kept):',
+          { total: String(note.total || 0), text: String(note.text || '') })
+      : tiFmt('hitl_note_forget_mentions_none',
+          'Forget everything that mentions \u201c{text}\u201d. Nothing would be forgotten now.',
+          { text: String(note.text || '') });
     var forms = Array.isArray(note.forms) ? note.forms : [];
     var items = forms.map(function (form) {
       if (!form || typeof form !== 'object') return '';
@@ -4382,7 +4385,11 @@
           count: count ? String(count) : ti('hitl_note_forget_form_none_now', 'none now'),
           kind: _hitlForgetKind(form),
         }));
-      var shownForm = '<bdi dir="auto" translate="no">' + escapeHtml(String(form.form || '')) + '</bdi>';
+      // A form found in a name or id: what can be read of it first, then
+      // its key (the id itself shows among its examples).
+      var formText = form.shown && form.shown !== form.form
+        ? String(form.shown) + ' (' + String(form.form || '') + ')' : String(form.form || '');
+      var shownForm = '<bdi dir="auto" translate="no">' + escapeHtml(formText) + '</bdi>';
       return '<li>' + line.replace(mark, function () { return shownForm; }) +
         '<ul class="hitl-forget-examples" data-forget-form="' + escapeHtml(String(form.form || '')) +
         '"></ul></li>';
@@ -6489,6 +6496,9 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
+      // A forget by text's card listed every form it forgets above: say so,
+      // with the fingerprints it showed (the route refuses one it did not).
+      if (data.forget_fp && typeof data.forget_fp === 'object') payload.forget_fp = data.forget_fp;
 
       _pinLiveAssistantBubble();
 

@@ -1681,6 +1681,8 @@ async def _handle_hitl_resume_here(
             # answers that interrupt and no other. ``pending`` is never None
             # here (checked above), so there is no gate-less fallback: a
             # resume that names no interrupt is not an answer to the card.
+            from kazma_core.safety.card_notes import forget_shown
+
             _resume_cmd = build_resume_command(
                 pending,
                 approved=approved,
@@ -1688,6 +1690,9 @@ async def _handle_hitl_resume_here(
                 scope="task" if is_task_grant else "once",
                 reason=action,
                 interrupt_id=str((pending or {}).get("interrupt_id") or ""),
+                # The card this chat app showed lists every form, or it was
+                # refused above (_forget_card_refusal).
+                shown_forget=forget_shown(pending, str((pending or {}).get("card_lang") or "")),
             )
             if _resume_cmd is None:
                 await manager.send(OutboundMessage(

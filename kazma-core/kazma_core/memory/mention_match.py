@@ -112,14 +112,16 @@ def same_letters(one: str, other: str) -> bool:
     return True
 
 
-def id_key(value: object) -> str:
+def id_key(value: object, salt: str = "") -> str:
     """The key of a form found in a name or id Kazma keeps: ``#`` and a hash
     of the id, never the id (an entity id is a name made a slug, and the key
-    stays in the approval record and on a chat app's card). The web card
-    shows the id itself, read when it is shown."""
+    stays in the approval record and on a chat app's card), salted with the
+    space (*salt*), as ``forget._entity_sha`` is. The web card shows the id
+    itself, read when it is shown; a chat app's card its label
+    (:meth:`Needle.label`)."""
     import hashlib
 
-    return "#" + hashlib.sha256(str(value or "").encode()).hexdigest()[:8]
+    return "#" + hashlib.sha256(f"{salt}\x1f{value or ''}".encode()).hexdigest()[:8]
 
 
 def loose(text: object) -> tuple[str, list[int]]:
@@ -214,16 +216,18 @@ class Needle:
     #: It read loosely (:func:`loose`), its words one space apart.
     folded: str
     chosen: frozenset[str] | None = None
+    #: What an id's key is salted with: the space (:func:`id_key`).
+    salt: str = ""
     #: A spelling in the other alphabet, searched as ``other alphabet``.
     other: bool = False
 
     @classmethod
-    def of(cls, text: str, forms: object = None) -> Needle:
+    def of(cls, text: str, forms: object = None, *, salt: str = "") -> Needle:
         raw = " ".join(str(text or "").split())
         chosen = None if forms is None else frozenset(
             k for k in (_form_key(f) for f in (forms if isinstance(forms, (list, tuple, set, frozenset))
                                                else [forms])) if k)
-        return cls(raw, forget_fold(raw), " ".join(loose(raw)[0].split()), chosen)
+        return cls(raw, forget_fold(raw), " ".join(loose(raw)[0].split()), chosen, salt)
 
     def choosing(self, forms: object) -> Needle:
         """This needle with *forms* chosen (None: the default)."""
@@ -324,8 +328,12 @@ class Needle:
                 kind = self._kind(key, m.group("pre") or "", m.group("word"))
             else:
                 kind, key = self._latin(key, raw, first, prose)
-            # Every exact form is one form, under the needle's key.
-            out.append(Found(Form(self.key if kind == "exact" else key, kind), first, last))
+            # Every exact form is one form, under the needle's key -- an
+            # Arabic one keeps the hamza it was written with, and the scan
+            # reads it against the rest of memory (``forget_by_text.settled``:
+            # two different hamza spellings of a bare needle are two forms).
+            exact_key = key if self.is_arabic else self.key
+            out.append(Found(Form(exact_key if kind == "exact" else key, kind), first, last))
         return out
 
     def _latin(self, key: str, raw: str, at: int, prose: bool) -> tuple[str, str]:
@@ -391,7 +399,7 @@ class Needle:
         have = tuple(w for w in _ID_WORD_BREAK.split(loose(raw)[0]) if w)
         keyed = " ".join(w for w in _ID_WORD_BREAK.split(forget_fold(raw).casefold()) if w)
         mine = " ".join(w for w in _ID_WORD_BREAK.split(self.key.casefold()) if w)
-        tag = id_key(raw)
+        tag = id_key(raw, self.salt)
         if same_letters(keyed, mine):
             return [Found(Form(self.key, "exact"), 0, len(raw))]
         if have == self.words:
@@ -405,6 +413,17 @@ class Needle:
             if forget_same_name(self.text, raw):
                 return [Found(Form(tag, "other alphabet"), 0, len(raw))]
         return []
+
+    def label(self, value: object, form: Form) -> str:
+        """What a card shows for a form found in an id or a name: the id when
+        it is the needle (or its name in the other alphabet), else its words
+        with every word that is not the needle's shown as "…" ("omar_…") --
+        nothing the person did not write."""
+        raw = str(value or "")
+        if form.kind != "id":
+            return raw
+        mine = set(self.words)
+        return re.sub(r"[^\W_]+", lambda m: m.group(0) if loose(m.group(0))[0] in mine else "…", raw)
 
     def chooses(self, form: Form) -> bool:
         """Whether *form* is forgotten: chosen by the person, or by default."""

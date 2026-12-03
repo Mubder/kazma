@@ -828,6 +828,21 @@
             await this.loadPeople();
         },
 
+        // ── Gender: what a person's account records, set when they were
+        // added to a shared space and corrected here (admin only) ──
+        async setPersonGender(person, gender) {
+            try {
+                await window.kazmaSave('/api/people/' + encodeURIComponent(person.id) + '/gender',
+                    { method: 'PUT', body: { gender: gender || '' } });
+            } catch (e) {
+                showToast(this._peopleError(e && e.body), 'error');
+                await this.loadPeople();
+                return;
+            }
+            showToast(_t('settings.people_gender_saved', 'Saved.'), 'success');
+            await this.loadPeople();
+        },
+
         // ── Tools (Spaces S2-01): single tools per person ──
         personToolGroupLabel(key) {
             if (key === 'chat' || key === 'memory') {

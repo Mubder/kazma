@@ -232,10 +232,23 @@ def test_a_forget_by_text_card_stays_the_askers(spaces, monkeypatch) -> None:
     assert approvals.answer_refusal(spaces["dev"], CODER, [name], caller=CODER) is None
     refused = approvals.answer_refusal(spaces["dev"], CODER, [name], caller=OWNER_ACCOUNT_ID)
     assert refused == approvals.NOT_YOURS
-    # Control: an always-ask list with no own-memory exception sends it to the admin.
+    # Control: with no own-memory exception at all it goes to the admin.
     monkeypatch.setattr(call_preflight, "ALWAYS_ASK_TOOLS",
                         frozenset({*call_preflight.ALWAYS_ASK_TOOLS, name}))
+    monkeypatch.setattr(approvals, "_own_memory", lambda names: False)
     assert approvals._answerers(spaces["dev"], CODER, [name]).accounts == {OWNER_ACCOUNT_ID}
+
+
+def test_a_batch_with_a_forget_by_text_stays_the_askers(spaces) -> None:
+    """A batch of an always-ask action and a forget by text from a
+    Development holder: N21 would send it to the admin, who sees none of the
+    asker's examples -- it stays the asker's (the recall fixes' recheck)."""
+    from kazma_core.spaces import approvals
+
+    found = approvals._answerers(spaces["dev"], CODER, ["github_follow", "memory_forget_mentions"])
+    assert found.accounts == {CODER}, found
+    alone = approvals._answerers(spaces["dev"], CODER, ["github_follow"])  # control
+    assert alone.accounts == {OWNER_ACCOUNT_ID}, alone
 
 
 def test_a_forget_by_text_card_is_never_an_approvers(spaces, monkeypatch) -> None:

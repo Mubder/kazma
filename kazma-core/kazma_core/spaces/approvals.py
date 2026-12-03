@@ -168,7 +168,8 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
         admin = _admin_of(registry)
         shared_host = (space != OWNER_SPACE_ID
                        and ((registry.get("spaces") or {}).get(space) or {}).get("kind") == "host")
-        if shared_host and who != admin and _always_ask(names) and _holds_development(registry, who):
+        if (shared_host and who != admin and _always_ask(names) and _holds_development(registry, who)
+                and not _own_memory(names)):
             ordered, why = (admin,), "admin"
         elif (approvers := _approvers(registry, who)) and not _own_memory(names):
             ordered, why = approvers, "approvers"

@@ -2955,6 +2955,28 @@
               </template>
             </div>
         </div>
+        <!-- Gender: what each person's account records ("not said" when
+             none), set when they were added to a shared space and corrected
+             here; memory reads a verb that is "she" or "you" after their
+             name by it. -->
+        <div class="settings-group mb-6" id="people-gender" x-show="peopleLoaded && !peopleFailed" x-cloak>
+            <h3>{{ t('settings.people_gender_title') }}</h3>
+            <p class="form-hint">{{ t('settings.space_gender_hint') }}</p>
+            <div class="account-list-table">
+              <template x-for="p in people" :key="'gender-' + p.id">
+                <div class="people-features-row" :data-person-gender="p.id">
+                  <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi></span>
+                  <select class="form-input" :value="p.gender || ''"
+                          :aria-label="window.t('settings.people_gender_of', {name: p.name || window.t('settings.people_owner')})"
+                          @change="setPersonGender(p, $event.target.value)">
+                    <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                    <option value="f">{{ t('settings.space_gender_f') }}</option>
+                    <option value="m">{{ t('settings.space_gender_m') }}</option>
+                  </select>
+                </div>
+              </template>
+            </div>
+        </div>
         <!-- Code (Spaces S4-05, S4-05b): a person's code runs only in a
              container, with no network unless the admin allows it here, and
              then the public internet only. Offered only where Kazma can hold

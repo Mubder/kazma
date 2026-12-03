@@ -473,13 +473,13 @@ def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: s
 
 
 def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
-                             turn: int | None, subject: str, predicate: str) -> dict[str, Any] | None:
-    """The write's refusal when a forget by text forgot this fact of this
-    turn (``forget.fact_kept_out``), else None."""
+                             turn: int | None, subject: str, predicate: str, obj: str = "") -> dict[str, Any] | None:
+    """The write's refusal when a forget by text kept this fact's forms out
+    of this turn (``forget.fact_kept_out``), else None."""
     from kazma_core.memory.forget import fact_kept_out
 
     if not fact_kept_out(conn, tenant_id=str(tenant_id or ""), session=session, turn=turn,
-                         subject=subject, predicate=predicate):
+                         subject=subject, predicate=predicate, obj=obj):
         return None
     logger.info("[belief_mutate] a forgotten fact of %r turn %r was not written again", session, turn)
     return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
@@ -655,7 +655,8 @@ def mutate_belief(
             # A fact a forget by text forgot is never learned again from the
             # turn that taught it (§15 I; the recall fixes' review: the turn
             # was kept, and the deep pass or a scan brought the fact back).
-            refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred)
+            refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred,
+                                               str(obj or ""))
             if refused:
                 return refused
             ptype = _established_kind(primary_conn, tenant_id=tenant_id, subject=sub,
