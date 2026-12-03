@@ -447,8 +447,8 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
     "images": DataDirEntry("generated images and browser screenshots", "bundle"),
     "chat_card_notes.v1": DataDirEntry(
         "a mark that the stored chats keep their approval cards' notes as references: the one-time "
-        "rewrite ran (kazma_ui.session_manager.SessionManager.store_card_notes_as_references)", "bundle",
-        state=True),
+        "rewrite ran (kazma_ui.session_manager._rewrite_card_notes; a start that finds whole notes among "
+        "the newest chats, a restored store, runs it again)", "bundle", state=True),
     "workspace": DataDirEntry("the default workspace: the files the agent works on", "bundle"),
     # One folder per space other than the owner's (Spaces S1-19,
     # kazma_core.spaces.files): its working folder, uploads, images,

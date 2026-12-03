@@ -209,12 +209,35 @@ has decided otherwise, and every path that rebuilds memory must respect it.
       alone, which `memory_stores` declares. The chat kept a third copy of the
       forms that no forget reached (the xhigh review's section 15 I Low).
     - Chats written before were rewritten once
-      (`SessionManager.store_card_notes_as_references`, started at the app's
-      start off the loop, ended by the mark `chat_card_notes.v1`; the chat
-      store alone writes chats, `test_chat_saves_go_through_the_spool`). The past-chat search reads a chat's whole stored
-      text, so it found the forms there. Nothing else reads a card from the
-      chat store: `outside_source` and `turn_reconcile` read tool and memory
-      parts, and `history_import` reads other assistants' exports.
+      (`session_manager._rewrite_card_notes`; the chat store alone writes
+      chats, `test_chat_saves_go_through_the_spool`). The past-chat search
+      reads a chat's whole stored text, so it found the forms there. Nothing
+      else reads a card from the chat store: `outside_source` and
+      `turn_reconcile` read tool and memory parts, and `history_import`
+      reads other assistants' exports.
+    - How the rewrite runs (the recheck of 2081c77fa; gates
+      `tests/test_chat_card_notes_rewrite.py` and, armed on Postgres,
+      `tests/test_pg_armed_flows.py`):
+      - It reads a batch of 200 past the last key (rowid; tenant and chat on
+        Postgres, through `install_statements`: every space's chats). It
+        writes a row only if the row still holds what was read, and it
+        counts only what a write changed (`RETURNING` on Postgres).
+      - It never touches a chat in hand. Replacing one under the store's
+        lock but not the chat's dropped a reply written meanwhile. The next
+        save of a chat stores references.
+      - The start (`store_card_notes_at_start`) runs it off the loop,
+        through the chat store only when this process built it. Otherwise
+        it runs on a connection of its own, so a server nobody opened a chat
+        on builds no store. `get_session_manager` builds the store once,
+        under a module lock.
+      - A database that is away is a WARNING and no try. A failure is tried
+        three times, a minute apart, then alerted
+        ("chat.card_notes_unrewritten" in the catalog). A store closing
+        mid-pass stops it, said, with no mark.
+      - The mark `chat_card_notes.v1` ends it. With the mark, a start reads
+        the 50 newest chats and runs it again when one still keeps whole
+        notes: a restored dump or file brings chats of before back, and the
+        mark survives the restore.
     The frame sent live carries the notes whole: a card shows its notes now,
     never only after a second request (section 7; the recheck's Medium). A
     card that holds references -- a reload, a replay, a recovered card --

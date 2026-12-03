@@ -1335,6 +1335,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُنسَ شيء: إيصال هذه الموافقة لا يطابق هذه البطاقة الآن. راجع صيغها هنا ووافق مرة أخرى.",
         "en": "Nothing was forgotten: this approval's receipt does not match this card now. Check its forms here and approve again.",
     },
+    "chat.hitl_note_refs_settled": {
+        "ar": "لا تُحفظ ملاحظات هذه البطاقة بعد الرد عليها.",
+        "en": "This card's notes are not kept once it is answered.",
+    },
     "chat.hitl_note_refs_unread": {
         "ar": "تعذّرت قراءة ملاحظات هذه البطاقة، فلا يمكن الموافقة عليها هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
         "en": "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.",

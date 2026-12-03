@@ -4455,8 +4455,20 @@
     var forget = _hitlIsForgetCard(data);
     if (!refs && !forget) return;
     // A settled card in the history asks nothing: nothing is approved there
-    // (the recheck of 6431a0629's nit).
-    if (opts && opts.store === false) return;
+    // (the recheck of 6431a0629's nit). Its notes the chat keeps as
+    // references are not drawn, and it says so where they would be (the
+    // recheck of 2081c77fa).
+    if (opts && opts.store === false) {
+      var box = card.querySelector('.hitl-card-notes');
+      if (refs && box && !box.querySelector('.hitl-notes-settled')) {
+        var kept = document.createElement('p');
+        kept.className = 'hitl-jail-note hitl-notes-settled';
+        kept.setAttribute('dir', 'auto');
+        kept.textContent = ti('hitl_note_refs_settled', "This card's notes are not kept once it is answered.");
+        box.appendChild(kept);
+      }
+      return;
+    }
     // Approve waits for what the card must show: every note drawn whole (a
     // stored or replayed card keeps references), and a forget's receipt.
     // A note that cannot be drawn keeps it disabled and says why, whatever

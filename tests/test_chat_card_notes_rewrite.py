@@ -1,0 +1,274 @@
+"""Chats written before keep their approval cards' notes as references.
+
+The rewrite (``session_manager._rewrite_card_notes``, section 15 I) stores a
+card's notes -- a forget's forms, a repository's settings -- as references
+in every chat written before cards were stored that way (the recheck of
+6431a0629). The recheck of 2081c77fa: it replaced the chats in hand under the
+store's lock but not the chat's, so a reply written meanwhile was lost; the
+start built the chat store in a worker thread, unlocked; a store closed
+mid-pass raised; a database away, a failure that keeps coming and a restored
+store were not said or seen. The Postgres side, its batches by key, door and
+count: ``tests/test_pg_armed_flows.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from kazma_ui import session_manager as sm
+from kazma_ui.session_manager import ChatSession, SessionManager
+
+REPO = Path(__file__).resolve().parents[1]
+REPLY = "The reply written while the rewrite ran."
+
+
+def _whole() -> list[dict]:
+    """A chat whose card keeps its notes whole, as chats were written before."""
+    card = {"type": "hitl_approval", "tool": "memory_forget_mentions", "args": {"text": "Omar"},
+            "card_notes": [{"code": "forget_mentions_forms", "forms": [{"form": "Omar0", "chosen": True}],
+                            "call": "c1", "fp": "f1"},
+                           {"code": "git_programs", "items": ["core.pager = less -R"]}]}
+    return [{"role": "user", "content": "forget Omar"},
+            {"role": "assistant", "parts": [{"type": "hitl", "payload": card}]}]
+
+
+def _has_whole(text: str) -> bool:
+    return "Omar0" in text or "less -R" in text
+
+
+@pytest.fixture()
+def world(tmp_path, monkeypatch):
+    folder = tmp_path / "data"
+    folder.mkdir()
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(folder))
+    path = folder / "chat_sessions.db"
+    manager = SessionManager(db_path=str(path), backend="sqlite")
+    yield SimpleNamespace(manager=manager, path=path, folder=folder)
+    manager.close()
+
+
+def _stored_whole(manager: SessionManager, session_id: str) -> None:
+    """A chat saved, then its row put back as it was written before (a save
+    now stores references)."""
+    manager.put(ChatSession(session_id=session_id, messages=_whole()))
+    with manager._lock, manager._conn:
+        manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = ?",
+                              (json.dumps(_whole()), session_id))
+
+
+def _rows(path: Path) -> dict[str, str]:
+    conn = sqlite3.connect(path)
+    try:
+        return dict(conn.execute("SELECT session_id, messages FROM sessions"))
+    finally:
+        conn.close()
+
+
+def test_stored_chats_are_rewritten_a_batch_at_a_time_and_once(world, monkeypatch, caplog):
+    """Every chat with whole notes is rewritten, a batch at a time past the
+    last key read; a chat without notes is left as it was; the counts are
+    what was written; the mark ends it. The chats in hand are the live chats:
+    left as they are, their next save stores references."""
+    from kazma_core.store_registry import DATA_DIR_ENTRIES, SPACE_RULES
+
+    monkeypatch.setattr(sm, "_CARD_NOTES_BATCH", 1)
+    for sid in ("a1", "a2", "a3"):
+        _stored_whole(world.manager, sid)
+    world.manager.put(ChatSession(session_id="b", messages=[{"role": "user", "content": "hello"}]))
+    plain = _rows(world.path)["b"]
+    in_hand = world.manager.get("a1")
+    held = in_hand.messages
+    with caplog.at_level("INFO", logger="kazma_ui.session_manager"):
+        assert world.manager.store_card_notes_as_references() == ("done", {"read": 3, "rewritten": 3})
+    rows = _rows(world.path)
+    assert not any(_has_whole(rows[sid]) for sid in ("a1", "a2", "a3")) and rows["b"] == plain
+    assert '"ref": true' in rows["a1"]
+    assert in_hand.messages is held, "the chat in hand is not replaced"
+    assert (world.folder / sm.CARD_NOTES_MARK).is_file()
+    assert any("3 of 3 chats rewritten" in r.getMessage() for r in caplog.records)
+    assert world.manager.store_card_notes_as_references() == ("done", {})
+    world.manager.put(in_hand)
+    assert not _has_whole(_rows(world.path)["a1"])
+    assert sm.CARD_NOTES_MARK in DATA_DIR_ENTRIES and sm.CARD_NOTES_MARK in SPACE_RULES
+
+
+def test_a_reply_written_while_the_rewrite_runs_is_kept(world, monkeypatch):
+    """A reply's write racing the rewrite: the rewrite replaced the chat in
+    hand's messages with a copy made before the reply was appended, under
+    the store's lock but not the chat's, and the reply's save then wrote
+    that copy (the recheck of 2081c77fa's Medium). Now no chat in hand is
+    touched, and a row is written only if it still holds what was read."""
+    from kazma_core.safety import card_notes
+
+    _stored_whole(world.manager, "c")
+    assert _has_whole(repr(world.manager.get("c").messages))
+    real = card_notes.cards_for_storage
+    rewriter = threading.current_thread()
+    got, go, appended = threading.Event(), threading.Event(), threading.Event()
+    fired: list[int] = []
+
+    def writer() -> None:
+        with world.manager.transact("c") as held:
+            got.set()
+            go.wait(10)
+            held.messages.append({"role": "assistant", "content": REPLY})
+            appended.set()
+
+    def racing(value, _depth=0):
+        # The rewrite's first reading of a chat lets the reply be written
+        # before it writes what it read.
+        if _depth or threading.current_thread() is not rewriter or fired:
+            return real(value, _depth)
+        out = real(value)
+        fired.append(1)
+        go.set()
+        appended.wait(10)
+        return out
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    assert got.wait(10)
+    monkeypatch.setattr(card_notes, "cards_for_storage", racing)
+    try:
+        world.manager.store_card_notes_as_references()
+    finally:
+        go.set()
+        thread.join(30)
+    assert fired, "the rewrite read the chat"
+    assert REPLY in repr(world.manager.get("c").messages)
+    stored = _rows(world.path)["c"]
+    assert REPLY in stored and not _has_whole(stored)
+
+
+def test_a_store_closed_mid_rewrite_stops_it_cleanly(world, monkeypatch, caplog):
+    """The store closed (the process stopping) between two batches: the
+    next read raised AttributeError on the closed connection. It stops,
+    says so, and leaves no mark: the next start goes on."""
+    monkeypatch.setattr(sm, "_CARD_NOTES_BATCH", 1)
+    for sid in ("a1", "a2"):
+        _stored_whole(world.manager, sid)
+    real = sm._rewritten_messages
+
+    def closing(messages):
+        world.manager.close()
+        return real(messages)
+
+    monkeypatch.setattr(sm, "_rewritten_messages", closing)
+    with caplog.at_level("INFO", logger="kazma_ui.session_manager"):
+        status, counts = world.manager.store_card_notes_as_references()
+    assert (status, counts["read"]) == ("stopped", 1)
+    assert not (world.folder / sm.CARD_NOTES_MARK).exists()
+    assert any("stopped" in r.getMessage() for r in caplog.records)
+
+
+def test_a_restored_store_is_rewritten_again(world, monkeypatch, caplog):
+    """The mark is in the data dir; a restored dump or file brings back
+    chats written before, and the mark said nothing was left. A start reads
+    the newest chats: with whole notes there it runs again; without, it
+    reads nothing more (the control)."""
+    _stored_whole(world.manager, "a1")
+    assert world.manager.store_card_notes_as_references()[0] == "done"
+    assert world.manager.store_card_notes_as_references() == ("done", {})  # the control: no batch read
+    with world.manager._lock, world.manager._conn:
+        world.manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = 'a1'",
+                                    (json.dumps(_whole()),))
+    with caplog.at_level("WARNING", logger="kazma_ui.session_manager"):
+        assert world.manager.store_card_notes_as_references() == ("done", {"read": 1, "rewritten": 1})
+    assert not _has_whole(_rows(world.path)["a1"])
+    assert any("a restored store?" in r.getMessage() for r in caplog.records)
+
+
+def test_the_start_builds_no_chat_store_and_runs_on_its_own_connection(world, monkeypatch):
+    """The start built the chat store in a worker thread for the rewrite
+    alone. With none built, it opens the file itself and leaves none built;
+    with one, it goes through it (its lock)."""
+    _stored_whole(world.manager, "a1")
+    world.manager.close()
+    monkeypatch.setattr(sm, "_session_manager", None)
+    monkeypatch.setattr(sm, "_chat_store_path", lambda: str(world.path))
+    monkeypatch.setattr("kazma_core.db.pg_helpers.use_postgres", lambda: False)
+    monkeypatch.setattr("kazma_core.db.availability.is_away", lambda: False)
+    asyncio.run(sm.store_card_notes_at_start())
+    assert sm.peek_session_manager() is None, "nobody opened a chat: no store is built"
+    assert not _has_whole(_rows(world.path)["a1"])
+    assert (world.folder / sm.CARD_NOTES_MARK).is_file()
+    app = (REPO / "kazma-ui/kazma_ui/app.py").read_text(encoding="utf-8")
+    assert "spawn_background(store_card_notes_at_start()" in app
+    assert "get_session_manager().store_card_notes_as_references" not in app
+
+
+def test_a_start_with_no_chat_file_reads_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(sm, "_session_manager", None)
+    monkeypatch.setattr(sm, "_chat_store_path", lambda: str(tmp_path / "none.db"))
+    monkeypatch.setattr("kazma_core.db.pg_helpers.use_postgres", lambda: False)
+    assert sm._store_card_notes_now() == ("done", {})
+    assert not (tmp_path / "none.db").exists()
+
+
+def test_a_database_away_is_said_and_no_try_is_made(monkeypatch, caplog):
+    """A start with the database away (section 44): a WARNING, and the next
+    start runs it."""
+    tries: list[int] = []
+    monkeypatch.setattr("kazma_core.db.availability.is_away", lambda: True)
+    monkeypatch.setattr(sm, "_store_card_notes_now", lambda: tries.append(1) or ("done", {}))
+    with caplog.at_level("WARNING", logger="kazma_ui.session_manager"):
+        asyncio.run(sm.store_card_notes_at_start())
+    assert tries == []
+    assert any("the database is away" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+
+
+@pytest.mark.parametrize(("outcomes", "tried", "alerted"), [
+    (["failed", "failed", "failed"], 3, True),
+    (["failed", "done"], 2, False),  # the control: a second try that works says nothing
+    (["stopped"], 1, False),  # a stop is no failure
+])
+def test_a_rewrite_that_keeps_failing_is_alerted(monkeypatch, outcomes, tried, alerted):
+    """A failure was a WARNING at each start, and nothing more (the recheck
+    of 2081c77fa): it is tried again, and the last failed try is alerted
+    through the catalog's entry."""
+    from kazma_core.observability.alert_catalog import CATALOG
+
+    left = list(outcomes)
+    tries: list[int] = []
+    sent: list[tuple[str, str]] = []
+
+    async def no_wait(_seconds: float) -> bool:
+        return False
+
+    monkeypatch.setattr("kazma_core.db.availability.is_away", lambda: False)
+    monkeypatch.setattr("kazma_core.shutdown.sleep_or_shutdown", no_wait)
+    monkeypatch.setattr(sm, "_store_card_notes_now", lambda: tries.append(1) or (left.pop(0), {}))
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, title, *a, **k: sent.append((key, k.get("severity", ""))) or True)
+    asyncio.run(sm.store_card_notes_at_start())
+    assert len(tries) == tried
+    assert sent == ([("chat.card_notes_unrewritten", "warn")] if alerted else [])
+    assert "chat.card_notes_unrewritten" in {entry.key for entry in CATALOG}
+
+
+def test_the_chat_store_is_built_once(monkeypatch):
+    """Two first callers on two threads built two stores, and one was lost
+    with whatever it was given (the recheck of 2081c77fa's Low)."""
+    built: list[str] = []
+
+    class Slow:
+        def __init__(self, db_path: str) -> None:
+            built.append(db_path)
+            time.sleep(0.3)
+
+    monkeypatch.setattr(sm, "_session_manager", None)
+    monkeypatch.setattr(sm, "SessionManager", Slow)  # opens nothing: no path is read
+    got: list[object] = []
+    threads = [threading.Thread(target=lambda: got.append(sm.get_session_manager())) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert len(built) == 1 and got[0] is got[1]

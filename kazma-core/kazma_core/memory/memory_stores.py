@@ -406,7 +406,8 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
                "app's card lists forms and counts only (the recall fixes' review, H3, 2026-12-02). The "
                "chat store and the turn journal keep each note as a reference (its code, a forget's call "
                "and fingerprint; card_notes.cards_for_storage), chats written before rewritten once "
-               "(SessionManager.store_card_notes_as_references): no third copy of the forms (the recheck of 6431a0629)",
+               "(session_manager._rewrite_card_notes, again when a restored store brings them back): no "
+               "third copy of the forms (the recheck of 6431a0629)",
         export="", excluded="approval records, not memory",
         retention="hitl_gates.db: 90 days after the decision; a checkpoint as its chat's",
     ),

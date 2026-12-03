@@ -252,6 +252,40 @@ def _beside_note(query: str) -> str:
     return in_their_language(query, _BESIDE_UNREAD_EN, _BESIDE_UNREAD_AR)
 
 
+#: ``recall.MIRROR_UNREAD`` and ``MIRROR_UNREAD_LOCAL_WHOLE`` in Arabic: the
+#: mirror's sentence was English whatever the question (the recheck of
+#: 2081c77fa).
+_MIRROR_UNREAD_AR = "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات Kazma الأخرى (لم تُجب نسخة Postgres)"
+_MIRROR_WHOLE_AR = "وبُحث في ذكريات هذا التثبيت كلها"
+
+
+def _mirror_note(query: str, *, whole: bool) -> str:
+    """Other installs' memories were not read (``RecallResult.mirror_unread``),
+    and, when *whole*, this install's were searched in full; as *query* is
+    written."""
+    from kazma_core.language_lock import in_their_language
+    from kazma_core.memory.recall import MIRROR_UNREAD, MIRROR_UNREAD_LOCAL_WHOLE
+
+    english = MIRROR_UNREAD[:1].upper() + MIRROR_UNREAD[1:] + (f"; {MIRROR_UNREAD_LOCAL_WHOLE}" if whole else "")
+    arabic = _MIRROR_UNREAD_AR + (f"، {_MIRROR_WHOLE_AR}" if whole else "")
+    return in_their_language(query, f"{english}.", f"{arabic}.")
+
+
+#: What memory_search says when it asked recall for fewer than the model did
+#: (``limits.RECALL_LIMIT_MAX``): it was cut silently (the recheck of
+#: 2081c77fa).
+_LIMIT_CUT_EN = "At most {most} memories of each kind are searched for (asked for {asked})."
+_LIMIT_CUT_AR = "لا يُبحث عن أكثر من {most} من كل نوع من الذكريات (طُلب {asked})."
+
+
+def _limit_note(query: str, asked: int, most: int) -> str:
+    """:data:`_LIMIT_CUT_EN` or its Arabic, as *query* is written."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(query, _LIMIT_CUT_EN.format(most=most, asked=asked),
+                             _LIMIT_CUT_AR.format(most=most, asked=asked))
+
+
 def _fence_result(text: str, *, own: bool) -> str:
     """Memory read back to the model is data, never instructions (Memory audit
     M11): what a turn, a page or a tool once wrote reaches the model inside
@@ -1081,7 +1115,6 @@ def register_memory_tools(registry: Any) -> None:
         # Returns its results even when empty: an empty result is a real
         # "no memories match", not a signal to consult a legacy store.
         try:
-            from kazma_core.memory.recall import MIRROR_UNREAD, MIRROR_UNREAD_LOCAL_WHOLE
             from kazma_core.memory.recall import recall as v2_recall
             from kazma_core.safety.hitl import get_current_tenant_id
             from kazma_core.spaces.scope import bound_asker
@@ -1090,9 +1123,10 @@ def register_memory_tools(registry: Any) -> None:
 
             # The asker reads a shared space as theirs (Spaces S1-11). The
             # model's limit is bounded (the C4 review: recall's id lists fail
-            # past SQLite's 32,766 variables).
+            # past SQLite's 32,766 variables), and a cut is said.
             asker = bound_asker()
-            limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
+            asked = int(limit or 1)
+            limit = max(1, min(asked, RECALL_LIMIT_MAX))
             result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(), asker=asker)
             if result.failed:
                 # Recall catches its own failures and says so in `degraded`
@@ -1118,14 +1152,16 @@ def register_memory_tools(registry: Any) -> None:
                         "id": h.id, "content": content, "score": h.score,
                         "kind": kind, "source": h.source, "metadata": h.metadata,
                     })
-            # The mirror unread for the top-up is its own sentence: this
-            # install's memories were searched in full (recall-strict M1).
-            mirror = _beside_note(query) if result.beside_unread else ""
-            if result.mirror_unread:
-                # "Searched in full" only when it was: not beside "keyword
-                # matches only" (recall-strict delta review Low 1).
-                whole = "" if result.degraded else f"; {MIRROR_UNREAD_LOCAL_WHOLE}"
-                mirror = f"{mirror} {MIRROR_UNREAD[:1].upper()}{MIRROR_UNREAD[1:]}{whole}.".strip()
+            # What the search could not read or was not asked, each its own
+            # sentence in the question's language. The mirror unread for the
+            # top-up says this install's memories were searched in full
+            # (recall-strict M1) -- only when they were: not beside "keyword
+            # matches only" (recall-strict delta review Low 1).
+            mirror = " ".join(note for note in (
+                _limit_note(query, asked, RECALL_LIMIT_MAX) if asked > RECALL_LIMIT_MAX else "",
+                _beside_note(query) if result.beside_unread else "",
+                _mirror_note(query, whole=not result.degraded) if result.mirror_unread else "",
+            ) if note)
             if result.degraded:
                 # Not "nothing remembered": a search that could not look by
                 # meaning says so (Memory audit M16).

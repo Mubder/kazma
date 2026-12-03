@@ -2163,11 +2163,12 @@ class KazmaAppBuilder:
 
             # ── Chats written before keep their cards' notes whole ───
             # Rewritten once to references (section 15 I; the recheck of
-            # 6431a0629): a mark in the data dir ends it.
-            from kazma_ui.session_manager import get_session_manager
+            # 6431a0629), off the loop, through the chat store only when
+            # this process built it (the recheck of 2081c77fa): a mark in
+            # the data dir ends it, a failure is tried again and then said.
+            from kazma_ui.session_manager import store_card_notes_at_start
 
-            spawn_background(_aio.to_thread(lambda: get_session_manager().store_card_notes_as_references()),
-                             name="stored-card-notes")
+            spawn_background(store_card_notes_at_start(), name="stored-card-notes")
 
             # ── The document worker broker the guard runs ───────────
             # Tell the guard now whether documents need it (it then starts

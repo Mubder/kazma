@@ -269,6 +269,70 @@ def test_chats_are_kept_in_their_space_and_a_handover_writes_the_target(armed: A
         _install("DELETE FROM kazma_chat_sessions WHERE tenant_id IN (%s, %s)", (a, b))
 
 
+def test_the_chats_card_notes_are_rewritten_by_key_through_the_installs_door(armed: Any, tmp_path: Any,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rewrite's Postgres side (the recheck of 2081c77fa's Medium): every
+    space's chats read a batch at a time past the last key, through the
+    install's door -- without it the armed lock refuses (the control) -- each
+    row written only if it still holds what was read, and only what a write
+    changed counted (RETURNING): a chat saved in between keeps its save and
+    is not counted."""
+    import json
+
+    from kazma_core.spaces.scope import NoSpaceBound
+    from kazma_ui import session_manager as sm
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sm, "_CARD_NOTES_BATCH", 1)
+    a, b = (f"s{uuid.uuid4().hex[:12]}" for _ in range(2))
+    card = {"type": "hitl_approval", "tool": "git_status",
+            "card_notes": [{"code": "git_programs", "items": ["core.pager = less -R"]}]}
+    whole = [{"role": "assistant", "parts": [{"type": "hitl", "payload": card}]}]
+    reply = "the reply saved while the rewrite ran"
+    made = sm.SessionManager(db_path=str(tmp_path / "chats.db"))
+    assert made._pg
+    chats = [(a, f"one-{a}"), (a, f"two-{a}"), (b, f"three-{b}"), (b, f"race-{b}")]
+
+    def stored() -> dict[tuple[str, str], str]:
+        return {(r["tenant_id"], r["session_id"]): r["messages"] for r in _install(
+            "SELECT tenant_id, session_id, messages::text AS messages FROM kazma_chat_sessions "
+            "WHERE messages::text LIKE %s", ('%"card_notes"%',))}
+
+    try:
+        for space, chat in chats:
+            with bind_scope(space, "reem"):
+                made.put(sm.ChatSession(session_id=chat, tenant_id=space, thread_id=f"t-{chat}", messages=whole))
+            _install("UPDATE kazma_chat_sessions SET messages = %s::jsonb WHERE tenant_id = %s AND session_id = %s",
+                     (json.dumps(whole), space, chat))
+        with pytest.raises(NoSpaceBound):
+            sm._PgChats.batch.__wrapped__(sm._PgChats(), None)  # the control: no door
+        before = stored()
+        real = sm._rewritten_messages
+
+        def saved_between(messages: Any) -> str | None:
+            out = real(messages)
+            if f"race-{b}" not in saved and out is not None and messages == before[(b, f"race-{b}")]:
+                saved.append(f"race-{b}")
+                with bind_scope(b, "reem"):
+                    made.put(sm.ChatSession(session_id=f"race-{b}", tenant_id=b, thread_id=f"t-race-{b}",
+                                            messages=[*whole, {"role": "assistant", "content": reply}]))
+            return out
+
+        saved: list[str] = []
+        monkeypatch.setattr(sm, "_rewritten_messages", saved_between)
+        status, counts = made.store_card_notes_as_references()
+        after = stored()
+        assert status == "done" and saved == [f"race-{b}"]
+        changed = {key for key in before if after.get(key) != before[key]} - {(b, f"race-{b}")}
+        assert counts["rewritten"] == len(changed) and counts["read"] >= len(before)
+        assert {(space, chat) for space, chat in chats[:3]} <= changed
+        for space, chat in chats:
+            assert "less -R" not in after[(space, chat)]
+        assert reply in after[(b, f"race-{b}")]
+    finally:
+        _install("DELETE FROM kazma_chat_sessions WHERE tenant_id IN (%s, %s)", (a, b))
+
+
 # ── the memory mirror on Kazma's own database ────────────────────────────
 
 

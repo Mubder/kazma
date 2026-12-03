@@ -137,12 +137,15 @@ def test_a_stale_receipt_keeps_the_card_pending_and_the_next_approve_goes_throug
             browser.close()
 
 
-@pytest.mark.parametrize("lang", ["en", "ar"])
-def test_a_second_tab_draws_the_forms_and_its_approve_goes_through(lang):
+@pytest.mark.parametrize(("lang", "settled"), [("en", "not kept once it is answered"),
+                                               ("ar", "لا تُحفظ ملاحظات هذه البطاقة")])
+def test_a_second_tab_draws_the_forms_and_its_approve_goes_through(lang, settled):
     """A card that reaches a page without the stream -- a second tab on the
     chat, from the chat's saved parts and the server's views -- draws its
     forms from the pending list, holds a receipt, and its Approve goes
-    through (the xhigh review's Medium)."""
+    through (the xhigh review's Medium). Answered, the card in the history
+    asks nothing and says its notes are not kept (the recheck of
+    2081c77fa), in the page's language."""
     from playwright.sync_api import sync_playwright
 
     script = Script(steps=[Step(tool="memory_forget_mentions", args={"text": "Zorblaxquint"},
@@ -178,13 +181,21 @@ def test_a_second_tab_draws_the_forms_and_its_approve_goes_through(lang):
 
             # A settled card in the history looks nothing up (the recheck of
             # 6431a0629's nit: every reload asked the pending list).
+            # The answered card as the store keeps it -- its notes references
+            # (this server's cache still holds them whole, as it serves a chat
+            # it has in hand) -- from its messages and its status's views.
             asked = []
             second.on("request", lambda r: asked.append(r.url) if "/api/pending-approvals" in r.url else None)
+            second.route(lambda url: "/api/chat/sessions/" in url and "/messages" in url, _replayed_as_git)
+            second.route(lambda url: "/api/chat/sessions/" in url and url.split("?")[0].endswith("/status"),
+                         _views_as_git)
             second.reload(wait_until="domcontentloaded")
             second.wait_for_function("() => !!window.KazmaChat", timeout=30000)
             second.wait_for_selector(".hitl-approval-card", timeout=30000)
             second.wait_for_timeout(2500)
             assert asked == []
+            said = second.locator(".hitl-approval-card .hitl-notes-settled")
+            assert said.count() == 1 and settled in said.inner_text(), said.all_inner_texts()
         finally:
             browser.close()
 

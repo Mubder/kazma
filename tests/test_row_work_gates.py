@@ -101,6 +101,14 @@ INSTALL: dict[str, str] = {
     "kazma-ui/kazma_ui/session_manager.py::SessionManager._load_all_from_primary":
         "every space's chats into the one process-wide cache, keyed by space; each is then served to its own "
         "space (design section 5)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.batch":
+        "the one-time rewrite of every space's stored chats' card notes to references, a batch by key: the "
+        "install's maintenance, run at the start, no request's (section 15 I)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.write":
+        "that rewrite's write of each chat it read, only if it still holds what was read: every space's",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.newest":
+        "the newest chats of every space, read at a start to see whether a restored store brought whole "
+        "card notes back",
     "kazma-core/kazma_core/memory/forget.py::converge":
         "every space's pending forgets; each row it removes in its own space",
     "kazma-core/kazma_core/memory/rehydrate.py::run_rehydrate_pass":

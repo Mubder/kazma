@@ -274,6 +274,22 @@ def test_the_limit_is_bounded_at_the_tool_and_in_recall(mem, monkeypatch):
     assert seen == [RECALL_LIMIT_MAX]
 
 
+@pytest.mark.parametrize(("query", "words"), [
+    ("where do I live", "At most 100 memories of each kind are searched for (asked for 50000)"),
+    ("وين أسكن", "لا يُبحث عن أكثر من 100 من كل نوع من الذكريات (طُلب 50000)"),
+])
+def test_a_cut_limit_is_said_in_the_questions_language(mem, monkeypatch, query, words):
+    """The limit was cut silently: the model asked for 50,000 and read 100
+    as everything there is (the recheck of 2081c77fa). A limit within the
+    bound says nothing (the control)."""
+    from kazma_core.memory.recall import RecallHit, RecallResult
+
+    hit = RecallHit(id="e1", content="I live in Porto.", score=1.0, kind="episode", metadata={"display": "x"})
+    monkeypatch.setattr("kazma_core.memory.recall.recall", lambda *a, **k: RecallResult(beliefs=[], episodes=[hit]))
+    assert words in _search(query, limit=50_000)
+    assert words not in _search(query, limit=100) and "e1" in _search(query, limit=100)
+
+
 def test_a_long_arabic_question_keeps_its_forms_in_the_keyword_fallback(mem):
     """The fallback took the first 200 search words, and a question's Arabic
     forms come after all its words: "كلبي" lost "كلب" (the recheck's nit).

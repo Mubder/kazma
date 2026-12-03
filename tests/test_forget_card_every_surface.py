@@ -855,51 +855,6 @@ def test_the_chat_store_writes_a_cards_notes_as_references(mem, tmp_path):
     assert "_parts_for_storage" not in sink
 
 
-def test_chats_written_before_are_rewritten_once(mem, tmp_path, monkeypatch, caplog):
-    """The one-time rewrite (``SessionManager.store_card_notes_as_references``,
-    the recheck's Low): every stored chat whose cards kept their notes whole
-    is rewritten to references, a chat without notes is left as it was, the
-    chats in hand are rewritten too, the counts are logged, and a mark ends
-    it -- a second run reads nothing. It is started once at the app's start,
-    off the loop."""
-    import json
-    import sqlite3
-
-    from kazma_core.store_registry import DATA_DIR_ENTRIES, SPACE_RULES
-    from kazma_ui import session_manager as sm_mod
-    from kazma_ui.session_manager import ChatSession, SessionManager
-
-    card = _card(mem)
-    card["card_notes"].append(_git_note())
-    folder = tmp_path / "data"
-    folder.mkdir()
-    monkeypatch.setenv("KAZMA_DATA_DIR", str(folder))
-    path = folder / "chat_sessions.db"
-    manager = SessionManager(db_path=str(path), backend="sqlite")
-    whole = json.dumps([{"role": "assistant", "parts": [{"type": "hitl", "payload": card}]}])
-    plain = json.dumps([{"role": "user", "content": "hello"}])
-    with manager._conn:
-        manager._conn.execute("INSERT INTO sessions (tenant_id, session_id, messages) VALUES ('default', 'a', ?)",
-                              (whole,))
-        manager._conn.execute("INSERT INTO sessions (tenant_id, session_id, messages) VALUES ('default', 'b', ?)",
-                              (plain,))
-    in_hand = ChatSession(session_id="c", tenant_id="default",
-                          messages=[{"role": "assistant", "parts": [{"type": "hitl", "payload": dict(card)}]}])
-    manager._sessions["default:c"] = in_hand
-    with caplog.at_level("INFO", logger="kazma_ui.session_manager"):
-        counts = manager.store_card_notes_as_references()
-    assert counts == {"read": 1, "rewritten": 1}
-    rows = dict(sqlite3.connect(path).execute("SELECT session_id, messages FROM sessions"))
-    assert "Omar0" not in rows["a"] and "less -R" not in rows["a"] and rows["b"] == plain
-    assert "Omar0" not in repr(in_hand.messages)
-    assert (folder / sm_mod.CARD_NOTES_MARK).is_file()
-    assert any("1 of 1 chats rewritten" in r.getMessage() for r in caplog.records)
-    assert manager.store_card_notes_as_references() == {}
-    assert sm_mod.CARD_NOTES_MARK in DATA_DIR_ENTRIES and sm_mod.CARD_NOTES_MARK in SPACE_RULES
-    app = (REPO / "kazma-ui/kazma_ui/app.py").read_text(encoding="utf-8")
-    assert "get_session_manager().store_card_notes_as_references()" in app
-
-
 @pytest.mark.parametrize(("lang", "words"), [("en", "does not match this card"), ("ar", "لا يطابق هذه البطاقة")])
 def test_a_stale_receipt_is_said_apart(mem, lang, words):
     from kazma_core.safety.card_notes import NOTE_TEXT, forget_receipt_stale
