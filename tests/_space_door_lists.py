@@ -181,7 +181,7 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
         "SessionManager._delete_row", "SessionManager._evict_if_needed", "SessionManager._load_all_from_primary",
         "SessionManager._load_one_from_primary", "SessionManager._upsert_db", "SessionManager.another_chat_on",
         "SessionManager.clear", "SessionManager.get_by_thread_id", "SessionManager.space_erased",
-        "SessionManager.thread_is_exclusive", "_PgChats.batch", "_PgChats.newest", "_PgChats.write",
+        "SessionManager.thread_is_exclusive", "_PgChats.batch", "_PgChats.write",
     ),
 }
 

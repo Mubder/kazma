@@ -1731,19 +1731,20 @@ class SessionManager:
 
 # ── Chats written before: their cards' notes stored as references ────────
 
-#: In the data dir once the stored chats keep their approval cards' notes as
-#: references (:func:`_rewrite_card_notes`; declared in
-#: ``store_registry.DATA_DIR_ENTRIES``).
-CARD_NOTES_MARK = "chat_card_notes.v1"
+#: The mark that the stored chats keep their approval cards' notes as
+#: references (:func:`_rewrite_card_notes`), kept in the chat store itself, so
+#: a restored store brings back its own "not yet": a mark in the data dir
+#: survived a restored dump or file, and the chats it brought back kept their
+#: notes whole for good (the recheck of f14852a7d). A SQLite chat file's
+#: ``PRAGMA user_version`` (declared in ``store_registry.STORES``)...
+CARD_NOTES_VERSION = 1
+#: ...and on Postgres, a row of the settings in the same database
+#: (``kazma_settings``, in every dump with the chats).
+CARD_NOTES_KEY = "system.chat_store.card_notes_as_references"
 #: Only a chat whose messages say this can hold a card's notes.
 _HOLDS_CARD_NOTES = '%"card_notes"%'
 #: Chats read a statement, and written a transaction.
 _CARD_NOTES_BATCH = 200
-#: The newest chats a start reads when the mark says the rewrite ran: a
-#: restored store (a database dump, a copied file) brings back chats written
-#: before it, and the mark in the data dir survives it (the recheck of
-#: 2081c77fa).
-_CARD_NOTES_SAMPLE = 50
 #: Tries at a start before an alert says the rewrite keeps failing, and the
 #: wait between two.
 _CARD_NOTES_TRIES = 3
@@ -1799,16 +1800,16 @@ class _PgChats:
                 (new, tenant_id, session_id, old)) or [])
         return done
 
-    @install_statements("every space's newest stored chats, read to see whether their approval cards' "
-                        "notes are still whole after the rewrite ran")
-    def newest(self) -> list[str]:
-        from kazma_core.db.pg_helpers import get_pool
+    def done(self) -> bool:
+        """Whether this database's mark (:data:`CARD_NOTES_KEY`) says the rewrite ran."""
+        from kazma_core.config_store import get_config_store
 
-        rows = get_pool().execute(
-            "SELECT messages::text AS messages FROM kazma_chat_sessions WHERE (tenant_id, session_id) IN "
-            "(SELECT tenant_id, session_id FROM kazma_chat_sessions "
-            "ORDER BY COALESCE(NULLIF(updated_at,''), created_at) DESC LIMIT %s)", (_CARD_NOTES_SAMPLE,)) or []
-        return [row["messages"] for row in rows]
+        return bool(get_config_store().get(CARD_NOTES_KEY))
+
+    def mark(self, counts: dict[str, int]) -> None:
+        from kazma_core.config_store import get_config_store
+
+        get_config_store().set(CARD_NOTES_KEY, dict(counts), category="internal")
 
 
 class _SqliteChats:
@@ -1839,11 +1840,14 @@ class _SqliteChats:
                 return sum(conn.execute("UPDATE sessions SET messages = ? WHERE rowid = ? AND messages = ?",
                                         (new, rowid, old)).rowcount for rowid, old, new in changes)
 
-    def newest(self) -> list[str]:
+    def done(self) -> bool:
+        """Whether the file's mark (its ``user_version``) says the rewrite ran."""
         with self._lock:
-            rows = self._conn().execute("SELECT messages FROM sessions ORDER BY rowid DESC LIMIT ?",
-                                        (_CARD_NOTES_SAMPLE,)).fetchall()
-        return [messages for (messages,) in rows]
+            return int(self._conn().execute("PRAGMA user_version").fetchone()[0]) >= CARD_NOTES_VERSION
+
+    def mark(self, counts: dict[str, int]) -> None:
+        with self._lock:
+            self._conn().execute("PRAGMA user_version = 1")  # CARD_NOTES_VERSION
 
 
 def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, int]]:
@@ -1855,26 +1859,20 @@ def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, 
     Every chat whose messages hold a card's notes, a batch at a time by key;
     each row only if it still holds what was read (a save in between wins:
     it stores references itself); only what a write changed is counted. The
-    mark (:data:`CARD_NOTES_MARK` in the data dir) ends it; with the mark, a
-    start reads the newest chats, and runs it again when one still keeps
-    whole notes (a restored store).
+    store's own mark ends it (:data:`CARD_NOTES_VERSION`,
+    :data:`CARD_NOTES_KEY`): a restored store brings its own back.
 
     Returns ``("done", counts)`` (counts ``{}`` when nothing was left),
     ``("stopped", counts)`` when the store closed or the process began to
     stop (said; the next start goes on), or ``("failed", counts)`` when the
     store refused (a WARNING with the error; no mark)."""
-    from kazma_core.db.pg_helpers import json_dumps, store_errors
-    from kazma_core.paths import data_dir
+    from kazma_core.db.pg_helpers import store_errors
     from kazma_core.shutdown import is_shutting_down
 
-    mark = data_dir() / CARD_NOTES_MARK
     counts = {"read": 0, "rewritten": 0}
     try:
-        if mark.exists():
-            if not any(_rewritten_messages(messages) is not None for messages in store.newest()):
-                return "done", {}
-            logger.warning("[SessionManager] stored chats keep their approval cards' notes whole though the "
-                           "rewrite ran (a restored store?): rewriting them again")
+        if store.done():
+            return "done", {}
         after: Any = None
         while True:
             if is_shutting_down():
@@ -1891,7 +1889,7 @@ def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, 
                     changes.append((key, messages, new))
             if changes:
                 counts["rewritten"] += store.write(changes)
-        mark.write_text(json_dumps(counts) + "\n", encoding="utf-8", newline="\n")
+        store.mark(counts)
     except _RewriteStoppedError:
         logger.info("[SessionManager] storing the chats' cards' notes as references stopped: the store is "
                     "closing (%d of %d chats rewritten); the next start goes on",

@@ -103,6 +103,43 @@ def test_a_line_cut_around_the_question_keeps_the_pages_label(lang, weak):
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_reopened_label_stands_in_the_room(lang):
+    """A cut that re-opens a quotation's label counts it in its room: it
+    overshot the room by the label's length (the recheck of f88e5ac7a). The
+    stretch the question's words stand in comes first: at a room it alone
+    nearly fills, the label is added to it."""
+    from kazma_core.memory.episode_text import _focus
+    from kazma_core.memory.outside_source import quote_outside
+    from kazma_core.memory.query_terms import content_terms
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    turn = _TURNS[lang]
+    # The page goes on past its line-up: the window is bound by its room,
+    # not by the text's end.
+    page = turn["page"] + " " + (_FILL_EN if lang == "en" else _FILL_AR) * 4
+    pasted = turn["asked"] + " " + format_untrusted_block(page, source="web:https://example.com/season")
+    text = " ".join(quote_outside(pasted).split())
+    terms = frozenset(content_terms(turn["question"]))
+    for limit in (250, 400, 600):
+        shown, _hidden = _focus(text, limit, terms)
+        assert _TURNS[lang]["page_words"] in shown and "«…" in shown, shown
+        assert len(shown) <= limit, (limit, len(shown), shown)
+
+
+def test_what_a_cut_leaves_out_is_counted_from_where_it_stands():
+    """A window ending inside a quotation's label is cut before the label:
+    "not shown" was counted from the window before the cut moved it."""
+    from kazma_core.memory.episode_text import _focus
+
+    words = "Remember the jazz night at the old pier with the band. " * 3
+    text = words + "[from a web page (example.com): «The venue opened its doors in the spring.»] Thanks."
+    open_at = text.index("[from")
+    shown, hidden = _focus(text, open_at + 12, frozenset({"jazz"}))
+    assert shown == text[:open_at].strip() + "…", shown
+    assert hidden == len(text) - len(text[:open_at].strip())
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
 def test_a_list_line_cut_inside_a_quotation_closes_it(lang):
     """A list line (``display_parts``) cut inside the quotation left it
     open: the answer after it read as quoted."""
@@ -234,6 +271,8 @@ MAKERS = ("kazma-core/kazma_core/memory/episode_text.py", "kazma-core/kazma_core
           "kazma-core/kazma_core/memory/outside_source.py", "kazma-core/kazma_core/memory/transcript_recall.py",
           "kazma-core/kazma_core/memory/forget_by_text.py")
 ELLIPSIS_ALLOWED = {("kazma-core/kazma_core/memory/episode_text.py", "_cut"),
+                    ("kazma-core/kazma_core/memory/episode_text.py", "_cut_span"),
+                    ("kazma-core/kazma_core/memory/episode_text.py", "_fitted"),
                     ("kazma-core/kazma_core/memory/episode_text.py", ""),
                     ("kazma-core/kazma_core/memory/outside_source.py", "quoted_excerpt")}
 
@@ -289,6 +328,8 @@ CALLERS = {
     "kazma-core/kazma_core/memory/recall.py::_summary_display": "a summary's text at its bound (clip)",
     "kazma-core/kazma_core/memory/recall.py::_recall_summaries": "a listing's weeks at their bound (clip)",
     "kazma-core/kazma_core/memory/recall.py::_months_said_in.display": "a period's summaries (clip)",
+    "kazma-core/kazma_core/memory/recall.py::build_memory_explain_payload._hit":
+        "the memory panel's explanation of a recalled line, at its bound (clip)",
     "kazma-core/kazma_core/memory/episode_read.py::preview_episode": "memory_read's preview of a turn",
     "kazma-core/kazma_core/memory/memory_list.py::list_memories": "the memory list's lines",
     "kazma-ui/kazma_ui/routes_direct/memory.py::register_memory_routes._memory_v2_belief_recall_trail":

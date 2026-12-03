@@ -63,6 +63,15 @@ def _stored_whole(manager: SessionManager, session_id: str) -> None:
                               (json.dumps(_whole()), session_id))
 
 
+def _version(path: Path) -> int:
+    """The chat file's own mark (``PRAGMA user_version``)."""
+    conn = sqlite3.connect(path)
+    try:
+        return int(conn.execute("PRAGMA user_version").fetchone()[0])
+    finally:
+        conn.close()
+
+
 def _rows(path: Path) -> dict[str, str]:
     conn = sqlite3.connect(path)
     try:
@@ -74,9 +83,10 @@ def _rows(path: Path) -> dict[str, str]:
 def test_stored_chats_are_rewritten_a_batch_at_a_time_and_once(world, monkeypatch, caplog):
     """Every chat with whole notes is rewritten, a batch at a time past the
     last key read; a chat without notes is left as it was; the counts are
-    what was written; the mark ends it. The chats in hand are the live chats:
-    left as they are, their next save stores references."""
-    from kazma_core.store_registry import DATA_DIR_ENTRIES, SPACE_RULES
+    what was written; the mark in the file itself ends it. The chats in hand
+    are the live chats: left as they are, their next save stores
+    references."""
+    from kazma_core.store_registry import DATA_DIR_ENTRIES, STORES
 
     monkeypatch.setattr(sm, "_CARD_NOTES_BATCH", 1)
     for sid in ("a1", "a2", "a3"):
@@ -91,12 +101,12 @@ def test_stored_chats_are_rewritten_a_batch_at_a_time_and_once(world, monkeypatc
     assert not any(_has_whole(rows[sid]) for sid in ("a1", "a2", "a3")) and rows["b"] == plain
     assert '"ref": true' in rows["a1"]
     assert in_hand.messages is held, "the chat in hand is not replaced"
-    assert (world.folder / sm.CARD_NOTES_MARK).is_file()
+    assert _version(world.path) == sm.CARD_NOTES_VERSION and not list(world.folder.glob("chat_card_notes*"))
     assert any("3 of 3 chats rewritten" in r.getMessage() for r in caplog.records)
     assert world.manager.store_card_notes_as_references() == ("done", {})
     world.manager.put(in_hand)
     assert not _has_whole(_rows(world.path)["a1"])
-    assert sm.CARD_NOTES_MARK in DATA_DIR_ENTRIES and sm.CARD_NOTES_MARK in SPACE_RULES
+    assert "user_version" in STORES["chat_sessions.db"].holds and "chat_card_notes.v1" not in DATA_DIR_ENTRIES
 
 
 def test_a_reply_written_while_the_rewrite_runs_is_kept(world, monkeypatch):
@@ -164,25 +174,37 @@ def test_a_store_closed_mid_rewrite_stops_it_cleanly(world, monkeypatch, caplog)
     with caplog.at_level("INFO", logger="kazma_ui.session_manager"):
         status, counts = world.manager.store_card_notes_as_references()
     assert (status, counts["read"]) == ("stopped", 1)
-    assert not (world.folder / sm.CARD_NOTES_MARK).exists()
+    assert _version(world.path) == 0
     assert any("stopped" in r.getMessage() for r in caplog.records)
 
 
-def test_a_restored_store_is_rewritten_again(world, monkeypatch, caplog):
-    """The mark is in the data dir; a restored dump or file brings back
-    chats written before, and the mark said nothing was left. A start reads
-    the newest chats: with whole notes there it runs again; without, it
-    reads nothing more (the control)."""
+def test_a_restored_store_is_rewritten_again(world, tmp_path):
+    """The mark was a file in the data dir: a restored chat store (a file
+    copied back, a dump) brought back chats written before, and the mark said
+    nothing was left (a sample of the newest chats could miss them). Now the
+    mark is the store's own: the restored copy brings back its "not yet",
+    and the rewrite runs again; the store that ran it reads nothing more
+    (the control)."""
+    import shutil
+
     _stored_whole(world.manager, "a1")
-    assert world.manager.store_card_notes_as_references()[0] == "done"
-    assert world.manager.store_card_notes_as_references() == ("done", {})  # the control: no batch read
-    with world.manager._lock, world.manager._conn:
-        world.manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = 'a1'",
-                                    (json.dumps(_whole()),))
-    with caplog.at_level("WARNING", logger="kazma_ui.session_manager"):
-        assert world.manager.store_card_notes_as_references() == ("done", {"read": 1, "rewritten": 1})
-    assert not _has_whole(_rows(world.path)["a1"])
-    assert any("a restored store?" in r.getMessage() for r in caplog.records)
+    world.manager.close()
+    before = tmp_path / "before.db"
+    shutil.copy(world.path, before)  # a backup taken before the rewrite
+    manager = SessionManager(db_path=str(world.path), backend="sqlite")
+    try:
+        assert manager.store_card_notes_as_references() == ("done", {"read": 1, "rewritten": 1})
+        assert manager.store_card_notes_as_references() == ("done", {})  # the control: nothing read
+    finally:
+        manager.close()
+    shutil.copy(before, world.path)  # the backup restored
+    restored = SessionManager(db_path=str(world.path), backend="sqlite")
+    try:
+        assert _has_whole(_rows(world.path)["a1"]) and _version(world.path) == 0
+        assert restored.store_card_notes_as_references() == ("done", {"read": 1, "rewritten": 1})
+        assert not _has_whole(_rows(world.path)["a1"]) and _version(world.path) == sm.CARD_NOTES_VERSION
+    finally:
+        restored.close()
 
 
 def test_the_start_builds_no_chat_store_and_runs_on_its_own_connection(world, monkeypatch):
@@ -198,7 +220,7 @@ def test_the_start_builds_no_chat_store_and_runs_on_its_own_connection(world, mo
     asyncio.run(sm.store_card_notes_at_start())
     assert sm.peek_session_manager() is None, "nobody opened a chat: no store is built"
     assert not _has_whole(_rows(world.path)["a1"])
-    assert (world.folder / sm.CARD_NOTES_MARK).is_file()
+    assert _version(world.path) == sm.CARD_NOTES_VERSION
     app = (REPO / "kazma-ui/kazma_ui/app.py").read_text(encoding="utf-8")
     assert "spawn_background(store_card_notes_at_start()" in app
     assert "get_session_manager().store_card_notes_as_references" not in app

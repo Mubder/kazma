@@ -147,7 +147,8 @@ STORES: dict[str, Store] = {
         "the Time Travel audit trail: who restored, forked or cleared which chat (ids, no text)",
         "bundle"),
     # ── conversations and sessions ─────────────────────────────────────
-    "chat_sessions.db": Store("chat transcripts", "bundle"),
+    "chat_sessions.db": Store("chat transcripts; its user_version 1 marks that its cards keep their notes as "
+                              "references (session_manager.CARD_NOTES_VERSION)", "bundle"),
     "chat_sessions_spool.db": Store(
         "chat saves the primary transcript store refused", "bundle"),
     "sessions.db": Store(
@@ -445,10 +446,6 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "your own Kazma Watch's code and configuration (kazma observer setup; no secret)", "machine",
         reason="made again by the next kazma observer setup from this build's code"),
     "images": DataDirEntry("generated images and browser screenshots", "bundle"),
-    "chat_card_notes.v1": DataDirEntry(
-        "a mark that the stored chats keep their approval cards' notes as references: the one-time "
-        "rewrite ran (kazma_ui.session_manager._rewrite_card_notes; a start that finds whole notes among "
-        "the newest chats, a restored store, runs it again)", "bundle", state=True),
     "workspace": DataDirEntry("the default workspace: the files the agent works on", "bundle"),
     # One folder per space other than the owner's (Spaces S1-19,
     # kazma_core.spaces.files): its working folder, uploads, images,
@@ -897,7 +894,6 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "history_import": SpaceRule("folder", today="refuses"),
     "kazma-watch": _install("the install's own Kazma Watch code and configuration"),
     "images": SpaceRule("folder", today="apart"),
-    "chat_card_notes.v1": _install("a mark that the install's stored chats were rewritten once, every space's"),
     "workspace": SpaceRule("folder", today="apart"),
     # Each space's document files under its own folder once Spaces is
     # enforced: the root for the owner's space, spaces/<id> for the others

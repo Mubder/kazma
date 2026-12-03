@@ -106,9 +106,6 @@ INSTALL: dict[str, str] = {
         "install's maintenance, run at the start, no request's (section 15 I)",
     "kazma-ui/kazma_ui/session_manager.py::_PgChats.write":
         "that rewrite's write of each chat it read, only if it still holds what was read: every space's",
-    "kazma-ui/kazma_ui/session_manager.py::_PgChats.newest":
-        "the newest chats of every space, read at a start to see whether a restored store brought whole "
-        "card notes back",
     "kazma-core/kazma_core/memory/forget.py::converge":
         "every space's pending forgets; each row it removes in its own space",
     "kazma-core/kazma_core/memory/rehydrate.py::run_rehydrate_pass":

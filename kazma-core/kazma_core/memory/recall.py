@@ -5287,6 +5287,10 @@ def build_memory_explain_payload(
     max_items = 8 if detail == "full" else 3
     content_n = 220 if detail == "full" else 120
 
+    # A recalled line's quotation is never left open by the panel's bound
+    # (episode_text.clip; the recheck of f88e5ac7a).
+    from kazma_core.memory.episode_text import clip
+
     def _hit(h: RecallHit) -> dict[str, Any]:
         srcs = (h.metadata or {}).get("sources") or (
             [h.source] if h.source else []
@@ -5294,7 +5298,7 @@ def build_memory_explain_payload(
         return {
             "id": h.id,
             "kind": h.kind,
-            "content": shown_text(h)[:content_n],
+            "content": clip(shown_text(h), content_n),
             "score": round(float(h.score or 0), 4),
             "sources": list(srcs)[:6] if detail == "full" else list(srcs)[:2],
         }

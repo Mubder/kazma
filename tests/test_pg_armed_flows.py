@@ -329,8 +329,23 @@ def test_the_chats_card_notes_are_rewritten_by_key_through_the_installs_door(arm
         for space, chat in chats:
             assert "less -R" not in after[(space, chat)]
         assert reply in after[(b, f"race-{b}")]
+        # The mark is the database's own settings row: the next start reads
+        # nothing, and a dump from before the rewrite, which holds no such
+        # row, runs it again (the recheck of f14852a7d).
+        from kazma_core.config_store import get_config_store
+
+        monkeypatch.setattr(sm, "_rewritten_messages", real)
+        assert get_config_store().get(sm.CARD_NOTES_KEY) and made.store_card_notes_as_references() == ("done", {})
+        _install("UPDATE kazma_chat_sessions SET messages = %s::jsonb WHERE tenant_id = %s AND session_id = %s",
+                 (json.dumps(whole), a, f"one-{a}"))
+        get_config_store().delete(sm.CARD_NOTES_KEY)
+        status, counts = made.store_card_notes_as_references()
+        assert status == "done" and counts["rewritten"] >= 1 and "less -R" not in stored()[(a, f"one-{a}")]
     finally:
         _install("DELETE FROM kazma_chat_sessions WHERE tenant_id IN (%s, %s)", (a, b))
+        from kazma_core.config_store import get_config_store
+
+        get_config_store().delete(sm.CARD_NOTES_KEY)
 
 
 # ── the memory mirror on Kazma's own database ────────────────────────────

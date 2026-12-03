@@ -286,6 +286,12 @@ _clip = clip
 
 
 def _cut(text: str, start: int, stop: int, *, before: str = "…", after: str = "…", more: bool = False) -> str:
+    """:func:`_cut_span`'s text."""
+    return _cut_span(text, start, stop, before=before, after=after, more=more)[0]
+
+
+def _cut_span(text: str, start: int, stop: int, *, before: str = "…", after: str = "…",
+              more: bool = False) -> tuple[str, int, int]:
     """*text* from *start* to *stop* as a display shows it, stripped: *before*
     when it starts past the text's start, *after* when it ends before the
     text's end or *more* says the memory holds more past it.
@@ -297,7 +303,9 @@ def _cut(text: str, start: int, stop: int, *, before: str = "…", after: str = 
     its label, a page's words read as the person's own: "How many concerts
     did I go to?" showed a page's line-up as the person's concerts (section
     15 H2; the C5 review's High). Every cut of a memory's display goes
-    through here (``tests/test_memory_quotation_cut.py``)."""
+    through here (``tests/test_memory_quotation_cut.py``). Also returns
+    where the cut stands in *text*, once a quotation moved it: what it
+    leaves out is counted from there (the recheck of f88e5ac7a)."""
     from kazma_core.memory.outside_source import QUOTE_CLOSE, quotation_spans
 
     start, stop = max(0, start), min(len(text), stop)
@@ -321,7 +329,32 @@ def _cut(text: str, start: int, stop: int, *, before: str = "…", after: str = 
     core = text[start:stop].strip()
     lead = lead or (before if start > 0 else "")
     tail = tail or (after if stop < len(text) or more else "")
-    return lead + core + tail
+    return lead + core + tail, start, stop
+
+
+def _fitted(text: str, best_at: int, best_end: int, room: int, lead_in: int, limit: int, *, floor: int = 0,
+            before: str = "…", more: bool = False) -> tuple[str, int, int]:
+    """The stretch from *best_at* to *best_end* cut (:func:`_cut_span`) in
+    *limit* characters: a quotation's label the cut opens with stands in the
+    room, the window narrowed by what it overshot, while the stretch still
+    fits (it overshot by the label's length: the recheck of f88e5ac7a).
+    Text with no quotation is cut as before: it never overshoots."""
+    start, stop = _window(text, best_at, best_end, room, lead_in, floor)
+    shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
+    for _ in range(_FIT_TRIES):  # a window ends at a word: it can shrink by less than asked
+        over = len(shown) - limit
+        if over <= 0 or room - over <= best_end - best_at:
+            break
+        # Less room, and less before the stretch: a window at the text's end
+        # shrinks only from its start.
+        room, lead_in = room - over, max(0, lead_in - over)
+        start, stop = _window(text, best_at, best_end, room, lead_in, floor)
+        shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
+    return shown, start, stop
+
+
+#: How often :func:`_fitted` narrows a window that overshot.
+_FIT_TRIES = 4
 
 
 def embed_text(user_text: str | None, assistant_text: str | None,
@@ -478,9 +511,9 @@ def _with_opening(text: str, spans: tuple[tuple[int, int, str], ...], room: int,
     opening = _cut(text, 0, len(head), after="")
     if not opening:
         return None  # the opening was a quotation's label alone
-    core = text[start:stop].strip()
-    shown = opening + _JOIN + _cut(text, start, stop, before="", more=bool(beyond))
-    return shown, max(0, len(text) - len(head) - len(core)) + beyond
+    cut, start, stop = _fitted(text, best_at, best_end, rest, limit // 5, limit - len(opening) - len(_JOIN),
+                               floor=len(head), before="", more=bool(beyond))
+    return opening + _JOIN + cut, max(0, len(text) - len(head) - len(text[start:stop].strip())) + beyond
 
 
 def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
@@ -511,8 +544,8 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
         kept = _with_opening(text, spans, room, limit, beyond, start)
         if kept is not None:
             return kept
-    core = text[start:stop].strip()
-    return _cut(text, start, stop, more=bool(beyond)), max(0, len(text) - len(core)) + beyond
+    shown, start, stop = _fitted(text, best_at, best_end, room, limit // 5, limit, more=bool(beyond))
+    return shown, max(0, len(text) - len(text[start:stop].strip())) + beyond
 
 
 def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
@@ -527,9 +560,9 @@ def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
     best, best_at, best_end = _best_stretch(inside, room)
     if best == 0:
         best_at, best_end = start_at, min(stop_at, start_at + room)
-    start, stop = _window(text, best_at, best_end, room, limit // 5 if best else 0)
-    core = text[start:stop].strip()
-    return _cut(text, start, stop, more=bool(beyond)), max(0, len(text) - len(core)) + beyond
+    shown, start, stop = _fitted(text, best_at, best_end, room, limit // 5 if best else 0, limit,
+                                 more=bool(beyond))
+    return shown, max(0, len(text) - len(text[start:stop].strip())) + beyond
 
 
 def display_at(user_text: str | None, assistant_text: str | None, summary_text: str | None,

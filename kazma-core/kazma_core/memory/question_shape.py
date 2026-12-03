@@ -126,18 +126,29 @@ _COUNT_EN = re.compile(
     r"number of\b|(?:a|the|my|our)\s+(?:\w+\s+)?count of\b|sum of\b|in total\b|totals\b"
     r"|total (?:number|amount|cost|count|spend|spent|price|time|distance|weight|money|value|sum|length|size"
     r"|hours|days|weeks|months|years|of)\b"
+    r"|(?:overall|grand)\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\b"
     r"|(?:the|my|our|your|their) total(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b))"
     r"|(?:the|my|our|your|their) combined\b)",
     re.IGNORECASE,
 )
 #: In a question that asks an amount or a count (:data:`_AMOUNT_EN`):
-#: "total" anywhere ("How much total money have I spent?"), and
-#: "altogether", "combined", "in all" or "overall" ending it ("How much did
-#: the trips cost altogether?", "What did I spend overall?"). Elsewhere they
-#: are no total ("Did you see the total eclipse?", "Is it altogether bad?",
-#: "How was the trip overall?", "I combined the two recipes": the C5
-#: review's Medium).
-_TOTAL_EN = re.compile(r"\b(?:total\b|(?:altogether|combined|in all|overall)(?=\s*(?:$|[?.!])))", re.IGNORECASE)
+#: "altogether", "overall" or "in all" anywhere ("How much money did I
+#: spend altogether on concerts?", "Overall, how much did I spend on
+#: books?"), and "combined" ending it ("What did the two phones cost
+#: combined?"). Elsewhere they are no total ("Is it altogether bad?", "How
+#: was the trip overall?", "I combined the two recipes": the C5 review's
+#: Medium, the recheck's Low).
+_TOTAL_EN = re.compile(r"\b(?:(?:altogether|overall|in all)\b|combined(?=\s*(?:$|[?.!])))", re.IGNORECASE)
+#: A bare "total" anywhere, in a question of money or of how many
+#: (:data:`_MONEY_EN`): "How much total money have I spent?". A question of
+#: a time is no total ("What day was the total eclipse?", "Was the total
+#: eclipse visible for minutes?": the recheck's Low).
+_BARE_TOTAL_EN = re.compile(r"\b(?:total\b)", re.IGNORECASE)
+_MONEY_EN = re.compile(
+    r"\b(?:how much|how many|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price|money|budget"
+    r"|weigh(?:t|s|ed)?|purchased|bought|sold|saved|raised|donated)\b",
+    re.IGNORECASE,
+)
 _AMOUNT_EN = re.compile(
     r"\b(?:how much|how many|how long|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
     r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
@@ -183,6 +194,9 @@ _KAM_NOT_A_COUNT = frozenset((
     "قيمه", "اسرع", "اكثر", "اقل", "اغلي", "ارخص", "اطول", "اقصر", "اكبر", "اصغر", "ابعد", "اقرب", "احتاج",
     "يحتاج", "تحتاج", "وانا", "وانت", "وهو", "وهي", "واحنا", "ونحن", "انا", "انت", "انتي", "انتم", "احنا",
     "نحن", "هو", "هي", "هم", "لي", "له", "لك", "لها", "لنا", "لهم", "لكم",
+    # How long and how far (the recheck): "كم مدة الرحلة؟", "كم يستغرق المشوار؟",
+    # "كم تبعد دبي؟".
+    "مده", "يستغرق", "تستغرق", "بعد", "يبعد", "تبعد",
     # Money no one counts: what a salary, a balance, a rent comes to.
     "راتب", "معاش", "رصيد", "ايجار", "فلوس", "مصروف", "ميزانيه", "اجره", "اجر", "دخل", "مهر", "عربون",
 ))
@@ -209,7 +223,7 @@ _KAM_VERB_LETTERS = 4
 #: يطلع؟", "كم أحبك").
 _KAM_AMOUNT_VERBS = frozenset((
     "صرف", "دفع", "كلف", "طلع", "حط", "حول", "سحب", "خسر", "كسب", "ربح", "وفر", "قبض", "سدد", "شري", "باع",
-    "بيع", "جاب", "حب", "ضل", "ظل", "بقي", "قعد",
+    "بيع", "جاب", "حب", "ضل", "ظل", "بقي", "قعد", "اعطي", "عطي", "عطا", "اعطا",
 ))
 _KAM_PRESENT = "ايتن"
 #: What a verb or a holding says after "كم" and a noun ("كم تيشيرت اشتريت؟",
@@ -219,7 +233,10 @@ _KAM_HOLDING = frozenset(("عندي", "عندك", "عنده", "عندها", "ع�
 
 
 def _kam_bases(word: str) -> set[str]:
-    """*word* and what it is without its "ال" and its possessive ending."""
+    """*word* and what it is without its "ال" and its possessive ending. A
+    noun ending in "ة" writes it "ت" before an owner ("تكلفته", "فاتورتي",
+    "ميزانيتي"): the base it is read as ends in "ه", as folded text writes
+    "ة" (the recheck's Medium: those read as counts)."""
     bases = {word}
     for prefix in ("بال", "وال", "فال", "ال"):
         if word.startswith(prefix) and len(word) - len(prefix) >= 2:
@@ -228,7 +245,10 @@ def _kam_bases(word: str) -> set[str]:
     for base in list(bases):
         for owner in _KAM_OWNERS:
             if base.endswith(owner) and len(base) - len(owner) >= 2:
-                bases.add(base[: -len(owner)])
+                owned = base[: -len(owner)]
+                bases.add(owned)
+                if owned.endswith("ت"):
+                    bases.add(owned[:-1] + "ه")
                 break
     return bases
 
@@ -275,6 +295,8 @@ def _kam_counts(folded: str) -> bool:
             if after and after not in _KAM_OF_AMOUNT:
                 return True
             continue
+        if word.startswith("بال") and len(word) > 4:
+            continue  # a rate: "كم بالشهر؟", "كم بالساعة؟" (the recheck)
         bases = _kam_bases(word)
         if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
             continue
@@ -310,7 +332,8 @@ def asks_how_many(question: str | None) -> bool:
     said = " ".join(str(question or "").split())
     if not said:
         return False
-    if _COUNT_EN.search(said) or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said)):
+    if (_COUNT_EN.search(said) or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
+            or (_BARE_TOTAL_EN.search(said) and _MONEY_EN.search(said))):
         return True
     folded = fold_for_search(said).lower()
     return bool(_COUNT_AR.search(folded) or _kam_counts(folded))

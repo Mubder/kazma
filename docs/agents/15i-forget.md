@@ -234,10 +234,13 @@ has decided otherwise, and every path that rebuilds memory must respect it.
         three times, a minute apart, then alerted
         ("chat.card_notes_unrewritten" in the catalog). A store closing
         mid-pass stops it, said, with no mark.
-      - The mark `chat_card_notes.v1` ends it. With the mark, a start reads
-        the 50 newest chats and runs it again when one still keeps whole
-        notes: a restored dump or file brings chats of before back, and the
-        mark survives the restore.
+      - The store's own mark ends it: the SQLite chat file's `user_version`
+        (`CARD_NOTES_VERSION`, declared in `store_registry.STORES`), and on
+        Postgres the settings row `CARD_NOTES_KEY` in the same database.
+        A restored file or dump brings back its own "not yet", so the
+        rewrite runs again. A mark in the data dir survived a restore, and
+        a sample of the newest chats could miss older ones for good (the
+        recheck of f14852a7d).
     The frame sent live carries the notes whole: a card shows its notes now,
     never only after a second request (section 7; the recheck's Medium). A
     card that holds references -- a reload, a replay, a recovered card --
