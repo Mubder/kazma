@@ -91,7 +91,24 @@ in the vault and does **not** automatically feed Calendar.
   (every refreshing backend, enumerated from source, main and extra, with
   nothing / a disconnect / a new sign-in in between).
 
+- **Mail analysis runs on the turn's model, fenced, and says a failure**
+  (2026-12-03). `email_analyze` (`email_manager/analyze.py`) built its own
+  client from `get_active_profile()`: the install's default, with the
+  masked key (`***`), so every keyed provider answered 401 and the keyword
+  heuristic answered silently. It asks
+  `runtime.running_model.running_client()` (the turn's model, the key the
+  registry resolves) and calls it through `resilient_chat` (the daily
+  limit, the ledger's row). The mail reaches the model inside
+  `format_untrusted_block`; the tool's answer fences the summary and action
+  items (the heuristic quotes the body). A failed call or unreadable answer
+  is said in the result (`tool.email_analysis_model_failed`, EN and AR)
+  outside the fence, and logged at WARNING with its code. Gates:
+  `tests/test_email_analysis_model.py` (behaviour),
+  `tests/test_model_input_fenced_and_keyed.py` (no client from a profile's
+  key; every tool module that calls a model fences, or is declared).
+
 Tests: `tests/test_calendar_connector.py`, `tests/test_connector_health.py`,
 `tests/test_email_extra_accounts.py`, `tests/test_refreshed_grants.py`,
-`tests/test_calendar_disconnect.py`, `tests/test_calendar_card_providers.py`.
+`tests/test_calendar_disconnect.py`, `tests/test_calendar_card_providers.py`,
+`tests/test_email_analysis_model.py`, `tests/test_model_input_fenced_and_keyed.py`.
 

@@ -507,4 +507,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "البحث في الويب عبر DuckDuckGo.",
         "en": "Search the web via DuckDuckGo.",
     },
+    # email_analyze when the turn's model could not answer
+    # (kazma_skills.native.email_manager.analyze.failure_notice).
+    "tool.email_analysis_model_failed": {
+        "ar": "تعذّر تحليل النموذج ({reason})؛ هذه قراءة فحص الكلمات المفتاحية، وهي أقل موثوقية.",
+        "en": "The model analysis failed ({reason}); this is the keyword check's reading, which is less reliable.",
+    },
 }

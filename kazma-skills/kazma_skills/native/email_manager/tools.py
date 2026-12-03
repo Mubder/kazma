@@ -356,8 +356,15 @@ async def email_analyze(
             for a in actions
         ) or "- (none)"
         signals = sec.get("phishing_signals") or []
-        return (
-            f"{banner}\n"
+        model = data.get("model_analysis") or {}
+        # Said outside the fence: Kazma's own words that the model could not
+        # answer and the keyword check's reading follows.
+        failed = f"{model.get('notice')}\n" if model.get("ok") is False and model.get("notice") else ""
+        # Fenced: the summary and action items are the sender's words (the
+        # heuristic quotes the body; the model's reading is written from it).
+        from kazma_core.safety.prompt_fence import fence_untrusted
+
+        return f"{banner}\n{failed}" + fence_untrusted(
             f"## Email analysis\n\n"
             f"**Summary:** {data.get('summary', '')}\n\n"
             f"**Sentiment:** {data.get('sentiment', 'neutral')}\n\n"
@@ -365,7 +372,8 @@ async def email_analyze(
             f"**Phishing signals:** {', '.join(signals) if signals else 'none'}\n"
             f"**Notes:** {sec.get('notes', '')}\n\n"
             f"**Action items:**\n{act_lines}\n\n"
-            f"```json\n{json.dumps(data, indent=2, ensure_ascii=False)[:4000]}\n```"
+            f"```json\n{json.dumps(data, indent=2, ensure_ascii=False)[:4000]}\n```",
+            source="email_analysis",
         )
     except KeyError as exc:
         return f"Error: {exc}"
@@ -373,5 +381,6 @@ async def email_analyze(
         # Raised while choosing the account, before anything was read or sent.
         raise RefusedBeforeEffect(f"Error: {exc.hint}") from exc
     except Exception as exc:
-        logger.exception("email_analyze failed")
-        return f"Error analyzing email: {exc}"
+        from kazma_core.errors import described_error
+
+        return "Error: " + described_error("Could not analyze the email", exc)

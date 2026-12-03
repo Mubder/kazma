@@ -36,14 +36,15 @@ def _remote_backend() -> str:
 
 async def _translate_with_model(text: str, target: str) -> str:
     from kazma_core.agent.resilient_chat import resilient_chat
-    from kazma_core.model_registry import get_model_registry
+    from kazma_core.runtime.running_model import running_client
 
-    # The turn's model and its client, together: get_client() builds the
-    # client for the chat's pin (else the person's or install's default), and
-    # the call asks it for its own model. The active profile's name sent to a
-    # pinned provider's client asked a chat's local model for the install's
+    # The turn's model and its client, together: running_client() builds the
+    # client for the model the turn runs on (a swarm worker's own, the chat's
+    # pin, else the person's or install's default), and the call asks it for
+    # its own model. The active profile's name sent to a pinned provider's
+    # client asked a chat's local model for the install's
     # (kazma_core.runtime.running_model, 2026-12-02).
-    client = await asyncio.to_thread(get_model_registry().get_client)
+    client = await asyncio.to_thread(running_client)
     source = "en" if target == "ar" else "ar"
     messages = [
         {"role": "system", "content": (

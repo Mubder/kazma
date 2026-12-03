@@ -2826,7 +2826,9 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         "email_send": False,
         "email_delete": False,
         "email_categorize": False,
-        "email_analyze": False,
+        # Its summary and action items are the sender's words (the keyword
+        # check quotes the body): fenced since 2026-12-03.
+        "email_analyze": True,
     },
     # Crawled documentation read back to the model (Knowledge KB-S01, fixed
     # with Memory M11). The rest return the operator's names and our receipts.

@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## Mail analysis uses the chat's model, and says when it could not (2026-12-03)
+
+- `email_analyze` asks the model the chat runs on, with its real key. It
+  read the install's default with a masked key, so on any keyed provider
+  the model was never reached and a keyword check answered without saying
+  so. A failed call now says, in English or Arabic, that the keyword
+  check's reading follows. The call counts toward the daily limit and is
+  in the usage ledger.
+- The mail reaches the model inside a data fence, and the tool's answer
+  fences the sender's words. Research's synthesis and its gap check fence
+  the saved pages and the draft too, and a failed synthesis names its code,
+  not the error's text. Research and the Arabic translation run on a swarm
+  worker's own model inside a worker.
+
 ## The benchmarks page shows the recall fixes' after (2026-12-03)
 
 - The benchmarks page prints D1, the after: LoCoMo, MemoryAgentBench and

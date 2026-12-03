@@ -81,8 +81,6 @@ DECLARED: dict[tuple[str, str], tuple[int, str]] = {
     ("kazma-core/kazma_core/tools/computer_use.py", "_default_chat"): (2, TOOL),
     ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_gemini._chat"): (1, TOOL),
     ("kazma-core/kazma_core/tools/vision_analyze.py", "analyze_image"): (1, TOOL),
-    ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
-        1, TOOL + " (email_analyze)"),
     # ── Kazma's own work after a turn ──
     ("kazma-core/kazma_core/memory/belief_extractor.py", "_llm_extract"): (1, KAZMA_OWN + " (the deep pass)"),
     ("kazma-core/kazma_core/memory/topic_summaries.py", "_default_chat._chat"): (

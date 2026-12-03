@@ -41,7 +41,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["RunningModel", "running_model", "running_model_lines"]
+__all__ = ["RunningModel", "running_client", "running_model", "running_model_lines"]
 
 
 @dataclass(frozen=True)
@@ -141,6 +141,26 @@ def running_model(*, chat_ref: str | None = None) -> RunningModel:
     if not provider:
         provider = _owner(registry, model) or (default[1] if model == default[0] else "")
     return RunningModel(model, provider, default[0], default[1], applies)
+
+
+def running_client() -> Any:
+    """The registry's client for the model this turn runs on
+    (:func:`running_model`), with the key the registry resolves (the vault,
+    never the active profile's masked ``***``). For a tool's own model call:
+    a swarm worker's tool gets the worker's model, a pinned chat's its pin,
+    a person's work the model they may use. A model that answered under a
+    name no provider row lists goes back to the turn's pin (passed through
+    ``model_for_work``), so the name is never guessed onto a provider.
+    Blocking (the registry, settings and the vault): call it off the loop."""
+    from kazma_core.model_registry import get_model_registry
+    from kazma_core.runtime.turn_model import current_turn_model
+    from kazma_core.spaces.person_models import model_for_work
+
+    running = running_model()
+    registry = get_model_registry()
+    if running.model and running.provider:
+        return registry.get_client(running.ref)
+    return registry.get_client(model_for_work(current_turn_model()))
 
 
 #: The catalog's words for an install without the web UI's package (a test

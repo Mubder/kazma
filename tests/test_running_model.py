@@ -335,10 +335,6 @@ _DECLARED: dict[tuple[str, str], str] = {
         "model, which its tools then name (InProcessWorker binds its answering model)"),
     ("kazma-core/kazma_core/swarm/tracing.py", "start_llm_span"): (
         "\"llm.model\" is a tracing span's attribute name, not a read of the setting"),
-    ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
-        "builds its own client for mail analysis from the install's profile and tells the turn "
-        "nothing; follow-up: the profile's key is masked, so this path never reaches a keyed "
-        "provider, and the mail text it sends is not fenced"),
 }
 
 

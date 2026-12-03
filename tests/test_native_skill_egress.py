@@ -120,6 +120,8 @@ def model(monkeypatch):
     registry = _Registry()
     monkeypatch.setattr("kazma_core.agent.resilient_chat.resilient_chat", resilient_chat)
     monkeypatch.setattr("kazma_core.model_registry.get_model_registry", lambda: registry)
+    # The tool asks for the turn's client (runtime.running_model, 2026-12-03).
+    monkeypatch.setattr("kazma_core.runtime.running_model.running_client", lambda: registry.client)
     monkeypatch.delenv("KAZMA_TRANSLATION_REMOTE", raising=False)
     seen["registry"] = registry
     return seen

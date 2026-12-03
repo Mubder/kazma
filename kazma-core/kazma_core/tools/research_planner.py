@@ -117,15 +117,16 @@ async def _llm_json(system: str, user: str, *, max_tokens: int = 1200, work_id: 
     if route is not None:
         client, model, frozen_failover = route
     else:
-        from kazma_core.model_registry import get_model_registry
+        from kazma_core.runtime.running_model import running_client
 
-        # The turn's model and its client, together: get_client() builds the
-        # client for the chat's pin (else the person's or install's default),
-        # and the call asks it for its own model. The active profile's name
-        # sent to a pinned provider's client asked a chat's local Ollama for
+        # The turn's model and its client, together: running_client() builds
+        # the client for the model the turn runs on (a swarm worker's own, the
+        # chat's pin, else the person's or install's default), and the call
+        # asks it for its own model. The active profile's name sent to a
+        # pinned provider's client asked a chat's local Ollama for
         # deepseek-flash (runtime/running_model, 2026-12-02). Off the loop:
         # the registry reads settings.
-        client = await asyncio.to_thread(get_model_registry().get_client)
+        client = await asyncio.to_thread(running_client)
         model = None
         frozen_failover = None
     messages = [
@@ -272,10 +273,15 @@ async def critique_synthesis_gaps(
         '  "needs_more": boolean — true if another acquire pass is warranted\n'
         "Be conservative: needs_more=true only if gaps are material."
     )
+    # The sources' summary and the draft are written from fetched pages:
+    # outside text, inside data fences (AGENTS.md section 26 G; raw until
+    # 2026-12-03).
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
     user = (
         f"Topic: {topic}\n\n"
-        f"Sources available:\n{sources_summary[:3000]}\n\n"
-        f"Draft (truncated):\n{synth[:6000]}\n"
+        f"Sources available:\n{format_untrusted_block(sources_summary[:3000], source='research:sources')}\n\n"
+        f"Draft (truncated):\n{format_untrusted_block(synth[:6000], source='research:draft')}\n"
     )
     try:
         raw = await _llm_json(system, user, max_tokens=800, work_id=work_id)
