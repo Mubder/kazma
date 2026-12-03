@@ -355,6 +355,52 @@ def test_the_after_names_its_build_only_when_a_d1_result_is_committed(tmp_path, 
     assert module.A1_MEASURES in text and module.D1_MEASURES not in text
 
 
+def test_each_recall_fixes_run_says_plainly_where_kazma_trails(tmp_path, monkeypatch) -> None:
+    """The review of D1: every earlier section ends saying plainly where
+    Kazma trails, and D1's said only where it led. Each run names every
+    condition above Kazma's block, highest first, with the tokens it sent;
+    an after that did not ask the baselines again is set against its
+    before's, and says so. Controls: a condition below or level with the
+    block is not named, Kazma's own turn is never set against it, and an
+    after whose before's baselines are all below says that instead."""
+    import json
+
+    module = _page_module()
+    before = {"reader": "r", "reader_reasoning": "default", "judge": "j", "categories": {},
+              "conditions": ["kazma", "oracle", "bm25_top10", "bm25_p50", "bge_p50"],
+              "overall": {"n": 10, "kazma_original": 0.343, "kazma_n": 10, "oracle_original": 0.569,
+                          "oracle_n": 10, "bm25_top10_original": 0.394, "bm25_top10_n": 10,
+                          "bm25_p50_original": 0.402, "bm25_p50_n": 10, "bge_p50_original": 0.298,
+                          "bge_p50_n": 10},
+              "prompt_tokens_mean": {"kazma": 1269, "oracle": 1613, "bm25_top10": 968, "bm25_p50": 1318}}
+    after = {"reader": "r", "reader_reasoning": "default", "judge": "j", "categories": {},
+             "conditions": ["kazma", "kazma_turn"],
+             "overall": {"n": 10, "kazma_original": 0.398, "kazma_n": 10, "kazma_turn_original": 0.487,
+                         "kazma_turn_n": 10},
+             "prompt_tokens_mean": {"kazma": 1288}}
+    a1, d1 = tmp_path / "answers_a1.json", tmp_path / "answers_d1.json"
+    a1.write_text(json.dumps(before), encoding="utf-8")
+    d1.write_text(json.dumps(after), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (
+        ("LoCoMo (original answers), before the fixes (A1)", a1, "categories", "_original"),
+        ("LoCoMo (original answers), after the fixes (D1)", d1, "categories", "_original")))
+    said = [line for line in module._recall_fixes() if line.startswith("Said plainly:")]
+    assert said[0] == ("Said plainly: from its block Kazma scores 34.3 %, below the oracle (56.9 %, 1,613 tokens "
+                       "a question against Kazma's 1,269); BM25 at Kazma's median block budget (40.2 %, 1,318 "
+                       "tokens a question against Kazma's 1,269); and BM25's 10 best (39.4 %, 968 tokens a "
+                       "question against Kazma's 1,269).")
+    assert said[1] == ("Said plainly: from its block Kazma scores 39.8 %. The baselines were not asked again in "
+                       "this run; A1's, on the same stores, reader and judges, still lead it: the oracle (56.9 %, "
+                       "1,613 tokens a question against Kazma's 1,288); and BM25 at Kazma's median block budget "
+                       "(40.2 %, 1,318 tokens a question against Kazma's 1,288).")
+    assert "bge-m3" not in said[0] and "turn" not in said[1]
+    before["overall"].update(oracle_original=0.30, bm25_p50_original=0.398)  # one below, one level
+    a1.write_text(json.dumps(before), encoding="utf-8")
+    said = [line for line in module._recall_fixes() if line.startswith("Said plainly:")]
+    assert said[1].endswith("A1's, on the same stores, reader and judges, are all at or below it.")
+
+
 def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monkeypatch) -> None:
     """The recall fixes plan's A0: a run's equal-size columns, Kazma's own
     turn on its sample and the free proxies are printed from its result
@@ -393,7 +439,7 @@ def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monke
     monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("LoCoMo (original answers)", path, "categories",
                                                        "_original"),))
     text = "\n".join(module._recall_fixes())
-    assert "BM25 at Kazma's median size" in text and "Kazma's own chat turn (its fixed sample)" in text
+    assert "BM25 at Kazma's median block budget" in text and "Kazma's own chat turn (its fixed sample)" in text
     assert "**55.0 % (of 300)**" in text and "60.0 % (of 1539)" in text and "50.0 % (of 841)" in text
     assert "1,267 tokens median" in text and "70.0 % (of 1500)" in text and "55.0 % (of 900)" in text
     # Each judge's rate with its own count (the review of A0: the second

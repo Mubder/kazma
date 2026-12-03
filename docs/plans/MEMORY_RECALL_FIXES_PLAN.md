@@ -1075,8 +1075,8 @@ Rates at the first judge (LoCoMo's on its original answers), A1 → D1:
   of its sample (A1 left one).
 * **Dev's blocks are unchanged.** Kazma's block, the conversations read
   whole and the conversations alone flip 0 of 200 answers against A1, and
-  only one question's prompt changed size. Kazma's turn flips 29 answers each
-  way (net one fewer right). It now makes more calls (464 against 433) and
+  only one question's prompt changed size. Kazma's turn flips 29 answers in
+  all, 14 gained and 15 lost (net one fewer right). It now makes more calls (464 against 433) and
   tool requests (253 against 226), reading 29.2K tokens a question against
   26.7K. A1's noise run measured only the blocks, so the turn's own repeat
   noise is not known: the turn is unchanged within its flips, not down.
@@ -1093,15 +1093,24 @@ and second:
 | Oracle | 0.733 | 0.727 | 6,326 |
 | bge-m3's 10 nearest | 0.687 | 0.677 | 4,947 |
 | BM25's 10 best | 0.643 | 0.630 | 5,217 |
-| bge-m3 at Kazma's median size | 0.563 | 0.513 | 1,134 |
-| BM25 at Kazma's median size | 0.557 | 0.530 | 1,147 |
+| bge-m3 at Kazma's median block budget | 0.563 | 0.513 | 1,134 |
+| BM25 at Kazma's median block budget | 0.557 | 0.530 | 1,147 |
 
 The judges agree on 94.7 % of its answers.
 
-Kazma's recall scores 0.670 on the report split, below the oracle's 0.733
-and bge-m3's ten nearest at 0.687. bge-m3's ten read about 3.4 times
-Kazma's tokens (4,947 against 1,445). At equal size, Kazma beats both plain
-methods by about 11 points (0.670 against 0.563 and 0.557).
+Kazma's recall scores 0.670 on the report split. That is below the oracle's
+0.733, the same conversations read whole at 0.700, and bge-m3's ten nearest
+at 0.687. bge-m3's ten read about 3.4 times Kazma's tokens (4,947 against
+1,445).
+
+At Kazma's median block budget, Kazma beats both plain methods by about 11
+points (0.670 against 0.563 and 0.557). That budget is not equal tokens: the
+plain methods sent 1,134 and 1,147 tokens a question against Kazma's 1,445.
+On MemoryAgentBench it goes the other way at the same budget. A1's BM25 at
+Kazma's median block budget scores 0.494, against D1's 0.392 for Kazma, about
+10 points ahead, and BM25's ten best score 0.506. D1 did not ask the
+baselines again there, so A1's stand. On LoCoMo, A1's BM25 at Kazma's median
+block budget (0.402) is still just above D1's 0.398.
 
 Kazma is lowest on two types: multi-session 0.575 (of 80) and temporal
 reasoning 0.550 (of 80). Those are C5's targets: questions across
@@ -1117,8 +1126,8 @@ Their files are the transfer sets' `proxies_d1.json` /
   answering session for 65.5 % (53.6 %). The answer's text is in its block
   for 21.2 % (16.2 %, of 1,517), and in the memories it showed, read whole,
   for 16.9 % (8.8 %). The plain baselines' columns did not
-  move. Their equal-size columns moved by under a point because Kazma's
-  block sizes changed.
+  move. Their columns at Kazma's block budget moved by under a point,
+  because Kazma's block sizes changed.
 * **MemoryAgentBench's and BEAM 100K's proxies hold**, as their answers
   did. BEAM's are A1's to the fourth decimal. MemoryAgentBench's differ only
   in the answer's text in Kazma's block, 23.07 % against 23.14 %.
@@ -1137,8 +1146,14 @@ The report split's file holds 300 questions under eight conditions. That
 passed the result files' size rule (under 200,000 characters), so
 LongMemEval's answer files now keep each condition's verdicts and tokens as
 one list a row, as BEAM's do. They are read back as the same columns
-(`longmemeval_bench.pack_answer_run` and `read_answer_run`), and every
-committed answer file was re-encoded losslessly.
+(`longmemeval_bench.pack_answer_run` and `read_answer_run`). The 11
+committed answer files that have a conditions list were re-encoded
+losslessly.
+
+Each run's section on the benchmarks page ends with a "Said plainly" line,
+as the page's earlier sections do. It names every condition above Kazma's
+block, with its tokens. An after that did not ask the baselines again is
+set against A1's and says so (the review of D1).
 
 ### D2. BEAM 1M and GroupMemBench, measured on Gemini (L of running; S of work)
 

@@ -1464,10 +1464,21 @@ def test_no_reader_opens_an_answer_file_but_through_its_reading(lme):
     import re
 
     plain_read = re.compile(r"json\.loads\(\s*(answers|first|second|run_path|answer_path)\.read_text")
-    assert plain_read.search('    run = json.loads(answers.read_text(encoding="utf-8"))')
+    # Whatever the variable is called: a plain read on a line that names an
+    # answer file (``answers_*.json``) or the harness's ``ANSWERS`` (the
+    # review of D1: the names above are not every name).
+    named = re.compile(r"json\.loads?\(.*(answers_|ANSWERS)")
+
+    def plain(line: str) -> bool:
+        return bool(plain_read.search(line) or named.search(line))
+
+    assert plain('    run = json.loads(answers.read_text(encoding="utf-8"))')
+    assert plain('    held = json.loads((folder / "answers_dev_d1.json").read_text(encoding="utf-8"))')
+    assert plain("    held = json.loads(lme.result_path(ANSWERS, split).read_text())")
+    assert not plain('    held = json.loads(LOOKS.read_text(encoding="utf-8"))')
     found = [f"{path.name}:{n}" for path in sorted((REPO / "scripts").glob("*.py"))
              for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-             if plain_read.search(line)]
+             if plain(line)]
     assert found == []
     page = (REPO / "scripts" / "benchmarks_page.py").read_text(encoding="utf-8")
     assert "unpack_answer_run(json.loads(path.read_text" in page
