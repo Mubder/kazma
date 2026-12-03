@@ -710,12 +710,13 @@ class PostgresStateBackend:
         The question's content words only (``memory/query_terms.py``): ORing
         every token as a substring matched "is" and "my" everywhere, so this
         returned the newest memories whatever was asked. ``LIKE`` prefilters;
-        whole words are confirmed in Python.
+        whole words are confirmed in Python. *query*: the words recall chose
+        (``recall._search_words``), a question's forms among them (C3).
         """
         tenant_id = space_named_or_bound(tenant_id)
         from kazma_core.memory.query_terms import mentions, search_terms
 
-        terms = search_terms(query)[:8]
+        terms = search_terms(query, asked="")[:8]
         if not terms or not self._dsn:
             return []
         try:
@@ -822,11 +823,12 @@ class PostgresStateBackend:
         self, query: str, *, tenant_id: str | None = None, limit: int = 10, strict: bool = False
     ) -> list[dict[str, Any]]:
         """Keyword search over mirrored active beliefs (content words, whole words).
-        *strict*: a failure raises, never [] (recall's primary path)."""
+        *strict*: a failure raises, never [] (recall's primary path). *query*:
+        the words recall chose (``recall._search_words``)."""
         tenant_id = space_named_or_bound(tenant_id)
         from kazma_core.memory.query_terms import mentions, search_terms
 
-        terms = search_terms(query)[:8]
+        terms = search_terms(query, asked="")[:8]
         if not terms or not self._dsn:
             return []
         try:

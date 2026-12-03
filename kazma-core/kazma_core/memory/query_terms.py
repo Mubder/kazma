@@ -15,7 +15,8 @@ possessive "'s", a light English plural and the Arabic definite article
 stripped. :func:`coverage` is the share of a question's content words (by
 rarity) that a memory's text contains; a question's Arabic word also meets
 the memory's word without the preposition or the "my" it was asked with
-(:func:`_asked_forms`).
+(:func:`_asked_forms`) -- in the keyword index's words (:func:`search_terms`)
+and the words a long memory is cut around (:func:`word_spans`) as well.
 """
 
 from __future__ import annotations
@@ -28,8 +29,8 @@ from types import MappingProxyType
 
 from kazma_core.documents.arabic import fold_for_search
 
-__all__ = ["PREFIX_LEAVES", "content_terms", "coverage", "mentions", "normalised_word", "search_terms", "without_prefix",
-           "word_term"]
+__all__ = ["PREFIX_LEAVES", "asked_forms", "content_terms", "coverage", "mentions", "normalised_word", "search_terms",
+           "without_prefix", "word_term"]
 
 #: A word: letters and digits, hyphen-joined ("wi-fi", "zx4-91q") -- an
 #: underscore separates, as it does in the full-text index, so a slug like
@@ -116,16 +117,31 @@ def content_terms(text: str, *, digits: bool = False) -> list[str]:
     return out
 
 
-def search_terms(text: str) -> list[str]:
+def search_terms(text: str, *, asked: str = "", names: Collection[str] = ()) -> list[str]:
     """The words a keyword index should be asked for, per content word.
 
     The question's own spelling (lower-cased), plus its folded and
     normalised form when that differs: memory's full-text index holds the
     text as written, so a folded form alone would miss an unfolded Arabic
     word, and a raw form alone would miss the plural or the article.
+
+    *asked*: the question as written, when *text* holds its words: after
+    them, the forms the question asked its Arabic words with
+    (:func:`_asked_forms`, the rule :func:`coverage` reads) -- "كلبي" is
+    also "كلب", "لمتحف" also "متحف" -- each in the question's own spelling
+    and folded, as a word is (:func:`_as_written`). After every word, never
+    in a word's place: a reader that keeps the first few (the mirror keeps
+    eight) keeps the words it kept before. Without them the index held no
+    "كلب" for "ما اسم كلبي؟" where "What is my dog's name?" asks "dog" (C3
+    of the recall fixes plan, 2026-12-03). "" (the default): the
+    words alone -- an operator's search box, or words that already hold a
+    question's forms; every caller says which
+    (``tests/test_memory_asked_word_forms.py``). *names*: the space's
+    people's names, as :func:`coverage` reads them.
     """
-    out: list[str] = []
-    seen: set[str] = set()
+    forms = _asked_forms(asked, frozenset(names)) if asked else {}
+    spelled: list[str] = []
+    then_forms: list[str] = []
     for raw in _TOKEN.findall((text or "").lower()):
         folded = fold_for_search(raw)
         if folded in _EN_STOPWORDS or folded in _AR_STOPWORDS:
@@ -133,11 +149,33 @@ def search_terms(text: str) -> list[str]:
         term = normalised_word(folded)
         if len(term) < 2 or term in _EN_STOPWORDS or term in _AR_STOPWORDS:
             continue
-        for variant in (raw.strip("-_"), term):
-            if len(variant) >= 2 and variant not in seen:
-                seen.add(variant)
-                out.append(variant)
-    return out
+        spelled += (raw.strip("-_"), term)
+        then_forms += (variant for form in sorted(forms.get(term, ())) for variant in (_as_written(raw, form), form))
+    return [spelling for spelling in dict.fromkeys((*spelled, *then_forms)) if len(spelling) >= 2]
+
+
+def _as_written(word: str, form: str) -> str:
+    """*form* -- folded, a form :func:`_asked_forms` found for *word* -- in
+    *word*'s own spelling: the full-text index holds a memory as it was
+    written and folds no Arabic letter, so "اطروحه" finds no "أطروحة"
+    (measured on SQLite's index, 2026-12-03). The closed taa a "my" opened
+    is written closed again ("أطروحتي" is "أطروحة"), and an alef before "my"
+    is the alef maqsura it was ("مستشفاي" is "مستشفى"). *form* itself when
+    *word* does not fold letter for letter, or holds no such stretch."""
+    from kazma_core.memory.word_search import _unmarked
+
+    plain = _unmarked(word)
+    folded = fold_for_search(plain)
+    if len(folded) != len(plain):
+        return form
+    at = folded.find(form)
+    if at != -1:
+        return plain[at:at + len(form)]
+    for folded_end, opened, written_end in (("ه", "ت", "ة"), ("ي", "ا", "ى")):
+        at = folded.find(form[:-1] + opened) if form.endswith(folded_end) else -1
+        if at != -1:
+            return plain[at:at + len(form) - 1] + written_end
+    return form
 
 
 def mentions(text: str, words: Iterable[str]) -> bool:
@@ -205,11 +243,15 @@ def word_term(word: str, terms: frozenset[str]) -> str | None:
     return m.group(m.lastindex or 0) if m else None
 
 
-def word_spans(text: str, terms: frozenset[str]) -> list[tuple[int, int, str]]:
+def word_spans(text: str, terms: frozenset[str],
+               forms: Mapping[str, str] | None = None) -> list[tuple[int, int, str]]:
     """Where *text* holds each of *terms*: (start, end, term) per word that
     holds one (:func:`word_term`), in order, the positions those of *text*
     as written (a word is folded on its own: folding the whole text would
-    move them)."""
+    move them). *forms*: a form a question's word was asked with
+    (:func:`asked_forms`) and that word -- a word holding the form holds the
+    question's word, so the question's word counts once whichever form the
+    memory says it in (C3)."""
     if not terms:
         return []
     out: list[tuple[int, int, str]] = []
@@ -221,7 +263,7 @@ def word_spans(text: str, terms: frozenset[str]) -> list[tuple[int, int, str]]:
                 continue
             term = word_term(token, terms)
             if term is not None:
-                out.append((m.start(), m.end(), term))
+                out.append((m.start(), m.end(), (forms or {}).get(term, term)))
     return out
 
 
@@ -337,6 +379,13 @@ def proclitic(word: str) -> str:
 #: brought a turn about plants and lost the henna night's (the stage 2
 #: second review's M2). Measured without ب: every set read exactly as with it.
 _ASKED_PREPOSITIONS = frozenset("ل")
+
+
+def asked_forms(question: str, names: Collection[str] = ()) -> Mapping[str, frozenset[str]]:
+    """Each Arabic content word of *question* (as it was written) and the
+    other forms a memory may say it as: :func:`_asked_forms`, for a reader
+    outside this module (recall's block focus and its time words)."""
+    return _asked_forms(question or "", frozenset(names))
 
 
 @functools.lru_cache(maxsize=256)

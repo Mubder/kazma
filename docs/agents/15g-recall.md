@@ -617,8 +617,26 @@ four injected were noise.
   model): v9 Arabic precision 0.5065 -> 0.5214, nothing locked fell; the
   parallel set (each question's own evidence, translations v2) English
   83.98 %, Gulf 81.22 %, MSA 77.35 -> 77.90 %. The rest of the Arabic gap is
-  meaning (C5). `mentions`, `word_term` and the keyword query do not read
-  these forms (not measured); on the memory's side they set the article
+  meaning (C5). The same forms reach the keyword index and the block's cut
+  (C3's rest, 2026-12-03): `query_terms.search_terms(asked=)` puts them
+  after the question's words (never in a word's place: the mirror keeps the
+  first eight), in the question's spelling and folded -- the index holds a
+  memory as written and folds no Arabic letter, so "أطروحتي" asks
+  "أطروحة" and "اطروحه" (`_as_written`); recall's turn lanes ask with them
+  (`recall._search_words(asked=query)`: the FTS query, the word fallback's
+  LIKE and its `mentions` confirm, the words the Postgres mirror searches
+  and confirms by), a fact's lanes with the words as asked (`asked=""`), and
+  a time word's forms are left out with it; the block's cut centres on a
+  form too, the question's word counted once whichever form a memory says
+  it in (`word_spans`' *forms*, `RecallResult.focus_forms`; the space's
+  names reach `_keep_sides`). Words only, declared: the mirror's own search
+  (handed recall's words), the past-chat fallback (no locked set measures
+  it) and the memory panel's search box (an operator's typed words).
+  Measured with no model: the parallel set reads the same question by
+  question (English 83.98 %, Gulf 81.22 %, MSA 77.90 %; what it still loses
+  is lost by meaning, C5's), and so does every locked set; what it earns is
+  the question whose only shared word is affixed (the tests' pairs). On the
+  memory's side `mentions` and `word_term` set the article
   before a word of three letters or more and a bare one-letter prefix only
   where the one rule would (`query_terms.proclitic`, also `word_search`'s
   pattern; "and"/"so" alone too, "ودبي" as "and Dubai", the fifth review;
@@ -628,9 +646,13 @@ four injected were noise.
   (every call of `coverage` passes `asked=`, read in its own scope from the
   source; `asked=""` only in a file declared with its measured reason;
   planted calls are the control; recall's question-side calls pass
-  `names=`), `tests/test_memory_prefix_rule.py` (in every package, every
+  `names=`; every `search_terms` call says `asked=`, `""` only in a declared
+  file; every turn keyword search in recall passes the question, only a
+  fact's may pass `""`; every cut passes `forms=`),
+  `tests/test_memory_prefix_rule.py` (in every package, every
   function that checks a word's first letter -- `in`, `==`, `startswith` --
   and slices it, and every regex class of prefix letters, asks the rule or
   is declared with its closed list; one list of short places; the old
   copies are the control), the pairs `msa_function_words`,
-  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`.
+  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`,
+  `asked_forms_reach_the_keyword_words`, `asked_forms_focus_the_cut`.

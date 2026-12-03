@@ -114,6 +114,29 @@ def _asked_coverage(pair: tuple[str, str]) -> float:
     return coverage(content_terms(question), memory, asked=question)
 
 
+def _keyword_words_hold(pair: tuple[str, str]) -> bool:
+    """Whether the words recall asks the keyword index for hold the memory's
+    word (C3's rest): "كلبي" asks "كلب" as "my dog" asks "dog"."""
+    from kazma_core.memory.query_terms import mentions
+    from kazma_core.memory.recall import _search_words
+
+    question, memory = pair
+    return mentions(memory, _search_words(question, asked=question))
+
+
+def _cut_holds(pair: tuple[str, str]) -> bool:
+    """Whether a long memory is cut around its word that the question asked
+    in another form (C3's rest): recall's block focus, at 500 characters."""
+    from kazma_core.memory.episode_text import display_at
+    from kazma_core.memory.recall import RecallResult, _keep_sides
+
+    question, words = pair
+    result = RecallResult(beliefs=[], episodes=[])
+    _keep_sides(result, question, conn=None, tenant_id="default")
+    text = "Notes. " + "x " * 1200 + words + ". " + "x " * 1200
+    return words in display_at(text, "", "", 500, result.focus_terms, forms=result.focus_forms)[0]
+
+
 def _facts(text: str) -> list[tuple[str, str]]:
     from kazma_core.memory.belief_extractor import extract_beliefs_heuristic
 
@@ -727,6 +750,13 @@ PAIRS: list[Pair] = [
     Pair("asked_preposition_meets_plain_word", (M + "memory/query_terms.py",),
          ("How many times did I go to a museum?", "I went to a museum two times."),
          ("كم مرة ذهبت لمتحف؟", "ذهبت مرة إلى متحف الفن."), _asked_coverage, 1.0),
+    # The same forms reach the keyword index's words and the block's cut (C3's rest).
+    Pair("asked_forms_reach_the_keyword_words", (M + "memory/query_terms.py",),
+         ("What is my dog's name?", "We adopted a dog from the shelter."),
+         ("شنو اسم كلبي؟", "تبنينا كلب من الملجأ."), _keyword_words_hold, True),
+    Pair("asked_forms_focus_the_cut", (M + "memory/episode_text.py",),
+         ("When did I go to a museum?", "We saw a museum of modern art"),
+         ("متى ذهبت لمتحف؟", "زرنا متحف الفن الحديث"), _cut_holds, True),
     Pair("asked_where_i_live", (M + "memory/fact_names.py",),
          "Where do I live now?", "وين أسكن الحين؟", _kinds_asked, ("lives_in",)),
     Pair("asked_my_name", (M + "memory/fact_names.py",),

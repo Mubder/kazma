@@ -97,7 +97,7 @@ def _spelled(term: str) -> list[str]:
     """The spellings a search for *term* asks for."""
     from kazma_core.memory.query_terms import search_terms
 
-    return search_terms(term) or [term]
+    return search_terms(term, asked="") or [term]
 
 
 @functools.lru_cache(maxsize=128)
