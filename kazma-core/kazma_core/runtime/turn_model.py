@@ -8,19 +8,30 @@ models would clobber each other.
 Pin a ContextVar instead. ``ModelRegistry.get_client()`` and the supervisor
 honor it as a one-off override; Settings / ``switch_active_model`` remain
 the only process-wide switch.
+
+Beside the pin, the model that ANSWERED the turn's latest call
+(:func:`bind_answered_model`): the tool worker binds the state's
+``last_model`` -- the name the provider returned, which the reply's footer
+shows -- for the tools it runs, so a tool that tells the turn which model it
+is on (:mod:`kazma_core.runtime.running_model`) names the model whose call
+asked for it, never the install's default.
 """
 
 from __future__ import annotations
 
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 
 __all__ = [
+    "answered_turn_model",
+    "bind_answered_model",
     "current_turn_model",
     "pin_turn_model",
+    "reset_answered_model",
     "reset_turn_model",
 ]
 
 _turn_model: ContextVar[str | None] = ContextVar("kazma_turn_model", default=None)
+_answered_model: ContextVar[str | None] = ContextVar("kazma_turn_answered_model", default=None)
 
 
 def current_turn_model() -> str | None:
@@ -49,3 +60,28 @@ def reset_turn_model(token) -> None:
     except Exception:
         pass
 
+
+def answered_turn_model() -> str | None:
+    """The model that answered this turn's latest call, as the provider named
+    it (the footer's model), or None outside a tool the worker runs."""
+    clean = (_answered_model.get() or "").strip()
+    return clean or None
+
+
+def bind_answered_model(model: str | None) -> Token[str | None]:
+    """Bind *model* (the state's ``last_model``) for the tools about to run.
+    Always returns a token, so the caller resets what it bound: an empty
+    value binds None and hides an outer binding."""
+    clean = str(model or "").strip()
+    return _answered_model.set(clean or None)
+
+
+def reset_answered_model(token: Token[str | None] | None) -> None:
+    """Undo :func:`bind_answered_model`. A token from another context (a
+    tool batch the graph moved to another task) is the caller's to keep."""
+    if token is None:
+        return
+    try:
+        _answered_model.reset(token)
+    except ValueError:  # made in another context: that context ends with it
+        pass

@@ -4994,6 +4994,20 @@
     return bits.join(' · ');
   }
 
+  // A reply's tokens per second, as the server measured it (output tokens
+  // over the time its model calls spent producing them,
+  // kazma_ui.turn_usage.turn_rate): "42.3 t/s", in the page's language with
+  // Latin digits. Nothing when the server sent none (no call reported its
+  // output tokens): a rate is never worked out here.
+  function _rateText(tokensPerSecond) {
+    var rate = Number(tokensPerSecond);
+    if (!(tokensPerSecond != null && isFinite(rate) && rate > 0)) return '';
+    var n = (window.KazmaFormat && typeof window.KazmaFormat.number === 'function')
+      ? window.KazmaFormat.number(rate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      : rate.toFixed(1);
+    return tiFmt('tokens_per_second', '{rate} t/s', { rate: n });
+  }
+
   // The stats line under the bubble of the turn a terminal frame ends. BOTH
   // mouths call this: the WebSocket bridge used to update the badges only,
   // so a second tab never showed the line under an answer it watched
@@ -5007,19 +5021,23 @@
     el = el || fallbackEl || null;
     var meta = (el && el.querySelector) ? el.querySelector('.message-meta') : null;
     if (!meta) return;
-    var fields = { stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known) };
+    var fields = {
+      stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known),
+      // The frame's own rate, or none: a frame without one clears a stale one.
+      rate: _rateText(data.tokens_per_second),
+    };
     if (data.model) fields.model = data.model;
     _paintMetaTail(meta, fields);
   }
 
   // The ONE writer of a bubble's meta line after its time:
-  //   [📎 file · ] <time> [ · stats] [ · model]
-  // Each caller sets only the fields it knows (the terminal frame: stats and
-  // model; a turn render: model), kept on the element, and the tail is
-  // rebuilt from them. Two writers used to assign textContent, which
+  //   [📎 file · ] <time> [ · stats] [ · rate] [ · model]
+  // Each caller sets only the fields it knows (the terminal frame: stats,
+  // rate and model; a turn render: model), kept on the element, and the tail
+  // is rebuilt from them. Two writers used to assign textContent, which
   // flattened the <time> element -- the next write then dropped the time
   // (2026-09-26).
-  var _META_FIELDS = ['stats', 'model'];
+  var _META_FIELDS = ['stats', 'rate', 'model'];
 
   function _paintMetaTail(metaEl, fields) {
     if (!metaEl) return;
@@ -5047,6 +5065,15 @@
         name.setAttribute('translate', 'no');
         name.textContent = p[1];
         metaEl.appendChild(name);
+      } else if (p[0] === 'rate') {
+        // Its own isolate, so the number and its unit stay together in an
+        // Arabic line ("42.3 رمز/ث" reads right to left as one run).
+        var rate = document.createElement('bdi');
+        rate.className = 'message-rate';
+        rate.setAttribute('title', ti('tokens_per_second_title',
+          'Output tokens per second the model spent writing this reply'));
+        rate.textContent = p[1];
+        metaEl.appendChild(rate);
       } else {
         metaEl.appendChild(document.createTextNode(p[1]));
       }
@@ -5129,6 +5156,7 @@
       '</div>';
     _paintMetaTail(wrapper.querySelector('.message-meta'), {
       stats: statsText,
+      rate: (role === 'assistant' && usage) ? _rateText(usage.tokens_per_second) : '',
       model: (opts && opts.model) ? String(opts.model) : '',
     });
 
@@ -7658,7 +7686,7 @@
               author_name: msg.author_name || '',
               turn_id: msg.turn_id || '',
               usage: { tokens: msg.tokens, cost: _savedCost(msg).cost, cost_known: _savedCost(msg).known,
-                       duration_ms: msg.duration_ms },
+                       duration_ms: msg.duration_ms, tokens_per_second: msg.tokens_per_second },
             });
             if (role === 'assistant' && window.KazmaTurnDocument && KazmaTurnDocument.fromMessage) {
               var hydratedDoc = KazmaTurnDocument.fromMessage(msg);

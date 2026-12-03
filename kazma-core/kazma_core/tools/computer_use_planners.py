@@ -38,18 +38,23 @@ def cua_planner_enabled() -> bool:
 
 
 def resolve_planner_kind(model_id: str | None = None) -> str:
-    """``anthropic_cua`` | ``gemini_computer_use`` | ``vision_json``."""
+    """``anthropic_cua`` | ``gemini_computer_use`` | ``vision_json``.
+
+    Without *model_id*, by the model the turn runs on
+    (``runtime.running_model``), as the native planner's client is built for
+    it (``get_client()``): the install's model chose the kind, so a chat on
+    Claude under a DeepSeek install never got the native planner. Blocking
+    then: call it in a thread."""
     if not cua_planner_enabled():
         return "vision_json"
     mid = (model_id or "").strip().lower()
     if not mid:
         try:
-            from kazma_core.model_registry import get_model_registry
+            from kazma_core.runtime.running_model import running_model
 
-            mid = str(
-                (get_model_registry().get_active_profile() or {}).get("model") or ""
-            ).lower()
-        except Exception:
+            mid = running_model().model.lower()
+        except Exception:  # noqa: BLE001 -- the vision loop needs no model name
+            logger.debug("[cua] running model unavailable", exc_info=True)
             mid = ""
     if "claude" in mid:
         return "anthropic_cua"
@@ -90,7 +95,7 @@ async def plan_with_native_api(
     chat_fn: Any | None = None,
 ) -> ComputerAction | None:
     """Call Anthropic CUA or Gemini function-calling. None = fall back."""
-    kind = kind or resolve_planner_kind()
+    kind = kind or await asyncio.to_thread(resolve_planner_kind)
     if kind == "anthropic_cua":
         return await _native_anthropic(
             goal, screenshot_b64, history, http_post=http_post

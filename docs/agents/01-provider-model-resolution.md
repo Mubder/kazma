@@ -24,6 +24,20 @@
 - A provider with no usable key is replaced by one that has a key in
   `get_client()` — and that is announced, never silent; provider keys are
   install-scoped so it does not happen for a key that is there. Both in §38.
+- **Which model a turn runs on is one answer**
+  (`kazma_core/runtime/running_model.py`, 2026-12-03): the model that
+  answered the turn's latest call (the tool worker binds the state's
+  `last_model`, the name the reply's footer shows), else the turn's pin,
+  else the chat's own `/model`, else `model_for_work`'s default -- with the
+  install's default beside it. Live 2026-12-02 a chat on a local Ollama
+  model was told "deepseek-flash" by `context_info`, which read the active
+  profile. Every tool, chat command, base prompt and note that tells a turn
+  its model asks it; a sub-call made for the turn asks `get_client()` for the
+  client and lets it name its own model, never the active profile's name.
+  Gate: `tests/test_running_model.py` (the real tool worker and the chat
+  apps' commands with a chat on one model and an install on another; every
+  reader of the install's model in the turn-facing code declared; a planted
+  tool and the old readers as controls).
 - **Where Spaces is enforced, a model is also the person's** (S2-03, §70):
   `get_client(None)` and `resolve_live_client` give work for a person their
   own model (`spaces.person_models.model_for_work`), and every provider

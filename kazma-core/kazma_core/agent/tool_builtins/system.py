@@ -126,6 +126,79 @@ def _code_reads_saved_page(code: str, output: str) -> bool:
     return any_saved_from_web(paths)
 
 
+#: ``config_read`` names that ask which model (or provider) the turn is on.
+#: They are no stored keys; they aliased the install's ``registry.active_*``,
+#: and a chat on another model was told the install's (live 2026-12-02).
+_TURN_MODEL_ALIASES: dict[str, str] = {
+    "model": "model",
+    "agent.model": "model",
+    "active_model": "model",
+    "agent.active_model": "model",
+    "provider": "provider",
+    "agent.provider": "provider",
+    "active_provider": "provider",
+}
+
+#: The stored keys that hold the install's default model: a read of one says
+#: so, and names the model this turn runs on when it is another.
+_INSTALL_MODEL_KEYS: frozenset[str] = frozenset({
+    "registry.active_model", "registry.active_chat_model", "registry.active_provider",
+    "llm.model", "llm.provider",
+})
+
+
+def _running_model_answer(key: str, part: str) -> dict[str, Any]:
+    """``config_read``'s answer to *key*, an alias of the turn's model:
+    the model (or provider, *part*) this turn runs on, and the install's
+    default beside it (``runtime.running_model``). Blocking: the tool runs
+    in a thread."""
+    from kazma_core.runtime.running_model import running_model, running_model_lines
+
+    try:
+        running = running_model()
+    except Exception as exc:  # noqa: BLE001 -- said in the answer
+        logger.warning("[config_read] the running model could not be read: %s", type(exc).__name__)
+        return {"key": key, "status": "error", "value": None,
+                "message": "The model this turn runs on could not be read."}
+    value = running.model if part == "model" else running.provider
+    payload: dict[str, Any] = {
+        "key": key,
+        "status": "set" if value else "unset",
+        "value": value or None,
+        "this_turn": running.ref,
+        "install_default": _install_default_ref(running),
+        "message": " ".join(running_model_lines(running, "en")),
+    }
+    return payload
+
+
+def _install_default_ref(running: Any) -> str:
+    """The install's default as ``provider:model``."""
+    from kazma_core.model_refs import format_ref
+
+    return format_ref(running.default_provider, running.default_model)
+
+
+def _install_model_note(message: str) -> dict[str, Any]:
+    """What a read of an install-model key (:data:`_INSTALL_MODEL_KEYS`) adds:
+    that the value is the install's default, and the model this turn runs on
+    when it is another. Blocking."""
+    from kazma_core.runtime.running_model import running_model
+
+    try:
+        running = running_model()
+    except Exception as exc:  # noqa: BLE001 -- the stored value still answers
+        logger.warning("[config_read] the running model could not be read: %s", type(exc).__name__)
+        return {"message": f"{message} It is the install's default."}
+    if running.is_default:
+        return {"message": f"{message} It is the install's default, and this turn runs on it."}
+    return {
+        "this_turn": running.ref,
+        "message": (f"{message} It is the install's default ({_install_default_ref(running)}); "
+                    f"this turn runs on {running.ref}."),
+    }
+
+
 def register_system_tools(registry: Any) -> None:
     """Register the system tools onto *registry*."""
 
@@ -303,23 +376,13 @@ def register_system_tools(registry: Any) -> None:
         _MISSING = object()
         val = store.get(key, _MISSING)
 
-        # Key alias fallback resolution (e.g. agent.model -> registry.active_model)
-        if val is _MISSING:
-            key_clean = (key or "").strip().lower()
-            aliases: dict[str, list[str]] = {
-                "agent.model": ["registry.active_model", "registry.active_chat_model", "llm.model"],
-                "model": ["registry.active_model", "registry.active_chat_model", "llm.model"],
-                "active_model": ["registry.active_model", "registry.active_chat_model"],
-                "agent.active_model": ["registry.active_model", "registry.active_chat_model"],
-                "agent.provider": ["registry.active_provider", "llm.provider"],
-                "provider": ["registry.active_provider", "llm.provider"],
-                "active_provider": ["registry.active_provider", "llm.provider"],
-            }
-            for alt_key in aliases.get(key_clean, []):
-                alt_val = store.get(alt_key, _MISSING)
-                if alt_val is not _MISSING and alt_val is not None:
-                    val = alt_val
-                    break
+        # "Which model am I": the model this turn runs on, never the install's
+        # default (runtime/running_model). These names aliased
+        # registry.active_model, so a chat on another model was told the
+        # install's (live 2026-12-02, through context_info).
+        key_clean = (key or "").strip().lower()
+        if val is _MISSING and key_clean in _TURN_MODEL_ALIASES:
+            return _json.dumps(_running_model_answer(key, _TURN_MODEL_ALIASES[key_clean]), ensure_ascii=False)
 
         # One masker for every surface that echoes configuration (AGENTS
         # §26D): the key's own name, every nested key (providers.list holds an
@@ -374,6 +437,8 @@ def register_system_tools(registry: Any) -> None:
                 "message": f"{key} is set."
                 + (" Secrets inside it are hidden." if masked != val else ""),
             }
+            if key_clean in _INSTALL_MODEL_KEYS:
+                payload.update(_install_model_note(payload["message"]))
             if key == "agent.personality":
                 try:
                     from kazma_core.personalities import load_personality

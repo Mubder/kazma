@@ -37,7 +37,7 @@ from kazma_core.llm_provider import (
     refused_by_finish,
     own_key_delta,
 )
-from kazma_core.llm_stream import StreamDelta
+from kazma_core.llm_stream import GenerationClock, StreamDelta
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning
 
 logger = logging.getLogger(__name__)
@@ -441,6 +441,7 @@ class BedrockProvider(LLMProvider):
                 return
             text_parts: list[str] = []
             thinking = ThinkFilter()
+            generation = GenerationClock()  # first to last output chunk
             tool_calls: list[ToolCall] = []
             usage_in = 0
             usage_out = 0
@@ -460,6 +461,8 @@ class BedrockProvider(LLMProvider):
                             "input": "",
                         }
                     delta = (event.get("contentBlockDelta") or {}).get("delta") or {}
+                    if delta:  # output of any kind: timed for tokens per second
+                        _tick_output(generation, delta)
                     if "text" in delta:
                         chunk = str(delta.get("text") or "")
                         if chunk:
@@ -523,6 +526,7 @@ class BedrockProvider(LLMProvider):
                 "usage": {"inputTokens": usage_in, "outputTokens": usage_out, **usage_cache},
             }
             parsed_resp = self._parse(fake, model_id, start)
+            parsed_resp.generation_ms, parsed_resp.generation_tokens = generation.timing(parsed_resp.usage)
             loop.call_soon_threadsafe(
                 queue.put_nowait, StreamDelta(response=parsed_resp)
             )
@@ -559,6 +563,17 @@ class BedrockProvider(LLMProvider):
         # boto3 clients hold no asyncio resources.
         self._client = None
         self._bounded = {}
+
+
+def _tick_output(clock: GenerationClock, delta: dict[str, Any]) -> None:
+    """Tick *clock* with the output a Converse stream delta carries (text,
+    a tool call's input, reasoning); a delta carrying none (a signature) is
+    not output."""
+    tool_input = (delta.get("toolUse") or {}).get("input")
+    reasoned = str((delta.get("reasoningContent") or {}).get("text") or "")
+    carried = len(str(delta.get("text") or "")) + len(str(tool_input or "")) + len(reasoned)
+    if carried:
+        clock.tick(carried, reasoning=bool(reasoned))
 
 
 def _safe_json(s: str) -> dict[str, Any]:

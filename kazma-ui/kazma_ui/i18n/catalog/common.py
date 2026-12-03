@@ -2136,6 +2136,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يقدّمه أي مزوّد عامل: تفشل الطلبات عليه",
         "en": "offered by no working provider: calls on it fail",
     },
+    # Which model a turn runs on (kazma_core.runtime.running_model): the
+    # context_info tool, config_read's "model", the chat apps' /context and
+    # /config. The install's default is named beside it when they differ.
+    "common.ui.model_running_line": {
+        "ar": "النموذج: {model}  المزوّد: {provider}",
+        "en": "Model: {model}  Provider: {provider}",
+    },
+    "common.ui.model_install_default_line": {
+        "ar": "النموذج الافتراضي للتثبيت: {model}  المزوّد: {provider} (تستخدمه كل محادثة ليس لها نموذج خاص)",
+        "en": "Install default: {model}  Provider: {provider} (a chat with no model of its own uses it)",
+    },
+    "common.ui.model_provider_unknown": {
+        "ar": "غير معروف",
+        "en": "unknown",
+    },
     "common.ui.st_install_started": {
         "ar": "بدأ تثبيت sentence-transformers في الخلفية",
         "en": "Installation of sentence-transformers started asynchronously",

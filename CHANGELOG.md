@@ -16,6 +16,30 @@
   the conversations read whole and bge-m3's ten nearest. On
   MemoryAgentBench, A1's baselines, which D1 did not ask again, still lead
   it at Kazma's median block budget.
+## Each answer's footer shows its tokens per second (2026-12-03)
+
+- Beside the time, tokens, cost and model: "42.3 t/s", in Arabic
+  "42.3 رمز/ث". It is the turn's output tokens over the time its model
+  calls spent streaming them: from the first output chunk to the last,
+  counting only the tokens after the first chunk, never the tools' time.
+  Reasoning a provider counts but never streams (OpenAI's o-series and
+  gpt-5, Gemini's hidden thinking) is left out, and a call that did not
+  stream, or streamed under a quarter of a second or in fewer than four
+  chunks, is in no rate. A turn with no such call shows none. It is kept
+  with the answer, so a reload shows it too.
+
+## A chat asked which model it is names the model it runs on (2026-12-03)
+
+- A web chat set to a local Ollama model answered "I'm running on
+  deepseek-flash": the `context_info` tool read the install's default, not
+  the model the turn ran on (the one the reply's footer showed). The tool,
+  `config_read`'s `model` and `provider`, and the chat apps' `/context` and
+  `/config` now name the model the turn or chat runs on, and the install's
+  default beside it when it is another (EN and AR words in the catalog).
+- Deep research's planner and report, and the Arabic translation tool, ask
+  the turn's client for its own model; they asked a chat's local model for
+  the install's by name. The computer-use planner picks its kind by the
+  turn's model.
 
 ## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
 

@@ -930,6 +930,13 @@ async def tool_worker_node(
 
     session_messages = [_normalize_msg(m) for m in state.get("messages", [])]
     _messages_token = set_current_session_messages(session_messages)
+    # The model whose call asked for these tools (the name the reply's footer
+    # shows), for a tool that tells the turn which model it is on
+    # (runtime/running_model). context_info read the install's default and a
+    # chat on a local model answered "deepseek-flash" (live 2026-12-02).
+    from kazma_core.runtime.turn_model import bind_answered_model, reset_answered_model
+
+    _answered_token = bind_answered_model(state.get("last_model"))
     # The running turn, for save_proposal's stamp and the outbound resolver:
     # a draft is never published in the turn that wrote it (2026-10-16).
     from kazma_core.safety.commitment.proposals import bind_turn, reset_turn
@@ -2013,6 +2020,7 @@ async def tool_worker_node(
         # Always restore prior ContextVar values, even if a tool raised or
         # the graph was interrupted by HITL.
         reset_current_session_messages(_messages_token)
+        reset_answered_model(_answered_token)
         reset_turn(_proposal_turn_token)
         if _state_tid_token is not None:
             reset_current_thread_id(_state_tid_token)
