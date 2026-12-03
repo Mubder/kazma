@@ -288,6 +288,61 @@ CHAT_NOTES_AS_REFERENCES_KEY = "system.chat_store.card_notes_as_references"
 #: A retired mark: a file in the data dir, which a restore did not bring
 #: back with the chats (the recheck of f14852a7d). Removed at a start.
 RETIRED_CHAT_NOTES_MARK = "chat_card_notes.v1"
+#: The stored chats whose text holds a card's notes and does not read, by
+#: "space/chat id", beside the mark: the store is marked as done but for
+#: them, and each is alerted once (:func:`note_unreadable_chats`; the
+#: recheck of 7edff6f32: they were alerted at every start, for good).
+CHAT_NOTES_UNREADABLE_KEY = "system.chat_store.card_notes_unreadable"
+#: How many of them an alert names.
+_UNREADABLE_NAMED = 10
+
+
+def note_unreadable_chats(names: list[str] | set[str], *, every: bool) -> bool:
+    """Record the stored chats (*names*, "space/chat id") whose text holds a
+    card's notes and does not read as JSON, and alert those not recorded
+    before, once, with what the operator can do. *every*: *names* is every
+    such chat the start's rewrite found (it replaces the record; none
+    clears it); else they are added to it (a space brought in). Whether a
+    new one was alerted. Blocking: a settings write and the alert."""
+    from kazma_core.config_store import get_config_store
+
+    found = set(names)
+    before: set[str] = set()
+
+    def updated(held: Any) -> list[str] | None:
+        before.clear()
+        before.update(str(name) for name in (held or ()) if isinstance(held, list))
+        kept = found if every else before | found
+        return sorted(kept) or None
+
+    get_config_store().atomic_update(CHAT_NOTES_UNREADABLE_KEY, updated, category="internal")
+    new = sorted(found - before)
+    if not new:
+        return False
+    _say_unreadable(new)
+    return True
+
+
+def _say_unreadable(new: list[str]) -> None:
+    """The alert for chats newly found unreadable (section 33), naming them
+    and saying what the operator can do."""
+    from kazma_core.observability.ops_alerts import alert
+
+    named = ", ".join(new[:_UNREADABLE_NAMED])
+    if len(new) > _UNREADABLE_NAMED:
+        named += f" and {len(new) - _UNREADABLE_NAMED} more"
+    sent = alert(
+        "chat.card_notes_unrewritten",
+        "Stored chats still keep approval cards' notes whole: rewriting them failed.",
+        f"{len(new)} stored chats hold approval cards' notes and do not read as JSON, so they cannot be rewritten "
+        f"(space/chat id): {named}. A forget's forms and a repository's settings may stay in their stored text, "
+        "which the past-chat search reads. Each opens empty: delete it from the chat list, or restore it from a "
+        "backup made before it broke. This is said once for each chat.",
+        severity="warn",
+    )
+    if not sent:
+        logger.warning("The alert for %d unreadable stored chats could not be sent: the log names each",
+                       len(new))
 
 
 def chat_rows_as_references(value: Any, *, unread: Callable[[], None] | None = None) -> Any:

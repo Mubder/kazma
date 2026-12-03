@@ -274,7 +274,9 @@ SHAPES = {
         "What is the total cost of the vet visits?", "شنو التكلفة الإجمالية لزيارات البيطري؟"),
     "(?:the|my|our|your|their) total(?=\\s*(?:$|[?.!,]|is\\b|was\\b|came\\b|for\\b))": (
         "What's my total for groceries this month?", "كم المجموع حق البقالة هالشهر؟"),
-    "(?:the|my|our|your|their) combined\\b": (
+    "(?:the|my|our|your|their) combined(?=\\s*(?:$|[?.!,]|is\\b|was\\b|came\\b|for\\b)|\\s+(?:\\w+\\s+)?(?:total"
+    "|cost|amount|spend|spent|price|time|distance|weight|value|sum|number|count|bill|hours|minutes|miles|days"
+    "|pages|steps)\\b)": (
         "What is the combined page count of the two novels?", "كم عدد صفحات الروايتين؟"),
     "(?:overall|grand)\\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\\b": (
         "What was the overall cost of the trip?", "شنو التكلفة الإجمالية للرحلة؟"),
@@ -435,6 +437,35 @@ KAM_TWINS: dict[str, tuple[str, bool]] = {
     "مصروف": ("What's the allowance?", True), "ميزانيه": ("What's the budget?", True),
     "اجره": ("What's the fare?", True), "اجر": ("What's the wage?", True), "دخل": ("What's the income?", True),
     "مهر": ("What's the dowry?", True), "عربون": ("What's the deposit?", True),
+    # The recheck of 7edff6f32.
+    "مرتب": ("What's the pay?", True), "حراره": ("What's the temperature?", True),
+    "سرعه": ("What's the speed?", True), "نتيجه": ("What's the score?", True), "معدل": ("What's the average?", True),
+    "كميه": ("What's the quantity?", True), "فرق": ("What's the difference?", True),
+}
+#: Each verb of how long or how far, and "حق" with its owners, "كم" asks
+#: how much by (the recheck of 7edff6f32), with an English twin.
+KAM_VERB_TWINS: dict[str, str] = {
+    "نمت": "How long did I sleep?", "نمنا": "How long did we sleep?", "نام": "How long did he sleep?",
+    "نامت": "How long did she sleep?", "ناموا": "How long did they sleep?", "رحت": "How far did I go?",
+    "رحنا": "How far did we go?", "راح": "How far did he go?", "راحت": "How far did she go?",
+    "راحوا": "How far did they go?", "جيت": "How late did I come?", "جينا": "How late did we come?",
+    "جا": "How late did he come?", "جات": "How late did she come?", "جوا": "How late did they come?",
+    "استمر": "How long did it last?", "استمرت": "How long did she keep at it?",
+    "استمروا": "How long did they keep at it?", "دام": "How long did it last?", "دامت": "How long did it go on?",
+    "مشي": "How far did he walk?", "مشت": "How far did she walk?", "مشوا": "How far did they walk?",
+    "سافر": "How long did he travel?", "سافرت": "How long did I travel?", "سافروا": "How long did they travel?",
+    "تبي": "How much do you want?", "يبي": "How much does he want?", "ابي": "How much do I want?",
+    "نبي": "How much do we want?", "تبون": "How much do you all want?", "يبون": "How much do they want?",
+    "تبين": "How much do you want, love?", "يطول": "How long will it take?", "تطول": "How long will she take?",
+    "بيطول": "How long is it going to take?", "بتطول": "How long is she going to take?",
+    "يدوم": "How long does it last?", "تدوم": "How long does she last?", "يستمر": "How long does it go on?",
+    "تستمر": "How long does she go on?", "ينام": "How long does he sleep?", "تنام": "How long does she sleep?",
+    "انام": "How long do I sleep?", "يمشي": "How far does he walk?", "تمشي": "How far does she walk?",
+    "امشي": "How far do I walk?", "يسافر": "How long does he travel?", "تسافر": "How long does she travel?",
+    "اسافر": "How long do I travel?",
+    "حق": "How much is it?", "حقه": "How much is his?", "حقها": "How much is hers?", "حقي": "How much is mine?",
+    "حقك": "How much is yours?", "حقهم": "How much is theirs?", "حقنا": "How much is ours?",
+    "حقكم": "How much is yours, all of you?",
 }
 #: Money that is counted too: no count bare or with "ال" or an owner; a count
 #: before a verb or a holding ("كم فاتورة دفعت؟", "How many bills did I pay?").
@@ -465,11 +496,22 @@ def _owned_forms(word: str) -> list[str]:
     return [f"ال{word}", *(stem + owner for owner in _OWNERS)]
 
 
-def _kam_unpaired(twins: dict[str, tuple[str, bool]], counted: dict[str, tuple[str, str]]) -> list[str]:
-    from kazma_core.memory.question_shape import _KAM_COUNTABLE_AMOUNTS, _KAM_NOT_A_COUNT, asks_how_many
+def _kam_unpaired(twins: dict[str, tuple[str, bool]], counted: dict[str, tuple[str, str]],
+                  verbs: dict[str, str] | None = None) -> list[str]:
+    from kazma_core.memory.question_shape import (
+        _KAM_COUNTABLE_AMOUNTS,
+        _KAM_HOW_LONG_VERBS,
+        _KAM_NOT_A_COUNT,
+        _KAM_PRICE_OF,
+        asks_how_many,
+    )
 
+    verbs = KAM_VERB_TWINS if verbs is None else verbs
     problems = [f"{w!r} has no English twin" for w in sorted(_KAM_NOT_A_COUNT - set(twins))]
     problems += [f"{w!r} has no English twin" for w in sorted(_KAM_COUNTABLE_AMOUNTS - set(counted))]
+    problems += [f"{w!r} has no English twin" for w in sorted((_KAM_HOW_LONG_VERBS | _KAM_PRICE_OF) - set(verbs))]
+    for word, english in verbs.items():
+        problems += [f"{said!r} reads as a count" for said in (f"كم {word}؟", english) if asks_how_many(said)]
     for word, (english, noun) in twins.items():
         asked = [f"كم {word}؟"] + ([f"كم {form}؟" for form in _owned_forms(word)] if noun else [])
         problems += [f"{said!r} reads as a count" for said in [*asked, english] if asks_how_many(said)]
@@ -491,6 +533,8 @@ def test_every_word_kam_reads_as_no_count_has_an_english_twin():
 def test_control_a_word_without_a_twin_or_read_as_a_count_is_found():
     short = {k: v for k, v in KAM_TWINS.items() if k != "سعر"}
     assert _kam_unpaired(short, KAM_COUNTED_TWINS) == ["'سعر' has no English twin"]
+    verbs = {k: v for k, v in KAM_VERB_TWINS.items() if k != "نمت"}
+    assert _kam_unpaired(KAM_TWINS, KAM_COUNTED_TWINS, verbs) == ["'نمت' has no English twin"]
     counted = dict(KAM_TWINS, سعر=("How many prices are there?", True))
     assert _kam_unpaired(counted, KAM_COUNTED_TWINS) == ["'How many prices are there?' reads as a count"]
 
@@ -584,6 +628,24 @@ PAIRED_READINGS = (
     ("إجمالاً كم صرفت؟", "How much overall did I spend?", True),
     ("كم صرفت على الكتب إجمالاً؟", "How much did I spend, overall, on books?", True),
     ("كم ساعة أخذت تماريني هالشهر بالمجموع؟", "How long did my workouts take overall this month?", True),
+    # The recheck of 7edff6f32: a noun with the article, a holding, a
+    # measure, a verb of how long or how far after "كم" asks how much.
+    ("كم النتيجة؟", "What was the score?", False), ("كم السرعة؟", "What was the speed?", False),
+    ("كم الحرارة اليوم؟", "What's the temperature today?", False),
+    ("كم حرارة الجو؟", "What's the temperature outside?", False), ("كم المعدل؟", "What's the average?", False),
+    ("كم الكمية؟", "What's the quantity?", False), ("كم الفرق؟", "What's the difference?", False),
+    ("كم مرتبك؟", "What's your salary?", False), ("كم الحين الساعة؟", "What time is it now?", False),
+    ("كم الكتب اللي قريت؟", "How much were the books I read?", False),
+    ("كم نمت أمس؟", "How long did I sleep yesterday?", False), ("كم رحت مشي؟", "How far did I walk?", False),
+    ("كم جيت متأخر؟", "How late did I come?", False), ("كم استمر الاجتماع؟", "How long did the meeting last?", False),
+    ("كم دام المؤتمر؟", "How long did the conference last?", False),
+    ("كم نام الولد؟", "How long did the boy sleep?", False), ("كم مشى أبوي؟", "How far did my father walk?", False),
+    ("كم سافر أخوي؟", "How long did my brother travel?", False), ("كم تبي؟", "How much do you want?", False),
+    ("كم يبي؟", "How much does he want?", False), ("كم يطول الطريق؟", "How long does the road take?", False),
+    ("كم بيطول الانتظار؟", "How long will the wait be?", False), ("كم حقه؟", "How much is it?", False),
+    ("كم عندك؟", "How much do you have?", False), ("كم معك؟", "How much have you got on you?", False),
+    ("كم ألف شخص حضر الحفلة؟", "How many thousand people came to the concert?", True),
+    ("كم كتاب قريت؟", "How many books did I read?", True),
     ("شنو الوزن الكلي للعلف اللي شريته؟", "What is the total weight of the feed I bought?", True),
     ("وكم مرة رحت؟", "And how many times did I go?", True),
     ("وكم كتاب قريت؟", "And how many books did I read?", True),
@@ -660,6 +722,15 @@ NOT_TOTALS = (
     ("How did I feel overall about my hours at work?", "كيف كان شعوري بشكل عام عن ساعات شغلي؟"),
     ("Is it altogether bad?", "هل هو سيئ تماماً؟"),
     ("I combined the two recipes, how did it turn out?", "دمجت الوصفتين، كيف طلعت؟"),
+    # The recheck of 7edff6f32: "total" and "overall" qualifying a word, in
+    # a question that asks an amount.
+    ("How long was the total eclipse?", "كم كانت مدة الكسوف الكلي؟"),
+    ("How long did the total eclipse last?", "كم دام الكسوف الكلي؟"),
+    ("How much did the total eclipse tour cost?", "كم كلفت رحلة الكسوف الكلي؟"),
+    ("How much is a total station survey?", "كم سعر المسح بجهاز المحطة الشاملة؟"),
+    ("How far was the hotel overall from the beach?", "كم يبعد الفندق عن الشاطئ؟"),
+    ("Which is the overall best restaurant I tried, and how much was it?", "أي مطعم جربته كان الأفضل، وكم سعره؟"),
+    ("How much was the combined ticket?", "كم كانت التذكرة المشتركة؟"),
 )
 
 
@@ -786,6 +857,51 @@ def test_kam_reads_each_clause_by_what_follows_it_at_every_place():
     adverbs read through, at the start, mid-question, at the end and as a
     second clause, from words this test owns."""
     assert _kam_unread() == []
+
+
+#: Words after "كم" that ask how much, which the module's own lists do not
+#: hold: a measure with the article, read by the article; a past verb, read
+#: by its ending. A gate of the module's own words cannot find one missing
+#: (the recheck of 7edff6f32).
+AR_UNKNOWN_DEFINITE = ("العرض", "الارتفاع", "الضغط", "المساحة", "العمق", "المدى", "الحد", "الاستهلاك")
+AR_UNKNOWN_VERBS = ("شربت", "أكلت", "لعبت", "كتبت", "سمعت", "رسمت")
+
+
+def _unknown_words_counted() -> list[str]:
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory import question_shape as qs
+
+    known = (qs._KAM_NOT_A_COUNT | qs._KAM_COUNTABLE_AMOUNTS | qs._KAM_HOW_LONG_VERBS | qs._KAM_AMOUNT_VERBS
+             | qs._KAM_HOLDING | qs._KAM_PRICE_OF)
+    problems = []
+    for word in AR_UNKNOWN_DEFINITE + AR_UNKNOWN_VERBS:
+        folded = fold_for_search(word)
+        assert not ({folded, folded[2:]} & known), f"{word} is the module's own: the gate needs a word it lacks"
+        for where, said in AR_PLACES.items():
+            question = said(f"كم {word}")
+            if qs.asks_how_many(question):
+                problems.append(f"{where}: {question!r} reads as a count")
+    return problems
+
+
+def test_kam_asks_how_much_of_words_the_module_does_not_know():
+    assert _unknown_words_counted() == []
+
+
+@pytest.mark.parametrize("planted", ["no article rule", "no verb endings"])
+def test_control_a_reading_by_vocabulary_alone_is_found(monkeypatch, planted):
+    from kazma_core.memory import question_shape
+
+    if planted == "no article rule":
+        monkeypatch.setattr(question_shape, "_KAM_NOT_THE_ARTICLE", _EVERY_WORD())
+    else:
+        monkeypatch.setattr(question_shape, "_KAM_VERB_ENDS", ("xyz",))
+    assert _unknown_words_counted()
+
+
+class _EVERY_WORD(frozenset):  # noqa: N801 - a set that holds every word
+    def __contains__(self, item: object) -> bool:
+        return True
 
 
 @pytest.mark.parametrize("planted", ["first clause only", "no money units", "no adverbs"])

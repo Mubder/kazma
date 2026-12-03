@@ -256,12 +256,22 @@ has decided otherwise, and every path that rebuilds memory must respect it.
           given a chat as stored. The chat apps' routing table, also named
           `sessions`, holds no messages.
       - A chat that holds a card's notes and does not read as JSON was kept
-        in silence (the recheck of 25b85517d). The rewrite now says each
-        one (a WARNING), counts it, and leaves the store unmarked, so every
-        start reads it again; the start alerts it at once
-        ("chat.card_notes_unrewritten", no retry: another try reads the
-        same). A space import that brings one in says it and clears the
-        chat file's `user_version` in the same transaction.
+        in silence (the recheck of 25b85517d), then alerted at every start
+        for good: the store stayed unmarked (the recheck of 7edff6f32).
+        - The rewrite says each one (a WARNING) and counts it. It records
+          them beside the mark by space and chat id
+          (`card_notes.CHAT_NOTES_UNREADABLE_KEY`, an install setting) and
+          marks the store as done but for them.
+        - Each is alerted once ("chat.card_notes_unrewritten",
+          `card_notes.note_unreadable_chats`). The alert names the chats
+          and says what to do: the chat opens empty, so delete it from the
+          chat list, or restore it from a backup made before it broke.
+        - A start that reads the store again (a restore cleared its mark)
+          alerts only a chat not recorded before. One that finds none
+          clears the record.
+        - A space import that brings one in says it, records and alerts
+          it, chat row or spooled save alike; a chat file also loses its
+          `user_version` in the same transaction.
       - A forget never reaches a data fence's own wording: the preamble
         says "colleague" and "administrator", and a forget of "colleague"
         reached every turn that pasted a page (`mention_match`, through
@@ -270,14 +280,35 @@ has decided otherwise, and every path that rebuilds memory must respect it.
           the opening line, one of the preambles and the BEGIN line,
           through the END line and closing tag. A tag a person typed, or
           an answer quoting one, read loosely as a fence and hid every word
-          after it from a forget (the recheck of 25b85517d's High). A fence
-          cut off at the end of a read counts only inside its own wording,
-          or past its BEGIN line.
+          after it from a forget (the recheck of 25b85517d's High).
+        - It is the one reader of a fence (section 35; the recheck of
+          7edff6f32). `outside_fences`, `holds_fence`, `observation_text`,
+          the gateway's transcript strip (`prompt_fence.without_fences`)
+          and the Soul cut (`prompt_fence.whole_fences`) read through it;
+          they kept loose copies, and a typed tag hid a person's words
+          there. No other module reads a fence's markers.
+        - Both preambles a stored fence may hold are written out in the
+          gate: the July 2026 one (before 2026-09-12) and today's. Planted
+          away, every test passed.
+        - A fence cut off by a bounded read is one. Past its BEGIN line it
+          holds what follows. Inside its head, at any offset, it holds
+          nothing and runs to the end of the text, or through the line of
+          the mark the read wrote there. The marks are read from the
+          writers in the source (`prompt_fence._CUT_MARK_RE`): the tool
+          result bound, code_exec, the swarm, file_read, the sandbox,
+          research, Time Travel, a card, the git tools, a mail.
+        - Linear: an opening is read where it stands (40,000 typed opening
+          lines took 4 s).
         - Blanked wording keeps its line breaks: the first word after a
           BEGIN line still starts a line, so a form keeps its kind.
         - Gates (`tests/test_memory_excerpt_quotation.py`): typed and
           quoted tags in EN and AR, and a property over drawn tag-like text
-          (the person's words around it are always found).
+          and fences of either preamble (the person's words around it are
+          always found). `tests/test_fence_one_reader.py`: the reader
+          against an independent reference, linear time, both preambles,
+          every cut of each head with each writer's mark, every reader in
+          both directions, and no module but `prompt_fence` reading a
+          fence; each with a control.
     The frame sent live carries the notes whole: a card shows its notes now,
     never only after a second request (section 7; the recheck's Medium). A
     card that holds references -- a reload, a replay, a recovered card --

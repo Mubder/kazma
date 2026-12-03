@@ -175,6 +175,30 @@
         long", "how far", "how many"), a total word counts wherever it
         stands ("How much overall did I spend?", "Combined, how far did I
         run?"). Elsewhere it counts only in its own places, above.
+        - Never as a word it qualifies (the recheck of 7edff6f32): "total"
+          and "combined" count at the end, before a comma, before what
+          they total over, or before the clause's verb or subject;
+          "overall" right after or before the amount, set off by a comma,
+          at the end, or before a time ("this month"). "How long was the
+          total eclipse?", "How much is a total station survey?", "How far
+          was the hotel overall from the beach?" read as no count. "The
+          combined" counts only before what it totals ("the combined page
+          count").
+      - "كم" before a noun with the article, a holding, "حق" or a verb of
+        how long or how far asks how much (the recheck of 7edff6f32):
+        - "كم" counts an indefinite noun ("كم كتاب"). After the article it
+          asks what the noun comes to: "كم النتيجة؟", "كم الحين الساعة؟",
+          and "كم الكتب اللي قريت؟" (how much were the books). Words that
+          start with "أل", folded the same ("ألف", "ألبوم"), are read as
+          before.
+        - "كم عندك؟", "كم معك؟", "كم حقه؟": how much.
+        - "نمت", "رحت", "جيت", a third person's past ("استمر", "دام",
+          "نام", "مشى", "سافر") and a present ("تبي", "يبي", "يطول",
+          "بيطول"): "كم نمت أمس؟" reads as "How long did I sleep
+          yesterday?" does. Other verbs are read by their ending or prefix;
+          one with neither is a known limit.
+        - Measures added: "مرتب", "حرارة", "سرعة", "نتيجة", "معدل", "كمية",
+          "فرق".
       - Gates (`tests/test_memory_gathered_line.py`), from word lists the
         test owns, not the module's: nouns, amounts, verbs, units and
         adverbs after "كم", at the start, mid-question, at the end and as
@@ -182,7 +206,11 @@
         money, time and distance at the start, the middle, the end and
         after a comma, each with its Arabic twin. Each gate has controls
         (first clause only, no money units, no adverbs; total words only
-        in their own places).
+        in their own places). A negative gate asks "كم" before words the
+        module's lists do not hold: measures with the article and past
+        verbs, at every place, with controls (no article rule, no verb
+        endings). Every word "كم" reads as no count, the verbs and "حق"
+        included, has an English twin.
       - Every count reading that changed from f88e5ac7a to the recheck's
         tip, with a verdict on each: 285, all on test questions and all
         right; LongMemEval's 864 questions read as before.

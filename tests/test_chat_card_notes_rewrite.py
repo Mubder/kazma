@@ -400,13 +400,30 @@ def _store_unreadable(manager: SessionManager, lang: str) -> None:
         manager._conn.execute("PRAGMA user_version = 0")
 
 
+@pytest.fixture()
+def alerts(monkeypatch):
+    """Every alert sent, as ``(key, body)``."""
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, title, body, **k: sent.append((key, body)) or True)
+    return sent
+
+
+def _recorded() -> list[str]:
+    from kazma_core.config_store import get_config_store
+    from kazma_core.safety.card_notes import CHAT_NOTES_UNREADABLE_KEY
+
+    return list(get_config_store().get(CHAT_NOTES_UNREADABLE_KEY) or [])
+
+
 @pytest.mark.parametrize("lang", ["en", "ar"])
 @pytest.mark.parametrize("broken", [True, False], ids=["unreadable", "control"])
-def test_a_stored_chat_that_does_not_read_is_said_and_leaves_no_mark(world, caplog, lang, broken):
-    """A chat whose messages hold a card's notes and do not decode was kept
-    in silence, and the store marked as rewritten (the recheck of
-    25b85517d): its notes may be whole. Each is a WARNING and counted; the
-    others are rewritten; no mark, so the next start reads it again."""
+def test_a_stored_chat_that_does_not_read_is_said_recorded_and_alerted(world, caplog, alerts, lang, broken):
+    """A chat whose messages hold a card's notes and do not decode: a
+    WARNING, counted, and recorded beside the mark by its space and chat
+    id; the store is marked as done but for it, and the alert names it
+    and says what to do. The store stayed unmarked, so every start read
+    it again and alerted it again, for good (the recheck of 7edff6f32)."""
     _stored_whole(world.manager, "a1")
     if broken:
         _store_unreadable(world.manager, lang)
@@ -414,53 +431,92 @@ def test_a_stored_chat_that_does_not_read_is_said_and_leaves_no_mark(world, capl
         status, counts = world.manager.store_card_notes_as_references()
     assert not _has_whole(_rows(world.path)["a1"])
     said = [r for r in caplog.records if "does not read as JSON" in r.getMessage() and r.levelname == "WARNING"]
+    assert (status, _version(world.path)) == ("done", sm.CARD_NOTES_VERSION)
     if broken:
-        assert (status, counts.get("unreadable"), _version(world.path)) == ("unreadable", 1, 0)
-        assert len(said) == 1 and _rows(world.path)["bad"] == _unreadable(lang)
+        assert counts.get("unreadable") == 1 and len(said) == 1 and _rows(world.path)["bad"] == _unreadable(lang)
+        assert _recorded() == [f"{sm.OWNER_SPACE_ID}/bad"]
+        assert [key for key, _body in alerts] == ["chat.card_notes_unrewritten"]
+        assert f"{sm.OWNER_SPACE_ID}/bad" in alerts[0][1] and "delete it from the chat list" in alerts[0][1]
     else:
-        assert (status, said, _version(world.path)) == ("done", [], sm.CARD_NOTES_VERSION)
+        assert (said, alerts, _recorded()) == ([], [], [])
 
 
-def test_chats_that_do_not_read_are_alerted_at_once(monkeypatch):
-    """Another try reads the same chats: the alert is sent at once, and
-    says why."""
-    tries: list[int] = []
-    sent: list[tuple[str, str]] = []
+def test_an_unreadable_chat_is_alerted_once_across_starts(world, alerts):
+    """Two starts that each read the store (a restore cleared its mark in
+    between) alert the chat once; a chat newly broken is alerted, alone; a
+    store whose bad chats are gone clears the record."""
+    _store_unreadable(world.manager, "en")
+    assert world.manager.store_card_notes_as_references()[0] == "done"
+    with world.manager._lock, world.manager._conn:
+        world.manager._conn.execute("PRAGMA user_version = 0")  # a restore brought its "not yet" back
+    assert world.manager.store_card_notes_as_references()[0] == "done"
+    assert len(alerts) == 1
+    world.manager.put(ChatSession(session_id="worse", messages=[]))
+    with world.manager._lock, world.manager._conn:
+        world.manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = 'worse'",
+                                    (_unreadable("ar"),))
+        world.manager._conn.execute("PRAGMA user_version = 0")
+    world.manager.store_card_notes_as_references()
+    assert len(alerts) == 2 and "/worse" in alerts[1][1] and "/bad" not in alerts[1][1]
+    assert _recorded() == [f"{sm.OWNER_SPACE_ID}/bad", f"{sm.OWNER_SPACE_ID}/worse"]
+    world.manager.delete("bad")
+    world.manager.delete("worse")
+    with world.manager._lock, world.manager._conn:
+        world.manager._conn.execute("PRAGMA user_version = 0")
+    world.manager.store_card_notes_as_references()
+    assert _recorded() == [] and len(alerts) == 2
+
+
+def test_the_start_alerts_an_unreadable_chat_once(world, monkeypatch, alerts):
+    """The start, run twice on a store with a chat it cannot read: one
+    alert, and the second start reads nothing."""
+    _store_unreadable(world.manager, "en")
+    monkeypatch.setattr(sm, "_session_manager", world.manager)
     monkeypatch.setattr("kazma_core.db.availability.is_away", lambda: False)
-    monkeypatch.setattr(sm, "_store_card_notes_now", lambda: tries.append(1) or ("unreadable", {"unreadable": 2}))
-    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
-                        lambda key, title, body, **k: sent.append((key, body)) or True)
     asyncio.run(sm.store_card_notes_at_start())
-    assert len(tries) == 1 and len(sent) == 1
-    assert sent[0][0] == "chat.card_notes_unrewritten" and "2 stored chats" in sent[0][1]
+    asyncio.run(sm.store_card_notes_at_start())
+    assert len(alerts) == 1 and _version(world.path) == sm.CARD_NOTES_VERSION
 
 
-@pytest.mark.parametrize("lang", ["en", "ar"])
-@pytest.mark.parametrize("broken", [True, False], ids=["unreadable", "control"])
-def test_a_chat_brought_in_that_does_not_read_clears_the_files_mark(tmp_path, caplog, lang, broken):
-    """A space import kept such a row in silence, in a file whose mark says
-    its notes are references (the recheck of 25b85517d): a WARNING, and
-    the file loses its mark in the same transaction, so the start's
-    rewrite reads it again and alerts it. A row that reads keeps the mark
-    (the control)."""
-    from kazma_core.spaces import space_move
-
+def _space_file(tmp_path: Path, store: str, table: str, column: str) -> Path:
     (tmp_path / "space").mkdir()
-    path = tmp_path / "space" / "chat_sessions.db"
+    path = tmp_path / "space" / store
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, messages TEXT)")
+    conn.execute(f"CREATE TABLE {table} (tenant_id TEXT, session_id TEXT PRIMARY KEY, {column} TEXT)")
     conn.execute("PRAGMA user_version = 1")
     conn.commit()
     conn.close()
-    held = _unreadable(lang) if broken else _whole_in(lang)
-    target = SimpleNamespace(store="chat_sessions.db", table="sessions", path=path, virtual=False, renumbered="")
-    bundle = SimpleNamespace(space="s1", lines=lambda store, table: [{"session_id": "a1", "messages": held}])
+    return path
+
+
+@pytest.mark.parametrize(("store", "table", "column"), [("chat_sessions.db", "sessions", "messages"),
+                                                       ("chat_sessions_spool.db", "spool", "payload")])
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("broken", [True, False], ids=["unreadable", "control"])
+def test_a_chat_brought_in_that_does_not_read_is_said_and_alerted(tmp_path, caplog, alerts, store, table, column,
+                                                                  lang, broken):
+    """A space import kept such a row in silence (the recheck of
+    25b85517d); a spooled save was only logged, its count dropped (the
+    recheck of 7edff6f32). Each is a WARNING, recorded and alerted by its
+    space and chat id; a chat file loses its mark in the same transaction,
+    so the start's rewrite reads it again. A row that reads keeps the mark
+    and says nothing (the control)."""
+    from kazma_core.spaces import space_move
+
+    path = _space_file(tmp_path, store, table, column)
+    held = _unreadable(lang) if broken else (_whole_in(lang) if column == "messages"
+                                              else json.dumps({"session_id": "a1", "messages": _whole()}))
+    target = SimpleNamespace(store=store, table=table, path=path, virtual=False, renumbered="")
+    bundle = SimpleNamespace(space="s1", lines=lambda _store, _table: [
+        {"tenant_id": "s1", "session_id": "a1", column: held}])
     people = SimpleNamespace(swap=lambda key, value: value)
     with caplog.at_level("WARNING", logger="kazma_core.safety.card_notes"):
-        assert space_move._write_rows(bundle, {("chat_sessions.db", "sessions"): target}, people, {}, 0) == 1
+        assert space_move._write_rows(bundle, {(store, table): target}, people, {}, 0) == 1
     said = [r for r in caplog.records if "does not read as JSON" in r.getMessage()]
-    assert (_version(path), len(said)) == ((0, 1) if broken else (1, 0))
-    assert broken or not _has_whole(_rows(path)["a1"])
+    marked = 1 if not broken or store != "chat_sessions.db" else 0
+    assert (_version(path), len(said)) == (marked, 1 if broken else 0)
+    assert [body for _key, body in alerts if "s1/a1" in body] == ([alerts[0][1]] if broken else [])
+    assert _recorded() == (["s1/a1"] if broken else [])
 
 
 @pytest.mark.parametrize(("store", "table", "column"), [("chat_sessions.db", "sessions", "messages"),

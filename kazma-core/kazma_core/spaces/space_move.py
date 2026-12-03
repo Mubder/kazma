@@ -1580,17 +1580,20 @@ def _notes_as_references(column: str) -> Callable[[dict[str, Any], dict[str, Any
 
     def converted(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         def unread() -> None:
-            ctx[_CHATS_UNREAD] = ctx.get(_CHATS_UNREAD, 0) + 1
+            ctx.setdefault(_CHATS_UNREAD, []).append(f"{row.get('tenant_id') or '?'}/{row.get('session_id') or '?'}")
 
         return {**row, column: chat_rows_as_references(row[column], unread=unread)} if column in row else row
 
     return converted
 
 
-#: How many chat rows an import brought in that hold cards' notes and do not
-#: read (``card_notes.chat_rows_as_references``): the chat file they land in
-#: loses its mark (its ``user_version``) in the same transaction, so the
-#: start's rewrite reads them again and alerts what it cannot read.
+#: The chat rows and spooled saves an import brought in that hold cards'
+#: notes and do not read (``card_notes.chat_rows_as_references``), by
+#: "space/chat id": recorded and alerted once
+#: (``card_notes.note_unreadable_chats``; a spooled save was only logged:
+#: the recheck of 7edff6f32), and the chat file they land in loses its mark
+#: (its ``user_version``) in the same transaction, so the start's rewrite
+#: reads it again.
 _CHATS_UNREAD = "chats_unread"
 #: The chat files whose ``user_version`` says their cards' notes are
 #: references (``kazma_ui.session_manager``); the spool keeps none.
@@ -1738,10 +1741,15 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                         written += 1
                         if target.store == "knowledge.db" and target.table == "knowledge_chunks":
                             _index_chunk(conn, cur.lastrowid, row)
-                if stop_ctx.pop(_CHATS_UNREAD, 0) and any(t.store in _CHAT_FILES_MARKED for t in items):
+                unread = stop_ctx.pop(_CHATS_UNREAD, [])
+                if unread and any(t.store in _CHAT_FILES_MARKED for t in items):
                     conn.execute("PRAGMA user_version = 0")  # the start's rewrite reads them again
                 conn.execute("COMMIT")
                 committed = True
+                if unread:
+                    from kazma_core.safety.card_notes import note_unreadable_chats
+
+                    note_unreadable_chats(unread, every=False)
             except sqlite3.IntegrityError as exc:
                 raise SpaceMoveRefused("id_collides", 409, f"A row of {path.name} is here already.") from exc
             finally:

@@ -117,7 +117,10 @@ def standalone_query(question: str, earlier: Sequence[str] | None) -> str:
 #: A count or a total (:func:`asks_how_many`), in each language. "Total"
 #: counts as a question's noun ("in total", "the total cost", "what's my
 #: total?"), never as an adjective or a verb ("a total eclipse", "I totalled
-#: the car"); "altogether", "combined" and "overall" by :data:`_TOTAL_EN`.
+#: the car"); "altogether", "combined" and "overall" by :data:`_TOTAL_EN`;
+#: "the combined" before what it totals ("the combined page count"), never
+#: before a word it qualifies ("the combined ticket": the recheck of
+#: 7edff6f32).
 #: "number of" and "count of" count as what a question asks ("What's the
 #: number of books I read?", "the page count of"), not "the phone number
 #: of" (the 500 LongMemEval questions, 2026-12-03).
@@ -129,7 +132,9 @@ _COUNT_EN = re.compile(
     r"|(?:overall|grand)\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\b"
     r"|total\s+(?:\w+\s+)?(?:minutes|hours|miles|kilometres|kilometers|km|steps|laps|pages|calories)\b"
     r"|(?:the|my|our|your|their) total(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b))"
-    r"|(?:the|my|our|your|their) combined\b)",
+    r"|(?:the|my|our|your|their) combined(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b)|\s+(?:\w+\s+)?(?:total"
+    r"|cost|amount|spend|spent|price|time|distance|weight|value|sum|number|count|bill|hours|minutes|miles|days"
+    r"|pages|steps)\b))",
     re.IGNORECASE,
 )
 #: In a question that asks an amount or a count (:data:`_AMOUNT_EN`), of
@@ -157,13 +162,28 @@ _BARE_TOTAL_EN = re.compile(
     r"|since|per|altogether)\b))",
     re.IGNORECASE,
 )
-#: A question that asks an amount: in it a total word counts wherever it
-#: stands ("How much overall did I spend?", "How much did I spend in all of
-#: my trips?", "How long did my workouts take overall this month?": the
-#: recheck of 25b85517d). Elsewhere, only in :data:`_TOTAL_EN`'s and
+#: A question that asks an amount: in it a total word counts before, after
+#: or around the amount ("How much overall did I spend?", "Combined, how far
+#: did I run?", "How much did I spend in all of my trips?": the recheck of
+#: 25b85517d), never as a word it qualifies (the recheck of 7edff6f32: "How
+#: long was the total eclipse?", "How much is a total station survey?", "How
+#: far was the hotel overall from the beach?", "the overall best
+#: restaurant" read as totals). Elsewhere, only in :data:`_TOTAL_EN`'s and
 #: :data:`_BARE_TOTAL_EN`'s places.
 _ASKS_AMOUNT_EN = re.compile(r"\bhow (?:much|many|long|far)\b", re.IGNORECASE)
-_TOTAL_WORD_EN = re.compile(r"\b(?:total|altogether|overall|in all|combined)\b", re.IGNORECASE)
+#: What may follow "total" or "combined" in an amount question: the end, a
+#: comma, what it totals over (:data:`_BARE_TOTAL_EN`'s words), or the
+#: clause's verb or subject ("How much total did I spend?"); a noun after it
+#: is what it qualifies ("the total eclipse").
+_TOTAL_FOLLOWS_EN = (r"(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from"
+                     r"|between|since|per|altogether|did|do|does|was|were|is|are|have|has|had|will|would"
+                     r"|i|we|you|they|he|she|it|my|our|your|their)\b)")
+_TOTAL_WORD_EN = re.compile(
+    r"\b(?:altogether\b|in all\b|(?:total|combined)" + _TOTAL_FOLLOWS_EN
+    + r"|(?:(?<=how much )|(?<=how many )|(?<=how long )|(?<=how far )|(?<=, ))overall\b"
+    r"|overall(?=\s*(?:$|[?.!,])|\W+how (?:much|many|long|far)\b|\s+(?:this|last|during|across|so far)\b))",
+    re.IGNORECASE,
+)
 _AMOUNT_EN = re.compile(
     r"\b(?:how much|how many|how long|how far|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
     r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
@@ -231,7 +251,25 @@ _KAM_NOT_A_COUNT = frozenset((
     "مده", "يستغرق", "تستغرق", "بعد", "يبعد", "تبعد",
     # Money no one counts: what a salary, a balance, a rent comes to.
     "راتب", "معاش", "رصيد", "ايجار", "فلوس", "مصروف", "ميزانيه", "اجره", "اجر", "دخل", "مهر", "عربون",
+    # Measures (the recheck of 7edff6f32): "كم حرارة الجو؟", "كم مرتبك؟".
+    "مرتب", "حراره", "سرعه", "نتيجه", "معدل", "كميه", "فرق",
 ))
+#: Verbs of how long and how far "كم" asks with no ending to read them by
+#: (the recheck of 7edff6f32: "كم نمت أمس؟" counted, while "How long did I
+#: sleep yesterday?" did not): a first person's short past, a third
+#: person's past, a present. Other verbs are read by their ending or
+#: prefix (:func:`_kam_is_verb`); one with neither is a known limit.
+_KAM_HOW_LONG_VERBS = frozenset((
+    "نمت", "نمنا", "نام", "نامت", "ناموا", "رحت", "رحنا", "راح", "راحت", "راحوا", "جيت", "جينا", "جا", "جات",
+    "جوا", "استمر", "استمرت", "استمروا", "دام", "دامت", "مشي", "مشت", "مشوا", "سافر", "سافرت", "سافروا",
+    "تبي", "يبي", "ابي", "نبي", "تبون", "يبون", "تبين", "يطول", "تطول", "بيطول", "بتطول", "يدوم", "تدوم",
+    "يستمر", "تستمر", "ينام", "تنام", "انام", "يمشي", "تمشي", "امشي", "يسافر", "تسافر", "اسافر",
+))
+#: "حق" and its owners after "كم": what it costs ("كم حقه؟").
+_KAM_PRICE_OF = frozenset(("حق", "حقه", "حقها", "حقي", "حقك", "حقهم", "حقنا", "حقكم"))
+#: Words that start with "ال" folded from "أل" -- not the article: "كم ألف
+#: شخص" is read as before.
+_KAM_NOT_THE_ARTICLE = frozenset(("الف", "الاف", "البوم", "البومات", "الوان", "العاب", "الات", "اله", "الواح"))
 #: Money that is counted too: "كم الفاتورة؟" and "كم قسط؟" ask what it comes
 #: to, "كم فاتورة دفعت؟" and "كم حساب عندي؟" how many (the word bare, a verb
 #: or a holding after it).
@@ -341,8 +379,9 @@ def _kam_clause_counts(words: list[str]) -> bool:
     """Whether one "كم" clause (:func:`_kam_clauses`) asks how many: by its
     first word, adverbs read through (:data:`_KAM_SEE_THROUGH`). Nothing
     after it ("كم؟", "كم بالضبط؟") asks how much; "من" + a noun counts,
-    "من الوقت" does not; "بال" + a unit is a rate; a measure, an amount or
-    a verb asks how much or how long; another noun is counted."""
+    "من الوقت" does not; "بال" + a unit is a rate; a holding, a noun with
+    the article, a measure, an amount or a verb asks how much or how long;
+    another noun is counted."""
     words = list(words)
     while words and words[0] in _KAM_SEE_THROUGH:
         words.pop(0)
@@ -352,6 +391,13 @@ def _kam_clause_counts(words: list[str]) -> bool:
     if word == "من":
         return bool(after) and after not in _KAM_OF_AMOUNT
     if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
+        return False
+    if word in _KAM_HOLDING or word in _KAM_PRICE_OF or word in _KAM_HOW_LONG_VERBS:
+        return False  # "كم عندك؟", "كم حقه؟", "كم نمت؟": how much, how long
+    if word.startswith("ال") and word not in _KAM_NOT_THE_ARTICLE:
+        # "كم" counts an indefinite noun ("كم كتاب"); after the article it
+        # asks what it comes to: "كم النتيجة؟", "كم الكتب؟" (how much are
+        # the books), "كم الحين الساعة؟" (the recheck of 7edff6f32).
         return False
     bases = _kam_bases(word)
     if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
