@@ -27,6 +27,7 @@ __all__ = [
     "coerce_api_key",
     "key_is_usable",
     "resolve_live_client",
+    "turn_registry_client",
     "url_is_cloud",
     "url_is_local",
 ]
@@ -222,23 +223,20 @@ def _turn_tenant(state: dict[str, Any] | None) -> Iterator[None]:
         reset_current_tenant_id(token)
 
 
-def resolve_live_client(
-    fallback: Any,
+def turn_registry_client(
     *,
     state: dict[str, Any] | None = None,
     model: str | None = None,
-) -> tuple[Any, str | None]:
-    """Return ``(client, model_id)`` for this LLM call.
+) -> tuple[Any, str | None, str | None]:
+    """The one decision of which model a turn's call runs on, and the
+    registry's client for it: ``(client or None, pinned, model_id)``.
 
-    Precedence for the model id: turn pin → checkpointed ``last_model`` →
-    explicit *model* (router hint). Pin and last_model win so a later ReAct
-    iteration cannot be rerouted onto a placeholder provider after the
-    first hop already succeeded with DeepSeek.
-
-    The client is the registry's current client for that model (fresh
-    credentials) unless *fallback* is a test mock.
-
-    Never raises — a registry failure keeps *fallback*.
+    Precedence: turn pin, then the state's ``last_model``, then *model*,
+    all through ``model_for_work`` (Spaces S2-03); the client built as the
+    turn's tenant (the vault's keys). :func:`resolve_live_client` and a
+    tool's own model call (``runtime.running_model.running_client``) both
+    ask it, so a sub-call never decides apart from the chat (2026-12-03).
+    Never raises: a registry failure gives a None client.
     """
     pinned = (
         current_turn_model()
@@ -286,8 +284,30 @@ def resolve_live_client(
             if pinned and callable(split):
                 pinned_model = split(pinned)[1] or pinned
     except Exception:
-        logger.debug("resolve_live_client: registry get_client failed", exc_info=True)
+        logger.debug("turn_registry_client: registry get_client failed", exc_info=True)
 
+    return registry_client, pinned, pinned_model
+
+
+def resolve_live_client(
+    fallback: Any,
+    *,
+    state: dict[str, Any] | None = None,
+    model: str | None = None,
+) -> tuple[Any, str | None]:
+    """Return ``(client, model_id)`` for this LLM call.
+
+    Precedence for the model id: turn pin → checkpointed ``last_model`` →
+    explicit *model* (router hint). Pin and last_model win so a later ReAct
+    iteration cannot be rerouted onto a placeholder provider after the
+    first hop already succeeded with DeepSeek.
+
+    The client is the registry's current client for that model (fresh
+    credentials) unless *fallback* is a test mock.
+
+    Never raises — a registry failure keeps *fallback*.
+    """
+    registry_client, pinned, pinned_model = turn_registry_client(state=state, model=model)
     if registry_client is None:
         return fallback, pinned_model
 

@@ -118,7 +118,10 @@ def test_resolve_live_client_builds_the_client_inside_the_tenant():
 
     from kazma_core.runtime import live_llm
 
-    src = inspect.getsource(live_llm.resolve_live_client)
+    # The decision moved into turn_registry_client (2026-12-03), which
+    # resolve_live_client and a tool's running_client both ask.
+    assert "turn_registry_client(state=state, model=model)" in inspect.getsource(live_llm.resolve_live_client)
+    src = inspect.getsource(live_llm.turn_registry_client)
     assert "with _turn_tenant(state):" in src
     body = src.split("with _turn_tenant(state):", 1)[1]
     assert body.lstrip().startswith("registry_client = get_model_registry().get_client")

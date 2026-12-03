@@ -32,12 +32,25 @@
   install's default beside it. Live 2026-12-02 a chat on a local Ollama
   model was told "deepseek-flash" by `context_info`, which read the active
   profile. Every tool, chat command, base prompt and note that tells a turn
-  its model asks it; a sub-call made for the turn asks `get_client()` for the
-  client and lets it name its own model, never the active profile's name.
-  Gate: `tests/test_running_model.py` (the real tool worker and the chat
-  apps' commands with a chat on one model and an install on another; every
-  reader of the install's model in the turn-facing code declared; a planted
-  tool and the old readers as controls).
+  its model asks it. Gate: `tests/test_running_model.py` (the real tool
+  worker and the chat apps' commands with a chat on one model and an
+  install on another; every reader of the install's model in the
+  turn-facing code declared; a planted tool and the old readers as
+  controls).
+- **A tool's own model call asks `running_model.running_client()`**
+  (2026-12-03): mail analysis, research's planner, gap critic and
+  synthesis, the Arabic translation. It asks the chat's own decision,
+  `live_llm.turn_registry_client` (the one `resolve_live_client` asks): the
+  turn's pin, then the model that answered (a swarm worker's own), all
+  through `model_for_work`, the client built as the turn's tenant. Never a
+  client of its own, never one from `get_active_profile()` (its key is
+  masked, `***`), and never `get_client()` of a name decided apart from
+  the chat's: a member allowed `openai:gpt-4o` whose provider answers
+  `gpt-4o-2024-08-06` would be refused. The call asks for the client's own
+  model and goes through `resilient_chat` (the daily limit, the ledger).
+  Gates: `tests/test_email_analysis_model.py`,
+  `tests/test_model_input_fenced_and_keyed.py` (no client from a profile's
+  key, no `LLMConfig` outside the client layer).
 - **Where Spaces is enforced, a model is also the person's** (S2-03, §70):
   `get_client(None)` and `resolve_live_client` give work for a person their
   own model (`spaces.person_models.model_for_work`), and every provider

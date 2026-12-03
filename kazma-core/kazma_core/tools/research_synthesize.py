@@ -168,12 +168,17 @@ async def synthesize_from_digests(
                 body = body[:16_000]
         # A saved page is outside text: inside a data fence (AGENTS.md
         # section 26 G). It reached the model raw until 2026-12-03.
-        fenced = format_untrusted_block(body.strip(), source=f"research:{pth}")
-        piece = f"### Source {i}: `{pth}`\n\n{fenced}\n"
+        head = f"### Source {i}: `{pth}`\n\n"
+        source = f"research:{pth}"
+        piece = f"{head}{format_untrusted_block(body.strip(), source=source)}\n"
         if used + len(piece) > cap_in:
-            remain = max(0, cap_in - used - 200)
+            # The body is cut, then fenced: a fenced piece cut short lost its
+            # closing marker (the review of 11c71cf8a).
+            overhead = len(head) + len(format_untrusted_block("x", source=source))
+            remain = max(0, cap_in - used - 200 - overhead)
             if remain > 500:
-                blocks.append(piece[:remain] + "\n… [truncated]\n")
+                cut = body.strip()[:remain] + "\n… [truncated]"
+                blocks.append(f"{head}{format_untrusted_block(cut, source=source)}\n")
             break
         blocks.append(piece)
         used += len(piece)

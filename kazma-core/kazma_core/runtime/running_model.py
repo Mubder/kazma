@@ -144,23 +144,25 @@ def running_model(*, chat_ref: str | None = None) -> RunningModel:
 
 
 def running_client() -> Any:
-    """The registry's client for the model this turn runs on
-    (:func:`running_model`), with the key the registry resolves (the vault,
-    never the active profile's masked ``***``). For a tool's own model call:
-    a swarm worker's tool gets the worker's model, a pinned chat's its pin,
-    a person's work the model they may use. A model that answered under a
-    name no provider row lists goes back to the turn's pin (passed through
-    ``model_for_work``), so the name is never guessed onto a provider.
-    Blocking (the registry, settings and the vault): call it off the loop."""
-    from kazma_core.model_registry import get_model_registry
-    from kazma_core.runtime.turn_model import current_turn_model
-    from kazma_core.spaces.person_models import model_for_work
+    """The registry's client for a tool's own model call, with the key the
+    registry resolves (the vault, never the active profile's masked ``***``).
 
-    running = running_model()
-    registry = get_model_registry()
-    if running.model and running.provider:
-        return registry.get_client(running.ref)
-    return registry.get_client(model_for_work(current_turn_model()))
+    The chat's own decision, asked, never a second one
+    (``live_llm.turn_registry_client``): the turn's pin first, then the
+    model that answered the turn's latest call (bound by the tool worker,
+    as the supervisor's ``last_model``; a swarm worker's own), all through
+    ``model_for_work`` -- so a member allowed ``openai:gpt-4o`` whose
+    provider answers ``gpt-4o-2024-08-06`` gets the model they may use, as
+    their chat does. Raises when the registry gives no client (the caller
+    says the failure). Blocking (the registry, settings and the vault):
+    call it off the loop."""
+    from kazma_core.runtime.live_llm import turn_registry_client
+    from kazma_core.runtime.turn_model import answered_turn_model
+
+    client, _pinned, _model = turn_registry_client(state={"last_model": answered_turn_model()})
+    if client is None:
+        raise RuntimeError("no model client for this turn")
+    return client
 
 
 #: The catalog's words for an install without the web UI's package (a test

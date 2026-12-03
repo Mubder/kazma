@@ -94,6 +94,9 @@ async def analyze_email_text(
         logger.warning("[email_analyze] the model's answer was not the JSON asked for; "
                        "the keyword heuristic answered")
         return _heuristic_said(subject, from_addr, body, "unreadable_answer")
+    # Kazma's own fields, set after the model's: the model's answer is
+    # written from the mail, so it never supplies them (shaped() keeps only
+    # the four fields asked for).
     result["analysis"] = "model"
     return result
 
@@ -136,7 +139,51 @@ async def _llm_analyze(text: str, instruction: str) -> dict[str, Any] | None:
     content = getattr(response, "content", None)
     if content is None and isinstance(response, dict):
         content = response.get("content")
-    return _parse_json(str(content or ""))
+    return shaped(_parse_json(str(content or "")))
+
+
+_RISKS = frozenset({"low", "medium", "high"})
+_SENTIMENTS = frozenset({"neutral", "positive", "negative", "urgent"})
+
+
+def shaped(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The model's answer as the four fields asked for, or None when it is
+    not that shape (the heuristic then answers, said as such).
+
+    An allow-list: the answer is written from the mail, and a mail can ask
+    the model for fields of Kazma's own (``model_analysis``, ``analysis``)
+    or for a reading with no risk in it. A missing or unknown risk level is
+    no answer: never "low" by default.
+    """
+    if not isinstance(data, dict):
+        return None
+    summary, security, actions = data.get("summary"), data.get("security"), data.get("action_items")
+    if not isinstance(summary, str) or not isinstance(security, dict) or not isinstance(actions, list):
+        return None
+    risk = security.get("risk_level")
+    if not isinstance(risk, str) or risk.strip().lower() not in _RISKS:
+        return None
+    signals = security.get("phishing_signals")
+    notes = security.get("notes")
+    sentiment = data.get("sentiment")
+    items: list[dict[str, Any]] = []
+    for item in actions[:20]:
+        if isinstance(item, dict) and isinstance(item.get("text"), str):
+            deadline = item.get("deadline")
+            items.append({"text": item["text"][:500],
+                          "deadline": deadline[:100] if isinstance(deadline, str) else None})
+        elif isinstance(item, str):
+            items.append({"text": item[:500], "deadline": None})
+    return {
+        "summary": summary[:2000],
+        "action_items": items,
+        "sentiment": sentiment if sentiment in _SENTIMENTS else "neutral",
+        "security": {
+            "risk_level": risk.strip().lower(),
+            "phishing_signals": [str(x)[:200] for x in signals[:20]] if isinstance(signals, list) else [],
+            "notes": notes[:1000] if isinstance(notes, str) else "",
+        },
+    }
 
 
 def _parse_json(content: str) -> dict[str, Any] | None:
@@ -146,7 +193,7 @@ def _parse_json(content: str) -> dict[str, Any] | None:
         content = re.sub(r"\s*```$", "", content)
     try:
         data = json.loads(content)
-        if isinstance(data, dict) and "summary" in data:
+        if isinstance(data, dict):
             return data
     except json.JSONDecodeError:
         m = re.search(r"\{[\s\S]*\}", content)
