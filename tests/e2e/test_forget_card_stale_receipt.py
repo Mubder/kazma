@@ -175,5 +175,86 @@ def test_a_second_tab_draws_the_forms_and_its_approve_goes_through(lang):
             second.wait_for_function(
                 "(a) => [...document.querySelectorAll('.message-assistant')].some("
                 "el => el.textContent.includes(a))", arg=ANSWER, timeout=120000)
+
+            # A settled card in the history looks nothing up (the recheck of
+            # 6431a0629's nit: every reload asked the pending list).
+            asked = []
+            second.on("request", lambda r: asked.append(r.url) if "/api/pending-approvals" in r.url else None)
+            second.reload(wait_until="domcontentloaded")
+            second.wait_for_function("() => !!window.KazmaChat", timeout=30000)
+            second.wait_for_selector(".hitl-approval-card", timeout=30000)
+            second.wait_for_timeout(2500)
+            assert asked == []
+        finally:
+            browser.close()
+
+
+def _git_refs(card: dict) -> dict:
+    """A card as a replay keeps it, its note a git_programs reference."""
+    return {**card, "card_notes": [{"code": "git_programs", "ref": True}]}
+
+
+def _replayed_as_git(route):
+    """The chat's stored messages, each card's notes a git_programs reference."""
+    got = route.fetch()
+    body = got.json()
+    for message in body if isinstance(body, list) else body.get("messages") or []:
+        for part in (message or {}).get("parts") or []:
+            if isinstance(part, dict) and part.get("type") == "hitl" and isinstance(part.get("payload"), dict):
+                part["payload"] = _git_refs(part["payload"])
+    route.fulfill(response=got, body=json.dumps(body), content_type="application/json")
+
+
+def _views_as_git(route):
+    """The chat's status, each gate view's card a git_programs reference."""
+    got = route.fetch()
+    body = got.json()
+    for view in body.get("gate_views") or []:
+        if isinstance(view, dict) and isinstance(view.get("payload"), dict):
+            view["payload"] = _git_refs(view["payload"])
+    route.fulfill(response=got, body=json.dumps(body), content_type="application/json")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_replayed_card_whose_notes_cannot_be_read_is_not_approved(lang):
+    """A card that keeps references (a reload, a replay) and cannot draw them
+    -- the pending list failing -- keeps Approve disabled and says why,
+    whatever its note's kind: here a git command's programs (the recheck of
+    6431a0629's Medium: the card showed empty notes and a live Approve)."""
+    from kazma_core.safety.card_notes import NOTE_TEXT  # noqa: F401  (the server's words load with the page)
+    from playwright.sync_api import sync_playwright
+
+    script = Script(steps=[Step(tool="memory_forget_mentions", args={"text": "Zorblaxquint"},
+                                narration="Forgetting it.")], final=ANSWER)
+    with unified_turn_server(script) as h, sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            ctx = browser.new_context()
+            ctx.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+            pg = ctx.new_page()
+            pg.goto(f"{h.base}/chat", wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaChat", timeout=30000)
+            pg.evaluate("() => window.KazmaChat.newSession()")
+            pg.wait_for_timeout(600)
+            pg.fill("#chat-input", f"forget Zorblaxquint ({lang})")
+            pg.evaluate("() => window.KazmaChat.sendMessage()")
+            pg.wait_for_selector(APPROVE, timeout=120000)
+
+            # The card comes back from what the chat keeps (its stored
+            # messages, the status's views), not from a live stream: the
+            # stream is cut. Its notes are a git_programs reference, and the
+            # pending list fails.
+            pg.route(lambda url: "/api/chat/sessions/" in url and "/messages" in url, _replayed_as_git)
+            pg.route(lambda url: "/api/chat/sessions/" in url and url.split("?")[0].endswith("/status"),
+                     _views_as_git)
+            pg.route("**/api/chat/stream**", lambda route: route.abort())
+            pg.route("**/api/pending-approvals", lambda route: route.fulfill(status=500, body="{}"))
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaChat", timeout=30000)
+            pg.wait_for_selector(".hitl-approval-card .hitl-notes-unread", timeout=60000)
+            assert pg.locator(APPROVE).count() == 0
+            assert pg.locator(".hitl-approval-card .hitl-deny:not([disabled])").count() == 1
+            said = pg.locator(".hitl-approval-card .hitl-notes-unread").first.inner_text()
+            assert ("could not be read" in said) if lang == "en" else ("تعذّرت قراءة" in said), said
         finally:
             browser.close()

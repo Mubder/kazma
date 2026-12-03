@@ -487,3 +487,19 @@ def test_a_kept_store_filled_otherwise_is_refused(scale, tmp_path):
             scale.measure((1,), embedder, questions=questions, keep=keep, **asked)
     again = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
     assert again["sizes"]["1"]["reused_store"] == "1x.db"
+
+
+def test_a_real_embedder_is_named_by_its_model(scale):
+    """The counting wrapper named every real embedder "counting" (they keep
+    their name in ``_model_name``), so a store a real model filled was reused
+    for another (the recheck of cccccb651's nit)."""
+
+    class Real:
+        _model_name = "BAAI/bge-m3"
+
+    class Other:
+        _model_name = "intfloat/multilingual-e5-small"
+
+    assert scale.CountingEmbedder(Real()).model == "BAAI/bge-m3"
+    assert scale.CountingEmbedder(Other()).model != scale.CountingEmbedder(Real()).model
+    assert scale.CountingEmbedder(scale.StubEmbedder()).model == "stub"

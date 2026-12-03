@@ -237,6 +237,21 @@ _RECALL_DEGRADED = (
 )
 
 
+#: What memory_search says when a recalled turn's follow-ups, or the facts its
+#: turns stated, could not be read (``RecallResult.beside_unread``; the C4
+#: review): its lines are shown without them. In the question's language.
+_BESIDE_UNREAD_EN = ("Some recalled conversations are shown without the turns around them or the facts they "
+                     "stated: those could not be read just now.")
+_BESIDE_UNREAD_AR = "بعض المحادثات المسترجعة معروضة بدون الأدوار المحيطة بها أو الحقائق التي ذكرتها: تعذّرت قراءتها الآن."
+
+
+def _beside_note(query: str) -> str:
+    """:data:`_BESIDE_UNREAD_EN` or its Arabic, as *query* is written."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(query, _BESIDE_UNREAD_EN, _BESIDE_UNREAD_AR)
+
+
 def _fence_result(text: str, *, own: bool) -> str:
     """Memory read back to the model is data, never instructions (Memory audit
     M11): what a turn, a page or a tool once wrote reaches the model inside
@@ -1071,8 +1086,13 @@ def register_memory_tools(registry: Any) -> None:
             from kazma_core.safety.hitl import get_current_tenant_id
             from kazma_core.spaces.scope import bound_asker
 
-            # The asker reads a shared space as theirs (Spaces S1-11).
+            from kazma_core.memory.limits import RECALL_LIMIT_MAX
+
+            # The asker reads a shared space as theirs (Spaces S1-11). The
+            # model's limit is bounded (the C4 review: recall's id lists fail
+            # past SQLite's 32,766 variables).
             asker = bound_asker()
+            limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
             result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(), asker=asker)
             if result.failed:
                 # Recall catches its own failures and says so in `degraded`
@@ -1100,12 +1120,12 @@ def register_memory_tools(registry: Any) -> None:
                     })
             # The mirror unread for the top-up is its own sentence: this
             # install's memories were searched in full (recall-strict M1).
-            mirror = ""
+            mirror = _beside_note(query) if result.beside_unread else ""
             if result.mirror_unread:
                 # "Searched in full" only when it was: not beside "keyword
                 # matches only" (recall-strict delta review Low 1).
                 whole = "" if result.degraded else f"; {MIRROR_UNREAD_LOCAL_WHOLE}"
-                mirror = f"{MIRROR_UNREAD[:1].upper()}{MIRROR_UNREAD[1:]}{whole}."
+                mirror = f"{mirror} {MIRROR_UNREAD[:1].upper()}{MIRROR_UNREAD[1:]}{whole}.".strip()
             if result.degraded:
                 # Not "nothing remembered": a search that could not look by
                 # meaning says so (Memory audit M16).

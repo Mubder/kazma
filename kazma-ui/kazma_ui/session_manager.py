@@ -514,10 +514,12 @@ class SessionManager:
             return False
         tenant_id = session.tenant_id or OWNER_SPACE_ID
         try:
+            from kazma_core.safety.card_notes import cards_for_storage
+
             spool.save(
                 tenant_id,
                 session.session_id,
-                dataclasses.asdict(session),
+                cards_for_storage(dataclasses.asdict(session)),
                 error=f"{type(exc).__name__}: {exc}",
             )
         except (sqlite3.Error, OSError, ValueError):
@@ -727,7 +729,14 @@ class SessionManager:
     # ── DB helpers ──────────────────────────────────────────────────
 
     def _upsert_db(self, session: ChatSession) -> None:
-        """Insert or update a session row (SQLite or Postgres)."""
+        """Insert or update a session row (SQLite or Postgres). An approval
+        card's notes are written as references (``card_notes
+        .cards_for_storage``): a forget's forms and a repository's settings
+        stay in the gate registry alone (section 15 I; the recheck of
+        6431a0629). Every writer of a chat comes here."""
+        from kazma_core.safety.card_notes import cards_for_storage
+
+        messages = cards_for_storage(session.messages)
         try:
             if self._pg:
                 from kazma_core.db.pg_helpers import get_pool, json_dumps
@@ -753,7 +762,7 @@ class SessionManager:
                     (
                         session.tenant_id,
                         session.session_id,
-                        json_dumps(session.messages),
+                        json_dumps(messages),
                         session.created_at,
                         session.total_cost,
                         session.total_tokens,
@@ -791,7 +800,7 @@ class SessionManager:
                         session.tenant_id,
                         session.session_id,
                         # Same encoder as Postgres: NUL-free on both backends.
-                        json_dumps(session.messages),
+                        json_dumps(messages),
                         session.created_at,
                         session.total_cost,
                         session.total_tokens,
@@ -1167,6 +1176,82 @@ class SessionManager:
         for key in [k for k in self._sessions if k.startswith(f"{space}:")]:
             del self._sessions[key]
         self._list_refreshed_at.pop(space, None)
+
+    def store_card_notes_as_references(self) -> dict[str, int]:
+        """Rewrite every stored chat's approval cards to note references,
+        once (the recheck of 6431a0629, section 15 I): chats written before
+        kept a card's notes whole -- a forget's forms, a repository's settings
+        -- and the past-chat search reads a chat's whole stored text.
+
+        Every chat whose messages hold a card's notes, each row only if it
+        still holds what was read (a save in between wins: it writes
+        references itself), and the chats in hand. Returns ``{"read",
+        "rewritten"}``, or {} when the mark (:data:`CARD_NOTES_MARK` in the
+        data dir) says it ran. A store that cannot be read or written is a
+        WARNING and leaves no mark: the next start tries again."""
+        from kazma_core.db.pg_helpers import json_dumps, store_errors
+        from kazma_core.paths import data_dir
+        from kazma_core.safety.card_notes import cards_for_storage
+
+        mark = data_dir() / CARD_NOTES_MARK
+        if mark.exists():
+            return {}
+
+        def rewritten(messages: Any) -> str | None:
+            try:
+                held = json.loads(messages) if isinstance(messages, str) else messages
+            except (TypeError, ValueError):
+                return None
+            kept = cards_for_storage(held)
+            return None if kept == held else json_dumps(kept)
+
+        counts = {"read": 0, "rewritten": 0}
+        try:
+            with self._lock:
+                for session in self._sessions.values():
+                    session.messages = cards_for_storage(session.messages)
+            if self._pg:
+                from kazma_core.db.pg_helpers import get_pool
+
+                pool = get_pool()
+                rows = pool.execute(
+                    "SELECT tenant_id, session_id, messages::text AS messages FROM kazma_chat_sessions "
+                    "WHERE messages::text LIKE %s", (_HOLDS_CARD_NOTES,)) or []
+                for row in rows:
+                    counts["read"] += 1
+                    new = rewritten(row["messages"])
+                    if new is not None:
+                        pool.execute(
+                            "UPDATE kazma_chat_sessions SET messages = %s::jsonb "
+                            "WHERE tenant_id = %s AND session_id = %s AND messages::text = %s",
+                            (new, row["tenant_id"], row["session_id"], row["messages"]))
+                        counts["rewritten"] += 1
+            elif self._conn is not None:
+                last = 0
+                while True:
+                    with self._lock:
+                        rows = self._conn.execute(
+                            "SELECT rowid, messages FROM sessions WHERE rowid > ? AND messages LIKE ? "
+                            "ORDER BY rowid LIMIT ?", (last, _HOLDS_CARD_NOTES, _CARD_NOTES_BATCH)).fetchall()
+                        if not rows:
+                            break
+                        with self._conn:
+                            for rowid, messages in rows:
+                                last = int(rowid)
+                                counts["read"] += 1
+                                new = rewritten(messages)
+                                if new is not None:
+                                    counts["rewritten"] += self._conn.execute(
+                                        "UPDATE sessions SET messages = ? WHERE rowid = ? AND messages = ?",
+                                        (new, rowid, messages)).rowcount
+        except (*store_errors(), sqlite3.Error, OSError):
+            logger.warning("[SessionManager] the stored chats' cards could not be rewritten to note "
+                           "references; the next start tries again", exc_info=True)
+            return counts
+        mark.write_text(json_dumps(counts) + "\n", encoding="utf-8", newline="\n")
+        logger.info("[SessionManager] the stored chats keep their cards' notes as references: %d of %d "
+                    "chats rewritten", counts["rewritten"], counts["read"])
+        return counts
 
     def put(self, session: ChatSession) -> None:
         """Insert or replace a session in the store. A chat deleted in this
@@ -1703,6 +1788,16 @@ class SessionManager:
                     logger.debug("[SessionManager] error closing db: %s", exc)
                 finally:
                     self._conn = None
+
+
+#: In the data dir once the stored chats keep their approval cards' notes as
+#: references (``SessionManager.store_card_notes_as_references``; declared
+#: in ``store_registry.DATA_DIR_ENTRIES``).
+CARD_NOTES_MARK = "chat_card_notes.v1"
+#: Only a chat whose messages say this can hold a card's notes.
+_HOLDS_CARD_NOTES = '%"card_notes"%'
+#: Chats read a statement.
+_CARD_NOTES_BATCH = 200
 
 
 # ── Singleton accessor ──────────────────────────────────────────────

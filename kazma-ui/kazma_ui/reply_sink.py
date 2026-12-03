@@ -558,18 +558,6 @@ def resolve_reply_text(
 
 
 @chaos_injection(InjectionTarget.DATABASE)
-def _parts_for_storage(parts: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """*parts* as the chat store keeps them: an approval card's notes as
-    references (``card_notes.card_for_storage``)."""
-    if not parts:
-        return parts
-    from kazma_core.safety.card_notes import card_for_storage
-
-    return [{**part, "payload": card_for_storage(part["payload"])}
-            if isinstance(part, dict) and part.get("type") == "hitl" and isinstance(part.get("payload"), dict)
-            else part for part in parts]
-
-
 def upsert_reply(
     session_id: str,
     turn_id: str,
@@ -607,14 +595,12 @@ def upsert_reply(
     Merge never deletes earlier reasoning or tools. ``content`` and
     ``activity`` are derived from parts for older clients.
 
-    Returns True when the store was updated.
-
-    A card's notes are kept as references (``card_notes.card_for_storage``):
-    a forget by text's forms never land in the chat store.
+    Returns True when the store was updated. A card's notes are kept as
+    references where the chat store writes a chat
+    (``SessionManager._upsert_db``, ``card_notes.cards_for_storage``).
     """
     if not session_id or not turn_id:
         return False
-    parts = _parts_for_storage(parts)
     text = str(content or "")
     try:
         with _store().transact(session_id) as sess:

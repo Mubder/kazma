@@ -180,10 +180,11 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     - It is never frozen at "Sending decision..." when the answer's view is
       not interactive (the registry unread, or its kill-switch on). The card
       is then rebuilt from its part as pending (the xhigh review's L2).
-    - A receipt sent that is no longer the card's (the card was refreshed,
-      or a restart made a new key) is refused apart, as
-      `forget_receipt_stale`: check the forms and approve again (L3). The
-      refused receipt is dropped with the refusal.
+    - A receipt sent that does not match the card now (the card was
+      refreshed, a restart made a new key, or the receipt was another
+      session's) is refused apart, as `forget_receipt_stale`: check the forms
+      here and approve again (L3). The refused receipt is dropped with the
+      refusal.
     Every surface that carries a card carries its notes, their language and
     the jail note:
     - `card_notes.card_fields`: the live chat frame, the pending list and its
@@ -197,15 +198,29 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     names who answers a card (`card_who`) carries `card_fields` of that card,
     and every page site that writes a card's payload carries
     `kazmaCardFields`.
-    The chat store (a turn's parts, through `reply_sink.upsert_reply`) and
-    the turn journal (`TurnBroker.emit`) keep each note as a reference
-    (`card_notes.card_for_storage`): its code, and a forget's call and
+    The chat store and the turn journal keep each note as a reference
+    (`card_notes.cards_for_storage`): its code, and a forget's call and
     fingerprint.
+    - The chat store writes it where it writes any chat
+      (`SessionManager._upsert_db`, and its spool).
+    - The journal keeps it after the gate view's stamp, so the views' payloads
+      hold no form either (the recheck of 6431a0629).
     - A forget's forms and a repository's settings stay in the gate registry
-      alone, which `memory_stores` declares. The chat kept a third copy of
-      the forms that no forget reached (the xhigh review's section 15 I Low).
-    - The page draws a reference note from the pending list when it shows
-      the card: a second tab, the socket, a reload.
+      alone, which `memory_stores` declares. The chat kept a third copy of the
+      forms that no forget reached (the xhigh review's section 15 I Low).
+    - Chats written before were rewritten once
+      (`SessionManager.store_card_notes_as_references`, started at the app's
+      start off the loop, ended by the mark `chat_card_notes.v1`; the chat
+      store alone writes chats, `test_chat_saves_go_through_the_spool`). The past-chat search reads a chat's whole stored
+      text, so it found the forms there. Nothing else reads a card from the
+      chat store: `outside_source` and `turn_reconcile` read tool and memory
+      parts, and `history_import` reads other assistants' exports.
+    The frame sent live carries the notes whole: a card shows its notes now,
+    never only after a second request (section 7; the recheck's Medium). A
+    card that holds references -- a reload, a replay, a recovered card --
+    draws them from the pending list. Until they are drawn its Approve waits,
+    and when they cannot be drawn it stays disabled and the card says why,
+    whatever the note's kind. A settled card in the history looks nothing up.
     The approvals panel draws no
     forms, offers Deny alone on a forget card and says to answer it in the
     chat, and a refused forget is said, never read as answered (L3). Gate:

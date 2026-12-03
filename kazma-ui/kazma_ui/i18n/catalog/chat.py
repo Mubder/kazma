@@ -1332,8 +1332,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
     },
     "chat.hitl_note_forget_receipt_stale": {
-        "ar": "لم يُنسَ شيء: تحدّثت هذه البطاقة منذ عُرضت هنا. راجع صيغها ووافق مرة أخرى.",
-        "en": "Nothing was forgotten: this card was refreshed since it was shown here. Check its forms and approve again.",
+        "ar": "لم يُنسَ شيء: إيصال هذه الموافقة لا يطابق هذه البطاقة الآن. راجع صيغها هنا ووافق مرة أخرى.",
+        "en": "Nothing was forgotten: this approval's receipt does not match this card now. Check its forms here and approve again.",
+    },
+    "chat.hitl_note_refs_unread": {
+        "ar": "تعذّرت قراءة ملاحظات هذه البطاقة، فلا يمكن الموافقة عليها هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
+        "en": "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.",
     },
     "chat.hitl_note_forget_form_chosen": {
         "ar": "✓ {form} — {count}، {kind}",

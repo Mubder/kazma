@@ -859,7 +859,7 @@ function registerAgentStore() {
           if (st === 'pending') {
             this.isThinking = false;
             this._turnActive = false;
-            this.pendingApproval = {
+            this.pendingApproval = Object.assign({
               thread_id: frame.thread_id || data.thread_id || this.sessionId,
               tool: frame.tool || data.tool || '',
               args: frame.args || data.args || {},
@@ -868,7 +868,7 @@ function registerAgentStore() {
               interrupt_id: iid,
               kind: frame.kind || data.kind || '',
               items: frame.items || data.items || null,
-            };
+            }, kazmaCardFields(frame, data));
           } else if (this.pendingApproval
               && (!iid || String(this.pendingApproval.interrupt_id || '') === iid)) {
             this.pendingApproval = null;

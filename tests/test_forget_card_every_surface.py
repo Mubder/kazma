@@ -682,16 +682,57 @@ def _opening(text: str, at: int) -> int:
     return -1
 
 
+def _without_comments(source: str) -> str:
+    """*source* with every comment blanked, its lines kept (strings skipped)."""
+    out, i, quote = list(source), 0, ""
+    while i < len(source):
+        ch = source[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif source.startswith("//", i):
+            end = source.find("\n", i)
+            end = len(source) if end < 0 else end
+            out[i:end] = " " * (end - i)
+            i = end
+            continue
+        elif source.startswith("/*", i):
+            end = source.find("*/", i)
+            end = len(source) if end < 0 else end + 2
+            out[i:end] = ["\n" if c == "\n" else " " for c in source[i:end]]
+            i = end
+            continue
+        elif ch in "'\"`":
+            quote = ch
+        i += 1
+    return "".join(out)
+
+
 def _cards_without_notes(source: str) -> list[int]:
     """Lines of *source* (a page script) where a card's payload literal --
-    an object naming ``always_ask`` -- is not merged with
-    ``kazmaCardFields``: as the next argument (``Object.assign({...},
-    kazmaCardFields(...))``), or, held in a variable, merged into it before
-    the function returns."""
+    an object naming ``always_ask``, or naming both ``tool`` and ``args`` (a
+    card's shape; the recheck: agentStore's ``pendingApproval`` named no
+    ``always_ask``) -- is not merged with ``kazmaCardFields``: as the next
+    argument (``Object.assign({...}, kazmaCardFields(...))``), or, held in a
+    variable, merged into it before the function returns. Comments are read
+    as blanks: a comment describing a card's shape is no card."""
+    source = _without_comments(source)
+    starts: dict[int, int] = {}
+    for key in ("always_ask:", "args:"):
+        for at in [i for i in range(len(source)) if source.startswith(key, i)]:
+            start = _opening(source, at)
+            if start < 0 or start in starts:
+                continue
+            end = _closing(source, start)
+            body = source[start:end]
+            if key == "always_ask:" or "tool:" in body:
+                starts[start] = at
     out = []
-    for at in [i for i in range(len(source)) if source.startswith("always_ask:", i)]:
-        start = _opening(source, at)
-        end = _closing(source, start) if start >= 0 else -1
+    for start, at in sorted(starts.items()):
+        end = _closing(source, start)
         after = source[end + 1:end + 200].lstrip() if end >= 0 else ""
         merged = after.startswith(", kazmaCardFields(") or after.startswith(", window.kazmaCardFields(")
         if not merged:
@@ -724,8 +765,11 @@ def test_control_a_page_card_without_its_notes_is_found():
         "  }, kazmaCardFields(frame, data)));\n}\n"
         "function c(g) {\n  var out = {\n    tool: g.tool,  // the registry's tool\n    always_ask: false,\n  };\n"
         "  return Object.assign(out, window.kazmaCardFields(g));\n}\n"
-        "function d(g) {\n  var out = {\n    always_ask: false,\n  };\n  return out;\n}\n")
-    assert _cards_without_notes(planted) == [4, 21]
+        "function d(g) {\n  var out = {\n    always_ask: false,\n  };\n  return out;\n}\n"
+        "function e(frame) {\n  this.pendingApproval = {\n    tool: frame.tool,\n    args: frame.args,\n  };\n}\n"
+        "function f(frame) {\n  emit({ type: 'tool', name: frame.tool, args: frame.args });\n}\n"
+        "function g() {\n  var held = null; // { tool: string, args: object }\n}\n")
+    assert _cards_without_notes(planted) == [4, 21, 28]
 
 
 # -- the chat keeps a card's notes as references -------------------------------
@@ -739,41 +783,124 @@ def test_control_a_page_card_without_its_notes_is_found():
 
 
 def test_a_cards_notes_are_kept_as_references(mem):
-    from kazma_core.safety.card_notes import card_for_storage, forget_note_fingerprints
+    from kazma_core.safety.card_notes import cards_for_storage, forget_note_fingerprints
 
     card = _card(mem)
     card["card_notes"].append({"code": "git_programs", "items": ["core.pager = less -R"]})
-    kept = card_for_storage(card)
+    kept = cards_for_storage(card)
     assert kept["card_notes"] == [
         {"code": "forget_mentions_forms", "ref": True, "call": "c1", "fp": card["forget_fp"]["c1"]},
         {"code": "git_programs", "ref": True}]
     assert "Omar" not in repr(kept["card_notes"]) and "less -R" not in repr(kept["card_notes"])
     assert forget_note_fingerprints(kept["card_notes"]) == card["forget_fp"]
-    assert card_for_storage(kept) == kept and card["card_notes"][0]["forms"]
-    assert card_for_storage({"tool": "t"}) == {"tool": "t"} and card_for_storage(None) is None
+    assert cards_for_storage(kept) == kept and card["card_notes"][0]["forms"]
+    assert cards_for_storage({"tool": "t"}) == {"tool": "t"} and cards_for_storage(None) is None
 
 
-def test_the_chat_store_and_the_journal_keep_no_form(mem):
-    """Through the one writer of a turn's parts and the journal's emit: no
-    form of the forget lands in either. Control: the card itself holds them."""
-    from kazma_ui import delivery, reply_sink
+def _git_note() -> dict:
+    return {"code": "git_programs", "items": ["core.pager = less -R"]}
+
+
+def test_the_live_frame_carries_the_notes_and_the_journal_keeps_references(mem, tmp_path):
+    """Through ``TurnBroker.emit`` with a pending gate registered: the frame
+    sent live carries the card's notes whole (section 7: a card shows its
+    notes now, never only after a second request -- the recheck of
+    6431a0629's Medium); the journal's copy, made after the gate view's
+    stamp, holds no form in the card, its view or any view (the recheck's
+    Low: the stamp added the views' payloads after the conversion)."""
+    from kazma_core.safety import hitl_gates as hg
+    from kazma_core.safety.hitl_gates import GateRow, register_gate
+    from kazma_ui import delivery
 
     card = _card(mem)
-    assert "Omar0" in repr(card["card_notes"])
-    parts = reply_sink._parts_for_storage([{"type": "hitl", "tool": "t", "payload": dict(card)},
-                                           {"type": "text", "text": "hi"}])
-    assert "Omar0" not in repr(parts) and parts[1] == {"type": "text", "text": "hi"}
-    frame = delivery._frame_for_storage({"type": "approval_required", "data": dict(card)})
-    assert "Omar0" not in repr(frame) and frame["data"]["card_notes"][0]["ref"] is True
-    nested = delivery._frame_for_storage({"type": "hitl", "data": {"state": "pending", "payload": dict(card)}})
-    assert "Omar0" not in repr(nested)
-    source = (REPO / "kazma-ui/kazma_ui/reply_sink.py").read_text(encoding="utf-8")
-    assert "parts = _parts_for_storage(parts)" in source.split("def upsert_reply(", 1)[1].split("\ndef ", 1)[0]
-    emit = (REPO / "kazma-ui/kazma_ui/delivery.py").read_text(encoding="utf-8").split("    async def emit(self", 1)[1]
-    assert emit.index("frame = _frame_for_storage(frame)") < emit.index("self._journal.append(")
+    card["card_notes"].append(_git_note())
+    card.update(thread_id="t-live", interrupt_id="g-live", tool="memory_forget_mentions")
+    hg.set_db_path_for_tests(str(tmp_path / "gates.db"))
+    try:
+        register_gate(GateRow(gate_id="g-live", thread_id="t-live", tool="memory_forget_mentions", state="pending",
+                              payload_json=__import__("json").dumps(card)))
+        broker = delivery.TurnBroker()
+        live = asyncio.run(broker.emit("t-live", {"type": "approval_required", "data": dict(card)}))
+        frames, _gap = broker._journal.replay("t-live", 0)
+    finally:
+        hg.set_db_path_for_tests(None)
+    assert "Omar0" in repr(live["data"]["card_notes"]) and "less -R" in repr(live["data"]["card_notes"])
+    [kept] = frames
+    assert kept["seq"] == live["seq"] and "view" in kept["data"] and kept["data"].get("gate_views")
+    assert "Omar0" not in repr(kept) and "less -R" not in repr(kept), kept
+    assert kept["data"]["card_notes"][0]["ref"] is True
 
 
-@pytest.mark.parametrize(("lang", "words"), [("en", "was refreshed"), ("ar", "تحدّثت هذه البطاقة")])
+def test_the_chat_store_writes_a_cards_notes_as_references(mem, tmp_path):
+    """Every writer of a chat goes through ``SessionManager._upsert_db``: the
+    stored row holds references, the session in hand its notes. And the
+    reply sink's chaos decorator is on ``upsert_reply`` itself (the
+    recheck's Low: a helper inserted between them took it)."""
+    import sqlite3
+
+    from kazma_ui.session_manager import ChatSession, SessionManager
+
+    card = _card(mem)
+    card["card_notes"].append(_git_note())
+    path = tmp_path / "chats.db"
+    manager = SessionManager(db_path=str(path), backend="sqlite")
+    session = ChatSession(session_id="c1", tenant_id="default", messages=[
+        {"role": "assistant", "content": "", "parts": [{"type": "hitl", "state": "pending", "payload": dict(card)}]}])
+    manager._upsert_db(session)
+    stored = sqlite3.connect(path).execute("SELECT messages FROM sessions").fetchone()[0]
+    assert "Omar0" not in stored and "less -R" not in stored and '"ref": true' in stored
+    assert "Omar0" in repr(session.messages)
+    sink = (REPO / "kazma-ui/kazma_ui/reply_sink.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert "@chaos_injection(InjectionTarget.DATABASE)\ndef upsert_reply(" in sink
+    assert "_parts_for_storage" not in sink
+
+
+def test_chats_written_before_are_rewritten_once(mem, tmp_path, monkeypatch, caplog):
+    """The one-time rewrite (``SessionManager.store_card_notes_as_references``,
+    the recheck's Low): every stored chat whose cards kept their notes whole
+    is rewritten to references, a chat without notes is left as it was, the
+    chats in hand are rewritten too, the counts are logged, and a mark ends
+    it -- a second run reads nothing. It is started once at the app's start,
+    off the loop."""
+    import json
+    import sqlite3
+
+    from kazma_core.store_registry import DATA_DIR_ENTRIES, SPACE_RULES
+    from kazma_ui import session_manager as sm_mod
+    from kazma_ui.session_manager import ChatSession, SessionManager
+
+    card = _card(mem)
+    card["card_notes"].append(_git_note())
+    folder = tmp_path / "data"
+    folder.mkdir()
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(folder))
+    path = folder / "chat_sessions.db"
+    manager = SessionManager(db_path=str(path), backend="sqlite")
+    whole = json.dumps([{"role": "assistant", "parts": [{"type": "hitl", "payload": card}]}])
+    plain = json.dumps([{"role": "user", "content": "hello"}])
+    with manager._conn:
+        manager._conn.execute("INSERT INTO sessions (tenant_id, session_id, messages) VALUES ('default', 'a', ?)",
+                              (whole,))
+        manager._conn.execute("INSERT INTO sessions (tenant_id, session_id, messages) VALUES ('default', 'b', ?)",
+                              (plain,))
+    in_hand = ChatSession(session_id="c", tenant_id="default",
+                          messages=[{"role": "assistant", "parts": [{"type": "hitl", "payload": dict(card)}]}])
+    manager._sessions["default:c"] = in_hand
+    with caplog.at_level("INFO", logger="kazma_ui.session_manager"):
+        counts = manager.store_card_notes_as_references()
+    assert counts == {"read": 1, "rewritten": 1}
+    rows = dict(sqlite3.connect(path).execute("SELECT session_id, messages FROM sessions"))
+    assert "Omar0" not in rows["a"] and "less -R" not in rows["a"] and rows["b"] == plain
+    assert "Omar0" not in repr(in_hand.messages)
+    assert (folder / sm_mod.CARD_NOTES_MARK).is_file()
+    assert any("1 of 1 chats rewritten" in r.getMessage() for r in caplog.records)
+    assert manager.store_card_notes_as_references() == {}
+    assert sm_mod.CARD_NOTES_MARK in DATA_DIR_ENTRIES and sm_mod.CARD_NOTES_MARK in SPACE_RULES
+    app = (REPO / "kazma-ui/kazma_ui/app.py").read_text(encoding="utf-8")
+    assert "get_session_manager().store_card_notes_as_references()" in app
+
+
+@pytest.mark.parametrize(("lang", "words"), [("en", "does not match this card"), ("ar", "لا يطابق هذه البطاقة")])
 def test_a_stale_receipt_is_said_apart(mem, lang, words):
     from kazma_core.safety.card_notes import NOTE_TEXT, forget_receipt_stale
 

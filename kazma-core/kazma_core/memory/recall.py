@@ -56,6 +56,7 @@ from kazma_core.memory.episode_text import (
 from kazma_core.memory.limits import (
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
+    RECALL_LIMIT_MAX,
     LIST_SHOW_ANSWER,
     LIST_SHOW_ONE,
     LIST_SHOW_QUESTION,
@@ -141,6 +142,11 @@ class RecallResult:
     #: review M1). An explicit search says it (:data:`MIRROR_UNREAD`); the
     #: per-turn note and the quality page do not (:func:`recall_incomplete_note`).
     mirror_unread: bool = False
+    #: The turns beside a recalled turn (its follow-ups) or the facts its
+    #: turns stated could not be read: those lines are shown without them.
+    #: Said by an explicit search (``memory_search``), in the question's
+    #: language (the C4 review: the failure was only logged).
+    beside_unread: bool = False
 
     @property
     def empty(self) -> bool:
@@ -375,6 +381,8 @@ def recall(
     memo: dict[str, Any] = {"vectors": {}, "deadline": time.monotonic() + _recall_deadline_s(),
                             "degraded": None, "names": frozenset(people.all_names())}
     ask = _time_ask(query, now)
+    # At most RECALL_LIMIT_MAX of each kind, whatever the caller asks.
+    limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
     listing = asks_for_all(query)
     shown = max(limit, LIST_LIMIT) if listing else limit
     token = _QUERY_MEMO.set(memo)
@@ -413,6 +421,7 @@ def recall(
     if "rerank_read" in memo:
         result.rerank = "partial" if memo.get("rerank_unread") else "whole"
     result.listing = listing
+    result.beside_unread = bool(memo.get("beside_unread"))
     result.time_named = ask.named if ask is not None else ""
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
@@ -738,6 +747,10 @@ def _stated_in(conn: sqlite3.Connection, turns: set[tuple[Any, Any]], tenant_id:
 #: (measured on 3.53: 998 terms read, 999 refused). Every such statement
 #: reads its items this many at a time (``tests/test_or_terms_bounded.py``).
 _OR_TERMS = 200
+#: The keyword fallback's words, an OR term each (three LIKEs inside it):
+#: under SQLite's 998 with room to spare, and more than a question of
+#: ``_QUESTION_MAX_CHARS`` holds with its forms.
+_FALLBACK_WORDS = 900
 
 
 def _or_chunks(items: Sequence[Any]) -> Iterator[Sequence[Any]]:
@@ -2756,6 +2769,7 @@ def _beliefs_from_turns(
     except sqlite3.Error:
         # The facts these turns stated are left out: said (failures are said).
         logger.warning("[recall] the facts the recalled turns stated could not be read", exc_info=True)
+        _beside_unread()
         return []
 
 
@@ -3028,7 +3042,8 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             )
         }
         shown = set(ids)
-        # Every hit's turns around it in one statement (C4: one per hit).
+        # Every hit's turns around it, _OR_TERMS hits a statement (C4: one
+        # per hit; the C4 review: one for all of them refused past 998).
         wanted = [(lead[0], lead[1]) for hit in hits if (lead := leads.get(hit.id)) is not None and lead[0]]
         around: dict[str, dict[int, Any]] = {}
         for chunk in _or_chunks(wanted):
@@ -3076,7 +3091,16 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
     except sqlite3.Error:
         # The lines are shown without their follow-ups: said (failures are said).
         logger.warning("[recall] the turns beside the recalled turns could not be read", exc_info=True)
+        _beside_unread()
         return hits
+
+
+def _beside_unread() -> None:
+    """Mark this recall's result: a recalled turn's follow-ups, or the facts
+    its turns stated, could not be read (``RecallResult.beside_unread``)."""
+    memo = _QUERY_MEMO.get()
+    if memo is not None:
+        memo["beside_unread"] = True
 
 
 # ── Episode relevance: evidence, not ranks (Stage 2, R1/R2) ───────────────
@@ -4209,8 +4233,10 @@ def _episode_word_fallback(
     from kazma_core.memory.query_terms import mentions
 
     # The question's words come first, their forms after (``search_terms``):
-    # at most _OR_TERMS of them in one statement.
-    words = _search_words(query, asked=query)[:_OR_TERMS]
+    # at most _FALLBACK_WORDS of them in one statement, so a long question's
+    # Arabic forms are kept with its words (the C4 review: at 200 they were
+    # the first to go).
+    words = _search_words(query, asked=query)[:_FALLBACK_WORDS]
     if not words:
         return []
     clauses = " OR ".join(

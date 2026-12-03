@@ -289,7 +289,7 @@ class CountingEmbedder:
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.dim = getattr(inner, "dim", None)
-        self.model = getattr(inner, "model", "counting")
+        self.model = _embedder_name(inner)
         self.encodes = 0
         self.seconds = 0.0
         self._lock = threading.Lock()
@@ -320,6 +320,18 @@ class CountingEmbedder:
             return batch(texts)
         finally:
             self._note(len(texts), started)
+
+
+def _embedder_name(embedder: Any) -> str:
+    """The model *embedder* runs: its ``model``, or the name a real embedder
+    keeps (``_model_name``); its class's name otherwise. A kept store says
+    which model filled it (the C4 review: every real embedder read as
+    "counting", so a store filled with one was reused for another)."""
+    for attr in ("model", "_model_name"):
+        name = getattr(embedder, attr, None)
+        if isinstance(name, str) and name:
+            return name
+    return type(embedder).__name__
 
 
 class StubEmbedder:

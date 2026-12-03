@@ -66,9 +66,9 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
               "تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
     },
     "forget_receipt_stale": {
-        "en": "Nothing was forgotten: this card was refreshed since it was shown here. "
-              "Check its forms and approve again.",
-        "ar": "لم يُنسَ شيء: تحدّثت هذه البطاقة منذ عُرضت هنا. راجع صيغها ووافق مرة أخرى.",
+        "en": "Nothing was forgotten: this approval's receipt does not match this card now. "
+              "Check its forms here and approve again.",
+        "ar": "لم يُنسَ شيء: إيصال هذه الموافقة لا يطابق هذه البطاقة الآن. راجع صيغها هنا ووافق مرة أخرى.",
     },
     "forget_form_chosen": {"en": "✓ {form} — {count}, {kind}", "ar": "✓ {form} — {count}، {kind}"},
     "forget_form_kept": {"en": "○ {form} — {count}, {kind}", "ar": "○ {form} — {count}، {kind}"},
@@ -233,11 +233,12 @@ def forget_not_shown(card: Any, shown: Any) -> str:
 
 def forget_receipt_stale(card: Any) -> str:
     """Why an approval of *card* that came with a receipt may not run its
-    forget: the receipt is no longer this card's (it was refreshed, or the
-    server restarted) -- check the forms and approve again. Said apart from
-    :func:`forget_not_shown`, which tells the reader to go elsewhere (the
-    xhigh review of c0e526477, section 59). In the card's language (both
-    when it has none)."""
+    forget: the receipt does not match this card now -- the card was
+    refreshed, the server restarted, or the receipt was another session's
+    -- so check the forms here and approve again. Worded for each (the
+    recheck of 6431a0629's nit). Said apart from :func:`forget_not_shown`,
+    which tells the reader to go elsewhere (section 59). In the card's
+    language (both when it has none)."""
     lang = str(card.get("card_lang") or "") if isinstance(card, dict) else ""
     words = NOTE_TEXT["forget_receipt_stale"]
     return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
@@ -261,7 +262,7 @@ def _note_reference(note: Any) -> dict[str, Any]:
     return ref
 
 
-def card_for_storage(card: Any) -> Any:
+def _card_for_storage(card: Any) -> Any:
     """*card* as the chat store (a turn's parts) and the turn journal keep
     it: each note a reference (:func:`_note_reference`). A forget by text's
     forms and a repository's settings stay in the gate registry alone, which
@@ -271,6 +272,28 @@ def card_for_storage(card: Any) -> Any:
     if not isinstance(card, dict) or not isinstance(card.get("card_notes"), list) or not card["card_notes"]:
         return card
     return {**card, "card_notes": [ref for note in card["card_notes"] if (ref := _note_reference(note))]}
+
+
+#: How deep :func:`cards_for_storage` looks for a card: a turn's parts, a
+#: frame's view and its views' payloads are a few levels down.
+_STORAGE_DEPTH = 8
+
+
+def cards_for_storage(value: Any, _depth: int = 0) -> Any:
+    """*value* -- a frame, a turn's parts, a chat's messages -- with every
+    card in it as a store keeps it (:func:`_card_for_storage`): the card
+    itself, a part's payload, a view's and every view's payload. The one
+    reader of what the chat store and the turn journal keep (the recheck of
+    6431a0629: the journal took its copy before the gate view added the
+    views, whose payloads held the forms whole)."""
+    if _depth > _STORAGE_DEPTH:
+        return value
+    if isinstance(value, dict):
+        out = {key: cards_for_storage(item, _depth + 1) for key, item in value.items()}
+        return _card_for_storage(out) if isinstance(out.get("card_notes"), list) else out
+    if isinstance(value, list):
+        return [cards_for_storage(item, _depth + 1) for item in value]
+    return value
 
 
 def forget_shown(card: Any, lang: str = "") -> dict[str, str]:

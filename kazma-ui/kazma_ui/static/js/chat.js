@@ -4447,26 +4447,44 @@
     return notes.some(function (n) { return n && n.ref; });
   }
 
-  function _hitlFillForgetExamples(card, data) {
+  function _hitlFillForgetExamples(card, data, opts) {
     // Another person's card (_markHitlWaiting) stays as it is: its examples
     // are its asker's, and its buttons stay hidden.
     if (!card || card.getAttribute('data-hitl-waiting') === '1') return;
     var refs = _hitlHasNoteRefs(data);
     var forget = _hitlIsForgetCard(data);
     if (!refs && !forget) return;
-    if (forget) _hitlForgetApprove(card, false);
+    // A settled card in the history asks nothing: nothing is approved there
+    // (the recheck of 6431a0629's nit).
+    if (opts && opts.store === false) return;
+    // Approve waits for what the card must show: every note drawn whole (a
+    // stored or replayed card keeps references), and a forget's receipt.
+    // A note that cannot be drawn keeps it disabled and says why, whatever
+    // its kind: a git command's programs or a fetch's address taken from
+    // outside text are never approved unseen (section 7; the recheck's
+    // Medium).
+    _hitlForgetApprove(card, false);
     var iid = _hitlInterruptIdOf(data);
-    var unread = function () {
-      if (card.querySelector('.hitl-forget-unread')) return;
-      var note = card.querySelector('.hitl-forget-note');
-      if (!note) return;
+    var say = function (cls, key, fallback) {
+      if (card.querySelector('.' + cls)) return;
+      // Under the forget's note, or with the card's notes when none was
+      // drawn (the recheck's Low: a failed lookup showed no reason).
+      var host = card.querySelector('.hitl-forget-note') || card.querySelector('.hitl-card-notes');
+      if (!host) return;
       var p = document.createElement('p');
-      p.className = 'hitl-forget-unread';
+      p.className = cls;
       p.setAttribute('dir', 'auto');
-      p.textContent = ti('hitl_note_forget_unread',
+      p.textContent = ti(key, fallback);
+      host.appendChild(p);
+    };
+    var unread = function () {
+      say('hitl-forget-unread', 'hitl_note_forget_unread',
         "The forms' examples could not be read, so this card cannot be approved here: " +
         'deny it, or open this chat again.');
-      note.appendChild(p);
+    };
+    var notesUnread = function () {
+      say('hitl-notes-unread', 'hitl_note_refs_unread',
+        "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.");
     };
     fetch('/api/pending-approvals', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -4475,14 +4493,25 @@
         var mine = items.filter(function (it) {
           return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
         })[0];
-        if (refs && mine && Array.isArray(mine.card_notes)) {
-          // The notes the chat keeps as references, drawn whole (a socket
-          // frame, a reload, a recovered card).
+        if (refs) {
+          // The notes the chat keeps as references, drawn whole (a reload, a
+          // replayed frame, a recovered card).
+          if (!(mine && Array.isArray(mine.card_notes) && mine.card_notes.length)) {
+            notesUnread();
+            return;
+          }
           data.card_notes = mine.card_notes;
           var box = card.querySelector('.hitl-card-notes');
           if (box) box.innerHTML = mine.card_notes.map(_hitlCardNoteHtml).join('');
+          if (_hitlHasNoteRefs(data)) {
+            notesUnread();
+            return;
+          }
         }
-        if (!_hitlIsForgetCard(data)) return;
+        if (!_hitlIsForgetCard(data)) {
+          _hitlForgetApprove(card, true);
+          return;
+        }
         if (mine && typeof mine.forget_receipt === 'string' && mine.forget_receipt) {
           data.forget_receipt = mine.forget_receipt;
           _hitlForgetApprove(card, true);
@@ -4502,7 +4531,10 @@
           });
         });
       })
-      .catch(function () { if (forget) unread(); /* the forms and counts stay; Approve does not */ });
+      .catch(function () {
+        // The forms and counts stay; Approve does not.
+        if (refs) notesUnread(); else unread();
+      });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -6458,7 +6490,7 @@
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
     content.appendChild(card);
-    _hitlFillForgetExamples(card, data);
+    _hitlFillForgetExamples(card, data, opts);
     _revealHitlCard(card);
     _attachHitlCountdown(card, data);
     _clearStoreApproval();
