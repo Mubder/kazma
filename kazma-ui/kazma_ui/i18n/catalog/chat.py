@@ -1319,6 +1319,98 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
         "en": "This repository sets programs git runs for this command: {items}",
     },
+    "chat.hitl_note_forget_mentions_forms": {
+        "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
+        "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
+    },
+    "chat.hitl_note_forget_mentions_none": {
+        "ar": "نسيان كل ما يذكر “{text}”. لن يُنسى شيء الآن.",
+        "en": "Forget everything that mentions “{text}”. Nothing would be forgotten now.",
+    },
+    "chat.hitl_note_forget_not_shown": {
+        "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
+        "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
+    },
+    "chat.hitl_note_forget_form_chosen": {
+        "ar": "✓ {form} — {count}، {kind}",
+        "en": "✓ {form} — {count}, {kind}",
+    },
+    "chat.hitl_note_forget_form_kept": {
+        "ar": "○ {form} — {count}، {kind}",
+        "en": "○ {form} — {count}, {kind}",
+    },
+    "chat.hitl_note_forget_form_none_now": {
+        "ar": "لا شيء الآن",
+        "en": "none now",
+    },
+    "chat.hitl_note_forget_kind_exact": {
+        "ar": "الكلمات كما كُتبت",
+        "en": "the words as written",
+    },
+    "chat.hitl_note_forget_kind_chosen": {
+        "ar": "مختارة",
+        "en": "chosen",
+    },
+    "chat.hitl_note_forget_kind_start": {
+        "ar": "حرف كبير في أول جملة",
+        "en": "a capital that starts a sentence",
+    },
+    "chat.hitl_note_forget_kind_case": {
+        "ar": "بحالة أحرف أخرى",
+        "en": "another case",
+    },
+    "chat.hitl_note_forget_kind_spelling": {
+        "ar": "بكتابة أخرى",
+        "en": "another spelling",
+    },
+    "chat.hitl_note_forget_kind_joined": {
+        "ar": "موصولة أو مفصولة",
+        "en": "written joined or apart",
+    },
+    "chat.hitl_note_forget_kind_prefixed": {
+        "ar": "مع سابقة",
+        "en": "with a prefix",
+    },
+    "chat.hitl_note_forget_kind_article": {
+        "ar": "مع أل التعريف أو دونها",
+        "en": "with or without the article",
+    },
+    "chat.hitl_note_forget_kind_attached": {
+        "ar": "داخل معرّف أو بجانب أرقام",
+        "en": "inside a handle or beside digits",
+    },
+    "chat.hitl_note_forget_kind_id": {
+        "ar": "في اسم أو معرّف يحفظه Kazma",
+        "en": "in a name or id Kazma keeps",
+    },
+    "chat.hitl_note_forget_kind_other_alphabet": {
+        "ar": "الاسم بالحروف الأخرى",
+        "en": "the name in the other alphabet",
+    },
+    "chat.hitl_note_forget_forms_more": {
+        "ar": "صيغ لم تُذكر هنا: {more}.",
+        "en": "Forms not listed here: {more}.",
+    },
+    "chat.hitl_note_forget_own_only": {
+        "ar": "في هذه المساحة المشتركة تُنسى رسائلك أنت والحقائق عنك فقط؛ ويستطيع مالك المساحة نسيان الباقي.",
+        "en": "In this shared space it forgets only your own messages and the facts about you; the space's owner can forget the rest.",
+    },
+    "chat.hitl_note_forget_too_many": {
+        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة Kazma على الويب، فهي تعرض كل صيغة تُنسى.",
+        "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, which lists every form it forgets.",
+    },
+    "chat.hitl_note_forget_turn_facts": {
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها Kazma من رسالتها.",
+        "en": "Each memory forgotten takes with it the facts its message taught.",
+    },
+    "chat.hitl_note_forget_examples_web": {
+        "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
+        "en": "Examples of each form are on this card in Kazma's web chat.",
+    },
+    "chat.hitl_note_forget_forms_choose": {
+        "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ Kazma أي الصيغ يُنسى.",
+        "en": "To forget other forms, deny, and tell Kazma which forms to forget.",
+    },
     "chat.hitl_approve_once": {
         "ar": "موافقة لمرة واحدة",
         "en": "Approve once",

@@ -141,6 +141,10 @@ public (`NOT_PUBLIC`), and its card stays its asker's: N21 never sends it to
 the admin, since it shows what the asker's memories say
 (`call_preflight.OWN_MEMORY_ASKS`). Gate:
 `tests/test_forget_mentions_always_asks.py` (the old list as control).
+Its card is approved only where its forms were shown: every surface renders
+the card's notes and sends back the fingerprints it showed, and the approve
+route and the ask resume refuse one that did not (§15 I;
+`tests/test_forget_card_every_surface.py`).
 
 **A fetch after outside text asks, narrowly** (2026-11-11, the owner's
 decision; `safety/outside_text_fetch.py`, the one decision). `read_url`,

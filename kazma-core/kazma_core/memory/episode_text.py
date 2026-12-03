@@ -329,23 +329,30 @@ def display_parts(user_text: str | None, assistant_text: str | None,
     return _clip(text, one_max), _hidden(text, one_max)
 
 
-def focused(text: str, limit: int, terms: frozenset[str] | set[str]) -> str:
+#: Each form a question's word was asked with and that word
+#: (``query_terms.asked_forms``, C3): a memory's word holding the form holds
+#: the question's word, counted once.
+_Forms = tuple[tuple[str, str], ...]
+
+
+def focused(text: str, limit: int, terms: frozenset[str] | set[str], forms: _Forms = ()) -> str:
     """*text* cut to *limit* characters around the stretch that holds the most
     of *terms* (the question's content words, ``query_terms.content_terms``),
     a word holding a term by ``query_terms.word_term``; its start when none
     of them is there. Whole words; an ellipsis where text was left out. Only
     the first ``limits.RECALL_FOCUS_READ`` characters are searched for the
-    words (the memory's start is shown when they are past it)."""
-    return _focus(text, limit, frozenset(terms))[0]
+    words (the memory's start is shown when they are past it). *forms*: the
+    forms among *terms* and the question's word each stands for."""
+    return _focus(text, limit, frozenset(terms), forms=forms)[0]
 
 
 @functools.lru_cache(maxsize=64)
-def _spans_of(head: str, terms: frozenset[str]) -> tuple[tuple[int, int, str], ...]:
+def _spans_of(head: str, terms: frozenset[str], forms: _Forms = ()) -> tuple[tuple[int, int, str], ...]:
     """Where *head* holds the question's words: read once per memory and
     question, though the block tries several rooms (W1a)."""
     from kazma_core.memory.query_terms import word_spans
 
-    return tuple(word_spans(head, terms))
+    return tuple(word_spans(head, terms, dict(forms)))
 
 
 def _best_stretch(spans: tuple[tuple[int, int, str], ...], room: int) -> tuple[int, int, int]:
@@ -428,7 +435,7 @@ def _with_opening(text: str, spans: tuple[tuple[int, int, str], ...], room: int,
 
 
 def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
-           anchor: tuple[int, int] | None = None) -> tuple[str, int]:
+           anchor: tuple[int, int] | None = None, forms: _Forms = ()) -> tuple[str, int]:
     """:func:`focused`'s text and how many characters it leaves out. *beyond*:
     how many more characters the memory holds past *text* (the part of it
     that was read, ``limits.RECALL_FOCUS_READ``); they are left out.
@@ -440,11 +447,11 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
     if len(text) < limit:  # only what lies past the part read is left out
         return text + "…", beyond
     if anchor is not None and 0 <= anchor[0] < min(len(text), anchor[1]) and limit >= 3:
-        return _at_anchor(text, limit, terms, beyond, anchor)
+        return _at_anchor(text, limit, terms, beyond, anchor, forms)
     if not terms or limit < 3:
         return _clip(text, limit), _hidden(text, limit) + beyond
     room = limit - 2  # the two ellipses
-    spans = _spans_of(text[:RECALL_FOCUS_READ], terms)
+    spans = _spans_of(text[:RECALL_FOCUS_READ], terms, forms)
     best, best_at, best_end = _best_stretch(spans, room)
     if best == 0:
         return _clip(text, limit), _hidden(text, limit) + beyond
@@ -461,13 +468,13 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
 
 
 def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
-               anchor: tuple[int, int]) -> tuple[str, int]:
+               anchor: tuple[int, int], forms: _Forms = ()) -> tuple[str, int]:
     """*text* in *limit* characters around the passage at *anchor*: the
     stretch of it holding the most of the question's words when it holds
     any, else its start (W1b)."""
     room = limit - 2  # the two ellipses
     start_at, stop_at = anchor[0], min(len(text), anchor[1])
-    inside = (tuple(s for s in _spans_of(text[:RECALL_FOCUS_READ], terms) if start_at <= s[0] < stop_at)
+    inside = (tuple(s for s in _spans_of(text[:RECALL_FOCUS_READ], terms, forms) if start_at <= s[0] < stop_at)
               if terms else ())
     best, best_at, best_end = _best_stretch(inside, room)
     if best == 0:
@@ -482,7 +489,7 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
                room: int, terms: frozenset[str] | set[str],
                beyond: tuple[int, int, int] = (0, 0, 0),
                anchor: tuple[str, int, int] | None = None,
-               who: tuple[str, str] | None = None) -> tuple[str, int]:
+               who: tuple[str, str] | None = None, forms: _Forms = ()) -> tuple[str, int]:
     """An episode's display in *room* characters, and how many of its
     characters it leaves out (the memory plan's W1a): each side cut around
     the question's words (:func:`focused`); a short side gives its room to
@@ -491,7 +498,7 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
     each side (question, answer, summary) holds past the text given (recall
     reads ``limits.RECALL_FOCUS_READ`` of each). *anchor*: ``(side, start,
     stop)`` of the passage that matched the question by meaning (W1b): that
-    side shows that stretch."""
+    side shows that stretch. *forms*: :func:`focused`'s."""
     terms = frozenset(terms)
     question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     marks: dict[str, tuple[int, int] | None] = {"question": None, "answer": None}
@@ -508,14 +515,14 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
         q_room = max(1, min(whole_q, max(room * 2 // 5, room - whole_a)))
         a_room = max(1, room - q_room)
         (shown_q, hidden_q), (shown_a, hidden_a) = (
-            _focus(question, q_room, terms, beyond[0], marks["question"]),
-            _focus(answer, a_room, terms, beyond[1], marks["answer"]))
+            _focus(question, q_room, terms, beyond[0], marks["question"], forms),
+            _focus(answer, a_room, terms, beyond[1], marks["answer"], forms))
         return labelled(shown_q, shown_a, who), hidden_q + hidden_a
     if question or answer:
         shown, hidden = _focus(question or answer, room, terms, beyond[0] if question else beyond[1],
-                               marks["question" if question else "answer"])
+                               marks["question" if question else "answer"], forms)
         return labelled(shown if question else "", "" if question else shown, who), hidden
-    return _focus(_flat(summary_text), room, terms, beyond[2])
+    return _focus(_flat(summary_text), room, terms, beyond[2], forms=forms)
 
 
 def display_text(user_text: str | None, assistant_text: str | None,

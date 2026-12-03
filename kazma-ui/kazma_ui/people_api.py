@@ -302,6 +302,31 @@ def create_people_router() -> APIRouter:
             return invalid_json_response()
         return await asyncio.to_thread(_set_features, request, account_id, body)
 
+    def _set_gender(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
+        try:
+            kept = people.set_person_gender(account_id, body.get("gender"), by=_caller(request) or "")
+        except people.PeopleRefused as exc:
+            return _refused(exc)
+        except IdentityUnavailable:
+            return _unavailable()
+        return JSONResponse({"ok": True, "gender": kept})
+
+    @router.put("/api/people/{account_id}/gender")
+    async def set_gender(account_id: str, request: Request) -> JSONResponse:
+        """A person's gender, as their account records it (the People page,
+        admin only): set when they were added to a shared space, corrected
+        here."""
+        denied = await asyncio.to_thread(_not_admin, request)
+        if denied:
+            return denied
+        try:
+            body = await read_json(request)
+        except InvalidJsonBody:
+            return invalid_json_response()
+        if not isinstance(body, dict):
+            return invalid_json_response()
+        return await asyncio.to_thread(_set_gender, request, account_id, body)
+
     def _set_tools(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
         try:
             off = people.set_tools(account_id, body.get("off"), by=_caller(request) or "")

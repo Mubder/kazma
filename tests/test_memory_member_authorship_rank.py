@@ -258,9 +258,15 @@ NAME_FIRST = [
 
 
 def _names() -> set[str]:
+    return set(_genders())
+
+
+def _genders() -> dict[str, str]:
+    """Each member's name words and their recorded gender."""
     from kazma_core.memory.speakers import _words
 
-    return {w for name in ("Layla", "ليلى", "Omar", "عمر", "Sara", "سارة") for w in _words(name)}
+    return {w: gender for name, gender in (("Layla", "f"), ("ليلى", "f"), ("Omar", "m"), ("عمر", "m"),
+                                           ("Sara", "f"), ("سارة", "f")) for w in _words(name)}
 
 
 @pytest.mark.parametrize(("question", "said"), [
@@ -283,7 +289,7 @@ def _names() -> set[str]:
 def test_a_question_that_asks_what_someone_said(question, said):
     from kazma_core.memory.question_shape import asks_what_someone_said
 
-    assert asks_what_someone_said(question, _names()) is said
+    assert asks_what_someone_said(question, _names(), _genders()) is said
 
 
 def _rule_of_4f6886997(question: str, names: set[str]) -> bool:
@@ -321,7 +327,7 @@ def test_negative_control_every_form_either_side_of_the_name_reads_their_words_a
     arabic = [q for q in [*THEY_OR_YOU, *SPOKEN_TO] if not q.isascii() and "قل مرحبا" not in q]
     assert all(_rule_of_4f6886997(q, _names()) for q in arabic), arabic
     assert _rule_of_4f6886997("Omar, say hi to Layla", _names())
-    assert not any(asks_what_someone_said(q, _names()) for q in [*arabic, "Omar, say hi to Layla"])
+    assert not any(asks_what_someone_said(q, _names(), _genders()) for q in [*arabic, "Omar, say hi to Layla"])
 
 
 def test_negative_control_any_word_of_saying_reads_every_question_as_her_words():

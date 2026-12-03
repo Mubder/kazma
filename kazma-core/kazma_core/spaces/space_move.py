@@ -222,6 +222,7 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("memory_state.db", "entity_merges"): _moves(entries=("source_entity_id", "target_entity_id")),
     ("memory_state.db", "entity_merges_archive"): _moves(entries=("source_entity_id", "target_entity_id")),
     ("memory_state.db", "memory_forgotten"): _moves(),
+    ("memory_state.db", "memory_fact_keepouts"): _moves(),
     ("memory_state.db", "memory_profile"): _moves(),
     ("memory_state.db", "memory_member_profile"): _moves(work="account"),
     ("memory_state.db", "memory_profile_suggestions"): _moves(work="account"),

@@ -53,7 +53,7 @@ def _every_word_match(query: str) -> str:
 
     groups = []
     for piece in query.split()[:12]:
-        forms = [w.replace('"', "") for w in search_terms(piece)]
+        forms = [w.replace('"', "") for w in search_terms(piece, asked="")]
         forms = [f'"{w}"*' for w in forms if w]
         if forms:
             groups.append("(" + " OR ".join(forms) + ")")

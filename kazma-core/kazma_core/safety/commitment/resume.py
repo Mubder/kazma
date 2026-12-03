@@ -93,8 +93,13 @@ def build_resume_command(
     action: str | None = None,
     extra: dict[str, Any] | None = None,
     interrupt_id: str | None = None,
+    shown_forget: dict[str, str] | None = None,
 ) -> Command | None:
     """Build the single LangGraph resume ``Command`` for any interrupt kind.
+
+    *shown_forget*: the forget-by-text fingerprints the approving surface
+    rendered (``card_notes.forget_shown``); a forget it did not show gets no
+    fingerprint, and the graph asks again.
 
     This is THE chokepoint — the only place production code constructs
     ``Command(resume=…)``. An architectural test (tests/test_resume_chokepoint.py)
@@ -146,6 +151,19 @@ def build_resume_command(
         rv["approved_ids"] = list(approved_ids)
     if extra:
         rv.update(extra)
+    # What a forget by text's card showed (its fingerprint, by call): the
+    # pending card's own, and only those the approving surface says it
+    # rendered (*shown_forget*: card_notes.forget_shown) -- never from the
+    # answer alone. The graph checks it against the card it makes on resume
+    # (graph_tool_worker._forget_changed); a forget the surface did not show
+    # gets no fingerprint, and the graph asks again.
+    from kazma_core.safety.card_notes import forget_fingerprints
+
+    rv.pop("forget_fp", None)
+    got = shown_forget if isinstance(shown_forget, dict) else {}
+    carried = {call: fp for call, fp in forget_fingerprints(payload).items() if str(got.get(call) or "") == fp}
+    if approved and carried:
+        rv["forget_fp"] = carried
     return Command(resume=_keyed(rv, interrupt_id))
 
 

@@ -807,7 +807,51 @@ The published page still shows the old instrument's numbers: its result file
 also carries the model reader's answers, a paid run, so it is regenerated
 with C5's budget, not from this lane. Not measured, not changed: the
 keyword query, `mentions` and the block's focus do not read the question's
-"my" and preposition forms.
+"my" and preposition forms (built 3 Dec, below).
+
+**Tried and declined (the main session, 3 Dec): the memory's side.** Read
+on the memory's side as well (a memory's "my" and ل off too), MSA rose
+77.90 -> 79.01 % but Gulf Arabic fell 81.22 -> 80.66 % (one question), and
+locked precision fell: the speakers set's overall precision 0.6167 ->
+0.6069, its Arabic precision 0.62 -> 0.5867 (q28 "شنو سيارة عمر؟" showed
+another member's "سيارتي") and its "another member" precision 0.6708 ->
+0.6292, and the benchmark's dense precision 0.2259 -> 0.2223 (q1006, a
+memory's preposition). Read on the memory's side alone, the same losses.
+Not now: a memory's "سيارتي" still does not meet a question's "سيارة".
+
+**Built (3 Dec, no model): the rest.** The keyword index, its confirm and
+the block's cut read the question's forms too:
+
+* `query_terms.search_terms(asked=)` follows each Arabic word with its
+  forms, in the question's spelling and folded: the full-text index holds a
+  memory as written and folds no Arabic letter, so "اطروحه" finds no
+  "أطروحة" (`_as_written`). Recall's turn lanes ask with them (the FTS
+  query, the word fallback's LIKE and its `mentions` confirm, the words the
+  Postgres mirror searches and confirms by); a fact's lanes keep the words
+  as asked, as `coverage`'s fact lane does.
+* The block's cut centres on a form as on the word, and counts the
+  question's word once whichever form a memory says it in (`word_spans`'
+  *forms*), the space's names only themselves.
+* Left as they were, declared in the gate: the past-chat fallback (no
+  locked set measures it) and the memory panel's search box (an operator's
+  typed words).
+
+**Measured (3 Dec, no model, two cores).** The parallel set reads the same,
+question by question: English 83.98 %, Gulf Arabic 81.22 %, MSA 77.90 %, with
+the same rounds shown and the same precision. The questions it still loses
+are lost by meaning (C5). Every locked set reads the same too:
+* all 111 of the benchmark's gated scores (overall hit rate 0.9005,
+  precision 0.4878);
+* all 30 of the speakers set's (overall precision 0.6167, nothing
+  misattributed);
+* the small store's.
+
+Latency is within run-to-run noise: over two alternating pairs, the main
+set's p50 was 119.7 and 123.4 ms on the parent and 114.0 and 110.9 ms here.
+The sets do not hold what the change earns: a question whose only shared
+word is affixed (the tests' pairs). No set measures the block's cut either:
+the parallel set counts the rounds shown, not their text. No lock was
+raised, because nothing rose.
 
 ### C4. Finding 25: at ten times the store, recall is over its time budget (M)
 

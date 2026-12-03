@@ -4330,11 +4330,128 @@
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',
         'This repository sets programs git runs for this command: {items}', { items: mark });
+    } else if (note.code === 'forget_mentions_forms' || note.code === 'forget_mentions_none') {
+      return _hitlForgetFormsHtml(note);
     } else {
       return '';
     }
+    // A function replacer: a string one reads "$&" and "$'" in the value.
+    var shown = '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>';
     return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(text).replace(mark,
-      '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>') + '</p>';
+      function () { return shown; }) + '</p>';
+  }
+
+  /** What kind of form a forget by text found (kazma_core memory/
+   *  mention_match.py KINDS), in the reader's language. */
+  var _FORGET_KINDS = {
+    exact: function () { return ti('hitl_note_forget_kind_exact', 'the words as written'); },
+    chosen: function () { return ti('hitl_note_forget_kind_chosen', 'chosen'); },
+    start: function () { return ti('hitl_note_forget_kind_start', 'a capital that starts a sentence'); },
+    'case': function () { return ti('hitl_note_forget_kind_case', 'another case'); },
+    spelling: function () { return ti('hitl_note_forget_kind_spelling', 'another spelling'); },
+    joined: function () { return ti('hitl_note_forget_kind_joined', 'written joined or apart'); },
+    prefixed: function () { return ti('hitl_note_forget_kind_prefixed', 'with a prefix'); },
+    article: function () { return ti('hitl_note_forget_kind_article', 'with or without the article'); },
+    attached: function () { return ti('hitl_note_forget_kind_attached', 'inside a handle or beside digits'); },
+    id: function () { return ti('hitl_note_forget_kind_id', 'in a name or id Kazma keeps'); },
+    other_alphabet: function () { return ti('hitl_note_forget_kind_other_alphabet', 'the name in the other alphabet'); },
+  };
+  function _hitlForgetKind(form) {
+    var kind = String(form.kind || 'exact').replace(/ /g, '_');
+    if (!Object.prototype.hasOwnProperty.call(_FORGET_KINDS, kind)) kind = 'chosen';
+    return _FORGET_KINDS[kind]();
+  }
+
+  /** A forget by text's note (kazma_core memory/forget_by_text.py): what it
+   *  forgets, then every form the memory holds -- forgotten (✓) or kept
+   *  (○), what kind of form, "may be a different word" where so -- each
+   *  with its count and room for its examples, which the card loads when it
+   *  is shown (_hitlFillForgetExamples): the note carries references to
+   *  them, never their text. A form and an example are content: each in its
+   *  own direction. */
+  function _hitlForgetFormsHtml(note) {
+    var mark = '\u0001';
+    var head = note.code === 'forget_mentions_forms'
+      ? tiFmt('hitl_note_forget_mentions_forms',
+          'Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. ' +
+          'Every form of the words in memory (✓ forgotten, ○ kept):',
+          { total: String(note.total || 0), text: String(note.text || '') })
+      : tiFmt('hitl_note_forget_mentions_none',
+          'Forget everything that mentions \u201c{text}\u201d. Nothing would be forgotten now.',
+          { text: String(note.text || '') });
+    var forms = Array.isArray(note.forms) ? note.forms : [];
+    var items = forms.map(function (form) {
+      if (!form || typeof form !== 'object') return '';
+      var count = Number(form.count) || 0;
+      var line = escapeHtml(tiFmt(form.chosen ? 'hitl_note_forget_form_chosen' : 'hitl_note_forget_form_kept',
+        form.chosen ? '✓ {form} — {count}, {kind}' : '○ {form} — {count}, {kind}', {
+          form: mark,
+          count: count ? String(count) : ti('hitl_note_forget_form_none_now', 'none now'),
+          kind: _hitlForgetKind(form),
+        }));
+      // A form found in a name or id: what can be read of it first, then
+      // its key (the id itself shows among its examples).
+      var formText = form.shown && form.shown !== form.form
+        ? String(form.shown) + ' (' + String(form.form || '') + ')' : String(form.form || '');
+      var shownForm = '<bdi dir="auto" translate="no">' + escapeHtml(formText) + '</bdi>';
+      return '<li>' + line.replace(mark, function () { return shownForm; }) +
+        '<ul class="hitl-forget-examples" data-forget-form="' + escapeHtml(String(form.form || '')) +
+        '"></ul></li>';
+    }).join('');
+    var out = '<div class="hitl-jail-note hitl-forget-note" dir="auto"><p>' + escapeHtml(head) + '</p>';
+    if (items) out += '<ul>' + items + '</ul>';
+    if (Number(note.more) > 0) {
+      out += '<p>' + escapeHtml(tiFmt('hitl_note_forget_forms_more', 'Forms not listed here: {more}.',
+        { more: String(note.more) })) + '</p>';
+    }
+    if (Number(note.total) > 0) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_turn_facts',
+        'Each memory forgotten takes with it the facts its message taught.')) + '</p>';
+    }
+    if (note.own_only) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_own_only',
+        "In this shared space it forgets only your own messages and the facts about you; " +
+        "the space's owner can forget the rest.")) + '</p>';
+    }
+    if (items) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_forms_choose',
+        'To forget other forms, deny, and tell Kazma which forms to forget.')) + '</p>';
+    }
+    return out + '</div>';
+  }
+
+  /** A forget by text's examples, read now from memory: the card's note
+   *  holds references only, and /api/pending-approvals renders them for
+   *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
+   *  render_examples). Nothing is kept: a card shown again asks again. */
+  function _hitlFillForgetExamples(card, data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    var forget = notes.filter(function (n) {
+      return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
+    });
+    if (!forget.length || !card) return;
+    var iid = _hitlInterruptIdOf(data);
+    fetch('/api/pending-approvals', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) {
+        var items = (body && Array.isArray(body.pending)) ? body.pending : [];
+        var mine = items.filter(function (it) {
+          return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
+        })[0];
+        var shown = (mine && Array.isArray(mine.card_notes)) ? mine.card_notes : [];
+        shown.forEach(function (note) {
+          var examples = (note && note.examples && typeof note.examples === 'object') ? note.examples : {};
+          card.querySelectorAll('.hitl-forget-examples').forEach(function (list) {
+            var key = list.getAttribute('data-forget-form') || '';
+            var lines = Array.isArray(examples[key]) ? examples[key] : [];
+            if (!lines.length) return;
+            list.innerHTML = lines.map(function (line) {
+              return '<li><bdi dir="auto">' + escapeHtml(String(line)) + '</bdi></li>';
+            }).join('');
+          });
+        });
+      })
+      .catch(function () { /* the forms and counts stay; the examples are extra */ });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -6283,6 +6400,7 @@
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
     content.appendChild(card);
+    _hitlFillForgetExamples(card, data);
     _revealHitlCard(card);
     _attachHitlCountdown(card, data);
     _clearStoreApproval();
@@ -6382,6 +6500,9 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
+      // A forget by text's card listed every form it forgets above: say so,
+      // with the fingerprints it showed (the route refuses one it did not).
+      if (data.forget_fp && typeof data.forget_fp === 'object') payload.forget_fp = data.forget_fp;
 
       _pinLiveAssistantBubble();
 

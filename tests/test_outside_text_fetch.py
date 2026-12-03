@@ -373,9 +373,11 @@ def test_the_web_catalog_says_what_the_table_says():
     from kazma_core.safety.card_notes import NOTE_TEXT
     from kazma_ui.i18n import TRANSLATIONS
 
-    keys = {"outside_fetch": "chat.hitl_note_outside_fetch", "git_programs": "chat.hitl_note_git_programs",
-            "outside_memory": "chat.hitl_note_outside_memory"}
-    assert set(keys) == set(NOTE_TEXT)
+    # Every code of the table, read from it: a wording added there and not to
+    # the catalog is found (a forget by text's card has twenty).
+    keys = {code: f"chat.hitl_note_{code}" for code in NOTE_TEXT}
+    assert {"outside_fetch", "git_programs", "outside_memory", "forget_mentions_forms"} <= set(keys)
+    assert all(key in TRANSLATIONS for key in keys.values()), sorted(set(keys.values()) - set(TRANSLATIONS))
     for code, key in keys.items():
         assert TRANSLATIONS[key] == NOTE_TEXT[code], key
 

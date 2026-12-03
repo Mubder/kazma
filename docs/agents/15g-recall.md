@@ -109,18 +109,22 @@ four injected were noise.
   every memory of the tenant that holds it: Kazma's own later answers quoting
   it kept it, and a new chat recalled one. A plain word is never swept.
   **"Forget everything that mentions X"** is `memory_forget_mentions(text)`
-  (`forget.forget_mentions`, danger tier, 4+ characters): everything of the
-  tenant holding the text -- memories, facts current, ended or archived (in
-  their subject, predicate or value), weekly summaries, entities it names
-  with their merges and groupings, changes, legacy rows, queued turns --
-  matched by `memory/mention_match.py` (both sides folded as search folds:
-  case, Arabic letter forms and marks; an id also by its slug; Kazma's own
-  names for the person and itself never a mention). "About me" is searched
+  (`forget.forget_mentions`, danger tier, 3+ letters folded in either
+  language, `forget.mention_too_short`): everything of the tenant holding
+  the text -- memories, facts current, ended or archived (in their
+  subject, predicate or value), weekly summaries, entities it names with
+  their merges and groupings, changes, legacy rows, queued turns -- matched
+  by `memory/mention_match.py` with forget's own fold (never the search
+  fold: ى/ي and ة/ه stay apart), as whole words, form by form; the person
+  sees every form on the card and chooses (`forms`); §15 I has the rule.
+  An id is also found by its slug; Kazma's own names for the person and
+  itself are never a mention. "About me" is searched
   and named (`about_me_holds_it`), never edited. Journaled (kind
   `mentions`: ids only, an entity's id hashed). `memory_search`
   ranks the best few matches, so forgetting its hits one by one left 5 of 7
   (live). It also removes every self-improvement lesson holding the text
-  (`self_improvement.forget_text`, the Soul and its history: a lesson quoted
+  (`self_improvement.lesson_items` reads them, `forget_lessons` removes the
+  chosen ones; the Soul and its history: a lesson quoted
   the codeword into every prompt), and a forget keeps its own turn out of
   memory (`forget.keep_turn_out`, the ledger row the writer asks first: the
   request "Forget every memory that mentions X" was written as a memory of
@@ -538,16 +542,24 @@ four injected were noise.
   hi to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the
   clause); Gulf's joined forms past and present ("قالتلي", "حكالك",
   "يقولك", "يحكيلي"), MSA's "أخبر" and English "telling" and "inform"
-  count. "تقول"-type forms and "أخبرتك" (also "you", "I") take a name after
-  them only behind an asking word and when it is written as a woman's (ة,
-  ى, اء; a declared list of men's names written so): "شنو تقول عمر؟" is
-  "Omar, what do you say?" -- a woman's name with no such ending ("مريم")
-  is not read there, a known gap; "أخبر"/"أخبرت" take the name before them
-  alone ("أخبرت ليلى" is as often "I informed Layla"). The stage 2 reviews'
-  M1 and M2; the pairs are generated from one table of name position, every
-  asking word, verb form and tense, person, joined pronoun and addressee
-  (`tests/test_paired_languages.py::saying_pairs`, 564 pairs, the fourth
-  and fifth reviews), True and False) -- every other turn by the lower
+  count. "تقول"-type forms, "أخبرت", "أخبرتك" (also "you", "I") are a
+  member's words only when her account records her as a woman
+  (`speakers.Member.gender`, said when she is added to a space:
+  `people.add_member(..., gender=)`, `identity.set_gender`; the People
+  page) -- with her name before them, or after them behind an asking word;
+  a man's name there is spoken to ("شنو تقول خليفة؟", "عمر شنو تقول؟":
+  "Khalifa/Omar, what do you say?"), and a name whose gender is not said
+  leaves both readings, so it is nobody's words. Spelling decided it until
+  2026-12-02 and was wrong both ways ("خليفة" a woman, "نوره" a man; the
+  sixth review). "أخبرت" with a woman's name after it is hers only when
+  whom she told follows ("ماذا أخبرت فاطمة أمها؟"; "شنو أخبرت ليلى عن
+  الرحلة؟" is as often "I told Layla"); "يقولك" (Gulf's "they say") and
+  "أخبر" take a name after them only behind an asking word. The stage 2
+  reviews' M1 and M2; the pairs are generated from one table of name
+  position, every asking word, verb form and tense, person, joined pronoun,
+  addressee and the members' recorded genders
+  (`tests/test_paired_languages.py::saying_pairs`, the fourth to sixth
+  reviews), True and False) -- every other turn by the lower
   of the two, so a greeting keeps no meaning from her name. The candidates and the
   background keep the whole question. Measured on the speakers set
   (bge-m3's recorded vectors, no model): the name alone moved nothing (the
@@ -606,18 +618,42 @@ four injected were noise.
   model): v9 Arabic precision 0.5065 -> 0.5214, nothing locked fell; the
   parallel set (each question's own evidence, translations v2) English
   83.98 %, Gulf 81.22 %, MSA 77.35 -> 77.90 %. The rest of the Arabic gap is
-  meaning (C5). `mentions`, `word_term` and the keyword query do not read
-  these forms (not measured); on the memory's side they set the article
+  meaning (C5). The same forms reach the keyword index and the block's cut
+  (C3's rest, 2026-12-03): `query_terms.search_terms(asked=)` puts them
+  after the question's words (never in a word's place: the mirror keeps the
+  first eight), in the question's spelling and folded -- the index holds a
+  memory as written and folds no Arabic letter, so "أطروحتي" asks
+  "أطروحة" and "اطروحه" (`_as_written`); recall's turn lanes ask with them
+  (`recall._search_words(asked=query)`: the FTS query, the word fallback's
+  LIKE and its `mentions` confirm, the words the Postgres mirror searches
+  and confirms by), a fact's lanes with the words as asked (`asked=""`), and
+  a time word's forms are left out with it; the block's cut centres on a
+  form too, the question's word counted once whichever form a memory says
+  it in (`word_spans`' *forms*, `RecallResult.focus_forms`; the space's
+  names reach `_keep_sides`). Words only, declared: the mirror's own search
+  (handed recall's words), the past-chat fallback (no locked set measures
+  it) and the memory panel's search box (an operator's typed words).
+  Measured with no model: the parallel set reads the same question by
+  question (English 83.98 %, Gulf 81.22 %, MSA 77.90 %; what it still loses
+  is lost by meaning, C5's), and so does every locked set; what it earns is
+  the question whose only shared word is affixed (the tests' pairs). On the
+  memory's side `mentions` and `word_term` set the article
   before a word of three letters or more and a bare one-letter prefix only
   where the one rule would (`query_terms.proclitic`, also `word_search`'s
-  pattern): a memory's "بكرة" (tomorrow) no longer holds a question's "كرة"
+  pattern; "and"/"so" alone too, "ودبي" as "and Dubai", the fifth review;
+  the same pattern finds a forget by text): a memory's "بكرة" (tomorrow) no
+  longer holds a question's "كرة"
   (the fourth review's Low). Gates: `tests/test_memory_asked_word_forms.py`
   (every call of `coverage` passes `asked=`, read in its own scope from the
   source; `asked=""` only in a file declared with its measured reason;
   planted calls are the control; recall's question-side calls pass
-  `names=`), `tests/test_memory_prefix_rule.py` (in every package, every
+  `names=`; every `search_terms` call says `asked=`, `""` only in a declared
+  file; every turn keyword search in recall passes the question, only a
+  fact's may pass `""`; every cut passes `forms=`),
+  `tests/test_memory_prefix_rule.py` (in every package, every
   function that checks a word's first letter -- `in`, `==`, `startswith` --
   and slices it, and every regex class of prefix letters, asks the rule or
   is declared with its closed list; one list of short places; the old
   copies are the control), the pairs `msa_function_words`,
-  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`.
+  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`,
+  `asked_forms_reach_the_keyword_words`, `asked_forms_focus_the_cut`.

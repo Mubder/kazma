@@ -88,7 +88,11 @@ REGEX_DECLARED: dict[str, tuple[int, str]] = {
     _M + "pasted_text.py": (1, _PHRASES),
     _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),
     _M + "time_words.py": (8, _PHRASES + " (time words; '[بفو]?شهر' before the word month, '(?:و|ف)?' before 'ago')"),
-    _M + "query_terms.py": (5, "the one rule's own: the article and the one-letter prefix of proclitic()"),
+    _M + "query_terms.py": (6, "the one rule's own: the article and the one-letter prefix of proclitic() "
+                               "('and'/'so' alone too, the fifth review)"),
+    _M + "mention_match.py": (3, "a forget by text's forms: each prefixed form ('وعمر', 'العمر', 'للعنود') is a "
+                                 "form of its own, shown on the approval card and kept unless the person chooses "
+                                 "it (the recall fixes' xhigh review: only the exact form by default)"),
 }
 
 
@@ -98,6 +102,10 @@ def _alphabet(node: ast.AST) -> frozenset[str] | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         text = node.value.replace(" ", "")
         return frozenset(text) if text and set(text) <= PREFIX_LETTERS else None
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "chr" and node.args
+            and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, int)):
+        letter = chr(node.args[0].value)  # chr(0x648) is "و"
+        return frozenset(letter) if letter in PREFIX_LETTERS else None
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             and node.func.id in ("frozenset", "set", "tuple") and len(node.args) == 1):
         return _alphabet(node.args[0])
@@ -150,7 +158,10 @@ def strippers(source: str | ast.Module) -> set[str]:
                 checked.add(node.func.value.id)
             # A strip that takes the prefix off itself, no slice needed.
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr in ("removeprefix", "lstrip") and node.args and is_alphabet(node.args[0])):
+                    and node.func.attr in ("removeprefix", "lstrip") and node.args
+                    and (is_alphabet(node.args[0]) or (
+                        isinstance(node.func.value, ast.Name) and node.func.value.id == "str"
+                        and len(node.args) > 1 and is_alphabet(node.args[1])))):
                 found.add(name)
         if any(isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in checked
                and isinstance(node.slice, ast.Slice) and node.slice.lower is not None and node.slice.upper is None
@@ -236,19 +247,23 @@ def test_the_short_places_are_one_list_of_three_letter_places():
     assert SHORT_PLACES and all(len(p) == 3 and fold_for_search(p) == p for p in SHORT_PLACES)
     assert all(without_prefix("ب" + p, "ب") == p for p in SHORT_PLACES)
     elsewhere = sorted(rel for rel, tree in _sources() if not rel.endswith("memory/query_terms.py")
-                       for node in ast.walk(tree)
-                       if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                       and len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 2)
+                       if second_place_lists(tree))
     assert not elsewhere, f"a second list of the short places: {elsewhere}"
 
 
-def test_negative_control_the_gate_sees_a_second_list_of_two_places():
+def second_place_lists(tree: ast.Module) -> list[str]:
+    """The strings of *tree* that name two or more of the short places: a
+    second copy of ``query_terms.SHORT_PLACES``."""
     from kazma_core.documents.arabic import fold_for_search
     from kazma_core.memory.query_terms import SHORT_PLACES
 
-    planted = ast.parse('PLACES = frozenset("دبي مكة".split())\n')
-    assert any(len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 2
-               for node in ast.walk(planted) if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and len({fold_for_search(w) for w in node.value.split()} & SHORT_PLACES) >= 2]
+
+
+def test_negative_control_the_gate_sees_a_second_list_of_two_places():
+    assert second_place_lists(ast.parse('PLACES = frozenset("دبي مكة".split())\n'))
+    assert not second_place_lists(ast.parse('PLACE = "دبي"\n'))
 
 
 #: The copies of 4f6886997 and 9de11cfdd, as they were.
@@ -303,6 +318,8 @@ def test_negative_control_the_gate_sees_the_old_proclitic():
     "def f(word):\n    if word[:1] != 'ل':\n        return word\n    return word[1:]\n",
     "def f(word):\n    return word.removeprefix('ب')\n",
     "def f(word):\n    return word.lstrip('وف')\n",
+    "def f(word):\n    return str.removeprefix(word, 'و')\n",
+    "def f(word):\n    return word.removeprefix(chr(0x648))\n",
 ])
 def test_negative_control_the_gate_sees_a_planted_reader(planted):
     assert strippers(planted)
@@ -333,6 +350,10 @@ def test_a_reader_of_the_shared_rule_passes_the_gate():
     ("رحت لمتحف الفن", "متحف", True),
     ("وبالقهوة", "قهوه", True),
     ("ساكن بدبي", "دبي", True),  # a place of the short list
+    ("ساكن بين الكويت ودبي", "دبي", True),  # "and" alone, as "and Dubai" (the fifth review)
+    ("زرت المتحف ومتحف الفن", "متحف", True),
+    ("وكرة القدم", "كره", False),  # "and" before three letters off the list
+    ("I lived between Kuwait and Dubai", "dubai", True),
     ("See you tomorrow", "morrow", False),
     ("I live in Dubai", "dubai", True),
 ])

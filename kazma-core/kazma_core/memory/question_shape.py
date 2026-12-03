@@ -24,7 +24,7 @@ Linear patterns only: bounded alternations of fixed words.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
@@ -175,29 +175,31 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
 _SAID_WORDS = (
     "say says said saying tell tells told telling inform informs informed informing "
     "قال قالت يقول قاله قالته قالها قالتها حكى حكت يحكي "
-    "قالي قالك قالتلي قالتلك حكالي حكالك حكتلي حكتلك يقولي يقولك يحكيلي يحكيلك "
+    "قالي قالك قالتلي قالتلك حكالي حكالك حكتلي حكتلك يحكيلي يحكيلك "
     "أخبرك أخبرني يخبرك يخبرني"
 )
 #: The forms that are "you" (or "I") as often as "she": "تقول ليلى جاية
 #: بكرة؟" is "Are you saying Layla is coming tomorrow?", "أخبرتك" "I told
-#: you" as often as "she told you". Her words with the name before them
-#: ("ليلى تقول إنها جاية؟"), or after them when an asking word comes first
-#: and the name is written as a woman's ("شنو تقول ليلى عن الرحلة؟", "What
-#: does Layla say about the trip?" -- but "شنو تقول عمر؟" is "Omar, what do
-#: you say?"; the stage 2 third, fourth and fifth reviews).
-_SAID_NAME_FIRST_WORDS = "تقول تحكي تقولي تقولك تحكيلي تحكيلك أخبرتك أخبرتني تخبرك تخبرني"
-#: The forms whose name after them is as often whom they told: "أخبر عمر"
-#: is "he informed Omar" as often as "Omar informed", "أخبرت ليلى" "I
-#: informed Layla". Her words with the name before them alone ("ليلى أخبرت
-#: أمها", "عمر يخبر الكل").
-_SAID_SUBJECT_FIRST_WORDS = "أخبر أخبرت يخبر تخبر"
-#: A name written with a woman's ending -- ة, ى or اء -- is read as a
-#: woman's (Arabic writes no other mark of it); these men's names are
-#: written so too. A woman's name with no such ending ("مريم", "زينب") is
-#: not known for one: after a form that is also "you" it is not read as the
-#: speaker (a gap, said in §15 G).
-_WOMAN_ENDINGS = ("ة", "ى", "اء")
-_MEN_WITH_WOMAN_ENDINGS = "حمزة أسامة طلحة عبيدة معاوية عكرمة قتادة مصطفى يحيى موسى عيسى مرتضى مجتبى علاء بهاء ضياء"
+#: you" as often as "she told you", "أخبرت فاطمة" "I informed Fatima". Her
+#: words only when the member is recorded as a woman (``speakers.Member
+#: .gender``, said when she was added to the space): with her name before
+#: them ("ليلى تقول إنها جاية؟"), or after them behind an asking word ("شنو
+#: تقول ليلى عن الرحلة؟"). A man's name there is spoken to ("عمر شنو تقول؟",
+#: "شنو تقول خليفة؟": "Omar, what do you say?"), and a name whose gender is
+#: not recorded leaves both readings: never read as the speaker (the stage
+#: 2 sixth review: spelling said "خليفة" was a woman, "نوره" a man).
+_SAID_SHE_OR_YOU_WORDS = "تقول تحكي تقولي تقولك تحكيلي تحكيلك أخبرت أخبرتك أخبرتني تخبر تخبرك تخبرني"
+#: The forms whose name after them is the speaker only behind an asking
+#: word: "يقولك عمر تزوج؟" is "they say Omar got married?" (Gulf's "يقولك",
+#: they say), "أخبر عمر" "he informed Omar" -- but "شنو يقولك عمر؟", "ماذا
+#: أخبر خالد عن الاجتماع؟" are his words.
+_SAID_ASKED_AFTER_WORDS = "يقولي يقولك أخبر يخبر"
+#: The forms that tell someone: the word after them is whom they told
+#: ("ليلى أخبرت أمها"), never their subject (:data:`_SAID_OBJECT_AR` is not
+#: asked of them); and "أخبرت"/"تخبر" with a name after them are hers only
+#: when whom she told follows ("ماذا أخبرت فاطمة أمها؟"), else as often "I
+#: told her" ("شنو أخبرت ليلى عن الرحلة؟").
+_SAID_TELLS_WORDS = "أخبر أخبرت يخبر تخبر"
 #: What may follow a word of saying whose subject came before it: what was
 #: said ("عن الرحلة", "إنها جاية", "شي") -- anything else is the verb's own
 #: subject, written after it: "عمر شنو قال عنه أبوه؟" is "What did his
@@ -223,29 +225,33 @@ class _Saying(NamedTuple):
     """The word lists the rule reads, folded as a question's words are."""
 
     said: frozenset[str]
-    name_first: frozenset[str]
-    subject_first: frozenset[str]
+    she_or_you: frozenset[str]
+    asked_after: frozenset[str]
+    tells: frozenset[str]
     calling: str
     objects: frozenset[str]
-    men: frozenset[str]
 
 
 _SAID: _Saying | None = None
 
 
-def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
+def asks_what_someone_said(question: str | None, names: Iterable[str],
+                           genders: Mapping[str, str] | None = None) -> bool:
     """Whether *question* asks for a named member's own words: a word of
     saying (:data:`_SAID_WORDS`) whose subject is one of *names* (the named
     members' name words, ``speakers.Room.name_words``). English: the name
     before it ("What did Layla say", "Omar told", "did Layla ever say"),
     never a possessive ("What's Omar's share of the rent?"). Arabic: the
     name right after it or before it ("قالت ليلى", "وش قال عمر", "شنو قالت
-    لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is "to Layla" -- and
-    before it alone for a form that is also "you" (:data:`_SAID_NAME_FIRST_WORDS`).
-    A name spoken to is no subject (:data:`_CLAUSE_END`). So "Tell me when
-    Omar's birthday is", "Can you tell me where Layla works?" and "قل لي متى
-    عيد ميلاد عمر" ask about the member, and anyone's statement answers them
-    (the stage 2 re-review's M2)."""
+    لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is "to Layla" --
+    behind an asking word for a form that is also "they" or tells someone
+    (:data:`_SAID_ASKED_AFTER_WORDS`), and for a form that is also "you" only
+    of a member *genders* records as a woman (:data:`_SAID_SHE_OR_YOU_WORDS`;
+    *genders*: each name word's "f", "m" or "", ``speakers.Room
+    .name_genders``). A name spoken to is no subject (:data:`_CLAUSE_END`).
+    So "Tell me when Omar's birthday is", "Can you tell me where Layla
+    works?" and "قل لي متى عيد ميلاد عمر" ask about the member, and anyone's
+    statement answers them (the stage 2 re-review's M2)."""
     global _SAID
     from kazma_core.documents.arabic import fold_for_search
     from kazma_core.memory.speakers import _words
@@ -254,35 +260,20 @@ def asks_what_someone_said(question: str | None, names: Iterable[str]) -> bool:
         def folded(words: str) -> frozenset[str]:
             return frozenset(fold_for_search(w).lower() for w in words.split())
 
-        name_first, subject_first = folded(_SAID_NAME_FIRST_WORDS), folded(_SAID_SUBJECT_FIRST_WORDS)
-        _SAID = _Saying(folded(_SAID_WORDS) | name_first | subject_first, name_first, subject_first,
-                        fold_for_search(_CALLING_AR).lower(), folded(_SAID_OBJECT_AR),
-                        folded(_MEN_WITH_WOMAN_ENDINGS))
+        she_or_you, asked_after, tells = (folded(_SAID_SHE_OR_YOU_WORDS), folded(_SAID_ASKED_AFTER_WORDS),
+                                          folded(_SAID_TELLS_WORDS))
+        _SAID = _Saying(folded(_SAID_WORDS) | she_or_you | asked_after | tells, she_or_you, asked_after, tells,
+                        fold_for_search(_CALLING_AR).lower(), folded(_SAID_OBJECT_AR))
     named = frozenset(names)
-    return any(_names_a_speaker(_words(clause), named, _SAID, _women(clause, named, _SAID))
+    women = frozenset(w for w, g in (genders or {}).items() if g == "f")
+    return any(_names_a_speaker(_words(clause), named, _SAID, women)
                for clause in _CLAUSE_END.split(str(question or "")))
-
-
-def _women(clause: str, named: frozenset[str], saying: _Saying) -> frozenset[str]:
-    """Which of *named* *clause* writes with a woman's ending
-    (:data:`_WOMAN_ENDINGS`), folded as its words are."""
-    import unicodedata
-
-    from kazma_core.documents.arabic import fold_for_search
-
-    plain = "".join(ch for ch in unicodedata.normalize("NFC", clause) if unicodedata.category(ch) != "Mn")
-    out = set()
-    for written in re.findall(r"[^\W\d_]+", plain):
-        word = fold_for_search(written).lower()
-        if word in named and written.endswith(_WOMAN_ENDINGS) and word not in saying.men:
-            out.add(word)
-    return frozenset(out)
 
 
 def _names_a_speaker(words: list[str], named: frozenset[str], saying: _Saying, women: frozenset[str]) -> bool:
     """Whether a word of saying in *words* (one clause, folded) has one of
     *named* for its subject (:func:`asks_what_someone_said`), by the lists
-    of *saying*; *women*: the names of *named* written as a woman's."""
+    of *saying*; *women*: the name words of members recorded as women."""
 
     def is_name(at: int) -> bool:
         return 0 <= at < len(words) and words[at] in named and not (at > 0 and words[at - 1] == saying.calling)
@@ -292,6 +283,10 @@ def _names_a_speaker(words: list[str], named: frozenset[str], saying: _Saying, w
         rest = [w for w in words[at + 1:at + 4] if w not in _BETWEEN_AR]
         return not rest or rest[0] in saying.objects
 
+    def hers(word: str, at: int) -> bool:
+        """A form that is also "you" is the name's only for a woman."""
+        return word not in saying.she_or_you or words[at] in women
+
     for i, word in enumerate(words):
         if word not in saying.said:
             continue
@@ -299,17 +294,22 @@ def _names_a_speaker(words: list[str], named: frozenset[str], saying: _Saying, w
             if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
                 return True
             continue
-        # A word after "أخبر" is whom they told ("ليلى أخبرت أمها"), never
-        # its subject.
-        if ((is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _ASKING_AR))
-                and (word in saying.subject_first or no_subject_after(i))):
+        before = i - 1 if is_name(i - 1) else i - 2 if is_name(i - 2) and words[i - 1] in _ASKING_AR else None
+        if before is not None and (word in saying.tells or no_subject_after(i)) and hers(word, before):
             return True
-        if word in saying.subject_first:
-            continue
         after = i + 1 if is_name(i + 1) else i + 2 if is_name(i + 2) and words[i + 1] in _BETWEEN_AR else None
         if after is None:
             continue
-        if word not in saying.name_first or (i > 0 and words[i - 1] in _ASKING_AR and words[after] in women):
+        asked_first = i > 0 and words[i - 1] in _ASKING_AR
+        if (word in saying.asked_after or word in saying.she_or_you) and not asked_first:
+            continue
+        # "أخبرت ليلى" is as often "I told Layla": she told it only when
+        # whom she told follows her name ("ماذا أخبرت فاطمة أمها؟").
+        told = words[after + 1] if after + 1 < len(words) else ""
+        if word in saying.tells and word in saying.she_or_you and (
+                not told or told in saying.objects or told in _BETWEEN_AR):
+            continue
+        if hers(word, after):
             return True
     return False
 

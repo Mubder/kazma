@@ -3541,6 +3541,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_add_person": {"en": "Add a person", "ar": "إضافة شخص"},
     "settings.space_choose_person": {"en": "Choose a person", "ar": "اختر شخصًا"},
     "settings.space_add": {"en": "Add", "ar": "إضافة"},
+    "settings.space_add_gender": {"en": "Gender", "ar": "الجنس"},
+    "settings.space_gender_hint": {
+        "en": "Arabic writes \"she says\" and \"you say\" alike. Kazma reads such a word after this person's name by this.",
+        "ar": "العربية تكتب «هي تقول» و«أنت تقول» بنفس الكلمة. يقرأ Kazma هذه الكلمة بعد اسم هذا الشخص بحسب هذا الاختيار.",
+    },
+    "settings.space_gender_unsaid": {"en": "Not said", "ar": "غير محدد"},
+    "settings.people_gender_title": {"en": "Gender", "ar": "الجنس"},
+    "settings.people_gender_of": {"en": "Gender of {name}", "ar": "جنس {name}"},
+    "settings.people_gender_saved": {"en": "Gender saved.", "ar": "حُفظ الجنس."},
+    "settings.space_gender_f": {"en": "Woman", "ar": "امرأة"},
+    "settings.space_gender_m": {"en": "Man", "ar": "رجل"},
     "settings.space_added": {
         "en": "{name} was added. They are told at their next page load.",
         "ar": "أُضيف {name}. سيُبلَّغ عند تحميل صفحته التالية.",

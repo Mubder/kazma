@@ -139,6 +139,29 @@ def _asked_coverage(pair: tuple[str, str]) -> float:
     return coverage(content_terms(question), memory, asked=question)
 
 
+def _keyword_words_hold(pair: tuple[str, str]) -> bool:
+    """Whether the words recall asks the keyword index for hold the memory's
+    word (C3's rest): "كلبي" asks "كلب" as "my dog" asks "dog"."""
+    from kazma_core.memory.query_terms import mentions
+    from kazma_core.memory.recall import _search_words
+
+    question, memory = pair
+    return mentions(memory, _search_words(question, asked=question))
+
+
+def _cut_holds(pair: tuple[str, str]) -> bool:
+    """Whether a long memory is cut around its word that the question asked
+    in another form (C3's rest): recall's block focus, at 500 characters."""
+    from kazma_core.memory.episode_text import display_at
+    from kazma_core.memory.recall import RecallResult, _keep_sides
+
+    question, words = pair
+    result = RecallResult(beliefs=[], episodes=[])
+    _keep_sides(result, question, conn=None, tenant_id="default")
+    text = "Notes. " + "x " * 1200 + words + ". " + "x " * 1200
+    return words in display_at(text, "", "", 500, result.focus_terms, forms=result.focus_forms)[0]
+
+
 def _facts(text: str) -> list[tuple[str, str]]:
     from kazma_core.memory.belief_extractor import extract_beliefs_heuristic
 
@@ -435,6 +458,15 @@ def _memory_mentions(case: tuple[str, str]) -> bool:
     return mentions(text, content_terms(word))
 
 
+def _forget_needle_in(case: tuple[str, str]) -> bool:
+    """Whether a forget by text of the first holds the memory text second
+    (``mention_match.Needle.in_text``)."""
+    from kazma_core.memory.mention_match import Needle
+
+    needle, text = case
+    return Needle.of(needle).in_text(text)
+
+
 def _outside_filed(case: tuple[str, str, str]) -> bool:
     """Whether a fact a turn that read an attached file states is the user's
     (the memory poisoning fix): (the user's words, the file's text, the
@@ -456,14 +488,25 @@ def _unknown_author_in_its_language(text: str) -> bool:
     return label == (UNKNOWN_AUTHOR_AR if is_rtl_dominant(text) else UNKNOWN_AUTHOR_EN)
 
 
+#: The members a question may name, and their gender as their account
+#: records it ("" not said: Dana).
+MEMBERS = {
+    "Layla": "f", "ليلى": "f", "Omar": "m", "عمر": "m", "Sara": "f", "سارة": "f",
+    "Khalifa": "m", "خليفة": "m", "Jumaa": "m", "جمعة": "m", "Noura": "f", "نوره": "f",
+    "Layli": "f", "ليلي": "f", "Khalid": "m", "خالد": "m", "Fatima": "f", "فاطمة": "f",
+    "Dana": "", "دانة": "",
+}
+
+
 def _asks_what_someone_said(text: str) -> bool:
     """Whether a question asks for a named member's own words (the members
-    Layla, Omar and Sara named in it; the stage 2 re-review's M2)."""
+    of :data:`MEMBERS` named in it, each with their recorded gender; the
+    stage 2 re-review's M2, the sixth review)."""
     from kazma_core.memory.question_shape import asks_what_someone_said
     from kazma_core.memory.speakers import _words
 
-    names = {w for name in ("Layla", "ليلى", "Omar", "عمر", "Sara", "سارة") for w in _words(name)}
-    return asks_what_someone_said(text, names)
+    genders = {w: gender for name, gender in MEMBERS.items() for w in _words(name)}
+    return asks_what_someone_said(text, set(genders), genders)
 
 
 def _member_name_left_out(text: str) -> bool:
@@ -732,6 +775,13 @@ PAIRS: list[Pair] = [
     Pair("asked_preposition_meets_plain_word", (M + "memory/query_terms.py",),
          ("How many times did I go to a museum?", "I went to a museum two times."),
          ("كم مرة ذهبت لمتحف؟", "ذهبت مرة إلى متحف الفن."), _asked_coverage, 1.0),
+    # The same forms reach the keyword index's words and the block's cut (C3's rest).
+    Pair("asked_forms_reach_the_keyword_words", (M + "memory/query_terms.py",),
+         ("What is my dog's name?", "We adopted a dog from the shelter."),
+         ("شنو اسم كلبي؟", "تبنينا كلب من الملجأ."), _keyword_words_hold, True),
+    Pair("asked_forms_focus_the_cut", (M + "memory/episode_text.py",),
+         ("When did I go to a museum?", "We saw a museum of modern art"),
+         ("متى ذهبت لمتحف؟", "زرنا متحف الفن الحديث"), _cut_holds, True),
     Pair("asked_where_i_live", (M + "memory/fact_names.py",),
          "Where do I live now?", "وين أسكن الحين؟", _kinds_asked, ("lives_in",)),
     Pair("asked_my_name", (M + "memory/fact_names.py",),
@@ -1153,6 +1203,18 @@ PAIRS: list[Pair] = [
          ("See you tomorrow, then.", "morrow"), ("أشوفك بكرة إذن.", "كرة"), _memory_mentions, False),
     Pair("memory_short_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
          ("I live in Dubai now.", "Dubai"), ("أنا ساكن بدبي الحين.", "دبي"), _memory_mentions, True),
+    Pair("memory_and_a_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("I live between Kuwait and Dubai.", "Dubai"), ("ساكن بين الكويت ودبي.", "دبي"), _memory_mentions, True),
+    # A forget by text forgets a word, never a word holding its letters
+    # (memory.mention_match; the stage 2 fifth review).
+    Pair("forget_by_text_whole_words", (M + "memory/mention_match.py",),
+         ("Sara", "I went to Sarajevo."), ("سارة", "كانت خسارة كبيرة."), _forget_needle_in, False),
+    Pair("forget_by_text_the_name", (M + "memory/mention_match.py",),
+         ("Sara", "I told Sara about the trip."), ("سارة", "قلت إن سارة جات أمس."), _forget_needle_in, True),
+    # Only the exact form by default (the recall fixes' xhigh review): a name
+    # with a prefix, or another word that holds it, is kept and shown.
+    Pair("forget_by_text_another_form_kept", (M + "memory/mention_match.py",),
+         ("Will", "I will go tomorrow."), ("سام", "جاء بسام أمس."), _forget_needle_in, False),
     Pair("outside_stranger_name_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("Bassam sent me this file.", "The user's name is Sam.", "Sam"),
          ("بسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام"), _outside_filed, False),
@@ -1244,6 +1306,8 @@ PAIRS: list[Pair] = [
 ]
 
 
+from kazma_core.memory.question_shape import _ASKING_AR  # noqa: E402 - the rule's own asking words
+
 #: The members a generated question names: (English, Arabic, its forms).
 _SPEAKERS = (
     ("Layla", "ليلى", {"said": "قالت", "says": "تقول", "told": "حكت", "tells": "تحكي", "to_me": "قالتلي",
@@ -1262,7 +1326,7 @@ _SPEAKERS = (
 _ME_YOU = (("me", "لي", "to_me", "told_me", "says_me", "tells_me", "informed_me"),
            ("you", "لك", "to_you", "told_you", "says_you", "tells_you", "informed_you"))
 #: Every asking word the rule reads (``question_shape._ASKING_AR``).
-_ASKING = ("شنو", "وش", "ايش", "شو", "ماذا", "ما")
+_ASKING = tuple(sorted(_ASKING_AR))
 
 
 def _asked(ask: str) -> list[tuple[str, str, bool]]:
@@ -1342,6 +1406,24 @@ def saying_pairs() -> list[tuple[str, str, bool]]:
             (f"Did I inform {en}?", f"أخبرت {ar}؟", False),
             (f"{en}, say hi to Sara", f"{ar}، قل مرحبا لسارة", False),
         ]
+    # A member's gender is what their account records, never their name's
+    # spelling (the stage 2 sixth review): Khalifa and Jumaa are men,
+    # Noura and Layli (typed with ي) women; Dana's is not said.
+    out += [
+        ("Khalifa, what do you say about the trip?", "شنو تقول خليفة عن الرحلة؟", False),
+        ("Jumaa, what are you telling me?", "شو تحكيلي جمعة؟", False),
+        ("What does Noura say about the trip?", "شنو تقول نوره عن الرحلة؟", True),
+        ("What does Layli tell me?", "وش تقولي ليلي؟", True),
+        ("Omar, what do you say?", "عمر شنو تقول؟", False),
+        ("Khalid, what did I tell you?", "خالد ماذا أخبرتك؟", False),
+        ("What did Fatima tell her mother?", "ماذا أخبرت فاطمة أمها؟", True),
+        ("What did Khalid say about the meeting?", "ماذا أخبر خالد عن الاجتماع؟", True),
+        ("They say Omar got married?", "يقولك عمر تزوج؟", False),
+        ("What does Omar tell you?", "شنو يقولك عمر؟", True),
+        ("Dana, what do you say about the trip?", "شنو تقول دانة عن الرحلة؟", False),
+        ("Dana, what do you say?", "دانة شنو تقول؟", False),
+        ("Did I inform Khalid?", "أخبرت خالد؟", False),
+    ]
     return out
 
 

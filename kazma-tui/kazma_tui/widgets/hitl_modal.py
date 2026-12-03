@@ -15,6 +15,17 @@ logger = logging.getLogger(__name__)
 __all__ = ["HitlApprovalScreen"]
 
 
+def card_notes_for(item: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    """A pending card's notes worded in its language (``safety.card_notes``),
+    and the forget-by-text fingerprints the modal then shows: a forget's
+    every chosen form fits, or none -- and the server refuses an approval of
+    a forget it did not show (``card_notes.forget_not_shown``)."""
+    from kazma_core.safety.card_notes import forget_shown, note_lines
+
+    lang = str(item.get("card_lang") or "")
+    return note_lines(item.get("card_notes"), lang), forget_shown(item, lang)
+
+
 class HitlApprovalScreen(ModalScreen[bool]):
     """High-impact color-coded security gate dialog for approving dangerous tool actions.
 
@@ -114,12 +125,16 @@ class HitlApprovalScreen(ModalScreen[bool]):
         tool_name: str,
         arguments: dict[str, Any],
         message: str = "",
+        notes: list[str] | None = None,
     ) -> None:
         super().__init__()
         self.thread_id = thread_id
         self.tool_name = tool_name
         self.arguments = arguments
         self.message = message or "Dangerous operations require immediate administrative approval."
+        #: The card's notes, worded (``safety.card_notes``): a forget by
+        #: text's every form, as every surface shows them.
+        self.notes = list(notes or [])
 
     def compose(self) -> ComposeResult:
         import json
@@ -146,7 +161,9 @@ class HitlApprovalScreen(ModalScreen[bool]):
 
             yield Static("Target Arguments:", classes="hitl-args-title")
             with Vertical(classes="hitl-args-scroll"):
-                yield Static(formatted_args, classes="hitl-args-text")
+                yield Static(formatted_args, classes="hitl-args-text", markup=False)
+                for note in self.notes:
+                    yield Static(note, classes="hitl-args-text", markup=False)
 
             with Horizontal(classes="hitl-actions"):
                 yield Button(

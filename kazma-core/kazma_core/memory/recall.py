@@ -121,8 +121,13 @@ class RecallResult:
     #: The time words the question named ("in August", "before"), as read.
     time_named: str = ""
     #: The question's content words (``query_terms.content_terms``, its time
-    #: words left out): what the block cuts each long memory around (W1a).
+    #: words left out): what the block cuts each long memory around (W1a);
+    #: with each form an Arabic word of it was asked with
+    #: (``query_terms.asked_forms``: "كلب" for "كلبي", C3).
     focus_terms: frozenset[str] = frozenset()
+    #: Each of those forms and the question's word it stands for: a memory's
+    #: word holding the form holds the question's word, counted once.
+    focus_forms: tuple[tuple[str, str], ...] = ()
     #: Whether a cross-encoder judged the memories (W3): "" (it did not),
     #: "whole" (it read every candidate) or "partial" (the budget ended first:
     #: the unread kept today's rule).
@@ -333,7 +338,8 @@ def recall(
     named = people.named_in(query) if people.shared else set()
     plain = " ".join(query.split())
     meaning = _TURN_MEANING.set((plain, people.without_names(plain, named), frozenset(named),
-                                 asks_what_someone_said(plain, people.name_words(named))) if named else None)
+                                 asks_what_someone_said(plain, people.name_words(named),
+                                                        people.name_genders(named))) if named else None)
     keeps = _BELIEF_KEEP.set(_whose_facts(people, asker, query) if people.shared else None)
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
@@ -361,7 +367,7 @@ def recall(
     result.listing = listing
     result.time_named = ask.named if ask is not None else ""
     if not result.failed and not result.empty:
-        _keep_sides(result, query, conn=conn, tenant_id=tenant_id)
+        _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
         _mark_outside(result, conn=conn, tenant_id=tenant_id)
     return result
@@ -460,7 +466,8 @@ def _kept_who(hit: RecallHit) -> tuple[str, str] | None:
     return (str(who[0]), str(who[1])) if isinstance(who, (list, tuple)) and len(who) == 2 else None
 
 
-def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | None, tenant_id: str) -> None:
+def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | None, tenant_id: str,
+                names: frozenset[str] = frozenset()) -> None:
     """What room by rank needs (the memory plan's W1a): the question's words,
     and each recalled conversation's question, answer and summary, read from
     this install's copy: the first ``RECALL_FOCUS_READ`` characters of each
@@ -468,11 +475,18 @@ def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | 
     (``metadata["beyond"]``). A conversation this copy does not hold
     (another install's, on the Postgres-primary path) keeps the line recall
     made. A read that fails keeps every line as recall made it, with a
-    WARNING."""
-    from kazma_core.memory.query_terms import content_terms
+    WARNING. *names*: the space's people's names (``_asked_names``; this runs
+    after the recall's own context is gone)."""
+    from kazma_core.memory.query_terms import asked_forms, content_terms
     from kazma_core.memory.tenant_view import narrowed_to
 
-    result.focus_terms = frozenset(_without_time_words(content_terms(query)))
+    terms = frozenset(_without_time_words(content_terms(query)))
+    # A question's "كلبي" is also the memory's "كلب" (C3): the cut centres on
+    # either, and counts the question's word once.
+    forms = {form: term for term, held in sorted(asked_forms(query, names).items()) if term in terms
+             for form in sorted(held) if form not in terms}
+    result.focus_terms = terms | frozenset(forms)
+    result.focus_forms = tuple(sorted(forms.items()))
     ids = [h.id for h in result.episodes if h.id and _roomy(h)]
     if not ids:
         return
@@ -540,7 +554,7 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
         return {h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
                                  h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
-                                 who=_kept_who(h))
+                                 who=_kept_who(h), forms=result.focus_forms)
                 for i, h in enumerate(roomy)}
 
     widest = at(*steps[0])
@@ -1483,7 +1497,7 @@ def _pg_primary_episodes(
     rows: dict[str, dict[str, Any]] = {}
     # Strict: on this path the mirror is memory, and a failed search is a
     # failed recall, never "no matches" (part F, framework audit F9).
-    for row in search_state_episodes(" ".join(_search_words(query)), tenant_id=tenant_id,
+    for row in search_state_episodes(" ".join(_search_words(query, asked=query)), tenant_id=tenant_id,
                                      limit=limit * 3, strict=True):
         if row.get("id"):
             rows[str(row["id"])] = row
@@ -1585,8 +1599,8 @@ def _primary_period_rows(query: str, tenant_id: str, limit: int) -> list[dict[st
     if ask is None or not ask.period:
         return []
     window = (ask.start - _PERIOD_MARGIN_S, ask.end + _PERIOD_MARGIN_S)
-    rows = (search_state_episodes(" ".join(_search_words(query)), tenant_id=tenant_id, limit=limit * 3,
-                                  strict=True, between=window)
+    rows = (search_state_episodes(" ".join(_search_words(query, asked=query)), tenant_id=tenant_id,
+                                  limit=limit * 3, strict=True, between=window)
             + state_episodes_between(*window, tenant_id=tenant_id, limit=_PERIOD_TURNS))
     return [r for r in rows if r.get("id")]
 
@@ -1920,8 +1934,8 @@ def _merge_remote_state_hits(
 
     seen_ep = {h.id for h in episodes}
     if len(episodes) < limit:
-        remote = search_state_episodes(" ".join(_search_words(query)), tenant_id=tenant_id, limit=limit * 2,
-                                       strict=True)
+        remote = search_state_episodes(" ".join(_search_words(query, asked=query)), tenant_id=tenant_id,
+                                       limit=limit * 2, strict=True)
         held = _held_locally("episodes", [str(r.get("id") or "") for r in remote])
         for i, row in enumerate(remote):
             eid = str(row.get("id") or "")
@@ -1958,8 +1972,9 @@ def _merge_remote_state_hits(
 
     seen_b = {h.id for h in beliefs}
     if len(beliefs) < limit:
-        remote_b = search_state_beliefs(" ".join(_search_words(query)), tenant_id=tenant_id, limit=limit * 2,
-                                        strict=True)
+        # A fact's words as asked: its "my" is read by its own tables (C3).
+        remote_b = search_state_beliefs(" ".join(_search_words(query, asked="")), tenant_id=tenant_id,
+                                        limit=limit * 2, strict=True)
         held_b = _held_locally("beliefs", [str(r.get("id") or "") for r in remote_b])
         for i, row in enumerate(remote_b):
             bid = str(row.get("id") or "")
@@ -4005,12 +4020,14 @@ def _fts_match_query(query: str) -> str:
     is quoted and prefix-matched, so "vaccine" also finds "vaccines". Empty
     when the question has no content word.
     """
-    return _fts_match_words(_search_words(query))
+    return _fts_match_words(_search_words(query, asked=query))
 
 
 def _fts_match_words(search_words: list[str]) -> str:
     """:func:`_fts_match_query` from words already chosen."""
-    # Each content word gives at most two forms (as written, folded).
+    # Each content word gives two forms (as written, folded), and an Arabic
+    # word the forms it was asked with (C3): the cut, unchanged, binds only a
+    # question of many words.
     words = [w.replace('"', "") for w in search_words][: 2 * _QUESTION_MAX_TERMS]
     return " OR ".join(f'"{w}"*' for w in words if w)
 
@@ -4022,7 +4039,8 @@ def _belief_search_words(query: str) -> list[str]:
     ``lives_in``: ``fact_names.kinds_asked``). A fact's words are that
     English name, and an Arabic question's own found no fact (the memory
     plan's finding 10). The kinds come first: the words are cut at
-    :data:`_QUESTION_MAX_TERMS`."""
+    :data:`_QUESTION_MAX_TERMS`. The question's words as asked, without the
+    forms of its "my" (C3): a fact's "my" is read by ``fact_names``."""
     from kazma_core.memory.fact_names import asked_as_mine, indexed_words, kinds_asked, kinds_said_of_the_user
     from kazma_core.memory.query_terms import content_terms
 
@@ -4032,18 +4050,25 @@ def _belief_search_words(query: str) -> list[str]:
     said = kinds_said_of_the_user(query, ask.words if ask is not None else frozenset())
     kinds = list(dict.fromkeys((*kinds_asked(asked_as_mine(query, _without_time_words(content_terms(query)))),
                                 *indexed_words(said))))
-    return [*kinds, *(w for w in _search_words(query) if w not in kinds)]
+    return [*kinds, *(w for w in _search_words(query, asked="") if w not in kinds)]
 
 
-def _search_words(query: str) -> list[str]:
+def _search_words(query: str, *, asked: str) -> list[str]:
     """``query_terms.search_terms`` of *query* without the question's time
     words (part F, ``_ASK``): "August" is the time asked about, not a word
-    the memory holds."""
-    from kazma_core.memory.query_terms import content_terms, search_terms
+    the memory holds. *asked*: the question as written, for a turn's words --
+    each Arabic word with the forms it was asked with ("كلبي" also "كلب",
+    "لمتحف" also "متحف"; C3), the space's people's names only themselves --
+    or "" for a fact's (``fact_names`` reads its "my"); every call says which
+    (``tests/test_memory_asked_word_forms.py``)."""
+    from kazma_core.memory.query_terms import asked_forms, content_terms, search_terms
 
     ask = _ASK.get()
-    skip = ask.words if ask is not None else frozenset()
-    return [w for w in search_terms(query) if not (skip and set(content_terms(w)) <= skip)]
+    skip = set(ask.words) if ask is not None else set()
+    names = _asked_names() if asked else frozenset()
+    if asked and skip:  # a time word's forms are the time asked about too
+        skip |= {form for term, held in asked_forms(asked, names).items() if term in skip for form in held}
+    return [w for w in search_terms(query, asked=asked, names=names) if not (skip and set(content_terms(w)) <= skip)]
 
 
 def _episode_fts(
@@ -4115,7 +4140,7 @@ def _episode_word_fallback(
     """Whole-word matching for when the full-text index cannot be read."""
     from kazma_core.memory.query_terms import mentions
 
-    words = _search_words(query)
+    words = _search_words(query, asked=query)
     if not words:
         return []
     clauses = " OR ".join(

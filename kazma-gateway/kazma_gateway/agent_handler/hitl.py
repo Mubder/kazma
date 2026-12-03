@@ -532,16 +532,29 @@ def _follow_card_clipped(tool: str, shown: str) -> bool:
     return _is_follow_tool(tool) and "MORE CHARACTERS ARE NOT SHOWN" in shown
 
 
-def _decision_lines(request_id: str, *, approve: bool) -> list[str]:
+def _decision_lines(request_id: str, *, approve: bool, why: str = "") -> list[str]:
     if approve:
         return [
             f"Reply: hitl approve {request_id}",
             f"   or: hitl deny {request_id}",
         ]
     return [
-        "The login list is cut. Open the web UI to approve it.",
+        why or "The login list is cut. Open the web UI to approve it.",
         f"   or: hitl deny {request_id}",
     ]
+
+
+def _forget_card_refusal(payload: dict[str, Any]) -> str:
+    """Why a chat app cannot take this card's approval, or "": a forget by
+    text whose chosen forms do not all fit the message (``card_notes.
+    forget_card_fits``) -- a form it forgets is never left off its card."""
+    from kazma_core.safety.card_notes import NOTE_TEXT, forget_card_fits
+
+    lang = str(payload.get("card_lang") or "")
+    if forget_card_fits(payload.get("card_notes"), lang):
+        return ""
+    words = NOTE_TEXT["forget_too_many"]
+    return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
 
 
 def _follow_login_lines(name: str, args: Any, supplied: Any) -> str:
@@ -679,14 +692,14 @@ def _card_note_lines(payload: dict[str, Any]) -> list[str]:
 def _single_tool_card_text(
     tool: Any, args_str: str, proposal_lines: list[str], request_id: str,
     public: tuple[str, str] | None, *, always: bool = False,
-    notes: list[str] | None = None, approve: bool = True,
+    notes: list[str] | None = None, approve: bool = True, why: str = "",
 ) -> str:
     """A one-tool card's text: a public action first names itself and shows
     exactly what it publishes, then the call. *notes* are the card's notes
     (``safety.card_notes``), worded."""
     drafts = "\n".join(proposal_lines) + "\n" if proposal_lines else ""
     noted = "".join(f"{line}\n\n" for line in (notes or []))
-    reply = "\n".join(_decision_lines(request_id, approve=approve))
+    reply = "\n".join(_decision_lines(request_id, approve=approve, why=why))
     if public:
         return (
             f"📢 {public[0]}\n\n{drafts}Tool: {tool}\nArgs: {args_str}\n\n{noted}"
@@ -747,6 +760,7 @@ def _approval_prompt(
     tools = payload.get("tools") or []
     _public, _labels, _clip = _public_card(tool, tools)
     _note_lines = _card_note_lines(payload)
+    _forget_refused = _forget_card_refusal(payload)
     # S1-3: proposal-backed posts — show the STORED drafts this approval
     # publishes, resolved server-side from the durable artifact store. The
     # user approves the stored text, not the model's memory.
@@ -783,7 +797,7 @@ def _approval_prompt(
             f"{count_noun(len(tools), 'action')} in this turn:",
             "",
         ]
-        chat_approve = True
+        chat_approve = not _forget_refused
         for i, item in enumerate(tools, 1):
             if not isinstance(item, dict):
                 continue
@@ -801,7 +815,7 @@ def _approval_prompt(
         lines.extend(proposal_lines)
         if not _labels["task"] and not _public:
             lines.extend(["", ASKS_EVERY_TIME])
-        lines.extend(["", *_decision_lines(request_id, approve=chat_approve)])
+        lines.extend(["", *_decision_lines(request_id, approve=chat_approve, why=_forget_refused)])
         text_multi = "\n".join(lines)
         from kazma_gateway.adapters.markup import approval_markup
 
@@ -829,10 +843,10 @@ def _approval_prompt(
         return {"text": text, "markup": markup, "platform": plat}
     # A single follow card holds its whole list at today's cap, so this stays
     # True for it; only the batch card above clips one (_payload_follow_clipped).
-    chat_approve = not _follow_card_clipped(str(tool or ""), args_str)
+    chat_approve = not _follow_card_clipped(str(tool or ""), args_str) and not _forget_refused
     text = _single_tool_card_text(
         tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],
-        notes=_note_lines, approve=chat_approve,
+        notes=_note_lines, approve=chat_approve, why=_forget_refused,
     )
     from kazma_gateway.adapters.markup import approval_markup
 
@@ -1376,8 +1390,17 @@ async def _chat_approval_stopped(
     reading as "allow the task, it will still ask me" -- the web route's
     "Allow tool" published a post that way on 2026-10-16. Both are refused
     before anything is recorded; a one-time card stays answerable with
-    Approve or Deny.
+    Approve or Deny. A forget by text whose chosen forms the chat card could
+    not all list is refused too: a form it forgets is never approved unseen.
     """
+    refusal = _forget_card_refusal(pending) if approved and isinstance(pending, dict) else ""
+    if refusal:
+        logger.warning("[HITL] a forget by text with too many forms to show refused from chat thread=%s",
+                       target_thread)
+        await manager.send(OutboundMessage(
+            target_id=_build_target_id(msg.platform, ctx), text=refusal,
+            context_metadata=ctx))
+        return True
     if approved and isinstance(pending, dict) and _payload_follow_clipped(pending):
         logger.warning(
             "[HITL] clipped follow list refused from chat thread=%s",
@@ -1658,6 +1681,8 @@ async def _handle_hitl_resume_here(
             # answers that interrupt and no other. ``pending`` is never None
             # here (checked above), so there is no gate-less fallback: a
             # resume that names no interrupt is not an answer to the card.
+            from kazma_core.safety.card_notes import forget_shown
+
             _resume_cmd = build_resume_command(
                 pending,
                 approved=approved,
@@ -1665,6 +1690,9 @@ async def _handle_hitl_resume_here(
                 scope="task" if is_task_grant else "once",
                 reason=action,
                 interrupt_id=str((pending or {}).get("interrupt_id") or ""),
+                # The card this chat app showed lists every form, or it was
+                # refused above (_forget_card_refusal).
+                shown_forget=forget_shown(pending, str((pending or {}).get("card_lang") or "")),
             )
             if _resume_cmd is None:
                 await manager.send(OutboundMessage(

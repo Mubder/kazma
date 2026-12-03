@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from typing import Any
 
 from fastapi import Depends, Request, WebSocket
@@ -116,6 +117,53 @@ def _sampling_shown_here() -> bool:
     from kazma_core.spaces.tools import host_allowance
 
     return host_allowance().development
+
+
+#: The notes of a forget by text (``safety.card_notes``): both carry forms
+#: whose examples are rendered when the card is shown.
+_FORGET_NOTE_CODES = ("forget_mentions_forms", "forget_mentions_none")
+
+
+def _forget_examples_shown_to(item: dict[str, Any]) -> str | None:
+    """The space whose memory a forget card's examples are read from -- the
+    card's own (its gate row's), never the viewer's -- or None when this
+    viewer may not see them: once Spaces is enforced, the card's asker
+    alone (a forget card is answered by its asker,
+    ``spaces.approvals._own_memory``)."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    if spaces_enforced() and (not item.get("asker") or str(item.get("asker")) != str(bound_asker() or "")):
+        return None
+    return str(item.get("tenant_id") or "") or get_current_tenant_id()
+
+
+def _with_forget_examples(items: list[Any]) -> list[Any]:
+    """*items* with each forget-by-text note's examples read now
+    (``forget_by_text.render_examples``), in the card's own space and for
+    its asker alone: the card holds references only, so the approval record
+    and the checkpoint keep no memory's words. A note that cannot be read
+    keeps its forms and counts. Blocking (the memory database)."""
+    from kazma_core.memory.forget_by_text import render_examples
+
+    out: list[Any] = []
+    for item in items:
+        notes = item.get("card_notes") if isinstance(item, dict) else None
+        if not isinstance(notes, list) or not any(
+                isinstance(n, dict) and n.get("code") in _FORGET_NOTE_CODES for n in notes):
+            out.append(item)
+            continue
+        space = _forget_examples_shown_to(item)
+        shown = []
+        for note in notes:
+            if space is not None and isinstance(note, dict) and note.get("code") in _FORGET_NOTE_CODES:
+                try:
+                    note = {**note, "examples": render_examples(note, tenant_id=space)}
+                except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                    logger.warning("[HITL] a forget by text's examples could not be read", exc_info=True)
+            shown.append(note)
+        out.append({**item, "card_notes": shown})
+    return out
 
 
 def _is_own_bridge_gate(item: dict) -> bool:
@@ -936,6 +984,26 @@ def register_misc_routes(self: Any) -> None:
             if _not_yours:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
 
+            # A forget by text runs only from a surface that showed every form
+            # it forgets: the client sends back the fingerprints it rendered
+            # (``forget_fp``). The approvals panel shows no forms, and a client
+            # that sends none is refused here, before anything is claimed (the
+            # recall fixes' xhigh recheck).
+            from kazma_core.safety.card_notes import forget_not_shown
+
+            _shown_forget = body.get("forget_fp") if isinstance(body.get("forget_fp"), dict) else None
+            _forget_refused = forget_not_shown(_live_payload, _shown_forget) if approved else ""
+            if _forget_refused:
+                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s); "
+                               "nothing approved", thread_id)
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "error": _forget_refused,
+                         "reason": "forget_not_shown", "running": False, "hitl_state": "pending"},
+                        thread_id, _body_interrupt_id(body), state_hint="pending"),
+                    status_code=409,
+                )
+
             # An always-ask tool (X writes) takes a one-time approval only. A
             # "allow for this chat" (or YOLO) answer approved THIS call and
             # stored a grant that can never apply: live 2026-10-16 a click on
@@ -1085,6 +1153,7 @@ def register_misc_routes(self: Any) -> None:
                 reason=body.get("reason", ""),
                 approved_ids=body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 interrupt_id=_live_iid,
+                shown_forget=_shown_forget,
             )
             if resume_cmd is None:
                 # No gate-less fallback: a resume that names no interrupt is
@@ -1424,6 +1493,9 @@ def register_misc_routes(self: Any) -> None:
             from kazma_ui.hitl_answerers import answerable
 
             pending = await asyncio.to_thread(answerable, pending)
+            # A forget by text's examples, read now (its card holds
+            # references only: forget_by_text.render_examples).
+            pending = await asyncio.to_thread(_with_forget_examples, pending)
             pending = list(pending) + list(sampling)
             return _JSONResponse({"pending": pending, "count": len(pending)})
         except Exception:

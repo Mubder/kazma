@@ -836,6 +836,21 @@
             await this.loadPeople();
         },
 
+        // ── Gender: what a person's account records, set when they were
+        // added to a shared space and corrected here (admin only) ──
+        async setPersonGender(person, gender) {
+            try {
+                await window.kazmaSave('/api/people/' + encodeURIComponent(person.id) + '/gender',
+                    { method: 'PUT', body: { gender: gender || '' } });
+            } catch (e) {
+                showToast(this._peopleError(e && e.body), 'error');
+                await this.loadPeople();
+                return;
+            }
+            showToast(_t('settings.people_gender_saved', 'Saved.'), 'success');
+            await this.loadPeople();
+        },
+
         // ── Tools (Spaces S2-01): single tools per person ──
         personToolGroupLabel(key) {
             if (key === 'chat' || key === 'memory') {
@@ -998,6 +1013,8 @@
         spaceMembersLoaded: false,
         spaceMembersFailed: false,
         spaceAddChoice: {},
+        // A person's gender, said when they are added ("f", "m"; empty: not said).
+        spaceAddGender: {},
 
         async loadSpaceMembers() {
             const space = this._thisSpace();
@@ -1088,8 +1105,11 @@
             const chosen = this.spaceAddChoice[space.id] || '';
             if (!chosen) return;
             try {
+                // The gender is sent only when said: adding someone to a second
+                // space never takes back what was said for them.
+                const gender = this.spaceAddGender[space.id] || '';
                 const done = await this._memberRequest('/api/spaces/' + encodeURIComponent(space.id) + '/members',
-                    'POST', { account_id: chosen });
+                    'POST', gender ? { account_id: chosen, gender: gender } : { account_id: chosen });
                 if (!done.ok) {
                     showToast(this._peopleError(done.data), 'error');
                     return;
@@ -1098,6 +1118,7 @@
                 showToast(_t('settings.space_added', '{name} was added. They are told at their next page load.',
                     { name: _iso(person ? person.name : chosen) }), 'success');
                 this.spaceAddChoice[space.id] = '';
+                this.spaceAddGender[space.id] = '';
             } catch (e) {
                 showToast(this._peopleError(null), 'error');
                 return;

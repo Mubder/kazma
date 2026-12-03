@@ -374,6 +374,18 @@ def _grant_asked_tools(thread_id: str, payload: dict[str, Any], *, actor: str) -
     return granted
 
 
+def _acp_card_notes(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """A card's notes as ACP content blocks (``safety.card_notes``), and the
+    forget-by-text fingerprints they show (every chosen form fits, else
+    none: the approval is then refused)."""
+    from kazma_core.safety.card_notes import forget_shown, note_lines
+
+    lang = str(payload.get("card_lang") or "")
+    blocks = [{"type": "content", "content": {"type": "text", "text": line}}
+              for line in note_lines(payload.get("card_notes"), lang)]
+    return blocks, forget_shown(payload, lang)
+
+
 def map_permission_outcome(result: dict[str, Any] | None) -> dict[str, Any]:
     """Map ACP ``session/request_permission`` result → graph resume value."""
     raw = result or {}
@@ -715,6 +727,16 @@ async def _invoke_supervisor(
                 except Exception:
                     logger.warning("[ask] HITL decide failed — denying", exc_info=True)
                     decision = {"approved": False}
+            # A forget by text runs only if this surface showed every form it
+            # forgets (card_notes.forget_not_shown): the decision says what
+            # it showed, and an approval without it is a denial.
+            from kazma_core.safety.card_notes import forget_not_shown
+
+            refused = forget_not_shown(hitl_payload, decision.get("forget_shown")) if decision.get("approved") else ""
+            if refused:
+                logger.warning("[ask] a forget by text approved where its forms were not shown: denied")
+                _emit(on_event, {"event": "hitl_refused", "tool": hitl_payload.get("tool"), "message": refused})
+                decision = {"approved": False}
             if decision.get("always") and decision.get("approved"):
                 await asyncio.to_thread(
                     _grant_asked_tools, thread_id, hitl_payload, actor="cli-allow-always"
@@ -727,6 +749,7 @@ async def _invoke_supervisor(
                 reason="cli" if decision.get("approved") else "denied",
                 # The interrupt this decision answers (TT-02).
                 interrupt_id=str(hitl_payload.get("interrupt_id") or ""),
+                shown_forget=decision.get("forget_shown") if isinstance(decision.get("forget_shown"), dict) else None,
             )
             if payload is None:
                 # Stale HITL card — nothing pending to resume.
@@ -1150,6 +1173,12 @@ async def _acp_run_prompt(
                 "type": "content",
                 "content": {"type": "text", "text": jail},
             }]
+        # The card's notes, as every surface shows them: a forget by text
+        # lists every form it forgets (card_notes.forget_shown says whether
+        # they all fit; an approval of one not shown is refused below).
+        notes, shown = _acp_card_notes(payload)
+        if notes:
+            tool_call["content"] = [*(tool_call.get("content") or []), *notes]
         rpc.notify("session/update", {
             "sessionId": sid,
             "update": {"sessionUpdate": "tool_call", **tool_call},
@@ -1172,7 +1201,7 @@ async def _acp_run_prompt(
             "toolCall": tool_call,
             "options": options,
         })
-        return map_permission_outcome(result)
+        return {**map_permission_outcome(result), "forget_shown": shown}
 
     opts = AskOptions(
         prompt=prompt,

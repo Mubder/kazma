@@ -466,17 +466,27 @@ def register_memory_tools(registry: Any) -> None:
             logger.warning("[memory_invalidate] failed: %s", exc)
             return f"Error: memory_invalidate failed — {exc}"
 
-    def _forget_mentions(text: str) -> str:
+    def _forget_mentions(text: str, forms: list[str] | None = None) -> str:
         import sqlite3
 
-        from kazma_core.memory.forget import MENTION_MIN_CHARS, forget_mentions
+        from kazma_core.memory.forget import APPROVED_FORGET, forget_mentions, mention_too_short
         from kazma_core.safety.hitl import get_current_tenant_id
 
         needle = (text or "").strip()
-        if len(needle) < MENTION_MIN_CHARS:
-            raise RefusedBeforeEffect(f"Error: text must be at least {MENTION_MIN_CHARS} characters")
+        shortest = mention_too_short(needle)  # three letters or digits, folded, in either language
+        if shortest:
+            raise RefusedBeforeEffect(f"Error: text must have at least {shortest} letters")
+        # What the person approved: the fingerprint of the card they saw, set
+        # by the chat graph for this call alone (never a model argument). A
+        # call that reached here without a card showing what it forgets
+        # forgets nothing.
+        approved = APPROVED_FORGET.get()
+        if not approved:
+            raise RefusedBeforeEffect(
+                "Error: a forget by text runs only after its approval card, which shows every form it "
+                "forgets, is approved in the chat. Nothing was forgotten.")
         try:
-            result = forget_mentions(needle, tenant_id=get_current_tenant_id())
+            result = forget_mentions(needle, tenant_id=get_current_tenant_id(), forms=forms, approved=approved)
         except (sqlite3.Error, OSError) as exc:
             logger.warning("[memory_forget_mentions] failed: %s", exc, exc_info=True)
             return f"Error: memory_forget_mentions failed — {exc}"
@@ -1370,18 +1380,27 @@ def register_memory_tools(registry: Any) -> None:
     @registry.register(
         description=(
             "WRITE: Forget EVERY memory of a conversation, every fact (current, ended or "
-            "archived), weekly summary, entity and lesson that contains this text (any case, "
-            "Arabic spelling folded, at least 4 characters). Use when the user asks to forget "
-            "everything that mentions something (a codeword, a number, a name): memory_search "
-            "shows only the best few matches, so forgetting its hits one by one leaves the "
-            "rest. Each memory is forgotten as the Memory page's Forget does. 'About me' is "
-            "the user's own text: it is never changed, and the answer says when it holds the "
-            "text. Returns the ids forgotten."
+            "archived), weekly summary, entity and lesson that contains this text as whole "
+            "words (at least 3 letters). Use when the user asks to forget everything that "
+            "mentions something (a codeword, a number, a name): memory_search shows only the "
+            "best few matches, so forgetting its hits one by one leaves the rest. By default "
+            "only the exact form is forgotten: the word as the user wrote it. The approval "
+            "card lists every other form the memory holds, each with its count and an "
+            "example: with a prefix ('وعمر', 'لعمر', 'بسام'), with or without the article "
+            "('العمر', 'للعنود'), another spelling ('رحمه', 'Jose'), another case ('will'), "
+            "a capital that only starts a sentence (written '^Will'), joined to digits or a "
+            "handle ('Omar2', '@omar_99'), a name or id Kazma keeps (written '#omar_khaled'), "
+            "or the name in the other alphabet. 'forms' forgets exactly the forms the user "
+            "chose, written as the card writes them: call again with them when the user asks "
+            "for other forms. Each memory is forgotten as the Memory page's Forget does. "
+            "'About me' is the user's own text: it is never changed, and the answer says when "
+            "it holds the text. In a shared space someone who does not own it forgets only "
+            "their own messages and the facts about them. Returns the ids forgotten."
         ),
         category="memory",
     )
-    async def memory_forget_mentions(text: str) -> str:
-        return await asyncio.to_thread(_forget_mentions, text)
+    async def memory_forget_mentions(text: str, forms: list[str] | None = None) -> str:
+        return await asyncio.to_thread(_forget_mentions, text, forms)
     @registry.register(
         description=(
             "List memory entities with belief counts. "
