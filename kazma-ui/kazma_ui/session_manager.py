@@ -1761,16 +1761,22 @@ class _RewriteStoppedError(Exception):
     """The chat store closed, or the process began to stop, mid-rewrite."""
 
 
+class _UnreadableChatError(ValueError):
+    """A stored chat's messages hold a card's notes and do not decode."""
+
+
 def _rewritten_messages(messages: Any) -> str | None:
     """*messages* as stored with every card's notes as references, or None
-    when nothing in them changes (or they do not decode)."""
+    when nothing in them changes. :class:`_UnreadableChatError` when they do
+    not decode: they may keep a card's notes whole, and no write can say
+    otherwise (the recheck of 25b85517d: such a row was kept in silence)."""
     from kazma_core.db.pg_helpers import json_dumps
     from kazma_core.safety.card_notes import cards_for_storage
 
     try:
         held = json.loads(messages) if isinstance(messages, str) else messages
-    except (TypeError, ValueError):
-        return None
+    except (TypeError, ValueError) as exc:
+        raise _UnreadableChatError(str(type(exc).__name__)) from exc
     kept = cards_for_storage(held)
     return None if kept == held else json_dumps(kept)
 
@@ -1870,8 +1876,11 @@ def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, 
 
     Returns ``("done", counts)`` (counts ``{}`` when nothing was left),
     ``("stopped", counts)`` when the store closed or the process began to
-    stop (said; the next start goes on), or ``("failed", counts)`` when the
-    store refused (a WARNING with the error; no mark)."""
+    stop (said; the next start goes on), ``("failed", counts)`` when the
+    store refused (a WARNING with the error; no mark), or
+    ``("unreadable", counts)`` when a chat's messages hold a card's notes
+    and do not decode: each a WARNING, ``counts["unreadable"]`` of them, and
+    no mark -- every start reads them again, and alerts them."""
     from kazma_core.db.pg_helpers import store_errors
     from kazma_core.shutdown import is_shutting_down
 
@@ -1890,11 +1899,22 @@ def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, 
             for key, messages in rows:
                 after = key
                 counts["read"] += 1
-                new = _rewritten_messages(messages)
+                try:
+                    new = _rewritten_messages(messages)
+                except _UnreadableChatError:
+                    counts["unreadable"] = counts.get("unreadable", 0) + 1
+                    logger.warning("[SessionManager] a stored chat (%r) holds approval cards' notes and does "
+                                   "not read as JSON: its notes may be whole, and it is not rewritten", key)
+                    continue
                 if new is not None:
                     changes.append((key, messages, new))
             if changes:
                 counts["rewritten"] += store.write(changes)
+        if counts.get("unreadable"):
+            logger.warning("[SessionManager] %d stored chats could not be read to rewrite their cards' notes "
+                           "(%d of %d rewritten): the store is not marked, and the next start reads them again",
+                           counts["unreadable"], counts["rewritten"], counts["read"])
+            return "unreadable", counts
         store.mark(counts)
     except _RewriteStoppedError:
         logger.info("[SessionManager] storing the chats' cards' notes as references stopped: the store is "
@@ -1957,16 +1977,21 @@ def _retire_old_mark() -> None:
                        exc_info=True)
 
 
-def _say_card_notes_keep_failing() -> None:
-    """The alert after the start's last try failed (section 33)."""
+def _say_card_notes_keep_failing(unreadable: int = 0) -> None:
+    """The alert after the start's last try failed, or found chats it cannot
+    read (*unreadable*; section 33)."""
     from kazma_core.observability.ops_alerts import alert
 
+    if unreadable:
+        why = (f"{unreadable} stored chats hold approval cards' notes and do not read as JSON (the log names "
+               "each), so they cannot be rewritten.")
+    else:
+        why = f"{_CARD_NOTES_TRIES} tries at this start failed (the log has each error)."
     alert(
         "chat.card_notes_unrewritten",
         "Stored chats still keep approval cards' notes whole: rewriting them failed.",
-        f"{_CARD_NOTES_TRIES} tries at this start failed (the log has each error). A forget's forms and a "
-        "repository's settings stay in those chats' stored text, which the past-chat search reads, until "
-        "a start rewrites them.",
+        why + " A forget's forms and a repository's settings stay in those chats' stored text, which the "
+        "past-chat search reads, until a start rewrites them.",
         severity="warn",
     )
 
@@ -1978,7 +2003,8 @@ async def store_card_notes_at_start() -> None:
 
     A database that is away (a read-only start, section 44) is a WARNING and
     no try: the next start runs it. A try the store refuses is tried again,
-    :data:`_CARD_NOTES_TRIES` in all, and then an alert says so. A stop
+    :data:`_CARD_NOTES_TRIES` in all, and then an alert says so. Chats it
+    cannot read are alerted at once: another try reads the same. A stop
     ends it, said, with no alert."""
     from kazma_core.db.availability import is_away
     from kazma_core.shutdown import sleep_or_shutdown
@@ -1988,7 +2014,10 @@ async def store_card_notes_at_start() -> None:
             logger.warning("[SessionManager] the database is away: the stored chats' approval cards are "
                            "rewritten to note references at the next start")
             return
-        status, _counts = await asyncio.to_thread(_store_card_notes_now)
+        status, counts = await asyncio.to_thread(_store_card_notes_now)
+        if status == "unreadable":
+            await asyncio.to_thread(_say_card_notes_keep_failing, counts.get("unreadable", 0))
+            return
         if status != "failed":
             return
         if attempt < _CARD_NOTES_TRIES and await sleep_or_shutdown(_CARD_NOTES_RETRY_S):

@@ -30,7 +30,11 @@ Notes (2026-11-11):
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "forget_fingerprints",
            "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note", "note_lines"]
@@ -286,10 +290,15 @@ CHAT_NOTES_AS_REFERENCES_KEY = "system.chat_store.card_notes_as_references"
 RETIRED_CHAT_NOTES_MARK = "chat_card_notes.v1"
 
 
-def chat_rows_as_references(value: Any) -> Any:
+def chat_rows_as_references(value: Any, *, unread: Callable[[], None] | None = None) -> Any:
     """A stored chat's messages or spooled save (JSON text, or decoded) with
     every card's notes as references; *value* itself when nothing in it
-    changes or it does not decode. What an importer of chat rows writes."""
+    changes or it does not decode. What an importer of chat rows writes.
+
+    Text that holds a card's notes and does not decode is kept as it is,
+    and said: a WARNING, and *unread* is called, so the importer can leave
+    the store's mark for the start's rewrite to read it again and alert
+    (the recheck of 25b85517d: it was kept in silence)."""
     import json
 
     if not isinstance(value, str) or '"card_notes"' not in value:
@@ -297,6 +306,10 @@ def chat_rows_as_references(value: Any) -> Any:
     try:
         held = json.loads(value)
     except ValueError:
+        logger.warning("A chat row brought in holds approval cards' notes and does not read as JSON "
+                       "(%d characters): it is kept as it is, its notes possibly whole", len(value))
+        if unread is not None:
+            unread()
         return value
     kept = cards_for_storage(held)
     return value if kept == held else json.dumps(kept, ensure_ascii=False)

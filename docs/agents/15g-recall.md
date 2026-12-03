@@ -530,10 +530,20 @@ four injected were noise.
         A word only the preamble says ("administrator") is no match, and
         no excerpt lands there. An excerpt with nothing left is empty
         (2026-12-03, the recheck of aa691b366).
-      - The cut fits its limit whatever its label (`_fitted`): the room
-        narrows to the stretch, then the lead-in goes. A line that keeps
-        its opening is shown alone when the stretch and its label do not
-        fit beside it.
+      - A cut is never longer than its limit, whatever its labels
+        (`_fitted`, `clip`; 2026-12-03, the recheck of 25b85517d: lines
+        stayed over by up to a label's length, and the plain clip by the
+        closing "…»]"). The room narrows to the stretch, then the lead-in
+        goes. Then the stretch is chosen again, in the room less what it
+        overshot. When no stretch holding a word fits beside its labels,
+        the line is the text's clip from its start. A clip ending inside a
+        quotation is drawn in (`_within`). A line that keeps its opening is
+        shown alone when the stretch and its label do not fit beside it.
+        Gate (`tests/test_memory_quotation_cut.py`): drawn turns in EN and
+        AR quoting two pages from a host of 5 to 80 characters, a stretch
+        spanning both, limits 20 to 500. Every cut, at a passage and
+        clipped, is at most its limit with each quotation whole. Controls
+        plant 25b85517d's fit and an undrawn clip.
 - **A line says who said it, by where its turn came from** (2026-12-02,
   finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
   one-sided turn was shown bare, so a member's message Kazma did not answer

@@ -246,12 +246,38 @@ has decided otherwise, and every path that rebuilds memory must respect it.
         `tests/test_chat_card_notes_rewrite.py`, with a control):
         - `scripts/migrate_sqlite_to_postgres.py` clears the Postgres row
           unless the file's `user_version` says its notes are references.
+          It is cleared first, in the chats' own transaction: cleared after
+          their commit, a stop in between left whole notes under the mark
+          (the recheck of 25b85517d; the statements' order is tested).
         - A space brought in stores each chat's and spooled save's notes as
           references (`space_move._ON_ARRIVAL`, `chat_rows_as_references`).
+        - The gate reads the SQLite chat table and the spool too
+          (`sessions`, `spool`; the recheck of 25b85517d). The spool is
+          given a chat as stored. The chat apps' routing table, also named
+          `sessions`, holds no messages.
+      - A chat that holds a card's notes and does not read as JSON was kept
+        in silence (the recheck of 25b85517d). The rewrite now says each
+        one (a WARNING), counts it, and leaves the store unmarked, so every
+        start reads it again; the start alerts it at once
+        ("chat.card_notes_unrewritten", no retry: another try reads the
+        same). A space import that brings one in says it and clears the
+        chat file's `user_version` in the same transaction.
       - A forget never reaches a data fence's own wording: the preamble
         says "colleague" and "administrator", and a forget of "colleague"
         reached every turn that pasted a page (`mention_match`, through
         `prompt_fence.without_fence_wording`).
+        - Only Kazma's exact layout is a fence (`prompt_fence.fence_spans`):
+          the opening line, one of the preambles and the BEGIN line,
+          through the END line and closing tag. A tag a person typed, or
+          an answer quoting one, read loosely as a fence and hid every word
+          after it from a forget (the recheck of 25b85517d's High). A fence
+          cut off at the end of a read counts only inside its own wording,
+          or past its BEGIN line.
+        - Blanked wording keeps its line breaks: the first word after a
+          BEGIN line still starts a line, so a form keeps its kind.
+        - Gates (`tests/test_memory_excerpt_quotation.py`): typed and
+          quoted tags in EN and AR, and a property over drawn tag-like text
+          (the person's words around it are always found).
     The frame sent live carries the notes whole: a card shows its notes now,
     never only after a second request (section 7; the recheck's Medium). A
     card that holds references -- a reload, a replay, a recovered card --

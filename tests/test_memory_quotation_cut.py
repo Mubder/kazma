@@ -259,15 +259,17 @@ def test_every_cut_keeps_every_quotation_whole():
 
 
 def test_control_a_cut_that_ignores_the_quotations_is_found(monkeypatch):
-    """The cut before this fix, planted: the gate finds broken quotations."""
+    """The cut before this fix, planted where every cut goes through
+    (``_cut_span``; ``_cut`` is its text): the gate finds broken
+    quotations."""
     from kazma_core.memory import episode_text
 
     def naive(text, start, stop, *, before="…", after="…", more=False):
         start, stop = max(0, start), min(len(text), stop)
         return ((before if start > 0 else "") + text[start:stop].strip()
-                + (after if stop < len(text) or more else ""))
+                + (after if stop < len(text) or more else "")), start, stop
 
-    monkeypatch.setattr(episode_text, "_cut", naive)
+    monkeypatch.setattr(episode_text, "_cut_span", naive)
     assert _broken_cuts(300, seed=2026_12_03)
 
 
@@ -283,6 +285,105 @@ def test_control_an_excerpt_that_ignores_the_fences_is_found(monkeypatch):
 
     monkeypatch.setattr(outside_source, "quoted_excerpt", naive)
     assert _broken_cuts(300, seed=2026_12_03)
+
+
+# -- the property: every cut fits its limit ----------------------------------
+
+#: A word in each of two quotations, and the person's words between them: a
+#: stretch of the question's words spanning both.
+_MARKS = {"en": ("zorblax", "quindle"), "ar": ("زوربلاكس", "كويندل")}
+
+
+def _fit_turn(rng: random.Random, lang: str) -> tuple[str, frozenset[str]]:
+    """A turn, as a display shows it (quoted, flattened), that quotes two
+    pages from one host of 5 to 80 characters, one of the question's words
+    near the end of the first and one near the start of the second; and the
+    question's words: either mark, both, the person's, or none."""
+    from kazma_core.memory.outside_source import quote_outside
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    words, page = (_WORDS_EN, _PAGE_EN) if lang == "en" else (_WORDS_AR, _PAGE_AR)
+    first, second = _MARKS[lang]
+    host = "a" * rng.randint(1, 76) + ".com"
+
+    def said(n: int, vocabulary: tuple[str, ...]) -> str:
+        return " ".join(rng.choice(vocabulary) for _ in range(n))
+
+    parts = [said(rng.randint(0, 30), words),
+             format_untrusted_block(f"{said(rng.randint(0, 80), page)} {first} {said(rng.randint(0, 3), page)}",
+                                    source=f"web:https://{host}/a"),
+             said(rng.randint(0, 4), words),
+             format_untrusted_block(f"{said(rng.randint(0, 3), page)} {second} {said(rng.randint(0, 80), page)}",
+                                    source=f"web:https://{host}/b"),
+             said(rng.randint(0, 20), words)]
+    text = " ".join(quote_outside(" ".join(parts)).split())
+    terms = rng.choice([{first}, {second}, {first, second}, set(rng.sample(words, 2)), set()])
+    return text, frozenset(terms)
+
+
+def _over_limit(lang: str, draws: int, seed: int) -> list[str]:
+    """Each cut of a drawn turn longer than its limit, or with a quotation
+    broken: around the question's words, at a passage, and the plain clip,
+    at limits from 20 to 500."""
+    from kazma_core.memory.episode_text import _focus, clip
+
+    rng = random.Random(seed)
+    found = []
+    for _ in range(draws):
+        text, terms = _fit_turn(rng, lang)
+        limit = rng.randint(20, 500)
+        at = rng.randrange(len(text))
+        beyond = rng.choice((0, 0, 500))
+        cuts = {"around its words": _focus(text, limit, terms, beyond)[0],
+                "at a passage": _focus(text, limit, terms, beyond, anchor=(at, at + rng.randint(5, 300)))[0],
+                "clipped": clip(text, limit)}
+        for how, shown in cuts.items():
+            if len(shown) > limit or _quotations_broken(shown):
+                found.append(f"{how}, limit {limit}, {len(shown)}: {shown[:120]!r}")
+    return found
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_every_cut_fits_its_limit_whatever_its_labels(lang):
+    """A cut that re-opens or closes a quotation was longer than its limit:
+    a stretch whose label alone took the room stayed over by up to a
+    label's length, and the plain clip by the closing "…»]" (the recheck of
+    25b85517d). Over hosts of 5 to 80 characters, limits of 20 to 500 and a
+    stretch spanning two quotations, every cut is at most its limit, each
+    quotation whole."""
+    assert _over_limit(lang, 400, seed=2026_12_04) == []
+
+
+@pytest.mark.parametrize("planted", ["a clip not drawn in", "25b85517d's fit"])
+def test_control_a_cut_kept_over_its_limit_is_found(monkeypatch, planted):
+    """25b85517d's cuts, planted: the clip kept as it is, or the fit that
+    stops at the stretch however long its labels."""
+    from kazma_core.memory import episode_text as et
+
+    def as_cut(text, stop, limit, **how):
+        return et._cut_span(text, 0, stop, **how)
+
+    def old_fit(text, best_at, best_end, room, lead_in, limit, *, floor=0, before="…", more=False, spans=()):
+        start, stop = et._window(text, best_at, best_end, room, lead_in, floor)
+        shown, start, stop = et._cut_span(text, start, stop, before=before, more=more)
+        stretch = best_end - best_at
+        for _ in range(16):
+            over = len(shown) - limit
+            if over <= 0 or (room <= stretch and lead_in == 0):
+                break
+            room, lead_in = max(stretch, room - over), max(0, lead_in - over)
+            lead_in = 0 if room == stretch else lead_in
+            start, stop = et._window(text, best_at, best_end, room, lead_in, floor)
+            shown, start, stop = et._cut_span(text, start, stop, before=before, more=more)
+        return shown, start, stop
+
+    if planted == "a clip not drawn in":
+        monkeypatch.setattr(et, "_within", as_cut)
+    else:
+        monkeypatch.setattr(et, "_fitted", old_fit)
+    found = _over_limit("en", 400, seed=2026_12_04)
+    kind = ("clipped",) if planted == "a clip not drawn in" else ("around its words", "at a passage")
+    assert any(row.startswith(kind) for row in found), found[:3]
 
 
 # -- the gate: no cut is written outside the one cut -------------------------

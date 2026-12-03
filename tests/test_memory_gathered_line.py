@@ -570,6 +570,20 @@ PAIRED_READINGS = (
     ("في كل رحلاتي، أي فندق قعدت فيه أكثر أيام؟", "In all my trips, which hotel did I stay at the most days?",
      False),
     ("كيف كان شعوري بشكل عام عن ساعات شغلي؟", "How did I feel overall about my hours at work?", False),
+    ("كم دفعت أمس وكم كتاب اشتريت؟", "How much did I pay yesterday, and how many books did I buy?", True),
+    ("كم صرفت امس وكم كتاب شريت؟", "How much did I spend yesterday and how many books did I get?", True),
+    ("كم السعر الحين وكم حبة باقي؟", "What's the price now, and how many are left?", True),
+    ("كم بالضبط دفعت وكم كتاب اشتريت؟", "How much exactly did I pay, and how many books did I buy?", True),
+    ("كم بالضبط؟", "How much exactly?", False), ("كم بالتحديد؟", "How much precisely?", False),
+    ("كم بالتقريب؟", "Roughly how much?", False), ("كم بالريال؟", "How much in riyals?", False),
+    ("كم بالدرهم؟", "How much in dirhams?", False), ("كم بالدولار دفعت؟", "How much did I pay in dollars?", False),
+    ("كم بالدينار كلفت الرحلة؟", "How much did the trip cost in dinars?", False),
+    ("كم بالمية خصم؟", "What percent off was it?", False), ("كم بالمئة؟", "What percentage?", False),
+    ("كم صرفت هالسنة بالمجموع؟", "How much did I spend in all this year?", True),
+    ("كم صرفت في كل رحلاتي بالمجموع؟", "How much did I spend in all of my trips?", True),
+    ("إجمالاً كم صرفت؟", "How much overall did I spend?", True),
+    ("كم صرفت على الكتب إجمالاً؟", "How much did I spend, overall, on books?", True),
+    ("كم ساعة أخذت تماريني هالشهر بالمجموع؟", "How long did my workouts take overall this month?", True),
     ("شنو الوزن الكلي للعلف اللي شريته؟", "What is the total weight of the feed I bought?", True),
     ("وكم مرة رحت؟", "And how many times did I go?", True),
     ("وكم كتاب قريت؟", "And how many books did I read?", True),
@@ -602,6 +616,18 @@ def test_arabic_and_english_read_a_count_alike(arabic, english, count):
 #: one side fails a row (aa691b366 kept "total" for money alone: "How long
 #: did I practice piano total this week?" read as no count while its Arabic
 #: twin counted; the recheck's Medium).
+def _total_words() -> tuple[str, ...]:
+    """The words a total is asked with, read from the module's patterns
+    (each alternative's leading words): a new one is asked here too."""
+    from kazma_core.memory.question_shape import _BARE_TOTAL_EN, _COUNT_EN, _TOTAL_EN
+
+    words = {re.match(r"[a-z ]+", alt).group().strip() for source, wrap in ((_TOTAL_EN.pattern, _TOTAL_WRAP),
+                                                                          (_BARE_TOTAL_EN.pattern, _TOTAL_WRAP))
+             for alt in _alternatives(source, wrap)}
+    words |= {alt.removesuffix("\\b") for alt in _alternatives(_COUNT_EN.pattern, _EN_WRAP) if alt == "in total\\b"}
+    return tuple(sorted(words))
+
+
 TOTAL_WORDS = ("total", "in total", "altogether", "overall", "in all", "combined")
 AMOUNT_KINDS = ("money", "time", "distance")
 TOTAL_CONTEXTS: dict[tuple[str, str], tuple[str, str]] = {
@@ -653,7 +679,128 @@ def _contexts_unpaired(contexts: dict[tuple[str, str], tuple[str, str]],
 
 
 def test_every_total_word_counts_in_every_kind_of_amount_in_both_languages():
+    assert set(_total_words()) == set(TOTAL_WORDS), "a total word with no rows: add its cells"
     assert _contexts_unpaired(TOTAL_CONTEXTS, NOT_TOTALS) == []
+
+
+#: Each kind of amount, as an English question that asks it, and its Arabic
+#: twin (the twin counts by its own word, "بالمجموع").
+AMOUNT_QUESTIONS = {
+    "money": (("How much", "did I spend on books"), "كم صرفت على الكتب بالمجموع؟"),
+    "time": (("How long", "did I train this month"), "كم ساعة تدربت هالشهر بالمجموع؟"),
+    "distance": (("How far", "did I run in March"), "كم كيلو ركضت في مارس بالمجموع؟"),
+}
+#: Where a total word stands in the question.
+POSITIONS = {
+    "start": lambda w, ask, rest: f"{w.capitalize()}, {ask.lower()} {rest}?",
+    "middle": lambda w, ask, rest: f"{ask} {w} {rest}?",
+    "end": lambda w, ask, rest: f"{ask} {rest} {w}?",
+    "after a comma": lambda w, ask, rest: f"{ask} {rest}, {w}?",
+}
+
+
+def _positions_unread() -> list[str]:
+    """Each total word (read from the patterns), in each kind of amount, at
+    each place in an English question, with its Arabic twin: both count."""
+    from kazma_core.memory.question_shape import asks_how_many
+
+    problems = []
+    for word in _total_words():
+        for kind, ((ask, rest), arabic) in AMOUNT_QUESTIONS.items():
+            for where, said in POSITIONS.items():
+                english = said(word, ask, rest)
+                problems += [f"{(word, kind, where)}: {q!r} reads as no count" for q in (english, arabic)
+                             if not asks_how_many(q)]
+    return problems
+
+
+def test_a_total_word_counts_wherever_it_stands_in_an_amount_question():
+    """"How much did I spend in all this year?", "How much overall did I
+    spend?": a total word counted only at the end or before a closed list
+    of words, and the Arabic twins counted (the recheck of 25b85517d)."""
+    assert _positions_unread() == []
+
+
+def test_control_a_total_word_read_in_its_places_alone_is_found(monkeypatch):
+    """25b85517d's English, planted: no word counts but in its own places."""
+    import re as re_mod
+
+    from kazma_core.memory import question_shape
+
+    monkeypatch.setattr(question_shape, "_ASKS_AMOUNT_EN", re_mod.compile(r"(?!x)x"))
+    found = _positions_unread()
+    assert "('overall', 'money', 'middle'): 'How much overall did I spend on books?' reads as no count" in found
+
+
+# -- the gate: "كم", read from the test's own words, at every place ----------
+
+#: Nouns "كم" counts, each with what follows it (none ends in "ت": "كم
+#: جاكيت؟" alone is read as a verb, a known limit; with a verb after it, it
+#: counts: the paired rows).
+AR_NOUNS = (("كتاب", "قريت"), ("حفلة", "حضرت"), ("مطعم", "جربت"), ("بالون", "اشتريت"), ("مرة", "رحت النادي"),
+            ("رحلة", "سويت"), ("فيلم", "شفت"), ("ساعة", "نمت"), ("بالطو", "عندي"))
+#: What "كم" asks the amount of: a measure, money, a duration.
+AR_AMOUNTS = (("السعر", "الحين"), ("عمرك", ""), ("راتبي", ""), ("تكلفته", ""), ("المسافة", "للمطار"),
+              ("مدة", "الرحلة"), ("الفاتورة", ""), ("إيجار", "الشقة"))
+#: Verbs "كم" asks how much by.
+AR_VERBS = (("صرفت", "على الهدايا"), ("دفعت", "للمطعم"), ("أصرف", "بالشهر"), ("يطلع", "علي"), ("كلفتني", "الرحلة"),
+            ("دفعتها", "كاش"))
+#: A rate: "بال" and a unit, money or a share.
+AR_UNITS = ("بالشهر", "بالساعة", "باليوم", "بالريال", "بالدرهم", "بالدولار", "بالدينار", "بالمية", "بالمئة",
+            "بالكيلو")
+#: Adverbs read through to the word after them.
+AR_ADVERBS = ("بالضبط", "بالتحديد", "بالتقريب", "تقريباً", "تحديداً")
+#: Where the "كم" clause stands.
+AR_PLACES = {
+    "start": lambda clause: f"{clause}؟",
+    "middle": lambda clause: f"قلي بصراحة {clause}؟",
+    "end": lambda clause: f"سؤال أخير: {clause}؟",
+    "second clause": lambda clause: f"كم دفعت أمس و{clause}؟",
+}
+
+
+def _kam_unread() -> list[str]:
+    from kazma_core.memory.question_shape import asks_how_many
+
+    rows = []
+    for noun, after in AR_NOUNS:
+        rows += [(f"كم {noun} {after}", True), (f"كم {AR_ADVERBS[0]} {noun} {after}", True)]
+        rows += [(f"كم {adverb} {noun} {after}", True) for adverb in AR_ADVERBS[1:]]
+    for word, after in AR_AMOUNTS + AR_VERBS:
+        rows += [(f"كم {word} {after}".strip(), False), (f"كم {AR_ADVERBS[0]} {word} {after}".strip(), False)]
+    rows += [(f"كم {unit}", False) for unit in AR_UNITS]
+    rows += [(f"كم {unit} دفعت", False) for unit in AR_UNITS]
+    rows += [(f"كم {adverb}", False) for adverb in AR_ADVERBS]
+    problems = []
+    for clause, counts in rows:
+        for where, said in AR_PLACES.items():
+            question = said(clause)
+            if asks_how_many(question) != counts:
+                problems.append(f"{where}: {question!r} reads as {'no ' if counts else ''}count")
+    return problems
+
+
+def test_kam_reads_each_clause_by_what_follows_it_at_every_place():
+    """One reading of "كم" (the recheck of 25b85517d: three rounds of
+    patterns broke readings that worked): each clause by its first word,
+    adverbs read through, at the start, mid-question, at the end and as a
+    second clause, from words this test owns."""
+    assert _kam_unread() == []
+
+
+@pytest.mark.parametrize("planted", ["first clause only", "no money units", "no adverbs"])
+def test_control_a_reading_that_loses_a_clause_a_unit_or_an_adverb_is_found(monkeypatch, planted):
+    from kazma_core.memory import question_shape
+
+    if planted == "first clause only":
+        real = question_shape._kam_clauses
+        monkeypatch.setattr(question_shape, "_kam_clauses", lambda folded: real(folded)[:1])
+    elif planted == "no money units":
+        monkeypatch.setattr(question_shape, "_KAM_RATE_UNITS",
+                            question_shape._KAM_RATE_UNITS - {"ريال", "درهم", "دولار", "دينار", "ميه"})
+    else:
+        monkeypatch.setattr(question_shape, "_KAM_SEE_THROUGH", frozenset())
+    assert _kam_unread()
 
 
 def test_control_a_kind_of_amount_lost_on_one_side_is_found(monkeypatch):
@@ -663,6 +810,7 @@ def test_control_a_kind_of_amount_lost_on_one_side_is_found(monkeypatch):
 
     from kazma_core.memory import question_shape
 
+    monkeypatch.setattr(question_shape, "_ASKS_AMOUNT_EN", re_mod.compile(r"(?!x)x"))
     monkeypatch.setattr(question_shape, "_BARE_TOTAL_EN", re_mod.compile(r"\b(?:total\b)", re_mod.IGNORECASE))
     monkeypatch.setattr(question_shape, "_AMOUNT_EN", re_mod.compile(r"\b(?:how much|how many|spen[dt]|cost)\b",
                                                                      re_mod.IGNORECASE))
@@ -681,10 +829,11 @@ KAM_COUNTS = ("كم بالون اشتريت للحفلة؟", "كم بالطو ع
 
 
 def _kam_positive_problems() -> list[str]:
-    from kazma_core.memory.question_shape import _KAM_RATE_UNITS, _KAM_SEE_THROUGH, asks_how_many
+    from kazma_core.memory.question_shape import asks_how_many
 
+    _KAM_RATE_UNITS = frozenset(unit.removeprefix("بال") for unit in AR_UNITS)
     problems = [f"{said!r} reads as no count" for said in KAM_COUNTS if not asks_how_many(said)]
-    for adverb in sorted(_KAM_SEE_THROUGH):
+    for adverb in AR_ADVERBS:
         problems += [f"{said!r} reads as no count" for said in (f"كم {adverb} كتاب قريت هالسنة؟",
                                                                  f"كم {adverb} مره رحت الجيم؟")
                      if not asks_how_many(said)]

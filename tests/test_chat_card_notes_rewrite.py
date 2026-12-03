@@ -301,7 +301,8 @@ def test_the_chat_store_is_built_once(monkeypatch):
 
 
 class _Recorded:
-    """A Postgres pool that keeps every statement it is given."""
+    """A Postgres pool that keeps every statement it is given, and each
+    commit as ``("COMMIT", ())``."""
 
     def __init__(self) -> None:
         self.statements: list[tuple[str, tuple]] = []
@@ -321,7 +322,7 @@ class _Recorded:
                 yield _Cursor()
 
             def commit(self):
-                pass
+                recorded.statements.append(("COMMIT", ()))
 
         @contextlib.contextmanager
         def held():
@@ -356,6 +357,112 @@ def test_the_sqlite_to_postgres_migration_clears_the_mark_for_whole_notes(world,
     assert deletes == ([(sm.CARD_NOTES_KEY,)] if cleared else [])
 
 
+#: A forget's form, as a chat's card kept it whole, in each language.
+_FORMS = {"en": "Omar0", "ar": "عمر0"}
+
+
+def _whole_in(lang: str) -> str:
+    card = {"type": "hitl_approval", "tool": "memory_forget_mentions",
+            "card_notes": [{"code": "forget_mentions_forms", "forms": [{"form": _FORMS[lang], "chosen": True}],
+                            "call": "c1", "fp": "f1"}]}
+    asked = "forget Omar" if lang == "en" else "انس عمر"
+    return json.dumps([{"role": "user", "content": asked},
+                       {"role": "assistant", "parts": [{"type": "hitl", "payload": card}]}], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_migration_drops_the_mark_in_the_chats_own_transaction(world, lang):
+    """The mark was deleted after the chats' commit, in a transaction of
+    its own: a stop in between left chats with whole notes under a mark
+    that says none is left (the recheck of 25b85517d). It goes first, and
+    one commit holds both."""
+    world.manager.put(ChatSession(session_id="a1", messages=[]))
+    with world.manager._lock, world.manager._conn:
+        world.manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = 'a1'", (_whole_in(lang),))
+        world.manager._conn.execute("PRAGMA user_version = 0")
+    world.manager.close()
+    pool = _Recorded()
+    assert _migration().copy_chats(world.path, pool) == 1
+    assert [sql.split()[0] for sql, _p in pool.statements] == ["DELETE", "INSERT", "COMMIT"]
+    assert _FORMS[lang] in pool.statements[1][1][2]  # the chat as the file holds it: the start rewrites it
+
+
+#: A chat's stored messages that hold a card's notes and do not read: cut
+#: off mid-write, in each language.
+def _unreadable(lang: str) -> str:
+    return _whole_in(lang)[:-12]
+
+
+def _store_unreadable(manager: SessionManager, lang: str) -> None:
+    manager.put(ChatSession(session_id="bad", messages=[]))
+    with manager._lock, manager._conn:
+        manager._conn.execute("UPDATE sessions SET messages = ? WHERE session_id = 'bad'", (_unreadable(lang),))
+        manager._conn.execute("PRAGMA user_version = 0")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("broken", [True, False], ids=["unreadable", "control"])
+def test_a_stored_chat_that_does_not_read_is_said_and_leaves_no_mark(world, caplog, lang, broken):
+    """A chat whose messages hold a card's notes and do not decode was kept
+    in silence, and the store marked as rewritten (the recheck of
+    25b85517d): its notes may be whole. Each is a WARNING and counted; the
+    others are rewritten; no mark, so the next start reads it again."""
+    _stored_whole(world.manager, "a1")
+    if broken:
+        _store_unreadable(world.manager, lang)
+    with caplog.at_level("WARNING", logger="kazma_ui.session_manager"):
+        status, counts = world.manager.store_card_notes_as_references()
+    assert not _has_whole(_rows(world.path)["a1"])
+    said = [r for r in caplog.records if "does not read as JSON" in r.getMessage() and r.levelname == "WARNING"]
+    if broken:
+        assert (status, counts.get("unreadable"), _version(world.path)) == ("unreadable", 1, 0)
+        assert len(said) == 1 and _rows(world.path)["bad"] == _unreadable(lang)
+    else:
+        assert (status, said, _version(world.path)) == ("done", [], sm.CARD_NOTES_VERSION)
+
+
+def test_chats_that_do_not_read_are_alerted_at_once(monkeypatch):
+    """Another try reads the same chats: the alert is sent at once, and
+    says why."""
+    tries: list[int] = []
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("kazma_core.db.availability.is_away", lambda: False)
+    monkeypatch.setattr(sm, "_store_card_notes_now", lambda: tries.append(1) or ("unreadable", {"unreadable": 2}))
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert",
+                        lambda key, title, body, **k: sent.append((key, body)) or True)
+    asyncio.run(sm.store_card_notes_at_start())
+    assert len(tries) == 1 and len(sent) == 1
+    assert sent[0][0] == "chat.card_notes_unrewritten" and "2 stored chats" in sent[0][1]
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("broken", [True, False], ids=["unreadable", "control"])
+def test_a_chat_brought_in_that_does_not_read_clears_the_files_mark(tmp_path, caplog, lang, broken):
+    """A space import kept such a row in silence, in a file whose mark says
+    its notes are references (the recheck of 25b85517d): a WARNING, and
+    the file loses its mark in the same transaction, so the start's
+    rewrite reads it again and alerts it. A row that reads keeps the mark
+    (the control)."""
+    from kazma_core.spaces import space_move
+
+    (tmp_path / "space").mkdir()
+    path = tmp_path / "space" / "chat_sessions.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, messages TEXT)")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+    held = _unreadable(lang) if broken else _whole_in(lang)
+    target = SimpleNamespace(store="chat_sessions.db", table="sessions", path=path, virtual=False, renumbered="")
+    bundle = SimpleNamespace(space="s1", lines=lambda store, table: [{"session_id": "a1", "messages": held}])
+    people = SimpleNamespace(swap=lambda key, value: value)
+    with caplog.at_level("WARNING", logger="kazma_core.safety.card_notes"):
+        assert space_move._write_rows(bundle, {("chat_sessions.db", "sessions"): target}, people, {}, 0) == 1
+    said = [r for r in caplog.records if "does not read as JSON" in r.getMessage()]
+    assert (_version(path), len(said)) == ((0, 1) if broken else (1, 0))
+    assert broken or not _has_whole(_rows(path)["a1"])
+
+
 @pytest.mark.parametrize(("store", "table", "column"), [("chat_sessions.db", "sessions", "messages"),
                                                        ("chat_sessions_spool.db", "spool", "payload")])
 def test_a_space_brought_in_keeps_its_cards_notes_as_references(store, table, column):
@@ -372,11 +479,22 @@ def test_a_space_brought_in_keeps_its_cards_notes_as_references(store, table, co
 #: notes it writes stay references, or the store's mark stays honest.
 CHAT_ROW_WRITERS = {
     "kazma-ui/kazma_ui/session_manager.py": "the chat store: every write stores references (_upsert_db)",
+    "kazma-ui/kazma_ui/session_spool.py": "the spool: SessionManager._spool_session hands it a chat as stored "
+                                          "(cards_for_storage: references)",
+    "kazma-gateway/kazma_gateway/stores/sqlite.py": "the chat apps' routing table (sessions.db: a thread's "
+                                                    "platform ids), no messages or cards",
     "scripts/migrate_sqlite_to_postgres.py": "copy_chats clears the database's mark unless the file's "
                                              "user_version says its notes are references",
     "scripts/postgres_upgrade_drill.py": "a drill's own chats, titles only, in a throwaway database",
 }
-_CHAT_ROW_WRITE = re.compile(r"(?:INSERT\s+INTO|COPY|UPDATE)\s+kazma_chat_sessions\b", re.IGNORECASE)
+#: A statement writing chat rows: the Postgres table, and the SQLite chat
+#: file's ``sessions`` and the spool's ``spool`` (the recheck of 25b85517d:
+#: the SQLite side was not read). A writer naming its table from a value is
+#: the space import (its row hooks: ``_ON_ARRIVAL``, below) or a bundle's
+#: path rewrite (paths only, in a file that keeps its own mark).
+_CHAT_ROW_WRITE = re.compile(
+    r"(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|COPY|UPDATE)\s+[\"'`]?(?:kazma_chat_sessions|sessions|spool)\b",
+    re.IGNORECASE)
 
 
 def _chat_row_writers(sources: dict[str, str]) -> set[str]:
@@ -411,8 +529,11 @@ def test_every_writer_of_chat_rows_is_declared():
 def test_control_an_undeclared_writer_and_an_unconverted_move_are_found():
     from kazma_core.spaces import space_move
 
-    planted = {"scripts/new_importer.py": 'cur.execute("INSERT INTO kazma_chat_sessions (title) VALUES (%s)")'}
-    assert _chat_row_writers(planted) == {"scripts/new_importer.py"}
+    planted = {"scripts/new_importer.py": 'cur.execute("INSERT INTO kazma_chat_sessions (title) VALUES (%s)")',
+               "scripts/sqlite_importer.py": 'conn.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?)")',
+               "scripts/fixer.py": "conn.execute('UPDATE \"sessions\" SET messages = ?')",
+               "scripts/reader.py": 'conn.execute("SELECT messages FROM sessions")'}
+    assert _chat_row_writers(planted) == {"scripts/new_importer.py", "scripts/sqlite_importer.py", "scripts/fixer.py"}
     hooks = {k: v for k, v in space_move._ON_ARRIVAL.items() if k != ("chat_sessions.db", "sessions")}
     assert _unconverted_moves(space_move.MOVE_RULES, hooks) == [("chat_sessions.db", "sessions")]
 

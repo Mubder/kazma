@@ -156,6 +156,36 @@
         - Gates: every total word in each kind of amount, both languages
           (`TOTAL_CONTEXTS`, with `NOT_TOTALS`), and the positive side of
           "كم", each with a control.
+      - One reading of "كم", by clause (the recheck of 25b85517d: three
+        rounds of patterns each broke a reading that worked). The folded
+        question is split into sentences, then words. A clause runs from
+        "كم", "وكم" or "فكم" to the next of them or the sentence's end
+        (`_kam_clauses`). Each clause is read by its first word, adverbs
+        read through (`_kam_clause_counts`):
+        - nothing after it ("كم؟", "كم بالضبط؟"): how much;
+        - "من" + a noun counts, "من الوقت" does not;
+        - "بال" + a unit, money or a share ("كم بالريال؟", "كم بالمية
+          خصم؟"): a rate or a price;
+        - a measure, an amount or a verb: how much or how long;
+        - any other noun is counted.
+        The question counts when any clause does: "كم دفعت أمس وكم كتاب
+        اشتريت؟" counts by its second clause, which a window of three
+        words after the first "كم" swallowed.
+      - English: in a question that asks an amount ("how much", "how
+        long", "how far", "how many"), a total word counts wherever it
+        stands ("How much overall did I spend?", "Combined, how far did I
+        run?"). Elsewhere it counts only in its own places, above.
+      - Gates (`tests/test_memory_gathered_line.py`), from word lists the
+        test owns, not the module's: nouns, amounts, verbs, units and
+        adverbs after "كم", at the start, mid-question, at the end and as
+        a second clause. English total words, read from the patterns, in
+        money, time and distance at the start, the middle, the end and
+        after a comma, each with its Arabic twin. Each gate has controls
+        (first clause only, no money units, no adverbs; total words only
+        in their own places).
+      - Every count reading that changed from f88e5ac7a to the recheck's
+        tip, with a verdict on each: 285, all on test questions and all
+        right; LongMemEval's 864 questions read as before.
     - What changes: its possibly related lines are cut around the question's
       words, or the passage that brought them, at `RECALL_OTHER_LEAST`
       (`recall._gathered`, `RecallResult.gathering`), not from their start.

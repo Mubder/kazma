@@ -157,6 +157,13 @@ _BARE_TOTAL_EN = re.compile(
     r"|since|per|altogether)\b))",
     re.IGNORECASE,
 )
+#: A question that asks an amount: in it a total word counts wherever it
+#: stands ("How much overall did I spend?", "How much did I spend in all of
+#: my trips?", "How long did my workouts take overall this month?": the
+#: recheck of 25b85517d). Elsewhere, only in :data:`_TOTAL_EN`'s and
+#: :data:`_BARE_TOTAL_EN`'s places.
+_ASKS_AMOUNT_EN = re.compile(r"\bhow (?:much|many|long|far)\b", re.IGNORECASE)
+_TOTAL_WORD_EN = re.compile(r"\b(?:total|altogether|overall|in all|combined)\b", re.IGNORECASE)
 _AMOUNT_EN = re.compile(
     r"\b(?:how much|how many|how long|how far|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
     r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
@@ -189,13 +196,20 @@ _ALL_AR = re.compile(
 #: كتاب قريت؟"), and "how much" or "how long" as "كم" before a verb, a
 #: measure, an amount or "من الوقت" ("كم صرفت؟", "كم السعر؟", "كم راتبي؟",
 #: "كم لي ما رحت؟"). Folded.
-_KAM = re.compile(r"(?:^|\s)[وف]?كم\s+([^\s؟?.,،!]+)(?:\s+([^\s؟?.,،!]+))?(?:\s+([^\s؟?.,،!]+))?")
+#: A question's sentences, then its words (folded). A "كم" clause runs from
+#: its "كم" to the next "كم" or its sentence's end (:func:`_kam_clauses`).
+_SENTENCE_BREAK = re.compile(r"[؟?.!؛;\n]+")
+_AR_WORD = re.compile(r"[^\s؟?.,،!؛;:\"'()\[\]«»]+")
+#: "كم" as a word: "and how many", "so how many" too (not "بكم", "for how much").
+_KAM_WORDS = frozenset(("كم", "وكم", "فكم"))
 #: Units "كم" + "بال" asks a rate in ("كم بالشهر؟", "كم بالساعة؟"). Another
 #: word starting with "بال" is a noun ("كم بالون اشتريت؟") or an adverb read
 #: through (the recheck of aa691b366: every "بال" word was a rate).
 _KAM_RATE_UNITS = frozenset((
     "شهر", "سنه", "يوم", "اسبوع", "ساعه", "دقيقه", "ثانيه", "كيلو", "كيلومتر", "متر", "ميل", "لتر", "جرام",
     "غرام", "حبه", "نفر", "شخص", "راس", "قطعه", "ليله", "كرتون",
+    # Money and shares (the recheck of 25b85517d): "كم بالريال؟", "كم بالمية خصم؟".
+    "ريال", "درهم", "دولار", "دينار", "يورو", "جنيه", "ليره", "روبيه", "ميه", "مايه", "نسبه",
 ))
 #: Adverbs "كم" is read through to the word after ("كم بالضبط كتاب قريت؟",
 #: "كم تقريبا مره رحت؟").
@@ -305,25 +319,52 @@ def _kam_is_verb(word: str, after: str) -> bool:
 _KAM_OF_AMOUNT = frozenset(("الوقت", "وقت", "الزمن", "المال", "الفلوس", "المبلغ", "الساعات"))
 
 
+def _kam_clauses(folded: str) -> list[list[str]]:
+    """Each "كم" clause of the folded question: the words after a "كم", to
+    the next "كم" or the end of its sentence. "كم دفعت أمس وكم كتاب
+    اشتريت؟" is two clauses, ["دفعت", "امس"] and ["كتاب", "اشتريت"]: a
+    window of words after the first "كم" swallowed the second (the recheck
+    of 25b85517d)."""
+    clauses: list[list[str]] = []
+    for sentence in _SENTENCE_BREAK.split(folded):
+        current: list[str] | None = None
+        for word in _AR_WORD.findall(sentence):
+            if word in _KAM_WORDS:
+                current = []
+                clauses.append(current)
+            elif current is not None:
+                current.append(word)
+    return clauses
+
+
+def _kam_clause_counts(words: list[str]) -> bool:
+    """Whether one "كم" clause (:func:`_kam_clauses`) asks how many: by its
+    first word, adverbs read through (:data:`_KAM_SEE_THROUGH`). Nothing
+    after it ("كم؟", "كم بالضبط؟") asks how much; "من" + a noun counts,
+    "من الوقت" does not; "بال" + a unit is a rate; a measure, an amount or
+    a verb asks how much or how long; another noun is counted."""
+    words = list(words)
+    while words and words[0] in _KAM_SEE_THROUGH:
+        words.pop(0)
+    if not words:
+        return False
+    word, after = words[0], (words[1] if len(words) > 1 else "")
+    if word == "من":
+        return bool(after) and after not in _KAM_OF_AMOUNT
+    if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
+        return False
+    bases = _kam_bases(word)
+    if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
+        return False
+    if bases & _KAM_COUNTABLE_AMOUNTS:
+        return word in _KAM_COUNTABLE_AMOUNTS and _kam_after_is_verb(after)
+    return True
+
+
 def _kam_counts(folded: str) -> bool:
-    """Whether the folded question asks "كم" of a noun: how many."""
-    for match in _KAM.finditer(folded):
-        word, after = match.group(1), match.group(2) or ""
-        if word in _KAM_SEE_THROUGH and after:
-            word, after = after, match.group(3) or ""
-        if word == "من":
-            if after and after not in _KAM_OF_AMOUNT:
-                return True
-            continue
-        if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
-            continue  # a rate: "كم بالشهر؟", "كم بالساعة؟"
-        bases = _kam_bases(word)
-        if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
-            continue
-        if bases & _KAM_COUNTABLE_AMOUNTS and not (word in _KAM_COUNTABLE_AMOUNTS and _kam_after_is_verb(after)):
-            continue
-        return True
-    return False
+    """Whether the folded question asks "كم" of a noun in any of its
+    clauses: how many."""
+    return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
 
 
 def asks_for_all(question: str | None) -> bool:
@@ -352,7 +393,8 @@ def asks_how_many(question: str | None) -> bool:
     said = " ".join(str(question or "").split())
     if not said:
         return False
-    if (_COUNT_EN.search(said) or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
+    if (_COUNT_EN.search(said) or (_ASKS_AMOUNT_EN.search(said) and _TOTAL_WORD_EN.search(said))
+            or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
             or (_BARE_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))):
         return True
     folded = fold_for_search(said).lower()

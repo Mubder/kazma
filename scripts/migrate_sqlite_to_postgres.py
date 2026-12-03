@@ -38,7 +38,10 @@ def _connect(path: Path) -> sqlite3.Connection | None:
 def copy_chats(chat_path: Path, pool: Any) -> int:
     """Every chat of the SQLite file *chat_path* into ``kazma_chat_sessions``
     through *pool*; how many. When the file's cards may keep their notes
-    whole, the database's mark that they are references is cleared."""
+    whole, the database's mark that they are references is cleared first,
+    in the same transaction as the chats: cleared after their commit, a
+    stop in between left chats with whole notes under a mark that says none
+    is left (the recheck of 25b85517d)."""
     from kazma_core.safety.card_notes import CHAT_NOTES_AS_REFERENCES_KEY, CHAT_NOTES_AS_REFERENCES_VERSION
 
     n_chat = 0
@@ -55,8 +58,16 @@ def copy_chats(chat_path: Path, pool: Any) -> int:
                 "SELECT tenant_id, session_id, messages, created_at, total_cost, "
                 "total_tokens, thread_id FROM sessions"
             ).fetchall()
+        # A file whose cards still keep their notes whole (its user_version
+        # below the mark: SessionManager never rewrote it) brings them into a
+        # database whose mark may say none is left: the mark goes, so the
+        # next start rewrites them (section 15 I, forgetting is final; the
+        # recheck of aa691b366).
+        whole = int(cc.execute("PRAGMA user_version").fetchone()[0]) < CHAT_NOTES_AS_REFERENCES_VERSION
         with pool.connection() as pg:
             with pg.cursor() as cur:
+                if rows and whole:
+                    cur.execute("DELETE FROM kazma_settings WHERE key = %s", (CHAT_NOTES_AS_REFERENCES_KEY,))
                 for r in rows:
                     keys = r.keys()
                     msgs = r["messages"] if "messages" in keys else "[]"
@@ -91,16 +102,6 @@ def copy_chats(chat_path: Path, pool: Any) -> int:
                     )
                     n_chat += 1
             pg.commit()
-        # A file whose cards still keep their notes whole (its user_version
-        # below the mark: SessionManager never rewrote it) brought them into
-        # a database whose mark may say none is left: the mark goes, so the
-        # next start rewrites them (section 15 I, forgetting is final; the
-        # recheck of aa691b366).
-        if n_chat and int(cc.execute("PRAGMA user_version").fetchone()[0]) < CHAT_NOTES_AS_REFERENCES_VERSION:
-            with pool.connection() as pg:
-                with pg.cursor() as cur:
-                    cur.execute("DELETE FROM kazma_settings WHERE key = %s", (CHAT_NOTES_AS_REFERENCES_KEY,))
-                pg.commit()
         cc.close()
     return n_chat
 
