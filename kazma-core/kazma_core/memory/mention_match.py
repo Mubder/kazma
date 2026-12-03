@@ -187,18 +187,28 @@ _NO_LETTER_AFTER = r"(?![^\W\d_])"
 #: one-letter preposition, the article, or both, or "ل" with the article's
 #: alef dropped ("للعمر").
 _AR_BEFORE = r"(?P<pre>[وف]?(?:[بك]?ال|لل|[بكل])?)"
-#: A sentence ends right before: ".", "!", "?" or "…" (and a closing quote
-#: or bracket), then space; or a line break.
-_SENTENCE_END = re.compile(r"(?:[.!?…][\"'”’)\]]*\s+|\n\s*)$")
+#: What ends a sentence: ".", "!", "?", the Arabic "؟" (as
+#: ``clause_subject`` and ``episode_text`` read it) or "…" -- then a closing
+#: quote or bracket, if any, and space.
+_SENTENCE_ENDS = (".", "!", "?", "؟", "…")
+_CLOSERS = "\"'”’)]"
 #: How far back a sentence end is looked for.
 _LOOK_BACK = 12
 
 
 def _starts_a_sentence(raw: str, at: int) -> bool:
     """Whether a sentence starts at *at* in *raw*: nothing but space before
-    it, or the end of one."""
+    it, or the end of one -- :data:`_SENTENCE_ENDS` (a closing quote or
+    bracket after it) then space, or a line break then nothing but space.
+    Read by the characters, not a pattern: ``\n\s*$`` searched over a run
+    of line breaks went back over it from each one (the regex sweep)."""
     before = raw[:at]
-    return not before.strip() or bool(_SENTENCE_END.search(before[-_LOOK_BACK:]))
+    if not before.strip():
+        return True
+    tail = before[-_LOOK_BACK:]
+    said = tail.rstrip()
+    space = tail[len(said):]
+    return bool(space) and ("\n" in space or said.rstrip(_CLOSERS).endswith(_SENTENCE_ENDS))
 
 
 def _arabic(text: str) -> bool:

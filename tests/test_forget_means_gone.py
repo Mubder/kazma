@@ -39,6 +39,7 @@ What the audit measured, and what each test here holds:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -683,6 +684,37 @@ def test_a_sentence_start_is_its_own_form_when_memory_writes_the_word_both_ways(
     assert note["starts"] == "start"
     assert forget.forget_mentions("Will", tenant_id="default", forms=["^Will"])["memories_forgotten"] == [asked]
     assert forget.forget_mentions("Will", tenant_id="default")["memories_forgotten"] == [named]
+
+
+@pytest.mark.parametrize("said", ["What happened? Will you come?", "شنو صار؟ Will you come?"])
+def test_a_sentence_ends_at_a_question_mark_in_either_language(mem, said):
+    """After "؟" as after "?": "Will" starts a sentence, so with only small
+    letters elsewhere it reads as the verb's, and the default forgets
+    nothing (the regex sweep's fix: the old pattern knew no "؟", as
+    ``clause_subject`` and ``episode_text`` do)."""
+    _two_memories(said, "I will go.")
+    assert forget.forget_mentions("Will", tenant_id="default")["error"] == "nothing_holds_it"
+
+
+_OLD_SENTENCE_END = re.compile("(?:[.!?؟…][\"'”’)\\]]*\\s+|\n\\s*)$")
+
+
+def test_a_sentence_start_reads_as_the_old_pattern_did_letter_for_letter():
+    """Every text of up to four of these characters: the reading by the
+    characters is the old pattern's (with "؟"), on the same look-back."""
+    from itertools import product
+
+    from kazma_core.memory.mention_match import _LOOK_BACK, _starts_a_sentence
+
+    letters = [".", "?", "؟", "…", "\"", "”", ")", "]", " ", "\n", "\t", "a", "ع"]
+    seen = 0
+    for size in range(5):
+        for chars in product(letters, repeat=size):
+            text = "".join(chars)
+            want = not text.strip() or bool(_OLD_SENTENCE_END.search(text[-_LOOK_BACK:]))
+            assert _starts_a_sentence(text + "Will", len(text)) == want, repr(text)
+            seen += 1
+    assert seen == sum(len(letters) ** n for n in range(5))
 
 
 def test_a_sentence_start_reads_as_the_one_case_memory_writes(mem):
