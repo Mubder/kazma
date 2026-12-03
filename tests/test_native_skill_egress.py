@@ -216,7 +216,7 @@ async def test_the_remote_service_only_when_opted_in_by_post(model, no_network, 
 async def test_the_remote_service_takes_at_most_500_bytes(model, no_network, monkeypatch):
     monkeypatch.setenv("KAZMA_TRANSLATION_REMOTE", "mymemory")
     answer = await nlp.arabic_translate("كلمة " * 100, "en")
-    assert answer.startswith("Error:") and "500 bytes" in answer and no_network == []
+    assert answer.startswith("Error:") and "byte limit: 500" in answer and no_network == []
 
 
 async def test_text_past_the_cap_is_refused(model, no_network):

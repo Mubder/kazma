@@ -66,8 +66,9 @@ _WORDS: dict[str, dict[str, str]] = {
         "ar": "لم يُرجع النموذج شيئًا",
     },
     "tool.translation_remote_too_long": {
-        "en": "the remote service takes at most {limit} bytes at a time",
-        "ar": "تقبل الخدمة البعيدة {limit} بايت على الأكثر في كل مرة",
+        # No noun after the number (tests/test_count_labels.py): it ends the line.
+        "en": "the text is longer than the remote service takes in one request (byte limit: {limit})",
+        "ar": "النص أطول مما تقبله الخدمة البعيدة في الطلب الواحد (حد البايتات: {limit})",
     },
     "tool.translation_remote_unreachable": {
         "en": "the remote service could not be reached ({kind})",
@@ -111,7 +112,7 @@ async def _translate_with_model(text: str, target: str) -> str:
 
     try:
         client = await asyncio.to_thread(running_client)
-    except Exception as exc:  # noqa: BLE001 - no model is the tool's answer, said in the reader's language
+    except RuntimeError as exc:  # running_client's "no model client": said in the reader's language
         raise _TranslationFailed("tool.translation_no_model") from exc
     source = "en" if target == "ar" else "ar"
     messages = [

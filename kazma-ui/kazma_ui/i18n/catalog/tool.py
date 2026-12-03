@@ -526,8 +526,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "the model returned nothing",
     },
     "tool.translation_remote_too_long": {
-        "ar": "تقبل الخدمة البعيدة {limit} بايت على الأكثر في كل مرة",
-        "en": "the remote service takes at most {limit} bytes at a time",
+        "ar": "النص أطول مما تقبله الخدمة البعيدة في الطلب الواحد (حد البايتات: {limit})",
+        "en": "the text is longer than the remote service takes in one request (byte limit: {limit})",
     },
     "tool.translation_remote_unreachable": {
         "ar": "تعذّر الوصول إلى الخدمة البعيدة ({kind})",

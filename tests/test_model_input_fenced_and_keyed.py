@@ -812,7 +812,8 @@ async def test_a_failed_fence_keeps_the_classifiers_first_acts(monkeypatch, capl
     def broken(*_a: Any, **_k: Any) -> str:
         raise RuntimeError("fence broke")
 
-    monkeypatch.setattr("kazma_core.safety.prompt_fence.format_untrusted_block", broken)
+    # Patched where the classifier looks it up (test_debt_ratchet: patched_value_imports).
+    monkeypatch.setattr("kazma_core.agent.intent.classify.format_untrusted_block", broken)
     acts = (IntentAct(kind="research", confidence=0.6),)
     model = _Scripted('{"acts": []}')
     with caplog.at_level(logging.WARNING, logger="kazma_core.agent.intent.classify"):

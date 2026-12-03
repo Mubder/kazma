@@ -16,6 +16,7 @@ from kazma_core.agent.intent.types import (
     RouteKind,
     TurnDecision,
 )
+from kazma_core.safety.prompt_fence import format_untrusted_block
 
 __all__ = ["classify_turn", "classify_turn_sync"]
 
@@ -249,8 +250,6 @@ async def _refine_acts_llm(
     # reaches the model only inside the fence. A fence that fails keeps
     # tier 1's acts, said (the recheck of 91d994d72): raised here, the
     # supervisor dropped the whole decision.
-    from kazma_core.safety.prompt_fence import format_untrusted_block
-
     try:
         request_block = format_untrusted_block(text[:500], source="intent_classifier")
     except Exception as exc:  # noqa: BLE001 - tier 1's acts stand; the refinement is skipped
