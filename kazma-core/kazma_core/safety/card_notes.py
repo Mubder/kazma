@@ -65,6 +65,11 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
         "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، "
               "تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
     },
+    "forget_receipt_stale": {
+        "en": "Nothing was forgotten: this card was refreshed since it was shown here. "
+              "Check its forms and approve again.",
+        "ar": "لم يُنسَ شيء: تحدّثت هذه البطاقة منذ عُرضت هنا. راجع صيغها ووافق مرة أخرى.",
+    },
     "forget_form_chosen": {"en": "✓ {form} — {count}, {kind}", "ar": "✓ {form} — {count}، {kind}"},
     "forget_form_kept": {"en": "○ {form} — {count}, {kind}", "ar": "○ {form} — {count}، {kind}"},
     "forget_form_none_now": {"en": "none now", "ar": "لا شيء الآن"},
@@ -224,6 +229,48 @@ def forget_not_shown(card: Any, shown: Any) -> str:
     lang = str(card.get("card_lang") or "") if isinstance(card, dict) else ""
     words = NOTE_TEXT["forget_not_shown"]
     return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
+
+
+def forget_receipt_stale(card: Any) -> str:
+    """Why an approval of *card* that came with a receipt may not run its
+    forget: the receipt is no longer this card's (it was refreshed, or the
+    server restarted) -- check the forms and approve again. Said apart from
+    :func:`forget_not_shown`, which tells the reader to go elsewhere (the
+    xhigh review of c0e526477, section 59). In the card's language (both
+    when it has none)."""
+    lang = str(card.get("card_lang") or "") if isinstance(card, dict) else ""
+    words = NOTE_TEXT["forget_receipt_stale"]
+    return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
+
+
+#: Of a note, what the chat store and the turn journal keep (a reference):
+#: its code, and a forget's call and fingerprint (a hash of what it forgets).
+_REFERENCE_KEYS = ("call", "fp")
+
+
+def _note_reference(note: Any) -> dict[str, Any]:
+    """*note* as the chat keeps it: its code and a forget's call and
+    fingerprint, marked ``ref``. The page draws the whole note again from
+    the pending list when the card is shown."""
+    if not isinstance(note, dict):
+        return {}
+    ref: dict[str, Any] = {"code": str(note.get("code") or ""), "ref": True}
+    for key in _REFERENCE_KEYS:
+        if note.get(key):
+            ref[key] = str(note[key])
+    return ref
+
+
+def card_for_storage(card: Any) -> Any:
+    """*card* as the chat store (a turn's parts) and the turn journal keep
+    it: each note a reference (:func:`_note_reference`). A forget by text's
+    forms and a repository's settings stay in the gate registry alone, which
+    ``memory_stores`` declares; the chat kept a third copy of the forms, one
+    no forget reached, and the settings unmasked (the xhigh review of
+    c0e526477, section 15 I). Anything else is returned as it is."""
+    if not isinstance(card, dict) or not isinstance(card.get("card_notes"), list) or not card["card_notes"]:
+        return card
+    return {**card, "card_notes": [ref for note in card["card_notes"] if (ref := _note_reference(note))]}
 
 
 def forget_shown(card: Any, lang: str = "") -> dict[str, str]:

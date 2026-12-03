@@ -1009,12 +1009,22 @@ def register_misc_routes(self: Any) -> None:
                              if approved else {})
             _forget_refused = forget_not_shown(_live_payload, _shown_forget) if approved else ""
             if _forget_refused:
-                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s); "
-                               "nothing approved", thread_id)
+                # A receipt that came and is no longer this card's (refreshed,
+                # or the server restarted) is said apart: check the forms and
+                # approve again here, not "go elsewhere" (section 59).
+                _sent = body.get("forget_receipt")
+                _stale = isinstance(_sent, str) and bool(_sent)
+                if _stale:
+                    from kazma_core.safety.card_notes import forget_receipt_stale
+
+                    _forget_refused = forget_receipt_stale(_live_payload)
+                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s, "
+                               "stale receipt=%s); nothing approved", thread_id, _stale)
                 return _JSONResponse(
                     await asyncio.to_thread(_attach_hitl_view,
                         {"ok": False, "status": "refused", "thread_id": thread_id, "error": _forget_refused,
-                         "reason": "forget_not_shown", "running": False, "hitl_state": "pending"},
+                         "reason": "forget_receipt_stale" if _stale else "forget_not_shown", "running": False,
+                         "hitl_state": "pending"},
                         thread_id, _body_interrupt_id(body), state_hint="pending"),
                     status_code=409,
                 )

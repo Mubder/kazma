@@ -1331,6 +1331,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
         "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
     },
+    "chat.hitl_note_forget_receipt_stale": {
+        "ar": "لم يُنسَ شيء: تحدّثت هذه البطاقة منذ عُرضت هنا. راجع صيغها ووافق مرة أخرى.",
+        "en": "Nothing was forgotten: this card was refreshed since it was shown here. Check its forms and approve again.",
+    },
     "chat.hitl_note_forget_form_chosen": {
         "ar": "✓ {form} — {count}، {kind}",
         "en": "✓ {form} — {count}, {kind}",

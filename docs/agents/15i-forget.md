@@ -172,18 +172,41 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     the live card, the chat and the session alone (`shown_by_receipt`). A
     receipt proves the forms were delivered to that session, not that a
     person read them; a card whose examples could not be read gets none.
-    The chat card's Approve waits for the receipt; refused (a stale one too:
-    a restart makes a new key), the card stays pending, is rebuilt with a new
-    receipt and the turn is paused again -- never stamped "error", which the
-    server's "pending" cannot undo (the recheck's Medium). Every surface that
-    carries a card carries its notes, their language and the jail note
-    (`card_notes.card_fields`: the live chat frame, the pending list and its
-    checkpoint fallback; the page's `_payloadFromGate` for a card built again
-    from the server's view): the live frame copied a fixed set of fields, so
-    a forget card drew no form in the web chat and every approval of it was
-    refused (found by `tests/e2e/test_forget_card_stale_receipt.py`; gate:
-    every builder that names who answers a card, `card_who`, carries
-    `card_fields`). The approvals panel draws no
+    The chat card's Approve waits for the receipt.
+    - Refused, the card stays pending: it is rebuilt with a new receipt, and
+      the turn is paused again.
+    - It is never stamped "error", which the server's "pending" cannot undo
+      (the recheck's Medium).
+    - It is never frozen at "Sending decision..." when the answer's view is
+      not interactive (the registry unread, or its kill-switch on). The card
+      is then rebuilt from its part as pending (the xhigh review's L2).
+    - A receipt sent that is no longer the card's (the card was refreshed,
+      or a restart made a new key) is refused apart, as
+      `forget_receipt_stale`: check the forms and approve again (L3). The
+      refused receipt is dropped with the refusal.
+    Every surface that carries a card carries its notes, their language and
+    the jail note:
+    - `card_notes.card_fields`: the live chat frame, the pending list and its
+      checkpoint fallback;
+    - on the page, `kazmaCardFields` (agentStore.js) at every site that
+      writes a card: the socket's two pause frames, the recovered card and
+      `_payloadFromGate`.
+    The live frame and those sites copied a fixed set of fields, so a forget
+    card drew no form and every approval of it was refused (found by
+    `tests/e2e/test_forget_card_stale_receipt.py`). Gates: every builder that
+    names who answers a card (`card_who`) carries `card_fields` of that card,
+    and every page site that writes a card's payload carries
+    `kazmaCardFields`.
+    The chat store (a turn's parts, through `reply_sink.upsert_reply`) and
+    the turn journal (`TurnBroker.emit`) keep each note as a reference
+    (`card_notes.card_for_storage`): its code, and a forget's call and
+    fingerprint.
+    - A forget's forms and a repository's settings stay in the gate registry
+      alone, which `memory_stores` declares. The chat kept a third copy of
+      the forms that no forget reached (the xhigh review's section 15 I Low).
+    - The page draws a reference note from the pending list when it shows
+      the card: a second tab, the socket, a reload.
+    The approvals panel draws no
     forms, offers Deny alone on a forget card and says to answer it in the
     chat, and a refused forget is said, never read as answered (L3). Gate:
     `tests/test_forget_card_every_surface.py` (every resume site read from

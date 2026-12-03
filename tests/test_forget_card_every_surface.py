@@ -113,14 +113,35 @@ def _reports_shown(value: ast.AST, assigned: dict[str, list[ast.AST]], depth: in
         if name in _SHOWN_BY:
             return True
         # A decision's own word for what its surface showed (kazma ask, ACP):
-        # never a request body's, which a client writes (the recheck's Low).
+        # never a request body's, which a client writes (the recheck's Low),
+        # and only a decision a decider returned, not any value so named (the
+        # xhigh review's nit).
         return (name == "get" and getattr(value.func, "value", None) is not None
                 and isinstance(value.func.value, ast.Name) and value.func.value.id == "decision"
                 and bool(value.args) and isinstance(value.args[0], ast.Constant)
-                and value.args[0].value == "forget_shown")
+                and value.args[0].value == "forget_shown" and _decided(value.func.value, assigned))
     if isinstance(value, ast.Name) and depth < 3:
         given = assigned.get(value.id) or []
         return bool(given) and all(_reports_shown(v, assigned, depth + 1) for v in given)
+    return False
+
+
+def _decided(value: ast.AST, assigned: dict[str, list[ast.AST]], seen: frozenset[str] = frozenset()) -> bool:
+    """*value* is a decision a surface's decider returned: a call whose name
+    says it decides, through names and awaits; or one written out with no
+    ``forget_shown`` in it (a denial). A name already being read adds
+    nothing (``maybe = await maybe``)."""
+    if isinstance(value, ast.Await):
+        return _decided(value.value, assigned, seen)
+    if isinstance(value, ast.Dict):
+        return not any(isinstance(k, ast.Constant) and k.value == "forget_shown" for k in value.keys)
+    if isinstance(value, ast.Call):
+        return "decide" in getattr(value.func, "id", getattr(value.func, "attr", ""))
+    if isinstance(value, ast.Name):
+        if value.id in seen:
+            return True
+        given = assigned.get(value.id) or []
+        return bool(given) and all(_decided(v, assigned, seen | {value.id}) for v in given)
     return False
 
 
@@ -205,21 +226,31 @@ def test_negative_control_a_resume_site_that_approves_unseen_is_found():
     "shown_forget=body.get('forget_shown'))\n",
     "def approve(pending, request):\n    seen = request.json().get('forget_shown')\n"
     "    return build_resume_command(pending, approved=True, shown_forget=seen)\n",
+    # A value merely named "decision" is no decider's (the xhigh review's nit).
+    "def approve(pending, decision):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=decision.get('forget_shown'))\n",
+    "def approve(pending, body):\n    decision = body\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=decision.get('forget_shown'))\n",
+    "def approve(pending):\n    decision = {'forget_shown': forget_fingerprints(pending)}\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=decision.get('forget_shown'))\n",
 ])
 def test_negative_control_a_site_passing_fingerprints_it_never_showed_is_found(planted):
-    assert _resume_sites(planted) == [(3 if ("fp = " in planted or "seen = " in planted) else 2,
-                                       "passes a shown_forget no surface reported showing")]
+    line = 3 if any(f"{name} = " in planted for name in ("fp", "seen", "decision")) else 2
+    assert _resume_sites(planted) == [(line, "passes a shown_forget no surface reported showing")]
 
 
 @pytest.mark.parametrize("planted", [
     "def approve(pending, lang):\n    return build_resume_command(pending, approved=True, "
     "shown_forget=forget_shown(pending, lang))\n",
-    "def approve(pending, decision):\n    return build_resume_command(pending, approved=True, "
-    "shown_forget=decision.get('forget_shown'))\n",
+    "def approve(pending, decide):\n    decision = decide(pending)\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=decision.get('forget_shown'))\n",
+    "async def approve(pending, hitl_decide):\n    decision = {'approved': False}\n"
+    "    maybe = hitl_decide(pending)\n    maybe = await maybe\n    decision = maybe\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=decision.get('forget_shown'))\n",
     "def approve(pending, body, request):\n    seen = shown_by_receipt(body.get('forget_receipt'), 't', "
     "pending, session_of(request))\n    return build_resume_command(pending, approved=True, shown_forget=seen)\n",
-    "def approve(pending, decision):\n    return build_resume_command(pending, approved=True, "
-    "shown_forget=decision.get('forget_shown') if decision else None)\n",
+    "def approve(pending, decide):\n    decision = decide(pending)\n    return build_resume_command("
+    "pending, approved=True, shown_forget=decision.get('forget_shown') if decision else None)\n",
     "def route(pending, body, ok):\n    seen = shown_by_receipt(body, 't', pending, '') if ok else {}\n"
     "    async def resume():\n        return build_resume_command(pending, approved=True, shown_forget=seen)\n",
 ])
@@ -480,7 +511,7 @@ def test_the_approve_route_resumes_a_forget_only_with_its_receipt(mem):
         assert "forget_fp" not in item and item["forget_receipt"]
         # Another client's receipt is not this one's.
         other = _approve(world, "s2", item["forget_receipt"])
-        assert other.status_code == 409 and other.json()["reason"] == "forget_not_shown", other.text
+        assert other.status_code == 409 and other.json()["reason"] == "forget_receipt_stale", other.text
         assert _state(world) == "pending" and world.resumed == []
         # With its receipt, the resume goes ahead.
         approved = _approve(world, "s1", item["forget_receipt"])
@@ -562,6 +593,15 @@ def _builders_without_notes(source: str) -> list[str]:
                if isinstance(n, ast.Call) and id(n) not in inner}
         if "card_who" in own and "card_fields" not in called:
             out.append(fn.name)
+            continue
+        # card_fields of the card card_who reads, not of anything (the xhigh
+        # review's nit).
+        read = {ast.unparse(n.args[0]) for n in ast.walk(fn) if isinstance(n, ast.Call) and n.args
+                and getattr(n.func, "id", getattr(n.func, "attr", "")) == "card_fields"}
+        if "card_who" in own and any(ast.unparse(n.args[0]) not in read for n in ast.walk(fn)
+                                     if isinstance(n, ast.Call) and n.args and id(n) not in inner
+                                     and getattr(n.func, "id", getattr(n.func, "attr", "")) == "card_who"):
+            out.append(fn.name)
     return out
 
 
@@ -579,5 +619,165 @@ def test_every_surface_that_carries_a_card_carries_its_notes():
 def test_negative_control_a_builder_that_drops_the_notes_is_found():
     planted = ("def frame(payload):\n    out = {'tool': payload.get('tool')}\n    out.update(card_who(payload))\n"
                "    return out\n"
-               "def kept(payload):\n    return {**card_who(payload), **card_fields(payload)}\n")
-    assert _builders_without_notes(planted) == ["frame"]
+               "def kept(payload):\n    return {**card_who(payload), **card_fields(payload)}\n"
+               "def other(payload, frame):\n    return {**card_who(payload), **card_fields(frame)}\n")
+    assert _builders_without_notes(planted) == ["frame", "other"]
+
+
+# -- the page's sites carry a card's notes too ---------------------------------
+#
+# The xhigh review of c0e526477 (Medium): the socket's two pause frames
+# (agentStore.js) and the chat's recovered card (recoverMissedApproval) built
+# the card from a fixed field list with no notes: a forget card drew no form,
+# fetched no receipt, and every Approve was refused. Each page site that
+# writes a card's payload as a literal (it names ``always_ask``) now carries
+# ``kazmaCardFields``, the page's one copy of ``card_fields``.
+
+def _closing(text: str, start: int) -> int:
+    """The index of the brace closing the one at *start* (strings and
+    comments skipped: "the registry's view" in a comment is no string)."""
+    depth, i, quote = 0, start, ""
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                return -1
+            continue
+        elif text.startswith("/*", i):
+            i = text.find("*/", i)
+            if i < 0:
+                return -1
+            i += 2
+            continue
+        elif ch in "'\"`":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _opening(text: str, at: int) -> int:
+    """The brace that opens the object literal holding *at*."""
+    depth, i = 0, at
+    while i >= 0:
+        if text[i] == "}":
+            depth += 1
+        elif text[i] == "{":
+            if depth == 0:
+                return i
+            depth -= 1
+        i -= 1
+    return -1
+
+
+def _cards_without_notes(source: str) -> list[int]:
+    """Lines of *source* (a page script) where a card's payload literal --
+    an object naming ``always_ask`` -- is not merged with
+    ``kazmaCardFields``: as the next argument (``Object.assign({...},
+    kazmaCardFields(...))``), or, held in a variable, merged into it before
+    the function returns."""
+    out = []
+    for at in [i for i in range(len(source)) if source.startswith("always_ask:", i)]:
+        start = _opening(source, at)
+        end = _closing(source, start) if start >= 0 else -1
+        after = source[end + 1:end + 200].lstrip() if end >= 0 else ""
+        merged = after.startswith(", kazmaCardFields(") or after.startswith(", window.kazmaCardFields(")
+        if not merged:
+            held = source[max(0, start - 60):start].rstrip()
+            name = held.rsplit("var ", 1)[-1].split("=")[0].strip() if held.endswith("=") else ""
+            rest = source[end:end + 2000]
+            merged = bool(name) and (f"Object.assign({name}, window.kazmaCardFields(" in rest
+                                     or f"Object.assign({name}, kazmaCardFields(" in rest)
+        if not merged:
+            out.append(source.count("\n", 0, at) + 1)
+    return out
+
+
+def test_every_page_site_that_writes_a_card_carries_its_notes():
+    listed = subprocess.run(["git", "ls-files", "kazma-ui/kazma_ui/static/js"], cwd=REPO, capture_output=True,
+                            text=True, check=True).stdout.split()
+    sources = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in listed
+               if rel.endswith(".js") and ".min." not in rel and "always_ask:" in (REPO / rel).read_text(encoding="utf-8")}
+    assert {"kazma-ui/kazma_ui/static/js/chat.js", "kazma-ui/kazma_ui/static/js/stores/agentStore.js"} <= set(sources)
+    assert sum(src.count("always_ask:") for src in sources.values()) >= 4
+    assert {rel: lines for rel, src in sources.items() if (lines := _cards_without_notes(src))} == {}
+    store = sources["kazma-ui/kazma_ui/static/js/stores/agentStore.js"]
+    assert "window.kazmaCardFields = kazmaCardFields;" in store and "jail_note" in store
+
+
+def test_control_a_page_card_without_its_notes_is_found():
+    planted = (
+        "function a(frame, data) {\n  this._pause({\n    tool: frame.tool,\n    always_ask: true,\n  });\n}\n"
+        "function b(frame, data) {\n  this._pause(Object.assign({\n    always_ask: true,\n"
+        "  }, kazmaCardFields(frame, data)));\n}\n"
+        "function c(g) {\n  var out = {\n    tool: g.tool,  // the registry's tool\n    always_ask: false,\n  };\n"
+        "  return Object.assign(out, window.kazmaCardFields(g));\n}\n"
+        "function d(g) {\n  var out = {\n    always_ask: false,\n  };\n  return out;\n}\n")
+    assert _cards_without_notes(planted) == [4, 21]
+
+
+# -- the chat keeps a card's notes as references -------------------------------
+#
+# The xhigh review of c0e526477 (Low, section 15 I): the chat's saved part
+# and the turn journal took the live card whole, so a forget card's forms got
+# a third copy -- one the forget never reached -- and a repository's settings
+# landed there unmasked. Both now keep each note as a reference (its code, a
+# forget's call and fingerprint); the page draws the notes from the pending
+# list; the gate registry, declared in memory_stores, holds them whole.
+
+
+def test_a_cards_notes_are_kept_as_references(mem):
+    from kazma_core.safety.card_notes import card_for_storage, forget_note_fingerprints
+
+    card = _card(mem)
+    card["card_notes"].append({"code": "git_programs", "items": ["core.pager = less -R"]})
+    kept = card_for_storage(card)
+    assert kept["card_notes"] == [
+        {"code": "forget_mentions_forms", "ref": True, "call": "c1", "fp": card["forget_fp"]["c1"]},
+        {"code": "git_programs", "ref": True}]
+    assert "Omar" not in repr(kept["card_notes"]) and "less -R" not in repr(kept["card_notes"])
+    assert forget_note_fingerprints(kept["card_notes"]) == card["forget_fp"]
+    assert card_for_storage(kept) == kept and card["card_notes"][0]["forms"]
+    assert card_for_storage({"tool": "t"}) == {"tool": "t"} and card_for_storage(None) is None
+
+
+def test_the_chat_store_and_the_journal_keep_no_form(mem):
+    """Through the one writer of a turn's parts and the journal's emit: no
+    form of the forget lands in either. Control: the card itself holds them."""
+    from kazma_ui import delivery, reply_sink
+
+    card = _card(mem)
+    assert "Omar0" in repr(card["card_notes"])
+    parts = reply_sink._parts_for_storage([{"type": "hitl", "tool": "t", "payload": dict(card)},
+                                           {"type": "text", "text": "hi"}])
+    assert "Omar0" not in repr(parts) and parts[1] == {"type": "text", "text": "hi"}
+    frame = delivery._frame_for_storage({"type": "approval_required", "data": dict(card)})
+    assert "Omar0" not in repr(frame) and frame["data"]["card_notes"][0]["ref"] is True
+    nested = delivery._frame_for_storage({"type": "hitl", "data": {"state": "pending", "payload": dict(card)}})
+    assert "Omar0" not in repr(nested)
+    source = (REPO / "kazma-ui/kazma_ui/reply_sink.py").read_text(encoding="utf-8")
+    assert "parts = _parts_for_storage(parts)" in source.split("def upsert_reply(", 1)[1].split("\ndef ", 1)[0]
+    emit = (REPO / "kazma-ui/kazma_ui/delivery.py").read_text(encoding="utf-8").split("    async def emit(self", 1)[1]
+    assert emit.index("frame = _frame_for_storage(frame)") < emit.index("self._journal.append(")
+
+
+@pytest.mark.parametrize(("lang", "words"), [("en", "was refreshed"), ("ar", "تحدّثت هذه البطاقة")])
+def test_a_stale_receipt_is_said_apart(mem, lang, words):
+    from kazma_core.safety.card_notes import NOTE_TEXT, forget_receipt_stale
+
+    card = _card(mem, lang=lang)
+    assert words in forget_receipt_stale(card)
+    both = forget_receipt_stale({**card, "card_lang": ""})
+    assert NOTE_TEXT["forget_receipt_stale"]["en"] in both and NOTE_TEXT["forget_receipt_stale"]["ar"] in both

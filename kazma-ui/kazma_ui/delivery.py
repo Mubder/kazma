@@ -89,6 +89,22 @@ SUBSCRIBER_QUEUE_MAX = 1000
 REPLAY_SKIP_TYPES = frozenset({"capacity", "steer", "error", "user_message", "thread_rewound"})
 
 
+def _frame_for_storage(frame: dict[str, Any]) -> dict[str, Any]:
+    """*frame* as the turn journal keeps it: an approval card's notes as
+    references (``card_notes.card_for_storage``), whether the card is the
+    frame's data or a part's payload in it."""
+    from kazma_core.safety.card_notes import card_for_storage
+
+    data = frame.get("data")
+    if isinstance(data, dict):
+        if data.get("card_notes"):
+            data = card_for_storage(data)
+        if isinstance(data.get("payload"), dict) and data["payload"].get("card_notes"):
+            data = {**data, "payload": card_for_storage(data["payload"])}
+        frame = {**frame, "data": data}
+    return card_for_storage(frame) if frame.get("card_notes") else frame
+
+
 def _with_turn_id(thread_id: str, frame: dict[str, Any]) -> dict[str, Any]:
     """*frame* with ``data.turn_id`` set: every journaled frame names its turn.
 
@@ -362,6 +378,10 @@ class TurnBroker:
         frame = _with_turn_id(
             thread_id, event.to_dict() if hasattr(event, "to_dict") else dict(event)
         )
+        # A card's notes are journaled as references: the journal is a store,
+        # and a forget's forms stay in the gate registry alone (the page draws
+        # them from the pending list; card_notes.card_for_storage).
+        frame = _frame_for_storage(frame)
         ftype = str(frame.get("type") or "")
         from kazma_ui.gate_view import is_hitl_frame_type
 
