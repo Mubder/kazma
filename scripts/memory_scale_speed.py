@@ -709,10 +709,18 @@ def _remove_one(path: Path) -> None:
 def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fact_every: int,
             keep: Path | None) -> tuple[dict[str, Any], float, str]:
     """Fill the store at *path* -- or copy the one kept in *keep* -- and return
-    what it holds, its fill time and where it came from ("" when filled now)."""
+    what it holds, its fill time and where it came from ("" when filled now).
+    A kept store is reused only when it was filled as this run asks (its
+    episodes, facts and embedder, kept beside it): another is refused, never
+    timed in its place (the C4 review)."""
     kept = keep / f"{factor}x.db" if keep is not None else None
+    made_with = {"episodes": episodes, "fact_every": fact_every,
+                 "embedder": str(getattr(embedder, "model", type(embedder).__name__))}
     if kept is not None and kept.is_file() and kept.with_suffix(".json").is_file():
         made = json.loads(kept.with_suffix(".json").read_text(encoding="utf-8"))
+        if made.get("made_with") != made_with:
+            raise ValueError(f"{kept} was filled with {made.get('made_with')}, not {made_with}: "
+                             "keep this run's stores in another folder")
         _copy_store(kept, path)
         return dict(made["held"]), float(made["fill_s"]), kept.name
     started = time.perf_counter()
@@ -720,8 +728,9 @@ def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fac
     fill_s = time.perf_counter() - started
     if kept is not None:
         _copy_store(path, kept)
-        kept.with_suffix(".json").write_text(json.dumps({"held": held, "fill_s": fill_s}) + "\n",
-                                             encoding="utf-8", newline="\n")
+        kept.with_suffix(".json").write_text(
+            json.dumps({"held": held, "fill_s": fill_s, "made_with": made_with}) + "\n",
+            encoding="utf-8", newline="\n")
     return held, fill_s, ""
 
 

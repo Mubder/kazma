@@ -39,7 +39,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -722,13 +722,28 @@ def _stated_in(conn: sqlite3.Connection, turns: set[tuple[Any, Any]], tenant_id:
     pairs = sorted({(str(s), int(t)) for s, t in turns if s and t is not None})
     if not pairs:
         return {}
-    marks = " OR ".join("(session_id = ? AND turn_number = ?)" for _ in pairs)
     tiers = ",".join("?" for _ in RECALLABLE_TIERS)
-    rows = conn.execute(
-        f"SELECT session_id, turn_number, id FROM episodes WHERE tenant_id = ? "  # nosec B608 - placeholders only
-        f"AND tier IN ({tiers}) AND COALESCE(user_text, '') != '' AND ({marks}) ORDER BY created_at",
-        (tenant_id, *RECALLABLE_TIERS, *(v for pair in pairs for v in pair))).fetchall()
-    return {(str(r[0]), int(r[1])): str(r[2]) for r in rows}
+    rows: list[Any] = []
+    for chunk in _or_chunks(pairs):
+        marks = " OR ".join("(session_id = ? AND turn_number = ?)" for _ in chunk)
+        rows += conn.execute(
+            f"SELECT session_id, turn_number, id, created_at FROM episodes WHERE tenant_id = ? "  # nosec B608 - placeholders only
+            f"AND tier IN ({tiers}) AND COALESCE(user_text, '') != '' AND ({marks})",
+            (tenant_id, *RECALLABLE_TIERS, *(v for pair in chunk for v in pair))).fetchall()
+    return {(str(r[0]), int(r[1])): str(r[2]) for r in sorted(rows, key=lambda r: float(r[3] or 0.0))}
+
+
+#: Items in one statement made of an OR term each (C4 review): SQLite's
+#: expression tree is at most 1000 deep and each term nests one deeper
+#: (measured on 3.53: 998 terms read, 999 refused). Every such statement
+#: reads its items this many at a time (``tests/test_or_terms_bounded.py``).
+_OR_TERMS = 200
+
+
+def _or_chunks(items: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    """*items*, :data:`_OR_TERMS` at a time."""
+    for start in range(0, len(items), _OR_TERMS):
+        yield items[start:start + _OR_TERMS]
 
 
 def _waiting_changes(conn: sqlite3.Connection, ids: list[str], tenant_id: str) -> dict[str, str]:
@@ -2726,17 +2741,21 @@ def _beliefs_from_turns(
         ]
         if not turns:
             return []
-        clause = " OR ".join("(source_session = ? AND source_turn = ?)" for _ in turns)
-        return [
-            str(r[0])
-            for r in conn.execute(
-                f"SELECT id FROM beliefs WHERE tenant_id = ? AND {BELIEF_ACTIVE_SQL} "
-                f"AND ({clause})",
-                [tenant_id, *[v for turn in turns for v in turn]],
-            )
-        ]
+        found: list[str] = []
+        for chunk in _or_chunks(turns):
+            clause = " OR ".join("(source_session = ? AND source_turn = ?)" for _ in chunk)
+            found += [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT id FROM beliefs WHERE tenant_id = ? AND {BELIEF_ACTIVE_SQL} "  # nosec B608 - placeholders only
+                    f"AND ({clause})",
+                    [tenant_id, *[v for turn in chunk for v in turn]],
+                )
+            ]
+        return list(dict.fromkeys(found))
     except sqlite3.Error:
-        logger.debug("[recall] belief provenance lookup failed", exc_info=True)
+        # The facts these turns stated are left out: said (failures are said).
+        logger.warning("[recall] the facts the recalled turns stated could not be read", exc_info=True)
         return []
 
 
@@ -3012,13 +3031,13 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
         # Every hit's turns around it in one statement (C4: one per hit).
         wanted = [(lead[0], lead[1]) for hit in hits if (lead := leads.get(hit.id)) is not None and lead[0]]
         around: dict[str, dict[int, Any]] = {}
-        if wanted:
-            spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in wanted)
+        for chunk in _or_chunks(wanted):
+            spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in chunk)
             for r in conn.execute(
                 f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id "  # nosec B608 - '?' placeholders only
                 f"FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
                 "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
-                (*(p for session, turn in wanted for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
+                (*(p for session, turn in chunk for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
                  *RECALLABLE_TIERS, only, only),
             ).fetchall():
                 around.setdefault(str(r[6]), {})[int(r[1])] = r
@@ -3055,7 +3074,8 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             meta["joined"] = [str(r[0]) for r in joined]
         return hits
     except sqlite3.Error:
-        logger.debug("[recall] the turns beside a recalled turn could not be read", exc_info=True)
+        # The lines are shown without their follow-ups: said (failures are said).
+        logger.warning("[recall] the turns beside the recalled turns could not be read", exc_info=True)
         return hits
 
 
@@ -4188,7 +4208,9 @@ def _episode_word_fallback(
     """Whole-word matching for when the full-text index cannot be read."""
     from kazma_core.memory.query_terms import mentions
 
-    words = _search_words(query, asked=query)
+    # The question's words come first, their forms after (``search_terms``):
+    # at most _OR_TERMS of them in one statement.
+    words = _search_words(query, asked=query)[:_OR_TERMS]
     if not words:
         return []
     clauses = " OR ".join(

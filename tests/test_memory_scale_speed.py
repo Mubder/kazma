@@ -464,3 +464,26 @@ def test_a_kept_store_is_filled_once_and_reused(scale, tmp_path, monkeypatch):
     assert again["sizes"]["1"]["episodes"] == first["sizes"]["1"]["episodes"] == 3
     scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions)
     assert filled == [1]
+
+
+def test_a_kept_store_filled_otherwise_is_refused(scale, tmp_path):
+    """A kept store is reused only when it was filled as the run asks: one of
+    other episodes, facts or embedder is refused, never timed in its place
+    (the C4 review). Control: the same settings reuse it."""
+    questions = ({"lang": "en", "text": "Where do I live?"},)
+    keep = tmp_path / "kept"
+    scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+
+    class Other(scale.StubEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.model = "other"
+
+    for asked in ({"episodes": 4, "fact_every": 0, "embedder": scale.StubEmbedder()},
+                  {"episodes": 3, "fact_every": 2, "embedder": scale.StubEmbedder()},
+                  {"episodes": 3, "fact_every": 0, "embedder": Other()}):
+        embedder = asked.pop("embedder")
+        with pytest.raises(ValueError, match="was filled with"):
+            scale.measure((1,), embedder, questions=questions, keep=keep, **asked)
+    again = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert again["sizes"]["1"]["reused_store"] == "1x.db"

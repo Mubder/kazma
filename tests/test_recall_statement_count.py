@@ -251,9 +251,10 @@ def test_every_benchmark_store_gives_the_same_results_with_the_memo_and_without(
     assert not moved, (len(moved), now[moved[0]][:300], before[moved[0]][:300])
 
 
-def test_a_scale_store_gives_the_same_results_with_the_memo_and_without(tmp_path):
+def _scale_results(tmp_path) -> dict[str, list[str]]:
     """The scale bench's store (its own insert and question set, a stub
-    embedder), each way on its own copy: a recall's access bumps are writes."""
+    embedder): every result, with the memo ("now") and without ("before"),
+    each way on its own copy (a recall's access bumps are writes)."""
     sys.path.insert(0, str(REPO / "scripts"))
     try:
         import memory_scale_speed as scale
@@ -277,7 +278,47 @@ def test_a_scale_store_gives_the_same_results_with_the_memo_and_without(tmp_path
         finally:
             conn.close()
     assert len(results["now"]) == len(scale.QUESTIONS)
+    return results
+
+
+def test_a_scale_store_gives_the_same_results_with_the_memo_and_without(tmp_path):
+    results = _scale_results(tmp_path)
     assert results["now"] == results["before"]
+
+
+def test_control_a_wrong_memo_is_caught_by_the_comparison(tmp_path, monkeypatch):
+    """The comparison above holds only if ``_as_before`` turns the memo off,
+    and recall works only through it: a memo planted wrong (each word's normal
+    form loses its last letter, while the memo is on) moves the results the
+    comparison reads."""
+    from kazma_core.memory import query_terms
+
+    real = query_terms._normalised_word
+    monkeypatch.setattr(query_terms, "_normalised_word",
+                        lambda token: real(token)[:-1] if query_terms._NORMALISED.get() is not None else real(token))
+    results = _scale_results(tmp_path)
+    assert results["now"] != results["before"]
+
+
+def test_inside_a_recall_the_memo_is_on_and_as_before_it_is_off(mem, monkeypatch):
+    from kazma_core.memory import query_terms
+    from kazma_core.memory import recall as recall_mod
+
+    _plant(["The vet checked my dog Rex today."])
+    seen: list[object] = []
+    real = recall_mod._rank_by_evidence
+
+    def looking(*args: Any, **kwargs: Any) -> Any:
+        seen.append(query_terms._NORMALISED.get())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(recall_mod, "_rank_by_evidence", looking)
+    recall_mod.recall("What did the vet say?", conn=mem.db, tenant_id="default", local_only=True)
+    assert seen and all(memo is not None for memo in seen)
+    seen.clear()
+    with _as_before():
+        recall_mod.recall("What did the vet say?", conn=mem.db, tenant_id="default", local_only=True)
+    assert seen and all(memo is None for memo in seen)
 
 
 # -- no statement per candidate or hit, read from source ----------------------
@@ -285,7 +326,9 @@ def test_a_scale_store_gives_the_same_results_with_the_memo_and_without(tmp_path
 
 #: A loop in recall that may issue a statement each time round, and why it is
 #: bounded. Any other loop that does fails the gate. An IN list's chunks
-#: (``range(0, len(x), n)``) are allowed everywhere.
+#: (``range(0, len(x), n)``) and an OR list's (``_or_chunks(x)``, a statement
+#: a ``_OR_TERMS`` items: ``tests/test_or_terms_bounded.py``) are allowed
+#: everywhere.
 DECLARED_LOOPS = {
     ("_list_siblings", "ranked[:_LIST_SIBLINGS_OF]"): "the first few ranked facts only (_LIST_SIBLINGS_OF)",
     ("_by_event", "ranked"): "one per event among the ranked facts: each event's latest occasions, by a "
@@ -294,7 +337,7 @@ DECLARED_LOOPS = {
     ("flush_access_bumps", "('beliefs', 'episodes')"): "the two tables",
     ("flush_access_bumps", "groups.items()"): "one per count and time; a recall's bumps share both",
 }
-_CHUNKS = re.compile(r"^range\(0, len\(\w+\), \w+\)$")
+_CHUNKS = re.compile(r"^(?:range\(0, len\(\w+\), \w+\)|_or_chunks\(\w+\))$")
 _STATEMENT = ("execute", "executemany", "executescript")
 
 
@@ -367,8 +410,12 @@ def test_negative_control_a_planted_statement_per_hit_is_found():
                "def _show(conn, hits):\n    return [_read(conn, h.id) for h in hits]\n"
                "def _bump(conn, hits):\n    for h in hits:\n        conn.execute('UPDATE t SET n = n + 1 WHERE id = ?', (h,))\n"
                "def _chunked(conn, ids):\n    for start in range(0, len(ids), 500):\n"
+               "        conn.execute('SELECT 1')\n"
+               "def _or_chunked(conn, hits):\n    for chunk in _or_chunks(hits):\n"
+               "        conn.execute('SELECT 1')\n"
+               "def _sliced(conn, hits):\n    for chunk in _or_chunks(hits[1:]):\n"
                "        conn.execute('SELECT 1')\n")
-    assert _undeclared(planted) == [("_bump", "hits"), ("_show", "hits")]
+    assert _undeclared(planted) == [("_bump", "hits"), ("_show", "hits"), ("_sliced", "_or_chunks(hits[1:])")]
 
 
 # -- a read of rows by their ids picks them by the key ---------------------------
@@ -416,6 +463,8 @@ def test_no_read_by_ids_scans_the_tenant():
 
     listed = subprocess.run(["git", "ls-files", "kazma-*/**/*.py"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout.split()
+    # An empty listing would pass: the gate reads the product (the C4 review).
+    assert "kazma-core/kazma_core/memory/recall.py" in listed and len(listed) > 1000
     found = {rel: lines for rel in listed
              if "tenant_id" in (src := (REPO / rel).read_text(encoding="utf-8")) and (lines := _scans_the_tenant(src))}
     assert found == {}, found

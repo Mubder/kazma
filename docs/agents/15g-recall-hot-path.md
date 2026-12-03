@@ -16,14 +16,22 @@
   article forms only on a word whose first letter can begin one. The display
   reads the rows the ranking read (`_remember_rows`, `_display_rows`: one
   statement for any it did not), the turns around every hit are one
-  statement (`_with_neighbours`), the access bumps one `UPDATE ... IN` per
-  table and count (`flush_access_bumps`), and the memory config is read once
-  per recall (`_memory_cfg`). A read of rows of an id-keyed memory table by
-  an id list writes its tenant test `+tenant_id = ?`: with no statistics
-  (no ANALYZE runs on these stores) SQLite otherwise read a tenant index from
-  about ten ids on -- every row of the tenant -- and recall's own candidate
-  check took 20 ms a call at 10x, 0.05 ms by the key; the same rows either
-  way. Gates: `tests/test_recall_statement_count.py`
+  statement a `recall._OR_TERMS` (200) of them (`_with_neighbours`), the
+  access bumps one `UPDATE ... IN` per table and count
+  (`flush_access_bumps`), and the memory config is read once per recall
+  (`_memory_cfg`). A statement of one OR term per item reads its items
+  `_or_chunks` at a time: SQLite refuses an expression tree past 1000 deep
+  (999 terms), and with 1,000 hits every line lost its follow-ups, unsaid
+  (the C4 review); a read that fails is a WARNING. A read of rows of an
+  id-keyed memory table by an id list writes its tenant test
+  `+tenant_id = ?`: with no statistics (no ANALYZE runs on these stores)
+  SQLite otherwise read a tenant index from about ten ids on -- every row of
+  the tenant -- and recall's own candidate check took 20 ms a call at 10x,
+  0.05 ms by the key; the same rows either way. The `+` drops the column's
+  TEXT affinity, so a tenant passed as a number now matches nothing (every
+  caller passes text). Gates: `tests/test_or_terms_bounded.py` (every
+  `" OR ".join` in the product chunked or declared with its bound, a planted
+  join over hits as the control; 1,100 hits keep their follow-ups), `tests/test_recall_statement_count.py`
   (a recall's statements are the same for 2 hits and 6, English and Arabic;
   each text and word normalised once; every benchmark store -- Kazma's, the
   speakers set, the small store and a scale store -- gives the same results
