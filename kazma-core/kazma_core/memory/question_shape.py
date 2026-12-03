@@ -127,30 +127,38 @@ _COUNT_EN = re.compile(
     r"|total (?:number|amount|cost|count|spend|spent|price|time|distance|weight|money|value|sum|length|size"
     r"|hours|days|weeks|months|years|of)\b"
     r"|(?:overall|grand)\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\b"
+    r"|total\s+(?:\w+\s+)?(?:minutes|hours|miles|kilometres|kilometers|km|steps|laps|pages|calories)\b"
     r"|(?:the|my|our|your|their) total(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b))"
     r"|(?:the|my|our|your|their) combined\b)",
     re.IGNORECASE,
 )
-#: In a question that asks an amount or a count (:data:`_AMOUNT_EN`):
-#: "altogether", "overall" or "in all" anywhere ("How much money did I
-#: spend altogether on concerts?", "Overall, how much did I spend on
-#: books?"), and "combined" ending it ("What did the two phones cost
-#: combined?"). Elsewhere they are no total ("Is it altogether bad?", "How
-#: was the trip overall?", "I combined the two recipes": the C5 review's
-#: Medium, the recheck's Low).
-_TOTAL_EN = re.compile(r"\b(?:(?:altogether|overall|in all)\b|combined(?=\s*(?:$|[?.!])))", re.IGNORECASE)
-#: A bare "total" anywhere, in a question of money or of how many
-#: (:data:`_MONEY_EN`): "How much total money have I spent?". A question of
-#: a time is no total ("What day was the total eclipse?", "Was the total
-#: eclipse visible for minutes?": the recheck's Low).
-_BARE_TOTAL_EN = re.compile(r"\b(?:total\b)", re.IGNORECASE)
-_MONEY_EN = re.compile(
-    r"\b(?:how much|how many|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price|money|budget"
-    r"|weigh(?:t|s|ed)?|purchased|bought|sold|saved|raised|donated)\b",
+#: In a question that asks an amount or a count (:data:`_AMOUNT_EN`), of
+#: money, time or distance alike: "altogether" anywhere ("How much money
+#: did I spend altogether on concerts?"); "in all" but before what it ranges
+#: over ("How much did I spend in all?", not "Where did I spend the most in
+#: all of 2023?" or "In all my trips, which hotel..."); "overall" attached
+#: to the amount, ending the question or opening "how much" ("What did I
+#: spend overall?", "Overall, how much did I spend on books?", not "How did
+#: I feel overall about my hours?"); "combined" ending it. Elsewhere they
+#: are no total ("Is it altogether bad?": the C5 review's Medium, its
+#: rechecks' Lows and Medium).
+_TOTAL_EN = re.compile(
+    r"\b(?:altogether\b|in all\b(?!\s+(?:of|my|the|your|our|their|his|her|these|those|its|this|that)\b)"
+    r"|overall(?=\s*(?:$|[?.!])|\W+how (?:much|many|long|far)\b)|combined(?=\s*(?:$|[?.!])))",
+    re.IGNORECASE,
+)
+#: A bare "total" ending an amount question, or before what it totals over
+#: ("How long did my trips take total?", "How long did I practice piano
+#: total this week?"); never before a noun it qualifies ("What day was the
+#: total eclipse?"). A total named by its noun is :data:`_COUNT_EN`'s
+#: ("total minutes", "total running miles": the recheck of aa691b366).
+_BARE_TOTAL_EN = re.compile(
+    r"\b(?:total(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from|between"
+    r"|since|per|altogether)\b))",
     re.IGNORECASE,
 )
 _AMOUNT_EN = re.compile(
-    r"\b(?:how much|how many|how long|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
+    r"\b(?:how much|how many|how long|how far|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
     r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
     r"|sold|saved|raised|donated)\b",
     re.IGNORECASE,
@@ -181,7 +189,17 @@ _ALL_AR = re.compile(
 #: كتاب قريت؟"), and "how much" or "how long" as "كم" before a verb, a
 #: measure, an amount or "من الوقت" ("كم صرفت؟", "كم السعر؟", "كم راتبي؟",
 #: "كم لي ما رحت؟"). Folded.
-_KAM = re.compile(r"(?:^|\s)[وف]?كم\s+([^\s؟?.,،!]+)(?:\s+([^\s؟?.,،!]+))?")
+_KAM = re.compile(r"(?:^|\s)[وف]?كم\s+([^\s؟?.,،!]+)(?:\s+([^\s؟?.,،!]+))?(?:\s+([^\s؟?.,،!]+))?")
+#: Units "كم" + "بال" asks a rate in ("كم بالشهر؟", "كم بالساعة؟"). Another
+#: word starting with "بال" is a noun ("كم بالون اشتريت؟") or an adverb read
+#: through (the recheck of aa691b366: every "بال" word was a rate).
+_KAM_RATE_UNITS = frozenset((
+    "شهر", "سنه", "يوم", "اسبوع", "ساعه", "دقيقه", "ثانيه", "كيلو", "كيلومتر", "متر", "ميل", "لتر", "جرام",
+    "غرام", "حبه", "نفر", "شخص", "راس", "قطعه", "ليله", "كرتون",
+))
+#: Adverbs "كم" is read through to the word after ("كم بالضبط كتاب قريت؟",
+#: "كم تقريبا مره رحت؟").
+_KAM_SEE_THROUGH = frozenset(("بالضبط", "بالظبط", "بالتحديد", "بالتقريب", "تقريبا", "تحديدا"))
 #: After "كم": not a count -- a measure, an amount or what it costs, a time,
 #: "how long" ("كم لي ما رحت"), a pronoun ("كم أنت لطيف"), a comparative.
 #: Read with its "ال" and its possessive ending taken off ("كم السعر",
@@ -291,12 +309,14 @@ def _kam_counts(folded: str) -> bool:
     """Whether the folded question asks "كم" of a noun: how many."""
     for match in _KAM.finditer(folded):
         word, after = match.group(1), match.group(2) or ""
+        if word in _KAM_SEE_THROUGH and after:
+            word, after = after, match.group(3) or ""
         if word == "من":
             if after and after not in _KAM_OF_AMOUNT:
                 return True
             continue
-        if word.startswith("بال") and len(word) > 4:
-            continue  # a rate: "كم بالشهر؟", "كم بالساعة؟" (the recheck)
+        if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
+            continue  # a rate: "كم بالشهر؟", "كم بالساعة؟"
         bases = _kam_bases(word)
         if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
             continue
@@ -333,7 +353,7 @@ def asks_how_many(question: str | None) -> bool:
     if not said:
         return False
     if (_COUNT_EN.search(said) or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
-            or (_BARE_TOTAL_EN.search(said) and _MONEY_EN.search(said))):
+            or (_BARE_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))):
         return True
     folded = fold_for_search(said).lower()
     return bool(_COUNT_AR.search(folded) or _kam_counts(folded))

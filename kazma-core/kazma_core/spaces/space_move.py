@@ -1571,6 +1571,28 @@ def _stop_x_thread(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
 
 #: How live work is stopped on arrival, table by table (every ``stopped``
 #: rule has one).
+def _notes_as_references(column: str) -> Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]:
+    """A chat row's *column* with its cards' notes as references
+    (``card_notes.chat_rows_as_references``): a bundle made before the chat
+    store kept them so, brought into a store whose mark says it does, kept a
+    forget's forms whole for good (the recheck of aa691b366, section 15 I)."""
+    from kazma_core.safety.card_notes import chat_rows_as_references
+
+    def converted(row: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        return {**row, column: chat_rows_as_references(row[column])} if column in row else row
+
+    return converted
+
+
+#: What a row of a table that moves becomes as it is brought in: a chat's
+#: cards' notes stored as references (the tables whose live work is stopped
+#: are :data:`_STOPS`'s).
+_ON_ARRIVAL: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
+    ("chat_sessions.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_test.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_spool.db", "spool"): _notes_as_references("payload"),
+}
+
 _STOPS: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
     ("cron.db", "cron_jobs"): _stop_cron,
     ("swarm_tasks.db", "swarm_tasks"): _stop_swarm,
@@ -1687,7 +1709,7 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                 for target in items:
                     if target.virtual:
                         continue  # an index: written by its store's own code below
-                    stop = _STOPS.get((target.store, target.table))
+                    stop = _STOPS.get((target.store, target.table)) or _ON_ARRIVAL.get((target.store, target.table))
                     for raw in bundle.lines(target.store, target.table):
                         row = {k: _rewrite(v, people.swap, k)[1] for k, v in _decoded(raw).items()}
                         if checkpoints:

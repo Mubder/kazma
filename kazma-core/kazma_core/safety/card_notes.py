@@ -274,6 +274,34 @@ def _card_for_storage(card: Any) -> Any:
     return {**card, "card_notes": [ref for note in card["card_notes"] if (ref := _note_reference(note))]}
 
 
+#: The chat store's mark that its cards keep their notes as references (the
+#: rewrite in ``kazma_ui.session_manager``), kept in the store so a restore
+#: brings back its own: a SQLite chat file's ``PRAGMA user_version``...
+CHAT_NOTES_AS_REFERENCES_VERSION = 1
+#: ...and on Postgres, a settings row in the same database. A writer that
+#: brings in chats it cannot vouch for (an importer of rows) clears it.
+CHAT_NOTES_AS_REFERENCES_KEY = "system.chat_store.card_notes_as_references"
+#: A retired mark: a file in the data dir, which a restore did not bring
+#: back with the chats (the recheck of f14852a7d). Removed at a start.
+RETIRED_CHAT_NOTES_MARK = "chat_card_notes.v1"
+
+
+def chat_rows_as_references(value: Any) -> Any:
+    """A stored chat's messages or spooled save (JSON text, or decoded) with
+    every card's notes as references; *value* itself when nothing in it
+    changes or it does not decode. What an importer of chat rows writes."""
+    import json
+
+    if not isinstance(value, str) or '"card_notes"' not in value:
+        return value
+    try:
+        held = json.loads(value)
+    except ValueError:
+        return value
+    kept = cards_for_storage(held)
+    return value if kept == held else json.dumps(kept, ensure_ascii=False)
+
+
 #: How deep :func:`cards_for_storage` looks for a card: a turn's parts, a
 #: frame's view and its views' payloads are a few levels down.
 _STORAGE_DEPTH = 8

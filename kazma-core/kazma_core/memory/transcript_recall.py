@@ -439,8 +439,12 @@ class _Reader:
     def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
         """(the terms it holds, a snippet, where the snippet stands in the
         readable text), or None when it holds too few."""
+        from kazma_core.safety.prompt_fence import without_fence_wording
+
         text = _readable(messages)
-        in_text = _present(self.terms, text)
+        # A word of a fence's own wording is no match, and no excerpt stands
+        # there (the recheck of aa691b366): offsets are kept.
+        in_text = _present(self.terms, without_fence_wording(text))
         in_title = _present([t for t in self.terms if t not in in_text], title)
         matched = [t for t in self.terms if t in in_text or t in in_title]
         if len(matched) < self.enough or not messages:

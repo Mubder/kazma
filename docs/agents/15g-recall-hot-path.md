@@ -144,6 +144,18 @@
         a noun counts (MSA), and "كم من الوقت" does not. Money that is also
         counted ("فاتورة", "حساب") counts only bare before a verb or a
         holding (the C5 review's Medium and Lows, 2026-12-03).
+      - Its rechecks (2026-12-03):
+        - "بال" is a rate only before a unit ("كم بالشهر؟"); "كم بالون"
+          counts, and بالضبط, بالتحديد and بالتقريب are read through ("كم
+          بالضبط كتاب قريت؟").
+        - English totals count in money, time and distance alike: a bare
+          "total" ending the question or before what it totals over ("How
+          long did I practice piano total this week?"), "total running
+          miles", "in all" but before what it ranges over, and "overall"
+          attached to the amount.
+        - Gates: every total word in each kind of amount, both languages
+          (`TOTAL_CONTEXTS`, with `NOT_TOTALS`), and the positive side of
+          "كم", each with a control.
     - What changes: its possibly related lines are cut around the question's
       words, or the passage that brought them, at `RECALL_OTHER_LEAST`
       (`recall._gathered`, `RecallResult.gathering`), not from their start.

@@ -32,6 +32,11 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Iterator
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.safety.card_notes import (
+    CHAT_NOTES_AS_REFERENCES_KEY,
+    CHAT_NOTES_AS_REFERENCES_VERSION,
+    RETIRED_CHAT_NOTES_MARK,
+)
 from kazma_core.db.pg_helpers import is_space_refusal
 from kazma_core.spaces import threads
 from kazma_core.spaces.row_work import install_statements, statements_of
@@ -1737,10 +1742,11 @@ class SessionManager:
 #: survived a restored dump or file, and the chats it brought back kept their
 #: notes whole for good (the recheck of f14852a7d). A SQLite chat file's
 #: ``PRAGMA user_version`` (declared in ``store_registry.STORES``)...
-CARD_NOTES_VERSION = 1
+CARD_NOTES_VERSION = CHAT_NOTES_AS_REFERENCES_VERSION
 #: ...and on Postgres, a row of the settings in the same database
-#: (``kazma_settings``, in every dump with the chats).
-CARD_NOTES_KEY = "system.chat_store.card_notes_as_references"
+#: (``kazma_settings``, in every dump with the chats). Named in
+#: ``safety.card_notes``, where an importer of chat rows reads them.
+CARD_NOTES_KEY = CHAT_NOTES_AS_REFERENCES_KEY
 #: Only a chat whose messages say this can hold a card's notes.
 _HOLDS_CARD_NOTES = '%"card_notes"%'
 #: Chats read a statement, and written a transaction.
@@ -1912,6 +1918,7 @@ def _store_card_notes_now() -> tuple[str, dict[str, int]]:
     2081c77fa: the start built it in a worker thread)."""
     from kazma_core.db.pg_helpers import use_postgres
 
+    _retire_old_mark()
     manager = peek_session_manager()
     if manager is not None:
         return manager.store_card_notes_as_references()
@@ -1935,6 +1942,19 @@ def _store_card_notes_now() -> tuple[str, dict[str, int]]:
     finally:
         if conn is not None:
             conn.close()
+
+
+def _retire_old_mark() -> None:
+    """The data-dir mark an earlier build wrote (``RETIRED_CHAT_NOTES_MARK``)
+    goes: undeclared, the store registry would read it as the operator's own
+    file and carry it (the recheck of aa691b366)."""
+    from kazma_core.paths import data_dir
+
+    try:
+        (data_dir() / RETIRED_CHAT_NOTES_MARK).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("[SessionManager] the retired mark %s could not be removed", RETIRED_CHAT_NOTES_MARK,
+                       exc_info=True)
 
 
 def _say_card_notes_keep_failing() -> None:

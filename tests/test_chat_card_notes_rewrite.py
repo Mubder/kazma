@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -294,3 +295,134 @@ def test_the_chat_store_is_built_once(monkeypatch):
     for thread in threads:
         thread.join(30)
     assert len(built) == 1 and got[0] is got[1]
+
+
+# -- writers of chat rows keep the mark honest (the recheck of aa691b366) ----
+
+
+class _Recorded:
+    """A Postgres pool that keeps every statement it is given."""
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, tuple]] = []
+
+    def connection(self):
+        import contextlib
+
+        recorded = self
+
+        class _Cursor:
+            def execute(self, sql, params=()):
+                recorded.statements.append((" ".join(sql.split()), tuple(params)))
+
+        class _Conn:
+            @contextlib.contextmanager
+            def cursor(self):
+                yield _Cursor()
+
+            def commit(self):
+                pass
+
+        @contextlib.contextmanager
+        def held():
+            yield _Conn()
+
+        return held()
+
+
+def _migration():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("migrate_sqlite_to_postgres",
+                                                  REPO / "scripts/migrate_sqlite_to_postgres.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("version", "cleared"), [(0, True), (1, False)])
+def test_the_sqlite_to_postgres_migration_clears_the_mark_for_whole_notes(world, version, cleared):
+    """A chat file whose cards keep their notes whole (user_version 0),
+    copied into a database whose mark says none is left, was never
+    rewritten: a forget's forms stayed searchable (section 15 I). The mark
+    goes; a file already rewritten leaves it (the control)."""
+    _stored_whole(world.manager, "a1")
+    with world.manager._lock:
+        world.manager._conn.execute(f"PRAGMA user_version = {version}")
+    world.manager.close()
+    pool = _Recorded()
+    assert _migration().copy_chats(world.path, pool) == 1
+    deletes = [p for sql, p in pool.statements if sql.startswith("DELETE FROM kazma_settings")]
+    assert deletes == ([(sm.CARD_NOTES_KEY,)] if cleared else [])
+
+
+@pytest.mark.parametrize(("store", "table", "column"), [("chat_sessions.db", "sessions", "messages"),
+                                                       ("chat_sessions_spool.db", "spool", "payload")])
+def test_a_space_brought_in_keeps_its_cards_notes_as_references(store, table, column):
+    """A space's bundle made before the chat store kept references: its
+    chats were written whole into a store whose mark says none is."""
+    from kazma_core.spaces import space_move
+
+    held = json.dumps(_whole() if column == "messages" else {"session_id": "a1", "messages": _whole()})
+    row = space_move._ON_ARRIVAL[(store, table)]({column: held, "session_id": "a1"}, {})
+    assert not _has_whole(row[column]) and '"ref": true' in row[column] and row["session_id"] == "a1"
+
+
+#: Every writer of stored chat rows but the chat store itself, and how the
+#: notes it writes stay references, or the store's mark stays honest.
+CHAT_ROW_WRITERS = {
+    "kazma-ui/kazma_ui/session_manager.py": "the chat store: every write stores references (_upsert_db)",
+    "scripts/migrate_sqlite_to_postgres.py": "copy_chats clears the database's mark unless the file's "
+                                             "user_version says its notes are references",
+    "scripts/postgres_upgrade_drill.py": "a drill's own chats, titles only, in a throwaway database",
+}
+_CHAT_ROW_WRITE = re.compile(r"(?:INSERT\s+INTO|COPY|UPDATE)\s+kazma_chat_sessions\b", re.IGNORECASE)
+
+
+def _chat_row_writers(sources: dict[str, str]) -> set[str]:
+    return {rel for rel, source in sources.items() if _CHAT_ROW_WRITE.search(source)}
+
+
+def _sources() -> dict[str, str]:
+    import subprocess
+
+    files = subprocess.run(["git", "ls-files", "*.py"], cwd=REPO, capture_output=True, text=True,
+                           check=True).stdout.split()
+    return {rel: (REPO / rel).read_text(encoding="utf-8") for rel in files
+            if not rel.startswith("tests/") and rel != "conftest.py"}
+
+
+def _unconverted_moves(rules: dict, stops: dict) -> list[tuple[str, str]]:
+    """A chat store's table a space import moves with no row hook storing
+    its cards' notes as references."""
+    return sorted(key for key, rule in rules.items()
+                  if key[0].startswith("chat_sessions") and rule.how == "moves" and key not in stops)
+
+
+def test_every_writer_of_chat_rows_is_declared():
+    from kazma_core.spaces import space_move
+
+    found = _chat_row_writers(_sources())
+    assert found - set(CHAT_ROW_WRITERS) == set(), "declare it, with how its notes stay references"
+    assert set(CHAT_ROW_WRITERS) - found == set(), "declared, and no longer writes chat rows"
+    assert _unconverted_moves(space_move.MOVE_RULES, space_move._ON_ARRIVAL) == []
+
+
+def test_control_an_undeclared_writer_and_an_unconverted_move_are_found():
+    from kazma_core.spaces import space_move
+
+    planted = {"scripts/new_importer.py": 'cur.execute("INSERT INTO kazma_chat_sessions (title) VALUES (%s)")'}
+    assert _chat_row_writers(planted) == {"scripts/new_importer.py"}
+    hooks = {k: v for k, v in space_move._ON_ARRIVAL.items() if k != ("chat_sessions.db", "sessions")}
+    assert _unconverted_moves(space_move.MOVE_RULES, hooks) == [("chat_sessions.db", "sessions")]
+
+
+def test_the_retired_data_dir_mark_is_removed_at_a_start(world, monkeypatch):
+    """An install that ran the build with the data-dir mark keeps the file:
+    undeclared, the registry reads it as the operator's own and carries it."""
+    from kazma_core.safety.card_notes import RETIRED_CHAT_NOTES_MARK
+
+    (world.folder / RETIRED_CHAT_NOTES_MARK).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sm, "_session_manager", world.manager)
+    assert sm._store_card_notes_now()[0] == "done"
+    assert not (world.folder / RETIRED_CHAT_NOTES_MARK).exists()

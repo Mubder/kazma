@@ -525,6 +525,15 @@ four injected were noise.
       - A forget card's receipt covers its calls' fingerprints, never its
         examples' text, so an example cut another way stales no card
         (tested).
+      - The past-chat search reads a chat with its fences' own wording
+        blanked (`prompt_fence.without_fence_wording`, every offset kept).
+        A word only the preamble says ("administrator") is no match, and
+        no excerpt lands there. An excerpt with nothing left is empty
+        (2026-12-03, the recheck of aa691b366).
+      - The cut fits its limit whatever its label (`_fitted`): the room
+        narrows to the stretch, then the lead-in goes. A line that keeps
+        its opening is shown alone when the stretch and its label do not
+        fit beside it.
 - **A line says who said it, by where its turn came from** (2026-12-02,
   finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
   one-sided turn was shown bare, so a member's message Kazma did not answer

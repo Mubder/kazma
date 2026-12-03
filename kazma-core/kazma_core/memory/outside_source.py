@@ -315,10 +315,13 @@ def quoted_excerpt(text: str | None, start: int, stop: int, *, before: str = "â€
                 stop = f_end
             else:
                 cut_inside = True  # quote_outside closes a fence cut off
+    core = body[start:stop].strip()
+    if not core:
+        return ""  # nothing but a fence's own wording: the caller takes another place
     if lead is None:
         lead = before if start > 0 else ""
     tail = "â€¦" if cut_inside else (after if stop < len(body) else "")
-    return quote_outside(lead + head + body[start:stop].strip() + tail, lang_of=body)
+    return quote_outside(lead + head + core + tail, lang_of=body)
 
 
 def outside_tag(text: str | None) -> str:

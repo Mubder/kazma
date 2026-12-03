@@ -341,20 +341,25 @@ def _fitted(text: str, best_at: int, best_end: int, room: int, lead_in: int, lim
     Text with no quotation is cut as before: it never overshoots."""
     start, stop = _window(text, best_at, best_end, room, lead_in, floor)
     shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
+    stretch = best_end - best_at
     for _ in range(_FIT_TRIES):  # a window ends at a word: it can shrink by less than asked
         over = len(shown) - limit
-        if over <= 0 or room - over <= best_end - best_at:
-            break
+        if over <= 0 or (room <= stretch and lead_in == 0):
+            break  # it fits, or the stretch alone is left
         # Less room, and less before the stretch: a window at the text's end
-        # shrinks only from its start.
-        room, lead_in = room - over, max(0, lead_in - over)
+        # shrinks only from its start. Never less than the stretch; at the
+        # stretch, nothing before it (a long label: the recheck of aa691b366).
+        room, lead_in = max(stretch, room - over), max(0, lead_in - over)
+        if room == stretch:
+            lead_in = 0
         start, stop = _window(text, best_at, best_end, room, lead_in, floor)
         shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
     return shown, start, stop
 
 
-#: How often :func:`_fitted` narrows a window that overshot.
-_FIT_TRIES = 4
+#: How often :func:`_fitted` narrows a window that overshot (it ends at a
+#: word, so a step can take less than asked).
+_FIT_TRIES = 16
 
 
 def embed_text(user_text: str | None, assistant_text: str | None,
@@ -511,8 +516,11 @@ def _with_opening(text: str, spans: tuple[tuple[int, int, str], ...], room: int,
     opening = _cut(text, 0, len(head), after="")
     if not opening:
         return None  # the opening was a quotation's label alone
-    cut, start, stop = _fitted(text, best_at, best_end, rest, limit // 5, limit - len(opening) - len(_JOIN),
+    room_left = limit - len(opening) - len(_JOIN)
+    cut, start, stop = _fitted(text, best_at, best_end, rest, limit // 5, room_left,
                                floor=len(head), before="", more=bool(beyond))
+    if len(cut) > room_left:
+        return None  # the stretch and its label do not fit beside the opening: shown alone
     return opening + _JOIN + cut, max(0, len(text) - len(head) - len(text[start:stop].strip())) + beyond
 
 

@@ -138,3 +138,62 @@ def test_a_forget_receipt_is_not_the_examples_text(mem):
     receipt = issue_receipt("t1", drawn, "session")
     assert receipt == issue_receipt("t1", redrawn, "session")
     assert shown_by_receipt(receipt, "t1", card, "session") == {"c1": note["fp"]}
+
+
+# -- a fence's own wording is never searched (the recheck of aa691b366) ------
+
+
+@pytest.fixture()
+def chats(tmp_path, monkeypatch):
+    from tests._as_request import in_space
+    from tests.test_past_chats_search import Chats
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    made = Chats(tmp_path)
+    with in_space(made.tenant):
+        yield made
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_past_chat_found_by_a_word_kazmas_fence_also_says_shows_the_persons_words(chats, lang):
+    """The fence's preamble says "administrator" and "colleague": the search
+    found it there first, and the excerpt was empty ("……"); a chat that said
+    it only there was a hit. Now neither."""
+    said = ("Our administrator Sara set the new rota." if lang == "en"
+            else "Our administrator Sara رتبت الجدول الجديد.")
+    chats.save("rota", _pasted(lang) + " " + said)
+    chats.save("page", _pasted(lang))
+    from kazma_core.memory.transcript_recall import search_transcripts
+
+    hits = search_transcripts("administrator", tenant_id=chats.tenant)
+    assert [h["session_id"].removeprefix(f"{chats.tenant}-") for h in hits] == ["rota"]
+    assert "administrator Sara" in hits[0]["snippet"], hits[0]["snippet"]
+    assert chats.found("colleague") == []
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_forget_never_reaches_kazmas_own_fence_wording(mem, lang):
+    """A forget for "colleague" reached every turn that pasted a page (the
+    fence's preamble says it), and its example there was empty."""
+    from kazma_core.memory import forget
+    from kazma_core.memory.dual_write import mirror_episode
+    from kazma_core.memory.forget_by_text import render_examples
+
+    said = "my colleague Omar helped with the move." if lang == "en" else "my colleague Omar ساعدني في النقل."
+    assert mirror_episode(session_id="s1", turn_number=1, user_text=_pasted(lang) + " " + said, assistant_text="ok")
+    assert mirror_episode(session_id="s2", turn_number=1, user_text=_pasted(lang), assistant_text="ok")
+    note = forget.forget_mentions_note({"text": "colleague"}, tenant_id="default")
+    assert note["total"] == 1, note
+    examples = [line for lines in render_examples(note, tenant_id="default").values() for line in lines]
+    assert examples and all("Omar" in line and "untrusted" not in line for line in examples), examples
+
+
+def test_a_fences_wording_is_blanked_with_every_offset_kept():
+    from kazma_core.safety.prompt_fence import fenced_parts, without_fence_wording
+
+    text = _pasted("en") + " after"
+    blank = without_fence_wording(text)
+    assert len(blank) == len(text) and "untrusted" not in blank and "OBSERVATION" not in blank
+    body = fenced_parts(text)[0][3]
+    assert blank.index("Line-up") == text.index("Line-up") and body.strip() in blank
+    assert without_fence_wording("no fence here") == "no fence here"

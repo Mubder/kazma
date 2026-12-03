@@ -278,6 +278,8 @@ SHAPES = {
         "What is the combined page count of the two novels?", "كم عدد صفحات الروايتين؟"),
     "(?:overall|grand)\\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\\b": (
         "What was the overall cost of the trip?", "شنو التكلفة الإجمالية للرحلة؟"),
+    "total\\s+(?:\\w+\\s+)?(?:minutes|hours|miles|kilometres|kilometers|km|steps|laps|pages|calories)\\b": (
+        "What were my total running miles in March?", "كم كيلو ركضت بالمجموع في مارس؟"),
     "[وف]?كم مر(?:ه|ات)": ("And how many times did I go to the gym?", "وكم مرة رحت النادي؟"),
     "(?:ال|بال)?عدد(?:هم|هن|ها|ه|ي|ك|نا|كم)?": ("How many of them are there?", "عددهم كم؟"),
     "(?:ال|بال)?مجموع(?:هم|هن|ها|ي|ك|نا|كم)?": ("What is their total?", "مجموعهم كم؟"),
@@ -289,14 +291,19 @@ SHAPES = {
 #: ``question_shape._TOTAL_EN``'s alternatives: a total word ending a
 #: question that asks an amount or a count.
 TOTALS = {
-    "(?:altogether|overall|in all)\\b": ("How much money did I spend altogether on concerts?",
-                                       "كم صرفت إجمالاً على الحفلات؟"),
+    "altogether\\b": ("How much money did I spend altogether on concerts?", "كم صرفت إجمالاً على الحفلات؟"),
+    "in all\\b(?!\\s+(?:of|my|the|your|our|their|his|her|these|those|its|this|that)\\b)": (
+        "How much did I spend on books in all?", "كم صرفت على الكتب بالمجموع؟"),
+    "overall(?=\\s*(?:$|[?.!])|\\W+how (?:much|many|long|far)\\b)": (
+        "Overall, how much did I spend on books?", "إجمالاً، كم صرفت على الكتب؟"),
     "combined(?=\\s*(?:$|[?.!]))": ("What did the two phones cost combined?", "كم كلف التلفونين بالمجموع؟"),
 }
 #: ``question_shape._BARE_TOTAL_EN``'s alternative: "total" in a question
 #: of money or of how many.
 BARE_TOTALS = {
-    "total\\b": ("How much total money have I spent on bike repairs?", "كم المجموع اللي صرفته على تصليح السيكل؟"),
+    "total(?=\\s*(?:$|[?.!,])|\\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from|between"
+    "|since|per|altogether)\\b)": (
+        "How long did I practice piano total this week?", "كم ساعة تمرنت على البيانو هالأسبوع بالمجموع؟"),
 }
 #: How each pattern wraps its alternatives.
 _EN_WRAP = ("\\b(?:", ")")
@@ -550,6 +557,19 @@ PAIRED_READINGS = (
     ("إجمالاً، كم صرفت على الكتب؟", "Overall, how much did I spend on books?", True),
     ("أي يوم كان الكسوف الكلي؟", "What day was the total eclipse?", False),
     ("هل كان الكسوف الكلي ظاهر لدقايق؟", "Was the total eclipse visible for minutes?", False),
+    ("كم بالون اشتريت للحفلة؟", "How many balloons did I buy for the party?", True),
+    ("كم بالضبط كتاب قريت هالسنة؟", "Exactly how many books did I read this year?", True),
+    ("كم بالضبط مرة رحت الجيم؟", "Exactly how many times did I go to the gym?", True),
+    ("كم بالتحديد مطعم جربت؟", "How many restaurants exactly did I try?", True),
+    ("كم بالتقريب حفلة حضرت؟", "Roughly how many concerts did I attend?", True),
+    ("كم ساعة تمرنت على البيانو هالأسبوع بالمجموع؟", "How long did I practice piano total this week?", True),
+    ("كم كيلو ركضت بالمجموع في مارس؟", "What were my total running miles in March?", True),
+    ("كم دقيقة تأملت الأسبوع اللي فات إجمالاً؟", "Total minutes I meditated last week?", True),
+    ("كم ساعة أخذت رحلاتي بالمجموع؟", "How long did my trips take total?", True),
+    ("وين صرفت أكثر فلوس في كل ٢٠٢٣؟", "Where did I spend the most money in all of 2023?", False),
+    ("في كل رحلاتي، أي فندق قعدت فيه أكثر أيام؟", "In all my trips, which hotel did I stay at the most days?",
+     False),
+    ("كيف كان شعوري بشكل عام عن ساعات شغلي؟", "How did I feel overall about my hours at work?", False),
     ("شنو الوزن الكلي للعلف اللي شريته؟", "What is the total weight of the feed I bought?", True),
     ("وكم مرة رحت؟", "And how many times did I go?", True),
     ("وكم كتاب قريت؟", "And how many books did I read?", True),
@@ -573,3 +593,122 @@ def test_arabic_and_english_read_a_count_alike(arabic, english, count):
     from kazma_core.memory.question_shape import asks_how_many
 
     assert (asks_how_many(arabic), asks_how_many(english)) == (count, count)
+
+
+# -- the gate: every total word, in every kind of amount, in both languages ---
+
+#: Each word a total is asked with, in a question of money, of time and of
+#: distance, with its Arabic twin: both read as a count. A context lost on
+#: one side fails a row (aa691b366 kept "total" for money alone: "How long
+#: did I practice piano total this week?" read as no count while its Arabic
+#: twin counted; the recheck's Medium).
+TOTAL_WORDS = ("total", "in total", "altogether", "overall", "in all", "combined")
+AMOUNT_KINDS = ("money", "time", "distance")
+TOTAL_CONTEXTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("total", "money"): ("How much did I spend total on gifts?", "كم صرفت على الهدايا بالمجموع؟"),
+    ("total", "time"): ("How long did I practice piano total this week?",
+                        "كم ساعة تمرنت على البيانو هالأسبوع بالمجموع؟"),
+    ("total", "distance"): ("What were my total running miles in March?", "كم كيلو ركضت بالمجموع في مارس؟"),
+    ("in total", "money"): ("How much did I spend in total on gifts?", "كم صرفت بالمجموع على الهدايا؟"),
+    ("in total", "time"): ("How long did I study in total last week?", "كم ساعة ذاكرت بالمجموع الأسبوع اللي فات؟"),
+    ("in total", "distance"): ("How far did I walk in total last month?", "كم كيلو مشيت بالمجموع الشهر اللي فات؟"),
+    ("altogether", "money"): ("How much money did I spend altogether on concerts?", "كم صرفت إجمالاً على الحفلات؟"),
+    ("altogether", "time"): ("How long did the flights take altogether?", "كم ساعة أخذت الرحلات إجمالاً؟"),
+    ("altogether", "distance"): ("How far did I cycle altogether?", "كم كيلو سقت سيكل إجمالاً؟"),
+    ("overall", "money"): ("Overall, how much did I spend on books?", "إجمالاً، كم صرفت على الكتب؟"),
+    ("overall", "time"): ("Overall, how long did I spend on the project?", "إجمالاً، كم ساعة قضيت على المشروع؟"),
+    ("overall", "distance"): ("How far did I drive overall?", "كم كيلو سقت إجمالاً؟"),
+    ("in all", "money"): ("How much did I spend on books in all?", "كم صرفت على الكتب بالمجموع؟"),
+    ("in all", "time"): ("How long did I train in all?", "كم ساعة تدربت بالمجموع؟"),
+    ("in all", "distance"): ("How far did I hike in all?", "كم كيلو مشيت في الهايكنق بالمجموع؟"),
+    ("combined", "money"): ("What did the two phones cost combined?", "كم كلف التلفونين بالمجموع؟"),
+    ("combined", "time"): ("How long were the two films combined?", "كم مدة الفيلمين بالمجموع؟"),
+    ("combined", "distance"): ("How far are the two trails combined?", "كم طول المسارين بالمجموع؟"),
+}
+#: The same words where no total is asked, with Arabic twins that ask none.
+NOT_TOTALS = (
+    ("What day was the total eclipse?", "أي يوم كان الكسوف الكلي؟"),
+    ("Was the total eclipse visible for minutes?", "هل كان الكسوف الكلي ظاهر لدقايق؟"),
+    ("Where did I spend the most money in all of 2023?", "وين صرفت أكثر فلوس في كل ٢٠٢٣؟"),
+    ("In all my trips, which hotel did I stay at the most days?", "في كل رحلاتي، أي فندق قعدت فيه أكثر أيام؟"),
+    ("How did I feel overall about my hours at work?", "كيف كان شعوري بشكل عام عن ساعات شغلي؟"),
+    ("Is it altogether bad?", "هل هو سيئ تماماً؟"),
+    ("I combined the two recipes, how did it turn out?", "دمجت الوصفتين، كيف طلعت؟"),
+)
+
+
+def _contexts_unpaired(contexts: dict[tuple[str, str], tuple[str, str]],
+                       not_totals: tuple[tuple[str, str], ...]) -> list[str]:
+    from kazma_core.memory.question_shape import asks_how_many
+
+    problems = [f"{cell} has no row" for cell in sorted({(w, k) for w in TOTAL_WORDS for k in AMOUNT_KINDS}
+                                                        - set(contexts))]
+    for (word, kind), (english, arabic) in sorted(contexts.items()):
+        if word not in english.lower():
+            problems.append(f"{(word, kind)}: {english!r} does not say {word!r}")
+        problems += [f"{(word, kind)}: {said!r} reads as no count" for said in (english, arabic)
+                     if not asks_how_many(said)]
+    problems += [f"{said!r} reads as a count" for row in not_totals for said in row if asks_how_many(said)]
+    return problems
+
+
+def test_every_total_word_counts_in_every_kind_of_amount_in_both_languages():
+    assert _contexts_unpaired(TOTAL_CONTEXTS, NOT_TOTALS) == []
+
+
+def test_control_a_kind_of_amount_lost_on_one_side_is_found(monkeypatch):
+    """aa691b366's bare "total", planted (money and counts alone): the time
+    and distance rows of "total" read as no count in English."""
+    import re as re_mod
+
+    from kazma_core.memory import question_shape
+
+    monkeypatch.setattr(question_shape, "_BARE_TOTAL_EN", re_mod.compile(r"\b(?:total\b)", re_mod.IGNORECASE))
+    monkeypatch.setattr(question_shape, "_AMOUNT_EN", re_mod.compile(r"\b(?:how much|how many|spen[dt]|cost)\b",
+                                                                     re_mod.IGNORECASE))
+    found = _contexts_unpaired(TOTAL_CONTEXTS, NOT_TOTALS)
+    assert "('total', 'time'): 'How long did I practice piano total this week?' reads as no count" in found
+    short = {k: v for k, v in TOTAL_CONTEXTS.items() if k != ("in all", "distance")}
+    assert "('in all', 'distance') has no row" in _contexts_unpaired(short, NOT_TOTALS)
+
+
+# -- the gate: what "كم" counts, read through its adverbs, and its rates ------
+
+#: A noun after "كم", read through an adverb, counts; "بال" + a unit is a
+#: rate; a noun that itself starts with "بال" counts (the recheck of
+#: aa691b366: every "بال" word read as a rate).
+KAM_COUNTS = ("كم بالون اشتريت للحفلة؟", "كم بالطو عندي؟")
+
+
+def _kam_positive_problems() -> list[str]:
+    from kazma_core.memory.question_shape import _KAM_RATE_UNITS, _KAM_SEE_THROUGH, asks_how_many
+
+    problems = [f"{said!r} reads as no count" for said in KAM_COUNTS if not asks_how_many(said)]
+    for adverb in sorted(_KAM_SEE_THROUGH):
+        problems += [f"{said!r} reads as no count" for said in (f"كم {adverb} كتاب قريت هالسنة؟",
+                                                                 f"كم {adverb} مره رحت الجيم؟")
+                     if not asks_how_many(said)]
+        problems += [f"{said!r} reads as a count" for said in (f"كم {adverb} السعر؟",) if asks_how_many(said)]
+    problems += [f"{said!r} reads as a count" for unit in sorted(_KAM_RATE_UNITS)
+                 for said in (f"كم بال{unit}؟",) if asks_how_many(said)]
+    return problems
+
+
+def test_kam_counts_through_its_adverbs_and_reads_a_rate_only_of_a_unit():
+    assert _kam_positive_problems() == []
+
+
+def test_control_every_bal_word_read_as_a_rate_is_found(monkeypatch):
+    """aa691b366's rule, planted: any word starting with "بال" was a rate."""
+    from kazma_core.memory import question_shape
+
+    monkeypatch.setattr(question_shape, "_KAM_RATE_UNITS", _EVERY_UNIT())
+    found = _kam_positive_problems()
+    assert "'كم بالون اشتريت للحفلة؟' reads as no count" in found
+
+
+class _EVERY_UNIT(frozenset):
+    """Holds every word: the planted rule's "any بال word is a rate"."""
+
+    def __contains__(self, _word: object) -> bool:
+        return True

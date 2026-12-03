@@ -126,6 +126,30 @@ def test_a_reopened_label_stands_in_the_room(lang):
         assert len(shown) <= limit, (limit, len(shown), shown)
 
 
+#: A host as long as a quotation's label may name (``outside_source._HOST_RE``
+#: takes up to 80 characters).
+_LONG_HOST = "media-" + "a" * 38 + ".example.com"
+
+
+@pytest.mark.parametrize("host", ["example.com", _LONG_HOST])
+def test_a_cut_is_at_most_its_limit_whatever_its_label(host):
+    """A label longer than the limit less the stretch: the fit gave up and
+    the line overshot by the label (a 50-character host gave 163 characters
+    at limit 100), and 1-2 characters stayed over at larger limits (the
+    recheck of aa691b366). The room narrows to the stretch, the lead-in last."""
+    from kazma_core.memory.episode_text import _focus
+    from kazma_core.memory.outside_source import quote_outside
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    page = _FILL_EN * 6 + "The Zorblax trio played on Friday. " + _FILL_EN * 6
+    text = " ".join(quote_outside(format_untrusted_block(page, source=f"web:https://{host}/season")).split())
+    assert host in text
+    for limit in range(100, 620, 20):
+        shown, _hidden = _focus(text, limit, frozenset({"zorblax"}))
+        assert "Zorblax" in shown and f"({host}): «" in shown, (limit, shown)
+        assert len(shown) <= limit, (limit, len(shown), shown)
+
+
 def test_what_a_cut_leaves_out_is_counted_from_where_it_stands():
     """A window ending inside a quotation's label is cut before the label:
     "not shown" was counted from the window before the cut moved it."""

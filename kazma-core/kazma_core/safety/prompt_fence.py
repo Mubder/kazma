@@ -34,6 +34,7 @@ __all__ = [
     "format_untrusted_block",
     "fence_untrusted",
     "fence_spans",
+    "without_fence_wording",
     "fenced_parts",
     "holds_fence",
     "observation_text",
@@ -527,6 +528,27 @@ def fence_spans(text: str | None) -> list[tuple[int, int, int, int]]:
         body_start = begin + len(_FENCE_BEGIN) if begin >= 0 else len(body)
         spans.append((cut.start(), len(body), body_start, len(body)))
     return spans
+
+
+def without_fence_wording(text: str | None) -> str:
+    """*text* with each data fence's own wording -- its opening line,
+    preamble and BEGIN line, its END line and closing tag -- made spaces,
+    every offset kept: what a search of stored text reads. A word of Kazma's
+    own fence ("untrusted", "administrator", "colleague") is never found as
+    the person's or a page's: a past chat's excerpt landed in a preamble and
+    showed nothing, and a forget for "colleague" reached every turn that
+    pasted a page (the recheck of aa691b366)."""
+    body = str(text or "")
+    spans = fence_spans(body)
+    if not spans:
+        return body
+    out: list[str] = []
+    pos = 0
+    for f_start, f_end, b_start, b_end in spans:
+        out += [body[pos:f_start], " " * (b_start - f_start), body[b_start:b_end], " " * (f_end - b_end)]
+        pos = f_end
+    out.append(body[pos:])
+    return "".join(out)
 
 
 def fenced_parts(text: str | None) -> list[tuple[int, int, str, str]]:

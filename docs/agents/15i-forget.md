@@ -240,7 +240,18 @@ has decided otherwise, and every path that rebuilds memory must respect it.
         A restored file or dump brings back its own "not yet", so the
         rewrite runs again. A mark in the data dir survived a restore, and
         a sample of the newest chats could miss older ones for good (the
-        recheck of f14852a7d).
+        recheck of f14852a7d). The old data-dir file is removed at a start.
+      - A writer that brings chat rows in keeps the mark honest (the
+        recheck of aa691b366; `CHAT_ROW_WRITERS` in
+        `tests/test_chat_card_notes_rewrite.py`, with a control):
+        - `scripts/migrate_sqlite_to_postgres.py` clears the Postgres row
+          unless the file's `user_version` says its notes are references.
+        - A space brought in stores each chat's and spooled save's notes as
+          references (`space_move._ON_ARRIVAL`, `chat_rows_as_references`).
+      - A forget never reaches a data fence's own wording: the preamble
+        says "colleague" and "administrator", and a forget of "colleague"
+        reached every turn that pasted a page (`mention_match`, through
+        `prompt_fence.without_fence_wording`).
     The frame sent live carries the notes whole: a card shows its notes now,
     never only after a second request (section 7; the recheck's Medium). A
     card that holds references -- a reload, a replay, a recovered card --
