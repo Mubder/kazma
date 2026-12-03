@@ -1,0 +1,992 @@
+{
+ "bge-m3": {
+  "fact_kinds_found": {
+   "en": 138,
+   "gulf": 138,
+   "msa": 138
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 38,
+    "other": 8,
+    "other_shown": 0
+   },
+   "en": {
+    "asked": 34,
+    "found": 34,
+    "other": 10,
+    "other_shown": 0
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 0
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 52
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 52
+   }
+  },
+  "lists_shown": {
+   "en": 76,
+   "gulf": 76,
+   "msa": 76
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.0,
+    "answerable": 42,
+    "hit": 0.9048,
+    "mrr": 0.6833,
+    "precision": 0.4275
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.0,
+    "answerable": 115,
+    "hit": 0.9565,
+    "mrr": 0.7672,
+    "precision": 0.4772
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.6811,
+     "questions": 39,
+     "top1": 0.6154,
+     "top5": 0.7436
+    },
+    "en": {
+     "mrr": 0.733,
+     "questions": 109,
+     "top1": 0.6147,
+     "top5": 0.8991
+    }
+   },
+   "set1": {
+    "hit_rate": 0.9005,
+    "mrr": 0.7487,
+    "precision": 0.4868,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.8625,
+    "mrr": 0.7347,
+    "precision": 0.405,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.0385,
+    "answered": 0.9638,
+    "precision": 0.6771,
+    "questions": 164,
+    "shown": 2.76
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    51,
+    78
+   ],
+   "en/5": [
+    37,
+    78
+   ],
+   "gulf/30": [
+    41,
+    70
+   ],
+   "gulf/5": [
+    18,
+    70
+   ],
+   "msa/30": [
+    40,
+    68
+   ],
+   "msa/5": [
+    22,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.8333,
+   "category:other.hit_rate": 1.0,
+   "category:other.mrr": 0.9167,
+   "category:other.precision": 0.6667,
+   "category:self.fact_hit_rate": 1.0,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 1.0,
+   "category:self.precision": 0.5696,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 0.8333,
+   "category:shared.precision": 0.8333,
+   "lang:ar.fact_hit_rate": 1.0,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 1.0,
+   "lang:ar.precision": 0.6148,
+   "lang:en.fact_hit_rate": 1.0,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 0.9688,
+   "lang:en.precision": 0.5771,
+   "lang:mixed.fact_hit_rate": 0.8571,
+   "lang:mixed.hit_rate": 1.0,
+   "lang:mixed.mrr": 0.9286,
+   "lang:mixed.precision": 0.6905,
+   "overall.fact_hit_rate": 0.9677,
+   "overall.hit_rate": 1.0,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9688,
+   "overall.precision": 0.6125
+  },
+  "told_found": {
+   "en": 275,
+   "gulf": 274,
+   "msa": 275
+  },
+  "told_lost_store_30": {
+   "en": 0,
+   "gulf": 0,
+   "msa": 0
+  }
+ },
+ "e5-small": {
+  "fact_kinds_found": {
+   "en": 136,
+   "gulf": 134,
+   "msa": 136
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 38,
+    "other": 8,
+    "other_shown": 8
+   },
+   "en": {
+    "asked": 34,
+    "found": 34,
+    "other": 10,
+    "other_shown": 10
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 70
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 258
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 255
+   }
+  },
+  "lists_shown": {
+   "en": 51,
+   "gulf": 44,
+   "msa": 44
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.25,
+    "answerable": 42,
+    "hit": 0.7143,
+    "mrr": 0.6786,
+    "precision": 0.5556
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.1364,
+    "answerable": 115,
+    "hit": 0.7565,
+    "mrr": 0.6945,
+    "precision": 0.3895
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.4749,
+     "questions": 39,
+     "top1": 0.359,
+     "top5": 0.5897
+    },
+    "en": {
+     "mrr": 0.6742,
+     "questions": 109,
+     "top1": 0.5596,
+     "top5": 0.8165
+    }
+   },
+   "set1": {
+    "hit_rate": 0.6963,
+    "mrr": 0.7105,
+    "precision": 0.4582,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.6472,
+    "mrr": 0.6383,
+    "precision": 0.3716,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.6154,
+    "answered": 0.9275,
+    "precision": 0.6331,
+    "questions": 164,
+    "shown": 2.33
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    24,
+    78
+   ],
+   "en/5": [
+    78,
+    78
+   ],
+   "gulf/30": [
+    9,
+    70
+   ],
+   "gulf/5": [
+    70,
+    70
+   ],
+   "msa/30": [
+    5,
+    68
+   ],
+   "msa/5": [
+    68,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.6667,
+   "category:other.hit_rate": 1.0,
+   "category:other.mrr": 0.9167,
+   "category:other.precision": 0.5333,
+   "category:self.fact_hit_rate": 0.8261,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 1.0,
+   "category:self.precision": 0.4928,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 1.0,
+   "category:shared.precision": 0.8889,
+   "lang:ar.fact_hit_rate": 0.8889,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 1.0,
+   "lang:ar.precision": 0.5593,
+   "lang:en.fact_hit_rate": 0.9333,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 1.0,
+   "lang:en.precision": 0.5479,
+   "lang:mixed.fact_hit_rate": 0.4286,
+   "lang:mixed.hit_rate": 1.0,
+   "lang:mixed.mrr": 0.9286,
+   "lang:mixed.precision": 0.4857,
+   "overall.fact_hit_rate": 0.8065,
+   "overall.hit_rate": 1.0,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9844,
+   "overall.precision": 0.5375
+  },
+  "told_found": {
+   "en": 264,
+   "gulf": 263,
+   "msa": 262
+  },
+  "told_lost_store_30": {
+   "en": 12,
+   "gulf": 13,
+   "msa": 14
+  }
+ },
+ "e5-small-query-both": {
+  "fact_kinds_found": {
+   "en": 138,
+   "gulf": 134,
+   "msa": 136
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 38,
+    "other": 8,
+    "other_shown": 8
+   },
+   "en": {
+    "asked": 34,
+    "found": 34,
+    "other": 10,
+    "other_shown": 10
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 66
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 218
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 211
+   }
+  },
+  "lists_shown": {
+   "en": 64,
+   "gulf": 44,
+   "msa": 44
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.0,
+    "answerable": 42,
+    "hit": 0.7619,
+    "mrr": 0.6746,
+    "precision": 0.5635
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.1364,
+    "answerable": 115,
+    "hit": 0.7826,
+    "mrr": 0.6941,
+    "precision": 0.3758
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.6265,
+     "questions": 39,
+     "top1": 0.5128,
+     "top5": 0.7179
+    },
+    "en": {
+     "mrr": 0.6523,
+     "questions": 109,
+     "top1": 0.5413,
+     "top5": 0.8073
+    }
+   },
+   "set1": {
+    "hit_rate": 0.7451,
+    "mrr": 0.7233,
+    "precision": 0.4573,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.642,
+    "mrr": 0.6004,
+    "precision": 0.3455,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.3462,
+    "answered": 0.971,
+    "precision": 0.6454,
+    "questions": 164,
+    "shown": 2.63
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    29,
+    78
+   ],
+   "en/5": [
+    78,
+    78
+   ],
+   "gulf/30": [
+    11,
+    70
+   ],
+   "gulf/5": [
+    70,
+    70
+   ],
+   "msa/30": [
+    9,
+    68
+   ],
+   "msa/5": [
+    68,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.6667,
+   "category:other.hit_rate": 1.0,
+   "category:other.mrr": 1.0,
+   "category:other.precision": 0.6528,
+   "category:self.fact_hit_rate": 0.8261,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 0.9783,
+   "category:self.precision": 0.4928,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 1.0,
+   "category:shared.precision": 0.8889,
+   "lang:ar.fact_hit_rate": 0.8889,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 1.0,
+   "lang:ar.precision": 0.6148,
+   "lang:en.fact_hit_rate": 0.9333,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 0.9688,
+   "lang:en.precision": 0.5719,
+   "lang:mixed.fact_hit_rate": 0.4286,
+   "lang:mixed.hit_rate": 1.0,
+   "lang:mixed.mrr": 1.0,
+   "lang:mixed.precision": 0.4619,
+   "overall.fact_hit_rate": 0.8065,
+   "overall.hit_rate": 1.0,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9844,
+   "overall.precision": 0.5599
+  },
+  "told_found": {
+   "en": 269,
+   "gulf": 266,
+   "msa": 268
+  },
+  "told_lost_store_30": {
+   "en": 7,
+   "gulf": 10,
+   "msa": 8
+  }
+ },
+ "granite-107m-r1": {
+  "fact_kinds_found": {
+   "en": 138,
+   "gulf": 138,
+   "msa": 138
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 38,
+    "other": 8,
+    "other_shown": 8
+   },
+   "en": {
+    "asked": 34,
+    "found": 34,
+    "other": 10,
+    "other_shown": 10
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 38
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 234
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 210
+   }
+  },
+  "lists_shown": {
+   "en": 76,
+   "gulf": 76,
+   "msa": 76
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.0,
+    "answerable": 42,
+    "hit": 0.7857,
+    "mrr": 0.5929,
+    "precision": 0.4132
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.0455,
+    "answerable": 115,
+    "hit": 0.9304,
+    "mrr": 0.6829,
+    "precision": 0.4282
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.458,
+     "questions": 39,
+     "top1": 0.3077,
+     "top5": 0.641
+    },
+    "en": {
+     "mrr": 0.6795,
+     "questions": 109,
+     "top1": 0.5413,
+     "top5": 0.844
+    }
+   },
+   "set1": {
+    "hit_rate": 0.8389,
+    "mrr": 0.6636,
+    "precision": 0.4346,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.8478,
+    "mrr": 0.6466,
+    "precision": 0.3972,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.0,
+    "answered": 0.9928,
+    "precision": 0.5791,
+    "questions": 164,
+    "shown": 3.96
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    63,
+    78
+   ],
+   "en/5": [
+    67,
+    78
+   ],
+   "gulf/30": [
+    29,
+    70
+   ],
+   "gulf/5": [
+    58,
+    70
+   ],
+   "msa/30": [
+    34,
+    68
+   ],
+   "msa/5": [
+    53,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.8333,
+   "category:other.hit_rate": 0.8333,
+   "category:other.mrr": 0.8333,
+   "category:other.precision": 0.4444,
+   "category:self.fact_hit_rate": 0.913,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 0.9783,
+   "category:self.precision": 0.5116,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 0.8333,
+   "category:shared.precision": 0.8333,
+   "lang:ar.fact_hit_rate": 0.8889,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 0.9444,
+   "lang:ar.precision": 0.463,
+   "lang:en.fact_hit_rate": 1.0,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 0.9688,
+   "lang:en.precision": 0.5771,
+   "lang:mixed.fact_hit_rate": 0.7143,
+   "lang:mixed.hit_rate": 0.875,
+   "lang:mixed.mrr": 0.8571,
+   "lang:mixed.precision": 0.5048,
+   "overall.fact_hit_rate": 0.9032,
+   "overall.hit_rate": 0.9714,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9375,
+   "overall.precision": 0.5292
+  },
+  "told_found": {
+   "en": 269,
+   "gulf": 271,
+   "msa": 272
+  },
+  "told_lost_store_30": {
+   "en": 3,
+   "gulf": 4,
+   "msa": 3
+  }
+ },
+ "granite-97m-r2": {
+  "fact_kinds_found": {
+   "en": 136,
+   "gulf": 138,
+   "msa": 138
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 38,
+    "other": 8,
+    "other_shown": 8
+   },
+   "en": {
+    "asked": 34,
+    "found": 34,
+    "other": 10,
+    "other_shown": 10
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 76
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 242
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 232
+   }
+  },
+  "lists_shown": {
+   "en": 76,
+   "gulf": 66,
+   "msa": 60
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.0,
+    "answerable": 42,
+    "hit": 0.8095,
+    "mrr": 0.7798,
+    "precision": 0.5956
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.0909,
+    "answerable": 115,
+    "hit": 0.887,
+    "mrr": 0.7477,
+    "precision": 0.4282
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.6244,
+     "questions": 39,
+     "top1": 0.4872,
+     "top5": 0.8205
+    },
+    "en": {
+     "mrr": 0.7365,
+     "questions": 109,
+     "top1": 0.6514,
+     "top5": 0.8532
+    }
+   },
+   "set1": {
+    "hit_rate": 0.838,
+    "mrr": 0.7639,
+    "precision": 0.4819,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.7228,
+    "mrr": 0.7367,
+    "precision": 0.4501,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.1154,
+    "answered": 0.9638,
+    "precision": 0.6199,
+    "questions": 164,
+    "shown": 2.88
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    41,
+    78
+   ],
+   "en/5": [
+    74,
+    78
+   ],
+   "gulf/30": [
+    21,
+    70
+   ],
+   "gulf/5": [
+    68,
+    70
+   ],
+   "msa/30": [
+    19,
+    68
+   ],
+   "msa/5": [
+    67,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.8333,
+   "category:other.hit_rate": 1.0,
+   "category:other.mrr": 0.9167,
+   "category:other.precision": 0.525,
+   "category:self.fact_hit_rate": 0.913,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 0.9783,
+   "category:self.precision": 0.4935,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 1.0,
+   "category:shared.precision": 1.0,
+   "lang:ar.fact_hit_rate": 1.0,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 1.0,
+   "lang:ar.precision": 0.5333,
+   "lang:en.fact_hit_rate": 0.9333,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 0.9688,
+   "lang:en.precision": 0.576,
+   "lang:mixed.fact_hit_rate": 0.7143,
+   "lang:mixed.hit_rate": 1.0,
+   "lang:mixed.mrr": 0.9286,
+   "lang:mixed.precision": 0.4976,
+   "overall.fact_hit_rate": 0.9032,
+   "overall.hit_rate": 1.0,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9688,
+   "overall.precision": 0.5469
+  },
+  "told_found": {
+   "en": 272,
+   "gulf": 265,
+   "msa": 270
+  },
+  "told_lost_store_30": {
+   "en": 4,
+   "gulf": 11,
+   "msa": 6
+  }
+ },
+ "minilm-l12": {
+  "fact_kinds_found": {
+   "en": 131,
+   "gulf": 131,
+   "msa": 133
+  },
+  "fact_languages": {
+   "ar": {
+    "asked": 38,
+    "found": 30,
+    "other": 8,
+    "other_shown": 2
+   },
+   "en": {
+    "asked": 34,
+    "found": 25,
+    "other": 10,
+    "other_shown": 0
+   }
+  },
+  "held_pairs": {
+   "en": {
+    "closed": 16,
+    "pairs": 16,
+    "shown": 16,
+    "unrelated": 0
+   },
+   "gulf": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 58
+   },
+   "msa": {
+    "closed": 46,
+    "pairs": 48,
+    "shown": 48,
+    "unrelated": 56
+   }
+  },
+  "lists_shown": {
+   "en": 76,
+   "gulf": 76,
+   "msa": 76
+  },
+  "main": {
+   "ar": {
+    "abstain": 4,
+    "abstained": 0.0,
+    "answerable": 42,
+    "hit": 0.6429,
+    "mrr": 0.5115,
+    "precision": 0.3045
+   },
+   "en": {
+    "abstain": 22,
+    "abstained": 0.0,
+    "answerable": 115,
+    "hit": 0.9217,
+    "mrr": 0.6874,
+    "precision": 0.3888
+   },
+   "meaning": {
+    "ar": {
+     "mrr": 0.4918,
+     "questions": 39,
+     "top1": 0.4103,
+     "top5": 0.5385
+    },
+    "en": {
+     "mrr": 0.6681,
+     "questions": 109,
+     "top1": 0.5596,
+     "top5": 0.8073
+    }
+   },
+   "set1": {
+    "hit_rate": 0.817,
+    "mrr": 0.6376,
+    "precision": 0.3935,
+    "questions": 131
+   },
+   "set2": {
+    "hit_rate": 0.7421,
+    "mrr": 0.6473,
+    "precision": 0.296,
+    "questions": 52
+   },
+   "small": {
+    "abstained": 0.0,
+    "answered": 0.9565,
+    "precision": 0.5754,
+    "questions": 164,
+    "shown": 3.98
+   }
+  },
+  "other_sense_shown": {
+   "en/30": [
+    60,
+    78
+   ],
+   "en/5": [
+    38,
+    78
+   ],
+   "gulf/30": [
+    46,
+    70
+   ],
+   "gulf/5": [
+    31,
+    70
+   ],
+   "msa/30": [
+    47,
+    68
+   ],
+   "msa/5": [
+    29,
+    68
+   ]
+  },
+  "speakers": {
+   "category:other.fact_hit_rate": 0.8333,
+   "category:other.hit_rate": 0.8333,
+   "category:other.mrr": 0.8333,
+   "category:other.precision": 0.5833,
+   "category:self.fact_hit_rate": 0.9565,
+   "category:self.hit_rate": 1.0,
+   "category:self.mrr": 0.9435,
+   "category:self.precision": 0.5594,
+   "category:self_none.hit_rate": 1.0,
+   "category:shared.fact_hit_rate": 1.0,
+   "category:shared.hit_rate": 1.0,
+   "category:shared.mrr": 0.8333,
+   "category:shared.precision": 0.8333,
+   "lang:ar.fact_hit_rate": 1.0,
+   "lang:ar.hit_rate": 1.0,
+   "lang:ar.mrr": 1.0,
+   "lang:ar.precision": 0.5741,
+   "lang:en.fact_hit_rate": 1.0,
+   "lang:en.hit_rate": 1.0,
+   "lang:en.mrr": 0.9375,
+   "lang:en.precision": 0.6667,
+   "lang:mixed.fact_hit_rate": 0.7143,
+   "lang:mixed.hit_rate": 0.875,
+   "lang:mixed.mrr": 0.7429,
+   "lang:mixed.precision": 0.4333,
+   "overall.fact_hit_rate": 0.9355,
+   "overall.hit_rate": 0.9714,
+   "overall.misattributed": 0.0,
+   "overall.mrr": 0.9125,
+   "overall.precision": 0.5896
+  },
+  "told_found": {
+   "en": 255,
+   "gulf": 248,
+   "msa": 261
+  },
+  "told_lost_store_30": {
+   "en": 2,
+   "gulf": 4,
+   "msa": 0
+  }
+ }
+}

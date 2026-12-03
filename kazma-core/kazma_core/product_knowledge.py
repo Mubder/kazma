@@ -143,7 +143,7 @@ Project data lives under **`kazma-data/`** (settings, checkpoints, swarm tasks, 
 - **Same season, any mouth:** `/sessions` lists every conversation (Web + Telegram + Discord + Slack). `/session 2` continues that season on the current platform. Web sidebar is the same list; `/chat?s=<id>` opens one.
 - **Work in chat:** `/research deep <topic>` and `/swarm <task>` go through the same agent as a normal message (tools + HITL). `/swarm status` stays instant.
 - **Swarm:** `/swarm` commands / Swarm panel; workers need models + roles configured.
-- **IDE:** open Web `/ide` or TUI editor; workspace root = active WorkspaceStore / pin / `KAZMA_WORKSPACE` / project `kazma-data/workspace`. MCP filesystem rebinds to the same root on Switch Repo (`workspace_bound`). Clones go to `~/kazma-repos` (or `KAZMA_CLONE_DIR`).
+- **IDE:** open Web `/ide` or TUI editor; workspace root = active WorkspaceStore / pin / `KAZMA_WORKSPACE` / project `kazma-data/workspace`, never inside Kazma's install. MCP filesystem rebinds to the same root on Switch Repo (`workspace_bound`). Clones and new projects go to the projects folder (`~/kazma-workspace`, the setting `workspace.home`; Workspace page or `kazma setup workspace`).
 - **Switch model:** Settings UI or `set_active_model` path — **always change provider with model**.
 - **YOLO / unattended danger:** production disables YOLO unless explicitly allowed; prefer HITL.
 - **Install:** `uv sync` / `pip install -e ".[rag,dev]"`; Windows `setup.cmd` (runs `setup.ps1` past a fresh Windows' script policy); Docker `docker compose up`.

@@ -15,6 +15,20 @@ logger = logging.getLogger(__name__)
 __all__ = ["HitlApprovalScreen"]
 
 
+def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
+    """A pending card's notes worded in its language (``safety.card_notes``),
+    and, when the modal shows a forget by text's every chosen form, the
+    receipt the pending list issued where it delivered them
+    (``kazma_ui.forget_receipt``): "" otherwise -- the server refuses an
+    approval of a forget with no receipt (``card_notes.forget_not_shown``)."""
+    from kazma_core.safety.card_notes import forget_card_fits, note_lines
+
+    lang = str(item.get("card_lang") or "")
+    notes = item.get("card_notes")
+    receipt = str(item.get("forget_receipt") or "") if forget_card_fits(notes, lang) else ""
+    return note_lines(notes, lang), receipt
+
+
 class HitlApprovalScreen(ModalScreen[bool]):
     """High-impact color-coded security gate dialog for approving dangerous tool actions.
 
@@ -114,12 +128,16 @@ class HitlApprovalScreen(ModalScreen[bool]):
         tool_name: str,
         arguments: dict[str, Any],
         message: str = "",
+        notes: list[str] | None = None,
     ) -> None:
         super().__init__()
         self.thread_id = thread_id
         self.tool_name = tool_name
         self.arguments = arguments
         self.message = message or "Dangerous operations require immediate administrative approval."
+        #: The card's notes, worded (``safety.card_notes``): a forget by
+        #: text's every form, as every surface shows them.
+        self.notes = list(notes or [])
 
     def compose(self) -> ComposeResult:
         import json
@@ -146,7 +164,9 @@ class HitlApprovalScreen(ModalScreen[bool]):
 
             yield Static("Target Arguments:", classes="hitl-args-title")
             with Vertical(classes="hitl-args-scroll"):
-                yield Static(formatted_args, classes="hitl-args-text")
+                yield Static(formatted_args, classes="hitl-args-text", markup=False)
+                for note in self.notes:
+                    yield Static(note, classes="hitl-args-text", markup=False)
 
             with Horizontal(classes="hitl-actions"):
                 yield Button(

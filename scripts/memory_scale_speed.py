@@ -38,6 +38,14 @@ untimed recall per size runs first and is reported as ``warmup_s``.
 
     python scripts/memory_scale_speed.py size
     python scripts/memory_scale_speed.py run --factors 1,10 --out REPORT.json
+    python scripts/memory_scale_speed.py run --factors 1,10 --keep DIR --out REPORT.json
+
+``--keep DIR`` keeps each size's filled store in *DIR* (``{factor}x.db``, its
+ops database, and ``{factor}x.json`` with what it holds and its fill time)
+and reuses it when it is there: two versions of the code are timed on the
+same store, and a 10x fill (hours) is paid once (C4 of the recall fixes plan).
+Each run times a copy, so what one recall writes reaches no later run. The
+report names the store it reused and the fill time it was made in.
 
 ``size`` fills a sample through the same insert and extrapolates. Its report
 names the process priority (``below normal``, or ``not lowered`` when the
@@ -281,7 +289,7 @@ class CountingEmbedder:
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.dim = getattr(inner, "dim", None)
-        self.model = getattr(inner, "model", "counting")
+        self.model = _embedder_name(inner)
         self.encodes = 0
         self.seconds = 0.0
         self._lock = threading.Lock()
@@ -312,6 +320,18 @@ class CountingEmbedder:
             return batch(texts)
         finally:
             self._note(len(texts), started)
+
+
+def _embedder_name(embedder: Any) -> str:
+    """The model *embedder* runs: its ``model``, or the name a real embedder
+    keeps (``_model_name``); its class's name otherwise. A kept store says
+    which model filled it (the C4 review: every real embedder read as
+    "counting", so a store filled with one was reused for another)."""
+    for attr in ("model", "_model_name"):
+        name = getattr(embedder, attr, None)
+        if isinstance(name, str) and name:
+            return name
+    return type(embedder).__name__
 
 
 class StubEmbedder:
@@ -679,12 +699,61 @@ def _size_embedder(embedder: Any) -> CountingEmbedder:
     return CountingEmbedder(inner)
 
 
+def _copy_store(src: Path, dest: Path) -> None:
+    """*src*'s primary and ops databases into *dest*'s names, each in one step
+    (``db.sqlite_snapshot.snapshot_copy``, the one copier)."""
+    from kazma_core.db.sqlite_snapshot import snapshot_copy
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for one, other in ((src, dest), (src.with_name(src.stem + "-ops.db"), dest.with_name(dest.stem + "-ops.db"))):
+        _remove_one(other)
+        snapshot_copy(one, other)
+
+
+def _remove_one(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(str(path) + suffix)
+        except OSError:
+            pass
+
+
+def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fact_every: int,
+            keep: Path | None) -> tuple[dict[str, Any], float, str]:
+    """Fill the store at *path* -- or copy the one kept in *keep* -- and return
+    what it holds, its fill time and where it came from ("" when filled now).
+    A kept store is reused only when it was filled as this run asks (its
+    episodes, facts and embedder, kept beside it): another is refused, never
+    timed in its place (the C4 review)."""
+    kept = keep / f"{factor}x.db" if keep is not None else None
+    made_with = {"episodes": episodes, "fact_every": fact_every,
+                 "embedder": str(getattr(embedder, "model", type(embedder).__name__))}
+    if kept is not None and kept.is_file() and kept.with_suffix(".json").is_file():
+        made = json.loads(kept.with_suffix(".json").read_text(encoding="utf-8"))
+        if made.get("made_with") != made_with:
+            raise ValueError(f"{kept} was filled with {made.get('made_with')}, not {made_with}: "
+                             "keep this run's stores in another folder")
+        _copy_store(kept, path)
+        return dict(made["held"]), float(made["fill_s"]), kept.name
+    started = time.perf_counter()
+    held = build_store(path, embedder, factor=factor, episodes=episodes, fact_every=fact_every)
+    fill_s = time.perf_counter() - started
+    if kept is not None:
+        _copy_store(path, kept)
+        kept.with_suffix(".json").write_text(
+            json.dumps({"held": held, "fill_s": fill_s, "made_with": made_with}) + "\n",
+            encoding="utf-8", newline="\n")
+    return held, fill_s, ""
+
+
 def measure(factors: tuple[int, ...], embedder: Any, *, episodes: int | None = None,
             fact_every: int = FACT_EVERY,
             questions: tuple[dict[str, str], ...] | list[dict[str, str]] | None = None,
             recall_fn: Callable[[str, sqlite3.Connection], Any] | None = None,
-            clock: Callable[[], float] | None = None, profile: bool = False) -> dict[str, Any]:
-    """Build each factor and time the question set. The caller decided 100x."""
+            clock: Callable[[], float] | None = None, profile: bool = False,
+            keep: Path | None = None) -> dict[str, Any]:
+    """Build each factor -- or reuse the store kept in *keep* -- and time the
+    question set. The caller decided 100x."""
     asked = list(questions or QUESTIONS)
     call = recall_fn or _product_recall
     report: dict[str, Any] = {
@@ -711,9 +780,8 @@ def measure(factors: tuple[int, ...], embedder: Any, *, episodes: int | None = N
         folder = Path(tempfile.mkdtemp(prefix=f"kazma-scale-{factor}-"))
         path = folder / "memory.db"
         try:
-            started = time.perf_counter()
-            held = build_store(path, counting, factor=factor, episodes=episodes, fact_every=fact_every)
-            fill_s = time.perf_counter() - started
+            held, fill_s, reused = _filled(path, counting, factor=factor, episodes=episodes,
+                                           fact_every=fact_every, keep=keep)
             conn = sqlite3.connect(path)
             conn.row_factory = sqlite3.Row
             try:
@@ -721,7 +789,8 @@ def measure(factors: tuple[int, ...], embedder: Any, *, episodes: int | None = N
                 timed = time_recalls(conn, asked, recall_fn=call, clock=clock, embedder=counting)
             finally:
                 conn.close()
-            row = {**held, "fill_s": fill_s, "db_mb": round(path.stat().st_size / 2 ** 20, 2), **timed}
+            row = {**held, "fill_s": fill_s, "db_mb": round(path.stat().st_size / 2 ** 20, 2), **timed,
+                   **({"reused_store": reused} if reused else {})}
             if profile and row["over_budget"] and row.get("slowest_question"):
                 conn = sqlite3.connect(path)
                 conn.row_factory = sqlite3.Row
@@ -873,6 +942,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--factors", default="1,10", help="1, 10 and 100, comma-separated")
     run_p.add_argument("--out", type=Path, default=None)
     run_p.add_argument("--sample", type=int, default=48, help="the fill sample used to gate 100x")
+    run_p.add_argument("--keep", type=Path, default=None,
+                       help="keep each size's filled store here, and reuse it when it is there")
     args = parser.parse_args(argv)
     lowered = _below_normal()
     _private_data_folder()
@@ -899,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         blocked = hundred_x_block(estimate)
         if blocked:
             raise SystemExit(blocked)
-    report = measure(factors, embedder, profile=True)
+    report = measure(factors, embedder, profile=True, keep=getattr(args, "keep", None))
     report["machine"] = _machine(lowered)
     text = json.dumps(_round(report), indent=1, ensure_ascii=False)
     if args.out is not None:

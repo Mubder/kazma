@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from kazma_core.safety.card_notes import card_fields
+
 from kazma_ui.hitl_answerers import card_who
 
 logger = logging.getLogger(__name__)
@@ -71,6 +73,8 @@ def _extract_interrupt_info(task: Any) -> dict[str, Any] | None:
                 "login_lines": value.get("login_lines") if isinstance(value.get("login_lines"), str) else "",
                 # Whose card it is and who answers it (Spaces S2-05).
                 **card_who(value),
+                # Its notes, their language and the jail note.
+                **card_fields(value),
             }
         # Fallback: some interrupt payloads may not carry the type tag but
         # still have tool/args keys
@@ -91,6 +95,7 @@ def _extract_interrupt_info(task: Any) -> dict[str, Any] | None:
                 "login_lines": value.get("login_lines") if isinstance(value.get("login_lines"), str) else "",
                 # Whose card it is and who answers it (Spaces S2-05).
                 **card_who(value),
+                **card_fields(value),
             }
     return None
 
@@ -242,6 +247,7 @@ async def _get_pending_approvals(
                         "interrupt_id": iid,
                         "login_lines": info.get("login_lines") or "",
                         **card_who(info),
+                        **card_fields(info),
                     }
                 )
                 # Only need one interrupt per thread

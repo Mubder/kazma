@@ -109,18 +109,22 @@ four injected were noise.
   every memory of the tenant that holds it: Kazma's own later answers quoting
   it kept it, and a new chat recalled one. A plain word is never swept.
   **"Forget everything that mentions X"** is `memory_forget_mentions(text)`
-  (`forget.forget_mentions`, danger tier, 4+ characters): everything of the
-  tenant holding the text -- memories, facts current, ended or archived (in
-  their subject, predicate or value), weekly summaries, entities it names
-  with their merges and groupings, changes, legacy rows, queued turns --
-  matched by `memory/mention_match.py` (both sides folded as search folds:
-  case, Arabic letter forms and marks; an id also by its slug; Kazma's own
-  names for the person and itself never a mention). "About me" is searched
+  (`forget.forget_mentions`, danger tier, 3+ letters folded in either
+  language, `forget.mention_too_short`): everything of the tenant holding
+  the text -- memories, facts current, ended or archived (in their
+  subject, predicate or value), weekly summaries, entities it names with
+  their merges and groupings, changes, legacy rows, queued turns -- matched
+  by `memory/mention_match.py` with forget's own fold (never the search
+  fold: ى/ي and ة/ه stay apart), as whole words, form by form; the person
+  sees every form on the card and chooses (`forms`); §15 I has the rule.
+  An id is also found by its slug; Kazma's own names for the person and
+  itself are never a mention. "About me" is searched
   and named (`about_me_holds_it`), never edited. Journaled (kind
   `mentions`: ids only, an entity's id hashed). `memory_search`
   ranks the best few matches, so forgetting its hits one by one left 5 of 7
   (live). It also removes every self-improvement lesson holding the text
-  (`self_improvement.forget_text`, the Soul and its history: a lesson quoted
+  (`self_improvement.lesson_items` reads them, `forget_lessons` removes the
+  chosen ones; the Soul and its history: a lesson quoted
   the codeword into every prompt), and a forget keeps its own turn out of
   memory (`forget.keep_turn_out`, the ledger row the writer asks first: the
   request "Forget every memory that mentions X" was written as a memory of
@@ -451,9 +455,261 @@ four injected were noise.
   of memory for a model asks one tag decision, `outside_source.memory_tag` /
   `tagged`: the block's `_line`, `memory_search`, `memory_list`,
   `memory_read` (every page), `recall.search` (compaction, the Soul's
-  lessons), the past chats' excerpt. A stamped turn or summary carries
+  lessons), the past chats' excerpt (tagged by route and by the turns it
+  shows, not by a fence in the stored chat alone: `transcript_recall
+  ._turns_shown` places the excerpt among the stored turns, each running to
+  the next one's start, and those turns' `outside_source.turn_sources` or
+  their episodes' stamps, `STAMPED_SQL`, the one copy recall's lines ask too,
+  decide; a chat whose messages cannot be placed is read whole; 2026-12-02,
+  the stage 2 review's L1). A turn is matched to its episode by the number
+  the episode is kept under, never by its question's text: the stored chat
+  numbers it as `consolidator.user_turn_index` does, a steer note and a
+  forgotten or copied-out turn counted where they stood
+  (`transcript_recall._user_counts`; the stage 2 re-review). A forgotten
+  episode is never read (a forget empties an episode and keeps its number,
+  which /undo gives the next turn: read, it tagged that turn and warned on
+  every recall; the third review); a live one with no question is (its
+  answer places it; the fourth review). A stamped episode is placed on its
+  own turn by number only while the chat is aligned -- every live episode
+  on a turn of its number and question -- and its question was asked once;
+  else on every turn asked its question (episodes before 2026-09-26 carry
+  the old count; a chat app's stored chat leaves out a message with nothing
+  but a fence, and a later turn asking the same question took the
+  page-reading turn's number while that turn's excerpt went untagged: the
+  fourth review's High), else on every turn holding its answer (a file sent
+  with no words: its reply is stored) -- more than one is the safe side --
+  questions compared by what their author wrote, fences out, spaces not
+  counted (`_head`: a stored forward has no fence, its episode has). A chat
+  that cannot be numbered, or a stamped episode placed nowhere, is tagged,
+  the side that asks, and said at WARNING (the second review).
+  A stamped turn or summary carries
   `OUTSIDE_TAG_EN` / `_AR` before its value, a fact read from outside text
   `OUTSIDE_FACT_TAG_*`, in the memory's language; what a question quotes is
   shown as a labelled quotation (`quote_outside`, in the display builders).
   Gates: `tests/test_memory_outside_route.py` (`RENDERERS_DECLARED`: a new
   renderer is tagged or declared), `tests/test_memory_outside_source.py`.
+  - **A cut never takes a quotation's label away** (the C5 review's High,
+    2026-12-03). A line cut around the question's words began inside a
+    page's quotation and kept only its closing "»]": "How many concerts did
+    I go to?" read a page's line-up as the person's concerts, in the strong
+    lines since room by rank and in a count's weak lines since C5 22b, in
+    both languages. A list line cut inside one left it open, so the answer
+    after it read as quoted.
+    - Every cut of a memory's display goes through `episode_text._cut`
+      (`clip` for a bound from the start). A cut starting inside a quotation
+      shows its label first ("[from a web page: «…"); one ending inside it
+      closes it ("…»]"); a label is shown whole or not at all. The label
+      stands outside the room, as a side's own label does.
+      `outside_source.quotation_spans` reads where each quotation begins and
+      ends.
+    - Gates (`tests/test_memory_quotation_cut.py`):
+      - the strong and the weak line in EN and AR, and a list line;
+      - every cut keeps every quotation whole over 300 drawn turns, with a
+        naive cut planted as the control;
+      - no ellipsis is written outside `_cut` in `episode_text` and `recall`;
+      - every product function that shows a memory through a cutter is
+        declared (`CALLERS`).
+    - Its siblings cut text as it is stored, fences whole: the past-chat
+      search's excerpts (`transcript_recall._snippet`) and a forget card's
+      examples (`forget_by_text._excerpt`). They go through
+      `outside_source.quoted_excerpt` (2026-12-03): a window starting
+      inside a fence keeps the fence's opening, so the quotation opens with
+      its label, and one ending inside it closes it. A fence's opening and
+      closing lines are shown whole or not at all, and the label is in the
+      language of the whole text's own words.
+      - Gates (`tests/test_memory_excerpt_quotation.py`): both excerpts in
+        EN and AR. The cut gates above draw `quoted_excerpt` too, with a
+        page's words checked outside every quotation, and a planted naive
+        excerpt as the control. The callers list and the "…" gate name
+        both modules.
+      - A forget card's receipt covers its calls' fingerprints, never its
+        examples' text, so an example cut another way stales no card
+        (tested).
+      - The past-chat search reads a chat with its fences' own wording
+        blanked (`prompt_fence.without_fence_wording`, every offset kept).
+        A word only the preamble says ("administrator") is no match, and
+        no excerpt lands there. An excerpt with nothing left is empty
+        (2026-12-03, the recheck of aa691b366).
+      - A cut is never longer than its limit, whatever its labels
+        (`_fitted`, `clip`; 2026-12-03, the recheck of 25b85517d: lines
+        stayed over by up to a label's length, and the plain clip by the
+        closing "…»]"). The room narrows to the stretch, then the lead-in
+        goes. Then the stretch is chosen again, in the room less what it
+        overshot. When no stretch holding a word fits beside its labels,
+        the line is the text's clip from its start. A clip ending inside a
+        quotation is drawn in (`_within`). A line that keeps its opening is
+        shown alone when the stretch and its label do not fit beside it.
+        Gate (`tests/test_memory_quotation_cut.py`): drawn turns in EN and
+        AR quoting two pages from a host of 5 to 80 characters, a stretch
+        spanning both, limits 20 to 500. Every cut, at a passage and
+        clipped, is at most its limit with each quotation whole. Controls
+        plant 25b85517d's fit and an undrawn clip.
+- **A line says who said it, by where its turn came from** (2026-12-02,
+  finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
+  one-sided turn was shown bare, so a member's message Kazma did not answer
+  reached the model with no author, and a personal space's lost its
+  "User:". `episode_text.speakers(metadata, author)` decides by the
+  episode's source: a chat turn (`CHAT_SOURCES`) shows one side alone as
+  "User: ..." or "Assistant: ..."; a swarm result, a lesson, the model's own
+  note and a V1 memory (`BARE_SOURCES`), and any source not declared, stay
+  bare; both sides are labelled as always. `episode_text.labelled` is the one
+  place a line is labelled. In a shared space the author's name is put on
+  the line when it is made (`recall._who`, from `_SHOWN_AUTHOR`, set by
+  `recall()`), so room by rank (`_kept_who`), a joined follow-up, the
+  block, `memory_list`, and -- the sibling the fix found -- `memory_search`'s
+  preview and `memory_read` (`episode_read`, `asker=`), which read a memory
+  again by its id and showed another member's turn, answered or not, as
+  "User:". `_for_asker` no longer renames lines. Who a line is shown under
+  is one decision, `speakers.Room.line_author` (recall, `episode_read`,
+  `memory_list`, the weekly summary's input): in a shared space a turn with
+  no recorded author is "Unknown member" / "عضو غير معروف" in its own
+  language, never "User:" (the stage 2 review's L3). The reranker reads what it
+  read before (`who=None`: a label moves no line). Gates:
+  `tests/test_memory_one_sided_turn_author.py` -- no "User:"/"Assistant:"
+  label written in `memory/` or the memory tools outside the helper (four
+  declared: the deep pass's message, an old recording's form, the summary
+  writer's input, the V1 parser), every renderer passes `who` (recall's
+  builders `metadata`), every episode writer's source is declared; each
+  with its negative control.
+- **A question about a member finds the turns she wrote** (2026-12-02,
+  finding 24, step C2 of the recall-fixes plan). "What did Layla say about
+  the concert?" ranked "Thanks Layla, you're the best!" and two more
+  greetings by others above Layla's own turn about the concert (in Arabic
+  hers was not shown): ranking read a turn's text and meaning only, every
+  greeting says her name, and she rarely does. Two halves, both needed:
+  `recall._episode_ranking_text` adds a shared space's turn author's name to
+  its ranking text (the one helper every episode candidate's text comes
+  from, the local lane, the Postgres-primary lane and the mirror top-up's
+  words test; the name from `_entry_names`, the map facts are ranked by);
+  and `recall._member_meaning`, for a question that names a member: her own
+  turns also judged by meaning without the members' names
+  (`speakers.Room.without_names`), the higher of the two, and -- only when
+  the question asks what she said (`question_shape.asks_what_someone_said`:
+  "say"/"tell" and "قال"/"حكى" only, the same words in both languages,
+  whose subject is the named member -- "did Layla say", "Omar told", "قالت
+  ليلى", "وش قال لك عمر", "ليلى شنو قالت"; never "tell me" said to Kazma, a
+  possessive ("Omar's share"), a verb that as often does something else
+  (write, ask, reply, share, mention, suggest; كتب, سأل, رد, شارك, ذكر,
+  اقترح), an Arabic form whose speaker is "I", "they" or "you" ("سألت عمر",
+  "قالوا لي عمر تزوج؟", "يقولون ليلى مسافرة؟"; "تقول"/"تحكي" count with the
+  name before them, "ليلى تقول", or after them behind an asking word, "شنو
+  تقول ليلى"), a name before the verb whose own subject follows it ("عمر شنو
+  قال عنه أبوه؟", "ليلى شنو قالت أمك؟"), or a member spoken to ("Omar, say
+  hi to Layla", "ليلى، شنو قالت أمك؟", "يا ليلى ...": a comma ends the
+  clause); Gulf's joined forms past and present ("قالتلي", "حكالك",
+  "يقولك", "يحكيلي"), MSA's "أخبر" and English "telling" and "inform"
+  count. "تقول"-type forms, "أخبرت", "أخبرتك" (also "you", "I") are a
+  member's words only when her account records her as a woman
+  (`speakers.Member.gender`, said when she is added to a space:
+  `people.add_member(..., gender=)`, `identity.set_gender`; the People
+  page) -- with her name before them, or after them behind an asking word;
+  a man's name there is spoken to ("شنو تقول خليفة؟", "عمر شنو تقول؟":
+  "Khalifa/Omar, what do you say?"), and a name whose gender is not said
+  leaves both readings, so it is nobody's words. Spelling decided it until
+  2026-12-02 and was wrong both ways ("خليفة" a woman, "نوره" a man; the
+  sixth review). "أخبرت" with a woman's name after it is hers only when
+  whom she told follows ("ماذا أخبرت فاطمة أمها؟"; "شنو أخبرت ليلى عن
+  الرحلة؟" is as often "I told Layla"); "يقولك" (Gulf's "they say") and
+  "أخبر" take a name after them only behind an asking word. The stage 2
+  reviews' M1 and M2; the pairs are generated from one table of name
+  position, every asking word, verb form and tense, person, joined pronoun,
+  addressee and the members' recorded genders
+  (`tests/test_paired_languages.py::saying_pairs`, the fourth to sixth
+  reviews), True and False) -- every other turn by the lower
+  of the two, so a greeting keeps no meaning from her name. The candidates and the
+  background keep the whole question. Measured on the speakers set
+  (bge-m3's recorded vectors, no model): the name alone moved nothing (the
+  greetings' lift 0.17-0.21 against her turn's 0.07); judging every turn
+  without the name (stage 2 as first built) lost q29 on v1's own cases --
+  the asker's own turn about another birthday came in -- and v2's
+  rebaseline hid it (the stage 2 review's M1); the lower of the two for
+  every question lost q14 (another member's statement about him). As
+  built: no v1 question below its v1 score (q13 precision 0.5 -> 1.0, q37 rr
+  0.5 -> 1.0), and on v2 her turn first in both languages (q38 rr 0.17 ->
+  0.33, the facts above it; q39 missed -> first), hit 0.973 -> 1.0, MRR
+  0.917 -> 0.966, precision 0.572 -> 0.617. Every name a member is called by
+  in the ranking map (the review's L4) was measured with facts and turns and
+  with turns only: both lost q28's precision on v1 (1.0 -> 0.4, 0.5), so the
+  map keeps the name; a question naming her by another name is still hers
+  (`named_in` reads every name). A personal space holds no author and names
+  no member: it reads as before (dataset v5's locked scores). Gates:
+  `tests/test_memory_member_authorship_rank.py` (every episode candidate's
+  text by the helper, every function that builds them applies
+  `_member_meaning`, facts and turns from one name map, no v1 question
+  below its score before C2; each with its negative control),
+  `tests/test_memory_speakers_lock.py` (a rebaseline measures the old lock's
+  version on its own cases first, `benchmark.speakers_as_of`), the pairs
+  `member_name_left_out_of_turn_meaning`, `asks_what_a_member_said`,
+  `asks_about_a_member_not_her_words`.
+- **A question's Arabic word meets the memory's plain word** (2026-12-02,
+  step C3 of the recall-fixes plan). Word coverage compared the words as
+  written: "ما هي سلالة كلبي؟" held half of itself in a memory that says
+  "كلب" where "What breed is my dog?" held all of "dog" (English writes "my"
+  and "to" as words of their own), and an MSA question counted its function
+  words (يمكنك, قمت, بما, لدي, كنت ...) as content words. Now the stopwords
+  hold them (measured and left out: عدد, به, بها each lost a parallel-set
+  question; إذا showed one more chunk in the Knowledge benchmark's
+  words-only lane), and every caller of `query_terms.coverage` passes the
+  question as written (`asked=`): a question's word also meets the memory's
+  word without the one-letter preposition ل or the "my" it was asked
+  with (ب stays on: Gulf's future "بنبات" is no "نبات", "بكرة" no "كره";
+  without it every measure read the same; the stage 2 second review's M2;
+  ل by `query_terms.without_prefix`, the one rule for a one-letter prefix:
+  four letters left, counted without the "my" -- "لطيف" is no "طيف",
+  "لحافي" no "حافي" -- or a place of `SHORT_PLACES` ("لدبي"), and never off
+  one of the space's people's names, which recall passes as `names=`; ل
+  earns one MSA question of the parallel set, "لمتحف", which the rule
+  keeps; the third review's M2)
+  (`query_terms._asked_forms`; "my" by `word_search._forms`, the one
+  rule that reads it: a name, a word whose ending is its own and an alef
+  maqsura keep their last letter). Turns, summaries, Knowledge and the
+  research rubric pass the question; a fact passes `asked=""`: its "my" is
+  read by `fact_names.asked_as_mine`, and with the question's forms as well
+  the fact kinds' told set showed a fact in another sense more often (Gulf
+  18 -> 19 of 70). One way only: read on the memory's side too, a member's
+  "سيارتي" met "شنو سيارة عمر؟" and the speakers set's Arabic precision
+  fell, and dataset v9's dense precision fell -- so a memory's "سيارتي"
+  still does not meet a question's "سيارة" (the English twin's "my car"
+  meets "car"): a parity question left open, not a bug. Measured (no
+  model): v9 Arabic precision 0.5065 -> 0.5214, nothing locked fell; the
+  parallel set (each question's own evidence, translations v2) English
+  83.98 %, Gulf 81.22 %, MSA 77.35 -> 77.90 %. The rest of the Arabic gap is
+  meaning (C5). The same forms reach the keyword index and the block's cut
+  (C3's rest, 2026-12-03): `query_terms.search_terms(asked=)` puts them
+  after the question's words (never in a word's place: the mirror keeps the
+  first eight), in the question's spelling and folded -- the index holds a
+  memory as written and folds no Arabic letter, so "أطروحتي" asks
+  "أطروحة" and "اطروحه" (`_as_written`); recall's turn lanes ask with them
+  (`recall._search_words(asked=query)`: the FTS query, the word fallback's
+  LIKE and its `mentions` confirm, the words the Postgres mirror searches
+  and confirms by), a fact's lanes with the words as asked (`asked=""`), and
+  a time word's forms are left out with it; the block's cut centres on a
+  form too, the question's word counted once whichever form a memory says
+  it in (`word_spans`' *forms*, `RecallResult.focus_forms`; the space's
+  names reach `_keep_sides`). Words only, declared: the mirror's own search
+  (handed recall's words), the past-chat fallback (no locked set measures
+  it) and the memory panel's search box (an operator's typed words).
+  Measured with no model: the parallel set reads the same question by
+  question (English 83.98 %, Gulf 81.22 %, MSA 77.90 %; what it still loses
+  is lost by meaning, C5's), and so does every locked set; what it earns is
+  the question whose only shared word is affixed (the tests' pairs). On the
+  memory's side `mentions` and `word_term` set the article
+  before a word of three letters or more and a bare one-letter prefix only
+  where the one rule would (`query_terms.proclitic`, also `word_search`'s
+  pattern; "and"/"so" alone too, "ودبي" as "and Dubai", the fifth review;
+  the same pattern finds a forget by text): a memory's "بكرة" (tomorrow) no
+  longer holds a question's "كرة"
+  (the fourth review's Low). Gates: `tests/test_memory_asked_word_forms.py`
+  (every call of `coverage` passes `asked=`, read in its own scope from the
+  source; `asked=""` only in a file declared with its measured reason;
+  planted calls are the control; recall's question-side calls pass
+  `names=`; every `search_terms` call says `asked=`, `""` only in a declared
+  file; every turn keyword search in recall passes the question, only a
+  fact's may pass `""`; every cut passes `forms=`),
+  `tests/test_memory_prefix_rule.py` (in every package, every
+  function that checks a word's first letter -- `in`, `==`, `startswith` --
+  and slices it, and every regex class of prefix letters, asks the rule or
+  is declared with its closed list; one list of short places; the old
+  copies are the control), the pairs `msa_function_words`,
+  `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`,
+  `asked_forms_reach_the_keyword_words`, `asked_forms_focus_the_cut`.

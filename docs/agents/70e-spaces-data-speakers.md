@@ -168,7 +168,21 @@
   - **The speakers benchmark** (`benchmark_data/speakers.json`,
     `run_speaker_benchmark`) has its own ratchet (`thresholds.json`
     `speakers`, `scripts/memory_bench.py lock`); the study's vectors are
-    replayed (`speakers_vectors.npz`).
+    replayed (`speakers_vectors.npz`). Version 2 (2026-12-02, finding 24,
+    §15 G (1)) adds a member's own turn and three later greetings by others
+    that say her name, in English and in Arabic, and what she said (q38,
+    q39); the new texts' bge-m3 vectors were appended to the file, every
+    earlier vector kept byte for byte, and the ratchet re-locked with
+    `--rebaseline`. The set records what each version added (`added`), and
+    a rebaseline first measures the old lock's version on its own cases
+    (`benchmark.speakers_as_of`): a score below the old lock refuses it (the
+    stage 2 review's M1: v2's first lock hid q29's drop).
+  - **A line says who said it** (finding 23, §15 G (1)): another member's
+    turn is named when its line is made (`recall._who`), so one with no
+    answer, a follow-up joined to a turn, and what `memory_search` and
+    `memory_read` read again by id are named too; one with no recorded
+    author is "Unknown member" / "عضو غير معروف", never the asker's
+    (`Room.line_author`).
   - **About me** is each member's own in a shared space
     (`memory_member_profile`, N31), with "Copy from my personal space".
   - **Forget** (N32, N33, N36): a shared turn is its author's and the space

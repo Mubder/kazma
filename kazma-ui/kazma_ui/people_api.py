@@ -171,9 +171,18 @@ def create_people_router() -> APIRouter:
         # "": the page offers the switch only where it can.
         code_network_refusal = network_refusal()
         spent, today = _spent_today()
+        from kazma_core.spaces import person_models
+
+        # Each person's default in use and whether its provider's location
+        # serves it (S2-03, person_models.default_shown): an admin could set
+        # an unserved model as a default with nothing on screen saying so.
+        options = person_models.listed_options()
         for person in listed:
             person["spent_today"] = (spent.get(person["id"], _NOTHING_SPENT)
                                      if spent is not None else None)
+            models = person.get("models")
+            if options is not None and isinstance(models, dict):
+                models["in_use"] = person_models.default_shown(models, options)
         return JSONResponse({"ok": True, "enforced": spaces_enforced(), "people": listed,
                              "shared_spaces": shared, "closed_spaces": closed, "limit_for_people": limits, "today": today,
                              "record_whole": broken is None, "record_broken_at": broken,
@@ -292,6 +301,31 @@ def create_people_router() -> APIRouter:
         if not isinstance(body, dict):
             return invalid_json_response()
         return await asyncio.to_thread(_set_features, request, account_id, body)
+
+    def _set_gender(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
+        try:
+            kept = people.set_person_gender(account_id, body.get("gender"), by=_caller(request) or "")
+        except people.PeopleRefused as exc:
+            return _refused(exc)
+        except IdentityUnavailable:
+            return _unavailable()
+        return JSONResponse({"ok": True, "gender": kept})
+
+    @router.put("/api/people/{account_id}/gender")
+    async def set_gender(account_id: str, request: Request) -> JSONResponse:
+        """A person's gender, as their account records it (the People page,
+        admin only): set when they were added to a shared space, corrected
+        here."""
+        denied = await asyncio.to_thread(_not_admin, request)
+        if denied:
+            return denied
+        try:
+            body = await read_json(request)
+        except InvalidJsonBody:
+            return invalid_json_response()
+        if not isinstance(body, dict):
+            return invalid_json_response()
+        return await asyncio.to_thread(_set_gender, request, account_id, body)
 
     def _set_tools(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
         try:

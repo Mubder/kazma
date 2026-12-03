@@ -224,9 +224,17 @@ def test_the_users_own_words_still_file_their_value(mem, said, value):
     ("علي", "اكتب عليها اسمي.", False),
     ("علي", "اسمي علي.", True),
     ("نور", "النورس طائر جميل.", False),
-    # A one-letter Arabic prefix ("ب", "و", "ل", "ك", "ف") is not part of the name.
+    # A one-letter Arabic prefix ("ب", "و", "ل", "ك", "ف") is not part of the
+    # name, when it leaves four letters or more, or a place of the short list
+    # (``query_terms.without_prefix``, ``SHORT_PLACES``).
+    ("الكويت", "أنا ساكن بالكويت.", True),
     ("دبي", "أنا ساكن بدبي.", True),
     ("أرامكو", "أشتغل بأرامكو.", True),
+    # Before three letters of no listed place it stays: a deliberate
+    # exception to §57's parity (the stage 2 third review's Low: "بكرة" held
+    # a planted "كرة"), so "بصور" does not hold "صور" where "in Tyre" holds
+    # "Tyre" (below).
+    ("صور", "عشت بصور سنتين.", False),
     ("قريحة", "ساكن بقريحة من سنة.", True),
     ("الرياض", "ساكن بالرياض.", True),
     ("بدر", "اسمي بدر.", True),
@@ -246,6 +254,18 @@ def test_a_gulf_arabic_statement_beside_a_file_is_the_users(mem):
     text = model_text("أنا ساكن بدبي، هذا عقد الإيجار.", AttachedText(name="lease.txt", text="عقد شقة في دبي."))
     _deep_pass(mem, text, _users("دبي"), ["file"])
     assert "دبي" in _user_values(mem.db)
+
+
+def test_a_three_letter_place_off_the_list_beside_a_file_is_the_deliberate_exception(mem):
+    """``outside_source``'s exception to §57 (the main session's decisions on
+    the stage 2 third and fourth reviews): "بصور" leaves three letters of no
+    listed place, so beside a file "صور" is not filed as the user's (the turn
+    is kept)."""
+    from kazma_core.agent.attached_text import AttachedText, model_text
+
+    text = model_text("عشت بصور سنتين، هذا عقد الإيجار.", AttachedText(name="lease.txt", text="عقد شقة في صور."))
+    _deep_pass(mem, text, _users("صور"), ["file"])
+    assert "صور" not in _user_values(mem.db)
 
 
 def _steered_turn() -> list[dict]:

@@ -84,7 +84,8 @@ queued by the maintenance sweep with at most two weeks in flight.
   `PROJECT_MIN_WEEKS` weeks, by average linkage at the tenant's own bar (the
   90th percentile of its summaries' pairs, never below `PROJECT_BAR_FLOOR`;
   measured on the benchmark: the training topic's 11 weeks are one group
-  from 0.60 to 0.70). It names its sources twice: the weekly summaries in
+  from 0.60 to 0.70; the floor is on bge-m3's scale and read on the running
+  model's, `embedder.scaled_similarity`: §21c). It names its sources twice: the weekly summaries in
   `memory_summary_parts` and their turns in `memory_summary_sources`. So a
   turn forgotten empties it (`on_turns_forgotten`, through the turns), and
   a weekly summary forgotten, retired or emptied empties it

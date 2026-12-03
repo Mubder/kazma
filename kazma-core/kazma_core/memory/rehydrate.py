@@ -419,7 +419,9 @@ def _from_backups(rows: list[Any]) -> dict[str, tuple[str | None, str | None]]:
         try:
             # immutable: a backup is never written while read, and a plain
             # read-only open would leave -wal/-shm files beside it.
-            copy = sqlite3.connect(f"file:{path.as_posix()}?immutable=1", uri=True, timeout=5)
+            from kazma_core.db.sqlite_session import connect_read_only
+
+            copy = connect_read_only(path, snapshot=True)
         except sqlite3.Error:
             continue
         try:

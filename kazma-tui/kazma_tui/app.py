@@ -37,7 +37,7 @@ from kazma_tui.widgets.confirm_dialog import ConfirmDialog
 from kazma_tui.widgets.status_bar import KazmaStatusBar
 from kazma_tui.widgets.toast import Toast
 from kazma_tui.widgets.tutorial import TutorialScreen
-from kazma_tui.widgets.hitl_modal import HitlApprovalScreen
+from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for
 from kazma_core.http_tls import shared_ssl_context
 
 __all__ = ["KazmaTUI", "main"]
@@ -327,7 +327,7 @@ class KazmaTUI(App[None]):
             chat = self.query_one(ChatPanel)
             from kazma_core.settings.model_registry import get_model_list_text
 
-            chat.write("system", get_model_list_text("tui"))
+            chat.write("system", get_model_list_text("tui", self.theme_manager.language))
             self.push_screen(Toast("Model list displayed", "info", duration=2.0))
         except Exception as e:
             self.push_screen(Toast(f"Error listing models: {e}", "error", duration=3.0))
@@ -559,16 +559,18 @@ class KazmaTUI(App[None]):
                         message = item.get("message", "")
                         interrupt_id = str(item.get("interrupt_id") or item.get("gate_id") or "")
                         gate_id = str(item.get("gate_id") or interrupt_id)
+                        notes, shown = card_notes_for(item)
 
                         def handle_dismiss(
                             approved: bool | None,
                             _tid: str = str(thread_id or ""),
                             _gid: str = gate_id,
                             _iid: str = interrupt_id,
+                            _shown: str = shown,
                         ) -> None:
                             self.run_worker(
                                 self._submit_hitl_decision(
-                                    _tid, approved, gate_id=_gid, interrupt_id=_iid
+                                    _tid, approved, gate_id=_gid, interrupt_id=_iid, forget_receipt=_shown
                                 )
                             )
 
@@ -576,7 +578,8 @@ class KazmaTUI(App[None]):
                             thread_id=str(thread_id or ""),
                             tool_name=tool_name,
                             arguments=arguments or {},
-                            message=message
+                            message=message,
+                            notes=notes,
                         )
                         self.push_screen(screen, handle_dismiss)
                         break  # Show one modal at a time
@@ -590,8 +593,11 @@ class KazmaTUI(App[None]):
         *,
         gate_id: str = "",
         interrupt_id: str = "",
+        forget_receipt: str = "",
     ) -> None:
-        """Post the user's HITL decision back to the FastAPI backend."""
+        """Post the user's HITL decision back to the FastAPI backend, with the
+        receipt of a forget by text whose forms the card showed
+        (``card_notes_for``)."""
         import httpx
         from kazma_tui.widgets.toast import Toast
 
@@ -601,6 +607,8 @@ class KazmaTUI(App[None]):
             body["interrupt_id"] = interrupt_id
         if gate_id:
             body["gate_id"] = gate_id
+        if forget_receipt:
+            body["forget_receipt"] = forget_receipt
         try:
             from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
 

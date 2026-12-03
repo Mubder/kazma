@@ -766,6 +766,15 @@
             return groups;
         },
 
+        /** A model's line in the default-model list: its name, and a mark
+         *  when it is the default kept although its provider's location does
+         *  not serve it (models/options.py `served`). */
+        modelOptionLabel(m) {
+            const name = String((m && m.model) || '');
+            if (!m || m.served !== false) return name;
+            return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
         defaultModelDetail() {
             return (this.modelDetails || []).find(m => m.ref === this.defaultModelRef) || null;
         },
@@ -1323,11 +1332,12 @@
             this.hubTestingProvider = null;
         },
 
-        /** {project} and {model} for a check sentence. */
+        /** {project}, {model} and {location} for a check sentence. */
         providerCheckVars(result) {
             return {
                 project: (result && result.project) || '',
                 model: (result && (result.chat_model || result.model)) || '',
+                location: (result && result.location) || '',
             };
         },
 

@@ -475,7 +475,9 @@ _CHECK_CASES = [
     (402, "", "agent_prepaid", False),
     (403, "PERMISSION_DENIED", "agent_api_off", True),
     (400, "SERVICE_DISABLED", "agent_api_off", True),
-    (404, "", "agent_model_location", False),
+    # At global a 404 is a model Google does not serve there (a region's
+    # 404 is tried at global once: tests/test_vertex_key_models.py).
+    (404, "", "agent_model_unknown", False),
     (429, "", "agent_quota", False),
     (0, "", "agent_unreachable", False),
 ]
@@ -499,7 +501,8 @@ async def test_the_agent_platform_check_says_the_next_step(monkeypatch, status, 
     }, "gemini-3.1-flash-lite")
     assert result["ok"] is False
     assert result["error_code"] == code
-    filled = {"project": result.get("project") or ""}
+    filled = {"project": result.get("project") or "", "model": result.get("model") or "",
+              "location": result.get("location") or ""}
     english = t(f"settings.provider_check.{code}", "en", **filled)
     arabic = t(f"settings.provider_check.{code}", "ar", **filled)
     assert result["error"] == english

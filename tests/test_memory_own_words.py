@@ -190,7 +190,7 @@ def test_the_quoted_write_scenarios_pass_and_see_the_raw_message(monkeypatch):
     # And without the outside-text layer, which refuses an attached file's
     # fact about the user on its own (memory.outside_source, 2026-12-01).
     monkeypatch.setattr(belief_extractor, "_outside_method",
-                        lambda clean, method, user_text, stats, outside=None: method)
+                        lambda clean, method, user_text, stats, outside=None, names=(): method)
     failing = run_write_scenarios(dataset)["failing"]
     assert sorted(failing) == sorted(s["id"] for s in dataset["scenarios"]), failing
 

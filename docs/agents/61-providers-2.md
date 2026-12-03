@@ -21,7 +21,7 @@ The rest of the plan in §60, done the same day.
   Vertex AI), an API key restricted to that API, then the key, the
   project id from the project picker, and the location. The check turns
   a failure into a next step (`agent_key_refused`, `agent_api_off`,
-  `agent_model_location`, `agent_prepaid`, `agent_quota`,
+  a model's 404 (below), `agent_prepaid`, `agent_quota`,
   `agent_unreachable`) and a success says the model answered
   (`agent_connected`). An AI Studio 402 (`studio_use_agent`) points at
   this form; any other provider's 402 is `no_credit`, which names no
@@ -32,10 +32,14 @@ The rest of the plan in §60, done the same day.
 - **The owner's `VERTEX_*` is read at call time, never stored**
   (2026-12-01 review). `prepare_vertex_key_entry` fills a row from its own
   fields only (location `global`, the built address); `vertex_key_call`
-  is the one reader that fills blanks from `VERTEX_API_KEY` /
-  `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`, in the owner's space alone
+  is the one reader that fills a blank key or project from `VERTEX_API_KEY` /
+  `VERTEX_PROJECT_ID`, in the owner's space alone
   (`vertex_key_from_environment`: another space and work bound to no
-  space read `""` and are never refused for it). `build_client`,
+  space read `""` and are never refused for it). The location is always
+  the row's, `global` when blank, as the save writes it;
+  `VERTEX_LOCATION` is read only by the bench scripts (review of
+  4aaef44d1: every row is saved or read with a location, so a fill from
+  it was never reached, and the pages promised one). `build_client`,
   `_resolve_provider_config` and `credentials_problem` call it; the save,
   the setup look and the check's candidate never do. A client built with
   those values carries `_owner_environment`: the registry keeps it apart
@@ -46,6 +50,69 @@ The rest of the plan in §60, done the same day.
   again. A location is `global` or one region (`vertex_key_location_ok`);
   `us` and `eu` are refused. Members do not bring their own Agent
   Platform key yet (§70 (8)).
+- **An Agent Platform row is checked and called with a model its location
+  serves** (2026-12-01: the owner's first row was at `us-central1` and its
+  check tried a retired model). `AGENT_PLATFORM_MODELS` says which models
+  one region serves too: the 3.x ones answer at `global` only, and
+  `gemini-2.0-flash` (404 everywhere) is not listed. Discovery lists
+  `vertex_key_models(location)`; a new row ticks
+  `AGENT_PLATFORM_STARTER_MODELS` (`starter_models` in the catalog,
+  `ProviderSetup.shownAtFirst`). A row without a location reads back
+  `global` (`default_location` in `normalize_provider_entry`):
+  `us-central1` is the default of Vertex AI through Application Default
+  Credentials only. `row_serves` leaves out a model Kazma knows a row's
+  location does not serve (a retired one, a 3.x one in a region; one the
+  list has no word on is offered, Google says). `get_visible_models` asks
+  it, so the dropdowns, the first-model picks and the backup do; a chosen
+  model left out stays chosen. The fallbacks that read the row's own
+  list when nothing chosen is left (`_first_ready_provider`,
+  `model_switch._first_model_for`, `models/options._offered`,
+  `UniversalModelRegistry.get_models`) ask it too. `probe_model_for` (the
+  check's model, and `get_client_by_provider`'s) takes the row's pinned
+  model, then the active model when it is the row's -- both whatever the
+  location serves, since chat sends them (review of 4aaef44d1: the check
+  said "Connected" on another model while chat got a 404) -- then the
+  first chosen one it serves, then `vertex_key_default_model(location)`.
+  `model_options` keeps that active model in the pickers with
+  `served: False`, worded `common.ui.model_not_served_here`, so no picker
+  shows a blank default. Every picker reads that one list (or
+  `/api/models/options`) and marks it with those words
+  (`models.options.not_served_mark`, in its interface's language; its own
+  EN/AR copy without the web UI): the web chat's pickers, Settings ->
+  People (boxes, "their default", and a note when a person's default in
+  use is not served: `/api/people` `models.in_use`), Settings -> X (its
+  list's `unserved`), the Swarm page's worker selects (each option a
+  `provider:model` reference the worker's provider is read from -- a bare
+  name went to the first provider listing it -- and a served default), the
+  terminal app's picker, `/model set` completion and `/model` list
+  (`settings.model_registry.get_model_list_text`), `kazma completion
+  --list-models` (served references only; the bash and zsh scripts read a
+  reference's colon whole), the chat apps' `/model` lists, head line (the
+  person's own default, `offered`'s; one no working provider offers says
+  so, `common.ui.model_not_offered`) and Telegram's buttons
+  (English, as the rest of that reply), each still picking the model alone
+  (reviews of 73cb2effa, 2ebde9601, 3b2daaed2). References are compared
+  by `model_refs.ref_key`. Gate: `tests/test_unserved_model_marks.py`
+  finds every picker from source, per function -- browser functions
+  reading a provider's own lists (raw lists, `/api/swarm/models`,
+  `/api/setup/models`, a row's `models`; only the provider editors and
+  setup guides, declared), browser functions showing an option without
+  `served`, product functions calling `model_options` without `served`
+  (declared pass-ons), and terminal, chat-app and command-line functions
+  and the core functions they call, three deep -- with planted controls
+  for each form and the old Swarm page, settings store, `/model` list and
+  completion. Every function that reads a row's chosen,
+  listed or discovered models (`get_selected_models`, `["models"]`,
+  `get_discovered_models`, `_discovered_models`) asks `row_serves` or is
+  declared with what it does instead: keeps or shows the list, finds a
+  model's owner, judges the row's kind, or reads no provider row (the
+  gate enumerates them, with a planted control). A 404 names the model and the
+  location: at `global` it is `agent_model_unknown`; in one region the
+  same model is tried once at `global` (`_vertex_model_at_global`) and the
+  answer says what that found (`agent_model_location`: it answered there;
+  `agent_model_nowhere`: 404 there too; `agent_model_unchecked`: no
+  answer either way). The row's location and model are never switched by
+  it (`tests/test_vertex_key_models.py`).
 - **A row's own headers win, in any case spelling** (providers stage 2):
   the chat client sets the key (`apply_auth_headers`), then the row's
   headers (`add_row_headers`); only Google's API-key header drops
@@ -76,8 +143,8 @@ The rest of the plan in §60, done the same day.
 - **One rule for whether a provider has what its sign-in needs**
   (`provider_check.credentials_problem`): a key, Bedrock's AWS keys or the
   AWS chain, a Vertex project, a Google Agent Platform key and project
-  (the owner's `VERTEX_API_KEY` / `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`
-  may fill them in the owner's space; another space's work, or work bound
+  (the owner's `VERTEX_API_KEY` / `VERTEX_PROJECT_ID` may fill them in
+  the owner's space; another space's work, or work bound
   to no space, reads nothing and is not refused for it), or nothing
   for this network. The check, the
   save, the toggle (`_can_be_called`), the backup (`failover_backup._usable`),

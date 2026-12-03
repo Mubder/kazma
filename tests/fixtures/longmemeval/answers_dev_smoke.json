@@ -107,62 +107,24 @@
   "bm25_top10": 0,
   "kazma_before": 0
  },
+ "row_lists": {
+  "fields": [
+   "",
+   "_judge2",
+   "_prompt_tokens"
+  ],
+  "conditions": [
+   "kazma",
+   "kazma_whole",
+   "full",
+   "oracle",
+   "bge_top10",
+   "bm25_top10",
+   "kazma_before"
+  ]
+ },
  "results": [
-  {
-   "id": "f4f1d8a4_abs",
-   "type": "single-session-user",
-   "abstention": true,
-   "kazma_shown": 5,
-   "full_sessions_dropped": 0,
-   "kazma": true,
-   "kazma_prompt_tokens": 1552,
-   "kazma_judge2": true,
-   "kazma_whole": true,
-   "kazma_whole_prompt_tokens": 1725,
-   "kazma_whole_judge2": true,
-   "full": true,
-   "full_prompt_tokens": 116963,
-   "full_judge2": true,
-   "oracle": true,
-   "oracle_prompt_tokens": 2674,
-   "oracle_judge2": true,
-   "bge_top10": true,
-   "bge_top10_prompt_tokens": 3092,
-   "bge_top10_judge2": true,
-   "bm25_top10": true,
-   "bm25_top10_prompt_tokens": 4196,
-   "bm25_top10_judge2": true,
-   "kazma_before": true,
-   "kazma_before_prompt_tokens": 1327,
-   "kazma_before_judge2": true
-  },
-  {
-   "id": "6f9b354f",
-   "type": "single-session-user",
-   "abstention": false,
-   "kazma_shown": 2,
-   "full_sessions_dropped": 0,
-   "kazma": true,
-   "kazma_prompt_tokens": 925,
-   "kazma_judge2": true,
-   "kazma_whole": true,
-   "kazma_whole_prompt_tokens": 1310,
-   "kazma_whole_judge2": true,
-   "full": true,
-   "full_prompt_tokens": 118291,
-   "full_judge2": true,
-   "oracle": true,
-   "oracle_prompt_tokens": 3469,
-   "oracle_judge2": true,
-   "bge_top10": true,
-   "bge_top10_prompt_tokens": 4576,
-   "bge_top10_judge2": true,
-   "bm25_top10": true,
-   "bm25_top10_prompt_tokens": 4841,
-   "bm25_top10_judge2": true,
-   "kazma_before": false,
-   "kazma_before_prompt_tokens": 798,
-   "kazma_before_judge2": false
-  }
+  {"id":"f4f1d8a4_abs","type":"single-session-user","abstention":true,"kazma_shown":5,"full_sessions_dropped":0,"kazma":[true,true,1552],"kazma_whole":[true,true,1725],"full":[true,true,116963],"oracle":[true,true,2674],"bge_top10":[true,true,3092],"bm25_top10":[true,true,4196],"kazma_before":[true,true,1327]},
+  {"id":"6f9b354f","type":"single-session-user","abstention":false,"kazma_shown":2,"full_sessions_dropped":0,"kazma":[true,true,925],"kazma_whole":[true,true,1310],"full":[true,true,118291],"oracle":[true,true,3469],"bge_top10":[true,true,4576],"bm25_top10":[true,true,4841],"kazma_before":[false,false,798]}
  ]
 }

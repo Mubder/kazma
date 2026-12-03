@@ -35,6 +35,77 @@ def _connect(path: Path) -> sqlite3.Connection | None:
     return conn
 
 
+def copy_chats(chat_path: Path, pool: Any) -> int:
+    """Every chat of the SQLite file *chat_path* into ``kazma_chat_sessions``
+    through *pool*; how many. When the file's cards may keep their notes
+    whole, the database's mark that they are references is cleared first,
+    in the same transaction as the chats: cleared after their commit, a
+    stop in between left chats with whole notes under a mark that says none
+    is left (the recheck of 25b85517d)."""
+    from kazma_core.safety.card_notes import CHAT_NOTES_AS_REFERENCES_KEY, CHAT_NOTES_AS_REFERENCES_VERSION
+
+    n_chat = 0
+    cc = _connect(chat_path)
+    if cc is not None:
+        try:
+            rows = cc.execute(
+                "SELECT tenant_id, session_id, messages, created_at, total_cost, "
+                "total_tokens, thread_id, updated_at, title, archived FROM sessions"
+            ).fetchall()
+        except Exception:
+            # older schema without optional cols
+            rows = cc.execute(
+                "SELECT tenant_id, session_id, messages, created_at, total_cost, "
+                "total_tokens, thread_id FROM sessions"
+            ).fetchall()
+        # A file whose cards still keep their notes whole (its user_version
+        # below the mark: SessionManager never rewrote it) brings them into a
+        # database whose mark may say none is left: the mark goes, so the
+        # next start rewrites them (section 15 I, forgetting is final; the
+        # recheck of aa691b366).
+        whole = int(cc.execute("PRAGMA user_version").fetchone()[0]) < CHAT_NOTES_AS_REFERENCES_VERSION
+        with pool.connection() as pg:
+            with pg.cursor() as cur:
+                if rows and whole:
+                    cur.execute("DELETE FROM kazma_settings WHERE key = %s", (CHAT_NOTES_AS_REFERENCES_KEY,))
+                for r in rows:
+                    keys = r.keys()
+                    msgs = r["messages"] if "messages" in keys else "[]"
+                    cur.execute(
+                        """
+                        INSERT INTO kazma_chat_sessions (
+                            tenant_id, session_id, messages, created_at,
+                            total_cost, total_tokens, thread_id, updated_at,
+                            title, archived
+                        ) VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (tenant_id, session_id) DO UPDATE SET
+                            messages = EXCLUDED.messages,
+                            total_cost = EXCLUDED.total_cost,
+                            total_tokens = EXCLUDED.total_tokens,
+                            thread_id = EXCLUDED.thread_id,
+                            updated_at = EXCLUDED.updated_at,
+                            title = EXCLUDED.title,
+                            archived = EXCLUDED.archived
+                        """,
+                        (
+                            r["tenant_id"] or "default",
+                            r["session_id"],
+                            msgs if isinstance(msgs, str) else json.dumps(msgs),
+                            r["created_at"] if "created_at" in keys else "",
+                            r["total_cost"] if "total_cost" in keys else 0,
+                            r["total_tokens"] if "total_tokens" in keys else 0,
+                            r["thread_id"] if "thread_id" in keys else "",
+                            r["updated_at"] if "updated_at" in keys else "",
+                            r["title"] if "title" in keys else "",
+                            bool(r["archived"]) if "archived" in keys else False,
+                        ),
+                    )
+                    n_chat += 1
+            pg.commit()
+        cc.close()
+    return n_chat
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Migrate all Kazma SQLite stores → Postgres")
     parser.add_argument("--data-dir", default="kazma-data")
@@ -117,57 +188,7 @@ def main() -> int:
     print(f"OK settings → {n_settings} keys")
 
     # ── chat sessions ──────────────────────────────────────────────
-    n_chat = 0
-    cc = _connect(chat_path)
-    if cc is not None:
-        try:
-            rows = cc.execute(
-                "SELECT tenant_id, session_id, messages, created_at, total_cost, "
-                "total_tokens, thread_id, updated_at, title, archived FROM sessions"
-            ).fetchall()
-        except Exception:
-            # older schema without optional cols
-            rows = cc.execute(
-                "SELECT tenant_id, session_id, messages, created_at, total_cost, "
-                "total_tokens, thread_id FROM sessions"
-            ).fetchall()
-        with pool.connection() as pg:
-            with pg.cursor() as cur:
-                for r in rows:
-                    keys = r.keys()
-                    msgs = r["messages"] if "messages" in keys else "[]"
-                    cur.execute(
-                        """
-                        INSERT INTO kazma_chat_sessions (
-                            tenant_id, session_id, messages, created_at,
-                            total_cost, total_tokens, thread_id, updated_at,
-                            title, archived
-                        ) VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (tenant_id, session_id) DO UPDATE SET
-                            messages = EXCLUDED.messages,
-                            total_cost = EXCLUDED.total_cost,
-                            total_tokens = EXCLUDED.total_tokens,
-                            thread_id = EXCLUDED.thread_id,
-                            updated_at = EXCLUDED.updated_at,
-                            title = EXCLUDED.title,
-                            archived = EXCLUDED.archived
-                        """,
-                        (
-                            r["tenant_id"] or "default",
-                            r["session_id"],
-                            msgs if isinstance(msgs, str) else json.dumps(msgs),
-                            r["created_at"] if "created_at" in keys else "",
-                            r["total_cost"] if "total_cost" in keys else 0,
-                            r["total_tokens"] if "total_tokens" in keys else 0,
-                            r["thread_id"] if "thread_id" in keys else "",
-                            r["updated_at"] if "updated_at" in keys else "",
-                            r["title"] if "title" in keys else "",
-                            bool(r["archived"]) if "archived" in keys else False,
-                        ),
-                    )
-                    n_chat += 1
-            pg.commit()
-        cc.close()
+    n_chat = copy_chats(chat_path, pool)
     print(f"OK chat sessions → {n_chat}")
 
     # ── swarm tasks ────────────────────────────────────────────────

@@ -519,13 +519,16 @@ def test_an_aq_key_belongs_to_both_google_presets() -> None:
     assert matched == [("google", "vertex_key")]
 
 
-def test_the_seeded_gemini_list_is_unchanged_and_agent_platform_adds_its_own() -> None:
-    from kazma_core.providers import AGENT_PLATFORM_EXTRA_MODELS, GEMINI_MODELS, vertex_key_models
+def test_the_seeded_gemini_list_is_unchanged_and_agent_platform_has_its_own() -> None:
+    """Agent Platform's list is its own (``AGENT_PLATFORM_MODELS``, by
+    location since 2026-12-01: ``tests/test_vertex_key_models.py``); the
+    seeded Gemini list is not touched by it."""
+    from kazma_core.providers import AGENT_PLATFORM_MODELS, GEMINI_MODELS, vertex_key_models
 
     assert GEMINI_MODELS == ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
     listed = vertex_key_models()
-    assert listed[0] == "google/gemini-2.5-flash"
-    for model in AGENT_PLATFORM_EXTRA_MODELS:
+    assert listed == [f"google/{model}" for model, _regional in AGENT_PLATFORM_MODELS]
+    for model in ("gemini-3.1-flash-lite", "gemini-3.8-flash"):
         assert f"google/{model}" in listed and model not in GEMINI_MODELS
 
 

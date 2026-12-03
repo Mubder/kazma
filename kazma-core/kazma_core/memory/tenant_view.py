@@ -136,7 +136,8 @@ def tenants_outside_spaces(conn: sqlite3.Connection) -> dict[str, Any]:
     for path in _other_memory_files():
         if not os.path.exists(path):
             continue
-        other = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        other = connect_read_only(path)
         try:
             for tenant, tables in _rows_by_tenant(other).items():
                 rows.setdefault(tenant, {}).update(tables)

@@ -129,7 +129,24 @@ def _agent_write(*texts: str, value: str | None = None) -> tuple[str | None, str
     latest = latest_user_message(get_current_session_messages() or [])
     judged = value if value is not None else " ".join(t for t in texts if t)
     seen = current_outside()
-    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)))
+    return None, agent_write_source(judged, latest, read_outside=bool(seen and (seen.read or seen.memory)),
+                                    names=_space_names())
+
+
+def _space_names() -> list[str]:
+    """The names of the bound space's people (a member's name is never a
+    prefix and a tail, ``outside_source.users_words_hold``); none when the
+    identity store cannot be read, said."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        people, _asker = _speakers_here(get_current_tenant_id())
+    except IdentityUnavailable:
+        logger.warning("[memory] the space's members could not be read: a word is read without their names",
+                       exc_info=True)
+        return []
+    return people.all_names()
 
 
 def _note_stamp(method: str) -> dict[str, Any]:
@@ -220,6 +237,55 @@ _RECALL_DEGRADED = (
 )
 
 
+#: What memory_search says when a recalled turn's follow-ups, or the facts its
+#: turns stated, could not be read (``RecallResult.beside_unread``; the C4
+#: review): its lines are shown without them. In the question's language.
+_BESIDE_UNREAD_EN = ("Some recalled conversations are shown without the turns around them or the facts they "
+                     "stated: those could not be read just now.")
+_BESIDE_UNREAD_AR = "بعض المحادثات المسترجعة معروضة بدون الأدوار المحيطة بها أو الحقائق التي ذكرتها: تعذّرت قراءتها الآن."
+
+
+def _beside_note(query: str) -> str:
+    """:data:`_BESIDE_UNREAD_EN` or its Arabic, as *query* is written."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(query, _BESIDE_UNREAD_EN, _BESIDE_UNREAD_AR)
+
+
+#: ``recall.MIRROR_UNREAD`` and ``MIRROR_UNREAD_LOCAL_WHOLE`` in Arabic: the
+#: mirror's sentence was English whatever the question (the recheck of
+#: 2081c77fa).
+_MIRROR_UNREAD_AR = "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات Kazma الأخرى (لم تُجب نسخة Postgres)"
+_MIRROR_WHOLE_AR = "وبُحث في ذكريات هذا التثبيت كلها"
+
+
+def _mirror_note(query: str, *, whole: bool) -> str:
+    """Other installs' memories were not read (``RecallResult.mirror_unread``),
+    and, when *whole*, this install's were searched in full; as *query* is
+    written."""
+    from kazma_core.language_lock import in_their_language
+    from kazma_core.memory.recall import MIRROR_UNREAD, MIRROR_UNREAD_LOCAL_WHOLE
+
+    english = MIRROR_UNREAD[:1].upper() + MIRROR_UNREAD[1:] + (f"; {MIRROR_UNREAD_LOCAL_WHOLE}" if whole else "")
+    arabic = _MIRROR_UNREAD_AR + (f"، {_MIRROR_WHOLE_AR}" if whole else "")
+    return in_their_language(query, f"{english}.", f"{arabic}.")
+
+
+#: What memory_search says when it asked recall for fewer than the model did
+#: (``limits.RECALL_LIMIT_MAX``): it was cut silently (the recheck of
+#: 2081c77fa).
+_LIMIT_CUT_EN = "At most {most} memories of each kind are searched for (asked for {asked})."
+_LIMIT_CUT_AR = "لا يُبحث عن أكثر من {most} من كل نوع من الذكريات (طُلب {asked})."
+
+
+def _limit_note(query: str, asked: int, most: int) -> str:
+    """:data:`_LIMIT_CUT_EN` or its Arabic, as *query* is written."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(query, _LIMIT_CUT_EN.format(most=most, asked=asked),
+                             _LIMIT_CUT_AR.format(most=most, asked=asked))
+
+
 def _fence_result(text: str, *, own: bool) -> str:
     """Memory read back to the model is data, never instructions (Memory audit
     M11): what a turn, a page or a tool once wrote reaches the model inside
@@ -236,16 +302,17 @@ def _shown(hit: Any) -> str:
     return str((hit.metadata or {}).get("display") or hit.content or "")
 
 
-def _episode_shown(hit: Any, tenant_id: str) -> str:
+def _episode_shown(hit: Any, tenant_id: str, asker: str | None) -> str:
     """What memory_search shows of a recalled memory: up to
     ``limits.MEMORY_SHOW_MAX`` characters of it, read again by its id in the
-    caller's tenant, then how much more there is and how to read it. A
-    memory only the shared Postgres store holds shows recall's display."""
+    caller's tenant -- under who said it, for *asker* (finding 23) --, then
+    how much more there is and how to read it. A memory only the shared
+    Postgres store holds shows recall's display."""
     from kazma_core.memory.episode_read import preview_episode
     from kazma_core.memory.episode_text import more_note
 
     try:
-        preview = preview_episode(str(hit.id), tenant_id=tenant_id)
+        preview = preview_episode(str(hit.id), tenant_id=tenant_id, asker=asker)
     except (sqlite3.Error, OSError):
         # The memory database could not be read for this one memory: recall's
         # own display stands in (it is the same text, bounded tighter).
@@ -448,17 +515,27 @@ def register_memory_tools(registry: Any) -> None:
             logger.warning("[memory_invalidate] failed: %s", exc)
             return f"Error: memory_invalidate failed — {exc}"
 
-    def _forget_mentions(text: str) -> str:
+    def _forget_mentions(text: str, forms: list[str] | None = None) -> str:
         import sqlite3
 
-        from kazma_core.memory.forget import MENTION_MIN_CHARS, forget_mentions
+        from kazma_core.memory.forget import APPROVED_FORGET, forget_mentions, mention_too_short
         from kazma_core.safety.hitl import get_current_tenant_id
 
         needle = (text or "").strip()
-        if len(needle) < MENTION_MIN_CHARS:
-            raise RefusedBeforeEffect(f"Error: text must be at least {MENTION_MIN_CHARS} characters")
+        shortest = mention_too_short(needle)  # three letters or digits, folded, in either language
+        if shortest:
+            raise RefusedBeforeEffect(f"Error: text must have at least {shortest} letters")
+        # What the person approved: the fingerprint of the card they saw, set
+        # by the chat graph for this call alone (never a model argument). A
+        # call that reached here without a card showing what it forgets
+        # forgets nothing.
+        approved = APPROVED_FORGET.get()
+        if not approved:
+            raise RefusedBeforeEffect(
+                "Error: a forget by text runs only after its approval card, which shows every form it "
+                "forgets, is approved in the chat. Nothing was forgotten.")
         try:
-            result = forget_mentions(needle, tenant_id=get_current_tenant_id())
+            result = forget_mentions(needle, tenant_id=get_current_tenant_id(), forms=forms, approved=approved)
         except (sqlite3.Error, OSError) as exc:
             logger.warning("[memory_forget_mentions] failed: %s", exc, exc_info=True)
             return f"Error: memory_forget_mentions failed — {exc}"
@@ -1038,14 +1115,19 @@ def register_memory_tools(registry: Any) -> None:
         # Returns its results even when empty: an empty result is a real
         # "no memories match", not a signal to consult a legacy store.
         try:
-            from kazma_core.memory.recall import MIRROR_UNREAD, MIRROR_UNREAD_LOCAL_WHOLE
             from kazma_core.memory.recall import recall as v2_recall
             from kazma_core.safety.hitl import get_current_tenant_id
             from kazma_core.spaces.scope import bound_asker
 
-            # The asker reads a shared space as theirs (Spaces S1-11).
-            result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(),
-                               asker=bound_asker())
+            from kazma_core.memory.limits import RECALL_LIMIT_MAX
+
+            # The asker reads a shared space as theirs (Spaces S1-11). The
+            # model's limit is bounded (the C4 review: recall's id lists fail
+            # past SQLite's 32,766 variables), and a cut is said.
+            asker = bound_asker()
+            asked = int(limit or 1)
+            limit = max(1, min(asked, RECALL_LIMIT_MAX))
+            result = v2_recall(query, limit=limit, tenant_id=get_current_tenant_id(), asker=asker)
             if result.failed:
                 # Recall catches its own failures and says so in `degraded`
                 # (AUD-026): no search ran, so neither "nothing found" nor
@@ -1061,7 +1143,7 @@ def register_memory_tools(registry: Any) -> None:
             for kind, hits in (("belief", result.beliefs), ("weekly_summary", result.summaries),
                                ("episode", result.episodes)):
                 for h in hits:
-                    content = _episode_shown(h, tenant) if kind == "episode" else _shown(h)
+                    content = _episode_shown(h, tenant, asker) if kind == "episode" else _shown(h)
                     # Where it came from (memory.outside_source's one tag
                     # decision): recall marked the stamped turns and summaries.
                     content = tagged(content, kind=h.kind, method=(h.metadata or {}).get("extraction_method"),
@@ -1070,14 +1152,16 @@ def register_memory_tools(registry: Any) -> None:
                         "id": h.id, "content": content, "score": h.score,
                         "kind": kind, "source": h.source, "metadata": h.metadata,
                     })
-            # The mirror unread for the top-up is its own sentence: this
-            # install's memories were searched in full (recall-strict M1).
-            mirror = ""
-            if result.mirror_unread:
-                # "Searched in full" only when it was: not beside "keyword
-                # matches only" (recall-strict delta review Low 1).
-                whole = "" if result.degraded else f"; {MIRROR_UNREAD_LOCAL_WHOLE}"
-                mirror = f"{MIRROR_UNREAD[:1].upper()}{MIRROR_UNREAD[1:]}{whole}."
+            # What the search could not read or was not asked, each its own
+            # sentence in the question's language. The mirror unread for the
+            # top-up says this install's memories were searched in full
+            # (recall-strict M1) -- only when they were: not beside "keyword
+            # matches only" (recall-strict delta review Low 1).
+            mirror = " ".join(note for note in (
+                _limit_note(query, asked, RECALL_LIMIT_MAX) if asked > RECALL_LIMIT_MAX else "",
+                _beside_note(query) if result.beside_unread else "",
+                _mirror_note(query, whole=not result.degraded) if result.mirror_unread else "",
+            ) if note)
             if result.degraded:
                 # Not "nothing remembered": a search that could not look by
                 # meaning says so (Memory audit M16).
@@ -1125,6 +1209,7 @@ def register_memory_tools(registry: Any) -> None:
         own message saying why there is none."""
         from kazma_core.memory.episode_read import read_episode
         from kazma_core.safety.hitl import get_current_tenant_id
+        from kazma_core.spaces.scope import bound_asker
 
         mid = str(memory_id or "").strip()
         if not mid:
@@ -1134,7 +1219,8 @@ def register_memory_tools(registry: Any) -> None:
         except (TypeError, ValueError):
             return "Error: offset is a number of characters (0, or the offset the previous page names)."
         try:
-            page = read_episode(mid, tenant_id=get_current_tenant_id(), offset=start)
+            # Under who said it, for the one reading (finding 23).
+            page = read_episode(mid, tenant_id=get_current_tenant_id(), offset=start, asker=bound_asker())
         except (sqlite3.Error, OSError):
             logger.warning("[memory_read] the memory database could not be read", exc_info=True)
             return "Error: the memory could not be read right now. This is NOT a missing memory."
@@ -1350,18 +1436,27 @@ def register_memory_tools(registry: Any) -> None:
     @registry.register(
         description=(
             "WRITE: Forget EVERY memory of a conversation, every fact (current, ended or "
-            "archived), weekly summary, entity and lesson that contains this text (any case, "
-            "Arabic spelling folded, at least 4 characters). Use when the user asks to forget "
-            "everything that mentions something (a codeword, a number, a name): memory_search "
-            "shows only the best few matches, so forgetting its hits one by one leaves the "
-            "rest. Each memory is forgotten as the Memory page's Forget does. 'About me' is "
-            "the user's own text: it is never changed, and the answer says when it holds the "
-            "text. Returns the ids forgotten."
+            "archived), weekly summary, entity and lesson that contains this text as whole "
+            "words (at least 3 letters). Use when the user asks to forget everything that "
+            "mentions something (a codeword, a number, a name): memory_search shows only the "
+            "best few matches, so forgetting its hits one by one leaves the rest. By default "
+            "only the exact form is forgotten: the word as the user wrote it. The approval "
+            "card lists every other form the memory holds, each with its count and an "
+            "example: with a prefix ('وعمر', 'لعمر', 'بسام'), with or without the article "
+            "('العمر', 'للعنود'), another spelling ('رحمه', 'Jose'), another case ('will'), "
+            "a capital that only starts a sentence (written '^Will'), joined to digits or a "
+            "handle ('Omar2', '@omar_99'), a name or id Kazma keeps (written '#omar_khaled'), "
+            "or the name in the other alphabet. 'forms' forgets exactly the forms the user "
+            "chose, written as the card writes them: call again with them when the user asks "
+            "for other forms. Each memory is forgotten as the Memory page's Forget does. "
+            "'About me' is the user's own text: it is never changed, and the answer says when "
+            "it holds the text. In a shared space someone who does not own it forgets only "
+            "their own messages and the facts about them. Returns the ids forgotten."
         ),
         category="memory",
     )
-    async def memory_forget_mentions(text: str) -> str:
-        return await asyncio.to_thread(_forget_mentions, text)
+    async def memory_forget_mentions(text: str, forms: list[str] | None = None) -> str:
+        return await asyncio.to_thread(_forget_mentions, text, forms)
     @registry.register(
         description=(
             "List memory entities with belief counts. "

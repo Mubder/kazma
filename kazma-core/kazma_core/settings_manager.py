@@ -729,32 +729,12 @@ class SettingsManager:
         The embedder singleton is per-process, so the new model takes effect
         on the next server restart — saving never hot-swaps the live model
         (stamping + vector-space consistency require a clean boot).
-        """
-        provider = str(data.get("provider") or "").strip().lower()
-        if provider not in ("local", "openai-compatible"):
-            raise ValueError("Provider must be 'local' or 'openai-compatible'.")
-        model = str(data.get("model") or "").strip()
-        if not model:
-            raise ValueError("Model is required.")
-        try:
-            dim = int(data.get("dim") or 0)
-        except (TypeError, ValueError):
-            raise ValueError("Dimension must be an integer.")
-        if dim < 1:
-            raise ValueError("Dimension must be a positive integer.")
-        base_url = str(data.get("base_url") or "").strip()
-        api_key_env = str(data.get("api_key_env") or "KAZMA_EMBED_API_KEY").strip() or "KAZMA_EMBED_API_KEY"
 
-        # Atomic multi-key write (AGENTS.md §8): embedding.model/dim MUST stay
-        # paired — a crash between independent sets left a half-updated block
-        # that silently corrupted every future vector recall (dim mismatch).
-        self._cs.batch_set([
-            ("embedding.provider", provider, "embedding"),
-            ("embedding.model", model, "embedding"),
-            ("embedding.dim", int(dim), "embedding"),
-            ("embedding.base_url", base_url, "embedding"),
-            ("embedding.api_key_env", api_key_env, "embedding"),
-        ])
+        ``{"profile": "standard" | "light"}`` saves that named model
+        (``embedding_profiles.profile_settings``): the same keys, written
+        the same way, so a profile is never a second copy of the config.
+        """
+        write_embedder_settings(self._cs, data)
 
     def get_time_travel_settings(self) -> dict[str, Any]:
         """Get the ConfigStore override for time travel (replay/fork).
@@ -1297,3 +1277,43 @@ class SettingsManager:
     def reset_to_defaults(self) -> int:
         """Reset all settings to defaults."""
         return self._cs.reset_all()
+
+
+def write_embedder_settings(store: Any, data: dict[str, Any]) -> None:
+    """Write the ``embedding.*`` keys into *store*: the one write of the
+    embedder setting, for the Embedder page (:meth:`SettingsManager.save_embedder_settings`)
+    and for setup's memory-model choice (``embedding_profiles.keep_profile``).
+    ``{"profile": ...}`` is that named model. Raises ValueError for a bad value."""
+    if str(data.get("profile") or "").strip():
+        from kazma_core.memory.embedding_profiles import profile_settings
+
+        data = profile_settings(str(data["profile"]))
+    provider = str(data.get("provider") or "").strip().lower()
+    if provider not in ("local", "openai-compatible"):
+        raise ValueError("Provider must be 'local' or 'openai-compatible'.")
+    model = str(data.get("model") or "").strip()
+    if not model:
+        raise ValueError("Model is required.")
+    try:
+        dim = int(data.get("dim") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("Dimension must be an integer.")
+    if dim < 1:
+        raise ValueError("Dimension must be a positive integer.")
+    base_url = str(data.get("base_url") or "").strip()
+    api_key_env = str(data.get("api_key_env") or "KAZMA_EMBED_API_KEY").strip() or "KAZMA_EMBED_API_KEY"
+
+    # Atomic multi-key write (AGENTS.md §8): embedding.model/dim MUST stay
+    # paired — a crash between independent sets left a half-updated block
+    # that silently corrupted every future vector recall (dim mismatch).
+    store.batch_set([
+        ("embedding.provider", provider, "embedding"),
+        ("embedding.model", model, "embedding"),
+        ("embedding.dim", int(dim), "embedding"),
+        ("embedding.base_url", base_url, "embedding"),
+        ("embedding.api_key_env", api_key_env, "embedding"),
+        # A revision names a commit of the model it was given for: a new
+        # model saved here loads at its own (Kazma's pin of a model it
+        # ships), never at the last model's (embedder._read_embedding_config).
+        ("embedding.revision", "", "embedding"),
+    ])

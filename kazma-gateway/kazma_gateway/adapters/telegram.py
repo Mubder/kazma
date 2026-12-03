@@ -1706,13 +1706,15 @@ class TelegramAdapter(SenderGate, BaseAdapter):
         return _build(providers)
 
     @staticmethod
-    def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any]:
-        """Build inline keyboard for model selection within a provider."""
+    def build_model_keyboard(provider_name: str, models: list[str],
+                             marked: dict[str, str] | None = None) -> dict[str, Any]:
+        """Build inline keyboard for model selection within a provider
+        (*marked*: model -> the words its button adds)."""
         from kazma_gateway.adapters.telegram_keyboards import (
             build_model_keyboard as _build,
         )
 
-        return _build(provider_name, models)
+        return _build(provider_name, models, marked)
 
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message back to Telegram with 429 retry.

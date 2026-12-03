@@ -146,6 +146,23 @@ def test_each_folder_that_is_no_project_folder_is_refused(enforced, tmp_path) ->
     assert people.list_shared_spaces() == []  # nothing was made
 
 
+def test_the_owner_s_projects_folder_is_the_owner_s(enforced, tmp_path, monkeypatch) -> None:
+    """The owner's projects folder (where the owner's clones and new projects
+    land, ``workspace.home``) is one of the owner's roots: a shared space's
+    folder inside it, or holding it, is refused (the 538b42073 review, L5).
+    A folder beside it is the control."""
+    projects = tmp_path / "owner-projects"
+    (projects / "team").mkdir(parents=True)
+    beside = tmp_path / "team-elsewhere"
+    beside.mkdir()
+    monkeypatch.setenv("KAZMA_WORKSPACE_HOME", str(projects))
+    assert _refusal(str(projects / "team")) == "folder_machine_workspace"
+    assert _refusal(str(projects.parent)) in ("folder_machine_workspace", "folder_kazma_folder")
+    from kazma_core.spaces import project_folder
+
+    assert project_folder.problem(str(beside)) is None
+
+
 def test_the_owner_s_machine_workspace_and_another_space_s_folder_are_refused(enforced, tmp_path,
                                                                                monkeypatch) -> None:
     machine = tmp_path / "machine"

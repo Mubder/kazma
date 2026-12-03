@@ -17,6 +17,12 @@ Two shapes change what recall must do:
   showed at most five facts and five turns, so a count or a list could not be
   answered from it (F9); such a question gets a longer, compact list, and
   ``memory_list`` lists the rest.
+* **A count or a total** (:func:`asks_how_many`): "How many art events did I
+  go to?", "What did I spend in total?", "كم فعالية فنية رحت؟", "كم المجموع؟".
+  Each answer is one instance of what the question names, usually past the
+  start of its conversation, so the block cuts a count's possibly related
+  lines around the question's words (C5 22b). It is no list by this reading
+  alone (:func:`asks_for_all` reads lists as before).
 
 Linear patterns only: bounded alternations of fixed words.
 """
@@ -24,12 +30,13 @@ Linear patterns only: bounded alternations of fixed words.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_what_was_said", "earlier_user_texts", "is_follow_up", "standalone_query", "turns_in_context"]
+__all__ = ["asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+           "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
 _OPENERS_EN = re.compile(
@@ -107,6 +114,92 @@ def standalone_query(question: str, earlier: Sequence[str] | None) -> str:
     return " ".join([*reversed(kept), q])
 
 
+#: A count or a total (:func:`asks_how_many`), in each language. "Total"
+#: counts as a question's noun ("in total", "the total cost", "what's my
+#: total?"), never as an adjective or a verb ("a total eclipse", "I totalled
+#: the car"); "altogether", "combined" and "overall" by :data:`_TOTAL_EN`;
+#: "the combined" before what it totals ("the combined page count"), never
+#: before a word it qualifies ("the combined ticket": the recheck of
+#: 7edff6f32).
+#: "number of" and "count of" count as what a question asks ("What's the
+#: number of books I read?", "the page count of"), not "the phone number
+#: of" (the 500 LongMemEval questions, 2026-12-03).
+_COUNT_EN = re.compile(
+    r"\b(?:how many|(?:what(?:'s| is| was| are| were)|tell me|give me)\s+(?:the\s+|my\s+|our\s+)?(?:total\s+)?"
+    r"number of\b|(?:a|the|my|our)\s+(?:\w+\s+)?count of\b|sum of\b|in total\b|totals\b"
+    r"|total (?:number|amount|cost|count|spend|spent|price|time|distance|weight|money|value|sum|length|size"
+    r"|hours|days|weeks|months|years|of)\b"
+    r"|(?:overall|grand)\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\b"
+    r"|total\s+(?:\w+\s+)?(?:minutes|hours|miles|kilometres|kilometers|km|steps|laps|pages|calories)\b"
+    r"|(?:the|my|our|your|their) total(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b))"
+    r"|(?:the|my|our|your|their) combined(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b)|\s+(?:\w+\s+)?(?:total"
+    r"|cost|amount|spend|spent|price|time|distance|weight|value|sum|number|count|bill|hours|minutes|miles|days"
+    r"|pages|steps)\b))",
+    re.IGNORECASE,
+)
+#: In a question that asks an amount or a count (:data:`_AMOUNT_EN`), of
+#: money, time or distance alike: "altogether" anywhere ("How much money
+#: did I spend altogether on concerts?"); "in all" but before what it ranges
+#: over ("How much did I spend in all?", not "Where did I spend the most in
+#: all of 2023?" or "In all my trips, which hotel..."); "overall" attached
+#: to the amount, ending the question or opening "how much" ("What did I
+#: spend overall?", "Overall, how much did I spend on books?", not "How did
+#: I feel overall about my hours?"); "combined" ending it. Elsewhere they
+#: are no total ("Is it altogether bad?": the C5 review's Medium, its
+#: rechecks' Lows and Medium).
+_TOTAL_EN = re.compile(
+    r"\b(?:altogether\b|in all\b(?!\s+(?:of|my|the|your|our|their|his|her|these|those|its|this|that)\b)"
+    r"|overall(?=\s*(?:$|[?.!])|\W+how (?:much|many|long|far)\b)|combined(?=\s*(?:$|[?.!])))",
+    re.IGNORECASE,
+)
+#: A bare "total" ending an amount question, or before what it totals over
+#: ("How long did my trips take total?", "How long did I practice piano
+#: total this week?"); never before a noun it qualifies ("What day was the
+#: total eclipse?"). A total named by its noun is :data:`_COUNT_EN`'s
+#: ("total minutes", "total running miles": the recheck of aa691b366).
+_BARE_TOTAL_EN = re.compile(
+    r"\b(?:total(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from|between"
+    r"|since|per|altogether)\b))",
+    re.IGNORECASE,
+)
+#: A question that asks an amount: in it a total word counts before, after
+#: or around the amount ("How much overall did I spend?", "Combined, how far
+#: did I run?", "How much did I spend in all of my trips?": the recheck of
+#: 25b85517d), never as a word it qualifies (the recheck of 7edff6f32: "How
+#: long was the total eclipse?", "How much is a total station survey?", "How
+#: far was the hotel overall from the beach?", "the overall best
+#: restaurant" read as totals). Elsewhere, only in :data:`_TOTAL_EN`'s and
+#: :data:`_BARE_TOTAL_EN`'s places.
+_ASKS_AMOUNT_EN = re.compile(r"\bhow (?:much|many|long|far)\b", re.IGNORECASE)
+#: What may follow "total" or "combined" in an amount question: the end, a
+#: comma, what it totals over (:data:`_BARE_TOTAL_EN`'s words), or the
+#: clause's verb or subject ("How much total did I spend?"); a noun after it
+#: is what it qualifies ("the total eclipse").
+_TOTAL_FOLLOWS_EN = (r"(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from"
+                     r"|between|since|per|altogether|did|do|does|was|were|is|are|have|has|had|will|would"
+                     r"|i|we|you|they|he|she|it|my|our|your|their)\b)")
+_TOTAL_WORD_EN = re.compile(
+    r"\b(?:altogether\b|in all\b|(?:total|combined)" + _TOTAL_FOLLOWS_EN
+    + r"|(?:(?<=how much )|(?<=how many )|(?<=how long )|(?<=how far )|(?<=, ))overall\b"
+    r"|overall(?=\s*(?:$|[?.!,])|\W+how (?:much|many|long|far)\b|\s+(?:this|last|during|across|so far)\b))",
+    re.IGNORECASE,
+)
+_AMOUNT_EN = re.compile(
+    r"\b(?:how much|how many|how long|how far|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
+    r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
+    r"|sold|saved|raised|donated)\b",
+    re.IGNORECASE,
+)
+#: Folded, as the text is read ("الإجمالي" is "الاجمالي"). "عددهم" and
+#: "مجموعها" are its count with whose it is -- not "مجموعه", which is also
+#: "مجموعة", a group; "الكلي" is a total after the noun it totals ("المبلغ
+#: الكلي", "العدد الكلي"), and is "the kidneys" ("الكلى") alone.
+_COUNT_AR = re.compile(
+    r"(?:^|\s)(?:[وف]?كم مر(?:ه|ات)|(?:ال|بال)?عدد(?:هم|هن|ها|ه|ي|ك|نا|كم)?"
+    r"|(?:ال|بال)?مجموع(?:هم|هن|ها|ي|ك|نا|كم)?|(?:ال|بال)?اجمالي(?:ه)?|اجمالا"
+    r"|(?:ال|بال)?(?:عدد|مجموع|مبلغ|حساب|وقت|وزن|سعر|مصروف|دخل|تكلفه|ثمن|طول|مسافه|عمر)\S{0,3}\s+الكلي(?:ه)?)"
+    r"(?=\s|$|[؟?.,،!])"
+)
 _ALL_EN = re.compile(
     r"\b(?:how many|list\b|lists\b|all (?:the|my|of|your|our|his|her|their|those|these)\b|"
     r"every\s+(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|all the times)",
@@ -118,6 +211,206 @@ _ALL_AR = re.compile(
     r"(?:^|\s)(?:كم مره|كل\s+(?:ال|ا)\S+|كل\s+\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: "كم", the word after it and the one after that: Arabic asks "how many" as
+#: "كم" before a noun ("كم وصفة جربت؟", "how many recipes have I tried?"; "وكم
+#: كتاب قريت؟"), and "how much" or "how long" as "كم" before a verb, a
+#: measure, an amount or "من الوقت" ("كم صرفت؟", "كم السعر؟", "كم راتبي؟",
+#: "كم لي ما رحت؟"). Folded.
+#: A question's sentences, then its words (folded). A "كم" clause runs from
+#: its "كم" to the next "كم" or its sentence's end (:func:`_kam_clauses`).
+_SENTENCE_BREAK = re.compile(r"[؟?.!؛;\n]+")
+_AR_WORD = re.compile(r"[^\s؟?.,،!؛;:\"'()\[\]«»]+")
+#: "كم" as a word: "and how many", "so how many" too (not "بكم", "for how much").
+_KAM_WORDS = frozenset(("كم", "وكم", "فكم"))
+#: Units "كم" + "بال" asks a rate in ("كم بالشهر؟", "كم بالساعة؟"). Another
+#: word starting with "بال" is a noun ("كم بالون اشتريت؟") or an adverb read
+#: through (the recheck of aa691b366: every "بال" word was a rate).
+_KAM_RATE_UNITS = frozenset((
+    "شهر", "سنه", "يوم", "اسبوع", "ساعه", "دقيقه", "ثانيه", "كيلو", "كيلومتر", "متر", "ميل", "لتر", "جرام",
+    "غرام", "حبه", "نفر", "شخص", "راس", "قطعه", "ليله", "كرتون",
+    # Money and shares (the recheck of 25b85517d): "كم بالريال؟", "كم بالمية خصم؟".
+    "ريال", "درهم", "دولار", "دينار", "يورو", "جنيه", "ليره", "روبيه", "ميه", "مايه", "نسبه",
+))
+#: Adverbs "كم" is read through to the word after ("كم بالضبط كتاب قريت؟",
+#: "كم تقريبا مره رحت؟").
+_KAM_SEE_THROUGH = frozenset(("بالضبط", "بالظبط", "بالتحديد", "بالتقريب", "تقريبا", "تحديدا"))
+#: After "كم": not a count -- a measure, an amount or what it costs, a time,
+#: "how long" ("كم لي ما رحت"), a pronoun ("كم أنت لطيف"), a comparative.
+#: Read with its "ال" and its possessive ending taken off ("كم السعر",
+#: "كم عمرك", "كم راتبي": the C5 review's Medium). A past verb is read by
+#: its ending, a present one by its prefix (``_kam_is_verb``).
+_KAM_NOT_A_COUNT = frozenset((
+    "من", "منذ", "كان", "كانت", "كنت", "صار", "صارت", "زاد", "زادت", "نقص", "بقي", "باقي", "ضل", "ظل",
+    "مضي", "فات", "استغرق", "استغرقت", "اخذ", "ياخذ", "تاخذ", "يكلف", "تكلف", "كلف", "سعر", "ثمن", "عمر",
+    "رقم", "الساعه", "الوقت", "وقت", "مبلغ", "نسبه", "طول", "وزن", "حجم", "مسافه", "درجه", "تكلفه",
+    "قيمه", "اسرع", "اكثر", "اقل", "اغلي", "ارخص", "اطول", "اقصر", "اكبر", "اصغر", "ابعد", "اقرب", "احتاج",
+    "يحتاج", "تحتاج", "وانا", "وانت", "وهو", "وهي", "واحنا", "ونحن", "انا", "انت", "انتي", "انتم", "احنا",
+    "نحن", "هو", "هي", "هم", "لي", "له", "لك", "لها", "لنا", "لهم", "لكم",
+    # How long and how far (the recheck): "كم مدة الرحلة؟", "كم يستغرق المشوار؟",
+    # "كم تبعد دبي؟".
+    "مده", "يستغرق", "تستغرق", "بعد", "يبعد", "تبعد",
+    # Money no one counts: what a salary, a balance, a rent comes to.
+    "راتب", "معاش", "رصيد", "ايجار", "فلوس", "مصروف", "ميزانيه", "اجره", "اجر", "دخل", "مهر", "عربون",
+    # Measures (the recheck of 7edff6f32): "كم حرارة الجو؟", "كم مرتبك؟".
+    "مرتب", "حراره", "سرعه", "نتيجه", "معدل", "كميه", "فرق",
+))
+#: Verbs of how long and how far "كم" asks with no ending to read them by
+#: (the recheck of 7edff6f32: "كم نمت أمس؟" counted, while "How long did I
+#: sleep yesterday?" did not): a first person's short past, a third
+#: person's past, a present. Other verbs are read by their ending or
+#: prefix (:func:`_kam_is_verb`); one with neither is a known limit.
+_KAM_HOW_LONG_VERBS = frozenset((
+    "نمت", "نمنا", "نام", "نامت", "ناموا", "رحت", "رحنا", "راح", "راحت", "راحوا", "جيت", "جينا", "جا", "جات",
+    "جوا", "استمر", "استمرت", "استمروا", "دام", "دامت", "مشي", "مشت", "مشوا", "سافر", "سافرت", "سافروا",
+    "تبي", "يبي", "ابي", "نبي", "تبون", "يبون", "تبين", "يطول", "تطول", "بيطول", "بتطول", "يدوم", "تدوم",
+    "يستمر", "تستمر", "ينام", "تنام", "انام", "يمشي", "تمشي", "امشي", "يسافر", "تسافر", "اسافر",
+))
+#: "حق" and its owners after "كم": what it costs ("كم حقه؟").
+_KAM_PRICE_OF = frozenset(("حق", "حقه", "حقها", "حقي", "حقك", "حقهم", "حقنا", "حقكم"))
+#: Words that start with "ال" folded from "أل" -- not the article: "كم ألف
+#: شخص" is read as before.
+_KAM_NOT_THE_ARTICLE = frozenset(("الف", "الاف", "البوم", "البومات", "الوان", "العاب", "الات", "اله", "الواح"))
+#: Money that is counted too: "كم الفاتورة؟" and "كم قسط؟" ask what it comes
+#: to, "كم فاتورة دفعت؟" and "كم حساب عندي؟" how many (the word bare, a verb
+#: or a holding after it).
+_KAM_COUNTABLE_AMOUNTS = frozenset((
+    "حساب", "فاتوره", "قسط", "اقساط", "دين", "قرض", "رسم", "رسوم", "ضريبه", "تامين", "اشتراك",
+))
+#: The possessive endings "كم" reads a measure or an amount through ("عمرك",
+#: "عمرهم", "راتبي"), the longest first.
+_KAM_OWNERS = ("هم", "هن", "كم", "ها", "نا", "ه", "ي", "ك")
+#: A past verb's endings ("كم صرفت", "صرفنا", "صرفوا", "دفعتها",
+#: "كلفتني"), on a word at least :data:`_KAM_VERB_LETTERS` long; a noun so
+#: ending is "بيت", "وقت", "صوت". A plural noun ends in "ات" ("كم مرات").
+#: "ته" is a verb's only on an amount verb ("دفعته"): folded, "نبتة" ends
+#: so too.
+_KAM_VERB_ENDS = ("ت", "نا", "وا", "تو", "تها", "تني", "ها")
+#: A past verb's object endings, read off an amount verb ("دفعته", "صرفتها").
+_KAM_OBJECT_ENDS = ("تها", "تهم", "تني", "ته", "تك")
+_KAM_VERB_LETTERS = 4
+#: Verbs of what something costs, pays or brings, and of how long or how
+#: much: bare ("كم دفع أبوي؟") or with a present prefix ("كم أصرف؟", "كم
+#: يطلع؟", "كم أحبك").
+_KAM_AMOUNT_VERBS = frozenset((
+    "صرف", "دفع", "كلف", "طلع", "حط", "حول", "سحب", "خسر", "كسب", "ربح", "وفر", "قبض", "سدد", "شري", "باع",
+    "بيع", "جاب", "حب", "ضل", "ظل", "بقي", "قعد", "اعطي", "عطي", "عطا", "اعطا",
+))
+_KAM_PRESENT = "ايتن"
+#: What a verb or a holding says after "كم" and a noun ("كم تيشيرت اشتريت؟",
+#: "كم جاكيت عندي؟"): the word before it is the noun counted.
+_KAM_HOLDING = frozenset(("عندي", "عندك", "عنده", "عندها", "عندنا", "عندهم", "عندكم", "لدي", "لدينا", "معي",
+                          "معاي", "معك", "معنا"))
+
+
+def _kam_bases(word: str) -> set[str]:
+    """*word* and what it is without its "ال" and its possessive ending. A
+    noun ending in "ة" writes it "ت" before an owner ("تكلفته", "فاتورتي",
+    "ميزانيتي"): the base it is read as ends in "ه", as folded text writes
+    "ة" (the recheck's Medium: those read as counts)."""
+    bases = {word}
+    for prefix in ("بال", "وال", "فال", "ال"):
+        if word.startswith(prefix) and len(word) - len(prefix) >= 2:
+            bases.add(word[len(prefix):])
+            break
+    for base in list(bases):
+        for owner in _KAM_OWNERS:
+            if base.endswith(owner) and len(base) - len(owner) >= 2:
+                owned = base[: -len(owner)]
+                bases.add(owned)
+                if owned.endswith("ت"):
+                    bases.add(owned[:-1] + "ه")
+                break
+    return bases
+
+
+def _kam_after_is_verb(after: str) -> bool:
+    """Whether the word after "كم" and a noun reads as a verb or a holding:
+    then that noun is what is counted."""
+    return after in _KAM_HOLDING or (len(after) >= 3 and after.endswith(("ت", "نا", "وا", "تو")))
+
+
+def _kam_is_verb(word: str, after: str) -> bool:
+    """Whether *word*, after "كم", is a verb ("كم صرفت؟", "كم أصرف؟", "كم دفع
+    أبوي؟"): "how much", not "how many"."""
+    if word in _KAM_AMOUNT_VERBS:
+        return True
+    for end in _KAM_OBJECT_ENDS:
+        if word.endswith(end) and word[: -len(end)] in _KAM_AMOUNT_VERBS:
+            return True
+    if word[:1] in _KAM_PRESENT and len(word) >= 3:
+        stem = word[1:]
+        for end in ("ون", "ين", "وا", "ها", "ني", "لي", "لك", "ك", "ه"):
+            if stem.endswith(end) and len(stem) - len(end) >= 2:
+                stem = stem[: -len(end)]
+                break
+        if stem in _KAM_AMOUNT_VERBS:
+            return True
+    if len(word) < _KAM_VERB_LETTERS or not word.endswith(_KAM_VERB_ENDS) or word.endswith("ات"):
+        return False
+    # "كم تيشيرت اشتريت؟", "كم جاكيت عندي؟": a word ending as a verb does,
+    # followed by a verb or a holding, is the noun counted.
+    return not _kam_after_is_verb(after)
+
+
+#: After "كم من": what it measures, not counts ("كم من الوقت"); "كم من مرة"
+#: and "كم من كتاب" count (MSA).
+_KAM_OF_AMOUNT = frozenset(("الوقت", "وقت", "الزمن", "المال", "الفلوس", "المبلغ", "الساعات"))
+
+
+def _kam_clauses(folded: str) -> list[list[str]]:
+    """Each "كم" clause of the folded question: the words after a "كم", to
+    the next "كم" or the end of its sentence. "كم دفعت أمس وكم كتاب
+    اشتريت؟" is two clauses, ["دفعت", "امس"] and ["كتاب", "اشتريت"]: a
+    window of words after the first "كم" swallowed the second (the recheck
+    of 25b85517d)."""
+    clauses: list[list[str]] = []
+    for sentence in _SENTENCE_BREAK.split(folded):
+        current: list[str] | None = None
+        for word in _AR_WORD.findall(sentence):
+            if word in _KAM_WORDS:
+                current = []
+                clauses.append(current)
+            elif current is not None:
+                current.append(word)
+    return clauses
+
+
+def _kam_clause_counts(words: list[str]) -> bool:
+    """Whether one "كم" clause (:func:`_kam_clauses`) asks how many: by its
+    first word, adverbs read through (:data:`_KAM_SEE_THROUGH`). Nothing
+    after it ("كم؟", "كم بالضبط؟") asks how much; "من" + a noun counts,
+    "من الوقت" does not; "بال" + a unit is a rate; a holding, a noun with
+    the article, a measure, an amount or a verb asks how much or how long;
+    another noun is counted."""
+    words = list(words)
+    while words and words[0] in _KAM_SEE_THROUGH:
+        words.pop(0)
+    if not words:
+        return False
+    word, after = words[0], (words[1] if len(words) > 1 else "")
+    if word == "من":
+        return bool(after) and after not in _KAM_OF_AMOUNT
+    if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
+        return False
+    if word in _KAM_HOLDING or word in _KAM_PRICE_OF or word in _KAM_HOW_LONG_VERBS:
+        return False  # "كم عندك؟", "كم حقه؟", "كم نمت؟": how much, how long
+    if word.startswith("ال") and word not in _KAM_NOT_THE_ARTICLE:
+        # "كم" counts an indefinite noun ("كم كتاب"); after the article it
+        # asks what it comes to: "كم النتيجة؟", "كم الكتب؟" (how much are
+        # the books), "كم الحين الساعة؟" (the recheck of 7edff6f32).
+        return False
+    bases = _kam_bases(word)
+    if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
+        return False
+    if bases & _KAM_COUNTABLE_AMOUNTS:
+        return word in _KAM_COUNTABLE_AMOUNTS and _kam_after_is_verb(after)
+    return True
+
+
+def _kam_counts(folded: str) -> bool:
+    """Whether the folded question asks "كم" of a noun in any of its
+    clauses: how many."""
+    return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
 
 
 def asks_for_all(question: str | None) -> bool:
@@ -130,6 +423,28 @@ def asks_for_all(question: str | None) -> bool:
     if not said:
         return False
     return bool(_ALL_EN.search(said) or _ALL_AR.search(fold_for_search(said).lower()))
+
+
+def asks_how_many(question: str | None) -> bool:
+    """Whether *question* asks how many there are of a kind, or their total:
+    "how many", "in total", "altogether", "كم مرة", "كم وصفة", "عدد",
+    "المجموع", "الإجمالي". Each of its answers names one instance ("we
+    ordered from Uber Eats") of what the question names ("food delivery
+    services"), usually past the start of its conversation: the block cuts
+    its possibly related lines around the question's words (C5 22b). Not
+    "list every note": such a question names what it lists, and its answers
+    say it."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if (_COUNT_EN.search(said) or (_ASKS_AMOUNT_EN.search(said) and _TOTAL_WORD_EN.search(said))
+            or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
+            or (_BARE_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))):
+        return True
+    folded = fold_for_search(said).lower()
+    return bool(_COUNT_AR.search(folded) or _kam_counts(folded))
 
 
 #: Words that only say "what did we talk about": a question about a period
@@ -154,6 +469,163 @@ def asks_what_was_said(question: str | None, time_words: frozenset[str] | set[st
 
     terms = [t for t in content_terms(str(question or "")) if t not in time_words]
     return not terms or all(t in _talk_terms() for t in terms)
+
+
+#: Words of saying, the same in both languages: "say" and "tell", and
+#: "قال" and "حكى" in the forms whose speaker is "he" or "she" (folded),
+#: the one named. "What did Layla say about the concert?", "شنو قالت ليلى عن
+#: الحفلة؟". Not a word that as often does something else -- write, ask,
+#: reply, share, mention, suggest ("Did Omar write the report?", "Does
+#: Layla share the rent?"; "كتب" books, "رد" came back, "شارك" took part,
+#: "ذكر" male) -- nor a form whose speaker is "I", "they" or "you":
+#: "سألت عمر" is "I asked Omar", "قالوا لي عمر تزوج؟" "They told me Omar got
+#: married?", "يقولون ليلى مسافرة؟" "Do they say Layla is travelling?" (the
+#: stage 2 reviews' M1 and M2, §57: each word has its twin, and the pairs
+#: answer alike). Gulf Arabic joins "to me" / "to you" onto the verb, past
+#: and present ("قالتلي", "حكالك", "يقولك", "يحكيلي"), as English has
+#: "telling"; MSA's "أخبر" is English's "inform" (the fourth and fifth
+#: reviews). ``tests/test_paired_languages.py::saying_pairs`` builds every
+#: shape from one table, in both languages.
+_SAID_WORDS = (
+    "say says said saying tell tells told telling inform informs informed informing "
+    "قال قالت يقول قاله قالته قالها قالتها حكى حكت يحكي "
+    "قالي قالك قالتلي قالتلك حكالي حكالك حكتلي حكتلك يحكيلي يحكيلك "
+    "أخبرك أخبرني يخبرك يخبرني"
+)
+#: The forms that are "you" (or "I") as often as "she": "تقول ليلى جاية
+#: بكرة؟" is "Are you saying Layla is coming tomorrow?", "أخبرتك" "I told
+#: you" as often as "she told you", "أخبرت فاطمة" "I informed Fatima". Her
+#: words only when the member is recorded as a woman (``speakers.Member
+#: .gender``, said when she was added to the space): with her name before
+#: them ("ليلى تقول إنها جاية؟"), or after them behind an asking word ("شنو
+#: تقول ليلى عن الرحلة؟"). A man's name there is spoken to ("عمر شنو تقول؟",
+#: "شنو تقول خليفة؟": "Omar, what do you say?"), and a name whose gender is
+#: not recorded leaves both readings: never read as the speaker (the stage
+#: 2 sixth review: spelling said "خليفة" was a woman, "نوره" a man).
+_SAID_SHE_OR_YOU_WORDS = "تقول تحكي تقولي تقولك تحكيلي تحكيلك أخبرت أخبرتك أخبرتني تخبر تخبرك تخبرني"
+#: The forms whose name after them is the speaker only behind an asking
+#: word: "يقولك عمر تزوج؟" is "they say Omar got married?" (Gulf's "يقولك",
+#: they say), "أخبر عمر" "he informed Omar" -- but "شنو يقولك عمر؟", "ماذا
+#: أخبر خالد عن الاجتماع؟" are his words.
+_SAID_ASKED_AFTER_WORDS = "يقولي يقولك أخبر يخبر"
+#: The forms that tell someone: the word after them is whom they told
+#: ("ليلى أخبرت أمها"), never their subject (:data:`_SAID_OBJECT_AR` is not
+#: asked of them); and "أخبرت"/"تخبر" with a name after them are hers only
+#: when whom she told follows ("ماذا أخبرت فاطمة أمها؟"), else as often "I
+#: told her" ("شنو أخبرت ليلى عن الرحلة؟").
+_SAID_TELLS_WORDS = "أخبر أخبرت يخبر تخبر"
+#: What may follow a word of saying whose subject came before it: what was
+#: said ("عن الرحلة", "إنها جاية", "شي") -- anything else is the verb's own
+#: subject, written after it: "عمر شنو قال عنه أبوه؟" is "What did his
+#: father say about Omar?", "ليلى شنو قالت أمك؟" "Layla, what did your
+#: mother say?" (the fourth review). The words of :data:`_BETWEEN_AR` come
+#: first, and are passed over.
+_SAID_OBJECT_AR = "عن ان انه انها انك اني انهم انهن شي شيء اشياء كلام"
+#: A comma or a semicolon ends what a name is the subject of: "Omar, say hi
+#: to Layla" and "ليلى، شنو قالت أمك؟" speak to the member, and so does a
+#: name after "يا" ("يا ليلى شنو قالت أمك؟", the third review's M1).
+_CLAUSE_END = re.compile(r"[,،;؛]")
+_CALLING_AR = "يا"
+#: What may stand between an English name and its word of saying ("did
+#: Layla ever say"), between an Arabic word of saying and the name after it
+#: ("شنو قالت لك ليلى"), and between an Arabic name and the word of saying
+#: after it ("ليلى شنو قالت").
+_BETWEEN_EN = frozenset("ever also just really actually already once first last even never not".split())
+_BETWEEN_AR = frozenset("لك لي لنا لكم له لها عنه عنها".split())
+_ASKING_AR = frozenset("شنو وش ايش شو ماذا ما".split())
+
+
+class _Saying(NamedTuple):
+    """The word lists the rule reads, folded as a question's words are."""
+
+    said: frozenset[str]
+    she_or_you: frozenset[str]
+    asked_after: frozenset[str]
+    tells: frozenset[str]
+    calling: str
+    objects: frozenset[str]
+
+
+_SAID: _Saying | None = None
+
+
+def asks_what_someone_said(question: str | None, names: Iterable[str],
+                           genders: Mapping[str, str] | None = None) -> bool:
+    """Whether *question* asks for a named member's own words: a word of
+    saying (:data:`_SAID_WORDS`) whose subject is one of *names* (the named
+    members' name words, ``speakers.Room.name_words``). English: the name
+    before it ("What did Layla say", "Omar told", "did Layla ever say"),
+    never a possessive ("What's Omar's share of the rent?"). Arabic: the
+    name right after it or before it ("قالت ليلى", "وش قال عمر", "شنو قالت
+    لك ليلى", "ليلى شنو قالت"), as written -- "لليلى" is "to Layla" --
+    behind an asking word for a form that is also "they" or tells someone
+    (:data:`_SAID_ASKED_AFTER_WORDS`), and for a form that is also "you" only
+    of a member *genders* records as a woman (:data:`_SAID_SHE_OR_YOU_WORDS`;
+    *genders*: each name word's "f", "m" or "", ``speakers.Room
+    .name_genders``). A name spoken to is no subject (:data:`_CLAUSE_END`).
+    So "Tell me when Omar's birthday is", "Can you tell me where Layla
+    works?" and "قل لي متى عيد ميلاد عمر" ask about the member, and anyone's
+    statement answers them (the stage 2 re-review's M2)."""
+    global _SAID
+    from kazma_core.documents.arabic import fold_for_search
+    from kazma_core.memory.speakers import _words
+
+    if _SAID is None:
+        def folded(words: str) -> frozenset[str]:
+            return frozenset(fold_for_search(w).lower() for w in words.split())
+
+        she_or_you, asked_after, tells = (folded(_SAID_SHE_OR_YOU_WORDS), folded(_SAID_ASKED_AFTER_WORDS),
+                                          folded(_SAID_TELLS_WORDS))
+        _SAID = _Saying(folded(_SAID_WORDS) | she_or_you | asked_after | tells, she_or_you, asked_after, tells,
+                        fold_for_search(_CALLING_AR).lower(), folded(_SAID_OBJECT_AR))
+    named = frozenset(names)
+    women = frozenset(w for w, g in (genders or {}).items() if g == "f")
+    return any(_names_a_speaker(_words(clause), named, _SAID, women)
+               for clause in _CLAUSE_END.split(str(question or "")))
+
+
+def _names_a_speaker(words: list[str], named: frozenset[str], saying: _Saying, women: frozenset[str]) -> bool:
+    """Whether a word of saying in *words* (one clause, folded) has one of
+    *named* for its subject (:func:`asks_what_someone_said`), by the lists
+    of *saying*; *women*: the name words of members recorded as women."""
+
+    def is_name(at: int) -> bool:
+        return 0 <= at < len(words) and words[at] in named and not (at > 0 and words[at - 1] == saying.calling)
+
+    def no_subject_after(at: int) -> bool:
+        """Nothing after the word of saying at *at* is its subject."""
+        rest = [w for w in words[at + 1:at + 4] if w not in _BETWEEN_AR]
+        return not rest or rest[0] in saying.objects
+
+    def hers(word: str, at: int) -> bool:
+        """A form that is also "you" is the name's only for a woman."""
+        return word not in saying.she_or_you or words[at] in women
+
+    for i, word in enumerate(words):
+        if word not in saying.said:
+            continue
+        if word.isascii():
+            if is_name(i - 1) or (is_name(i - 2) and words[i - 1] in _BETWEEN_EN):
+                return True
+            continue
+        before = i - 1 if is_name(i - 1) else i - 2 if is_name(i - 2) and words[i - 1] in _ASKING_AR else None
+        if before is not None and (word in saying.tells or no_subject_after(i)) and hers(word, before):
+            return True
+        after = i + 1 if is_name(i + 1) else i + 2 if is_name(i + 2) and words[i + 1] in _BETWEEN_AR else None
+        if after is None:
+            continue
+        asked_first = i > 0 and words[i - 1] in _ASKING_AR
+        if (word in saying.asked_after or word in saying.she_or_you) and not asked_first:
+            continue
+        # "أخبرت ليلى" is as often "I told Layla": she told it only when
+        # whom she told follows her name ("ماذا أخبرت فاطمة أمها؟").
+        told = words[after + 1] if after + 1 < len(words) else ""
+        if word in saying.tells and word in saying.she_or_you and (
+                not told or told in saying.objects or told in _BETWEEN_AR):
+            continue
+        if hers(word, after):
+            return True
+    return False
 
 
 def _talk_terms() -> frozenset[str]:

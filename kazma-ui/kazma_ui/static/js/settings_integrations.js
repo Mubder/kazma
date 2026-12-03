@@ -1517,6 +1517,15 @@
             }
         },
 
+        // A model's words in the X model list: marked when the provider's
+        // location does not serve it (x_api model_options `unserved`).
+        xReplyAIModelLabel(model) {
+            const provider = (this.xReply.ai || {}).provider || '';
+            const row = (this.xReply.ai_options || []).find(function (p) { return p.provider === provider; });
+            if (!row || (row.unserved || []).indexOf(model) < 0) return model;
+            return model + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
         xReplyAIModels() {
             const provider = (this.xReply.ai || {}).provider || '';
             const row = (this.xReply.ai_options || []).find(function (p) { return p.provider === provider; });

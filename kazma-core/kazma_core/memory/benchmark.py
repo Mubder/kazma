@@ -39,6 +39,7 @@ English, Arabic and mixed.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import random
@@ -1992,12 +1993,12 @@ def write_scores(report: dict[str, Any]) -> dict[str, float]:
 
 #: The usage a recording adds up from the model's answers (the provider's
 #: own counts; ``cost_usd`` is Kazma's price, unknown without one).
-_USAGE_COUNTS = ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+_USAGE_COUNTS = ("prompt_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
 
 
 def _empty_usage() -> dict[str, Any]:
-    return {"calls": 0, **{k: 0 for k in _USAGE_COUNTS}, "reasoning_tokens": 0, "cost_usd": 0.0,
-            "cost_known": True}
+    return {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0, "reasoning_tokens": 0, "cost_usd": 0.0, "cost_known": True}
 
 
 class _CapturingClient:
@@ -2022,6 +2023,11 @@ class _CapturingClient:
         self.usage["calls"] += 1
         for k in _USAGE_COUNTS:
             self.usage[k] += int(given.get(k) or 0)
+        # The output as billed (token_counts, the one reading): Google's
+        # endpoint counts a thinking model's reasoning beside the completion.
+        from kazma_core.token_usage import token_counts
+
+        self.usage["completion_tokens"] += token_counts(given).completion
         self.usage["reasoning_tokens"] += int(reasoning or 0)
         self.usage["cost_usd"] = round(self.usage["cost_usd"] + float(getattr(raw, "cost_usd", 0.0) or 0.0), 8)
         self.usage["cost_known"] = bool(self.usage["cost_known"] and getattr(raw, "cost_known", False))
@@ -2131,6 +2137,74 @@ def load_speakers(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     return json.loads(Path(path or SPEAKERS_PATH).read_text(encoding="utf-8"))
 
 
+def speakers_as_of(cases: dict[str, Any], version: int) -> dict[str, Any]:
+    """The case set as its *version* held it: without the sessions,
+    questions, facts and members a later version added (``added``, by
+    version). A
+    rebaseline for a new version measures the old questions on these
+    (``scripts/memory_bench.py``: none may score below the old lock; the
+    stage 2 review's M1, where v2's lock hid a drop on q29)."""
+    later = [part for v, part in (cases.get("added") or {}).items() if int(v) > int(version)]
+    if not later:
+        return cases
+    drop = {kind: {i for part in later for i in part.get(kind) or ()}
+            for kind in ("sessions", "questions", "facts", "members")}
+    return {**cases, "version": int(version),
+            "members": {key: m for key, m in (cases.get("members") or {}).items() if key not in drop["members"]},
+            "sessions": [s for s in cases["sessions"] if s["id"] not in drop["sessions"]],
+            "questions": [q for q in cases["questions"] if q["id"] not in drop["questions"]],
+            "facts": [f for f in cases["facts"] if f["id"] not in drop["facts"]]}
+
+
+def speakers_history_gaps(cases: dict[str, Any]) -> list[str]:
+    """Why the speakers set's history cannot be measured: a version past the
+    first that records nothing it added (``added``), or a record past the
+    set's own version. Without it a rebaseline measures the old questions on
+    the new cases -- :func:`speakers_as_of` has nothing to take out (the
+    stage 2 re-review's Low)."""
+    version = int(cases.get("version") or 1)
+    added = cases.get("added") or {}
+    out = [f"speakers v{v} records nothing it added (added['{v}'])" for v in range(2, version + 1)
+           if str(v) not in added]
+    out += [f"speakers added['{v}'] is past the set's own version {version}" for v in added if int(v) > version]
+    return out
+
+
+def speakers_case_digests(cases: dict[str, Any]) -> dict[str, str]:
+    """A short digest of each case of the speakers set -- ``session:<id>``,
+    ``question:<id>``, ``fact:<id>`` and ``members`` -- kept in the lock, so
+    an old case edited in place is seen: a new version adds cases and never
+    edits one (the stage 2 re-review's Low)."""
+
+    def digest(item: Any) -> str:
+        return hashlib.sha256(json.dumps(item, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+    out = {"members": digest(cases.get("members"))}
+    for kind, items in (("session", cases.get("sessions")), ("question", cases.get("questions")),
+                        ("fact", cases.get("facts"))):
+        out.update({f"{kind}:{item['id']}": digest(item) for item in items or ()})
+    return out
+
+
+def speakers_edited(cases: dict[str, Any], lock: dict[str, Any]) -> list[str]:
+    """The cases *lock* (the speakers part of the ratchet) was measured on
+    that are not in *cases* as they were: edited in place, or gone; and its
+    scored questions that are gone. Read against the set as the lock's own
+    version held it (:func:`speakers_as_of`), so a member, a session or a
+    question a later version added and recorded in ``added`` is no edit (the
+    stage 2 second review's Low). Empty for a lock that names none (one made
+    before digests were kept)."""
+    cases = speakers_as_of(cases, int(lock.get("version") or cases.get("version") or 1))
+    now = speakers_case_digests(cases)
+    out = [f"speakers case {key} was edited in place (a new version adds cases, never edits one)"
+           for key, was in sorted((lock.get("cases") or {}).items()) if key in now and now[key] != was]
+    out += [f"speakers case {key} of the lock is gone" for key in sorted(lock.get("cases") or {}) if key not in now]
+    asked = {str(q["id"]) for q in cases.get("questions") or ()}
+    out += [f"speakers question {qid} the lock scored is gone" for qid in lock.get("questions") or ()
+            if qid not in asked]
+    return out
+
+
 def speakers_room(cases: dict[str, Any]) -> Any:
     """The case set's shared space, as ``speakers.room`` would read it."""
     from types import MappingProxyType
@@ -2225,6 +2299,7 @@ def run_speaker_benchmark(cases: dict[str, Any] | None = None, *, questions: lis
     line that shows another member's fact or turn as the asker's (``user ``
     / ``User:``) counts as ``misattributed``."""
     from kazma_core.memory import speakers
+    from kazma_core.memory.episode_text import users_line
     from kazma_core.memory.recall import recall
     from kazma_core.memory.schema_v2 import ensure_primary_schema
 
@@ -2257,7 +2332,7 @@ def run_speaker_benchmark(cases: dict[str, Any] | None = None, *, questions: lis
                             if owner_of.get(h.id, asker) != asker and h.content.startswith("user "))
                 wrong += sum(1 for h in episodes
                              if author_of.get(h.id, asker) != asker
-                             and str((h.metadata or {}).get("display") or "").startswith("User: "))
+                             and users_line(str((h.metadata or {}).get("display") or "")))
                 out: dict[str, Any] = {"id": q["id"], "lang": q.get("lang"), "category": q.get("category"),
                                        "by": asker, "misattributed": wrong}
                 for key in ("first_person", "dialect"):

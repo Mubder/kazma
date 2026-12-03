@@ -633,7 +633,7 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
             "success": bool(check["ok"]), "chat_ok": bool(check["ok"]),
             "reachable": bool(check.get("reachable", True)), "chat_model": check.get("model"),
         }
-        for said in ("message_code", "message", "project"):
+        for said in ("message_code", "message", "project", "location", "global_check"):
             if check.get(said):
                 out[said] = check.get(said)
         if check["ok"]:

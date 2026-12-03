@@ -96,15 +96,22 @@ def install_completion(shell: str = "bash") -> str:
 
 
 def list_available_models() -> list[str]:
-    """Return deduplicated, sorted model names from the registry or config."""
+    """Return deduplicated, sorted model references (``provider:model``) a
+    command may name: the one list every picker reads
+    (:func:`kazma_core.models.options.model_options`), without a model its
+    provider's location does not serve (``served`` False: a completion has
+    no room for the mark, and the call would fail). It listed every row's
+    raw discovered models (review of 3b2daaed2). The configuration's names
+    when the registry cannot be read."""
     try:
         from kazma_core.model_registry import get_model_registry
+        from kazma_core.models.options import model_options
 
-        registry = get_model_registry()
-        models = registry.get_discovered_models()
-        if models:
-            return sorted(set(models))
-    except (RuntimeError, ImportError) as exc:
+        options = model_options(get_model_registry(), details=False)["options"]
+        refs = [str(o["ref"]) for o in options if o.get("served") is not False]
+        if refs:
+            return sorted(set(refs))
+    except (RuntimeError, ImportError, LookupError, ValueError, OSError) as exc:
         logger.debug("Model registry unavailable for completions: %s", exc)
 
     # Fallback: read from ConfigStore/YAML
@@ -162,7 +169,10 @@ def _bash_completion_script() -> str:
 
 _kazma_completion() {{
     local cur prev words cword split
-    _init_completion -s || return
+    # A model is provider:model, and ':' breaks words in bash: the word is
+    # read whole (-n :) and the part before the colon trimmed from each
+    # answer (__ltrim_colon_completions), or "--model p:" completed nothing.
+    _init_completion -s -n : || return
 
     # Handle "kazma completion ..."
     for ((i=1; i < cword; i++)); do
@@ -178,6 +188,7 @@ _kazma_completion() {{
         models=$(kazma completion --list-models 2>/dev/null || true)
         if [[ -n "$models" ]]; then
             COMPREPLY=($(compgen -W "$models" -- "$cur"))
+            __ltrim_colon_completions "$cur"
         fi
         return
     fi
@@ -260,6 +271,9 @@ _kazma() {{
         models)
             local -a model_list
             model_list=($(kazma completion --list-models 2>/dev/null || echo "gpt-4o gpt-4o-mini claude-sonnet-4 deepseek-chat"))
+            # _describe reads "name:description": a provider:model offered
+            # only its provider until each colon is escaped.
+            model_list=(${{model_list//:/\\\\:}})
             _describe 'model' model_list
             ;;
         providers)

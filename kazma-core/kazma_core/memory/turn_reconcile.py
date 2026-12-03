@@ -33,6 +33,22 @@ A turn is already in memory when an episode of the same conversation has the
 same question -- counted, so a question asked twice needs two -- or when an
 erased row's stub starts with it (``rehydrate`` owns those).
 
+**What a reconciled turn read** (the memory poisoning fix and its review,
+2026-12-01). Its episode is stamped from the stored chat, as a live turn's
+is from its messages (``outside_source.turn_sources``, the turn alone): a
+fence in its user message, the tool calls its stored reply names, and the
+memory recall showed it. The web chat keeps the calls in the reply's
+``parts`` and ``activity`` rows, with what each call showed, and what recall
+showed in its "Memory used" part -- each line cut to its first 120 to 220
+characters with no tag, so a line that quotes outside text there stamps
+"memory", and one stamped by route that quotes nothing there does not (the
+live turn's state, ``OutsideText.noted``, has no stored copy). A chat app's
+stored chat keeps the user's and Kazma's text only, so a tool read there (a
+page ``read_url`` fetched, a mail) leaves no trace here: such a turn, if the
+live write missed it, is written unstamped, and its facts are filed as an
+unstamped turn's. The live write stamps every turn it writes; this pass only
+writes the turns it lost.
+
 The cursors live in the memory database (``memory_reconcile_state``,
 2026-10-14), beside what they describe. In the settings store, a memory
 database restored from a backup met a cursor that had already passed the

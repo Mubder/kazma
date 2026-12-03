@@ -126,3 +126,61 @@ def test_the_plan_names_each_multihop_set_from_the_result_file():
     six = data["sets"]["factconsolidation_mh_6k"]
     assert six["kazma"] > six["bm25_top10"]
     assert f"ahead at 6k ({_plan_pct(six['kazma'])} against {_plan_pct(six['bm25_top10'])})" in folded
+
+
+# ── The recall fixes plan's A0: equal size and the free proxies ─────────────
+
+
+def test_the_equal_size_baselines_read_no_more_than_kazmas_block(mab, tmp_path, monkeypatch):
+    """A long text a chunk a turn, the real recall block on its store, each
+    plain method at Kazma's sizes; the proxies by the benchmark's own match
+    (a chunk holding the gold shown, the gold read). Control: ten chunks in
+    an equal-size column, past a size they do not fit."""
+    import kazma_core.paths as paths
+    from kazma_core.memory import recall
+
+    m, _page = mab
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "home"))
+    monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
+    monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
+    for module, name in ((paths, "primary_memory_db"), (recall, "_memory_zone")):
+        monkeypatch.setattr(module, name, getattr(module, name))
+    text = "\n".join(f"Line {i}: the lighthouse keeper's cat is called Pebble." if i == 7 else
+                     f"Line {i}: the harbour was quiet that evening and the boats stayed in." for i in range(60))
+    inst = {"id": "Accurate_Retrieval_0", "set": "ruler_qa1_197K", "context": text,
+            "questions": ["What is the lighthouse keeper's cat called?"], "answers": [["Pebble"]]}
+    folder = tmp_path / "run"
+    (folder / "stores").mkdir(parents=True)
+    m.locomo._seed(m.history_rows(inst), folder / "stores" / f"{inst['id']}.db",
+                   folder / "stores" / f"{inst['id']}.ops.db")
+
+    class _Cached:
+        def __init__(self, *_a):
+            pass
+
+        def fill(self, _texts):
+            return None
+
+        def encode(self, text):
+            import hashlib
+
+            return [b / 255 for b in hashlib.sha256(text.encode("utf-8")).digest()]
+
+    monkeypatch.setattr(m.bench, "CachedEmbedder", _Cached)
+    shown, budgets, _embedder = m.build_contexts([inst], folder, tmp_path)
+    assert m.bench.equal_size_problems(shown, budgets, m.read_chunks) == []
+    ctx = shown["Accurate_Retrieval_0_q0"]
+    row = m.row_proxies(["Pebble"], ctx)
+    assert row["proxies"]["bm25_top10"] == [True, None, True]
+    assert set(row["proxies"]) == set(m.RETRIEVED)
+    entries = ctx["entries"]["bm25_top10"] * 4
+    ctx["entries"]["bge_p95"], ctx["bge_p95"] = entries, m.read_chunks(entries)
+    assert "Accurate_Retrieval_0_q0 bge_p95" in m.bench.equal_size_problems(
+        shown, {"p50": budgets["p50"], "p95": 5}, m.read_chunks)
+
+
+def test_the_own_turns_sample_is_fixed_drawn_by_set_and_holds_ids_only(mab):
+    m, _page = mab
+    sample = json.loads(m.TURN_SAMPLE.read_text(encoding="utf-8"))
+    assert sample["size"] == len(set(sample["ids"])) == 300 and sum(sample["by_category"].values()) == 300
+    assert all("_q" in i for i in sample["ids"])

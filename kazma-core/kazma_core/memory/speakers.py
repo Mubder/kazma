@@ -115,6 +115,11 @@ _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 #: Prefixes an Arabic word carries in front of a name ("وعمر", "لسارة"): one
 #: is taken off, so "and Omar" names Omar.
 _AR_JOINED = ("و", "ف", "ب", "ل")
+#: A space a word left before a mark: "Did Sara see ?" -> "Did Sara see?".
+#: One space: the text it reads is already joined by single spaces, and a
+#: run of whitespace before a mark made the pattern grow faster than its
+#: input (``tests/test_regex_sweep.py``).
+_BEFORE_MARK_RE = re.compile(r" ([?؟.!,،;:])")
 
 
 def _words(text: str) -> list[str]:
@@ -249,6 +254,11 @@ class Member:
     account: str
     name: str
     called: tuple[str, ...] = ()
+    #: "f" or "m" as the account records it (``identity.set_gender``, set
+    #: when the person is added to a space), "" when not said: how Arabic
+    #: reads a verb that is "she" or "you" after their name
+    #: (``question_shape.asks_what_someone_said``).
+    gender: str = ""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -345,6 +355,22 @@ class Room:
             return None
         return self.display_name(said_by)
 
+    def line_author(self, said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+        """Who a memory line of a turn is shown under for *asker* -- the one
+        decision every renderer asks (recall, ``memory_search``,
+        ``memory_read``, ``memory_list``, the weekly summary's input): None
+        for the asker's own (``User:``) and in a personal space; another
+        member's name for theirs; and in a shared space a turn with no
+        recorded author (written before its author was kept, or by a speaker
+        not linked to a member) under :data:`UNKNOWN_AUTHOR_EN` /
+        ``_AR`` in *sample*'s language -- never ``User:``, which the model
+        reads as the asker (the stage 2 review's L3)."""
+        if not self.shared:
+            return None
+        if not said_by:
+            return _unknown_author(sample)
+        return self.shown_author(said_by, asker)
+
     def ranking_names(self) -> dict[str, str]:
         """Every member's entry and the name recall ranks it by (lower
         case): "omar lives in lusail" holds the word "omar"."""
@@ -362,11 +388,65 @@ class Room:
             if any(_words(name) and set(_words(name)) <= held for name in member.names)
         }
 
+    def without_names(self, question: str, accounts: Iterable[str]) -> str:
+        """*question* without the words that name the members *accounts*
+        (their name or one they are called by, an Arabic word with or
+        without one joined prefix, an English possessive): "What did Layla
+        say about the concert?" -> "What did say about the concert?". The
+        question itself when nothing is left of it but punctuation."""
+        wanted = self.name_words(accounts)
+        if not self.shared or not wanted:
+            return question
+
+        def kept(match: re.Match[str]) -> str:
+            return "" if _forms(_fold(match.group(0))) & wanted else match.group(0)
+
+        out = _BEFORE_MARK_RE.sub(r"\1", " ".join(_WORD_RE.sub(kept, str(question or "")).split()))
+        return out if _WORD_RE.search(out) else question
+
+    def name_words(self, accounts: Iterable[str]) -> set[str]:
+        """The words of every name the members *accounts* are called by,
+        folded and lower case ("layla", "ليلى"): what names them in a
+        question (:meth:`without_names`, ``question_shape
+        .asks_what_someone_said``)."""
+        return {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
+
+    def name_genders(self, accounts: Iterable[str]) -> dict[str, str]:
+        """Each name word of the members *accounts* (:meth:`name_words`) and
+        their recorded gender ("f", "m", or "" not said)."""
+        return {w: self.members[a].gender for a in accounts if a in self.members
+                for name in self.members[a].names for w in _words(name)}
+
     def all_names(self) -> list[str]:
         return [name for member in self.members.values() for name in member.names]
 
     def others(self, asker: str | None) -> list[Member]:
         return [m for a, m in self.members.items() if a != asker]
+
+
+#: A shared space's turn whose author was not recorded, in the line's
+#: language: someone in the space, never the person asking.
+UNKNOWN_AUTHOR_EN = "Unknown member"
+UNKNOWN_AUTHOR_AR = "عضو غير معروف"
+
+
+def _unknown_author(sample: str = "") -> str:
+    """:data:`UNKNOWN_AUTHOR_EN`, or ``_AR`` for a line mostly in Arabic."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+
+    return UNKNOWN_AUTHOR_AR if is_rtl_dominant(sample or "") else UNKNOWN_AUTHOR_EN
+
+
+def unread_author(said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+    """Who a turn is shown under when the space's people cannot be read
+    (:class:`~kazma_core.spaces.identity.IdentityUnavailable`): the asker's
+    own as ``User:`` (None), another account's under that account, and one
+    with no recorded author under the neutral label -- whether the space is
+    shared is not known then, and ``User:`` reads as the asker (the stage 2
+    re-review's Low)."""
+    if said_by and said_by == asker:
+        return None
+    return said_by or _unknown_author(sample)
 
 
 def episode_metadata(space_id: str | None, said_by: str | None) -> dict[str, str] | None:
@@ -476,6 +556,7 @@ def room(space_id: str | None) -> Room:
         if not account:
             continue
         called = tuple(str(n).strip() for n in (record.get("called") or ()) if str(n).strip())
+        gender = str(record.get("gender") or "")
         members[account] = Member(account=account, name=str(record.get("name") or "").strip(),
-                                  called=called)
+                                  called=called, gender=gender if gender in identity.GENDERS else "")
     return Room(space=space, shared=True, members=MappingProxyType(members))

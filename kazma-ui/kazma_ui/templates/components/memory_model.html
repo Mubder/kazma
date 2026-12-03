@@ -1,0 +1,62 @@
+{#- The memory model picker: Standard or Light (kazma_core.memory.embedding_profiles),
+    on Settings -> Memory -> Model size and in the /setup guide. Its script:
+    static/js/memory_model.js (memoryModelPicker). Set mm_mode = 'setup' before
+    including it in the guide: the paragraph every setup path says shows, and the
+    button keeps the size. Nothing switches until the person picks a size and
+    confirms what the switch does. -#}
+{%- set mm_setup = (mm_mode | default('settings')) == 'setup' -%}
+<div class="settings-group mb-6" id="embedder-profile-section" x-data="memoryModelPicker()"
+     data-mode="{{ 'setup' if mm_setup else 'settings' }}"
+     @kazma-embedder-saved.window="load()"
+     x-show="profiles.length" x-cloak>
+    {%- if mm_setup %}
+    <p class="setup-muted" id="memory-model-explanation" style="margin-bottom:12px" x-text="explanation()"></p>
+    <div class="notice tone-warning" id="memory-model-unread" style="margin-bottom:12px" x-show="beforeUnread" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
+        <span>{{ t('setup.memory_model_unread') }}</span>
+    </div>
+    {%- else %}
+    <h3 id="embedder-profile-title">{{ t('settings.embedder_profile_title') }}</h3>
+    <p class="form-hint" style="margin-bottom:12px">{{ t('settings.embedder_profile_hint') }}</p>
+    {%- endif %}
+    <div role="radiogroup" aria-labelledby="{{ 'setup-memory-model-title' if mm_setup else 'embedder-profile-title' }}"
+         style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:12px">
+        <template x-for="p in profiles" :key="p.name">
+            <label class="metric-card" style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;cursor:pointer;text-align:start"
+                   :style="choice === p.name ? { outline: '2px solid var(--accent)' } : {}">
+                <input type="radio" name="embedder-profile" :value="p.name" x-model="choice"
+                       :aria-describedby="'embedder-profile-what-' + p.name" style="accent-color:var(--accent);margin-top:4px">
+                <span style="display:flex;flex-direction:column;gap:4px">
+                    <strong x-text="profileName(p)"></strong>
+                    <span class="badge badge-accent" x-show="p.current" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_current') }}</span>
+                    <span class="badge badge-warning" x-show="p.saved" x-cloak style="align-self:flex-start">{{ t('settings.embedder_profile_saved') }}</span>
+                    <span :id="'embedder-profile-what-' + p.name" style="font-size:0.85rem" x-text="profileWhat(p)"></span>
+                    <span style="font-size:0.8rem;color:var(--text-muted)" x-text="profileCost(p)"></span>
+                    <bdi translate="no" style="font-size:0.75rem;color:var(--text-muted);word-break:break-all" x-text="p.model"></bdi>
+                </span>
+            </label>
+        </template>
+    </div>
+    {%- if not mm_setup %}
+    <div class="notice tone-info" style="margin-bottom:12px" x-show="suggestion" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('info')"></span>
+        <span x-text="suggestionText()"></span>
+    </div>
+    {%- endif %}
+    <div class="notice tone-info" style="margin-bottom:12px" x-show="loaded && !currentProfile()" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('info')"></span>
+        <span>{{ t('settings.embedder_profile_custom_in_use') }}</span>
+    </div>
+    <div class="notice tone-warning" style="margin-bottom:12px" x-show="choice && choice !== nextProfile()" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
+        <ul style="margin:0;padding-inline-start:18px;display:flex;flex-direction:column;gap:4px">
+            <template x-for="(line, i) in switchWarning()" :key="i">
+                <li x-text="line"></li>
+            </template>
+        </ul>
+    </div>
+    <button type="button" class="btn btn-primary" id="memory-model-keep" @click="keep()" :disabled="!canKeep()">
+        <span x-show="!saving">{{ t('setup.memory_model_keep') if mm_setup else t('settings.embedder_switch_btn') }}</span>
+        <span x-show="saving" x-cloak>…</span>
+    </button>
+</div>

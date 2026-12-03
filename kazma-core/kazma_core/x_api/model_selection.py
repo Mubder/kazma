@@ -95,8 +95,12 @@ def _require_local(registry: Any, provider: str, *, client: Any = None) -> None:
 
 
 def model_options() -> list[dict[str, Any]]:
-    """Configured enabled providers and cached models; never expose keys."""
+    """Configured enabled providers and cached models; never expose keys.
+    ``unserved`` names the listed models the row's location does not serve
+    (:func:`kazma_core.providers.row_serves`: the row's pinned model, which
+    is kept, marked on Settings -> X)."""
     from kazma_core.model_registry import get_model_registry
+    from kazma_core.providers import row_serves
 
     registry = get_model_registry()
     options = []
@@ -109,6 +113,7 @@ def model_options() -> list[dict[str, Any]]:
         if pinned and pinned not in models:
             models = [pinned, *models]
         options.append({"provider": name, "models": models,
+                        "unserved": [m for m in models if not row_serves(entry, str(m))],
                         "local_capable": _local_endpoint(str(entry.get("base_url") or "")) and name.casefold() not in ("google", "anthropic", "azure", "bedrock")})
     return options
 
@@ -378,8 +383,13 @@ async def x_chat(role: str, messages: list[dict[str, Any]], *, max_tokens: int, 
                                          timeout=min(remaining, limits["chat_timeout_seconds"]))
         completed = True
         usage = getattr(response, "usage", None)
-        output = usage.get("completion_tokens", usage.get("output_tokens")) if isinstance(usage, dict) else None
-        if type(output) is int and output >= 0:
+        # The one reading (token_usage): Gemini's thinking is beside its
+        # completion and billed as output. A usage naming no valid output
+        # count (missing, null, text, negative) is missing, never 0.
+        from kazma_core.token_usage import output_tokens
+
+        output = output_tokens(usage)
+        if output is not None:
             session.output_tokens += output
         else:
             session.missing_usage += 1
@@ -396,7 +406,13 @@ async def _ledger_row(role: str, client: Any, response: Any, *, started: float) 
     (``arecord_llm_call``: whose call it is comes from the bound scope). X's
     own daily budget (``ai_budget``) bounds X; the ledger is what a person's
     daily limit and the Dashboard count. Never raises."""
-    from kazma_core.observability.llm_ledger import answered_with_own_key, arecord_llm_call, provider_of
+    from kazma_core.observability.llm_ledger import (
+        answered_with_own_key,
+        arecord_llm_call,
+        generation_ms_of,
+        generation_tokens_of,
+        provider_of,
+    )
     from kazma_core.safety.hitl import get_current_thread_id
 
     usage = getattr(response, "usage", None)
@@ -410,6 +426,8 @@ async def _ledger_row(role: str, client: Any, response: Any, *, started: float) 
         duration_ms=(time.monotonic() - started) * 1000,
         status="ok",
         priced=bool(getattr(response, "cost_known", True)),
+        generation_ms=generation_ms_of(response),
+        generation_tokens=generation_tokens_of(response),
         own_key=answered_with_own_key(response),
     )
 

@@ -8,7 +8,9 @@
   per-call ledger (`llm_ledger.thread_usage`, off the loop); `/context` the
   chat's checkpoint through the `context_info` tool's report
   (`tools/context_cmd.context_report`, one report for both, off the loop);
-  `/config` the active profile's model. A fact that cannot be read is left
+  `/context` and `/config` the model this chat runs on (its own `/model`,
+  else the default, `runtime.running_model`, §1) and the install's default
+  when it is another -- they named the active profile's. A fact that cannot be read is left
   out and the command says so. Until then `/status` and `/cost` showed
   constants and `/context` measured the command itself.
   `tests/test_gateway_slash_facts.py` fails on a key a command reads that

@@ -250,6 +250,23 @@ CREATE TABLE IF NOT EXISTS memory_forgotten (
   PRIMARY KEY (tenant_id, session_key, turn_number, question_sha)
 );
 
+-- What a forget by text forgot from a turn it kept (memory/forget.py
+-- fact_kept_out): the turn held the words in a form the person did not
+-- choose, so it stays, and no writer may learn a fact holding a chosen form
+-- from it again. Never a forgotten turn: the ledger above is, and every
+-- reader of it would forget the kept turn's other facts. fact_key marks a
+-- chosen form (forget_by_text.form_mark: an id's salted hash, or the number
+-- and hash of a text form's words), never the words; question_sha the turn's
+-- question then, so a turn number reused after an undo is another turn.
+CREATE TABLE IF NOT EXISTS memory_fact_keepouts (
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  session_key   TEXT NOT NULL,
+  turn_number   INTEGER NOT NULL,
+  fact_key      TEXT NOT NULL,
+  forgotten_at  REAL NOT NULL,
+  PRIMARY KEY (tenant_id, session_key, turn_number, fact_key)
+);
+
 -- Which entries of the forget journal (memory_forget_journal.db, outside
 -- this file) this database has applied (memory/forget_journal.py, Memory
 -- audits M08/M10). It lives HERE on purpose: a restored older copy of this
@@ -571,6 +588,8 @@ def ensure_primary_schema(conn: Any) -> None:
     # The user's other list entries an update closed with the replaced fact
     # (a JSON list of ids): an undo reopens them all (memory/changes.py).
     add_missing_columns(conn, "memory_changes", (("also_closed", "TEXT NOT NULL DEFAULT '[]'"),))
+    # The kept turn's question, for a keep-out (forget.fact_kept_out).
+    add_missing_columns(conn, "memory_fact_keepouts", (("question_sha", "TEXT NOT NULL DEFAULT ''"),))
     # A summary's level: week, or a month or project roll-up (topic_rollups).
     add_missing_columns(conn, "memory_summaries", (("level", "TEXT NOT NULL DEFAULT 'week'"),))
     add_missing_columns(

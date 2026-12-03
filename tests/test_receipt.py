@@ -784,7 +784,12 @@ def test_a_read_creates_no_wal(install, monkeypatch):
 
     record_thread("thr", "default", "owner")
     # The test harness points the approval registry at tmp/hitl_gates.db.
-    # The receipt must read that same file and leave it, and its sidecars, unchanged.
+    # The receipt must read that same file and write nothing to it or to any
+    # store. Its reads are live (sqlite_session.connect_read_only, the
+    # 7845d0254 review: an immutable read of a store a per-call writer may
+    # checkpoint tears), so a WAL store no connection holds may be left an
+    # empty -wal and a -shm, which the next writer takes over; nothing is in
+    # them.
     watched = (
         install["data"] / "tool_effects.db",
         install["root"] / "hitl_gates.db",
@@ -803,8 +808,8 @@ def test_a_read_creates_no_wal(install, monkeypatch):
     assert code == 0
     for path in watched:
         assert path.stat().st_size == before[path.name]
-        assert not Path(str(path) + "-wal").exists()
-        assert not Path(str(path) + "-shm").exists()
+        wal = Path(str(path) + "-wal")
+        assert not wal.exists() or wal.stat().st_size == 0, f"{wal.name} holds writes"
     assert not (install["data"] / "hitl_gates.db").exists()
 
 

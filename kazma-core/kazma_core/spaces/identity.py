@@ -77,6 +77,7 @@ from kazma_core.spaces.scope import (
 __all__ = [
     "DEPARTED_ACCOUNT",
     "ENFORCED_KEY",
+    "GENDERS",
     "REGISTRY_KEY",
     "IdentityError",
     "IdentityUnavailable",
@@ -92,8 +93,11 @@ __all__ = [
     "move_platform_users",
     "owns_space",
     "prime_enforcement",
+    "gender_value",
     "read_registry",
+    "record_gender",
     "remove_member",
+    "set_gender",
     "spaces_of",
     "update_local_users",
     "update_registry",
@@ -733,6 +737,50 @@ def set_called_names(account_id: str, names: list[str] | tuple[str, ...]) -> lis
         if account_ is None:
             raise IdentityError("no_such_account", f"no account {account_id!r}")
         account_["called"] = list(kept)
+
+    update_registry(_change)
+    return kept
+
+
+#: How an account records the person's gender: "f" or "m", or nothing (not
+#: said). Arabic writes "she says" and "you say" alike ("تقول"): memory reads
+#: such a verb after a member's name as hers only when she is recorded so
+#: (``question_shape.asks_what_someone_said``; the stage 2 sixth review --
+#: spelling said "خليفة" is a woman's name).
+GENDERS = ("f", "m")
+
+
+def gender_value(gender: object) -> str:
+    """*gender* as an account keeps it: one of :data:`GENDERS`, or "" (not
+    said). Refused (``IdentityError``): any other value."""
+    kept = str(gender or "").strip().lower()
+    if kept and kept not in GENDERS:
+        raise IdentityError("bad_gender", f"not a gender: {kept[:8]!r}")
+    return kept
+
+
+def record_gender(account_: dict[str, Any], gender: object) -> str:
+    """Keep *gender* (:func:`gender_value`) on the account record *account_*
+    inside a registry change; "" takes it away. Returns what was kept."""
+    kept = gender_value(gender)
+    if kept:
+        account_["gender"] = kept
+    else:
+        account_.pop("gender", None)
+    return kept
+
+
+def set_gender(account_id: str, gender: str) -> str:
+    """Record *account_id*'s gender (:func:`record_gender`). Refused
+    (``IdentityError``): a value not of :data:`GENDERS`, an account that
+    does not exist. Returns what was kept."""
+    kept = gender_value(gender)
+
+    def _change(reg: dict[str, Any]) -> None:
+        account_ = reg["accounts"].get(account_id)
+        if account_ is None:
+            raise IdentityError("no_such_account", f"no account {account_id!r}")
+        record_gender(account_, kept)
 
     update_registry(_change)
     return kept

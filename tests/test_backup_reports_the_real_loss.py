@@ -101,14 +101,21 @@ class TestTheCopySurvivesAConcurrentWriter:
         import inspect
 
         from kazma_core.backup.universal import _backup_one_db
-        from kazma_core.db.sqlite_snapshot import snapshot_copy
+        from kazma_core.db.sqlite_snapshot import snapshot_copy, snapshot_to_new_file
 
         # The copy goes through the one snapshot helper (Memory audit M19),
-        # with the busy timeout passed on.
+        # with the busy timeout passed on: directly, or through the wrapper
+        # that writes the new file whole (the 294a3cf02 review), which hands
+        # its timeout to snapshot_copy.
         caller = ast.parse(inspect.getsource(_backup_one_db).lstrip())
         helper_calls = [n for n in ast.walk(caller) if isinstance(n, ast.Call)
-                        and getattr(n.func, "id", "") == "snapshot_copy"]
+                        and getattr(n.func, "id", "") in ("snapshot_copy", "snapshot_to_new_file")]
         assert helper_calls and all(any(k.arg == "timeout_s" for k in c.keywords) for c in helper_calls)
+        wrapper = ast.parse(inspect.getsource(snapshot_to_new_file).lstrip())
+        inner = [n for n in ast.walk(wrapper) if isinstance(n, ast.Call)
+                 and getattr(n.func, "id", "") == "snapshot_copy"]
+        assert inner and all(any(k.arg == "timeout_s" and getattr(k.value, "id", "") == "timeout_s"
+                                 for k in c.keywords) for c in inner)
         # Parsed, not grepped. A first version matched `pages=` inside the
         # docstring that EXPLAINS why batching is wrong — the same mistake the
         # provider conformance suite made with the word "raise".

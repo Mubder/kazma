@@ -625,7 +625,8 @@ class KnowledgeStore:
         if not legacy.exists() or legacy.resolve() == self._db_path.resolve():
             return
         try:
-            probe = sqlite3.connect(f"file:{legacy.as_posix()}?mode=ro", uri=True)
+            from kazma_core.db.sqlite_session import connect_read_only
+            probe = connect_read_only(legacy)
         except sqlite3.Error:
             return
         try:
@@ -2153,7 +2154,8 @@ class KnowledgeStore:
         held = self._space_bytes.get(space_id)
         if held is not None and now - held[0] < _SPACE_BYTES_TTL_S:
             return held[1]
-        conn = sqlite3.connect(f"file:{self._db_path.as_posix()}?mode=ro", uri=True, timeout=10)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(self._db_path, timeout=10)
         try:
             row = conn.execute(
                 "SELECT COALESCE(SUM(LENGTH(CAST(c.content AS BLOB))), 0) FROM knowledge_chunks c "

@@ -46,7 +46,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-__all__ = ["Asked", "fold", "holds", "register"]
+__all__ = ["Asked", "fold", "holds", "register", "unmarked"]
 
 #: The most words of a query that are looked for, as the memories panel asks
 #: its index; a list that wants every word asks fewer (``of``'s *words*).
@@ -156,16 +156,18 @@ def _forms(written: str, term: str) -> list[str]:
 
 def _word_pattern(term: str, forms: Sequence[str], *, whole: bool) -> re.Pattern[str]:
     """``query_terms.mentions``' rule for one word: at the start of a word, an
-    Arabic word of three letters or more with its article or a one-letter
-    prefix before it, and -- either side -- with "my" at its end ("سيارتي" and
-    "سيارة"). *whole*: to the word's end (a light plural or a possessive
-    aside), not only its start; a word "my" was taken off is always whole."""
-    from kazma_core.memory.query_terms import _AR_PROCLITIC
+    Arabic word of three letters or more with its article before it, or a
+    one-letter prefix where the one rule lets one come off
+    (``query_terms.proclitic``), and -- either side -- with "my" at its end
+    ("سيارتي" and "سيارة"). *whole*: to the word's end (a light plural or a
+    possessive aside), not only its start; a word "my" was taken off is
+    always whole."""
+    from kazma_core.memory.query_terms import proclitic
 
     def one(form: str) -> str:
         if form.isascii():
             return re.escape(form) + (r"(?:'?s)?(?!\w)" if whole else "")
-        before = _AR_PROCLITIC if len(form) >= 3 else ""
+        before = proclitic(form)
         if form.endswith(_TAA) and len(form) >= 3:
             body = re.escape(form[:-1]) + f"(?:{_TAA}|{_OPEN_TAA}{_WHOSE})"
         elif form.endswith(_MY) and len(form) >= 4:
@@ -219,7 +221,7 @@ class Asked:
         together: list[tuple[int, ...]] = []
         for piece in (query or "").split():
             here: list[int] = []
-            for written in _TOKEN.findall(_unmarked(piece)):
+            for written in _TOKEN.findall(unmarked(piece)):
                 for term in content_terms(written):
                     term = term[:_WORD_CHARS]
                     if term not in terms:
@@ -280,10 +282,11 @@ class Asked:
         return bool(self.phrase) and value is not None and self.phrase in fold(_text(value))
 
 
-def _unmarked(piece: str) -> str:
+def unmarked(piece: str) -> str:
     """*piece* without its marks and stretches -- composed first: a letter and
     the mark that makes another letter of it ("café" typed as "e" and an
-    accent, an alef and its hamza) is that letter, never the letter without it."""
+    accent, an alef and its hamza) is that letter, never the letter without it.
+    The one rule: ``query_terms`` reads a question's words by it."""
     return "".join(ch for ch in unicodedata.normalize("NFKC", piece)
                    if unicodedata.category(ch) != "Mn" and ch != "ـ")
 

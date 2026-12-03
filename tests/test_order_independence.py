@@ -411,15 +411,18 @@ def test_and_the_row_does_not_reach_the_next_test():
 
 
 def test_a_store_seeded_from_the_checkout_is_left_here(tmp_path, monkeypatch):
-    """First of a pair: a store of the test's own, seeded with no
-    KAZMA_WORKSPACE in the checkout (its working folder), left as the
-    singleton."""
+    """First of a pair: a store of the test's own whose active row is the
+    checkout, left as the singleton. (A fresh store seeded its working folder
+    until 2026-12-01 -- the checkout here; it seeds the projects folder now,
+    so the row is put there by hand: the leak is the same.)"""
     from kazma_core.stores.workspaces import WorkspaceStore, set_workspace_store
     from kazma_core.workspace.binding import resolve_active_root
 
     monkeypatch.delenv("KAZMA_WORKSPACE", raising=False)
     monkeypatch.chdir(REPO)
-    set_workspace_store(WorkspaceStore(db_path=str(tmp_path / "ws.db")))
+    store = WorkspaceStore(db_path=str(tmp_path / "ws.db"))
+    store.set_active_workspace(store.create_workspace("checkout", str(REPO))["id"])
+    set_workspace_store(store)
     assert resolve_active_root().resolve() == REPO
 
 

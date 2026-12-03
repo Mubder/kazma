@@ -36,8 +36,9 @@ from kazma_core.llm_provider import (
     own_key_delta,
     retry_after_seconds,
 )
-from kazma_core.llm_stream import StreamDelta
+from kazma_core.llm_stream import GenerationClock, StreamDelta
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,10 @@ _MODEL_COSTS: dict[str, tuple[float, float]] = {
 class AnthropicProvider(LLMProvider):
     """Native Anthropic Messages API client."""
 
+    #: No reasoning switch: Anthropic's extended thinking is not sent, so a
+    #: call's level (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
+
     def __init__(self, config: LLMConfig | None = None) -> None:
         super().__init__(config)
         self.config.base_url = _API_BASE
@@ -105,6 +110,8 @@ class AnthropicProvider(LLMProvider):
                 },
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=shared_ssl_context(),
+                # A background call's own bound (call_bounds, B1).
+                event_hooks={"request": [bound_request]},
             )
         return self._http
 
@@ -523,6 +530,7 @@ class AnthropicProvider(LLMProvider):
         cache_read = 0
         cache_written = 0
         thinking = ThinkFilter()
+        generation = GenerationClock()  # first to last output chunk
         # Duplicated-prefix invariant (§29F): once any user-visible delta has
         # been emitted, a recovery attempt of the same call must not emit
         # content again — the authoritative text arrives via the final
@@ -585,6 +593,12 @@ class AnthropicProvider(LLMProvider):
                     elif etype == "content_block_delta":
                         delta = data.get("delta") or {}
                         dtype = delta.get("type")
+                        # Output, of any kind (text, thinking, a tool call's
+                        # arguments): timed for the reply's tokens per second.
+                        carried = str(delta.get("text") or delta.get("thinking")
+                                      or delta.get("partial_json") or "")
+                        if carried:
+                            generation.tick(len(carried), reasoning=dtype == "thinking_delta")
                         if dtype == "text_delta":
                             piece = str(delta.get("text") or "")
                             if piece:
@@ -672,16 +686,20 @@ class AnthropicProvider(LLMProvider):
         refused = refused_by_finish("Anthropic", stop_reason, content, tool_calls)
         if refused is not None:
             raise refused
+        answered_usage = {**usage_blob, "total_tokens": usage_in + usage_out}
+        generation_ms, generation_tokens = generation.timing(answered_usage)
         assembled = LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=payload["model"],
-            usage={**usage_blob, "total_tokens": usage_in + usage_out},
+            usage=answered_usage,
             cost_usd=cost,
             cost_known=cost_known,
             duration_ms=(time.monotonic() - start) * 1000,
+            generation_ms=generation_ms,
+            generation_tokens=generation_tokens,
         )
         yield StreamDelta(response=assembled)
 

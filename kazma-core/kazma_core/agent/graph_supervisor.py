@@ -2152,6 +2152,8 @@ async def supervisor_node(
         from kazma_core.observability.llm_ledger import (
             answered_with_own_key,
             arecord_llm_call,
+            generation_ms_of,
+        generation_tokens_of,
             provider_of,
         )
 
@@ -2168,6 +2170,10 @@ async def supervisor_node(
             failover_from=str(routed_model or "") if _served_model else "",
             priced=bool(getattr(response, "cost_known", True)),
             own_key=answered_with_own_key(response),
+            # The call's own generation time, never duration_ms above: that
+            # one is the supervisor's clock (retries and their waits too).
+            generation_ms=generation_ms_of(response),
+            generation_tokens=generation_tokens_of(response),
         )
     except Exception:
         pass

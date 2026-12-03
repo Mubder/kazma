@@ -331,6 +331,15 @@ def genai_chat_span(
                 pass
 
 
+def _output_tokens(usage: Any) -> int | None:
+    """The output tokens of a usage, or None when it names no valid count or
+    none (the span leaves the attribute out). Read by ``token_usage``, the
+    one reading."""
+    from kazma_core.token_usage import output_tokens
+
+    return output_tokens(usage) or None
+
+
 def record_chat_response(span: Any, response: Any) -> None:
     """Attach response metadata to a chat span. Content is never read.
 
@@ -349,7 +358,8 @@ def record_chat_response(span: Any, response: Any) -> None:
             _A["res_id"]: getattr(response, "id", None),
             _A["res_finish"]: [finish] if finish else None,
             _A["in_tokens"]: usage.get("prompt_tokens") or usage.get("input_tokens"),
-            _A["out_tokens"]: usage.get("completion_tokens") or usage.get("output_tokens"),
+            # The one reading: Gemini's thinking is beside its completion.
+            _A["out_tokens"]: _output_tokens(usage),
             # Kazma-specific, namespaced so it cannot collide with the spec.
             "kazma.llm.tool_calls": len(getattr(response, "tool_calls", None) or []),
         })

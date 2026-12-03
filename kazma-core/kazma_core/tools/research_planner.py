@@ -6,12 +6,16 @@ and cheap installs still work.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
+
+from kazma_core.safety.prompt_fence import format_untrusted_block
+from kazma_core.tools.research_synthesize import report_language
 
 __all__ = [
     "ResearchPlan",
@@ -116,14 +120,17 @@ async def _llm_json(system: str, user: str, *, max_tokens: int = 1200, work_id: 
     if route is not None:
         client, model, frozen_failover = route
     else:
-        from kazma_core.model_registry import get_model_registry
-        reg = get_model_registry()
-        client = reg.get_client()
+        from kazma_core.runtime.running_model import running_client
+
+        # The turn's model and its client, together: running_client() asks
+        # the chat's own decision (the turn's pin -- a swarm worker pins its
+        # own model for its run -- then the model that answered, through
+        # model_for_work), and the call asks it for its own model. The active profile's name sent to a
+        # pinned provider's client asked a chat's local Ollama for
+        # deepseek-flash (runtime/running_model, 2026-12-02). Off the loop:
+        # the registry reads settings.
+        client = await asyncio.to_thread(running_client)
         model = None
-        try:
-            model = (reg.get_active_profile() or {}).get('model')
-        except Exception:
-            pass
         frozen_failover = None
     messages = [
         {"role": "system", "content": system},
@@ -184,8 +191,11 @@ async def plan_research_queries(
         "no duplicates; search_queries must be usable as web search strings."
     )
     user = (
-        f"Topic: {topic}\n"
-        f"Language hint: {language or 'en'}\n"
+        # The topic is the tool's argument, written by the model from the
+        # conversation: fenced (the review of 11c71cf8a).
+        f"Topic: {format_untrusted_block(topic, source='research:topic')}\n"
+        # A known code, never the raw argument (the recheck of 91d994d72).
+        f"Language hint: {'ar' if report_language(topic, language) == 'ar' else 'en'}\n"
         f"Depth: {'deep' if is_deep else 'standard'}\n"
         f"Need up to {n} search_queries.\n"
     )
@@ -269,10 +279,13 @@ async def critique_synthesis_gaps(
         '  "needs_more": boolean — true if another acquire pass is warranted\n'
         "Be conservative: needs_more=true only if gaps are material."
     )
+    # The sources' summary and the draft are written from fetched pages:
+    # outside text, inside data fences (AGENTS.md section 26 G; raw until
+    # 2026-12-03).
     user = (
-        f"Topic: {topic}\n\n"
-        f"Sources available:\n{sources_summary[:3000]}\n\n"
-        f"Draft (truncated):\n{synth[:6000]}\n"
+        f"Topic: {format_untrusted_block(topic, source='research:topic')}\n\n"
+        f"Sources available:\n{format_untrusted_block(sources_summary[:3000], source='research:sources')}\n\n"
+        f"Draft (truncated):\n{format_untrusted_block(synth[:6000], source='research:draft')}\n"
     )
     try:
         raw = await _llm_json(system, user, max_tokens=800, work_id=work_id)

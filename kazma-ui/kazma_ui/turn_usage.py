@@ -10,7 +10,8 @@ stream events.
 The per-call ledger stamps every LLM call with the turn id
 (``kazma_core.observability.llm_ledger``); :func:`turn_totals` sums it.
 :func:`turn_started_epoch` finds when the question that opened the turn was
-asked, so the clock runs from there in every segment.
+asked, so the clock runs from there in every segment. :func:`turn_rate` is
+the reply's tokens per second, from the same ledger (2026-12-03).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["turn_started_epoch", "turn_totals"]
+__all__ = ["turn_rate", "turn_started_epoch", "turn_totals"]
 
 
 def _epoch(ts: Any) -> float | None:
@@ -70,3 +71,18 @@ def turn_totals(turn_id: str, *, since: str = "") -> tuple[int, float, int, int]
     usage = turn_usage(turn_id, since=since)
     return (int(usage["tokens"]), float(usage["cost"]), int(usage["calls"]),
             int(usage.get("unpriced") or 0))
+
+
+def turn_rate(turn_id: str) -> float | None:
+    """The turn's tokens per second, one decimal: the output tokens its
+    calls streamed over the windows they streamed them in
+    (``llm_ledger.turn_generation``, ``llm_stream.GenerationClock``; never
+    the tools' time, never a call's duration). None when no call has a
+    measure -- the footer then shows no rate, never a guess. Reads SQLite --
+    off the loop."""
+    from kazma_core.observability.llm_ledger import turn_generation
+
+    tokens, generation_ms = turn_generation(turn_id)
+    if tokens <= 0 or generation_ms <= 0:
+        return None
+    return round(tokens / (generation_ms / 1000.0), 1)

@@ -24,11 +24,16 @@ import asyncio
 import inspect
 import logging
 import os
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
+    "MIN_CHUNKS",
+    "MIN_WINDOW_MS",
+    "tool_delta_size",
+    "GenerationClock",
     "StreamDelta",
     "bridged_event_stream",
     "emit_token_delta",
@@ -42,6 +47,132 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _SENTINEL = object()
+
+
+def _now() -> float:
+    """The clock :class:`GenerationClock` reads (a test steps it)."""
+    return time.monotonic()
+
+
+#: The shortest window a rate is read from: below it a timer's grain and a
+#: proxy's batching are most of what is measured (two chunks 1 ms apart
+#: carrying 50 tokens read as 50,000 tokens per second).
+MIN_WINDOW_MS = 250.0
+#: The fewest output chunks a window spans: the first opens it, so at least
+#: three more carry the tokens it is read from.
+MIN_CHUNKS = 4
+
+
+def tool_delta_size(tool_calls: Any) -> int:
+    """The output a streamed tool-call delta carries: its name and argument
+    characters (an OpenAI-shaped ``delta.tool_calls`` list)."""
+    size = 0
+    for call in tool_calls if isinstance(tool_calls, list) else []:
+        function = (call or {}).get("function") if isinstance(call, dict) else None
+        if isinstance(function, dict):
+            size += len(str(function.get("name") or "")) + len(str(function.get("arguments") or ""))
+    return size
+
+
+class GenerationClock:
+    """How fast a streamed call produced its output: the reply's tokens per
+    second (``llm_ledger.turn_generation``).
+
+    A provider's stream loop calls :meth:`tick` on every chunk that carries
+    output -- answer text, streamed reasoning (its tokens are output tokens
+    too), a tool call's arguments -- with the characters it carries, and
+    never on one that carries none (the role, the finish reason, the usage).
+    The time before the first is the provider reading the prompt; it is not
+    generation.
+
+    One measure (the review of 63a8a72e8): the window runs from the first
+    output chunk to the last, and only the tokens of the chunks after the
+    first are in it (the first chunk's tokens arrived with no time of their
+    own), by their share of the output's characters. Reasoning a provider
+    counts in its output tokens but never streams (OpenAI's o-series and
+    gpt-5 on chat completions, Gemini's hidden thinking) is taken out, or
+    the window would credit it with time it was not given. A window under
+    :data:`MIN_WINDOW_MS` or :data:`MIN_CHUNKS` is no measure: the call is
+    in no rate (never timed by its duration, which holds the time to the
+    first token).
+    """
+
+    __slots__ = ("_first", "_first_size", "_last", "_reasoning", "_size", "_ticks")
+
+    def __init__(self) -> None:
+        self._first = 0.0
+        self._last = 0.0
+        self._ticks = 0
+        self._first_size = 0
+        self._size = 0
+        self._reasoning = False
+
+    def tick(self, size: int = 1, *, reasoning: bool = False) -> None:
+        """A chunk carrying *size* characters of output arrived now;
+        *reasoning*: some of it is streamed reasoning."""
+        now = _now()
+        size = max(0, int(size))
+        if not self._ticks:
+            self._first = now
+            self._first_size = size
+        self._last = now
+        self._ticks += 1
+        self._size += size
+        self._reasoning = self._reasoning or reasoning
+
+    @property
+    def generation_ms(self) -> float | None:
+        """First to last output chunk, in milliseconds; None when the
+        window is too short or spans too few chunks to be a measure."""
+        window = (self._last - self._first) * 1000.0
+        if self._ticks < MIN_CHUNKS or window < MIN_WINDOW_MS:
+            return None
+        return window
+
+    @property
+    def reasoning_streamed(self) -> bool:
+        """Whether any chunk carried reasoning."""
+        return self._reasoning
+
+    def window_share(self) -> float:
+        """The share of the output inside the window (every chunk but the
+        first), by characters; by chunks when no size was given."""
+        if self._size > 0:
+            return max(0.0, (self._size - self._first_size) / self._size)
+        return (self._ticks - 1) / self._ticks if self._ticks else 0.0
+
+    def timing(self, usage: Any) -> tuple[float | None, float | None]:
+        """``(generation_ms, generation_tokens)`` of the call whose *usage*
+        the provider reported: the window and the output tokens produced in
+        it; ``(None, None)`` when there is no measure (a short window, no
+        output tokens reported, or none left once hidden reasoning is out)."""
+        window = self.generation_ms
+        if window is None:
+            return None, None
+        from kazma_core.token_usage import token_counts
+
+        output = token_counts(usage).completion
+        if not self._reasoning:
+            output -= _hidden_reasoning_tokens(usage)
+        tokens = output * self.window_share()
+        if tokens <= 0:
+            return None, None
+        return window, tokens
+
+
+def _hidden_reasoning_tokens(usage: Any) -> int:
+    """The reasoning tokens *usage* reports (``completion_tokens_details.
+    reasoning_tokens``, ``output_tokens_details.reasoning_tokens``): output
+    tokens of a call whose reasoning was not streamed. 0 when none named."""
+    if not isinstance(usage, Mapping):
+        return 0
+    for key in ("completion_tokens_details", "output_tokens_details"):
+        details = usage.get(key)
+        if isinstance(details, Mapping):
+            value = details.get("reasoning_tokens")
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+    return 0
 
 
 @dataclass

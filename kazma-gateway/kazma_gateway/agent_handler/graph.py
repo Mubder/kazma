@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -230,36 +229,17 @@ def _is_internal_prompt_inject(content: str) -> bool:
     return False
 
 
-_FENCE_OPEN = re.compile(r"<kazma:data\b")
-_FENCE_CLOSE = "</kazma:data>"
-
-
 def _without_fenced_blocks(text: str) -> str:
-    """*text* without its ``<kazma:data ...>...</kazma:data>`` blocks, in one
-    pass. The pattern it replaces (``<kazma:data\\b[^>]*>.*?</kazma:data>``)
-    read to the end of the text from every opener, so a message of repeated
-    openers cost its length squared (the regex sweep, 2026-11-16). Each
-    block ends at the first ``>`` after its opener and the first closer after
-    that, as the pattern's did; with no ``>`` or no closer left, no later
-    opener can close either.
+    """*text* without its data fences, as Kazma writes them
+    (``prompt_fence.without_fences``, the one reader of a fence). Its own
+    scan took any ``<kazma:data ...>`` through the next closer, so a tag a
+    person typed hid their words up to a fence after it (the recheck of
+    7edff6f32); it was linear (the regex sweep, 2026-11-16), and so is the
+    one reader.
     """
-    low = text.lower()
-    out: list[str] = []
-    pos = 0
-    while True:
-        opener = _FENCE_OPEN.search(low, pos)
-        if opener is None:
-            break
-        tag_end = low.find(">", opener.end())
-        if tag_end < 0:
-            break
-        close = low.find(_FENCE_CLOSE, tag_end + 1)
-        if close < 0:
-            break
-        out.append(text[pos:opener.start()])
-        pos = close + len(_FENCE_CLOSE)
-    out.append(text[pos:])
-    return "".join(out)
+    from kazma_core.safety.prompt_fence import without_fences
+
+    return without_fences(text)
 
 
 def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:

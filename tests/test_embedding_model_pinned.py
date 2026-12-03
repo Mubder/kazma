@@ -72,6 +72,7 @@ def test_the_shipped_model_loads_at_the_pin(hub):
     emb = LocalSentenceTransformerEmbedder()
     assert emb._ensure_model() is ctor.return_value
     assert ctor.call_args.kwargs["revision"] == PIN
+    assert "model_kwargs" not in ctor.call_args.kwargs  # bge-m3's load is as it always was
 
     # A fallback embedder checks the cache at the same commit before loading.
     fallback = LocalSentenceTransformerEmbedder(allow_download=False)
@@ -99,6 +100,35 @@ def test_the_server_s_embedder_loads_the_pin(hub):
     assert isinstance(emb, embedder.LocalSentenceTransformerEmbedder)
     emb._ensure_model()
     assert ctor.call_args.kwargs["revision"] == PIN
+
+
+LIGHT_PIN = "835ad14087e140460703cf0fae09f97d469d65c2"
+
+
+def test_the_light_model_loads_downloads_and_checks_its_pin(hub, monkeypatch):
+    """The Light profile's model (2026-12) is one Kazma ships: pinned the way
+    bge-m3 is, on the server's load, the install's download and the cache
+    check alike."""
+    ctor, snapshot = hub
+    from kazma_core.memory import embedder
+
+    assert embedder.LIGHT_MODEL_REVISION == LIGHT_PIN
+    assert embedder._model_revision(embedder.LIGHT_MODEL) == LIGHT_PIN
+    monkeypatch.setenv("KAZMA_EMBED_MODEL", embedder.LIGHT_MODEL)
+    monkeypatch.setenv("KAZMA_EMBED_DIM", "384")
+    emb = embedder.get_embedder()
+    emb._ensure_model()
+    assert ctor.call_args.args == (embedder.LIGHT_MODEL,)
+    assert ctor.call_args.kwargs["revision"] == LIGHT_PIN
+    # Its weights are stored in bfloat16: it is loaded in the float32 it was
+    # measured in, never emulated bfloat16 on the CPU.
+    assert ctor.call_args.kwargs["model_kwargs"] == {"dtype": "float32"}
+
+    embedder.download_local_model(embedder.LIGHT_MODEL)
+    assert ctor.call_args.kwargs["revision"] == LIGHT_PIN
+    assert ctor.call_args.kwargs["model_kwargs"] == {"dtype": "float32"}
+    assert embedder.local_model_downloaded(embedder.LIGHT_MODEL) is True
+    assert snapshot.call_args.kwargs["revision"] == LIGHT_PIN
 
 
 def test_another_model_is_unpinned_unless_the_owner_gives_a_revision(hub, monkeypatch):
@@ -218,3 +248,56 @@ def test_negative_control_the_old_unpinned_load_is_found():
     assert unpinned_calls(pinned) == []
     assert unpinned_shell_calls('python -c "SentenceTransformer(\'BAAI/bge-m3\')"')
     assert not unpinned_shell_calls('python -c "SentenceTransformer(m, revision=r)"')
+
+
+# ── the gate: Kazma's embedding loads take the shipped model's number type ──
+#
+# The Light model's weights are bfloat16 and sentence-transformers loads a
+# model in the type its config names (2026-12): a load that skipped
+# ``embedder._load_kwargs`` ran it in emulated bfloat16 on the CPU, slower
+# and with vectors other than the float32 ones measured. Product code (not
+# the measuring scripts, which choose their own type) loads the embedding
+# model only with it.
+
+
+def loads_without_the_number_type(source: str, filename: str = "<planted>") -> list[str]:
+    """Each ``SentenceTransformer(...)`` in *source* with no ``**_load_kwargs(...)``."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source, filename=filename)):
+        if isinstance(node, ast.Call) and _call_name(node) == "SentenceTransformer":
+            spread = [kw.value for kw in node.keywords if kw.arg is None]
+            if not any(isinstance(v, ast.Call) and _call_name(v) == "_load_kwargs" for v in spread):
+                found.append(f"{filename}:{node.lineno} SentenceTransformer(...)")
+    return found
+
+
+def test_every_embedding_load_takes_the_shipped_number_type():
+    offenders: list[str] = []
+    seen = 0
+    for rel in _tracked():
+        if not (rel.startswith(_PRODUCT_PREFIXES) and not rel.startswith(("scripts/", "deploy/"))
+                and rel.endswith(".py")):
+            continue
+        path = REPO / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "SentenceTransformer(" in text:
+            seen += 1
+            offenders += loads_without_the_number_type(text, rel)
+    assert seen, "the gate found no embedding loads at all; it would be decoration"
+    assert not offenders, (
+        "An embedding model is loaded without embedder._load_kwargs(name): a shipped model "
+        "stored in bfloat16 would run emulated on the CPU:\n" + "\n".join(offenders)
+    )
+
+
+def test_negative_control_a_load_without_the_number_type_is_found():
+    from kazma_core.memory import embedder
+
+    old = "m = SentenceTransformer(name, revision=r)\n"
+    assert len(loads_without_the_number_type(old)) == 1
+    assert loads_without_the_number_type(
+        "m = SentenceTransformer(name, revision=r, **_load_kwargs(name))\n") == []
+    assert embedder._load_kwargs(embedder.DEFAULT_MODEL) == {}
+    assert embedder._load_kwargs(embedder.LIGHT_MODEL) == {"model_kwargs": {"dtype": "float32"}}

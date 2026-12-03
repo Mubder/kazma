@@ -353,7 +353,8 @@ def _fence_tweet(text: str, *, source: str) -> str:
         return format_untrusted_block(body, source=source)
     except Exception:
         logger.warning("[x-reply] fence failed for %s — withholding", source)
-        return f"[withheld {len(body)} characters of untrusted {source}]"
+        # Kazma's own words only: what reaches the model is fenced or nothing.
+        return "[withheld: untrusted text that could not be fenced]"
 
 
 def _build_prompt(

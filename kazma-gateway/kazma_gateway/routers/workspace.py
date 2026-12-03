@@ -284,7 +284,7 @@ def create_workspace_select_router() -> APIRouter:
         from kazma_core.workspace import root_policy
 
         try:
-            root_policy.validate_root(base)
+            root_policy.validate_root(base, listing=True)
         except PermissionError:
             return JSONResponse({"suggestions": []})
 
@@ -296,7 +296,7 @@ def create_workspace_select_router() -> APIRouter:
                 if not child.is_dir() or child.name.startswith("."):
                     continue
                 try:
-                    root_policy.validate_root(child)
+                    root_policy.validate_root(child, listing=True)
                 except PermissionError:
                     continue
                 # Prefix-filter on the typed segment (case-insensitive).
