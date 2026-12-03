@@ -9,12 +9,19 @@ The class of ``email_manager.analyze`` before 2026-12-03 (its behaviour:
   resolves the key from the vault. Gate 1 enumerates every function in the
   product that reads ``"api_key"`` beside a ``get_active_profile()`` call,
   and every ``LLMConfig(`` built outside the client layer.
-* **Outside text sent unfenced.** On the tool side, every user message a
-  model is sent (``{"role": "user", "content": ...}``) carries its text
-  through a fence (``format_untrusted_block``, ``fence_untrusted``, or a
-  helper of the module's own that calls one), traced through the names
-  the function assigns; or its function is declared here with why. A
-  module that calls a model with no fence anywhere is refused as well.
+* **Outside text sent unfenced.** On the tool side, every leaf of every
+  user message a model is sent (``{"role": "user", "content": ...}``) is
+  a fence's result or a constant: f-string parts, ``+``, both branches of
+  a conditional, joined lists, and every assignment, ``+=`` or append to
+  a name it is built from (the recheck of f13357c70). A fence is
+  ``format_untrusted_block`` / ``fence_untrusted``, or a helper of the
+  module whose returns are fence calls (called by bare name: a helper
+  named ``strip`` never makes ``page.strip()`` one). A role that is not a
+  literal, and ``dict(role=...)``, are refused; a function that forwards a
+  parameter as the message (``research_planner._llm_json``) has each of
+  its callers' arguments checked. A leaf that is Kazma's own value is
+  declared in ``_OWN_LEAVES`` with why. A module that calls a model and
+  never calls a fence is refused as well (an import is not a call).
   Gate 2 enumerates them from git-listed source. Research's synthesis sent
   saved pages raw, its gap critic the draft written from them, and the
   Arabic translation the text it was given (fencing only its output): all
@@ -108,7 +115,7 @@ def test_the_gap_critic_sends_the_draft_and_sources_fenced(research) -> None:
              "## Sources\n- https://a.example/1\n- https://b.example/2\n")
     asyncio.run(critique_synthesis_gaps("Pearling", draft, sources_summary=f"a.example: {PLANTED} (src)"))
     user = next(m["content"] for m in research.seen[-1] if m["role"] == "user")
-    assert user.count("--- BEGIN OBSERVATION ---") == 2, user
+    assert user.count("--- BEGIN OBSERVATION ---") == 3, user  # the topic, the sources, the draft
     first = user.index(PLANTED)
     assert _inside_a_fence(user, PLANTED) and _inside_a_fence(user[first + 1:], PLANTED), user
 
@@ -270,22 +277,6 @@ _UNFENCED_DECLARED: dict[str, str] = {
         "stance, verification)"),
 }
 
-#: User messages whose text is not traced to a fence: (file, function) -> why.
-_RAW_MESSAGES_DECLARED: dict[tuple[str, str], str] = {
-    ("kazma-core/kazma_core/tools/computer_use.py", "plan_next_action"): (
-        "a screenshot and the person's own task"),
-    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_anthropic"): (
-        "a screenshot and the person's own task"),
-    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_gemini"): (
-        "a screenshot and the person's own task"),
-    ("kazma-core/kazma_core/tools/vision_analyze.py", "_build_vision_messages"): (
-        "an image and the turn's own question about it"),
-    ("kazma-core/kazma_core/tools/research_planner.py", "_llm_json"): (
-        "takes its user text from its callers: critique_synthesis_gaps fences the draft and the "
-        "sources; plan_research_queries sends the research topic, the person's own words"),
-}
-
-
 def model_calls(source: str) -> int:
     count = 0
     for n in ast.walk(_parse(source)):
@@ -299,68 +290,255 @@ def model_calls(source: str) -> int:
     return count
 
 
+def _fence_call(node: ast.AST) -> bool:
+    """A call of one of the real fences (by name or as a module's attribute)."""
+    return isinstance(node, ast.Call) and (
+        isinstance(node.func, ast.Name) and node.func.id in _FENCES
+        or isinstance(node.func, ast.Attribute) and node.func.attr in _FENCES)
+
+
 def fences(source: str) -> bool:
-    return any(isinstance(n, ast.Name) and n.id in _FENCES
-               or isinstance(n, ast.Attribute) and n.attr in _FENCES
-               or isinstance(n, ast.alias) and n.name in _FENCES
-               for n in ast.walk(_parse(source)))
+    """Whether *source* calls a fence (an import alone is not one)."""
+    return any(_fence_call(n) for n in ast.walk(_parse(source)))
 
 
 def unfenced_callers(files: dict[str, str]) -> set[str]:
     return {rel for rel, src in files.items() if model_calls(src) and not fences(src)}
 
 
-def _calls_one_of(node: ast.AST, names: frozenset[str] | set[str]) -> bool:
-    return any(isinstance(n, ast.Call) and (
-        isinstance(n.func, ast.Name) and n.func.id in names
-        or isinstance(n.func, ast.Attribute) and n.func.attr in names) for n in ast.walk(node))
+def _fencing_helpers(tree: ast.Module) -> set[str]:
+    """Module-level functions whose every ``return`` value is a fence call
+    (``reply._fence_tweet``). Called by bare name only: a helper named
+    ``strip`` never makes ``page.strip()`` a fence."""
+    helpers: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            returns = [n for n in _own(node) if isinstance(n, ast.Return)]
+            if returns and any(r.value is not None and _fence_call(r.value) for r in returns) \
+                    and all(r.value is not None and (_fence_call(r.value) or isinstance(r.value, ast.Constant))
+                            for r in returns):
+                helpers.add(node.name)
+    return helpers
 
 
-def _traced_to_fence(expr: ast.AST, function: ast.AST, fencing: set[str], seen: set[str]) -> bool:
-    """Whether *expr* holds a fence call, or a name *function* assigns (or
-    appends to) from an expression that does."""
-    if _calls_one_of(expr, fencing):
-        return True
-    for name in {n.id for n in ast.walk(expr) if isinstance(n, ast.Name)} - seen:
-        seen.add(name)
-        for n in ast.walk(function):
-            value = None
+#: Content parts that are images (OpenAI's and Anthropic's shapes).
+_IMAGE_PARTS = frozenset({"image_url", "image"})
+
+
+def _part_type(node: ast.Dict) -> str | None:
+    for key, value in zip(node.keys, node.values):
+        if isinstance(key, ast.Constant) and key.value == "type" and isinstance(value, ast.Constant):
+            return str(value.value)
+    return None
+
+
+class _Flow:
+    """Whether a user message's text is fenced: every leaf of its content
+    is a fence result or a constant, traced through the names its function
+    assigns, appends to or adds to -- every one of those writes too.
+
+    ``own`` names leaves that are Kazma's own values (by their source text),
+    declared with why; ``forwarders`` maps a function that passes a
+    parameter on as the user message to that parameter, so the module's
+    calls of it are checked instead."""
+
+    def __init__(self, tree: ast.Module, function: ast.AST, own: frozenset[str],
+                 helpers: set[str]) -> None:
+        self.tree, self.function, self.own, self.helpers = tree, function, own, helpers
+        self.raw: list[str] = []
+        self.params: set[str] = set()
+        self._seen: set[str] = set()
+
+    def _is_fence(self, node: ast.AST) -> bool:
+        return _fence_call(node) or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                                     and node.func.id in self.helpers)
+
+    def check(self, node: ast.AST | None) -> None:
+        if node is None or isinstance(node, ast.Constant) or self._is_fence(node):
+            return
+        text = ast.unparse(node)
+        if text in self.own:
+            return
+        if isinstance(node, ast.JoinedStr):
+            for part in node.values:
+                if isinstance(part, ast.FormattedValue):
+                    self.check(part.value)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+            self.check(node.left)
+            self.check(node.right)
+        elif isinstance(node, ast.IfExp):
+            self.check(node.body)
+            self.check(node.orelse)
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            for element in node.elts:
+                self.check(element)
+        elif isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+            self.check(node.elt)  # its loop names are traced through their iterables
+        elif isinstance(node, ast.Dict) and _part_type(node) in _IMAGE_PARTS:
+            return  # an image, not text
+        elif isinstance(node, ast.Dict) and _part_type(node) == "text":
+            keys = [k.value if isinstance(k, ast.Constant) else None for k in node.keys]
+            self.check(node.values[keys.index("text")] if "text" in keys else None)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "join" and isinstance(node.func.value, ast.Constant) \
+                and len(node.args) == 1:
+            self._joined(node.args[0])
+        elif isinstance(node, ast.Name):
+            self._name(node.id)
+        else:
+            self.raw.append(text)
+
+    def _joined(self, arg: ast.AST) -> None:
+        if isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and len(arg.generators) == 1:
+            gen = arg.generators[0]
+            if isinstance(arg.elt, ast.Name) and isinstance(gen.target, ast.Name) \
+                    and arg.elt.id == gen.target.id:
+                self.check(gen.iter)
+                return
+        self.check(arg)
+
+    def _name(self, name: str) -> None:
+        if name in self._seen:
+            return
+        self._seen.add(name)
+        args = self.function.args
+        if name in {a.arg for a in args.args + args.kwonlyargs + args.posonlyargs}:
+            self.params.add(name)
+            return
+        writes = 0
+        for n in ast.walk(self.function):
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
-                value = n.value
+                writes += 1
+                self.check(n.value)
             elif isinstance(n, (ast.AugAssign, ast.AnnAssign)) and isinstance(n.target, ast.Name) \
                     and n.target.id == name and n.value is not None:
-                value = n.value
+                writes += 1
+                self.check(n.value)
+            elif isinstance(n, (ast.For, ast.comprehension)) and isinstance(n.target, ast.Name) \
+                    and n.target.id == name:
+                writes += 1
+                self.check(n.iter)
             elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
-                    and n.func.attr in ("append", "extend") and isinstance(n.func.value, ast.Name) \
+                    and n.func.attr in ("append", "extend", "insert") and isinstance(n.func.value, ast.Name) \
                     and n.func.value.id == name:
-                value = n
-            if value is not None and _traced_to_fence(value, function, fencing, seen):
-                return True
-    return False
+                writes += 1
+                for arg in n.args[-1:]:
+                    self.check(arg)
+        if not writes:
+            self.raw.append(name)
 
 
-def raw_user_messages(source: str) -> set[str]:
-    """Functions of a module that calls a model whose user message's text is
-    not traced to a fence. A function of the module's own that calls a
-    fence counts as one (``reply._fence_tweet``)."""
-    tree = _parse(source)
-    if not model_calls(source):
-        return set()
-    fencing = set(_FENCES) | {name for name, fn in _functions(tree) if _calls_one_of(fn, _FENCES)}
-    fencing |= {name.rsplit(".", 1)[-1] for name in set(fencing) if "." in name}
-    found: set[str] = set()
-    for name, function in _functions(tree):
-        for node in _own(function):
-            if not isinstance(node, ast.Dict):
-                continue
+#: Leaves of a user message that are Kazma's own values, not outside text:
+#: (file, function) -> (the leaves' source text, why).
+_OWN_LEAVES: dict[tuple[str, str], tuple[frozenset[str], str]] = {
+    ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
+        frozenset({"instruction"}),
+        "one of three constant instructions analyze_email_text picks by focus"),
+    ("kazma-core/kazma_core/tools/research_synthesize.py", "synthesize_from_digests"): (
+        frozenset({"i", "pth"}),
+        "the source's number, and the workspace path it was read from (a path the tool resolved "
+        "under the workspace, not the page's text)"),
+    ("kazma-core/kazma_core/tools/research_planner.py", "plan_research_queries"): (
+        frozenset({"language or 'en'", "max(3, min(12, int(max_queries or 8)))"}),
+        "a language hint and a number Kazma clamps"),
+    ("kazma-core/kazma_core/x_api/reply.py", "_build_prompt"): (
+        frozenset({"parent_handle"}),
+        "the post author's handle from X's API (X allows letters, digits and underscore)"),
+    ("kazma-core/kazma_core/x_api/stance.py", "_llm_pick"): (
+        frozenset({"json.dumps([{'id': s.id, 'target': s.target or s.id, 'aliases': "
+                   "list((*s.match, *s.aliases)), 'scope': s.scope, 'exceptions': list(s.exceptions)} "
+                   "for s in specifics], ensure_ascii=False)"}),
+        "the owner's own stance specifics (X Studio settings), not a post"),
+    ("kazma-core/kazma_core/tools/computer_use.py", "plan_next_action"): (
+        frozenset({"prompt"}),
+        "the goal the turn gave the tool and Kazma's own step log; the screen reaches the model "
+        "as an image. Follow-up: the goal is a model-written argument, and could be fenced"),
+    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_anthropic"): (
+        frozenset({"_planner_prompt(goal, history)"}),
+        "the goal the turn gave the tool and Kazma's own step log (as plan_next_action)"),
+    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_gemini"): (
+        frozenset({"_planner_prompt(goal, history)"}),
+        "the goal the turn gave the tool and Kazma's own step log (as plan_next_action)"),
+    ("kazma-core/kazma_core/tools/vision_analyze.py", "_build_vision_messages"): (
+        frozenset({"question"}),
+        "the turn's own question about the image; the image is not text"),
+}
+
+#: Functions that send a parameter as the user message: (file, function) ->
+#: the parameter. Every call of it in its module is checked instead.
+_FORWARDERS: dict[tuple[str, str], str] = {
+    ("kazma-core/kazma_core/tools/research_planner.py", "_llm_json"): "user",
+}
+
+
+def _user_messages(function: ast.AST):
+    """``(content, problem)`` of each user message *function* builds itself:
+    ``{"role": "user", "content": ...}``; a role that is not a literal, or
+    ``dict(role=..., content=...)``, is a problem of its own."""
+    for node in _own(function):
+        if isinstance(node, ast.Dict):
             keys = [k.value if isinstance(k, ast.Constant) else None for k in node.keys]
-            if "role" not in keys or "content" not in keys:
+            if "content" not in keys:
+                continue
+            content = node.values[keys.index("content")]
+            if "role" not in keys:
                 continue
             role = node.values[keys.index("role")]
-            if isinstance(role, ast.Constant) and role.value == "user" \
-                    and not _traced_to_fence(node.values[keys.index("content")], function, fencing, set()):
-                found.add(name)
+            if not isinstance(role, ast.Constant):
+                yield content, f"a role that is not a literal: {ast.unparse(role)}"
+            elif role.value == "user":
+                yield content, None
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict" \
+                and any(k.arg == "role" for k in node.keywords):
+            yield None, "dict(role=...): build the message as a literal the gate reads"
+
+
+def raw_user_messages(source: str, rel: str = "") -> dict[str, list[str]]:
+    """Functions of a module that calls a model whose user message carries
+    a leaf that is neither fenced nor a constant: name -> those leaves."""
+    if not model_calls(source):
+        return {}
+    tree = _parse(source)
+    helpers = _fencing_helpers(tree)
+    functions = dict(_functions(tree))
+    found: dict[str, list[str]] = {}
+    for name, function in functions.items():
+        own = _OWN_LEAVES.get((rel, name), (frozenset(), ""))[0]
+        for content, problem in _user_messages(function):
+            if problem:
+                found.setdefault(name, []).append(problem)
+                continue
+            flow = _Flow(tree, function, own, helpers)
+            flow.check(content)
+            forwarded = _FORWARDERS.get((rel, name))
+            raw = flow.raw + sorted(p for p in flow.params if p != forwarded)
+            if forwarded in flow.params:
+                raw += _forwarded_raw(tree, functions, rel, name, forwarded, helpers)
+            if raw:
+                found.setdefault(name, []).extend(raw)
     return found
+
+
+def _forwarded_raw(tree: ast.Module, functions: dict[str, ast.AST], rel: str, forwarder: str,
+                   param: str, helpers: set[str]) -> list[str]:
+    """The unfenced leaves of what each caller in the module passes as
+    *forwarder*'s *param*."""
+    target = functions[forwarder]
+    position = [a.arg for a in target.args.posonlyargs + target.args.args].index(param)
+    raw: list[str] = []
+    for name, function in functions.items():
+        for node in _own(function):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == forwarder):
+                continue
+            passed = next((k.value for k in node.keywords if k.arg == param), None)
+            if passed is None and len(node.args) > position:
+                passed = node.args[position]
+            own = _OWN_LEAVES.get((rel, name), (frozenset(), ""))[0]
+            flow = _Flow(tree, function, own, helpers)
+            flow.check(passed)
+            raw += [f"{name}: {leaf}" for leaf in flow.raw + sorted(flow.params)]
+    return raw
 
 
 def _tool_side_sources() -> dict[str, str]:
@@ -380,14 +558,27 @@ def test_every_tool_module_that_calls_a_model_fences_or_is_declared() -> None:
 
 
 def test_every_tool_side_user_message_carries_its_text_fenced() -> None:
-    found = {(rel, fn) for rel, src in _tool_side_sources().items() for fn in raw_user_messages(src)}
-    undeclared = sorted(found - set(_RAW_MESSAGES_DECLARED))
-    assert not undeclared, (
-        "Sends a model a user message whose text does not go through a data fence "
-        "(format_untrusted_block): a fence elsewhere in the module, on the tool's output, does "
-        f"not count. Fence the text, or declare the function here with why: {undeclared}")
-    stale = sorted(set(_RAW_MESSAGES_DECLARED) - found)
-    assert not stale, f"declared, but fenced now or no longer sending: {stale}"
+    sources = _tool_side_sources()
+    found = {(rel, fn): leaves for rel, src in sources.items()
+             for fn, leaves in raw_user_messages(src, rel).items()}
+    assert not found, (
+        "Sends a model a user message with text that is neither a fence's result nor a constant "
+        "(every leaf of the content, and every write to a name it is built from, is checked; a "
+        "fence elsewhere in the module, on the tool's output, does not count). Fence it, or "
+        f"declare a leaf that is Kazma's own value in _OWN_LEAVES with why: {found}")
+
+
+def test_every_declared_leaf_and_forwarder_is_still_there() -> None:
+    sources = _tool_side_sources()
+    for (rel, function), (leaves, why) in _OWN_LEAVES.items():
+        assert why and rel in sources, rel
+        assert function in dict(_functions(_parse(sources[rel]))), (rel, function)
+        text = {ast.unparse(n) for n in ast.walk(_parse(sources[rel]))}
+        stale = sorted(leaf for leaf in leaves if leaf not in text)
+        assert not stale, f"declared own leaves no longer in {rel}:{function}: {stale}"
+    for (rel, function), param in _FORWARDERS.items():
+        fn = dict(_functions(_parse(sources[rel])))[function]
+        assert param in {a.arg for a in fn.args.args}, (rel, function, param)
 
 
 _OLD_TRANSLATE = '''
@@ -411,30 +602,109 @@ def test_gate_2_finds_a_planted_unfenced_call_and_the_old_research_critic() -> N
             "    from kazma_core.agent.resilient_chat import resilient_chat\n"
             "    return await resilient_chat(client, messages=[{'role': 'user', 'content': page}])\n"),
         "kazma-core/kazma_core/tools/old_analyze.py": _OLD_ANALYZE,
+        "kazma-core/kazma_core/tools/imported.py": (
+            "from kazma_core.safety.prompt_fence import format_untrusted_block\n"
+            "async def summarize(page):\n"
+            "    return await client.chat([{'role': 'user', 'content': page}])\n"),
         "kazma-core/kazma_core/tools/fenced.py": (
             "from kazma_core.safety.prompt_fence import format_untrusted_block\n"
             "async def summarize(page):\n"
             "    return await client.chat([{'role': 'user', 'content': format_untrusted_block(page, source='p')}])\n"),
     }
     assert unfenced_callers(planted) == {"kazma-skills/kazma_skills/native/planted/tools.py",
-                                         "kazma-core/kazma_core/tools/old_analyze.py"}
+                                         "kazma-core/kazma_core/tools/old_analyze.py",
+                                         "kazma-core/kazma_core/tools/imported.py"}
 
 
 def test_gate_2_finds_input_sent_raw_when_only_the_output_is_fenced() -> None:
     """Negative control: the translation before the review of 11c71cf8a --
     the module fenced its output, so the module-wide check passed it."""
     assert unfenced_callers({"t.py": _OLD_TRANSLATE}) == set()
-    assert raw_user_messages(_OLD_TRANSLATE) == {"_translate_with_model"}
-    fenced_through_names = (
-        "def _fence(x):\n    return format_untrusted_block(x, source='s')\n"
-        "async def go(page, note):\n"
-        "    body = _fence(page)\n"
-        "    parts = ['Read:']\n    parts.append(body)\n"
-        "    return await client.chat([{'role': 'user', 'content': '\\n'.join(parts)}])\n"
-        "async def raw(page):\n"
-        "    text = page.strip()\n"
-        "    return await client.chat([{'role': 'user', 'content': f'Read {text}'}])\n")
-    assert raw_user_messages(fenced_through_names) == {"raw"}
+    assert set(raw_user_messages(_OLD_TRANSLATE)) == {"_translate_with_model"}
+
+
+#: Each planted function sends *page* raw beside or around a fence (the
+#: recheck of f13357c70); ``fenced`` is the one that does not.
+_PLANTED_MIXES = '''
+from kazma_core.safety.prompt_fence import format_untrusted_block
+
+
+def strip(x):
+    return format_untrusted_block(x, source="s")
+
+
+def half(meta, page):
+    format_untrusted_block(meta, source="m")
+    return page
+
+
+def _fence(x):
+    return format_untrusted_block(x, source="s")
+
+
+async def mixed_fstring(meta, page):
+    return await client.chat([{"role": "user", "content": f"{format_untrusted_block(meta, source='m')} {page}"}])
+
+
+async def added_after(page):
+    prompt = format_untrusted_block("head", source="h")
+    prompt += page
+    return await client.chat([{"role": "user", "content": prompt}])
+
+
+async def conditional(page, ok):
+    return await client.chat([{"role": "user", "content": format_untrusted_block(page, source="p") if ok else page}])
+
+
+async def strip_shadow(page):
+    return await client.chat([{"role": "user", "content": page.strip()}])
+
+
+async def half_helper(meta, page):
+    return await client.chat([{"role": "user", "content": half(meta, page)}])
+
+
+async def role_variable(page, role):
+    return await client.chat([{"role": role, "content": page}])
+
+
+async def dict_call(page):
+    return await client.chat([dict(role="user", content=page)])
+
+
+async def appended(page):
+    parts = [_fence("ok")]
+    parts.append(page)
+    return await client.chat([{"role": "user", "content": "\\n".join(parts)}])
+
+
+async def fenced(page, note):
+    body = _fence(page)
+    parts = ["Read:"]
+    parts.append(body)
+    return await client.chat([{"role": "user", "content": "\\n".join(parts) + format_untrusted_block(note, source="n")}])
+'''
+
+
+def test_gate_2_finds_every_planted_mix_of_fenced_and_raw() -> None:
+    found = raw_user_messages(_PLANTED_MIXES)
+    assert set(found) == {"mixed_fstring", "added_after", "conditional", "strip_shadow", "half_helper",
+                          "role_variable", "dict_call", "appended"}, found
+
+
+def test_gate_2_checks_a_forwarders_callers() -> None:
+    """``_llm_json`` sends its *user* argument: each caller's argument is
+    checked, not the function declared."""
+    source = (
+        "from kazma_core.safety.prompt_fence import format_untrusted_block\n"
+        "async def _llm_json(system, user):\n"
+        "    return await resilient_chat(client, messages=[{'role': 'user', 'content': user}])\n"
+        "async def plan(topic):\n"
+        "    return await _llm_json('s', f'Topic: {format_untrusted_block(topic, source=\"t\")}')\n"
+        "async def critique(topic, draft):\n"
+        "    return await _llm_json('s', user=f'Topic: {topic}')\n")
+    rel = "kazma-core/kazma_core/tools/research_planner.py"
+    assert raw_user_messages(source, rel) == {"_llm_json": ["critique: topic"]}
 
 
 def test_gate_2_reads_the_tool_side() -> None:
@@ -455,8 +725,9 @@ def test_a_source_cut_to_the_budget_keeps_its_closing_fence(research, tmp_path, 
     asyncio.run(synthesize_from_digests(["research/a.md", "research/b.md"], question="Pearling?"))
     user = next(m["content"] for m in research.seen[-1] if m["role"] == "user")
     assert "[truncated]" in user
-    assert user.count("--- BEGIN OBSERVATION ---") == user.count("--- END OBSERVATION ---") == 2, user
-    assert user.count("</kazma:data>") == 2
+    # The question, and the two sources (the second cut to the budget).
+    assert user.count("--- BEGIN OBSERVATION ---") == user.count("--- END OBSERVATION ---") == 3, user
+    assert user.count("</kazma:data>") == 3
 
 
 def test_the_summarizer_fences_the_conversation_it_reads() -> None:

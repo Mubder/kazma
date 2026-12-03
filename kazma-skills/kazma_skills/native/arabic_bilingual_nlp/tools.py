@@ -34,19 +34,40 @@ def _remote_backend() -> str:
     return "mymemory" if os.environ.get("KAZMA_TRANSLATION_REMOTE", "").strip().lower() == "mymemory" else "model"
 
 
+#: No model client for the turn (``tool.translation_no_model``); its words
+#: where the web UI's package is not installed (a test holds them equal).
+_NO_MODEL_KEY = "tool.translation_no_model"
+_NO_MODEL_WORDS = {
+    "en": "no model is available to translate with",
+    "ar": "لا يتوفر نموذج للترجمة",
+}
+
+
+def _words(key: str) -> str:
+    """*key* in the reader's language: the catalog, else the words above."""
+    try:
+        from kazma_ui.i18n import current_language, t
+    except ImportError:  # the web UI's package is not installed
+        return _NO_MODEL_WORDS["en"]
+    return t(key, current_language())
+
+
 async def _translate_with_model(text: str, target: str) -> str:
     from kazma_core.agent.resilient_chat import resilient_chat
     from kazma_core.runtime.running_model import running_client
 
-    # The turn's model and its client, together: running_client() builds the
-    # client for the model the turn runs on (a swarm worker's own, the chat's
-    # pin, else the person's or install's default), and the call asks it for
-    # its own model. The active profile's name sent to a pinned provider's
-    # client asked a chat's local model for the install's
-    # (kazma_core.runtime.running_model, 2026-12-02).
+    # The turn's model and its client, together: running_client() asks the
+    # chat's own decision (the turn's pin -- a swarm worker pins its own
+    # model for its run -- then the model that answered, through
+    # model_for_work), and the call asks it for its own model. The active
+    # profile's name sent to a pinned provider's client asked a chat's local
+    # model for the install's (kazma_core.runtime.running_model, 2026-12-02).
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
-    client = await asyncio.to_thread(running_client)
+    try:
+        client = await asyncio.to_thread(running_client)
+    except Exception as exc:  # noqa: BLE001 - no model is the tool's answer, said in the reader's language
+        raise _TranslationFailed(_words(_NO_MODEL_KEY)) from exc
     source = "en" if target == "ar" else "ar"
     messages = [
         {"role": "system", "content": (

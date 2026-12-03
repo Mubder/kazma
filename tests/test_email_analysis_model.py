@@ -375,3 +375,16 @@ async def test_the_pin_wins_over_the_answering_model(registry, pinned, monkeypat
         reset_answered_model(token)
     (call,) = wire.calls
     assert call["base_url"] == "http://127.0.0.1:11434/v1" and call["model"] == CHAT_MODEL, call
+
+
+@pytest.mark.parametrize("sentiment", ['["urgent"]', '{"mood": "urgent"}', "3", "null"])
+@pytest.mark.asyncio
+async def test_a_sentiment_of_another_type_is_neutral_not_a_failed_call(registry, monkeypatch, ledger_rows,
+                                                                       sentiment) -> None:
+    """The recheck of f13357c70: a list or dict sentiment raised TypeError
+    (unhashable) in the set lookup, and was said as a failed model call."""
+    _wire(monkeypatch, '{"summary": "Invoice.", "action_items": [], "sentiment": ' + sentiment
+          + ', "security": {"risk_level": "medium", "phishing_signals": [], "notes": ""}}')
+    result = await _analyze()
+    assert result["analysis"] == "model", result
+    assert result["sentiment"] == "neutral" and result["security"]["risk_level"] == "medium"

@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from kazma_core.safety.prompt_fence import format_untrusted_block
+
 __all__ = [
     "ResearchPlan",
     "GapReport",
@@ -119,10 +121,10 @@ async def _llm_json(system: str, user: str, *, max_tokens: int = 1200, work_id: 
     else:
         from kazma_core.runtime.running_model import running_client
 
-        # The turn's model and its client, together: running_client() builds
-        # the client for the model the turn runs on (a swarm worker's own, the
-        # chat's pin, else the person's or install's default), and the call
-        # asks it for its own model. The active profile's name sent to a
+        # The turn's model and its client, together: running_client() asks
+        # the chat's own decision (the turn's pin -- a swarm worker pins its
+        # own model for its run -- then the model that answered, through
+        # model_for_work), and the call asks it for its own model. The active profile's name sent to a
         # pinned provider's client asked a chat's local Ollama for
         # deepseek-flash (runtime/running_model, 2026-12-02). Off the loop:
         # the registry reads settings.
@@ -188,7 +190,9 @@ async def plan_research_queries(
         "no duplicates; search_queries must be usable as web search strings."
     )
     user = (
-        f"Topic: {topic}\n"
+        # The topic is the tool's argument, written by the model from the
+        # conversation: fenced (the review of 11c71cf8a).
+        f"Topic: {format_untrusted_block(topic, source='research:topic')}\n"
         f"Language hint: {language or 'en'}\n"
         f"Depth: {'deep' if is_deep else 'standard'}\n"
         f"Need up to {n} search_queries.\n"
@@ -276,10 +280,8 @@ async def critique_synthesis_gaps(
     # The sources' summary and the draft are written from fetched pages:
     # outside text, inside data fences (AGENTS.md section 26 G; raw until
     # 2026-12-03).
-    from kazma_core.safety.prompt_fence import format_untrusted_block
-
     user = (
-        f"Topic: {topic}\n\n"
+        f"Topic: {format_untrusted_block(topic, source='research:topic')}\n\n"
         f"Sources available:\n{format_untrusted_block(sources_summary[:3000], source='research:sources')}\n\n"
         f"Draft (truncated):\n{format_untrusted_block(synth[:6000], source='research:draft')}\n"
     )

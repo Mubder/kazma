@@ -190,7 +190,10 @@ async def synthesize_from_digests(
 
     lang = report_language(q, language)
     words = report_words(lang)
-    outline_block = f"\nTarget outline:\n{outline.strip()}\n" if outline.strip() else ""
+    # The question and outline are the tool's arguments, written by the model
+    # from the conversation: fenced like the sources (the review of 11c71cf8a).
+    outline_block = (f"\nTarget outline:\n{format_untrusted_block(outline.strip(), source='research:outline')}\n"
+                     if outline.strip() else "")
     write_in = (
         f"- Write the whole analysis in {_LANGUAGE_NAMES.get(lang, lang)}, headings "
         "included, whatever language the sources are in; keep URLs, file paths, code "
@@ -212,7 +215,7 @@ async def synthesize_from_digests(
         + f"- Keep under ~{cap_out} characters."
     )
     user = (
-        f"Research question:\n{q}\n{outline_block}\n"
+        f"Research question:\n{format_untrusted_block(q, source='research:question')}\n{outline_block}\n"
         f"## Source materials\n\n{''.join(blocks)}"
     )
 

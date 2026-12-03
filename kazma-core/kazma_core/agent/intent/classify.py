@@ -245,12 +245,11 @@ async def _refine_acts_llm(
     import json
 
     valid_kinds = {k.value for k in ActKind}
-    try:
-        from kazma_core.safety.prompt_fence import format_untrusted_block
+    # Fenced, with no raw fallback (the review of 11c71cf8a): the request
+    # reaches the model only inside the fence.
+    from kazma_core.safety.prompt_fence import format_untrusted_block
 
-        request_block = format_untrusted_block(text[:500], source="intent_classifier")
-    except Exception:
-        request_block = f"Request: {text[:500]}"
+    request_block = format_untrusted_block(text[:500], source="intent_classifier")
     prompt = (
         "Classify this user request. Reply with JSON only:\n"
         '{"acts": [{"kind": "document_generate|document_intel|research|research_deep|'

@@ -177,7 +177,8 @@ def shaped(data: dict[str, Any] | None) -> dict[str, Any] | None:
     return {
         "summary": summary[:2000],
         "action_items": items,
-        "sentiment": sentiment if sentiment in _SENTIMENTS else "neutral",
+        # A string first: a list or dict is unhashable in a set lookup.
+        "sentiment": sentiment if isinstance(sentiment, str) and sentiment in _SENTIMENTS else "neutral",
         "security": {
             "risk_level": risk.strip().lower(),
             "phishing_signals": [str(x)[:200] for x in signals[:20]] if isinstance(signals, list) else [],

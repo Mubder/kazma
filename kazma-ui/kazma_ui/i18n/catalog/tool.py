@@ -507,6 +507,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "البحث في الويب عبر DuckDuckGo.",
         "en": "Search the web via DuckDuckGo.",
     },
+    # arabic_translate when the turn has no model client
+    # (kazma_skills.native.arabic_bilingual_nlp.tools._NO_MODEL_WORDS).
+    "tool.translation_no_model": {
+        "ar": "لا يتوفر نموذج للترجمة",
+        "en": "no model is available to translate with",
+    },
     # email_analyze when the turn's model could not answer
     # (kazma_skills.native.email_manager.analyze.failure_notice).
     "tool.email_analysis_model_failed": {

@@ -283,7 +283,11 @@ def turn_registry_client(
             split = getattr(get_model_registry(), "split_model_ref", None)
             if pinned and callable(split):
                 pinned_model = split(pinned)[1] or pinned
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - never raises: the caller keeps its fallback or says it
+        # WARNING with the cause's type: a tool's sub-call that then has no
+        # client says so, and this line names why (the recheck of f13357c70).
+        logger.warning("turn_registry_client: the registry gave no client for %r (%s)",
+                       pinned, type(exc).__name__)
         logger.debug("turn_registry_client: registry get_client failed", exc_info=True)
 
     return registry_client, pinned, pinned_model

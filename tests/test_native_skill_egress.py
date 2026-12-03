@@ -163,6 +163,27 @@ async def test_the_text_to_translate_reaches_the_model_fenced(model, no_network)
     assert begin < user.index(planted) < end, user
 
 
+@pytest.mark.parametrize("lang", ["en", "ar"])
+async def test_no_model_client_is_said_in_the_readers_language(model, no_network, monkeypatch, lang):
+    """The recheck of f13357c70: the client was asked outside the try, so a
+    missing one reached the registry's generic handler as English exception
+    text, logged at ERROR."""
+    from kazma_ui.i18n import _REQUEST_LANG, set_request_language, t
+
+    def no_client():
+        raise RuntimeError("no model client for this turn: demo-internal-detail")
+
+    monkeypatch.setattr("kazma_core.runtime.running_model.running_client", no_client)
+    token = set_request_language(lang)
+    try:
+        answer = await nlp.arabic_translate("thank you very much", "ar")
+    finally:
+        _REQUEST_LANG.reset(token)
+    assert answer.startswith("Error: translation failed") and "demo-internal-detail" not in answer
+    assert t("tool.translation_no_model", lang) in answer, answer
+    assert t("tool.translation_no_model", lang) == nlp._NO_MODEL_WORDS[lang]
+
+
 async def test_a_model_failure_is_an_error_not_the_source_text(model, no_network):
     model["registry"].client = _Client(RuntimeError("provider down"))
     answer = await nlp.arabic_translate("thank you very much", "ar")
