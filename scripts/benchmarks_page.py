@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from longmemeval_bench import WRITTEN_EPISODES  # noqa: E402 - the harness's own words, one copy
+from longmemeval_bench import WRITTEN_EPISODES, unpack_answer_run  # noqa: E402 - the harness's own words, one copy
 from longmemeval_written import REFUSED_WEEK  # noqa: E402
 
 PAGE = ROOT / "docs" / "docs" / "reference" / "benchmarks.md"
@@ -89,7 +89,9 @@ def _result(path: Path) -> dict:
     (``longmemeval_bench.write_answer_run``: ``"stopped": true``, written as
     ``*_stopped.json``): the page refuses it, never prints its rates as a
     run's."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    # A LongMemEval answer file keeps each condition's columns as one list:
+    # read back as plain columns, by the harness's own reading.
+    data = unpack_answer_run(json.loads(path.read_text(encoding="utf-8")))
     if isinstance(data, dict) and data.get("stopped"):
         raise ValueError(f"{path.name} is a run its spend stop ended, not a result: the page does not print it")
     return data
@@ -1543,6 +1545,7 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
      ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
     ("BEAM 100K, before the fixes (A1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json",
      "abilities", ""),
+    ("LongMemEval-S, dev 200, after the fixes (D1)", LONGMEMEVAL / "answers_dev_d1.json", "types", ""),
     ("LongMemEval-S, the report split's one look, after the fixes (D1)", LONGMEMEVAL / "answers_report_d1.json",
      "types", ""),
     ("LoCoMo (original answers), after the fixes (D1)",
@@ -1555,12 +1558,20 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
 #: What the recall fixes plan's runs have spent at list price so far, and
 #: the owner's budget for them (the plan's section 6). Kept with the plan:
 #: updated when a run's spend is reported.
-RECALL_FIXES_SPENT = (25.14, 65.0)
+RECALL_FIXES_SPENT = (29.44, 65.0)
 #: What A1, the before, measures.
 A1_MEASURES = (
     "The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries "
     "lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 "
     "measures (its stores were written by W9 before either); lane C is not in it."
+)
+#: What D1, the after, measures: the build it ran on.
+D1_MEASURES = (
+    "The after (D1) ran on main at `67f94198f`, with lanes A, B and C landed and deployed, on A1's stores, "
+    "reader and judges. The report split was looked at once there, with every baseline in that same look. "
+    "LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is "
+    "shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not "
+    "the turns that say their name (finding 24, C2)."
 )
 _FIXES_NAMES = {
     "kazma": "Kazma's recall",
@@ -1571,10 +1582,10 @@ _FIXES_NAMES = {
     "oracle": "Only the answering conversations (oracle)",
     "bge_top10": "bge-m3's 10 nearest",
     "bm25_top10": "BM25's 10 best",
-    "bge_p50": "bge-m3 at Kazma's median size",
-    "bge_p95": "bge-m3 at Kazma's 95th-percentile size",
-    "bm25_p50": "BM25 at Kazma's median size",
-    "bm25_p95": "BM25 at Kazma's 95th-percentile size",
+    "bge_p50": "bge-m3 at Kazma's median block budget",
+    "bge_p95": "bge-m3 at Kazma's 95th-percentile block budget",
+    "bm25_p50": "BM25 at Kazma's median block budget",
+    "bm25_p95": "BM25 at Kazma's 95th-percentile block budget",
 }
 _PROXY_NAMES = (("evidence", "evidence shown"), ("every_session", "every answering conversation shown"),
                 ("answer_text", "the answer's text read"))
@@ -1647,8 +1658,9 @@ def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> lis
     budgets = a.get("size_budgets") or {}
     if budgets:
         lines += ["", f"Kazma's block over these questions: {budgets.get('p50', 0):,} tokens median, "
-                      f"{budgets.get('p95', 0):,} at the 95th percentile. The columns at Kazma's size read each "
-                      "plain method's nearest memories whole while they fit that many tokens."]
+                      f"{budgets.get('p95', 0):,} at the 95th percentile. The columns at Kazma's block budget read "
+                      "each plain method's nearest memories whole while they fit that many tokens, so they can send "
+                      "fewer tokens than Kazma's block."]
     tokens = a.get("prompt_tokens_mean") or o.get("prompt_tokens_mean") or {}
     if tokens:
         lines.append("Tokens sent a question: " + "; ".join(
@@ -1667,6 +1679,68 @@ def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> lis
     lines += _fixes_spend(a)
     lines += _fixes_proxies(a.get("proxies") or {}, where)
     return [*lines, ""]
+
+
+#: Kazma's own conditions a run's "Said plainly" line does not set against
+#: its block: the block itself, and its own turn (the block and its tools).
+_FIXES_OWN = ("kazma", "kazma_turn")
+
+
+def _fixes_rate(run: dict, c: str, suffix: str) -> float | None:
+    rate = (run.get("overall") or {}).get(f"{c}{suffix}")
+    return rate if isinstance(rate, (int, float)) and not isinstance(rate, bool) else None
+
+
+def _fixes_plainly(a: dict, suffix: str, before: dict | None) -> str:
+    """The run's "Said plainly" line, as every earlier section of the page
+    ends: each condition that scores above Kazma's block, with the tokens it
+    sent against the block's, highest first. A run that did not ask the
+    baselines again (D1 asked Kazma's block and turn) is set against its
+    before's (*before*, A1 on the same stores, reader and judges), and says
+    they were not asked again."""
+    k = _fixes_rate(a, "kazma", suffix)
+    if k is None:
+        return ""
+    tokens = a.get("prompt_tokens_mean") or (a.get("overall") or {}).get("prompt_tokens_mean") or {}
+    mine = tokens.get("kazma")
+
+    def ahead(run: dict, held: dict) -> list[tuple[float, str]]:
+        out = []
+        for c in run.get("conditions") or []:
+            rate = _fixes_rate(run, c, suffix)
+            if c in _FIXES_OWN or rate is None or round(rate, 3) <= round(k, 3):
+                continue
+            # Mid-sentence: "the oracle", "the same conversations", never
+            # "The"; a method's own name (BM25, bge-m3) keeps its case.
+            name = "the oracle" if c == "oracle" else _FIXES_NAMES.get(c, c)
+            name = name[0].lower() + name[1:] if name.split()[0] == "The" else name
+            said = f"{name} ({_pct(rate)}"
+            if held.get(c) and mine:
+                said += f", {int(held[c]):,} tokens a question against Kazma's {int(mine):,}"
+            out.append((rate, said + ")"))
+        return [s for _r, s in sorted(out, reverse=True)]
+
+    def listed(items: list[str]) -> str:
+        return items[0] if len(items) == 1 else "; ".join(items[:-1]) + "; and " + items[-1]
+
+    others = [c for c in a.get("conditions") or [] if c not in _FIXES_OWN]
+    own = ahead(a, tokens)
+    line = f"Said plainly: from its block Kazma scores {_pct(k)}"
+    if own:
+        line += f", below {listed(own)}."
+    elif others:
+        line += ", and no baseline asked in this run scores above it."
+    else:
+        line += "."
+    if before is not None:
+        asked = set(a.get("conditions") or [])
+        earlier = {**before, "conditions": [c for c in before.get("conditions") or [] if c not in asked]}
+        earlier_tokens = before.get("prompt_tokens_mean") or (before.get("overall") or {}).get("prompt_tokens_mean") or {}
+        lead = ahead(earlier, earlier_tokens)
+        if earlier["conditions"]:
+            line += (" The baselines were not asked again in this run; A1's, on the same stores, reader and judges, "
+                     + (f"still lead it: {listed(lead)}." if lead else "are all at or below it."))
+    return line
 
 
 def _fixes_spend(a: dict) -> list[str]:
@@ -1698,6 +1772,8 @@ def _recall_fixes() -> list[str]:
     present = [(title, path, groups, suffix) for title, path, groups, suffix in RECALL_FIXES_RUNS if path.is_file()]
     if not present:
         return []
+    # D1's build is named only when one of its results is committed.
+    after = f"{D1_MEASURES} " if any(title.endswith("(D1)") for title, *_ in present) else ""
     lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
              "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
              "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
@@ -1705,14 +1781,22 @@ def _recall_fixes() -> list[str]:
              "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
              "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
              "third-party price lists, not the billed amount.", "",
-             f"{A1_MEASURES} The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
+             f"{A1_MEASURES} {after}The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
              f"${RECALL_FIXES_SPENT[1]:.0f} so far, each run's below.", ""]
+    by_title = {title: path for title, path, *_ in present}
     for title, path, groups, suffix in present:
         result = _result(path)
         run = _fixes_run(title, result, groups, suffix, str(path.relative_to(ROOT)))
         noise = path.with_name(f"{path.stem}-noise{path.suffix}")
         if noise.is_file():
             run.insert(len(run) - 1, _fixes_noise(result, _result(noise)))
+        # An after is set against its before's baselines when it did not
+        # ask them again (the review of D1: the after's sections said only
+        # where Kazma led).
+        before = by_title.get(title.replace("after the fixes (D1)", "before the fixes (A1)"))
+        plainly = _fixes_plainly(result, suffix, _result(before) if before and before != path else None)
+        if plainly:
+            run.insert(len(run) - 1, plainly)
         lines += run
     return lines
 

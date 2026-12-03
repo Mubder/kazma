@@ -83,6 +83,12 @@
    "reason": "W9: the same answering run, all 300 (the 3 with a week Qwen's filter refused are answered on their stores without that week, as the product leaves it); no whole history (cost)",
    "commit": "72df79a6d44842f23f4bfda2c73faa2205ef5e04",
    "command": "answer --model qwen3.7-plus --judge qwen3.8-flash --reasoning default --run w9"
+  },
+  {
+   "date": "2026-12-02",
+   "reason": "D1: the report split's one look after lane C, on A1's reader and judges (gemini-2.5-flash-lite, gemini-3.1-flash-lite)",
+   "commit": "67f94198fbc032f46a00d853c973fffc5f68e98f",
+   "command": "answer --model gemini-2.5-flash-lite --judge gemini-2.5-flash-lite --reasoning default --run d1"
   }
  ]
 }

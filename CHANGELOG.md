@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## The benchmarks page shows the recall fixes' after (2026-12-03)
+
+- The benchmarks page prints D1, the after: LoCoMo, MemoryAgentBench and
+  BEAM 100K again, the dev split, and the LongMemEval report split's one
+  look with every baseline. All of it ran on A1's stores, reader and judges
+  on main at `67f94198f`. It names its build only when a D1 result is
+  committed.
+- Kazma's recall went from 34.3 % to 39.8 % on LoCoMo's original answers,
+  and its own turn from 36.7 % to 48.7 % on its fixed sample.
+  MemoryAgentBench and BEAM 100K hold, and the dev split's blocks are
+  unchanged.
+- Each of these runs ends saying plainly where Kazma trails, with the
+  tokens each condition read. On the report split it is below the oracle,
+  the conversations read whole and bge-m3's ten nearest. On
+  MemoryAgentBench, A1's baselines, which D1 did not ask again, still lead
+  it at Kazma's median block budget.
+
 ## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
 
 - The task ledger and draft stores follow the data folder: a store made

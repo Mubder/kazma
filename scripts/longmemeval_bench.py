@@ -551,6 +551,82 @@ def compact_row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: The columns of one condition an answer file keeps as one list, in this
+#: order: the first judge's verdict, the second judge's, the tokens the
+#: reader was sent (``pack_answer_run``). A file names the ones it holds.
+ANSWER_LIST_FIELDS = ("", "_judge2", "_prompt_tokens")
+#: The key that says an answer file's rows hold their conditions as lists.
+ROW_LISTS = "row_lists"
+
+
+def pack_answer_run(obj: dict[str, Any]) -> dict[str, Any]:
+    """An answer run as its file keeps it: each condition's verdicts and
+    tokens one list a row, in the order ``obj["row_lists"]["fields"]``
+    names, the way BEAM's rows are (the report split's 300 questions under
+    eight conditions passed a result file's size, D1). Lossless: a list
+    holds every named field of its condition, a value of ``None`` included,
+    and a condition missing one of them stays as its plain columns
+    (:func:`unpack_answer_run` gives back the same rows)."""
+    rows = obj.get("results")
+    if not isinstance(rows, list) or ROW_LISTS in obj:
+        return obj
+    conditions = [*(obj.get("conditions") or ()), *(c for c in obj.get("blocks_from") or {}
+                                                    if c not in (obj.get("conditions") or ()))]
+    present = [c for c in conditions if any(isinstance(r, dict) and c in r for r in rows)]
+    if not present:
+        return obj
+    fields = [s for s in ANSWER_LIST_FIELDS
+              if not s or any(f"{c}{s}" in r for r in rows if isinstance(r, dict) for c in present)]
+    packed = []
+    for row in rows:
+        out = dict(row) if isinstance(row, dict) else row
+        if isinstance(row, dict):
+            for c in present:
+                keys = [f"{c}{s}" for s in fields]
+                if all(k in row for k in keys) and not isinstance(row[c], list):
+                    for k in keys:
+                        del out[k]
+                    out[c] = [row[k] for k in keys]
+        packed.append(out)
+    return {**{k: v for k, v in obj.items() if k != "results"},
+            ROW_LISTS: {"fields": fields, "conditions": present}, "results": packed}
+
+
+def unpack_answer_run(obj: Any) -> Any:
+    """An answer file's rows with each condition's columns as plain keys
+    again (*obj* unchanged when it keeps no lists: an older file, or one
+    of another kind). Every reader of an answer file reads it through
+    this (:func:`read_answer_run`, the benchmarks page's ``_result``)."""
+    if not isinstance(obj, dict) or not isinstance(obj.get(ROW_LISTS), dict):
+        return obj
+    fields = list(obj[ROW_LISTS].get("fields") or ())
+    conditions = list(obj[ROW_LISTS].get("conditions") or ())
+    rows = []
+    for row in obj.get("results") or []:
+        out = dict(row) if isinstance(row, dict) else row
+        if isinstance(row, dict):
+            for c in conditions:
+                value = row.get(c)
+                if isinstance(value, list):
+                    if len(value) != len(fields):
+                        raise ValueError(f"{row.get('id')}: {c} holds {len(value)} values, "
+                                         f"the file names {len(fields)} ({fields})")
+                    del out[c]
+                    out.update({f"{c}{s}": v for s, v in zip(fields, value, strict=True)})
+        rows.append(out)
+    return {**{k: v for k, v in obj.items() if k not in (ROW_LISTS, "results")}, "results": rows}
+
+
+def read_answer_run(path: Path) -> dict[str, Any]:
+    """An answer file, its rows as plain columns (:func:`unpack_answer_run`)."""
+    return unpack_answer_run(json.loads(path.read_text(encoding="utf-8")))
+
+
+def answer_run_text(obj: dict[str, Any]) -> str:
+    """An answer run's file text: its rows packed (:func:`pack_answer_run`)."""
+    return dump_result(pack_answer_run(obj))
+
+
 def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Shares per question type and overall. An answerable question counts
     as found when a shown memory holds its evidence (``evidence_turn``) or
@@ -2174,9 +2250,10 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
     out = result_path(ANSWERS, split)
     if run:
         out = out.with_name(f"{out.stem}_{run}{out.suffix}")
-    # One compact row a question: the report split's 300 stay under a result
-    # file's size (tests/test_longmemeval_harness.py).
-    code = write_answer_run(out, {
+    # One compact row a question, each condition's columns one list: the
+    # report split's 300 under eight conditions stay under a result file's
+    # size (tests/test_longmemeval_harness.py, D1).
+    code = write_answer_run(out, pack_answer_run({
         "source": SOURCE, "split": split, "run": run, "sample": len(items),
         **({"ids_from": ids.name} if ids is not None else {}), "reader": model,
         "reader_reasoning": reasoning, "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
@@ -2194,7 +2271,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
                 "read tools, at most three tool rounds); "
                 "LongMemEval's judge prompts score each answer. Scores and token counts only.",
         "usage": usage, **summary, "results": results,
-    })
+    }))
     print(json.dumps(summary["overall"], indent=1))
     for t, row in summary["types"].items():
         print(f"  {t:<26} {row}")
@@ -2324,7 +2401,7 @@ def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, ju
     if endpoint is None:
         return 2
     base_url, key = endpoint.base_url, endpoint.key
-    run = json.loads(answers.read_text(encoding="utf-8"))
+    run = read_answer_run(answers)
     cache = json.loads(cache_path.read_text(encoding="utf-8"))
     if _untagged_in(cache):
         print(f"{cache_path.name} keeps verdicts by place, naming no judge: run tag-judges on it first",
@@ -2352,10 +2429,10 @@ def _cmd_judge(data: Path, answers: Path, cache_path: Path, judge_model: str, ju
 
 
 def _cmd_rejudge(answers: Path, cache_path: Path, judge: str, judge2: str | None) -> int:
-    run = json.loads(answers.read_text(encoding="utf-8"))
+    run = read_answer_run(answers)
     cache = json.loads(cache_path.read_text(encoding="utf-8"))
     out = rejudge(run, cache, judge, judge2)
-    answers.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8", newline="\n")
+    answers.write_text(answer_run_text(out), encoding="utf-8", newline="\n")
     print(json.dumps(out["overall"], indent=1))
     return 0
 
@@ -2452,7 +2529,7 @@ def _cmd_reading_sheet(data: Path, answers: Path, cache: Path, out: Path) -> int
     if REPO in out.resolve().parents:
         print("the reading sheet holds the dataset's text: write it outside the repository", file=sys.stderr)
         return 2
-    run = json.loads(answers.read_text(encoding="utf-8"))
+    run = read_answer_run(answers)
     store = json.loads(cache.read_text(encoding="utf-8"))
     by_id = {str(x["question_id"]): x for x in load(data)}
     rows = {r["id"]: r for r in run["results"]}
@@ -2476,7 +2553,7 @@ def _cmd_model_read(answers: Path, labels: Path, found: str = "") -> int:
     (outside the repository) mapping ``"<id>|<condition>"`` to the reading's
     verdict, true or false; *found* is what the reading found, in a
     sentence of the reader's own (never the dataset's text)."""
-    run = json.loads(answers.read_text(encoding="utf-8"))
+    run = read_answer_run(answers)
     read = json.loads(labels.read_text(encoding="utf-8"))
     rows = {r["id"]: r for r in run["results"]}
     out = []
@@ -3247,7 +3324,7 @@ def _cmd_sample(data: Path) -> int:
 
 
 def _cmd_noise(first: Path, second: Path, out: Path) -> int:
-    report = noise(json.loads(first.read_text(encoding="utf-8")), json.loads(second.read_text(encoding="utf-8")))
+    report = noise(read_answer_run(first), read_answer_run(second))
     report["runs"] = [first.name, second.name]
     out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
     for c, row in report["conditions"].items():
