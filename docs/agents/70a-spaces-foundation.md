@@ -409,7 +409,14 @@ an install with one account behaves as before.
     `public,pg_temp` whatever the login's settings say, the rules put in
     place by `apply(mark=False)`, read, dropped -- once a process, kept for
     its looks. Its name carries its time; one a stopped process left is
-    dropped by the next a day later, and no other database is touched. The
+    dropped by the next a day later, and no other database is touched. It
+    is asked for by name (`check(reference=True)`): only the arming proof,
+    the armed look, the armed precondition and `scripts/row_security.py
+    check` do (`tests/test_reference_schema.py` lists every caller); doctor,
+    `migrate --check` and an unarmed precondition read the catalog only.
+    It is built under `availability.elsewhere` (§44 takes no report from
+    its makers), and every failure of it, a pool's timeout included, is
+    the finding, never an outage of Kazma's database. The
     tests' store setup is `reference_schema.make` too (one list).
     Each rule's table is compared with it: the table's own flags, every
     column (type, typmod, collation, NOT NULL, identity, generated), every

@@ -502,7 +502,7 @@ def test_kazmas_policy_calling_another_schemas_function_is_made_again(rs: Any, d
               f"kazma_chat_sessions AS PERMISSIVE FOR ALL TO PUBLIC USING ({match}) WITH CHECK ({match})")
     try:
         assert _space_sessions(app, "sb") == {"c0"}, "the control: sb saw the owner's chat"
-        found = [f.problem for f in rs.check(app, vector_table="") if f.subject == "kazma_chat_sessions"]
+        found = [f.problem for f in rs.check(app, vector_table="", reference=True) if f.subject == "kazma_chat_sessions"]
         assert any("kazma_app.kazma_space_id()" in p for p in found), found
         arming["alerts"].clear()
         assert lock.check_rules()
@@ -637,7 +637,7 @@ def _one_transaction_of_sa(app: str, statement: str) -> tuple[set[str], set[str]
 
 
 def _table_problems(rs: Any, app: str, table: str) -> str:
-    return " | ".join(f.problem for f in rs.check(app, vector_table="") if f.subject == table and f.blocking)
+    return " | ".join(f.problem for f in rs.check(app, vector_table="", reference=True) if f.subject == table and f.blocking)
 
 
 def test_a_constraint_that_switches_the_space_is_named_and_holds_a_person_back(rs: Any,
@@ -702,7 +702,7 @@ def test_kazmas_audit_guard_rebuilt_is_made_again_and_its_trigger_said(rs: Any, 
         said = _table_problems(rs, app, "document_audit_events")
         assert "CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, said
         assert any(f.subject == "public.kazma_document_audit_guard()" and f.blocking
-                   for f in rs.check(app, vector_table="")), "its function is not Kazma's"
+                   for f in rs.check(app, vector_table="", reference=True)), "its function is not Kazma's"
         arming["alerts"].clear()
         lock.check_rules()
         assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
@@ -710,7 +710,7 @@ def test_kazmas_audit_guard_rebuilt_is_made_again_and_its_trigger_said(rs: Any, 
         assert "set_config" not in src[0][0], "the look made Kazma's function again"
         said = _table_problems(rs, app, "document_audit_events")
         assert "CREATE TRIGGER document_audit_guard BEFORE INSERT" in said, "its trigger is still said"
-        assert not any(f.subject == "public.kazma_document_audit_guard()" for f in rs.check(app, vector_table="")), \
+        assert not any(f.subject == "public.kazma_document_audit_guard()" for f in rs.check(app, vector_table="", reference=True)), \
             "its function is Kazma's again"
         assert not lock.precondition(app)[0], "the trigger of another kind: a second person waits"
     finally:
@@ -773,7 +773,7 @@ def test_a_trigger_that_is_not_kazmas_or_runs_as_its_owner_is_named(rs: Any, db:
               "CREATE FUNCTION public.kz_inv() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; "
               "CREATE TRIGGER kz_inv BEFORE INSERT ON kazma_beliefs FOR EACH ROW EXECUTE FUNCTION public.kz_inv()")
     try:
-        subjects = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        subjects = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert "kz_other.kz_definer()" in subjects, sorted(subjects)
         said = _table_problems(rs, app, "kazma_episodes")
         assert "(CREATE TRIGGER kz_trg BEFORE INSERT ON public.kazma_episodes" in said, said
@@ -802,7 +802,7 @@ def test_what_only_a_superuser_plants_is_named(rs: Any, db: dict[str, str], armi
               "GRANT SELECT ON public.kz_ext_view TO PUBLIC")
     _sql(su, "ALTER EXTENSION hstore ADD VIEW public.kz_ext_view")
     try:
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert {"pg_catalog.kazma_beliefs", "information_schema.kazma_chat_sessions", "event trigger kz_evt",
                 "kz_ext_view"} <= found, sorted(found)
     finally:
@@ -810,7 +810,7 @@ def test_what_only_a_superuser_plants_is_named(rs: Any, db: dict[str, str], armi
                  "DROP EXTENSION IF EXISTS hstore; DROP EVENT TRIGGER IF EXISTS kz_evt; "
                  "DROP FUNCTION IF EXISTS public.kz_evt(); DROP VIEW IF EXISTS information_schema.kazma_chat_sessions")
         _sql(su, "SET allow_system_table_mods = on; DROP TABLE IF EXISTS pg_catalog.kazma_beliefs")
-    found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+    found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
     assert not found & {"pg_catalog.kazma_beliefs", "information_schema.kazma_chat_sessions",
                         "event trigger kz_evt", "kz_ext_view"}, sorted(found)
 
@@ -826,7 +826,7 @@ def test_what_only_a_superuser_plants_is_named(rs: Any, db: dict[str, str], armi
 
 def _held_back(rs: Any, arming: dict[str, Any], subject: str, part: str) -> None:
     lock, app = arming["lock"], arming["app"]
-    said = " | ".join(f.problem for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking)
+    said = " | ".join(f.problem for f in rs.check(app, vector_table="", reference=True) if f.subject == subject and f.blocking)
     assert part in said, said
     arming["alerts"].clear()
     lock.check_rules()
@@ -944,7 +944,7 @@ def test_a_catalog_look_alike_never_answers_the_rules(rs: Any, db: dict[str, str
     _sql(db["su"], "ALTER ROLE kazma_app SET search_path = public, pg_catalog")
     try:
         assert _sql(app, "SELECT count(*) FROM pg_depend") == [(0,)], "the control: an unpinned read finds the copy"
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert "public.pg_depend" in found, sorted(found)
         _held_back(rs, arming, "kazma_chat_sessions", "the constraint kz_switch")
     finally:
@@ -1017,7 +1017,7 @@ def test_an_index_with_a_class_of_its_own_is_said(rs: Any, db: dict[str, str], a
         _before, after = _one_transaction_of_sa(
             app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id) VALUES ('sa', 'c3')")
         assert after == {"c2"}, "the control: the index's class moved sa's transaction"
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert "an operator class kz_text_ops" in found, sorted(found)
         _held_back(rs, arming, "kazma_chat_sessions", "the index kz_ix")
     finally:
@@ -1044,7 +1044,7 @@ def test_a_column_of_a_type_of_its_own_is_said(rs: Any, arming: dict[str, Any]) 
         _before, after = _one_transaction_of_sa(
             app, "INSERT INTO kazma_chat_sessions (tenant_id, session_id, kz_mood) VALUES ('sb', 'c3', 'busy'::text)")
         assert "c2" in after and "c1" not in after, "the control: the cast moved sa's transaction"
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert any(s.startswith("a cast text AS") for s in found), sorted(found)
         _held_back(rs, arming, "kazma_chat_sessions", "the column kz_mood (public.kz_mood)")
     finally:
@@ -1066,7 +1066,7 @@ def test_a_database_kazmas_makers_made_is_kazmas_shape_exactly(rs: Any, db: dict
 
     from tests.test_pg_row_security import SCRIPT, _with
 
-    said = [f"{f.subject}: {f.problem}" for f in rs.check(db["app"], vector_table="") if f.blocking]
+    said = [f"{f.subject}: {f.problem}" for f in rs.check(db["app"], vector_table="", reference=True) if f.blocking]
     assert said == [], said
     name = f"kazma_rls_{uuid.uuid4().hex[:10]}"
     _sql(db["base"], f'CREATE DATABASE "{name}"')
@@ -1077,7 +1077,7 @@ def test_a_database_kazmas_makers_made_is_kazmas_shape_exactly(rs: Any, db: dict
     _sql(su, f"ALTER ROLE kazma_app PASSWORD '{db['password']}'")
     app = _with(db["base"], user="kazma_app", password=db["password"], db=name)
     assert rs.apply(app, vector_table="").complete
-    found = rs.check(app, vector_table="")
+    found = rs.check(app, vector_table="", reference=True)
     assert [f"{f.subject}: {f.problem}" for f in found if f.blocking] == []
     assert not [f for f in found if f.problem.startswith("lacks what Kazma makes")], found
 
@@ -1127,7 +1127,7 @@ def test_an_extension_vouches_only_for_its_own_superusers_objects(rs: Any, armin
               "ALTER EXTENSION hstore ADD CAST (text AS public.kz_e); "
               "ALTER EXTENSION hstore ADD FUNCTION public.kz_to_e(text)")
     try:
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert "a cast text AS kz_e" in found or "a cast text AS public.kz_e" in found, sorted(found)
         assert "public.kz_to_e(text)" in found, sorted(found)
     finally:
@@ -1191,7 +1191,7 @@ def test_an_install_upgraded_from_v0_21_2_holds_the_object_list(rs: Any, db: dic
     _sql(su, f"ALTER ROLE kazma_app PASSWORD '{db['password']}'")
     app = _with(db["base"], user="kazma_app", password=db["password"], db=name)
     assert rs.apply(app, vector_table="").complete
-    said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table="") if f.blocking]
+    said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table="", reference=True) if f.blocking]
     assert said == [], said
 
 
@@ -1213,7 +1213,7 @@ def test_pgvectors_table_holds_the_object_list(rs: Any, db: dict[str, str]) -> N
     table = store._table
     try:
         assert rs.apply(app, vector_table=table).complete
-        said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table=table) if f.blocking]
+        said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table=table, reference=True) if f.blocking]
         assert said == [], said
     finally:
         _sql(app, f"DROP TABLE IF EXISTS {table}")
@@ -1348,7 +1348,7 @@ def test_a_cast_with_no_function_is_trusted_only_from_a_superusers_extension(
     try:
         assert _sql(app, "SELECT c.castfunc::int8 FROM pg_catalog.pg_cast c "
                          "WHERE c.castsource = 'text'::regtype AND c.casttarget = 'public.kz_e'::regtype") == [(0,)]
-        found = {f.subject for f in rs.check(app, vector_table="") if f.blocking}
+        found = {f.subject for f in rs.check(app, vector_table="", reference=True) if f.blocking}
         assert "a cast text AS kz_e" in found or "a cast text AS public.kz_e" in found, sorted(found)
         assert not [s for s in found if s.startswith("a cast hstore AS")], "the control: hstore's own casts trusted"
     finally:
@@ -1365,9 +1365,65 @@ def test_a_vector_table_this_database_lacks_is_not_made_in_the_reference(
     lock, app = arming["lock"], arming["app"]
     monkeypatch.setattr(rs, "_configured_vector_table", lambda: "kazma_memory_vectors")
     assert not _sql(app, "SELECT pg_catalog.to_regclass('public.kazma_memory_vectors')")[0][0]
-    said = [f for f in rs.check(app) if f.blocking]
+    said = [f for f in rs.check(app, reference=True) if f.blocking]
     assert not [f for f in said if f.subject == "Kazma's reference schema"], said
     assert lock.arm_at_start(app).armed
+    _clean_again(arming)
+
+def test_a_reference_that_cannot_reach_its_scratch_database_is_said_never_an_outage(
+        rs: Any, arming: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scratch database the reference cannot reach (pg_hba naming
+    databases, connections used up; here one that is not there) made the
+    makers' pool time out: the timeout escaped as an outage of Kazma's own
+    database, the look said "waiting for the database" every 15 minutes and
+    never read a drift, and the makers told the availability state (§44)
+    Kazma's database was away. Now it is the finding "Kazma's reference
+    schema", the rules' own reading still runs -- a planted USING (true) is
+    said, taken away and alerted -- and §44's state is unchanged. Control:
+    the same makers outside the reference's scope report the outage."""
+    from contextlib import contextmanager
+
+    from kazma_core.db import availability, reference_schema
+
+    lock, app = arming["lock"], arming["app"]
+    assert lock.arm_at_start(app).armed
+    _three_chats(app)
+    monkeypatch.setenv("KAZMA_PG_POOL_TIMEOUT", "1")
+    gone = psycopg.conninfo.make_conninfo(app, dbname="kazma_reference_not_there")
+    made = reference_schema.scratch_database
+
+    @contextmanager
+    def unreachable(_url: str):
+        yield gone
+
+    monkeypatch.setattr(reference_schema, "scratch_database", unreachable)
+    monkeypatch.setattr(rs, "_references", {})
+    # No prober: an outage said here stays said until the test looks (the
+    # tests' own probe answers at once and would end it unseen).
+    monkeypatch.setattr(availability, "_spawn_prober", lambda *_a: None)
+    availability.reset()
+    before = availability.snapshot()
+    _sql(app, "CREATE POLICY kz_open ON kazma_chat_sessions AS PERMISSIVE FOR ALL TO PUBLIC USING (true)")
+    try:
+        assert {"c1", "c2"} <= _space_sessions(app, "sa"), "the control: the planted policy opens sb's chat"
+        said = {(f.subject, f.problem) for f in rs.check(app, vector_table="", reference=True) if f.blocking}
+        assert any(subject == "Kazma's reference schema" for subject, _ in said), said
+        assert any(subject == "kazma_chat_sessions" and "kz_open" in problem for subject, problem in said), said
+        arming["alerts"].clear()
+        assert lock.check_rules() is not None, "read and said, never raised as the database away"
+        assert [a[0] for a in arming["alerts"]] == [lock.NOT_IN_PLACE_ALERT], arming["alerts"]
+        assert "Kazma's reference schema" in lock.open_problem().what
+        assert _space_sessions(app, "sa") == {"c1"}, "the planted policy is taken away"
+        assert availability.snapshot() == before and not availability.is_away()
+        with pytest.raises((psycopg.Error, RuntimeError)):
+            reference_schema.make(gone)
+        assert availability.is_away(), "the control: outside the scope, the makers report an outage"
+    finally:
+        _sql(app, "DROP POLICY IF EXISTS kz_open ON kazma_chat_sessions")
+        availability.reset()
+        monkeypatch.setattr(reference_schema, "scratch_database", made)
+        monkeypatch.setattr(rs, "_references", {})
+    lock.check_rules()  # the reference made again: the rules read clean
     _clean_again(arming)
 
 

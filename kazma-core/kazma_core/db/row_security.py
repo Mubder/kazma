@@ -849,15 +849,19 @@ def _reference_shapes(url: str, all_rules: dict[str, Rule], vector_table: str | 
                       dimension: int) -> dict[str, Any]:
     """Kazma's own shape of each rule's table: made in a scratch database on
     the server of *url* by Kazma's own makers and ``apply``, read on the
-    pinned path, kept for the process. Raises what making it raises."""
+    pinned path, kept for the process. The makers run outside the
+    availability state (``availability.elsewhere``): the scratch database is
+    not Kazma's, so what fails there is no outage of it. Raises what making
+    it raises."""
     key = (url, vector_table or "", dimension)
     with _references_lock:
         held = _references.get(key)
     if held is not None:
         return held
-    from kazma_core.db import reference_schema
+    from kazma_core.db import availability, reference_schema
 
-    with reference_schema.scratch_database(url) as scratch:
+    with availability.elsewhere("the second lock's reference schema"), \
+            reference_schema.scratch_database(url) as scratch:
         reference_schema.make(scratch, vector_table=vector_table or None, vector_dimension=dimension or None)
         done = apply(scratch, vector_table=vector_table or "", mark=False)
         if not done.complete:
@@ -871,13 +875,15 @@ def _reference_shapes(url: str, all_rules: dict[str, Rule], vector_table: str | 
 
 
 def _reference_errors() -> tuple[type[BaseException], ...]:
-    """What making the reference can meet that is not an outage: a refusal
-    (no CREATEDB), a store's own error, a missing package."""
+    """Everything making the reference can fail with, a sign-in refused, a
+    pool's timeout and a closed pool included (``psycopg_pool``'s errors are
+    ``psycopg.Error``'s): none is an outage of Kazma's own database, which
+    the rules' reading on the owner's own connection says right after, if it
+    is one. Besides the driver's: a refusal said in words (``RuntimeError``,
+    a pool that could not open), a missing package, a file."""
     import psycopg
 
-    return (psycopg.ProgrammingError, psycopg.errors.InsufficientPrivilege, psycopg.IntegrityError,
-            psycopg.DataError, psycopg.InternalError, psycopg.NotSupportedError, RuntimeError, ValueError,
-            ImportError, OSError)
+    return (psycopg.Error, RuntimeError, ValueError, ImportError, OSError)
 
 
 def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present: list[str],
@@ -1152,28 +1158,43 @@ def _other_schema_findings(cur: Any) -> list[Finding]:
     return out
 
 
-def _findings(cur: Any, all_rules: dict[str, Rule], url: str = "", vector_table: str | None = None) -> list[Finding]:
+def _findings(cur: Any, all_rules: dict[str, Rule], url: str = "", vector_table: str | None = None, *,
+              reference: bool = False) -> list[Finding]:
     out = _role_findings(cur)
     role = _role_row(cur) is not None
     out += _function_findings(cur) + _own_function_findings(cur) + _public_findings(cur)
     present = _present(cur, all_rules)
     for table in present:
         out += _table_findings(cur, table, all_rules[table], role)
-    if url:
+    if reference and url:
         out += _reference_findings(cur, url, all_rules, present, vector_table)
     return out + _schema_findings(cur, all_rules, role)
 
 
-def check(url: str, *, vector_table: str | None = None) -> list[Finding]:
-    """How the database at *url* differs from the rules, read-only; empty
-    when every table there holds its rule and is what Kazma makes
-    (:func:`_reference_findings`: compared with Kazma's own schema, made
-    once a process in a scratch database). A table not made yet is
-    skipped."""
+def check(url: str, *, vector_table: str | None = None, reference: bool = False) -> list[Finding]:
+    """How the database at *url* differs from the rules: empty when every
+    table there holds its rule. A table not made yet is skipped.
+
+    Read-only by default: the catalog read on the owner's connection,
+    nothing written or made anywhere. *reference* also compares each rule's
+    table with what Kazma makes (:func:`_reference_findings`), which makes a
+    scratch database on the server, runs Kazma's makers and ``apply``
+    there, and drops it (once a process): only the arming proof, the armed
+    look, the armed precondition and the owner's ``scripts/row_security.py
+    check`` ask for it -- never a path that runs with the lock not armed
+    (``tests/test_reference_schema.py`` holds every caller to that)."""
     table = vector_table if vector_table is not None else _configured_vector_table()
     all_rules = rules(table)
     with _owner_connect(url, autocommit=True) as conn, conn.cursor() as cur:
-        return _findings(cur, all_rules, url, table or None)
+        return _findings(cur, all_rules, url, table or None, reference=reference)
+
+
+def role_findings(url: str) -> list[Finding]:
+    """What the space role lacks in the catalog of the database at *url*,
+    read-only on the owner's connection: the precondition's words while the
+    lock is not armed (``second_lock._role_words``)."""
+    with _owner_connect(url, autocommit=True) as conn, conn.cursor() as cur:
+        return _role_findings(cur)
 
 
 # ── putting the rules in place ──────────────────────────────────────────
@@ -2070,7 +2091,8 @@ def prove(url: str, known: Iterable[str], *, vector_table: str | None = None) ->
     known = set(known)
     table = vector_table if vector_table is not None else _configured_vector_table()
     all_rules = rules(table)
-    proof = Proof(findings=check(url, vector_table=table or ""), strays=space_rows(url, known, vector_table=table or ""))
+    proof = Proof(findings=check(url, vector_table=table or "", reference=True),
+                  strays=space_rows(url, known, vector_table=table or ""))
     # What stopped it, in the finding's own words (delta review N2).
     role = [f.problem for f in proof.findings if f.subject == SPACE_ROLE and f.blocking]
     if role:

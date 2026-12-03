@@ -683,9 +683,11 @@ def check_rules() -> list[str] | None:
 
 
 def _blocking_findings(address: str) -> list:
+    """The armed look's reading (:func:`_put_back`, only in a process that
+    armed): the rules, and each table against what Kazma makes."""
     from kazma_core.db import row_security
 
-    return [f for f in row_security.check(address) if f.blocking]
+    return [f for f in row_security.check(address, reference=True) if f.blocking]
 
 
 def _blocking(address: str) -> list[str]:
@@ -805,11 +807,13 @@ def _when(at: float) -> str:
 def _role_words(address: str) -> str:
     """What the space role lacks in the catalog, as a sentence to add to
     what closes the precondition; "" when it is in place or the catalog
-    cannot be read (the reason already said stands)."""
+    cannot be read (the reason already said stands). Asked while the lock
+    is not armed: the role's catalog row alone, read-only -- never the
+    rules' whole reading, which makes the reference schema."""
     try:
         from kazma_core.db import row_security
 
-        role = [f for f in row_security.check(address) if f.subject == row_security.SPACE_ROLE]
+        role = [f for f in row_security.role_findings(address) if f.subject == row_security.SPACE_ROLE]
     except (*_failures(), ImportError):
         return ""
     return f" It needs the role {row_security.SPACE_ROLE} ({role[0].problem}): {role[0].fix}." if role else ""
@@ -853,8 +857,11 @@ def precondition(url: str | None = None) -> tuple[bool, str, str, bool, str]:
     read as the owner). The server answers from its own state; any other
     process from the record the server keeps, and only while the process
     that kept it still runs (else "stale", review L2). On SQLite it does not
-    apply: the first lock is the one every install has. Reads only;
-    blocking (Postgres)."""
+    apply: the first lock is the one every install has. Blocking (Postgres).
+    Not armed, it reads only, and only the role's catalog row
+    (:func:`_role_words`); armed, its reading compares each table with
+    Kazma's own schema, made once a process in a scratch database
+    (``row_security.check(reference=True)``)."""
     address = url if url is not None else _database_url()
     if not _is_postgres(address):
         return (True, "does not apply: Kazma's database is not Postgres, so there is no second lock; Kazma's own "
@@ -892,7 +899,9 @@ def precondition(url: str | None = None) -> tuple[bool, str, str, bool, str]:
     if state.rules_missing:
         return (False, f"armed, and its rules are not all in place ({state.rules_missing})", _MISSING_CLOSES, True,
                 RULES_MISSING)
-    now = [f"{f.subject}: {f.problem}" for f in row_security.check(address) if f.blocking]
+    # Armed here: the rules read as the look reads them, each table against
+    # what Kazma makes (only this branch; the unarmed ones above read none).
+    now = [f"{f.subject}: {f.problem}" for f in row_security.check(address, reference=True) if f.blocking]
     if now:
         return (False, f"armed at {said}, and {len(now)} of its rules differ now: {'; '.join(now[:3])}",
                 _MISSING_CLOSES, True, DIFFER_NOW)

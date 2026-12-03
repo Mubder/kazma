@@ -15,6 +15,8 @@ import ast
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -77,8 +79,6 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
     and the databases kept."""
     import time
 
-    import pytest
-
     psycopg = pytest.importorskip("psycopg")
     sql = pytest.importorskip("psycopg.sql")
     conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
@@ -126,7 +126,6 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
 
 
 def test_a_name_that_is_not_a_scratch_databases_is_never_touched() -> None:
-    import pytest
     from kazma_core.db import reference_schema
 
     url = "postgresql://kazma_app@127.0.0.1/kazma_reference_1700000000_0123456789ab"
@@ -145,3 +144,217 @@ def test_the_reference_fits_in_the_budgets_headroom() -> None:
     from kazma_core.memory.state_backend import MIRROR_POOL_MAX
 
     assert max(reference_schema.REFERENCE_POOL_MAX, MIRROR_POOL_MAX) + 1 < second_lock.HEADROOM
+
+
+# ── who may make the reference (S4-01 step 6, the merge review's High) ────
+#
+# ``row_security.check`` read the catalog only, until the reference made it
+# create a scratch database, run every maker and ``apply`` there (making
+# the space role, cluster-wide, for a login that may) -- and the unarmed
+# paths called it: ``kazma doctor``, ``kazma spaces migrate --check`` and a
+# new account's precondition. The reference is asked for by name now.
+
+#: Every function that reads the rules with ``row_security.check``, and
+#: whether it asks for the reference (``reference=True``): only a path that
+#: runs with the lock armed, or the owner's own command, may.
+CHECK_CALLERS: dict[str, bool] = {
+    # The arming proof: a start with the switch set, or the owner's prove.
+    "kazma-core/kazma_core/db/row_security.py::prove": True,
+    # The armed look (_put_back, only in a process that armed).
+    "kazma-core/kazma_core/db/second_lock.py::_blocking_findings": True,
+    # Its armed branch only: the test below holds the unarmed ones.
+    "kazma-core/kazma_core/db/second_lock.py::precondition": True,
+    # The owner's ``scripts/row_security.py check``.
+    "scripts/row_security.py::main": True,
+    # ``kazma doctor`` and ``kazma self-check``: read-only, armed or not.
+    "kazma-cli/kazma_cli/doctor.py::_second_lock_found": False,
+}
+
+_ROW_SECURITY = "kazma_core.db.row_security"
+
+
+def _check_calls(rel: str, source: str) -> dict[str, set[object]]:
+    """Each function of *source* that calls ``row_security.check`` (by any
+    name it is imported under), and the ``reference`` it passes: False when
+    it passes none, True or False when a literal, ``"not a literal"``
+    otherwise."""
+    tree = ast.parse(source)
+    modules = {"row_security"} if not rel.endswith("db/row_security.py") else set()
+    bare = {"check"} if rel.endswith("db/row_security.py") else set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "kazma_core.db":
+            modules |= {a.asname or a.name for a in node.names if a.name == "row_security"}
+        elif isinstance(node, ast.ImportFrom) and node.module == _ROW_SECURITY:
+            bare |= {a.asname or a.name for a in node.names if a.name == "check"}
+        elif isinstance(node, ast.Import):
+            modules |= {a.asname for a in node.names if a.name == _ROW_SECURITY and a.asname}
+    found: dict[str, set[object]] = {}
+
+    def is_check(func: ast.expr) -> bool:
+        if isinstance(func, ast.Attribute) and func.attr == "check":
+            return isinstance(func.value, ast.Name) and func.value.id in modules
+        return isinstance(func, ast.Name) and func.id in bare
+
+    def visit(node: ast.AST, qual: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                visit(child, f"{qual}.{child.name}" if qual else child.name)
+                continue
+            if isinstance(child, ast.Call) and is_check(child.func):
+                given = next((k.value for k in child.keywords if k.arg == "reference"), None)
+                flag: object = False
+                if given is not None:
+                    literal = isinstance(given, ast.Constant) and isinstance(given.value, bool)
+                    flag = given.value if literal else "not a literal"
+                found.setdefault(f"{rel}::{qual or '<module>'}", set()).add(flag)
+            visit(child, qual)
+
+    visit(tree, "")
+    return found
+
+
+def _sources_reading_the_rules() -> dict[str, str]:
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--",
+                             "kazma-*/kazma_*/*.py", "scripts/*.py"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout.split()
+    return {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+            if "/tests/" not in rel and (ROOT / rel).exists()}
+
+
+def test_only_armed_paths_and_the_owners_command_ask_for_the_reference() -> None:
+    found: dict[str, set[object]] = {}
+    for rel, source in _sources_reading_the_rules().items():
+        if "check" in source:
+            found.update(_check_calls(rel, source))
+    assert set(found) == set(CHECK_CALLERS), (
+        "a caller of row_security.check to declare in CHECK_CALLERS (does it run unarmed?): "
+        f"{sorted(set(found) ^ set(CHECK_CALLERS))}")
+    wrong = {where: sorted(map(str, flags)) for where, flags in found.items() if flags != {CHECK_CALLERS[where]}}
+    assert not wrong, f"a caller passes another reference than declared: {wrong}"
+
+
+def test_the_reference_gate_finds_a_planted_caller() -> None:
+    planted = ("from kazma_core.db import row_security as rs\n"
+               "from kazma_core.db.row_security import check as read_rules\n"
+               "def doctor_line(url):\n    return rs.check(url, reference=True)\n"
+               "def people_page(url, flag):\n    return read_rules(url, reference=flag)\n"
+               "def plain(url):\n    return rs.check(url)\n"
+               "def other(url):\n    return preconditions.check(for_switch=False)\n")
+    assert _check_calls("kazma-ui/kazma_ui/x.py", planted) == {
+        "kazma-ui/kazma_ui/x.py::doctor_line": {True},
+        "kazma-ui/kazma_ui/x.py::people_page": {"not a literal"},
+        "kazma-ui/kazma_ui/x.py::plain": {False},
+    }
+
+
+class _EmptyCatalog:
+    """The owner's connection to a database that holds nothing of Kazma's
+    yet (the live install: Spaces off, no space role): every read empty."""
+
+    description = ()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self, *args, **kwargs):
+        return self
+
+    def execute(self, sql, params=None):
+        return self
+
+    def fetchall(self):
+        return []
+
+    def fetchone(self):
+        return None
+
+
+@pytest.mark.real_preconditions
+def test_the_unarmed_paths_never_make_the_reference(monkeypatch) -> None:
+    """With the switch unset and the lock not armed, ``kazma doctor`` (and
+    ``self-check``), ``kazma spaces migrate --check`` (``once_on``) and a new
+    account (``create_person``) read the catalog only: no scratch database,
+    no ``apply``, no role made. On e58f2c367 each made the reference.
+    Control: the reference asked for by name is made."""
+    import contextlib
+
+    from kazma_core.db import reference_schema, row_security, second_lock
+    from kazma_core.spaces import people, preconditions
+
+    made: list[str] = []
+
+    @contextlib.contextmanager
+    def scratch(url):
+        made.append("scratch_database")
+        raise RuntimeError("the reference was made")
+        yield url  # never reached
+
+    def refused(what):
+        def _call(*args, **kwargs):
+            made.append(what)
+            raise RuntimeError(f"{what} was called")
+        return _call
+
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+    monkeypatch.setattr(reference_schema, "scratch_database", scratch)
+    monkeypatch.setattr(row_security, "apply", refused("apply"))
+    monkeypatch.setattr(row_security, "_make_role", refused("_make_role"))
+    monkeypatch.setattr(row_security, "_owner_connect", lambda _url, **_kw: _EmptyCatalog())
+    monkeypatch.setattr(row_security, "_references", {})
+    monkeypatch.setattr(row_security, "_configured_vector_table", lambda: "")
+    monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: url)
+    monkeypatch.setattr("kazma_core.db.backend.is_postgres", lambda: True)
+    monkeypatch.setattr(second_lock, "_database_url", lambda: url)
+    monkeypatch.setattr(second_lock, "read_record", lambda *a, **k: None)
+    monkeypatch.setattr(second_lock, "_last", second_lock.Arming())
+    assert not row_security.armed()
+
+    from kazma_cli import doctor
+
+    lines = doctor._second_lock_rows()
+    assert lines and "the role kazma_space: the role does not exist" in lines[0][1], lines
+    [found] = preconditions.once_on()
+    assert not found.ok and "kazma_space" in found.fix, found
+    monkeypatch.setattr(people, "_require_enforced", lambda: None)  # Spaces on, the switch unset
+    monkeypatch.setattr(preconditions, "PRECONDITIONS",
+                        {"second_lock": preconditions.PRECONDITIONS["second_lock"]})
+    with pytest.raises(people.PeopleRefused):
+        people.create_person("Sam", "a-long-enough-pass-phrase-1", by="owner")
+    assert made == [], f"an unarmed path made the reference: {made}"
+
+    said = row_security.check(url, vector_table="", reference=True)
+    assert made == ["scratch_database"], "the control: asked for by name, it is made"
+    assert any(f.subject == "Kazma's reference schema" and f.blocking for f in said)
+
+
+def test_a_failure_on_a_database_that_is_not_kazmas_is_no_outage(monkeypatch) -> None:
+    """The reference's makers run on a scratch database: a failure there
+    (a pool's timeout, a refused sign-in) reported by Kazma's own stores
+    is not an outage of Kazma's database, and a success there does not end
+    one (``availability.elsewhere``). Control: the same report outside it
+    makes Kazma's database away."""
+    psycopg_pool = pytest.importorskip("psycopg_pool")
+    from kazma_core.db import availability
+
+    timeout = psycopg_pool.PoolTimeout("couldn't get a connection after 1.00 sec")
+    # No prober: the tests' own probe answers at once and would end an
+    # outage before it is looked at.
+    monkeypatch.setattr(availability, "_spawn_prober", lambda *_a: None)
+    availability.reset()
+    try:
+        before = availability.snapshot()
+        with availability.elsewhere("the second lock's reference schema"):
+            assert availability.note_failure("pool", timeout) is False
+            availability.note_success("pool")
+        assert availability.snapshot() == before and not availability.is_away()
+        assert availability.note_failure("pool", timeout) is True, "the control: Kazma's own pool's timeout"
+        assert availability.is_away()
+        with availability.elsewhere("the second lock's reference schema"):
+            availability.note_success("pool")
+        assert availability.is_away(), "a success elsewhere does not end Kazma's outage"
+    finally:
+        availability.reset()
