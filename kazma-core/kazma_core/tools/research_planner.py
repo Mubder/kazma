@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
+from kazma_core.tools.research_synthesize import report_language
 
 __all__ = [
     "ResearchPlan",
@@ -193,7 +194,8 @@ async def plan_research_queries(
         # The topic is the tool's argument, written by the model from the
         # conversation: fenced (the review of 11c71cf8a).
         f"Topic: {format_untrusted_block(topic, source='research:topic')}\n"
-        f"Language hint: {language or 'en'}\n"
+        # A known code, never the raw argument (the recheck of 91d994d72).
+        f"Language hint: {'ar' if report_language(topic, language) == 'ar' else 'en'}\n"
         f"Depth: {'deep' if is_deep else 'standard'}\n"
         f"Need up to {n} search_queries.\n"
     )

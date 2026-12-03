@@ -179,9 +179,22 @@ async def test_no_model_client_is_said_in_the_readers_language(model, no_network
         answer = await nlp.arabic_translate("thank you very much", "ar")
     finally:
         _REQUEST_LANG.reset(token)
-    assert answer.startswith("Error: translation failed") and "demo-internal-detail" not in answer
-    assert t("tool.translation_no_model", lang) in answer, answer
-    assert t("tool.translation_no_model", lang) == nlp._NO_MODEL_WORDS[lang]
+    assert "demo-internal-detail" not in answer
+    # The whole line in the reader's language (the recheck of 91d994d72);
+    # "Error:" is the tools' marker.
+    reason = t("tool.translation_no_model", lang)
+    assert answer == "Error: " + t("tool.translation_failed", lang, reason=reason), answer
+    if lang == "ar":
+        assert "translation failed" not in answer and "no model" not in answer
+
+
+def test_the_translation_words_are_the_catalogs_in_both_languages():
+    from kazma_ui.i18n import t
+
+    for key, words in nlp._WORDS.items():
+        for lang in ("en", "ar"):
+            assert t(key, lang) == words[lang], (key, lang)
+        assert any("؀" <= c <= "ۿ" for c in words["ar"]), key
 
 
 async def test_a_model_failure_is_an_error_not_the_source_text(model, no_network):

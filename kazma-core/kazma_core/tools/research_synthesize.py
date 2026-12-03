@@ -9,7 +9,14 @@ from pathlib import Path
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
 
-__all__ = ["synthesize_from_digests"]
+__all__ = ["KazmaOutline", "synthesize_from_digests"]
+
+
+class KazmaOutline(str):
+    """An outline Kazma wrote itself (the research pipeline's report
+    sections, ``report_words(lang)["outline"]``): sent to the model as an
+    instruction. A plain ``str`` outline is the tool's argument and is
+    fenced."""
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +161,9 @@ async def synthesize_from_digests(
     for i, pth in enumerate(path_list[:20], 1):
         body = await asyncio.to_thread(_load_body, pth)
         if body is None:
-            blocks.append(f"### Source {i}: {pth}\n_(failed to load)_\n")
+            # The path as given never reaches the model when it did not
+            # resolve to a file: only Kazma's words (the recheck of 91d994d72).
+            blocks.append(f"### Source {i}\n_(failed to load)_\n")
             continue
         # Prefer existing digest if huge raw file
         if len(body) > 20_000:
@@ -190,10 +199,19 @@ async def synthesize_from_digests(
 
     lang = report_language(q, language)
     words = report_words(lang)
-    # The question and outline are the tool's arguments, written by the model
-    # from the conversation: fenced like the sources (the review of 11c71cf8a).
-    outline_block = (f"\nTarget outline:\n{format_untrusted_block(outline.strip(), source='research:outline')}\n"
-                     if outline.strip() else "")
+    # Whose outline it is decides how it is sent, by where it comes from: the
+    # research pipeline's own (KazmaOutline, the report's sections) is an
+    # instruction; one that came in as the tool's argument is written by the
+    # model from the conversation and is fenced like the sources. A tool's
+    # arguments are JSON strings, never a KazmaOutline (the recheck of
+    # 91d994d72: the pipeline's sections arrived fenced as "only context").
+    if isinstance(outline, KazmaOutline):
+        outline_block = f"\nTarget outline (write these sections):\n{str(outline).strip()}\n"
+    elif outline.strip():
+        outline_block = (f"\nTarget outline:\n"
+                         f"{format_untrusted_block(outline.strip(), source='research:outline')}\n")
+    else:
+        outline_block = ""
     write_in = (
         f"- Write the whole analysis in {_LANGUAGE_NAMES.get(lang, lang)}, headings "
         "included, whatever language the sources are in; keep URLs, file paths, code "
