@@ -197,7 +197,7 @@ _LOOK_BACK = 12
 
 
 def _starts_a_sentence(raw: str, at: int) -> bool:
-    """Whether a sentence starts at *at* in *raw*: nothing but space before
+    r"""Whether a sentence starts at *at* in *raw*: nothing but space before
     it, or the end of one -- :data:`_SENTENCE_ENDS` (a closing quote or
     bracket after it) then space, or a line break then nothing but space.
     Read by the characters, not a pattern: ``\n\s*$`` searched over a run
