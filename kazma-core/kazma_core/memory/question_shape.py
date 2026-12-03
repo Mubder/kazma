@@ -17,6 +17,12 @@ Two shapes change what recall must do:
   showed at most five facts and five turns, so a count or a list could not be
   answered from it (F9); such a question gets a longer, compact list, and
   ``memory_list`` lists the rest.
+* **A count or a total** (:func:`asks_how_many`): "How many art events did I
+  go to?", "What did I spend in total?", "كم فعالية فنية رحت؟", "كم المجموع؟".
+  Each answer is one instance of what the question names, usually past the
+  start of its conversation, so the block cuts a count's possibly related
+  lines around the question's words (C5 22b). It is no list by this reading
+  alone (:func:`asks_for_all` reads lists as before).
 
 Linear patterns only: bounded alternations of fixed words.
 """
@@ -29,8 +35,8 @@ from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts", "is_follow_up",
-           "standalone_query", "turns_in_context"]
+__all__ = ["asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+           "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
 _OPENERS_EN = re.compile(
@@ -108,6 +114,13 @@ def standalone_query(question: str, earlier: Sequence[str] | None) -> str:
     return " ".join([*reversed(kept), q])
 
 
+#: A count or a total (:func:`asks_how_many`), in each language.
+_COUNT_EN = re.compile(r"\b(?:how many|total\b|altogether\b|combined\b|sum of\b)", re.IGNORECASE)
+#: Folded, as the text is read ("الإجمالي" is "الاجمالي"). "العدد الكلي" is
+#: "the total number".
+_COUNT_AR = re.compile(
+    r"(?:^|\s)(?:كم مره|عدد|(?:ال|بال)?مجموع|(?:ال|بال)?اجمالي(?:ه)?|اجمالا|الكلي)(?=\s|$|[؟?.,،!])"
+)
 _ALL_EN = re.compile(
     r"\b(?:how many|list\b|lists\b|all (?:the|my|of|your|our|his|her|their|those|these)\b|"
     r"every\s+(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|all the times)",
@@ -119,6 +132,36 @@ _ALL_AR = re.compile(
     r"(?:^|\s)(?:كم مره|كل\s+(?:ال|ا)\S+|كل\s+\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: "كم" and the word after it: Arabic asks "how many" as "كم" before a noun
+#: ("كم وصفة جربت؟", "how many recipes have I tried?"), and "how much" or
+#: "how long" as "كم" before a verb, a measure or "من الوقت" ("كم صرفت؟",
+#: "كم سعر", "كم من الوقت"). Folded.
+_KAM = re.compile(r"(?:^|\s)كم\s+([^\s؟?.,،!]+)")
+#: After "كم": not a count ("كم رقم" asks which number). A past verb is read
+#: by its ending (``_kam_counts``).
+_KAM_NOT_A_COUNT = frozenset((
+    "من", "منذ", "كان", "كانت", "كنت", "صار", "صارت", "زاد", "زادت", "نقص", "بقي", "باقي", "استغرق",
+    "استغرقت", "اخذ", "ياخذ", "تاخذ", "يكلف", "تكلف", "كلف", "سعر", "ثمن", "عمر", "عمري", "عمره", "عمرها",
+    "رقم", "رقمي", "رقمك", "رقمه", "رقمها", "الساعه", "الوقت", "وقت", "المبلغ", "مبلغ", "نسبه", "طول",
+    "وزن", "حجم", "مسافه", "درجه", "تكلفه", "قيمه", "اسرع", "اكثر", "اقل", "اغلي", "ارخص", "اطول", "اقصر",
+    "اكبر", "اصغر", "ابعد", "اقرب", "احتاج", "يحتاج", "تحتاج", "وانا", "وانت", "وهو", "وهي", "واحنا", "ونحن",
+))
+#: A past verb "كم" asks the amount of ("كم صرفت", "كم صرفنا"): its ending,
+#: on a word at least this long; a noun so ending is "بيت", "وقت", "صوت".
+_KAM_VERB_ENDS = ("ت", "نا")
+_KAM_VERB_LETTERS = 4
+
+
+def _kam_counts(folded: str) -> bool:
+    """Whether the folded question asks "كم" of a noun: how many."""
+    for match in _KAM.finditer(folded):
+        word = match.group(1)
+        if word in _KAM_NOT_A_COUNT:
+            continue
+        if word.endswith(_KAM_VERB_ENDS) and len(word) >= _KAM_VERB_LETTERS:
+            continue
+        return True
+    return False
 
 
 def asks_for_all(question: str | None) -> bool:
@@ -131,6 +174,26 @@ def asks_for_all(question: str | None) -> bool:
     if not said:
         return False
     return bool(_ALL_EN.search(said) or _ALL_AR.search(fold_for_search(said).lower()))
+
+
+def asks_how_many(question: str | None) -> bool:
+    """Whether *question* asks how many there are of a kind, or their total:
+    "how many", "in total", "altogether", "كم مرة", "كم وصفة", "عدد",
+    "المجموع", "الإجمالي". Each of its answers names one instance ("we
+    ordered from Uber Eats") of what the question names ("food delivery
+    services"), usually past the start of its conversation: the block cuts
+    its possibly related lines around the question's words (C5 22b). Not
+    "list every note": such a question names what it lists, and its answers
+    say it."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if _COUNT_EN.search(said):
+        return True
+    folded = fold_for_search(said).lower()
+    return bool(_COUNT_AR.search(folded) or _kam_counts(folded))
 
 
 #: Words that only say "what did we talk about": a question about a period

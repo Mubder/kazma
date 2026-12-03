@@ -401,6 +401,12 @@ def _asks_for_all(text: str) -> bool:
     return asks_for_all(text)
 
 
+def _asks_how_many(text: str) -> bool:
+    from kazma_core.memory.question_shape import asks_how_many
+
+    return asks_how_many(text)
+
+
 def _asks_what_was_said(text: str) -> bool:
     """A question naming nothing but talk and its time (part G)."""
     from datetime import UTC, datetime
@@ -702,6 +708,14 @@ PAIRS: list[Pair] = [
          "I run daily", "أركض كل يوم", _asks_for_all, False),
     Pair("asks_for_all", (M + "memory/question_shape.py",),
          "How many times did I go to the gym?", "كم مرة رحت النادي؟", _asks_for_all, True),
+    Pair("asks_how_many", (M + "memory/question_shape.py",),
+         "How many recipes have I tried?", "كم وصفة جربت؟", _asks_how_many, True),
+    Pair("asks_for_a_total", (M + "memory/question_shape.py",),
+         "What did I spend in total on gifts?", "كم المجموع اللي صرفته على الهدايا؟", _asks_how_many, True),
+    Pair("how_much_is_not_a_count", (M + "memory/question_shape.py",),
+         "How much did I spend on the bag?", "كم صرفت على الشنطة؟", _asks_how_many, False),
+    Pair("a_list_is_not_a_count", (M + "memory/question_shape.py",),
+         "List every note I asked you to keep.", "عطني كل الملاحظات اللي طلبت منك تحفظها.", _asks_how_many, False),
     Pair("about_me_line", (M + "memory/profile_suggestions.py",),
          "I live in Porto, near the river.", "أسكن في بورتو، قرب النهر.", _about_me_line, (True, True)),
     Pair("asks_what_was_said", (M + "memory/question_shape.py",),

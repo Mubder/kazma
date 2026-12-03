@@ -1128,6 +1128,97 @@ built, and the main session decides what follows.
 * Files: `memory/recall.py`, `memory/question_shape.py`,
   `memory/episode_text.py` and `memory/limits.py`.
 
+**Built (3 Dec): 22b alone, on Kazma's dev answers.**
+
+* **What changed.** A question asking how many, or a total
+  (`question_shape.asks_how_many`), has its possibly related lines cut
+  around the question's words, or around the passage that brought them.
+  The cut is at the least room (`RECALL_OTHER_LEAST`, 250 characters), not
+  from the line's start (200 + 300; a list's 120 + 160). That is where a
+  count's instance usually stands: "By the way, my weekends have been all
+  about Uber Eats" after a talk about recipes.
+* **What did not change.**
+  * The count reading lists nothing and lowers no floor: `asks_for_all`
+    reads as before.
+  * Every other question's line is made exactly as before. All 183 of the
+    product measures' blocks are byte-identical, the benchmark's 5 count
+    questions included: none of them shows a possibly related line.
+* **The question shapes.**
+  * English: "how many", "total", "altogether", "combined", "sum of".
+  * Arabic, folded: "كم مرة", "عدد", "المجموع", "الإجمالي" and
+    "الإجمالية", "إجمالاً", "الكلي", and "كم" before a noun ("كم وصفة
+    جربت؟").
+  * "كم" before a verb ("كم صرفت", "كم صرفنا"), a measure ("كم سعر",
+    "كم رقم") or "من الوقت" is "how much" or "how long", as English's "how
+    much" is.
+  * On the LongMemEval translations, 73 of the 77 English count questions
+    read as one in Gulf Arabic and 74 in MSA. The plan's Arabic list alone
+    gave 12 and 43.
+  * Every alternative of both patterns is paired in English and Arabic
+    (`tests/test_memory_gathered_line.py`, a planted alternative as the
+    control).
+* **Measured: Kazma's block, dev 200 answered.** Reader
+  gemini-2.5-flash-lite; judges gemini-2.5-flash-lite and
+  gemini-3.1-flash-lite; the w9-dev-qwen written stores.
+
+  | | judge 1 right | up / down | judge 2 right | prompt tokens, mean | spend |
+  |---|---|---|---|---|---|
+  | before | 128 (0.64) | | 132 | 1,451 | $0.09 |
+  | 22b | 135 (0.675) | 7 / 0 | 134 | 1,448 | $0.09 |
+  | 22b, noise run | 135 | 0 flips | 134 | | $0.09 |
+
+  * The 7 gained are 4 multi-session questions and 3 temporal ones.
+  * This reader gives the same answer to the same block (A1's main and
+    noise runs: 0 flips in 200).
+* **Measured: no model.**
+  * Every locked set reads the same as a plain lock: the benchmark's 111
+    gated scores, the speakers set, the small store, the fact kinds'
+    lists and the product measures.
+  * The parallel set reads the same in every wording.
+  * Dev's free proxies read the same but the block: p50 5,347 -> 5,300
+    characters, tokens p50 1,337 -> 1,325 and p95 1,489 -> 1,493.
+
+**Tried and declined (3 Dec): 22a, gathering, with 22b.** A count kept
+every conversation above the question's background, and a count was read
+as a list.
+
+| | before | 22a | 22a + 22b |
+|---|---|---|---|
+| dev: right (judge 1) | 128 | 127 (3 up, 4 down) | 135 (9 up, 2 down) |
+| dev: every answering conversation shown (no model) | 0.8247 | 0.8763 | 0.8763 |
+| dev: precision of the shown | 0.828 | 0.7859 | 0.7859 |
+| parallel set, evidence turn EN / Gulf / MSA | 83.98 / 81.22 / 77.90 | | 86.19 / 84.53 / 81.77 |
+
+* **Five gated precisions fell:**
+  * dense 0.2259 -> 0.2092;
+  * list 0.5071 -> 0.5002;
+  * overall 0.4878 -> 0.4854;
+  * second.dense 0.2732 -> 0.2420;
+  * second.overall 0.4050 -> 0.4022.
+* **Elsewhere:**
+  * the small store's precision went 0.6771 -> 0.6699;
+  * the product measures' token maximum went 1,341 -> 1,487;
+  * the fact kinds' lock failed: "كم حفلة غنائية حضرت؟", read as a list,
+    showed a neighbour's wedding as possibly related.
+* **Why declined.** The trade rule refuses this trade: nothing gated rises by
+  0.05. The main session declined to lock it outside the rule, since that
+  would be editing a gate to pass. The owner may overrule.
+* **What follows.** 22b alone gains as much as 22a + 22b, with no lock
+  moved. By the stop rule, 22c and 22d are for the main session to decide.
+* **For the owner's memory audit (after 8 Dec).** Gathering showed 10 more
+  dev questions with every answering conversation, and raised the parallel
+  set by 2 to 4 points. Its cost fell on locked precision, and its answers
+  came only with 22b. A measured dev gain cannot pay for a trade today.
+  Whether it should is the audit's question.
+
+Spend (lane C): $0.54 at list prices. That is six dev runs of $0.09,
+each with a hard $0.30 stop:
+
+* before;
+* 22a;
+* 22a + 22b and its noise run;
+* 22b and its noise run.
+
 ### D1. The transfer sets again, and the report split's one look (S of work; about two days of runs)
 
 This runs after lane C has landed on main and been deployed. B1 changes no

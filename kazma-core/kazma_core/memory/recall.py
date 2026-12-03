@@ -120,6 +120,11 @@ class RecallResult:
     #: The question asked for every memory of a kind (part F): more lines,
     #: shorter, and a note that ``memory_list`` lists the rest.
     listing: bool = False
+    #: It asked how many there are, or their total
+    #: (``question_shape.asks_how_many``): its possibly related lines are cut
+    #: around the question's words, or the passage that brought them, not
+    #: from their start (C5 22b).
+    gathering: bool = False
     #: The time words the question named ("in August", "before"), as read.
     time_named: str = ""
     #: The question's content words (``query_terms.content_terms``, its time
@@ -363,7 +368,7 @@ def recall(
     from the space of the work bound now (``scope.space_named_or_bound``:
     the owner's while Spaces is not enforced, as before)."""
     from kazma_core.memory import speakers
-    from kazma_core.memory.question_shape import asks_for_all, asks_what_someone_said
+    from kazma_core.memory.question_shape import asks_for_all, asks_how_many, asks_what_someone_said
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tenant_id = space_named_or_bound(tenant_id)
@@ -384,6 +389,7 @@ def recall(
     # At most RECALL_LIMIT_MAX of each kind, whatever the caller asks.
     limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
     listing = asks_for_all(query)
+    gathering = asks_how_many(query)
     shown = max(limit, LIST_LIMIT) if listing else limit
     token = _QUERY_MEMO.set(memo)
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
@@ -400,6 +406,7 @@ def recall(
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
     lists = _LISTING.set(listing)
+    gathers = _GATHERING.set(gathering)
     seen = _IN_CONTEXT.set((session_id, in_context) if session_id and in_context else None)
     try:
         result = _recall(query, conn=conn, vector_engine=vector_engine, tenant_id=tenant_id, limit=shown,
@@ -408,6 +415,7 @@ def recall(
             result = _for_asker(result, people, asker, query, shown)
     finally:
         _IN_CONTEXT.reset(seen)
+        _GATHERING.reset(gathers)
         _LISTING.reset(lists)
         _ASK.reset(asked)
         _ASKER_ENTRY.reset(entry)
@@ -422,6 +430,7 @@ def recall(
         result.rerank = "partial" if memo.get("rerank_unread") else "whole"
     result.listing = listing
     result.beside_unread = bool(memo.get("beside_unread"))
+    result.gathering = gathering
     result.time_named = ask.named if ask is not None else ""
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
@@ -516,6 +525,26 @@ def _roomy(hit: RecallHit) -> bool:
     return users_line(shown) or not is_two_sided(shown)
 
 
+def _gathered(hit: RecallHit, result: RecallResult) -> bool:
+    """Whether *hit* is a count's possibly related line (C5 22b): a "weak"
+    conversation of a question asking how many, or a total
+    (``RecallResult.gathering``). It names one instance of what the question
+    counts, usually past its start ("we ordered from Uber Eats" deep in a
+    talk about dinner), so the block cuts it around the question's words, or
+    the passage that brought it, at the least room
+    (``limits.RECALL_OTHER_LEAST``): it shows the instance and the block
+    does not grow (W4: such lines cut from their start answered no better).
+    The rest as :func:`_roomy`: follow-ups joined to their turn, and another
+    member's turn of both sides, keep the line recall made."""
+    from kazma_core.memory.episode_text import is_two_sided, users_line
+
+    meta = hit.metadata or {}
+    if not result.gathering or meta.get("joined") or meta.get("strength") != "weak":
+        return False
+    shown = str(meta.get("display") or "")
+    return users_line(shown) or not is_two_sided(shown)
+
+
 def _kept_who(hit: RecallHit) -> tuple[str, str] | None:
     """Who *hit*'s sides were shown as when recall made its line (``who``,
     from :func:`_shown`): room by rank labels the line as recall did."""
@@ -544,7 +573,7 @@ def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | 
              for form in sorted(held) if form not in terms}
     result.focus_terms = terms | frozenset(forms)
     result.focus_forms = tuple(sorted(forms.items()))
-    ids = [h.id for h in result.episodes if h.id and _roomy(h)]
+    ids = [h.id for h in result.episodes if h.id and (_roomy(h) or _gathered(h, result))]
     if not ids:
         return
     own = conn is None
@@ -574,7 +603,7 @@ def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | 
         heads = (str(row[1] or ""), str(row[3] or ""), str(row[5] or ""))
         whole = (int(row[2] or 0), int(row[4] or 0), int(row[6] or 0))
         for hit in result.episodes:
-            if hit.id == str(row[0]) and _roomy(hit):
+            if hit.id == str(row[0]) and (_roomy(hit) or _gathered(hit, result)):
                 hit.metadata["sides"] = heads
                 hit.metadata["beyond"] = tuple(max(0, w - len(h)) for w, h in zip(whole, heads, strict=True))
 
@@ -600,19 +629,25 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
     (docs/plans/RECALL_BLOCK_BOUNDS_PROPOSAL.md). Empty when no line is
     roomy: the block is made as before."""
     roomy = [h for h in result.episodes if (h.metadata or {}).get("sides") is not None and _roomy(h)]
-    if not roomy:
-        return {}, False
     terms = result.focus_terms
+    # A gathered line (C5 22b) at the least room, whatever the others get.
+    gathered = {h.id: display_at(*h.metadata["sides"], RECALL_OTHER_LEAST, terms,
+                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
+                                 who=_kept_who(h), forms=result.focus_forms)
+                for h in result.episodes if (h.metadata or {}).get("sides") is not None and _gathered(h, result)}
+    if not roomy:
+        return gathered, False
     steps = [(RECALL_LEAD_SHOW, other)
              for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
     steps += [(lead, RECALL_OTHER_LEAST)
               for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
 
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
-        return {h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
-                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
-                                 who=_kept_who(h), forms=result.focus_forms)
-                for i, h in enumerate(roomy)}
+        return {**gathered,
+                **{h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
+                                    h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
+                                    who=_kept_who(h), forms=result.focus_forms)
+                   for i, h in enumerate(roomy)}}
 
     widest = at(*steps[0])
     if kept(widest, False)[1]:
@@ -631,6 +666,8 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
 #: and the chat turns the model already reads (``(session id, turn keys)``).
 _ASK: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_time_ask", default=None)
 _LISTING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_listing", default=False)
+#: Whether it asks how many there are, or their total (C5 22b).
+_GATHERING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_gathering", default=False)
 _IN_CONTEXT: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_in_context", default=None)
 #: A question asking for every memory keeps candidates this many times
 #: further behind the best (its answers are many, not one).
@@ -3454,6 +3491,20 @@ def _evidence_hits(
         step = {t: 1.0 - v for t, v in step.items()}
     recency = {row[0].id: step[row[0].created_at] for row in kept}
     top_standing = max(row[0].standing for row in kept) or 1.0
+
+    def is_strong(cand: _Candidate, ev: float) -> bool:
+        return cand.id in named or (
+            relevance[cand.id] >= _RERANK_STRONG if cand.id in relevance else ev >= strong)
+
+    def passage(cand: _Candidate, ev: float) -> dict[str, Any]:
+        """The passage the block shows a line by: the one the reranker read
+        it by (W1b); in a count or a total, a gathered line's own (C5 22b)."""
+        if not cand.stretch_at:
+            return {}
+        if cand.id in read_stretch or (kind == "episode" and _GATHERING.get() and not is_strong(cand, ev)):
+            return {"passage": cand.stretch_at}
+        return {}
+
     hits = [
         RecallHit(
             id=cand.id,
@@ -3469,8 +3520,7 @@ def _evidence_hits(
                 "lift": round(lift, 4),
                 "coverage": round(cov, 3),
                 "evidence": round(ev, 4),
-                "strength": "strong" if cand.id in named or (
-                    relevance[cand.id] >= _RERANK_STRONG if cand.id in relevance else ev >= strong) else "weak",
+                "strength": "strong" if is_strong(cand, ev) else "weak",
                 # When it was said (a turn) or became true (a fact): the date
                 # the block shows (``_date_hits``, framework audit F2).
                 "at": cand.created_at,
@@ -3479,9 +3529,9 @@ def _evidence_hits(
                 **({"who": cand.who} if cand.who else {}),
                 **({"outside": True} if cand.outside else {}),
                 **({"relevance": round(relevance[cand.id], 4)} if cand.id in relevance else {}),
-                # The passage the reranker read it by: the stretch the block
-                # shows (W1b).
-                **({"passage": cand.stretch_at} if cand.id in read_stretch and cand.stretch_at else {}),
+                # The passage the reranker read it by, or a gathered line's
+                # own: the stretch the block shows (W1b, C5 22b).
+                **passage(cand, ev),
             },
         )
         for cand, ev, lift, cov in kept

@@ -120,6 +120,25 @@
     `limits.LIST_LIMIT` of each, compact, twice the gap, and a rule naming
     `memory_list` (`memory/memory_list.py`, read tier, fenced, the caller's
     tenant, a forgotten memory never listed).
+  - *A count's line holds its instance* (C5 22b of the recall fixes plan,
+    2026-12-03).
+    - What counts: a question asking how many, or a total
+      (`question_shape.asks_how_many`). English "how many", "total",
+      "altogether", "combined", "sum of"; Arabic "كم مرة", "عدد", "المجموع",
+      "الإجمالي", "الكلي", and "كم" before a noun. "كم" before a verb, a
+      measure or "من الوقت" asks how much or how long.
+    - What changes: its possibly related lines are cut around the question's
+      words, or the passage that brought them, at `RECALL_OTHER_LEAST`
+      (`recall._gathered`, `RecallResult.gathering`), not from their start.
+    - What does not: the count reading lists nothing and lowers no floor.
+      Gathering below the floor (22a) cost locked precision and was
+      declined, and so was a count read as a list, which showed a
+      neighbour's wedding for "كم حفلة غنائية حضرت؟". Every other
+      question's block is byte-identical.
+    - Measured: dev answered 128 -> 135 of 200, none lost.
+    - Gate: `tests/test_memory_gathered_line.py`. Every alternative of the
+      count patterns is paired in English and Arabic, with a planted
+      control.
   - *A list finds a word in any spelling* (`memory/word_search.py`, W6,
     2026-11-25): what was typed and memory's text are both folded and compared
     word by word, in `memory_list`, `memory_list_beliefs`,
