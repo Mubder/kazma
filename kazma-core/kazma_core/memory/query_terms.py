@@ -162,9 +162,9 @@ def _as_written(word: str, form: str) -> str:
     is written closed again ("أطروحتي" is "أطروحة"), and an alef before "my"
     is the alef maqsura it was ("مستشفاي" is "مستشفى"). *form* itself when
     *word* does not fold letter for letter, or holds no such stretch."""
-    from kazma_core.memory.word_search import _unmarked
+    from kazma_core.memory.word_search import unmarked
 
-    plain = _unmarked(word)
+    plain = unmarked(word)
     folded = fold_for_search(plain)
     if len(folded) != len(plain):
         return form
@@ -402,11 +402,11 @@ def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[
     name is only itself. :func:`coverage` reads it for the question's side
     only (C3)."""
     from kazma_core.memory.word_search import _forms as without_my
-    from kazma_core.memory.word_search import _unmarked
+    from kazma_core.memory.word_search import unmarked
 
     name_terms = frozenset(term for name in names for term in content_terms(name))
     out: dict[str, frozenset[str]] = {}
-    for written in _TOKEN.findall(_unmarked(question or "")):
+    for written in _TOKEN.findall(unmarked(question or "")):
         for term in content_terms(written):
             if term.isascii():
                 continue

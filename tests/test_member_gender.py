@@ -78,6 +78,55 @@ def test_the_admin_sets_and_corrects_a_persons_gender_on_the_people_page(garden)
     assert not_admin.value.status == 403 and "gender" not in _record(noura["id"])
 
 
+@pytest.fixture
+def people_routes(garden, monkeypatch):
+    """The People routes; who asks is named by ``x-test-as`` ("admin" or an
+    account id), and the admin check answers by it."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_ui import auth, people_api
+
+    monkeypatch.setattr(auth, "admin_decision",
+                        lambda request: "ok" if request.headers.get("x-test-as") == "admin" else "forbidden")
+    monkeypatch.setattr(people_api, "_caller", lambda request: (
+        OWNER_ACCOUNT_ID if request.headers.get("x-test-as") == "admin" else request.headers.get("x-test-as")))
+    app = FastAPI()
+    app.include_router(people_api.create_people_router())
+    with TestClient(app) as client:
+        yield client
+
+
+def _put_gender(client, account: str, gender: object, who: str):
+    return client.put(f"/api/people/{account}/gender", json={"gender": gender},
+                      headers={"x-test-as": who, "x-requested-with": "XMLHttpRequest"})
+
+
+def test_the_gender_route_sets_it_for_the_admin_alone(people_routes):
+    noura = _person("noura")
+    got = _put_gender(people_routes, noura["id"], "f", "admin")
+    assert got.status_code == 200 and got.json() == {"ok": True, "gender": "f"}, got.text
+    assert _record(noura["id"])["gender"] == "f"
+
+
+def test_the_gender_route_refuses_a_member_who_is_not_the_admin(people_routes):
+    noura, omar = _person("noura"), _person("omar")
+    got = _put_gender(people_routes, noura["id"], "m", omar["id"])
+    assert got.status_code == 403 and got.json()["error"] == "admin_required", got.text
+    assert "gender" not in _record(noura["id"])
+
+
+def test_the_gender_route_refuses_a_value_that_is_none_of_them(people_routes):
+    noura = _person("noura")
+    got = _put_gender(people_routes, noura["id"], "x", "admin")
+    assert got.status_code == 400 and got.json()["error"] == "bad_gender", got.text
+    assert "gender" not in _record(noura["id"])
+
+
+def test_the_gender_route_refuses_a_person_who_does_not_exist(people_routes):
+    got = _put_gender(people_routes, "acct-nobody", "f", "admin")
+    assert got.status_code == 404 and got.json()["error"] == "no_such_account", got.text
+
+
 def test_the_people_page_sets_the_gender_through_its_route():
     """The page's select (EN and AR words) calls the admin route."""
     from pathlib import Path

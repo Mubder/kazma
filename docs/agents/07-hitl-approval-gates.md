@@ -142,8 +142,10 @@ the admin, since it shows what the asker's memories say
 (`call_preflight.OWN_MEMORY_ASKS`). Gate:
 `tests/test_forget_mentions_always_asks.py` (the old list as control).
 Its card is approved only where its forms were shown: every surface renders
-the card's notes and sends back the fingerprints it showed, and the approve
-route and the ask resume refuse one that did not (§15 I;
+the card's notes and says what it showed -- on the web, the receipt the
+pending list issued where it drew them (`kazma_ui.forget_receipt`), never
+fingerprints a client names -- and the approve route and the ask resume
+refuse one that did not; the approvals panel offers Deny alone (§15 I;
 `tests/test_forget_card_every_surface.py`).
 
 **A fetch after outside text asks, narrowly** (2026-11-11, the owner's

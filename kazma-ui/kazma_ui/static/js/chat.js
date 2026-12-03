@@ -4419,14 +4419,42 @@
   /** A forget by text's examples, read now from memory: the card's note
    *  holds references only, and /api/pending-approvals renders them for
    *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
-   *  render_examples). Nothing is kept: a card shown again asks again. */
-  function _hitlFillForgetExamples(card, data) {
+   *  render_examples), with the receipt the approve route asks of a
+   *  forget: the server drew these forms for this session
+   *  (kazma_ui/forget_receipt.py). Approve waits for it; without one the
+   *  card says so and offers Deny alone. Nothing is kept: a card shown
+   *  again asks again. */
+  function _hitlIsForgetCard(data) {
     var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
-    var forget = notes.filter(function (n) {
+    return notes.some(function (n) {
       return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
     });
-    if (!forget.length || !card) return;
+  }
+
+  function _hitlForgetApprove(card, ready) {
+    card.querySelectorAll('.hitl-approve, .hitl-approve-tool, .hitl-approve-yolo').forEach(function (b) {
+      b.disabled = !ready;
+    });
+  }
+
+  function _hitlFillForgetExamples(card, data) {
+    // Another person's card (_markHitlWaiting) stays as it is: its examples
+    // are its asker's, and its buttons stay hidden.
+    if (!card || !_hitlIsForgetCard(data) || card.getAttribute('data-hitl-waiting') === '1') return;
+    _hitlForgetApprove(card, false);
     var iid = _hitlInterruptIdOf(data);
+    var unread = function () {
+      if (card.querySelector('.hitl-forget-unread')) return;
+      var note = card.querySelector('.hitl-forget-note');
+      if (!note) return;
+      var p = document.createElement('p');
+      p.className = 'hitl-forget-unread';
+      p.setAttribute('dir', 'auto');
+      p.textContent = ti('hitl_note_forget_unread',
+        "The forms' examples could not be read, so this card cannot be approved here: " +
+        'deny it, or open this chat again.');
+      note.appendChild(p);
+    };
     fetch('/api/pending-approvals', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (body) {
@@ -4434,6 +4462,12 @@
         var mine = items.filter(function (it) {
           return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
         })[0];
+        if (mine && typeof mine.forget_receipt === 'string' && mine.forget_receipt) {
+          data.forget_receipt = mine.forget_receipt;
+          _hitlForgetApprove(card, true);
+        } else {
+          unread();
+        }
         var shown = (mine && Array.isArray(mine.card_notes)) ? mine.card_notes : [];
         shown.forEach(function (note) {
           var examples = (note && note.examples && typeof note.examples === 'object') ? note.examples : {};
@@ -4447,7 +4481,7 @@
           });
         });
       })
-      .catch(function () { /* the forms and counts stay; the examples are extra */ });
+      .catch(function () { unread(); /* the forms and counts stay; Approve does not */ });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -6496,9 +6530,10 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
-      // A forget by text's card listed every form it forgets above: say so,
-      // with the fingerprints it showed (the route refuses one it did not).
-      if (data.forget_fp && typeof data.forget_fp === 'object') payload.forget_fp = data.forget_fp;
+      // A forget by text's card listed every form it forgets above: the
+      // receipt the server gave where it drew them (the route refuses a
+      // forget without one).
+      if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
 
       _pinLiveAssistantBubble();
 
@@ -6555,6 +6590,18 @@
           });
           _awaitingApproval = false;
           return;
+        }
+        if (res.status === 409 && res.body && res.body.reason === 'forget_not_shown') {
+          // A forget by text refused because its forms were not shown here:
+          // nothing was decided, and the card is still waiting. Say why (the
+          // server's words, in the card's language), never "already resolved".
+          try {
+            if (typeof window.showToast === 'function') {
+              window.showToast(String(res.body.error || ti('hitl_note_forget_unread',
+                "The forms' examples could not be read, so this card cannot be approved here: " +
+                'deny it, or open this chat again.')), 'warning', 8000);
+            }
+          } catch (eForget) { /* the notice must never break the card */ }
         }
         if (res.status === 409) {
           var running409 = !!(res.body && (res.body.running

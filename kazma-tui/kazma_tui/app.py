@@ -566,11 +566,11 @@ class KazmaTUI(App[None]):
                             _tid: str = str(thread_id or ""),
                             _gid: str = gate_id,
                             _iid: str = interrupt_id,
-                            _shown: dict[str, str] = shown,
+                            _shown: str = shown,
                         ) -> None:
                             self.run_worker(
                                 self._submit_hitl_decision(
-                                    _tid, approved, gate_id=_gid, interrupt_id=_iid, forget_fp=_shown
+                                    _tid, approved, gate_id=_gid, interrupt_id=_iid, forget_receipt=_shown
                                 )
                             )
 
@@ -593,10 +593,11 @@ class KazmaTUI(App[None]):
         *,
         gate_id: str = "",
         interrupt_id: str = "",
-        forget_fp: dict[str, str] | None = None,
+        forget_receipt: str = "",
     ) -> None:
         """Post the user's HITL decision back to the FastAPI backend, with the
-        forget-by-text fingerprints the card showed (``card_notes_for``)."""
+        receipt of a forget by text whose forms the card showed
+        (``card_notes_for``)."""
         import httpx
         from kazma_tui.widgets.toast import Toast
 
@@ -606,8 +607,8 @@ class KazmaTUI(App[None]):
             body["interrupt_id"] = interrupt_id
         if gate_id:
             body["gate_id"] = gate_id
-        if forget_fp:
-            body["forget_fp"] = dict(forget_fp)
+        if forget_receipt:
+            body["forget_receipt"] = forget_receipt
         try:
             from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
 

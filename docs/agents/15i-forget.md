@@ -159,10 +159,26 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     (`card_notes.forget_shown`); the fingerprint reaches the resume only
     from that (`commitment.resume` `shown_forget`), so the graph asks again
     when it is missing; the approve route and the ask resume refuse an
-    approval that did not show it (`card_notes.forget_not_shown`), the
-    approvals panel's included. Gate: `tests/test_forget_card_every_surface.py`
-    (every resume site read from source passes what it showed or only
-    denies; a planted site as the control).
+    approval that did not show it (`card_notes.forget_not_shown`).
+    `forget_shown` reports a fingerprint only where a forget note of that
+    call draws it (`card_notes.forget_note_fingerprints`; the high review's
+    L4). On the web no client names a fingerprint (the high review, M1: any
+    signed-in client of the asker copied them from the pending list and
+    approved): the pending list issues a receipt where it renders the forms
+    and examples (`kazma_ui.forget_receipt`: an HMAC, under a key the
+    process never writes, of the chat, the card's calls and fingerprints and
+    a digest of the session's credential), no pending item carries a
+    fingerprint, and `/api/approve` takes them from a receipt that matches
+    the live card, the chat and the session alone (`shown_by_receipt`). The
+    chat card's Approve waits for the receipt; the approvals panel draws no
+    forms, offers Deny alone on a forget card and says to answer it in the
+    chat, and a refused forget is said, never read as answered (L3). Gate:
+    `tests/test_forget_card_every_surface.py` (every resume site read from
+    source passes what its surface reported showing -- `forget_shown`,
+    `shown_by_receipt` or a decision's `forget_shown` -- or only denies; the
+    card's own `forget_fingerprints`, the old bug, planted as the control; the
+    route through a TestClient: refused without the receipt or with another
+    session's, nothing claimed, resumed with it).
   - **A shared space** (N32): someone who does not own it forgets only
     their own messages and the facts filed under them or said by them; the
     card says so.

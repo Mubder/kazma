@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = ["NOTE_TEXT", "card_language", "forget_card_fits", "forget_fingerprints", "forget_not_shown",
-           "forget_shown", "note_lines"]
+           "forget_note_fingerprints", "forget_shown", "is_forget_note", "note_lines"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
 NOTE_TEXT: dict[str, dict[str, str]] = {
@@ -167,6 +167,19 @@ def _budgets(lang: str) -> list[tuple[str, int]]:
     return [("ar", _FORGET_BUDGET // 2), ("en", _FORGET_BUDGET // 2)]
 
 
+def is_forget_note(note: Any) -> bool:
+    """Whether *note* is a forget by text's (its forms, or that it forgets
+    nothing now): the one test every reader of a card's notes asks."""
+    return isinstance(note, dict) and note.get("code") in _FORGET_NOTES
+
+
+def forget_note_fingerprints(notes: Any) -> dict[str, str]:
+    """The fingerprint each forget note in *notes* carries, by its call: what
+    a surface that renders the notes draws ({} with none)."""
+    return {str(n["call"]): str(n["fp"]) for n in (notes if isinstance(notes, list) else [])
+            if is_forget_note(n) and n.get("call") and n.get("fp")}
+
+
 def forget_fingerprints(card: Any) -> dict[str, str]:
     """The fingerprints a card's forgets by text carry, by call
     (``forget_fp``; ``memory.forget_by_text.fingerprint``): {} for any other
@@ -194,11 +207,16 @@ def forget_not_shown(card: Any, shown: Any) -> str:
 
 def forget_shown(card: Any, lang: str = "") -> dict[str, str]:
     """What a surface that renders *card*'s notes (:func:`note_lines`) and
-    has room for them (:func:`forget_card_fits`) reports it showed: the
-    card's forget fingerprints; {} when it cannot show every chosen form."""
+    has room for them (:func:`forget_card_fits`) reports it showed: each of
+    the card's forget fingerprints that a forget note of the card draws --
+    the note of that call, with that fingerprint; {} when it cannot show
+    every chosen form. A fingerprint no note draws was not shown (a card
+    whose notes were lost reported every fingerprint as shown: the high
+    review's L4)."""
     if not isinstance(card, dict) or not forget_card_fits(card.get("card_notes"), lang):
         return {}
-    return forget_fingerprints(card)
+    drawn = forget_note_fingerprints(card.get("card_notes"))
+    return {call: fp for call, fp in forget_fingerprints(card).items() if drawn.get(call) == fp}
 
 
 def forget_card_fits(notes: Any, lang: str = "") -> bool:
@@ -206,7 +224,7 @@ def forget_card_fits(notes: Any, lang: str = "") -> bool:
     forget (each chosen form, never cut). A card that cannot is refused there
     (no approve), and says so: the web card lists every one."""
     for note in notes if isinstance(notes, list) else []:
-        if isinstance(note, dict) and note.get("code") in _FORGET_NOTES:
+        if is_forget_note(note):
             if not all(_chosen_fit(note, code, budget) for code, budget in _budgets(lang)):
                 return False
     return True

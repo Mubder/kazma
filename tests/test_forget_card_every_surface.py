@@ -11,18 +11,34 @@ that (``commitment.resume``'s ``shown_forget``); the approve route and the ask
 resume refuse an approval that did not show it (``forget_not_shown``); and the
 graph asks again when a resume carries none. The gate reads every resume
 site from source: each passes what it showed, or only denies.
+
+The high review (2026-12-03): the web route took the fingerprints a client
+sent back, and every pending item carried them, so any signed-in client of the
+asker could copy them and approve forms it never drew (M1). Now the pending
+list issues a receipt where it renders the forms (``kazma_ui.forget_receipt``:
+an HMAC of the chat, the card's calls and fingerprints, and the session), the
+route takes the fingerprints from that alone, and no item carries them. The
+gate accepted any ``shown_forget`` value, the old bug's
+``forget_fingerprints(pending)`` too (M2): a site may pass only what its
+surface reported showing. ``forget_shown`` reported a fingerprint no note drew
+(L4). The approvals panel offers no Approve on a forget card (L3).
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import io
+import secrets
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-
 from kazma_core.memory import forget
+
 from tests._memory_plant import open_mem
 
 REPO = Path(__file__).resolve().parents[1]
@@ -75,21 +91,75 @@ def test_a_batch_card_names_the_text_it_forgets(mem):
 # -- every resume site says what it showed, or only denies ----------------------
 
 
+#: What a surface reports it showed: the notes it rendered
+#: (``card_notes.forget_shown``), the receipt the pending list gave where it
+#: drew them (``forget_receipt.shown_by_receipt``), or a decision that says so
+#: (``decision.get("forget_shown")``, ``kazma ask`` and ACP).
+_SHOWN_BY = frozenset({"forget_shown", "shown_by_receipt"})
+
+
+def _nothing(value: ast.AST) -> bool:
+    """``None`` or ``{}``: a surface that showed nothing."""
+    return (isinstance(value, ast.Constant) and value.value is None) or (
+        isinstance(value, ast.Dict) and not value.keys)
+
+
+def _reports_shown(value: ast.AST, assigned: dict[str, list[ast.AST]], depth: int = 0) -> bool:
+    if isinstance(value, ast.IfExp):  # what was shown, or nothing
+        return (_reports_shown(value.body, assigned, depth) and _nothing(value.orelse)) or (
+            _nothing(value.body) and _reports_shown(value.orelse, assigned, depth))
+    if isinstance(value, ast.Call):
+        name = getattr(value.func, "id", getattr(value.func, "attr", ""))
+        if name in _SHOWN_BY:
+            return True
+        return (name == "get" and bool(value.args) and isinstance(value.args[0], ast.Constant)
+                and value.args[0].value == "forget_shown")
+    if isinstance(value, ast.Name) and depth < 3:
+        given = assigned.get(value.id) or []
+        return bool(given) and all(_reports_shown(v, assigned, depth + 1) for v in given)
+    return False
+
+
+def _assignments(scope: ast.AST) -> dict[str, list[ast.AST]]:
+    out: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(scope):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(
+            node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None else []
+        for target in targets:
+            if isinstance(target, ast.Name):
+                out.setdefault(target.id, []).append(node.value)
+    return out
+
+
 def _resume_sites(source: str) -> list[tuple[int, str]]:
     """Each ``build_resume_command(...)`` call in *source* that may approve and
-    passes no ``shown_forget``: (line, why)."""
+    passes no ``shown_forget``, or one no surface reported showing -- the
+    card's own fingerprints were the old bug: (line, why)."""
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     found = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", ""))
                 == "build_resume_command"):
             continue
         kw = {k.arg: k.value for k in node.keywords}
-        if "shown_forget" in kw or "action" in kw:
+        if "action" in kw:
             continue
         approved = kw.get("approved")
         if isinstance(approved, ast.Constant) and approved.value is False:
             continue
-        found.append((node.lineno, "may approve and passes no shown_forget"))
+        if "shown_forget" not in kw:
+            found.append((node.lineno, "may approve and passes no shown_forget"))
+            continue
+        assigned: dict[str, list[ast.AST]] = {}
+        scope: ast.AST = node
+        while scope in parents:  # the call's function, then each enclosing one
+            scope = parents[scope]
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for name, values in _assignments(scope).items():
+                    assigned.setdefault(name, values)
+        if not _reports_shown(kw["shown_forget"], assigned):
+            found.append((node.lineno, "passes a shown_forget no surface reported showing"))
     return found
 
 
@@ -114,6 +184,40 @@ def test_negative_control_a_resume_site_that_approves_unseen_is_found():
     assert _resume_sites("cmd = build_resume_command(card, approved=False)\n") == []
 
 
+@pytest.mark.parametrize("planted", [
+    # The old bug: the card's own fingerprints, whoever answered.
+    "def approve(pending):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=forget_fingerprints(pending))\n",
+    "def approve(pending):\n    fp = forget_fingerprints(pending)\n"
+    "    return build_resume_command(pending, approved=True, shown_forget=fp)\n",
+    "def approve(pending, body):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=body.get('forget_fp'))\n",
+    "def approve(pending):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=pending['forget_fp'])\n",
+    "def approve(pending, ok):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=forget_fingerprints(pending) if ok else None)\n",
+])
+def test_negative_control_a_site_passing_fingerprints_it_never_showed_is_found(planted):
+    assert _resume_sites(planted) == [(3 if "fp = " in planted else 2,
+                                       "passes a shown_forget no surface reported showing")]
+
+
+@pytest.mark.parametrize("planted", [
+    "def approve(pending, lang):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=forget_shown(pending, lang))\n",
+    "def approve(pending, decision):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=decision.get('forget_shown'))\n",
+    "def approve(pending, body, request):\n    seen = shown_by_receipt(body.get('forget_receipt'), 't', "
+    "pending, session_of(request))\n    return build_resume_command(pending, approved=True, shown_forget=seen)\n",
+    "def approve(pending, decision):\n    return build_resume_command(pending, approved=True, "
+    "shown_forget=decision.get('forget_shown') if decision else None)\n",
+    "def route(pending, body, ok):\n    seen = shown_by_receipt(body, 't', pending, '') if ok else {}\n"
+    "    async def resume():\n        return build_resume_command(pending, approved=True, shown_forget=seen)\n",
+])
+def test_a_site_passing_what_its_surface_showed_passes_the_gate(planted):
+    assert _resume_sites(planted) == []
+
+
 def test_the_web_route_refuses_before_it_decides_anything():
     route = (REPO / "kazma-ui/kazma_ui/routes_direct/misc.py").read_text(encoding="utf-8")
     route = route.split("async def approve_tool(", 1)[1]
@@ -123,16 +227,42 @@ def test_the_web_route_refuses_before_it_decides_anything():
         assert route.find(later) == -1 or route.find(later) > at, later
 
 
-def test_the_chat_card_sends_what_it_showed_and_the_panel_shows_nothing():
-    """The chat card lists every form, and says so with the fingerprints; the
-    approvals panel shows no forms and sends none, so the route refuses it."""
+def test_the_chat_card_sends_its_receipt_and_the_panel_offers_no_approve():
+    """The chat card lists every form and sends the receipt the pending list
+    gave where it drew them (Approve waits for it); the approvals panel draws
+    no forms, offers Deny alone on a forget card and says to answer in the
+    chat; a refused forget is said, never read as "already resolved" (L3)."""
     chat = (REPO / "kazma-ui/kazma_ui/static/js/chat.js").read_text(encoding="utf-8")
-    assert "payload.forget_fp = data.forget_fp" in chat
+    assert "payload.forget_receipt = data.forget_receipt" in chat and "payload.forget_fp" not in chat
+    assert "_hitlForgetApprove(card, false)" in chat and "reason === 'forget_not_shown'" in chat
     panel = (REPO / "kazma-ui/kazma_ui/static/js/hitl_approval.js").read_text(encoding="utf-8")
-    assert "forget_fp" not in panel
+    assert "forget_fp" not in panel and "forget_receipt" not in panel
+    assert "(forgetCard ? '' :" in panel and "body.reason === 'forget_not_shown'" in panel
+    from kazma_ui.i18n.catalog import merged
+
+    words = merged()
+    for key in ("dashboard.hitl_forget_in_chat", "chat.hitl_note_forget_unread"):
+        assert words[key]["en"] and words[key]["ar"], key
 
 
-def test_a_pending_card_carries_its_notes_and_fingerprints():
+def test_forget_shown_reports_only_what_a_note_draws(mem):
+    """A fingerprint no forget note of the card draws -- the notes lost, or
+    another call's -- is not shown (the high review's L4)."""
+    from kazma_core.safety.card_notes import forget_shown
+
+    card = _card(mem)
+    assert forget_shown(card) == card["forget_fp"]  # control: its note draws it
+    assert forget_shown({**card, "card_notes": None}) == {}
+    assert forget_shown({**card, "card_notes": []}) == {}
+    other = [{**card["card_notes"][0], "call": "c2"}]
+    assert forget_shown({**card, "card_notes": other}) == {}
+    stale = [{**card["card_notes"][0], "fp": "fp:000000000000000000000000"}]
+    assert forget_shown({**card, "card_notes": stale}) == {}
+
+
+def test_a_pending_card_carries_its_notes_and_no_fingerprint():
+    """A client could copy a fingerprint and approve forms it never drew:
+    the pending list issues a receipt where it renders them instead."""
     from kazma_ui.hitl_gate_bridge import gate_row_to_pending_item
 
     class Row:
@@ -147,7 +277,7 @@ def test_a_pending_card_carries_its_notes_and_fingerprints():
             return {"text": "Omar"}
 
     item = gate_row_to_pending_item(Row())
-    assert item["forget_fp"] == {"c1": "fp:x"} and item["card_lang"] == "ar" and item["card_notes"]
+    assert "forget_fp" not in item and item["card_lang"] == "ar" and item["card_notes"]
 
 
 # -- the terminal UI, kazma ask, ACP: each shows the forms ----------------------
@@ -156,13 +286,15 @@ def test_a_pending_card_carries_its_notes_and_fingerprints():
 def test_the_terminal_ui_shows_the_forms_and_says_what_it_showed(mem):
     from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for
 
-    card = _card(mem)
-    lines, shown = card_notes_for(card)
-    assert shown == card["forget_fp"]
+    card = {k: v for k, v in _card(mem).items() if k != "forget_fp"}  # as the pending list gives it
+    lines, receipt = card_notes_for({**card, "forget_receipt": "r1"})
+    assert receipt == "r1"
     assert any("✓ Omar" in line for line in lines), lines
     assert HitlApprovalScreen("t", "memory_forget_mentions", {}, notes=lines).notes == lines
     many = _card(mem, forms=[f"Omar{i}" for i in range(40)], memories=40)
-    assert card_notes_for(many)[1] == {}  # too many to show: the server refuses its approval
+    assert card_notes_for({**many, "forget_receipt": "r1"})[1] == ""  # too many to show: none sent
+    source = (REPO / "kazma-tui/kazma_tui/app.py").read_text(encoding="utf-8")
+    assert 'body["forget_receipt"] = forget_receipt' in source and "forget_fp" not in source
 
 
 class _Tty(io.StringIO):
@@ -206,3 +338,147 @@ def test_the_ask_resume_refuses_an_approval_that_did_not_show_the_forms():
     at = source.find('forget_not_shown(hitl_payload, decision.get("forget_shown"))')
     assert at != -1 and at < source.find("payload = build_resume_command(", at)
     assert 'shown_forget=decision.get("forget_shown")' in source
+
+
+# -- the receipt (kazma_ui.forget_receipt) --------------------------------------
+
+
+def test_a_receipt_is_this_chat_these_calls_and_this_session(mem):
+    from kazma_ui import forget_receipt
+
+    card = _card(mem)
+    receipt = forget_receipt.issue_receipt("t1", card["card_notes"], "s1")
+    assert forget_receipt.shown_by_receipt(receipt, "t1", card, "s1") == card["forget_fp"]
+    assert forget_receipt.shown_by_receipt(receipt, "t1", card, "s2") == {}  # another client
+    assert forget_receipt.shown_by_receipt(receipt, "t2", card, "s1") == {}  # another chat
+    changed = {**card, "forget_fp": {"c1": "fp:000000000000000000000000"}}
+    assert forget_receipt.shown_by_receipt(receipt, "t1", changed, "s1") == {}  # forms since changed
+    assert forget_receipt.shown_by_receipt(None, "t1", card, "s1") == {}
+    assert forget_receipt.shown_by_receipt({"c1": card["forget_fp"]["c1"]}, "t1", card, "s1") == {}
+    assert forget_receipt.issue_receipt("t1", [{"code": "outside_memory"}], "s1") == ""
+
+
+def test_a_receipt_outlives_no_restart(mem, monkeypatch):
+    from kazma_ui import forget_receipt
+
+    card = _card(mem)
+    receipt = forget_receipt.issue_receipt("t1", card["card_notes"], "s1")
+    monkeypatch.setattr(forget_receipt, "_KEY", secrets.token_bytes(32))
+    assert forget_receipt.shown_by_receipt(receipt, "t1", card, "s1") == {}
+
+
+def test_the_session_is_the_credential_digest_never_the_credential():
+    from kazma_ui import forget_receipt
+
+    def asking(cookies: dict[str, str]) -> SimpleNamespace:
+        return SimpleNamespace(headers={}, cookies=cookies)
+
+    one = forget_receipt.session_of(asking({"kazma-session": "abc"}))
+    assert one and "abc" not in one
+    assert one != forget_receipt.session_of(asking({"kazma-session": "abd"}))
+    assert forget_receipt.session_of(asking({})) == ""
+
+
+class _PausedGraph:
+    def __init__(self, card: dict, interrupt_id: str) -> None:
+        self.snapshot = SimpleNamespace(
+            next=("tool_worker",),
+            tasks=[SimpleNamespace(interrupts=[SimpleNamespace(id=interrupt_id, value=card)])], values={})
+
+    async def aget_state(self, _config):
+        return self.snapshot
+
+
+@contextmanager
+def _paused(mem):
+    """The approval routes over the real gate registry and chat store, a chat
+    paused at a forget card; the resumed drive is recorded, and each request
+    names its session (``x-test-session``)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.safety import hitl_gates
+    from kazma_ui import auth
+    from kazma_ui.hitl_gate_bridge import gate_pending_from_payload
+    from kazma_ui.routes_direct import misc
+    from kazma_ui.session_manager import get_session_manager
+    from kazma_ui.sse_chat import _streaming
+
+    card = _card(mem)
+    thread_id, session_id = f"t{secrets.token_hex(8)}", f"s{secrets.token_hex(8)}"
+    card.update(thread_id=thread_id, interrupt_id=f"i{secrets.token_hex(6)}", tool="memory_forget_mentions",
+                args={"text": "Omar"}, tools=[{"name": "memory_forget_mentions", "args": {"text": "Omar"}}],
+                message="Approve?")
+    resumed: list[bool] = []
+
+    async def _drive(*_a, **_k) -> None:
+        resumed.append(True)
+
+    async def _no_secret() -> str:
+        return ""
+
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        patch.setattr(auth, "aget_kazma_secret", _no_secret)
+        try:
+            from kazma_ui import forget_receipt
+        except ImportError:  # before the receipt: the fingerprints a client sent were taken
+            forget_receipt = None
+        if forget_receipt is not None:
+            patch.setattr(forget_receipt, "session_of", lambda request: request.headers.get("x-test-session", ""))
+        patch.setattr(hitl_gates, "_db_path_override", str(Path(tmp) / "hitl_gates.db"))
+        patch.setattr(hitl_gates, "_schema_ready", False)
+        patch.setattr(_streaming, "_drive_graph_to_journal", _drive)
+        store = get_session_manager()
+        session = store.get_or_create(session_id, thread_id=thread_id)
+        session.add_message("user", "forget Omar")
+        store.put(session)
+        asyncio.run(gate_pending_from_payload(card, session_id=session_id))
+        holder = SimpleNamespace(
+            app=FastAPI(), templates=None, agent=None, gateway=None, chat_adapters=None, _init_errors=[],
+            session_store=None, _graph_holder={},
+            _hitl_state={"graph": _PausedGraph(card, card["interrupt_id"]), "checkpointer": object()})
+        holder.app.middleware("http")(auth.create_tenant_middleware())
+        misc.register_misc_routes(holder)
+        with TestClient(holder.app) as client:
+            yield SimpleNamespace(client=client, card=card, thread=thread_id, gates=hitl_gates, resumed=resumed)
+
+
+def _approve(world, session: str, receipt: str | None = None):
+    body = {"action": "approve", "interrupt_id": world.card["interrupt_id"], "scope": "once",
+            **({"forget_receipt": receipt} if receipt is not None else {}),
+            "forget_fp": world.card["forget_fp"]}  # sent too: the route never reads it
+    return world.client.post(f"/api/approve/{world.thread}", json=body,
+                             headers={"x-test-session": session, "x-requested-with": "XMLHttpRequest"})
+
+
+def _state(world) -> str:
+    row = world.gates.gate_for(world.card["interrupt_id"])
+    return row.state if row is not None else "missing"
+
+
+def test_the_approve_route_resumes_a_forget_only_with_its_receipt(mem):
+    with _paused(mem) as world:
+        # Without a receipt -- the fingerprints alone, copied -- refused,
+        # nothing claimed.
+        refused = _approve(world, "s1")
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["reason"] == "forget_not_shown"
+        assert _state(world) == "pending" and world.resumed == []
+        # The pending list draws the forms for this session and gives the
+        # receipt; it gives no fingerprint.
+        listed = world.client.get("/api/pending-approvals", headers={"x-test-session": "s1"})
+        assert listed.status_code == 200, listed.text
+        [item] = [i for i in listed.json()["pending"] if i.get("thread_id") == world.thread]
+        assert "forget_fp" not in item and item["forget_receipt"]
+        # Another client's receipt is not this one's.
+        other = _approve(world, "s2", item["forget_receipt"])
+        assert other.status_code == 409 and other.json()["reason"] == "forget_not_shown", other.text
+        assert _state(world) == "pending" and world.resumed == []
+        # With its receipt, the resume goes ahead.
+        approved = _approve(world, "s1", item["forget_receipt"])
+        assert approved.status_code == 200, approved.text
+        assert _state(world) != "pending"
+        for _ in range(100):
+            if world.resumed:
+                break
+            asyncio.run(asyncio.sleep(0.01))
+        assert world.resumed == [True]
