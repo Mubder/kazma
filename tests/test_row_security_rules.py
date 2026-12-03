@@ -796,3 +796,41 @@ def test_the_parameter_call_gate_finds_a_planted_call() -> None:
         '            f"WHERE pg_catalog.has_schema_privilege(%s, c.relnamespace, \'USAGE\')", (role,))\n')}
     assert _bare_parameter_calls(planted) == ["kazma-core/kazma_core/x.py:1 substr",
                                               "kazma-core/kazma_core/x.py:6 has_schema_privilege"]
+
+
+class _Recording:
+    """A store's cursor that answers the rules' presence and records the rest."""
+
+    def __init__(self, holds: bool) -> None:
+        self.holds, self.sent, self._row = holds, [], None
+
+    def execute(self, sql, params=None):
+        self.sent.append(sql)
+        self._row = (self.holds,) if "pg_policy" in sql else ("public",)
+        return self
+
+    def fetchone(self):
+        return self._row
+
+
+def test_a_made_table_in_a_database_without_the_rules_touches_nothing_else(monkeypatch) -> None:
+    """A store's table made where Kazma's rules are not (another server's
+    memory mirror, a test's stand-in database) gets one read, safe on the
+    store's own path, and its session is not touched: the path was pinned
+    before the rules were asked about (an armed run of the documents' store
+    on a stand-in cursor failed on it, S4-01 step 6 merge). Control: where
+    the rules are, each table's rule is put in place."""
+    from kazma_core.db import row_security as rs
+
+    monkeypatch.setattr(rs, "_in_place", True)
+    put: list[str] = []
+    monkeypatch.setattr(rs, "_apply_table", lambda cur, table, rule: put.append(table) or [table])
+    without = _Recording(holds=False)
+    assert rs.apply_made_tables(without, ["kazma_chat_sessions"], vector_table="") == []
+    assert without.sent == [rs._HOLDS_RULES_SQL] and put == []
+    assert rs._HOLDS_RULES_SQL.count("OPERATOR(pg_catalog.=)") == 2
+    assert rs._HOLDS_RULES_SQL.count("%s::pg_catalog.name") == 2
+    with_rules = _Recording(holds=True)
+    assert rs.apply_made_tables(with_rules, ["public.kazma_chat_sessions"], vector_table="") == [
+        "kazma_chat_sessions"]
+    assert put == ["kazma_chat_sessions"], "the control: where the rules are, the table joins them"

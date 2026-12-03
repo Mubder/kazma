@@ -112,7 +112,11 @@ an install with one account behaves as before.
   last, M10). A table made later gets its rule as it is made
   (`ensure_schema` -> `apply_made_tables`; the checkpointer after `setup()`),
   only once `apply` succeeded in this process (`in_place`) and only in a
-  database that holds the rules: with Spaces off nothing more is sent.
+  database that holds the rules: with Spaces off nothing more is sent, and
+  where the rules are not, one read safe on the store's own path
+  (`_HOLDS_RULES_SQL`, every name and operator written whole) and the
+  store's session untouched; each table's rule is put in place on the
+  pinned catalog path (`_apply_table`).
   `kazma doctor` and `kazma spaces migrate --check` show it (not a
   precondition, decision 3); `scripts/row_security.py` checks, lists, proves
   and applies by hand. Gates: `tests/test_row_security_rules.py` (rules both

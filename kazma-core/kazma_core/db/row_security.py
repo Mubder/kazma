@@ -1830,10 +1830,19 @@ def _backfill_table(conn: Any, table: str, result: Applied, lock_timeout_ms: int
 # ── tables made later (review H3) ───────────────────────────────────────
 
 
+#: Whether a database holds Kazma's rules, asked on a store's own cursor
+#: before anything else is sent there: every relation, operator and
+#: parameter's type written whole, so whatever its search path names (a
+#: closer match in ``public`` included) this one read answers it.
+_HOLDS_RULES_SQL = ("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polname OPERATOR(pg_catalog.=) "
+                    "%s::pg_catalog.name) AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname "
+                    "OPERATOR(pg_catalog.=) %s::pg_catalog.name)")
+
+
 def _holds_rules(cur: Any) -> bool:
-    """This database already holds Kazma's rules: a table made here joins them."""
-    return bool(_one(cur, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polname = %s) "
-                          "AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s)", (POLICY, SPACE_ROLE)))
+    """This database already holds Kazma's rules: a table made here joins
+    them. Safe on any search path (:data:`_HOLDS_RULES_SQL`)."""
+    return bool(_one(cur, _HOLDS_RULES_SQL, (POLICY, SPACE_ROLE)))
 
 
 def apply_made_tables(cur: Any, made: Iterable[str], *, vector_table: str | None = None) -> list[str]:
@@ -1842,22 +1851,21 @@ def apply_made_tables(cur: Any, made: Iterable[str], *, vector_table: str | None
     Called by ``pg_schema.ensure_schema`` with the tables it made (and
     pgvector's name, when it is pgvector that makes its table: no settings
     read here). Nothing -- not even a catalog read -- until :func:`in_place`,
-    and nothing in a database that holds no rule of Kazma's (another server's
-    memory mirror).
+    and in a database that holds no rule of Kazma's (another server's memory
+    mirror) one read only, safe on the store's own path: its session is not
+    touched. Each table's rule is put in place with the catalog path pinned
+    for it (:func:`_apply_table`), the store's own given back after.
     """
     if not _in_place:
         return []
     names = [t.split(".")[-1].strip('"') for t in made]
     all_rules = rules(vector_table)
     ruled = [t for t in names if t in all_rules]
-    if not ruled:
+    if not ruled or not _holds_rules(cur):
         return []
     done: list[str] = []
-    with _pinned_path(cur):  # the store's path, given back after
-        if not _holds_rules(cur):
-            return []
-        for table in ruled:
-            done += _apply_table(cur, table, all_rules[table])
+    for table in ruled:
+        done += _apply_table(cur, table, all_rules[table])
     if done:
         logger.info("[row_security] a new table's rule: %s", "; ".join(done))
     return done
