@@ -123,10 +123,27 @@
   - *A count's line holds its instance* (C5 22b of the recall fixes plan,
     2026-12-03).
     - What counts: a question asking how many, or a total
-      (`question_shape.asks_how_many`). English "how many", "total",
-      "altogether", "combined", "sum of"; Arabic "كم مرة", "عدد", "المجموع",
-      "الإجمالي", "الكلي", and "كم" before a noun. "كم" before a verb, a
-      measure or "من الوقت" asks how much or how long.
+      (`question_shape.asks_how_many`).
+      - English: "how many", "number of", "count of", "sum of", "in total",
+        "totals", "total" as a question's noun ("the total cost", "what's
+        my total?"), and "the combined". "altogether", "combined", "in all"
+        and "overall" count only ending a question that asks an amount or a
+        count ("How much did the trips cost altogether?").
+      - Arabic: "(و|ف)كم مرة", "عدد" and "مجموع" with "ال" or an owner
+        ("عددهم كم؟"), "الإجمالي", "إجمالاً", "الكلي" after the noun it
+        totals ("المبلغ الكلي"; alone it is "الكلى"), and "كم" before a
+        noun.
+      - "كم" asks how much or how long before a verb, a measure, an amount
+        or "من الوقت". A measure or an amount is read with its "ال" and its
+        owner taken off ("كم السعر", "كم عمرك", "كم راتبي"). A past verb is
+        read by its ending ("صرفت", "صرفوا", "دفعتها", "كلفتني"); a word so
+        ending is still the noun counted before a verb or a holding ("كم
+        تيشيرت اشتريت؟", "كم جاكيت عندي؟"), and "ات" is a plural ("كم
+        مرات"). An amount verb is read bare or with its present prefix
+        ("كم دفع أبوي؟", "كم أصرف؟"). "كم لي ما" asks how long; "كم من" +
+        a noun counts (MSA), and "كم من الوقت" does not. Money that is also
+        counted ("فاتورة", "حساب") counts only bare before a verb or a
+        holding (the C5 review's Medium and Lows, 2026-12-03).
     - What changes: its possibly related lines are cut around the question's
       words, or the passage that brought them, at `RECALL_OTHER_LEAST`
       (`recall._gathered`, `RecallResult.gathering`), not from their start.
@@ -137,8 +154,9 @@
       question's block is byte-identical.
     - Measured: dev answered 128 -> 135 of 200, none lost.
     - Gate: `tests/test_memory_gathered_line.py`. Every alternative of the
-      count patterns is paired in English and Arabic, with a planted
-      control.
+      count patterns is paired in English and Arabic, and every word "كم"
+      reads as no count has an English twin, with its "ال" and owner forms;
+      each with a planted control. The review's readings are paired rows.
   - *A list finds a word in any spelling* (`memory/word_search.py`, W6,
     2026-11-25): what was typed and memory's text are both folded and compared
     word by word, in `memory_list`, `memory_list_beliefs`,

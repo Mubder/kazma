@@ -3870,9 +3870,9 @@ def _summary_display(row: Any, weeks: tuple[str, str] | None = None) -> str:
 
     key = row["period_key"] if "period_key" in row.keys() else ""
     when = rollup_label(str(row["level"] or "week"), row["period_start"], row["period_end"], str(key or ""), weeks)
-    text = " ".join(str(row["summary_text"] or "").split())
-    if len(text) > _SUMMARY_SHOW_CHARS:
-        text = text[: _SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+    from kazma_core.memory.episode_text import clip
+
+    text = clip(" ".join(str(row["summary_text"] or "").split()), _SUMMARY_SHOW_CHARS)
     return f"{when} -- {row['title']}: {text}"
 
 
@@ -3936,10 +3936,10 @@ def _recall_summaries(conn: sqlite3.Connection, query: str, tenant_id: str) -> l
     hits = _summaries_in_time(hits, ask, span)
     if _LISTING.get():
         # Every memory of a kind (part F): more weeks, each shorter.
+        from kazma_core.memory.episode_text import clip
+
         for hit in hits[:_LIST_SUMMARY_LIMIT]:
-            text = str(hit.metadata.get("display") or "")
-            if len(text) > _LIST_SUMMARY_SHOW_CHARS:
-                hit.metadata["display"] = text[: _LIST_SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+            hit.metadata["display"] = clip(str(hit.metadata.get("display") or ""), _LIST_SUMMARY_SHOW_CHARS)
         return hits[:_LIST_SUMMARY_LIMIT]
     return hits[:_SUMMARY_LIMIT]
 
@@ -4030,9 +4030,11 @@ def _months_said_in(
     left_out = len(ordered) - len(shown)
 
     def display(rid: str) -> str:
+        from kazma_core.memory.episode_text import clip
+
         text = _summary_display(by_id[rid])
-        if len(shown) > _SUMMARY_LIMIT and len(text) > _LIST_SUMMARY_SHOW_CHARS:
-            text = text[: _LIST_SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+        if len(shown) > _SUMMARY_LIMIT:
+            text = clip(text, _LIST_SUMMARY_SHOW_CHARS)
         if left_out and rid == shown[-1]:
             text += (f" [{left_out} more {'weekly summaries' if by == 'week' else 'monthly summaries'} of this "
                      "period are not shown]")

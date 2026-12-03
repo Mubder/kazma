@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -222,6 +223,25 @@ def test_the_question_shape_reads_counts_and_totals_in_both_languages():
         assert not asks_how_many(said), said
 
 
+#: A parity gap declined, with why (AGENTS.md section 57, 2026-12-03): the
+#: English is a list ("how many"), the Arabic is not; both are counts.
+#: Reading the Arabic as a list lost locked precision (dense 0.2259 ->
+#: 0.2199, the small store 0.6771 -> 0.6712) and failed the fact kinds' lock.
+DECLINED_PARITY = (("How many recipes have I tried?", "كم وصفة جربت؟"),)
+
+
+@pytest.mark.parametrize(("english", "arabic"), DECLINED_PARITY)
+def test_the_declined_parity_gap_is_as_recorded(english, arabic):
+    """Both count; only the English lists. When this changes, the record in
+    section 57 goes with it."""
+    from kazma_core.memory.question_shape import asks_for_all, asks_how_many
+
+    assert asks_how_many(english) and asks_how_many(arabic)
+    assert asks_for_all(english) and not asks_for_all(arabic)
+    section = (Path(__file__).resolve().parents[1] / "docs/agents/57-weak-spot-roadmap.md").read_text(encoding="utf-8")
+    assert arabic in section and "DECLINED_PARITY" in section
+
+
 @pytest.mark.parametrize("said", ["كم وصفة جربت؟", "كم فعالية فنية رحت؟", "What did I spend in total on gifts?",
                                   "How much did the trips cost altogether?", "كم المجموع اللي صرفته على الهدايا؟"])
 def test_a_count_is_no_list_by_the_count_reading(said):
@@ -242,20 +262,38 @@ def test_a_count_is_no_list_by_the_count_reading(said):
 #: a count; the one in the alternative's own language exercises it.
 SHAPES = {
     "how many": ("How many art events did I go to?", "كم فعالية فنية رحت؟"),
-    "total\\b": ("What did I spend in total on gifts?", "كم صرفت بالمجموع على الهدايا؟"),
-    "altogether\\b": ("How much did the trips cost altogether?", "كم كلفت الرحلات إجمالاً؟"),
-    "combined\\b": ("What is the combined page count of the two novels?", "كم عدد صفحات الروايتين؟"),
+    "(?:what(?:'s| is| was| are| were)|tell me|give me)\\s+(?:the\\s+|my\\s+|our\\s+)?(?:total\\s+)?number of\\b": (
+        "What's the number of books I read?", "شنو عدد الكتب اللي قريتها؟"),
+    "(?:a|the|my|our)\\s+(?:\\w+\\s+)?count of\\b": (
+        "Give me a count of my trips to the coast.", "عطني عدد رحلاتي للساحل."),
     "sum of\\b": ("What is the sum of my gym fees?", "شنو مجموع رسوم النادي؟"),
-    "كم مره": ("How many times did I go to the gym?", "كم مرة رحت النادي؟"),
-    "عدد": ("How many books have I read?", "عدد الكتب اللي قريتها؟"),
-    "(?:ال|بال)?مجموع": ("What did I spend in total on gifts?", "كم المجموع اللي صرفته على الهدايا؟"),
+    "in total\\b": ("What did I spend in total on gifts?", "كم صرفت بالمجموع على الهدايا؟"),
+    "totals\\b": ("What are my totals for the month?", "شنو مجموع مصاريفي هالشهر؟"),
+    "total (?:number|amount|cost|count|spend|spent|price|time|distance|weight|money|value|sum|length|size"
+    "|hours|days|weeks|months|years|of)\\b": (
+        "What is the total cost of the vet visits?", "شنو التكلفة الإجمالية لزيارات البيطري؟"),
+    "(?:the|my|our|your|their) total(?=\\s*(?:$|[?.!,]|is\\b|was\\b|came\\b|for\\b))": (
+        "What's my total for groceries this month?", "كم المجموع حق البقالة هالشهر؟"),
+    "(?:the|my|our|your|their) combined\\b": (
+        "What is the combined page count of the two novels?", "كم عدد صفحات الروايتين؟"),
+    "[وف]?كم مر(?:ه|ات)": ("And how many times did I go to the gym?", "وكم مرة رحت النادي؟"),
+    "(?:ال|بال)?عدد(?:هم|هن|ها|ه|ي|ك|نا|كم)?": ("How many of them are there?", "عددهم كم؟"),
+    "(?:ال|بال)?مجموع(?:هم|هن|ها|ي|ك|نا|كم)?": ("What is their total?", "مجموعهم كم؟"),
     "(?:ال|بال)?اجمالي(?:ه)?": ("What is the total cost of the vet visits?", "شنو التكلفة الإجمالية لزيارات البيطري؟"),
     "اجمالا": ("How much did the trips cost altogether?", "كم كلفت الرحلات إجمالاً؟"),
-    "الكلي": ("What is the total number of my siblings?", "كم عدد إخوتي الكلي؟"),
+    "(?:ال|بال)?(?:عدد|مجموع|مبلغ|حساب|وقت|وزن|سعر|مصروف|دخل|تكلفه|ثمن|طول|مسافه|عمر)\\S{0,3}\\s+الكلي(?:ه)?": (
+        "What was the total amount I paid for the trips?", "وش المبلغ الكلي اللي دفعته على الرحلات؟"),
+}
+#: ``question_shape._TOTAL_EN``'s alternatives: a total word ending a
+#: question that asks an amount or a count.
+TOTALS = {
+    "total\\b": ("How much total money have I spent on bike repairs?", "كم المجموع اللي صرفته على تصليح السيكل؟"),
+    "(?:altogether|combined|in all|overall)(?=\\s*(?:$|[?.!]))": ("What did I spend overall?", "كم صرفت إجمالاً؟"),
 }
 #: How each pattern wraps its alternatives.
 _EN_WRAP = ("\\b(?:", ")")
 _AR_WRAP = ("(?:^|\\s)(?:", ")(?=\\s|$|[؟?.,،!])")
+_TOTAL_WRAP = ("\\b(?:", ")")
 
 
 def _alternatives(source: str, wrap: tuple[str, str]) -> list[str]:
@@ -286,19 +324,22 @@ def _alternatives(source: str, wrap: tuple[str, str]) -> list[str]:
     return found
 
 
-def _unpaired(en_source: str, ar_source: str, shapes: dict[str, tuple[str, str]]) -> list[str]:
+def _unpaired(en_source: str, ar_source: str, shapes: dict[str, tuple[str, str]],
+              total_source: str | None = None, totals: dict[str, tuple[str, str]] | None = None) -> list[str]:
     """Why the count shape is not paired: an alternative with no row, a row
     whose own-language question does not exercise its alternative, or a row
     whose questions do not both read as a count."""
     from kazma_core.documents.arabic import fold_for_search
-    from kazma_core.memory.question_shape import asks_how_many
+    from kazma_core.memory.question_shape import _TOTAL_EN, asks_how_many
 
     problems = []
-    for source, wrap, flags, own, read in (
-            (en_source, _EN_WRAP, re.IGNORECASE, 0, lambda t: t),
-            (ar_source, _AR_WRAP, 0, 1, lambda t: fold_for_search(t).lower())):
+    for source, wrap, flags, own, read, rows in (
+            (en_source, _EN_WRAP, re.IGNORECASE, 0, lambda t: t, shapes),
+            (ar_source, _AR_WRAP, 0, 1, lambda t: fold_for_search(t).lower(), shapes),
+            (total_source or _TOTAL_EN.pattern, _TOTAL_WRAP, re.IGNORECASE, 0, lambda t: t,
+             TOTALS if totals is None else totals)):
         for alt in _alternatives(source, wrap):
-            row = shapes.get(alt)
+            row = rows.get(alt)
             if row is None:
                 problems.append(f"{alt!r} has no English and Arabic pair")
                 continue
@@ -319,8 +360,153 @@ def test_control_a_planted_alternative_with_no_pair_is_found():
 
     planted_en = _COUNT_EN.pattern[:-1] + "|in all\\b)"
     assert _unpaired(planted_en, _COUNT_AR.pattern, SHAPES) == ["'in all\\\\b' has no English and Arabic pair"]
-    planted_ar = _COUNT_AR.pattern.replace("|الكلي)", "|بالتمام)")
+    planted_ar = _COUNT_AR.pattern.replace("|اجمالا|", "|اجمالا|بالتمام|")
     assert _unpaired(_COUNT_EN.pattern, planted_ar, SHAPES) == ["'بالتمام' has no English and Arabic pair"]
-    wrong = dict(SHAPES, **{"عدد": ("How many books have I read?", "كم كتاب قريت؟")})
+    key = "(?:ال|بال)?عدد(?:هم|هن|ها|ه|ي|ك|نا|كم)?"
+    wrong = dict(SHAPES, **{key: ("How many books have I read?", "كم كتاب قريت؟")})
     assert _unpaired(_COUNT_EN.pattern, _COUNT_AR.pattern, wrong) == [
-        "'عدد': 'كم كتاب قريت؟' does not exercise it"]
+        f"{key!r}: 'كم كتاب قريت؟' does not exercise it"]
+    from kazma_core.memory.question_shape import _TOTAL_EN
+
+    planted_total = _TOTAL_EN.pattern[:-1] + "|in sum\\b)"
+    assert _unpaired(_COUNT_EN.pattern, _COUNT_AR.pattern, SHAPES, planted_total) == [
+        "'in sum\\\\b' has no English and Arabic pair"]
+
+
+# -- what "كم" reads as no count, and its English twin (the C5 review) -------
+
+#: Each word after which "كم" asks "how much" or "how long", not "how many",
+#: with an English question that is no count either; a noun's "ال" and
+#: possessive forms read as it does ("كم السعر", "كم سعرها"). True marks a
+#: noun.
+KAM_TWINS: dict[str, tuple[str, bool]] = {
+    "من": ("How much of it?", False), "منذ": ("How long ago?", False), "كان": ("How much was it?", False),
+    "كانت": ("How much was she?", False), "كنت": ("How old was I?", False), "صار": ("How much is it now?", False),
+    "صارت": ("How much has it become?", False), "زاد": ("How much did it rise?", False),
+    "زادت": ("How much did it go up?", False), "نقص": ("How much did it drop?", False),
+    "بقي": ("How much is left?", False), "باقي": ("How much remains?", False), "ضل": ("How much is left?", False),
+    "ظل": ("How long did it stay?", False), "مضي": ("How long has passed?", False),
+    "فات": ("How long has gone by?", False), "استغرق": ("How long did it take?", False),
+    "استغرقت": ("How long did it last?", False), "اخذ": ("How long did it take?", False),
+    "ياخذ": ("How long does it take?", False), "تاخذ": ("How long does she take?", False),
+    "يكلف": ("How much does it cost?", False), "تكلف": ("How much does it cost?", False),
+    "كلف": ("How much did it cost?", False), "سعر": ("What's the price?", True), "ثمن": ("What's its price?", True),
+    "عمر": ("How old is it?", True), "رقم": ("What's the number?", True), "الساعه": ("What time is it?", False),
+    "الوقت": ("How much time?", False), "وقت": ("How much time?", True), "مبلغ": ("What's the amount?", True),
+    "نسبه": ("What's the rate?", True), "طول": ("How tall is it?", True), "وزن": ("How heavy is it?", True),
+    "حجم": ("How big is it?", True), "مسافه": ("How far is it?", True), "درجه": ("What's the temperature?", True),
+    "تكلفه": ("What's the cost?", True), "قيمه": ("What's it worth?", True), "اسرع": ("How much faster?", False),
+    "اكثر": ("How much more?", False), "اقل": ("How much less?", False), "اغلي": ("How much dearer?", False),
+    "ارخص": ("How much cheaper?", False), "اطول": ("How much longer?", False), "اقصر": ("How much shorter?", False),
+    "اكبر": ("How much bigger?", False), "اصغر": ("How much smaller?", False), "ابعد": ("How much further?", False),
+    "اقرب": ("How much nearer?", False), "احتاج": ("How much do I need?", False),
+    "يحتاج": ("How much does he need?", False), "تحتاج": ("How much do you need?", False),
+    "وانا": ("And how am I?", False), "وانت": ("And how are you?", False), "وهو": ("And how is he?", False),
+    "وهي": ("And how is she?", False), "واحنا": ("And how are we?", False), "ونحن": ("And how are we?", False),
+    "انا": ("How I am!", False), "انت": ("How kind you are!", False), "انتي": ("How kind you are!", False),
+    "انتم": ("How kind you all are!", False), "احنا": ("How lucky we are!", False), "نحن": ("How lucky we are!", False),
+    "هو": ("How kind he is!", False), "هي": ("How kind she is!", False), "هم": ("How kind they are!", False),
+    "لي": ("How long since I went?", False), "له": ("How long since he called?", False),
+    "لك": ("How long since you came?", False), "لها": ("How long since she left?", False),
+    "لنا": ("How long since we met?", False), "لهم": ("How long since they moved?", False),
+    "لكم": ("How long since you all came?", False),
+    "راتب": ("What's the salary?", True), "معاش": ("What's the pension?", True), "رصيد": ("What's the balance?", True),
+    "ايجار": ("How much is the rent?", True), "فلوس": ("How much money?", True),
+    "مصروف": ("What's the allowance?", True), "ميزانيه": ("What's the budget?", True),
+    "اجره": ("What's the fare?", True), "اجر": ("What's the wage?", True), "دخل": ("What's the income?", True),
+    "مهر": ("What's the dowry?", True), "عربون": ("What's the deposit?", True),
+}
+#: Money that is counted too: no count bare or with "ال" or an owner; a count
+#: before a verb or a holding ("كم فاتورة دفعت؟", "How many bills did I pay?").
+KAM_COUNTED_TWINS: dict[str, tuple[str, str]] = {
+    "حساب": ("What's the bill?", "How many accounts do I have?"),
+    "فاتوره": ("How much is the invoice?", "How many bills did I pay?"),
+    "قسط": ("How much is the instalment?", "How many instalments did I pay?"),
+    "اقساط": ("How much are the instalments?", "How many instalments do I have?"),
+    "دين": ("How much is the debt?", "How many debts do I have?"),
+    "قرض": ("How much is the loan?", "How many loans did I take?"),
+    "رسم": ("What's the fee?", "How many fees did I pay?"),
+    "رسوم": ("What are the fees?", "How many fees did I pay?"),
+    "ضريبه": ("How much is the tax?", "How many taxes did I pay?"),
+    "تامين": ("How much is the insurance?", "How many insurance policies do I have?"),
+    "اشتراك": ("How much is the subscription?", "How many subscriptions do I have?"),
+}
+
+
+def _kam_unpaired(twins: dict[str, tuple[str, bool]], counted: dict[str, tuple[str, str]]) -> list[str]:
+    from kazma_core.memory.question_shape import _KAM_COUNTABLE_AMOUNTS, _KAM_NOT_A_COUNT, asks_how_many
+
+    problems = [f"{w!r} has no English twin" for w in sorted(_KAM_NOT_A_COUNT - set(twins))]
+    problems += [f"{w!r} has no English twin" for w in sorted(_KAM_COUNTABLE_AMOUNTS - set(counted))]
+    for word, (english, noun) in twins.items():
+        asked = [f"كم {word}؟"] + ([f"كم ال{word}؟", f"كم {word}ي؟", f"كم {word}هم؟"] if noun else [])
+        problems += [f"{said!r} reads as a count" for said in [*asked, english] if asks_how_many(said)]
+    for word, (english, english_count) in counted.items():
+        asked = [f"كم {word}؟", f"كم ال{word}؟", f"كم {word}ي؟"]
+        problems += [f"{said!r} reads as a count" for said in [*asked, english] if asks_how_many(said)]
+        problems += [f"{said!r} reads as no count" for said in (f"كم {word} عندي؟", f"كم {word} دفعت؟",
+                                                                   english_count) if not asks_how_many(said)]
+    return problems
+
+
+def test_every_word_kam_reads_as_no_count_has_an_english_twin():
+    """Each word "كم" asks "how much" or "how long" by, with its "ال" and
+    possessive forms, and an English twin that is no count either (the C5
+    review's Medium: "كم السعر", "كم عمرك", "كم راتبي" read as counts)."""
+    assert _kam_unpaired(KAM_TWINS, KAM_COUNTED_TWINS) == []
+
+
+def test_control_a_word_without_a_twin_or_read_as_a_count_is_found():
+    short = {k: v for k, v in KAM_TWINS.items() if k != "سعر"}
+    assert _kam_unpaired(short, KAM_COUNTED_TWINS) == ["'سعر' has no English twin"]
+    counted = dict(KAM_TWINS, سعر=("How many prices are there?", True))
+    assert _kam_unpaired(counted, KAM_COUNTED_TWINS) == ["'How many prices are there?' reads as a count"]
+
+
+#: The C5 review's rows, each Arabic question with its English twin: both
+#: read the same way.
+PAIRED_READINGS = (
+    ("كم السعر؟", "What's the price?", False), ("كم عمرك؟", "How old are you?", False),
+    ("كم عمرهم؟", "How old are they?", False), ("كم راتبي؟", "What's my salary?", False),
+    ("كم رصيدي؟", "What's my balance?", False), ("كم الحساب؟", "How much is the bill?", False),
+    ("كم الفاتورة؟", "How much is the invoice?", False), ("كم إيجار الشقة؟", "How much is the flat's rent?", False),
+    ("كم قسط السيارة؟", "How much is the car instalment?", False),
+    ("كم أصرف بالشهر؟", "How much do I spend a month?", False), ("كم يطلع؟", "How much does it come to?", False),
+    ("كم دفع أبوي؟", "How much did my dad pay?", False), ("كم صرفوا؟", "How much did they spend?", False),
+    ("كم دفعتها؟", "How much did I pay for it?", False), ("كم كلفتني؟", "How much did it cost me?", False),
+    ("كم لي ما رحت النادي؟", "How long since I went to the gym?", False),
+    ("كم له ما اتصل؟", "How long since he called?", False), ("كم ضل؟", "How much is left?", False),
+    ("كم مضى؟", "How long has passed?", False), ("كم أنت لطيف!", "How kind you are!", False),
+    ("كم أحبك", "How much I love you", False),
+    ("وش قال الدكتور عن الكلى؟", "What did the doctor say about the kidneys?", False),
+    ("شفت الكسوف الكلي؟", "Did you see the total eclipse?", False),
+    ("دمجت الوصفتين، كيف طلعت؟", "I combined the two recipes, how did it turn out?", False),
+    ("هل هو سيئ تماماً؟", "Is it altogether bad?", False),
+    ("كيف كانت الرحلة بشكل عام؟", "How was the trip overall?", False),
+    ("أي مجموعة انضميت لها أول؟", "Which group did I join first?", False),
+    ("وش رقم هاتف مكتب السياحة؟", "What's the phone number of the tourism office?", False),
+    ("كم دفعته؟", "How much did I pay for it?", False),
+    ("كم نبتة طماطم زرعت؟", "How many tomato plants did I plant?", True),
+    ("شنو الوزن الكلي للعلف اللي شريته؟", "What is the total weight of the feed I bought?", True),
+    ("وكم مرة رحت؟", "And how many times did I go?", True),
+    ("وكم كتاب قريت؟", "And how many books did I read?", True),
+    ("كم من مرة زرت الطبيب؟", "How many times did I visit the doctor?", True),
+    ("كم تيشيرت اشتريت؟", "How many T-shirts did I buy?", True),
+    ("كم جاكيت عندي؟", "How many jackets do I have?", True),
+    ("كم مرات رحت السينما؟", "How many times did I go to the cinema?", True),
+    ("عددهم كم؟", "How many of them are there?", True), ("مجموعهم كم؟", "What is their total?", True),
+    ("شنو العدد؟", "What's the number of them?", True), ("كم فاتورة دفعت؟", "How many bills did I pay?", True),
+    ("كم حساب عندي؟", "How many accounts do I have?", True),
+    ("شنو عدد الكتب اللي قريتها؟", "What's the number of books I read?", True),
+    ("عطني عدد رحلاتي.", "Give me a count of my trips.", True),
+    ("كم صرفت بالمجموع؟", "How much did I spend in all?", True),
+    ("كم صرفت إجمالاً؟", "What did I spend overall?", True),
+    ("شنو مجموع مصاريفي هالشهر؟", "What are my totals for the month?", True),
+)
+
+
+@pytest.mark.parametrize(("arabic", "english", "count"), PAIRED_READINGS)
+def test_arabic_and_english_read_a_count_alike(arabic, english, count):
+    from kazma_core.memory.question_shape import asks_how_many
+
+    assert (asks_how_many(arabic), asks_how_many(english)) == (count, count)

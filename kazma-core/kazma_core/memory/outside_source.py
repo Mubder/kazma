@@ -57,6 +57,7 @@ __all__ = [
     "holds_outside_memory",
     "_kind_of",
     "outside_tag",
+    "quotation_spans",
     "parts",
     "quote_outside",
     "unquoted",
@@ -312,6 +313,31 @@ def holds_outside_memory(text: str | None) -> bool:
 #: How :func:`quote_outside` opens a quotation, in both languages.
 _QUOTE_OPENERS = tuple([f"[from {label}" for label in _LABELS_EN.values()]
                        + [f"[من {label}" for label in _LABELS_AR.values()])
+#: A quotation's whole opener: its label, the host it may name, and «.
+_OPENER_RE = re.compile("(?:" + "|".join(re.escape(opener) for opener in _QUOTE_OPENERS)
+                        + r")(?: \([^()\[\]«»]{1,300}\))?: «")
+#: How :func:`quote_outside` closes a quotation.
+QUOTE_CLOSE = "»]"
+
+
+def quotation_spans(text: str | None) -> tuple[tuple[int, int, int], ...]:
+    """Each labelled quotation :func:`quote_outside` wrote in *text*, left to
+    right: where its label opens ("[from a web page: «"), where its quoted
+    words begin (after the «) and where it ends (after its "»]"; the text's
+    end when it is cut off). Inside one, « and » are written ‹ ›, so its
+    first "»]" closes it. What a cut of recalled text keeps whole
+    (``episode_text._cut``: the C5 review's High)."""
+    body = str(text or "")
+    spans: list[tuple[int, int, int]] = []
+    pos = 0
+    while True:
+        opener = _OPENER_RE.search(body, pos)
+        if opener is None:
+            return tuple(spans)
+        close = body.find(QUOTE_CLOSE, opener.end())
+        end = len(body) if close == -1 else close + len(QUOTE_CLOSE)
+        spans.append((opener.start(), opener.end(), end))
+        pos = end
 
 
 # ── The stamp: what a turn read, by route ────────────────────────────────

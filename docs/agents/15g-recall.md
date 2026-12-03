@@ -488,6 +488,30 @@ four injected were noise.
   shown as a labelled quotation (`quote_outside`, in the display builders).
   Gates: `tests/test_memory_outside_route.py` (`RENDERERS_DECLARED`: a new
   renderer is tagged or declared), `tests/test_memory_outside_source.py`.
+  - **A cut never takes a quotation's label away** (the C5 review's High,
+    2026-12-03). A line cut around the question's words began inside a
+    page's quotation and kept only its closing "»]": "How many concerts did
+    I go to?" read a page's line-up as the person's concerts, in the strong
+    lines since room by rank and in a count's weak lines since C5 22b, in
+    both languages. A list line cut inside one left it open, so the answer
+    after it read as quoted.
+    - Every cut of a memory's display goes through `episode_text._cut`
+      (`clip` for a bound from the start). A cut starting inside a quotation
+      shows its label first ("[from a web page: «…"); one ending inside it
+      closes it ("…»]"); a label is shown whole or not at all. The label
+      stands outside the room, as a side's own label does.
+      `outside_source.quotation_spans` reads where each quotation begins and
+      ends.
+    - Gates (`tests/test_memory_quotation_cut.py`):
+      - the strong and the weak line in EN and AR, and a list line;
+      - every cut keeps every quotation whole over 300 drawn turns, with a
+        naive cut planted as the control;
+      - no ellipsis is written outside `_cut` in `episode_text` and `recall`;
+      - every product function that shows a memory through a cutter is
+        declared (`CALLERS`).
+    - Not yet: the past-chat search's excerpts (`transcript_recall._snippet`)
+      and a forget card's examples (`forget_by_text._excerpt`) cut stored
+      text, fences and all, by hand.
 - **A line says who said it, by where its turn came from** (2026-12-02,
   finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
   one-sided turn was shown bare, so a member's message Kazma did not answer

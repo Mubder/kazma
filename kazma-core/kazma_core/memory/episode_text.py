@@ -63,6 +63,7 @@ __all__ = [
     "BARE_SOURCES",
     "CHAT_SOURCES",
     "USER",
+    "clip",
     "display_at",
     "display_parts",
     "display_text",
@@ -274,8 +275,53 @@ def _quoted(user_text: str | None) -> str:
     return quote_outside(user_text)
 
 
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+def clip(text: str, limit: int) -> str:
+    """*text*'s first ``limit - 1`` characters and an ellipsis when it is
+    longer than *limit*: a summary's or a list line's bound, cut as every
+    memory display is (:func:`_cut`)."""
+    return text if len(text) <= limit else _cut(text, 0, limit - 1)
+
+
+_clip = clip
+
+
+def _cut(text: str, start: int, stop: int, *, before: str = "…", after: str = "…", more: bool = False) -> str:
+    """*text* from *start* to *stop* as a display shows it, stripped: *before*
+    when it starts past the text's start, *after* when it ends before the
+    text's end or *more* says the memory holds more past it.
+
+    A labelled quotation of outside text (``outside_source.quote_outside``)
+    is never cut from its label: a cut starting inside one shows its label
+    first ("[from a web page: «…"), one ending inside it closes it ("…»]"),
+    and a label is never cut in two -- shown whole, or not at all. Cut from
+    its label, a page's words read as the person's own: "How many concerts
+    did I go to?" showed a page's line-up as the person's concerts (section
+    15 H2; the C5 review's High). Every cut of a memory's display goes
+    through here (``tests/test_memory_quotation_cut.py``)."""
+    from kazma_core.memory.outside_source import QUOTE_CLOSE, quotation_spans
+
+    start, stop = max(0, start), min(len(text), stop)
+    lead = tail = ""
+    for open_at, body_at, end_at in quotation_spans(text):
+        closes = len(QUOTE_CLOSE) if text.endswith(QUOTE_CLOSE, 0, end_at) else 0
+        if open_at < start < end_at:
+            if start <= body_at:
+                start = open_at  # inside its label: the label is shown whole
+            elif start >= end_at - closes:
+                start = end_at  # on its closing marks
+            else:
+                lead = text[open_at:body_at] + "…"
+        if open_at < stop < end_at or (stop == end_at and not closes and stop > body_at):
+            if stop <= body_at:
+                stop = open_at  # a label is never cut in two
+            elif stop >= end_at - closes and closes:
+                stop = end_at
+            else:
+                tail = "…" + QUOTE_CLOSE
+    core = text[start:stop].strip()
+    lead = lead or (before if start > 0 else "")
+    tail = tail or (after if stop < len(text) or more else "")
+    return lead + core + tail
 
 
 def embed_text(user_text: str | None, assistant_text: str | None,
@@ -429,8 +475,11 @@ def _with_opening(text: str, spans: tuple[tuple[int, int, str], ...], room: int,
     start, stop = _window(text, best_at, best_end, rest, limit // 5, floor=len(head))
     if start <= len(head) + len(_JOIN):
         return None  # the stretch follows the opening: the start is shown whole
+    opening = _cut(text, 0, len(head), after="")
+    if not opening:
+        return None  # the opening was a quotation's label alone
     core = text[start:stop].strip()
-    shown = head + _JOIN + core + ("…" if stop < len(text) or beyond else "")
+    shown = opening + _JOIN + _cut(text, start, stop, before="", more=bool(beyond))
     return shown, max(0, len(text) - len(head) - len(core)) + beyond
 
 
@@ -445,7 +494,7 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
     if not beyond and len(text) <= limit:
         return text, 0
     if len(text) < limit:  # only what lies past the part read is left out
-        return text + "…", beyond
+        return _cut(text, 0, len(text), more=True), beyond
     if anchor is not None and 0 <= anchor[0] < min(len(text), anchor[1]) and limit >= 3:
         return _at_anchor(text, limit, terms, beyond, anchor, forms)
     if not terms or limit < 3:
@@ -463,8 +512,7 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
         if kept is not None:
             return kept
     core = text[start:stop].strip()
-    shown = ("…" if start > 0 else "") + core + ("…" if stop < len(text) or beyond else "")
-    return shown, max(0, len(text) - len(core)) + beyond
+    return _cut(text, start, stop, more=bool(beyond)), max(0, len(text) - len(core)) + beyond
 
 
 def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
@@ -481,8 +529,7 @@ def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
         best_at, best_end = start_at, min(stop_at, start_at + room)
     start, stop = _window(text, best_at, best_end, room, limit // 5 if best else 0)
     core = text[start:stop].strip()
-    shown = ("…" if start > 0 else "") + core + ("…" if stop < len(text) or beyond else "")
-    return shown, max(0, len(text) - len(core)) + beyond
+    return _cut(text, start, stop, more=bool(beyond)), max(0, len(text) - len(core)) + beyond
 
 
 def display_at(user_text: str | None, assistant_text: str | None, summary_text: str | None,

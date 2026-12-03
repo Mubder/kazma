@@ -1178,6 +1178,51 @@ built, and the main session decides what follows.
   * Dev's free proxies read the same but the block: p50 5,347 -> 5,300
     characters, tokens p50 1,337 -> 1,325 and p95 1,489 -> 1,493.
 
+**Reviewed (3 Dec, xhigh) and fixed.**
+
+* **High: a cut took a quotation's label away.**
+  * A line cut around the question's words could begin inside a page's
+    quotation and keep only its closing "»]". "How many concerts did I go
+    to?" then read a page's line-up as the person's concerts.
+  * It hit the strong lines (on main) and, since 22b, a count's weak
+    lines, in both languages.
+  * Every cut now goes through `episode_text._cut`, which re-opens the
+    label or closes the quotation. Gates:
+    `tests/test_memory_quotation_cut.py`.
+* **Medium and Lows: the count shape.**
+  * "كم" before a measure, an amount, a verb, "لي ما" or a pronoun reads
+    as how much or how long, with "ال" and the owner taken off.
+  * "total", "altogether", "combined", "in all" and "overall" count only
+    in a question that asks an amount or a count.
+  * "وكم", "كم من", "عددهم" and "مجموعهم" count; so do a noun ending as a
+    verb before a verb or a holding, and "the number of" in a question.
+  * Over the 500 English questions and their 182 Gulf and 182 MSA
+    translations, the count reading changed for one: "What was the page
+    count of the two novels…" now counts. A draft changed 6 more, each
+    wrong, and was fixed before this commit: "total weight" lost, "the
+    phone number of" and "the number of cups" read as counts, "مجموعة"
+    read as "مجموعه" (twice), and "نبتة" read as a verb.
+* **Low: "كم وصفة جربت؟" against "How many recipes have I tried?"** The
+  Arabic read as a list too was measured on the locks:
+  * dense gated precision went 0.2259 -> 0.2199;
+  * overall gated precision went 0.4878 -> 0.4871;
+  * the small store went 0.6771 -> 0.6712;
+  * the fact kinds' lock failed.
+
+  Declined, and recorded in AGENTS.md section 57 (`DECLINED_PARITY`).
+* **Measured, no model, against 22b.** All read the same:
+  * the benchmark's 111 gated scores;
+  * the speakers set and the small store;
+  * the fact kinds' lists;
+  * all 183 product-measure blocks, byte-identical;
+  * dev's free proxies, every field of all 200 questions;
+  * the parallel set in every wording.
+* **Dev answered** (the same reader and judges, written run
+  `w9-dev-qwen`): **135 of 200 holds**.
+  * All 400 prompts were the same as 22b's run, so every answer and
+    verdict came from its cache.
+  * Spend: $0.00 (hard stop $0.50). Lane C's spend is still $0.54.
+
 **Tried and declined (3 Dec): 22a, gathering, with 22b.** A count kept
 every conversation above the question's background, and a count was read
 as a list.

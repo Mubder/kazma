@@ -1,0 +1,304 @@
+"""A memory's display never cuts a quotation of outside text from its label
+(section 15 H2; the C5 review's High).
+
+A turn that pasted a page is shown with the page as a labelled quotation
+(``outside_source.quote_outside``): "[from a web page: «...»]". The recall
+block cuts a long turn around the question's words (``episode_text.display_at``):
+a strong line at its room by rank, and since C5 22b a count's possibly
+related line too. When the cut began inside the quotation, the label and
+the « were left out and only the closing "»]" stayed: the page's concerts
+read as the person's own in "How many concerts did I go to?" (and in
+"كم حفلة رحت؟"). A list line cut inside one left it open, so the answer
+after it read as quoted.
+
+Now every cut goes through ``episode_text._cut``: a cut starting inside a
+quotation shows its label first, one ending inside it closes it, and a label
+is never cut in two. The gates: the cutters' output keeps every quotation
+whole over many drawn turns (a naive cut, planted, is the control); within
+the block's makers no ellipsis is written outside ``_cut``; and every
+product function that shows a memory through a cutter is declared.
+"""
+
+from __future__ import annotations
+
+import ast
+import random
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+
+_FILL_EN = ("The venue opened its doors in the spring and the season brochure lists every evening programme, "
+            "the ticket desks, the parking arrangements, the cloakroom rules and the accessibility notes. ")
+_FILL_AR = ("افتتح المسرح أبوابه في الربيع ويضم كتيب الموسم كل برامج المساء ومكاتب التذاكر وترتيبات المواقف "
+            "وقواعد غرفة المعاطف وملاحظات سهولة الوصول. ")
+_TURNS = {
+    "en": {"asked": "Can you summarise this page for me?", "answer": "Here is the summary of the season.",
+           "page": _FILL_EN * 12 + "Line-up for the season. The jazz concert on Friday sold out, and the "
+                                    "choir concert follows on Sunday.",
+           "question": "How many concerts did I go to?", "page_words": "jazz concert"},
+    "ar": {"asked": "تقدر تلخص لي هالصفحة؟", "answer": "هذا ملخص الموسم.",
+           "page": _FILL_AR * 12 + "برنامج الموسم. حفلة الجاز يوم الجمعة نفدت تذاكرها، وبعدها حفلة الكورال يوم الأحد.",
+           "question": "كم حفلة رحت؟", "page_words": "حفلة الجاز"},
+}
+
+
+def _quoting(lang: str) -> str:
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    turn = _TURNS[lang]
+    return turn["asked"] + " " + format_untrusted_block(turn["page"], source="web:https://example.com/season")
+
+
+def _quotations_broken(shown: str) -> list[str]:
+    """What is wrong with *shown*'s quotations: a « that no label opens, a
+    "»]" that closes no quotation, or a quotation left open."""
+    from kazma_core.memory.outside_source import QUOTE_CLOSE, quotation_spans
+
+    spans = quotation_spans(shown)
+    problems = [f"« at {i} has no label" for i, ch in enumerate(shown)
+                if ch == "«" and not any(body - 1 == i for _o, body, _e in spans)]
+    problems += [f"»] at {m.start()} closes no quotation" for m in re.finditer(re.escape(QUOTE_CLOSE), shown)
+                 if not any(end == m.end() for _o, _b, end in spans)]
+    problems += [f"the quotation at {open_at} is left open" for open_at, _b, end in spans
+                 if not shown.endswith(QUOTE_CLOSE, 0, end)]
+    return problems
+
+
+def _line(lang: str, *, weak: bool) -> str:
+    """The block's line for the turn that quoted the page: a strong line at
+    its room by rank, or a count's possibly related line (C5 22b)."""
+    from kazma_core.memory.query_terms import content_terms
+    from kazma_core.memory.recall import RecallHit, RecallResult, _room_by_rank
+
+    turn = _TURNS[lang]
+    quoting = _quoting(lang)
+    meta = {"display": "User: " + turn["asked"], "sides": (quoting, turn["answer"], ""), "beyond": (0, 0, 0)}
+    if weak:
+        meta["strength"] = "weak"
+    hit = RecallHit(id="e1", content="", score=0.5, kind="episode", source="dense", metadata=meta)
+    result = RecallResult(beliefs=[], episodes=[hit], summaries=[])
+    result.gathering = weak
+    result.focus_terms = frozenset(content_terms(turn["question"]))
+    shown, _exact = _room_by_rank(result, lambda *_a: ((1,), True))
+    return shown["e1"][0]
+
+
+@pytest.mark.parametrize("weak", [False, True], ids=["strong", "weak"])
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_line_cut_around_the_question_keeps_the_pages_label(lang, weak):
+    """The page's concerts are shown inside its quotation, labelled: the
+    strong line lost the label on main, the weak line since C5 22b."""
+    from kazma_core.memory.outside_source import unquoted
+
+    line = _line(lang, weak=weak)
+    words = _TURNS[lang]["page_words"]
+    assert words in line, line  # the cut found the instance
+    assert words not in unquoted(line), line  # and it reads as the page's
+    assert ("[from a web page (example.com): «" if lang == "en" else "[من صفحة ويب (example.com): «") in line, line
+    assert _quotations_broken(line) == [], line
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_list_line_cut_inside_a_quotation_closes_it(lang):
+    """A list line (``display_parts``) cut inside the quotation left it
+    open: the answer after it read as quoted."""
+    from kazma_core.memory.episode_text import display_parts
+    from kazma_core.memory.outside_source import unquoted
+
+    line, _hidden = display_parts(_quoting(lang), _TURNS[lang]["answer"], "")
+    assert _quotations_broken(line) == [] and _TURNS[lang]["answer"] in unquoted(line), line
+
+
+# -- the gate: every cut keeps every quotation whole -------------------------
+
+_WORDS_EN = ("concert", "ticket", "season", "jazz", "dinner", "river", "train", "garden", "budget", "flight")
+_WORDS_AR = ("حفلة", "تذكرة", "موسم", "جاز", "عشاء", "نهر", "قطار", "حديقة", "ميزانية", "رحلة")
+_SOURCES = ("web:https://example.com/a", "document_attachment", "forwarded_message")
+
+
+def _drawn(rng: random.Random) -> tuple[str, str, str, frozenset[str]]:
+    """A turn with quotations at drawn places, its answer, its summary and the
+    question's words."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    words = _WORDS_EN if rng.random() < 0.5 else _WORDS_AR
+
+    def said(n: int) -> str:
+        return " ".join(rng.choice(words) for _ in range(n)) + "."
+
+    parts = [said(rng.randint(0, 40))]
+    for _ in range(rng.randint(1, 3)):
+        parts.append(format_untrusted_block(said(rng.randint(1, 300)), source=rng.choice(_SOURCES)))
+        parts.append(said(rng.randint(0, 60)))
+    answer = said(rng.randint(0, 80)) if rng.random() < 0.7 else ""
+    summary = said(rng.randint(5, 80)) if rng.random() < 0.3 else ""
+    return " ".join(parts), answer, summary, frozenset(rng.sample(words, rng.randint(0, 3)))
+
+
+def _cuts(rng: random.Random, turn: tuple[str, str, str, frozenset[str]]) -> list[str]:
+    """Every display of *turn* a cutter makes, at drawn rooms and passages."""
+    from kazma_core.memory.episode_text import clip, display_at, display_parts
+
+    user, answer, summary, terms = turn
+    room = rng.randint(30, 900)
+    passage = None
+    if rng.random() < 0.4 and user:
+        start = rng.randrange(len(user))
+        passage = ("question", start, start + rng.randint(10, 300))
+    shown = [display_at(user, answer, summary, room, terms, anchor=passage)[0],
+             display_at(user, "", "", room, terms)[0],
+             display_parts(user, answer, summary, question_max=rng.randint(20, 400),
+                           answer_max=rng.randint(20, 400), one_max=rng.randint(20, 400))[0]]
+    from kazma_core.memory.outside_source import quote_outside
+
+    flat = " ".join(quote_outside(user).split())
+    return shown + [clip(flat, rng.randint(10, len(flat) + 5))]
+
+
+def _broken_cuts(draws: int, seed: int) -> list[str]:
+    rng = random.Random(seed)
+    broken = []
+    for _ in range(draws):
+        turn = _drawn(rng)
+        for shown in _cuts(rng, turn):
+            problems = _quotations_broken(shown)
+            if problems:
+                broken.append(f"{problems[0]}: {shown[:160]!r}")
+    return broken
+
+
+def test_every_cut_keeps_every_quotation_whole():
+    """Over many drawn turns, rooms and passages, every display the cutters
+    make keeps each quotation whole: labelled where it begins, closed where
+    it is cut."""
+    assert _broken_cuts(300, seed=2026_12_03) == []
+
+
+def test_control_a_cut_that_ignores_the_quotations_is_found(monkeypatch):
+    """The cut before this fix, planted: the gate finds broken quotations."""
+    from kazma_core.memory import episode_text
+
+    def naive(text, start, stop, *, before="…", after="…", more=False):
+        start, stop = max(0, start), min(len(text), stop)
+        return ((before if start > 0 else "") + text[start:stop].strip()
+                + (after if stop < len(text) or more else ""))
+
+    monkeypatch.setattr(episode_text, "_cut", naive)
+    assert _broken_cuts(300, seed=2026_12_03)
+
+
+# -- the gate: no cut is written outside the one cut -------------------------
+
+#: The block's makers: within them, an ellipsis is written by ``_cut`` alone
+#: (``_JOIN`` joins a side's opening to its stretch, both cut by ``_cut``).
+MAKERS = ("kazma-core/kazma_core/memory/episode_text.py", "kazma-core/kazma_core/memory/recall.py")
+ELLIPSIS_ALLOWED = {("kazma-core/kazma_core/memory/episode_text.py", "_cut"),
+                    ("kazma-core/kazma_core/memory/episode_text.py", "")}
+
+
+def _ellipses(source: str) -> set[str]:
+    """The functions of *source* (by name; "" for the module) that write an
+    ellipsis in code: a string of a few characters holding "…"."""
+    found: set[str] = set()
+
+    def walk(node: ast.AST, where: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                walk(child, child.name)
+                continue
+            if isinstance(child, ast.Constant) and isinstance(child.value, str) and "…" in child.value \
+                    and len(child.value) <= 6:
+                found.add(where)
+            walk(child, where)
+
+    walk(ast.parse(source), "")
+    return found
+
+
+def test_no_cut_of_a_memory_is_written_outside_the_one_cut():
+    for rel in MAKERS:
+        source = (REPO / rel).read_text(encoding="utf-8")
+        assert {(rel, where) for where in _ellipses(source)} <= ELLIPSIS_ALLOWED, rel
+
+
+def test_control_a_hand_written_cut_is_found():
+    planted = 'def _summary(text):\n    return text[:99].rstrip() + "…"\n'
+    assert _ellipses(planted) == {"_summary"}
+
+
+# -- the gate: every function showing a memory through a cutter is declared --
+
+CUTTERS = frozenset(("display_at", "display_parts", "display_text", "focused", "clip"))
+#: Every product function that shows a memory through a cutter, and what it
+#: does with the cut: each shows the cutter's text as it is (the cutters keep
+#: the quotations whole: the gate above), and the block's lines are driven
+#: by the tests above.
+CALLERS = {
+    "kazma-core/kazma_core/memory/recall.py::_room_by_rank": "the block's strong and weak lines (display_at)",
+    "kazma-core/kazma_core/memory/recall.py::_room_by_rank.at": "the block's lines at each step (display_at)",
+    "kazma-core/kazma_core/memory/recall.py::_shown": "a recalled turn's line at the fixed bounds",
+    "kazma-core/kazma_core/memory/recall.py::_candidate_shown": "a candidate's line before it is ranked",
+    "kazma-core/kazma_core/memory/recall.py::_with_neighbours": "a turn's follow-ups joined to its line",
+    "kazma-core/kazma_core/memory/recall.py::_pg_primary_episodes": "another install's turn's text",
+    "kazma-core/kazma_core/memory/recall.py::_rank_episodes_by_evidence": "the text a turn is ranked by",
+    "kazma-core/kazma_core/memory/recall.py::_summary_display": "a summary's text at its bound (clip)",
+    "kazma-core/kazma_core/memory/recall.py::_recall_summaries": "a listing's weeks at their bound (clip)",
+    "kazma-core/kazma_core/memory/recall.py::_months_said_in.display": "a period's summaries (clip)",
+    "kazma-core/kazma_core/memory/episode_read.py::preview_episode": "memory_read's preview of a turn",
+    "kazma-core/kazma_core/memory/memory_list.py::list_memories": "the memory list's lines",
+    "kazma-ui/kazma_ui/routes_direct/memory.py::register_memory_routes._memory_v2_belief_recall_trail":
+        "the Memory page's trail of a fact's turns",
+    "kazma-ui/kazma_ui/routes_direct/memory.py::register_memory_routes._memory_v2_episodes":
+        "the Memory page's conversations",
+}
+
+
+def _calls_of_cutters(rel: str, source: str) -> set[str]:
+    """``file::function`` of each function in *source* that calls a cutter
+    imported from ``memory.episode_text``."""
+    tree = ast.parse(source)
+    imported = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                and node.module == "kazma_core.memory.episode_text" for alias in node.names
+                if alias.name in CUTTERS}
+    found: set[str] = set()
+
+    def walk(node: ast.AST, stack: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                walk(child, [*stack, child.name])
+                continue
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id in imported:
+                found.add(f"{rel}::{'.'.join(stack)}")
+            walk(child, stack)
+
+    walk(tree, [])
+    return found
+
+
+def _product_callers() -> set[str]:
+    files = subprocess.run(["git", "ls-files", "kazma-*/*.py", "kazma-*/**/*.py"], cwd=REPO, capture_output=True,
+                           text=True, check=True).stdout.split()
+    found: set[str] = set()
+    for rel in sorted(set(files)):
+        if rel.endswith("memory/episode_text.py") or "/tests/" in rel:
+            continue
+        source = (REPO / rel).read_text(encoding="utf-8")
+        if "episode_text" in source:
+            found |= _calls_of_cutters(rel, source)
+    return found
+
+
+def test_every_function_showing_a_memory_through_a_cutter_is_declared():
+    found = _product_callers()
+    assert found - set(CALLERS) == set(), "declare it in CALLERS, with what it shows"
+    assert set(CALLERS) - found == set(), "declared, and no longer calls a cutter"
+
+
+def test_control_a_new_caller_is_found():
+    planted = ("from kazma_core.memory.episode_text import display_at\n"
+               "def _new_line(hit):\n    return display_at('', '', '', 10, frozenset())\n")
+    assert _calls_of_cutters("x.py", planted) == {"x.py::_new_line"}
