@@ -4316,6 +4316,11 @@
    *  repository's settings are content, shown as they are. */
   function _hitlCardNoteHtml(note) {
     if (!note || typeof note !== 'object') return '';
+    // A note as the chat keeps it (card_notes.card_for_storage): its code
+    // alone, drawn when the card is shown, from the pending list
+    // (_hitlFillForgetExamples) -- a forget's forms and a repository's
+    // settings are never kept in the chat.
+    if (note.ref) return '<div class="hitl-note-ref" data-note-code="' + escapeHtml(String(note.code || '')) + '"></div>';
     var mark = '\u0001';
     var value = '';
     var text = '';
@@ -4423,14 +4428,80 @@
   /** A forget by text's examples, read now from memory: the card's note
    *  holds references only, and /api/pending-approvals renders them for
    *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
-   *  render_examples). Nothing is kept: a card shown again asks again. */
-  function _hitlFillForgetExamples(card, data) {
+   *  render_examples), with the receipt the approve route asks of a
+   *  forget: the server delivered these forms to this session
+   *  (kazma_ui/forget_receipt.py). Approve waits for it; without one the
+   *  card says so and offers Deny alone. Nothing is kept: a card shown
+   *  again asks again. */
+  function _hitlIsForgetCard(data) {
     var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
-    var forget = notes.filter(function (n) {
+    return notes.some(function (n) {
       return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
     });
-    if (!forget.length || !card) return;
+  }
+
+  function _hitlForgetApprove(card, ready) {
+    card.querySelectorAll('.hitl-approve, .hitl-approve-tool, .hitl-approve-yolo').forEach(function (b) {
+      b.disabled = !ready;
+    });
+  }
+
+  function _hitlHasNoteRefs(data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    return notes.some(function (n) { return n && n.ref; });
+  }
+
+  function _hitlFillForgetExamples(card, data, opts) {
+    // Another person's card (_markHitlWaiting) stays as it is: its examples
+    // are its asker's, and its buttons stay hidden.
+    if (!card || card.getAttribute('data-hitl-waiting') === '1') return;
+    var refs = _hitlHasNoteRefs(data);
+    var forget = _hitlIsForgetCard(data);
+    if (!refs && !forget) return;
+    // A settled card in the history asks nothing: nothing is approved there
+    // (the recheck of 6431a0629's nit). Its notes the chat keeps as
+    // references are not drawn, and it says so where they would be (the
+    // recheck of 2081c77fa).
+    if (opts && opts.store === false) {
+      var box = card.querySelector('.hitl-card-notes');
+      if (refs && box && !box.querySelector('.hitl-notes-settled')) {
+        var kept = document.createElement('p');
+        kept.className = 'hitl-jail-note hitl-notes-settled';
+        kept.setAttribute('dir', 'auto');
+        kept.textContent = ti('hitl_note_refs_settled', "This card's notes are not kept once it is answered.");
+        box.appendChild(kept);
+      }
+      return;
+    }
+    // Approve waits for what the card must show: every note drawn whole (a
+    // stored or replayed card keeps references), and a forget's receipt.
+    // A note that cannot be drawn keeps it disabled and says why, whatever
+    // its kind: a git command's programs or a fetch's address taken from
+    // outside text are never approved unseen (section 7; the recheck's
+    // Medium).
+    _hitlForgetApprove(card, false);
     var iid = _hitlInterruptIdOf(data);
+    var say = function (cls, key, fallback) {
+      if (card.querySelector('.' + cls)) return;
+      // Under the forget's note, or with the card's notes when none was
+      // drawn (the recheck's Low: a failed lookup showed no reason).
+      var host = card.querySelector('.hitl-forget-note') || card.querySelector('.hitl-card-notes');
+      if (!host) return;
+      var p = document.createElement('p');
+      p.className = cls;
+      p.setAttribute('dir', 'auto');
+      p.textContent = ti(key, fallback);
+      host.appendChild(p);
+    };
+    var unread = function () {
+      say('hitl-forget-unread', 'hitl_note_forget_unread',
+        "The forms' examples could not be read, so this card cannot be approved here: " +
+        'deny it, or open this chat again.');
+    };
+    var notesUnread = function () {
+      say('hitl-notes-unread', 'hitl_note_refs_unread',
+        "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.");
+    };
     fetch('/api/pending-approvals', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (body) {
@@ -4438,6 +4509,31 @@
         var mine = items.filter(function (it) {
           return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
         })[0];
+        if (refs) {
+          // The notes the chat keeps as references, drawn whole (a reload, a
+          // replayed frame, a recovered card).
+          if (!(mine && Array.isArray(mine.card_notes) && mine.card_notes.length)) {
+            notesUnread();
+            return;
+          }
+          data.card_notes = mine.card_notes;
+          var box = card.querySelector('.hitl-card-notes');
+          if (box) box.innerHTML = mine.card_notes.map(_hitlCardNoteHtml).join('');
+          if (_hitlHasNoteRefs(data)) {
+            notesUnread();
+            return;
+          }
+        }
+        if (!_hitlIsForgetCard(data)) {
+          _hitlForgetApprove(card, true);
+          return;
+        }
+        if (mine && typeof mine.forget_receipt === 'string' && mine.forget_receipt) {
+          data.forget_receipt = mine.forget_receipt;
+          _hitlForgetApprove(card, true);
+        } else {
+          unread();
+        }
         var shown = (mine && Array.isArray(mine.card_notes)) ? mine.card_notes : [];
         shown.forEach(function (note) {
           var examples = (note && note.examples && typeof note.examples === 'object') ? note.examples : {};
@@ -4451,7 +4547,10 @@
           });
         });
       })
-      .catch(function () { /* the forms and counts stay; the examples are extra */ });
+      .catch(function () {
+        // The forms and counts stay; Approve does not.
+        if (refs) notesUnread(); else unread();
+      });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -5653,7 +5752,7 @@
   function _payloadFromGate(g) {
     g = g || {};
     var p = (g.payload && typeof g.payload === 'object') ? g.payload : {};
-    return {
+    var out = {
       thread_id: p.thread_id || _serverThreadId || chatSessionId || '',
       kind: p.kind || g.kind || 'security',
       tool: p.tool || g.tool || 'unknown',
@@ -5666,6 +5765,11 @@
       items: p.items || null,
       approval_deadline: g.approval_deadline || p.approval_deadline || 0,
     };
+    // A card's notes, their language and the jail note: a forget by text's
+    // forms above all. A card built again from the server's view (after a
+    // refused receipt, a reload) drew none of them, fetched no receipt and
+    // offered an Approve that could only be refused (the recheck's Medium).
+    return Object.assign(out, window.kazmaCardFields(p, g));
   }
 
   function _payloadFromView(v) {
@@ -5874,7 +5978,7 @@
           state: 'pending',
           tool: hit.tool_name || hit.tool || 'unknown',
           interrupt_id: hit.interrupt_id || '',
-          payload: {
+          payload: Object.assign({
             thread_id: hit.thread_id,
             kind: hit.kind || 'security',
             tool: hit.tool_name || hit.tool || 'unknown',
@@ -5883,7 +5987,7 @@
             yolo_allowed: hit.yolo_allowed !== false,
             always_ask: hit.always_ask === true,
             interrupt_id: hit.interrupt_id || '',
-          },
+          }, window.kazmaCardFields(hit)),
           turn_id: _liveTurnId,
           source: 'recover',
         });
@@ -6390,7 +6494,9 @@
         (data.jail_note
           ? '<p class="hitl-jail-note" dir="auto">' + escapeHtml(String(data.jail_note)) + '</p>'
           : '') +
-        (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '<div class="hitl-card-notes">' +
+          (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '</div>' +
         '<p class="hitl-message" dir="auto">' + _hitlMessageHtml(truncateStr(data.message || '', 400)) + '</p>' +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
           (publicAction
@@ -6428,7 +6534,7 @@
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
     content.appendChild(card);
-    _hitlFillForgetExamples(card, data);
+    _hitlFillForgetExamples(card, data, opts);
     _revealHitlCard(card);
     _attachHitlCountdown(card, data);
     _clearStoreApproval();
@@ -6528,9 +6634,10 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
-      // A forget by text's card listed every form it forgets above: say so,
-      // with the fingerprints it showed (the route refuses one it did not).
-      if (data.forget_fp && typeof data.forget_fp === 'object') payload.forget_fp = data.forget_fp;
+      // A forget by text's card listed every form it forgets above: the
+      // receipt the server gave where it delivered them (the route refuses a
+      // forget without one).
+      if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
 
       _pinLiveAssistantBubble();
 
@@ -6586,6 +6693,52 @@
             turn_id: _liveTurnId, source: 'approve-409',
           });
           _awaitingApproval = false;
+          return;
+        }
+        if (res.status === 409 && res.body
+            && (res.body.reason === 'forget_not_shown' || res.body.reason === 'forget_receipt_stale')) {
+          // A forget by text refused because this session holds no receipt
+          // of its forms (a stale one too: a restart makes a new key).
+          // Nothing was decided and the gate still waits for its asker. Say
+          // why (the server's words, in the card's language) -- and stop
+          // here: the generic 409 path below stamped the card "error"
+          // (rank 3, which the server's "pending" can never undo) and left
+          // the turn streaming while it is paused (section 59, the recheck's
+          // Medium).
+          // The refused receipt goes with the refusal: the card's merged part
+          // kept it, and the card rebuilt below fetches its own (the xhigh
+          // review's nit). Cleared here, not when a fetch starts: a card drawn
+          // twice shares its data, and the second fetch took the first one's.
+          delete data.forget_receipt;
+          var notShown = String(res.body.error || ti('hitl_note_forget_unread',
+            "The forms' examples could not be read, so this card cannot be approved here: " +
+            'deny it, or open this chat again.'));
+          try {
+            if (typeof window.showToast === 'function') window.showToast(notShown, 'warning', 8000);
+          } catch (eForget) { /* the notice must never break the card */ }
+          // A note, not a step done: nothing ran (section 59).
+          logProgress({ kind: 'status', title: notShown, state: 'info' });
+          // The gate still waits (the answer's own hitl_state): when the
+          // answer's view is not interactive -- the registry could not be
+          // read, or its kill-switch is on, and the view said "inflight" --
+          // the card is rebuilt from its part as pending, not frozen at
+          // "Sending decision..." with Deny disabled while the turn is
+          // paused (the xhigh review's L2).
+          if (!(acceptedView && acceptedView.interactive)) {
+            var refusedIid = String((res.body && res.body.interrupt_id) || data.interrupt_id || ovIid || '');
+            _mergeGateView({
+              gate_id: refusedIid, interrupt_id: refusedIid, tool: String(data.tool || ''),
+              kind: String(data.kind || 'security'), state: 'pending', interactive: true, slot: 'pending',
+            });
+          }
+          // The turn is paused again (the click began a resume), and the
+          // card the click froze is rebuilt from the server's pending view
+          // merged above (_applyApproveView): live buttons, its examples and
+          // a new receipt (_hitlFillForgetExamples), Approve once it holds
+          // one. Without a view in the answer, the reconciler's /status does
+          // the same.
+          pauseForApproval(data);
+          _rerenderHitlDocs();
           return;
         }
         if (res.status === 409) {

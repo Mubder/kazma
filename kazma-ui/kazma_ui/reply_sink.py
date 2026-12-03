@@ -602,7 +602,9 @@ def upsert_reply(
     ``tokens_per_second`` is kept only when measured (None leaves the row
     without one: the footer shows no rate, never a guess).
 
-    Returns True when the store was updated.
+    Returns True when the store was updated. A card's notes are kept as
+    references where the chat store writes a chat
+    (``SessionManager._upsert_db``, ``card_notes.cards_for_storage``).
     """
     if not session_id or not turn_id:
         return False

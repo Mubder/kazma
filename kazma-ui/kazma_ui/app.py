@@ -2170,6 +2170,15 @@ class KazmaAppBuilder:
 
             spawn_background(_aio.to_thread(settle_at_start), name="unfinished-space-imports")
 
+            # ── Chats written before keep their cards' notes whole ───
+            # Rewritten once to references (section 15 I; the recheck of
+            # 6431a0629), off the loop, through the chat store only when
+            # this process built it (the recheck of 2081c77fa): a mark in
+            # the data dir ends it, a failure is tried again and then said.
+            from kazma_ui.session_manager import store_card_notes_at_start
+
+            spawn_background(store_card_notes_at_start(), name="stored-card-notes")
+
             # ── The document worker broker the guard runs ───────────
             # Tell the guard now whether documents need it (it then starts
             # while the rest of Kazma boots), and again whenever the profile

@@ -467,7 +467,10 @@
   embedding is counted for that size (one wrapper is served from recall's
   question-vector cache after the first). One untimed recall per size is
   `warmup_s`. `size` estimates a fill from a measured sample and `run` refuses
-  100x at two hours or over. A failed priority drop is reported as `not lowered`,
+  100x at two hours or over. `run --keep DIR` keeps each size's filled store
+  (`{factor}x.db`, its ops database, `{factor}x.json` with what it holds and
+  its fill time) and reuses it when there, timing a copy each run: two
+  versions of the code on one store, a fill paid once (C4). A failed priority drop is reported as `not lowered`,
   on `size` as on `run`. `scripts/longmemeval_bench.py size` counts
   LongMemEval-M's rounds, tokens and distinct embed texts (one question at a
   time; the file is not parsed whole) and estimates the embedding from a

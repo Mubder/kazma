@@ -88,7 +88,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Lower these whenever the counts drop. Never raise them casually.
 BASELINE = {
     # except Exception / except BaseException / bare except, any body
-    "blind_except": 3317,
+    "blind_except": 3316,
     # ...whose body is only `pass` (or a docstring): the error vanishes
     "silent_except": 369,
 }
@@ -131,7 +131,9 @@ STRUCTURAL_BASELINE = {
     # poisoning bench beside the spend guard).
     # 504 since 2026-12-02: merged with the embedder choice (its read-only opener work made one
     # module-local name private), one fewer again.
-    "module_local_public_symbols": 504,
+    # 503 since 2026-12-03: merged with recall lane C (its fence reader made one more module-local
+    # name private).
+    "module_local_public_symbols": 503,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

@@ -17,6 +17,12 @@ Two shapes change what recall must do:
   showed at most five facts and five turns, so a count or a list could not be
   answered from it (F9); such a question gets a longer, compact list, and
   ``memory_list`` lists the rest.
+* **A count or a total** (:func:`asks_how_many`): "How many art events did I
+  go to?", "What did I spend in total?", "كم فعالية فنية رحت؟", "كم المجموع؟".
+  Each answer is one instance of what the question names, usually past the
+  start of its conversation, so the block cuts a count's possibly related
+  lines around the question's words (C5 22b). It is no list by this reading
+  alone (:func:`asks_for_all` reads lists as before).
 
 Linear patterns only: bounded alternations of fixed words.
 """
@@ -29,8 +35,8 @@ from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts", "is_follow_up",
-           "standalone_query", "turns_in_context"]
+__all__ = ["asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+           "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
 _OPENERS_EN = re.compile(
@@ -108,6 +114,92 @@ def standalone_query(question: str, earlier: Sequence[str] | None) -> str:
     return " ".join([*reversed(kept), q])
 
 
+#: A count or a total (:func:`asks_how_many`), in each language. "Total"
+#: counts as a question's noun ("in total", "the total cost", "what's my
+#: total?"), never as an adjective or a verb ("a total eclipse", "I totalled
+#: the car"); "altogether", "combined" and "overall" by :data:`_TOTAL_EN`;
+#: "the combined" before what it totals ("the combined page count"), never
+#: before a word it qualifies ("the combined ticket": the recheck of
+#: 7edff6f32).
+#: "number of" and "count of" count as what a question asks ("What's the
+#: number of books I read?", "the page count of"), not "the phone number
+#: of" (the 500 LongMemEval questions, 2026-12-03).
+_COUNT_EN = re.compile(
+    r"\b(?:how many|(?:what(?:'s| is| was| are| were)|tell me|give me)\s+(?:the\s+|my\s+|our\s+)?(?:total\s+)?"
+    r"number of\b|(?:a|the|my|our)\s+(?:\w+\s+)?count of\b|sum of\b|in total\b|totals\b"
+    r"|total (?:number|amount|cost|count|spend|spent|price|time|distance|weight|money|value|sum|length|size"
+    r"|hours|days|weeks|months|years|of)\b"
+    r"|(?:overall|grand)\s+(?:total|cost|amount|spend|spent|price|sum|number|count|bill)\b"
+    r"|total\s+(?:\w+\s+)?(?:minutes|hours|miles|kilometres|kilometers|km|steps|laps|pages|calories)\b"
+    r"|(?:the|my|our|your|their) total(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b))"
+    r"|(?:the|my|our|your|their) combined(?=\s*(?:$|[?.!,]|is\b|was\b|came\b|for\b)|\s+(?:\w+\s+)?(?:total"
+    r"|cost|amount|spend|spent|price|time|distance|weight|value|sum|number|count|bill|hours|minutes|miles|days"
+    r"|pages|steps)\b))",
+    re.IGNORECASE,
+)
+#: In a question that asks an amount or a count (:data:`_AMOUNT_EN`), of
+#: money, time or distance alike: "altogether" anywhere ("How much money
+#: did I spend altogether on concerts?"); "in all" but before what it ranges
+#: over ("How much did I spend in all?", not "Where did I spend the most in
+#: all of 2023?" or "In all my trips, which hotel..."); "overall" attached
+#: to the amount, ending the question or opening "how much" ("What did I
+#: spend overall?", "Overall, how much did I spend on books?", not "How did
+#: I feel overall about my hours?"); "combined" ending it. Elsewhere they
+#: are no total ("Is it altogether bad?": the C5 review's Medium, its
+#: rechecks' Lows and Medium).
+_TOTAL_EN = re.compile(
+    r"\b(?:altogether\b|in all\b(?!\s+(?:of|my|the|your|our|their|his|her|these|those|its|this|that)\b)"
+    r"|overall(?=\s*(?:$|[?.!])|\W+how (?:much|many|long|far)\b)|combined(?=\s*(?:$|[?.!])))",
+    re.IGNORECASE,
+)
+#: A bare "total" ending an amount question, or before what it totals over
+#: ("How long did my trips take total?", "How long did I practice piano
+#: total this week?"); never before a noun it qualifies ("What day was the
+#: total eclipse?"). A total named by its noun is :data:`_COUNT_EN`'s
+#: ("total minutes", "total running miles": the recheck of aa691b366).
+_BARE_TOTAL_EN = re.compile(
+    r"\b(?:total(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from|between"
+    r"|since|per|altogether)\b))",
+    re.IGNORECASE,
+)
+#: A question that asks an amount: in it a total word counts before, after
+#: or around the amount ("How much overall did I spend?", "Combined, how far
+#: did I run?", "How much did I spend in all of my trips?": the recheck of
+#: 25b85517d), never as a word it qualifies (the recheck of 7edff6f32: "How
+#: long was the total eclipse?", "How much is a total station survey?", "How
+#: far was the hotel overall from the beach?", "the overall best
+#: restaurant" read as totals). Elsewhere, only in :data:`_TOTAL_EN`'s and
+#: :data:`_BARE_TOTAL_EN`'s places.
+_ASKS_AMOUNT_EN = re.compile(r"\bhow (?:much|many|long|far)\b", re.IGNORECASE)
+#: What may follow "total" or "combined" in an amount question: the end, a
+#: comma, what it totals over (:data:`_BARE_TOTAL_EN`'s words), or the
+#: clause's verb or subject ("How much total did I spend?"); a noun after it
+#: is what it qualifies ("the total eclipse").
+_TOTAL_FOLLOWS_EN = (r"(?=\s*(?:$|[?.!,])|\s+(?:this|that|in|for|of|last|during|so|across|over|on|at|from"
+                     r"|between|since|per|altogether|did|do|does|was|were|is|are|have|has|had|will|would"
+                     r"|i|we|you|they|he|she|it|my|our|your|their)\b)")
+_TOTAL_WORD_EN = re.compile(
+    r"\b(?:altogether\b|in all\b|(?:total|combined)" + _TOTAL_FOLLOWS_EN
+    + r"|(?:(?<=how much )|(?<=how many )|(?<=how long )|(?<=how far )|(?<=, ))overall\b"
+    r"|overall(?=\s*(?:$|[?.!,])|\W+how (?:much|many|long|far)\b|\s+(?:this|last|during|across|so far)\b))",
+    re.IGNORECASE,
+)
+_AMOUNT_EN = re.compile(
+    r"\b(?:how much|how many|how long|how far|spen[dt]|spending|costs?|paid|pay|earn(?:ed)?|owe[ds]?|bills?|price"
+    r"|money|budget|hours?|minutes?|days?|times|miles|kilometres|kilometers|weigh(?:t|s|ed)?|purchased|bought"
+    r"|sold|saved|raised|donated)\b",
+    re.IGNORECASE,
+)
+#: Folded, as the text is read ("الإجمالي" is "الاجمالي"). "عددهم" and
+#: "مجموعها" are its count with whose it is -- not "مجموعه", which is also
+#: "مجموعة", a group; "الكلي" is a total after the noun it totals ("المبلغ
+#: الكلي", "العدد الكلي"), and is "the kidneys" ("الكلى") alone.
+_COUNT_AR = re.compile(
+    r"(?:^|\s)(?:[وف]?كم مر(?:ه|ات)|(?:ال|بال)?عدد(?:هم|هن|ها|ه|ي|ك|نا|كم)?"
+    r"|(?:ال|بال)?مجموع(?:هم|هن|ها|ي|ك|نا|كم)?|(?:ال|بال)?اجمالي(?:ه)?|اجمالا"
+    r"|(?:ال|بال)?(?:عدد|مجموع|مبلغ|حساب|وقت|وزن|سعر|مصروف|دخل|تكلفه|ثمن|طول|مسافه|عمر)\S{0,3}\s+الكلي(?:ه)?)"
+    r"(?=\s|$|[؟?.,،!])"
+)
 _ALL_EN = re.compile(
     r"\b(?:how many|list\b|lists\b|all (?:the|my|of|your|our|his|her|their|those|these)\b|"
     r"every\s+(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|all the times)",
@@ -119,6 +211,206 @@ _ALL_AR = re.compile(
     r"(?:^|\s)(?:كم مره|كل\s+(?:ال|ا)\S+|كل\s+\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: "كم", the word after it and the one after that: Arabic asks "how many" as
+#: "كم" before a noun ("كم وصفة جربت؟", "how many recipes have I tried?"; "وكم
+#: كتاب قريت؟"), and "how much" or "how long" as "كم" before a verb, a
+#: measure, an amount or "من الوقت" ("كم صرفت؟", "كم السعر؟", "كم راتبي؟",
+#: "كم لي ما رحت؟"). Folded.
+#: A question's sentences, then its words (folded). A "كم" clause runs from
+#: its "كم" to the next "كم" or its sentence's end (:func:`_kam_clauses`).
+_SENTENCE_BREAK = re.compile(r"[؟?.!؛;\n]+")
+_AR_WORD = re.compile(r"[^\s؟?.,،!؛;:\"'()\[\]«»]+")
+#: "كم" as a word: "and how many", "so how many" too (not "بكم", "for how much").
+_KAM_WORDS = frozenset(("كم", "وكم", "فكم"))
+#: Units "كم" + "بال" asks a rate in ("كم بالشهر؟", "كم بالساعة؟"). Another
+#: word starting with "بال" is a noun ("كم بالون اشتريت؟") or an adverb read
+#: through (the recheck of aa691b366: every "بال" word was a rate).
+_KAM_RATE_UNITS = frozenset((
+    "شهر", "سنه", "يوم", "اسبوع", "ساعه", "دقيقه", "ثانيه", "كيلو", "كيلومتر", "متر", "ميل", "لتر", "جرام",
+    "غرام", "حبه", "نفر", "شخص", "راس", "قطعه", "ليله", "كرتون",
+    # Money and shares (the recheck of 25b85517d): "كم بالريال؟", "كم بالمية خصم؟".
+    "ريال", "درهم", "دولار", "دينار", "يورو", "جنيه", "ليره", "روبيه", "ميه", "مايه", "نسبه",
+))
+#: Adverbs "كم" is read through to the word after ("كم بالضبط كتاب قريت؟",
+#: "كم تقريبا مره رحت؟").
+_KAM_SEE_THROUGH = frozenset(("بالضبط", "بالظبط", "بالتحديد", "بالتقريب", "تقريبا", "تحديدا"))
+#: After "كم": not a count -- a measure, an amount or what it costs, a time,
+#: "how long" ("كم لي ما رحت"), a pronoun ("كم أنت لطيف"), a comparative.
+#: Read with its "ال" and its possessive ending taken off ("كم السعر",
+#: "كم عمرك", "كم راتبي": the C5 review's Medium). A past verb is read by
+#: its ending, a present one by its prefix (``_kam_is_verb``).
+_KAM_NOT_A_COUNT = frozenset((
+    "من", "منذ", "كان", "كانت", "كنت", "صار", "صارت", "زاد", "زادت", "نقص", "بقي", "باقي", "ضل", "ظل",
+    "مضي", "فات", "استغرق", "استغرقت", "اخذ", "ياخذ", "تاخذ", "يكلف", "تكلف", "كلف", "سعر", "ثمن", "عمر",
+    "رقم", "الساعه", "الوقت", "وقت", "مبلغ", "نسبه", "طول", "وزن", "حجم", "مسافه", "درجه", "تكلفه",
+    "قيمه", "اسرع", "اكثر", "اقل", "اغلي", "ارخص", "اطول", "اقصر", "اكبر", "اصغر", "ابعد", "اقرب", "احتاج",
+    "يحتاج", "تحتاج", "وانا", "وانت", "وهو", "وهي", "واحنا", "ونحن", "انا", "انت", "انتي", "انتم", "احنا",
+    "نحن", "هو", "هي", "هم", "لي", "له", "لك", "لها", "لنا", "لهم", "لكم",
+    # How long and how far (the recheck): "كم مدة الرحلة؟", "كم يستغرق المشوار؟",
+    # "كم تبعد دبي؟".
+    "مده", "يستغرق", "تستغرق", "بعد", "يبعد", "تبعد",
+    # Money no one counts: what a salary, a balance, a rent comes to.
+    "راتب", "معاش", "رصيد", "ايجار", "فلوس", "مصروف", "ميزانيه", "اجره", "اجر", "دخل", "مهر", "عربون",
+    # Measures (the recheck of 7edff6f32): "كم حرارة الجو؟", "كم مرتبك؟".
+    "مرتب", "حراره", "سرعه", "نتيجه", "معدل", "كميه", "فرق",
+))
+#: Verbs of how long and how far "كم" asks with no ending to read them by
+#: (the recheck of 7edff6f32: "كم نمت أمس؟" counted, while "How long did I
+#: sleep yesterday?" did not): a first person's short past, a third
+#: person's past, a present. Other verbs are read by their ending or
+#: prefix (:func:`_kam_is_verb`); one with neither is a known limit.
+_KAM_HOW_LONG_VERBS = frozenset((
+    "نمت", "نمنا", "نام", "نامت", "ناموا", "رحت", "رحنا", "راح", "راحت", "راحوا", "جيت", "جينا", "جا", "جات",
+    "جوا", "استمر", "استمرت", "استمروا", "دام", "دامت", "مشي", "مشت", "مشوا", "سافر", "سافرت", "سافروا",
+    "تبي", "يبي", "ابي", "نبي", "تبون", "يبون", "تبين", "يطول", "تطول", "بيطول", "بتطول", "يدوم", "تدوم",
+    "يستمر", "تستمر", "ينام", "تنام", "انام", "يمشي", "تمشي", "امشي", "يسافر", "تسافر", "اسافر",
+))
+#: "حق" and its owners after "كم": what it costs ("كم حقه؟").
+_KAM_PRICE_OF = frozenset(("حق", "حقه", "حقها", "حقي", "حقك", "حقهم", "حقنا", "حقكم"))
+#: Words that start with "ال" folded from "أل" -- not the article: "كم ألف
+#: شخص" is read as before.
+_KAM_NOT_THE_ARTICLE = frozenset(("الف", "الاف", "البوم", "البومات", "الوان", "العاب", "الات", "اله", "الواح"))
+#: Money that is counted too: "كم الفاتورة؟" and "كم قسط؟" ask what it comes
+#: to, "كم فاتورة دفعت؟" and "كم حساب عندي؟" how many (the word bare, a verb
+#: or a holding after it).
+_KAM_COUNTABLE_AMOUNTS = frozenset((
+    "حساب", "فاتوره", "قسط", "اقساط", "دين", "قرض", "رسم", "رسوم", "ضريبه", "تامين", "اشتراك",
+))
+#: The possessive endings "كم" reads a measure or an amount through ("عمرك",
+#: "عمرهم", "راتبي"), the longest first.
+_KAM_OWNERS = ("هم", "هن", "كم", "ها", "نا", "ه", "ي", "ك")
+#: A past verb's endings ("كم صرفت", "صرفنا", "صرفوا", "دفعتها",
+#: "كلفتني"), on a word at least :data:`_KAM_VERB_LETTERS` long; a noun so
+#: ending is "بيت", "وقت", "صوت". A plural noun ends in "ات" ("كم مرات").
+#: "ته" is a verb's only on an amount verb ("دفعته"): folded, "نبتة" ends
+#: so too.
+_KAM_VERB_ENDS = ("ت", "نا", "وا", "تو", "تها", "تني", "ها")
+#: A past verb's object endings, read off an amount verb ("دفعته", "صرفتها").
+_KAM_OBJECT_ENDS = ("تها", "تهم", "تني", "ته", "تك")
+_KAM_VERB_LETTERS = 4
+#: Verbs of what something costs, pays or brings, and of how long or how
+#: much: bare ("كم دفع أبوي؟") or with a present prefix ("كم أصرف؟", "كم
+#: يطلع؟", "كم أحبك").
+_KAM_AMOUNT_VERBS = frozenset((
+    "صرف", "دفع", "كلف", "طلع", "حط", "حول", "سحب", "خسر", "كسب", "ربح", "وفر", "قبض", "سدد", "شري", "باع",
+    "بيع", "جاب", "حب", "ضل", "ظل", "بقي", "قعد", "اعطي", "عطي", "عطا", "اعطا",
+))
+_KAM_PRESENT = "ايتن"
+#: What a verb or a holding says after "كم" and a noun ("كم تيشيرت اشتريت؟",
+#: "كم جاكيت عندي؟"): the word before it is the noun counted.
+_KAM_HOLDING = frozenset(("عندي", "عندك", "عنده", "عندها", "عندنا", "عندهم", "عندكم", "لدي", "لدينا", "معي",
+                          "معاي", "معك", "معنا"))
+
+
+def _kam_bases(word: str) -> set[str]:
+    """*word* and what it is without its "ال" and its possessive ending. A
+    noun ending in "ة" writes it "ت" before an owner ("تكلفته", "فاتورتي",
+    "ميزانيتي"): the base it is read as ends in "ه", as folded text writes
+    "ة" (the recheck's Medium: those read as counts)."""
+    bases = {word}
+    for prefix in ("بال", "وال", "فال", "ال"):
+        if word.startswith(prefix) and len(word) - len(prefix) >= 2:
+            bases.add(word[len(prefix):])
+            break
+    for base in list(bases):
+        for owner in _KAM_OWNERS:
+            if base.endswith(owner) and len(base) - len(owner) >= 2:
+                owned = base[: -len(owner)]
+                bases.add(owned)
+                if owned.endswith("ت"):
+                    bases.add(owned[:-1] + "ه")
+                break
+    return bases
+
+
+def _kam_after_is_verb(after: str) -> bool:
+    """Whether the word after "كم" and a noun reads as a verb or a holding:
+    then that noun is what is counted."""
+    return after in _KAM_HOLDING or (len(after) >= 3 and after.endswith(("ت", "نا", "وا", "تو")))
+
+
+def _kam_is_verb(word: str, after: str) -> bool:
+    """Whether *word*, after "كم", is a verb ("كم صرفت؟", "كم أصرف؟", "كم دفع
+    أبوي؟"): "how much", not "how many"."""
+    if word in _KAM_AMOUNT_VERBS:
+        return True
+    for end in _KAM_OBJECT_ENDS:
+        if word.endswith(end) and word[: -len(end)] in _KAM_AMOUNT_VERBS:
+            return True
+    if word[:1] in _KAM_PRESENT and len(word) >= 3:
+        stem = word[1:]
+        for end in ("ون", "ين", "وا", "ها", "ني", "لي", "لك", "ك", "ه"):
+            if stem.endswith(end) and len(stem) - len(end) >= 2:
+                stem = stem[: -len(end)]
+                break
+        if stem in _KAM_AMOUNT_VERBS:
+            return True
+    if len(word) < _KAM_VERB_LETTERS or not word.endswith(_KAM_VERB_ENDS) or word.endswith("ات"):
+        return False
+    # "كم تيشيرت اشتريت؟", "كم جاكيت عندي؟": a word ending as a verb does,
+    # followed by a verb or a holding, is the noun counted.
+    return not _kam_after_is_verb(after)
+
+
+#: After "كم من": what it measures, not counts ("كم من الوقت"); "كم من مرة"
+#: and "كم من كتاب" count (MSA).
+_KAM_OF_AMOUNT = frozenset(("الوقت", "وقت", "الزمن", "المال", "الفلوس", "المبلغ", "الساعات"))
+
+
+def _kam_clauses(folded: str) -> list[list[str]]:
+    """Each "كم" clause of the folded question: the words after a "كم", to
+    the next "كم" or the end of its sentence. "كم دفعت أمس وكم كتاب
+    اشتريت؟" is two clauses, ["دفعت", "امس"] and ["كتاب", "اشتريت"]: a
+    window of words after the first "كم" swallowed the second (the recheck
+    of 25b85517d)."""
+    clauses: list[list[str]] = []
+    for sentence in _SENTENCE_BREAK.split(folded):
+        current: list[str] | None = None
+        for word in _AR_WORD.findall(sentence):
+            if word in _KAM_WORDS:
+                current = []
+                clauses.append(current)
+            elif current is not None:
+                current.append(word)
+    return clauses
+
+
+def _kam_clause_counts(words: list[str]) -> bool:
+    """Whether one "كم" clause (:func:`_kam_clauses`) asks how many: by its
+    first word, adverbs read through (:data:`_KAM_SEE_THROUGH`). Nothing
+    after it ("كم؟", "كم بالضبط؟") asks how much; "من" + a noun counts,
+    "من الوقت" does not; "بال" + a unit is a rate; a holding, a noun with
+    the article, a measure, an amount or a verb asks how much or how long;
+    another noun is counted."""
+    words = list(words)
+    while words and words[0] in _KAM_SEE_THROUGH:
+        words.pop(0)
+    if not words:
+        return False
+    word, after = words[0], (words[1] if len(words) > 1 else "")
+    if word == "من":
+        return bool(after) and after not in _KAM_OF_AMOUNT
+    if word.startswith("بال") and word[3:] in _KAM_RATE_UNITS:
+        return False
+    if word in _KAM_HOLDING or word in _KAM_PRICE_OF or word in _KAM_HOW_LONG_VERBS:
+        return False  # "كم عندك؟", "كم حقه؟", "كم نمت؟": how much, how long
+    if word.startswith("ال") and word not in _KAM_NOT_THE_ARTICLE:
+        # "كم" counts an indefinite noun ("كم كتاب"); after the article it
+        # asks what it comes to: "كم النتيجة؟", "كم الكتب؟" (how much are
+        # the books), "كم الحين الساعة؟" (the recheck of 7edff6f32).
+        return False
+    bases = _kam_bases(word)
+    if bases & _KAM_NOT_A_COUNT or _kam_is_verb(word, after):
+        return False
+    if bases & _KAM_COUNTABLE_AMOUNTS:
+        return word in _KAM_COUNTABLE_AMOUNTS and _kam_after_is_verb(after)
+    return True
+
+
+def _kam_counts(folded: str) -> bool:
+    """Whether the folded question asks "كم" of a noun in any of its
+    clauses: how many."""
+    return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
 
 
 def asks_for_all(question: str | None) -> bool:
@@ -131,6 +423,28 @@ def asks_for_all(question: str | None) -> bool:
     if not said:
         return False
     return bool(_ALL_EN.search(said) or _ALL_AR.search(fold_for_search(said).lower()))
+
+
+def asks_how_many(question: str | None) -> bool:
+    """Whether *question* asks how many there are of a kind, or their total:
+    "how many", "in total", "altogether", "كم مرة", "كم وصفة", "عدد",
+    "المجموع", "الإجمالي". Each of its answers names one instance ("we
+    ordered from Uber Eats") of what the question names ("food delivery
+    services"), usually past the start of its conversation: the block cuts
+    its possibly related lines around the question's words (C5 22b). Not
+    "list every note": such a question names what it lists, and its answers
+    say it."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if (_COUNT_EN.search(said) or (_ASKS_AMOUNT_EN.search(said) and _TOTAL_WORD_EN.search(said))
+            or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
+            or (_BARE_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))):
+        return True
+    folded = fold_for_search(said).lower()
+    return bool(_COUNT_AR.search(folded) or _kam_counts(folded))
 
 
 #: Words that only say "what did we talk about": a question about a period

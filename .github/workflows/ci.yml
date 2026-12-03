@@ -867,6 +867,12 @@ jobs:
             #   does not pause). No || true. importorskip only when Playwright
             #   is absent, same as smoke.
             tests/e2e/test_hitl_view_model.py
+            # A forget card's receipt, its notes and a replayed card (2026-12-03)
+            #   A stale receipt keeps the card pending (a pending and an
+            #   inflight view), a second tab draws the forms, a settled card
+            #   looks nothing up, and a replayed card whose notes cannot be
+            #   drawn is never approved -- English and Arabic.
+            tests/e2e/test_forget_card_stale_receipt.py
             # Every page loads clean (2026-09-26)
             #   Each page the navigation links to, in its own tab: no uncaught
             #   error, every Alpine directive compiles, every bundled CodeMirror

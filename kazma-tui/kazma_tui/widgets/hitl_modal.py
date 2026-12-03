@@ -15,15 +15,18 @@ logger = logging.getLogger(__name__)
 __all__ = ["HitlApprovalScreen"]
 
 
-def card_notes_for(item: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
     """A pending card's notes worded in its language (``safety.card_notes``),
-    and the forget-by-text fingerprints the modal then shows: a forget's
-    every chosen form fits, or none -- and the server refuses an approval of
-    a forget it did not show (``card_notes.forget_not_shown``)."""
-    from kazma_core.safety.card_notes import forget_shown, note_lines
+    and, when the modal shows a forget by text's every chosen form, the
+    receipt the pending list issued where it delivered them
+    (``kazma_ui.forget_receipt``): "" otherwise -- the server refuses an
+    approval of a forget with no receipt (``card_notes.forget_not_shown``)."""
+    from kazma_core.safety.card_notes import forget_card_fits, note_lines
 
     lang = str(item.get("card_lang") or "")
-    return note_lines(item.get("card_notes"), lang), forget_shown(item, lang)
+    notes = item.get("card_notes")
+    receipt = str(item.get("forget_receipt") or "") if forget_card_fits(notes, lang) else ""
+    return note_lines(notes, lang), receipt
 
 
 class HitlApprovalScreen(ModalScreen[bool]):

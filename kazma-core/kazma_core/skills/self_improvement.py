@@ -1083,13 +1083,6 @@ def _agent_evolution_block(agent_id: str = _DEFAULT_AGENT_ID, *, space: str | No
         return _render(*_lessons(str(entry.get("soul") or ""))).strip()
 
 
-#: The first line ``format_untrusted_block`` writes for the Soul. A baked
-#: block starts a line with it; a prompt that names it in passing holds no
-#: block.
-_SOUL_FENCE_OPEN = '<kazma:data source="self_improvement" untrusted="true">'
-_SOUL_FENCE_CLOSE = "</kazma:data>"
-
-
 def without_baked_soul(prompt: str) -> str:
     """*prompt* without any fenced Soul block inside it (unchanged when it
     holds none).
@@ -1101,24 +1094,20 @@ def without_baked_soul(prompt: str) -> str:
     whole block is cut -- its opening line at the start of a line, through
     its close: the cut runs on every install, and a base prompt that names
     the fence in passing, or an opener with no close, is left as it is.
-    One pass, no pattern.
+    The blocks are the one fence reader's (``prompt_fence.whole_fences``;
+    its own scan was a second copy: the recheck of 7edff6f32).
     """
+    from kazma_core.safety.prompt_fence import whole_fences
+
     text = prompt or ""
     kept: list[str] = []
-    at = search = 0
-    while True:
-        start = text.find(_SOUL_FENCE_OPEN, search)
-        if start < 0:
-            break
+    at = 0
+    for start, end in whole_fences(text, source="self_improvement"):
         if start > 0 and text[start - 1] != "\n":  # inside a line: named, not a block
-            search = start + 1
             continue
-        end = text.find(_SOUL_FENCE_CLOSE, start)
-        if end < 0:  # no close: not a whole block
-            break
         part = text[at:start]
         kept.append(part.strip() if kept else part.rstrip())
-        at = search = end + len(_SOUL_FENCE_CLOSE)
+        at = end
     if not kept:
         return prompt
     rest = text[at:].strip()

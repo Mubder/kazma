@@ -1573,6 +1573,44 @@ def _stop_x_thread(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
 
 #: How live work is stopped on arrival, table by table (every ``stopped``
 #: rule has one).
+def _notes_as_references(column: str) -> Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]:
+    """A chat row's *column* with its cards' notes as references
+    (``card_notes.chat_rows_as_references``): a bundle made before the chat
+    store kept them so, brought into a store whose mark says it does, kept a
+    forget's forms whole for good (the recheck of aa691b366, section 15 I)."""
+    from kazma_core.safety.card_notes import chat_rows_as_references
+
+    def converted(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        def unread() -> None:
+            ctx.setdefault(_CHATS_UNREAD, []).append(f"{row.get('tenant_id') or '?'}/{row.get('session_id') or '?'}")
+
+        return {**row, column: chat_rows_as_references(row[column], unread=unread)} if column in row else row
+
+    return converted
+
+
+#: The chat rows and spooled saves an import brought in that hold cards'
+#: notes and do not read (``card_notes.chat_rows_as_references``), by
+#: "space/chat id": recorded and alerted once
+#: (``card_notes.note_unreadable_chats``; a spooled save was only logged:
+#: the recheck of 7edff6f32), and the chat file they land in loses its mark
+#: (its ``user_version``) in the same transaction, so the start's rewrite
+#: reads it again.
+_CHATS_UNREAD = "chats_unread"
+#: The chat files whose ``user_version`` says their cards' notes are
+#: references (``kazma_ui.session_manager``); the spool keeps none.
+_CHAT_FILES_MARKED = frozenset({"chat_sessions.db", "chat_sessions_test.db"})
+
+
+#: What a row of a table that moves becomes as it is brought in: a chat's
+#: cards' notes stored as references (the tables whose live work is stopped
+#: are :data:`_STOPS`'s).
+_ON_ARRIVAL: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
+    ("chat_sessions.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_test.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_spool.db", "spool"): _notes_as_references("payload"),
+}
+
 _STOPS: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
     ("cron.db", "cron_jobs"): _stop_cron,
     ("swarm_tasks.db", "swarm_tasks"): _stop_swarm,
@@ -1689,7 +1727,7 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                 for target in items:
                     if target.virtual:
                         continue  # an index: written by its store's own code below
-                    stop = _STOPS.get((target.store, target.table))
+                    stop = _STOPS.get((target.store, target.table)) or _ON_ARRIVAL.get((target.store, target.table))
                     for raw in bundle.lines(target.store, target.table):
                         row = {k: _rewrite(v, people.swap, k)[1] for k, v in _decoded(raw).items()}
                         if checkpoints:
@@ -1705,8 +1743,15 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                         written += 1
                         if target.store == "knowledge.db" and target.table == "knowledge_chunks":
                             _index_chunk(conn, cur.lastrowid, row)
+                unread = stop_ctx.pop(_CHATS_UNREAD, [])
+                if unread and any(t.store in _CHAT_FILES_MARKED for t in items):
+                    conn.execute("PRAGMA user_version = 0")  # the start's rewrite reads them again
                 conn.execute("COMMIT")
                 committed = True
+                if unread:
+                    from kazma_core.safety.card_notes import note_unreadable_chats
+
+                    note_unreadable_chats(unread, every=False)
             except sqlite3.IntegrityError as exc:
                 raise SpaceMoveRefused("id_collides", 409, f"A row of {path.name} is here already.") from exc
             finally:

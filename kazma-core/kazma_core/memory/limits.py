@@ -67,6 +67,7 @@ __all__ = [
     "RECALL_FOCUS_READ",
     "RECALL_KEEP_OPENING",
     "RECALL_LEAD_LEAST",
+    "RECALL_LIMIT_MAX",
     "RECALL_LEAD_SHOW",
     "RECALL_LEAD_STEP",
     "RECALL_OTHER_LEAST",
@@ -145,6 +146,11 @@ RECALL_SHOW_ONE = 500
 #: (down to RECALL_OTHER_LEAST), then the best (down to RECALL_LEAD_LEAST).
 #: Measured on LongMemEval: 0.48 of questions answered with today's 200 + 300,
 #: 0.74 with this shape (docs/plans/RECALL_BLOCK_BOUNDS_PROPOSAL.md).
+#: The most memories of each kind one recall returns, whatever its caller
+#: asks (the C4 review: ``memory_search`` passed the model's limit through,
+#: and a recall builds about 23 id lists of one variable per hit, which
+#: SQLite refuses past 32,766 variables).
+RECALL_LIMIT_MAX = 100
 RECALL_LEAD_SHOW = 1500
 RECALL_OTHER_SHOW = 500
 RECALL_OTHER_LEAST = 250

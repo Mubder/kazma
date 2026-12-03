@@ -488,6 +488,62 @@ four injected were noise.
   shown as a labelled quotation (`quote_outside`, in the display builders).
   Gates: `tests/test_memory_outside_route.py` (`RENDERERS_DECLARED`: a new
   renderer is tagged or declared), `tests/test_memory_outside_source.py`.
+  - **A cut never takes a quotation's label away** (the C5 review's High,
+    2026-12-03). A line cut around the question's words began inside a
+    page's quotation and kept only its closing "»]": "How many concerts did
+    I go to?" read a page's line-up as the person's concerts, in the strong
+    lines since room by rank and in a count's weak lines since C5 22b, in
+    both languages. A list line cut inside one left it open, so the answer
+    after it read as quoted.
+    - Every cut of a memory's display goes through `episode_text._cut`
+      (`clip` for a bound from the start). A cut starting inside a quotation
+      shows its label first ("[from a web page: «…"); one ending inside it
+      closes it ("…»]"); a label is shown whole or not at all. The label
+      stands outside the room, as a side's own label does.
+      `outside_source.quotation_spans` reads where each quotation begins and
+      ends.
+    - Gates (`tests/test_memory_quotation_cut.py`):
+      - the strong and the weak line in EN and AR, and a list line;
+      - every cut keeps every quotation whole over 300 drawn turns, with a
+        naive cut planted as the control;
+      - no ellipsis is written outside `_cut` in `episode_text` and `recall`;
+      - every product function that shows a memory through a cutter is
+        declared (`CALLERS`).
+    - Its siblings cut text as it is stored, fences whole: the past-chat
+      search's excerpts (`transcript_recall._snippet`) and a forget card's
+      examples (`forget_by_text._excerpt`). They go through
+      `outside_source.quoted_excerpt` (2026-12-03): a window starting
+      inside a fence keeps the fence's opening, so the quotation opens with
+      its label, and one ending inside it closes it. A fence's opening and
+      closing lines are shown whole or not at all, and the label is in the
+      language of the whole text's own words.
+      - Gates (`tests/test_memory_excerpt_quotation.py`): both excerpts in
+        EN and AR. The cut gates above draw `quoted_excerpt` too, with a
+        page's words checked outside every quotation, and a planted naive
+        excerpt as the control. The callers list and the "…" gate name
+        both modules.
+      - A forget card's receipt covers its calls' fingerprints, never its
+        examples' text, so an example cut another way stales no card
+        (tested).
+      - The past-chat search reads a chat with its fences' own wording
+        blanked (`prompt_fence.without_fence_wording`, every offset kept).
+        A word only the preamble says ("administrator") is no match, and
+        no excerpt lands there. An excerpt with nothing left is empty
+        (2026-12-03, the recheck of aa691b366).
+      - A cut is never longer than its limit, whatever its labels
+        (`_fitted`, `clip`; 2026-12-03, the recheck of 25b85517d: lines
+        stayed over by up to a label's length, and the plain clip by the
+        closing "…»]"). The room narrows to the stretch, then the lead-in
+        goes. Then the stretch is chosen again, in the room less what it
+        overshot. When no stretch holding a word fits beside its labels,
+        the line is the text's clip from its start. A clip ending inside a
+        quotation is drawn in (`_within`). A line that keeps its opening is
+        shown alone when the stretch and its label do not fit beside it.
+        Gate (`tests/test_memory_quotation_cut.py`): drawn turns in EN and
+        AR quoting two pages from a host of 5 to 80 characters, a stretch
+        spanning both, limits 20 to 500. Every cut, at a passage and
+        clipped, is at most its limit with each quotation whole. Controls
+        plant 25b85517d's fit and an undrawn clip.
 - **A line says who said it, by where its turn came from** (2026-12-02,
   finding 23, step C1 of `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). A
   one-sided turn was shown bare, so a member's message Kazma did not answer

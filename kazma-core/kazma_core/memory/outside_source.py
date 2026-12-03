@@ -57,6 +57,8 @@ __all__ = [
     "holds_outside_memory",
     "_kind_of",
     "outside_tag",
+    "quotation_spans",
+    "quoted_excerpt",
     "parts",
     "quote_outside",
     "unquoted",
@@ -245,12 +247,14 @@ def _label(part: OutsidePart, arabic: bool) -> str:
     return label
 
 
-def quote_outside(text: str | None) -> str:
+def quote_outside(text: str | None, *, lang_of: str | None = None) -> str:
     """*text* with each outside part as a short labelled quotation, in the
     language of the user's own words (the quoted part's when they are
     blank): ``[from an attached file: «...»]``, ``[من ملف مرفق: «...»]``.
     Angle quotes inside a part are written as ``‹ ›`` so the part cannot
-    close its own quotation. Text with no fence comes back as it is."""
+    close its own quotation. Text with no fence comes back as it is.
+    *lang_of*: the whole text an excerpt was cut from, whose words choose
+    the language (an excerpt may hold none of them)."""
     body = str(text or "")
     if "<kazma:data" not in body:
         return body
@@ -259,8 +263,9 @@ def quote_outside(text: str | None) -> str:
     found = fenced_parts(body)
     if not found:
         return body
-    mine = _users_words(body)
-    arabic = _arabic(mine) if mine.strip() else _arabic(" ".join(part[3] for part in found))
+    whole = body if lang_of is None else str(lang_of)
+    mine = _users_words(whole)
+    arabic = _arabic(mine) if mine.strip() else _arabic(" ".join(part[3] for part in fenced_parts(whole) or found))
     out: list[str] = []
     pos = 0
     for start, end, source, inner in found:
@@ -272,6 +277,51 @@ def quote_outside(text: str | None) -> str:
         pos = end
     out.append(body[pos:])
     return "".join(out)
+
+
+def quoted_excerpt(text: str | None, start: int, stop: int, *, before: str = "…", after: str = "…") -> str:
+    """*text*, stored as written with its fences whole, from *start* to
+    *stop* as an excerpt of it is shown: each fence it shows a labelled
+    quotation (:func:`quote_outside`, in the language of the whole text's
+    own words), *before* when it starts past the text's start and *after*
+    when it ends before its end.
+
+    A window starting inside a fence's quoted words keeps the fence's
+    opening, so the quotation opens with its label and an ellipsis ("[from
+    a web page: «…"); one ending inside them closes it after an ellipsis
+    ("…»]"); a fence's opening and closing lines are shown whole or not at
+    all. Cut from its label, a page's words read as the person's own: the
+    past-chat search's excerpts and a forget card's examples showed them so
+    (the C5 review's High, its siblings; ``episode_text._cut`` is the same
+    rule for a display already quoted)."""
+    from kazma_core.safety.prompt_fence import fence_spans
+
+    body = str(text or "")
+    start, stop = max(0, start), min(len(body), stop)
+    head, lead, cut_inside = "", None, False
+    for f_start, f_end, b_start, b_end in fence_spans(body):
+        if f_start < start < f_end:
+            if start <= b_start:
+                start = f_start  # its opening is shown whole
+            elif start >= b_end:
+                start = f_end  # its closing lines are never shown alone
+            else:
+                head = body[f_start:b_start] + "…"
+                lead = before if f_start > 0 else ""
+        if f_start < stop < f_end:
+            if stop <= b_start:
+                stop = f_start  # an opening is never cut in two
+            elif stop >= b_end:
+                stop = f_end
+            else:
+                cut_inside = True  # quote_outside closes a fence cut off
+    core = body[start:stop].strip()
+    if not core:
+        return ""  # nothing but a fence's own wording: the caller takes another place
+    if lead is None:
+        lead = before if start > 0 else ""
+    tail = "…" if cut_inside else (after if stop < len(body) else "")
+    return quote_outside(lead + head + core + tail, lang_of=body)
 
 
 def outside_tag(text: str | None) -> str:
@@ -312,6 +362,31 @@ def holds_outside_memory(text: str | None) -> bool:
 #: How :func:`quote_outside` opens a quotation, in both languages.
 _QUOTE_OPENERS = tuple([f"[from {label}" for label in _LABELS_EN.values()]
                        + [f"[من {label}" for label in _LABELS_AR.values()])
+#: A quotation's whole opener: its label, the host it may name, and «.
+_OPENER_RE = re.compile("(?:" + "|".join(re.escape(opener) for opener in _QUOTE_OPENERS)
+                        + r")(?: \([^()\[\]«»]{1,300}\))?: «")
+#: How :func:`quote_outside` closes a quotation.
+QUOTE_CLOSE = "»]"
+
+
+def quotation_spans(text: str | None) -> tuple[tuple[int, int, int], ...]:
+    """Each labelled quotation :func:`quote_outside` wrote in *text*, left to
+    right: where its label opens ("[from a web page: «"), where its quoted
+    words begin (after the «) and where it ends (after its "»]"; the text's
+    end when it is cut off). Inside one, « and » are written ‹ ›, so its
+    first "»]" closes it. What a cut of recalled text keeps whole
+    (``episode_text._cut``: the C5 review's High)."""
+    body = str(text or "")
+    spans: list[tuple[int, int, int]] = []
+    pos = 0
+    while True:
+        opener = _OPENER_RE.search(body, pos)
+        if opener is None:
+            return tuple(spans)
+        close = body.find(QUOTE_CLOSE, opener.end())
+        end = len(body) if close == -1 else close + len(QUOTE_CLOSE)
+        spans.append((opener.start(), opener.end(), end))
+        pos = end
 
 
 # ── The stamp: what a turn read, by route ────────────────────────────────

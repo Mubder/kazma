@@ -288,7 +288,7 @@ def _existing(ids: list[str], tenant_id: str) -> set[str]:
             chunk = ids[start:start + 500]
             rows = conn.execute(
                 f"SELECT id FROM episodes WHERE id IN ({','.join('?' for _ in chunk)}) "  # nosec B608 - placeholders
-                "AND tenant_id = ?", (*chunk, tenant_id))
+                "AND +tenant_id = ?", (*chunk, tenant_id))
             held.update(r[0] for r in rows)
         return held
     except sqlite3.Error:

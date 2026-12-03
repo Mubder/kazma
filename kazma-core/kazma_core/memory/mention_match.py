@@ -291,10 +291,13 @@ class Needle:
                      for s in forget_spellings(self.text))
 
     def maybe(self, value: object) -> bool:
-        """Whether *value* may hold a form of it (a cheap first look)."""
+        """Whether *value* may hold a form of it (a cheap first look). A data
+        fence's own wording is not read (``prompt_fence.without_fence_wording``)."""
         if value is None or self.pattern is None:
             return False
-        text = loose(value)[0]
+        from kazma_core.safety.prompt_fence import without_fence_wording
+
+        text = loose(without_fence_wording(str(value)))[0]
         return bool(self.pattern.search(text)) or any(o.pattern and o.pattern.search(text) for o in self.others)
 
     def find(self, value: object, *, prose: bool = True) -> list[Found]:
@@ -305,7 +308,13 @@ class Needle:
         value that is not (a fact's value, a name) has no sentences."""
         if value is None or self.pattern is None:
             return []
-        raw = str(value)
+        from kazma_core.safety.prompt_fence import without_fence_wording
+
+        # A data fence's own wording is Kazma's, never a memory's: a forget
+        # reaches the person's words and what a page said, not the fence's
+        # preamble ("colleague", "administrator"), which every turn that
+        # pasted a page holds (the recheck of aa691b366). Offsets are kept.
+        raw = without_fence_wording(str(value))
         text, at = loose(raw)
         out = self._find(raw, text, at, prose)
         for other in self.others:

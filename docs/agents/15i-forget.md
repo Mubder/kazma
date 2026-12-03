@@ -159,10 +159,171 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     (`card_notes.forget_shown`); the fingerprint reaches the resume only
     from that (`commitment.resume` `shown_forget`), so the graph asks again
     when it is missing; the approve route and the ask resume refuse an
-    approval that did not show it (`card_notes.forget_not_shown`), the
-    approvals panel's included. Gate: `tests/test_forget_card_every_surface.py`
-    (every resume site read from source passes what it showed or only
-    denies; a planted site as the control).
+    approval that did not show it (`card_notes.forget_not_shown`).
+    `forget_shown` reports a fingerprint only where a forget note of that
+    call draws it (`card_notes.forget_note_fingerprints`; the high review's
+    L4). On the web no client names a fingerprint (the high review, M1: any
+    signed-in client of the asker copied them from the pending list and
+    approved): the pending list issues a receipt where it delivers the forms
+    and examples (`kazma_ui.forget_receipt`: an HMAC, under a key the
+    process never writes, of the chat, the card's calls and fingerprints and
+    a digest of the session's credential), no pending item carries a
+    fingerprint, and `/api/approve` takes them from a receipt that matches
+    the live card, the chat and the session alone (`shown_by_receipt`). A
+    receipt proves the forms were delivered to that session, not that a
+    person read them; a card whose examples could not be read gets none.
+    The chat card's Approve waits for the receipt.
+    - Refused, the card stays pending: it is rebuilt with a new receipt, and
+      the turn is paused again.
+    - It is never stamped "error", which the server's "pending" cannot undo
+      (the recheck's Medium).
+    - It is never frozen at "Sending decision..." when the answer's view is
+      not interactive (the registry unread, or its kill-switch on). The card
+      is then rebuilt from its part as pending (the xhigh review's L2).
+    - A receipt sent that does not match the card now (the card was
+      refreshed, a restart made a new key, or the receipt was another
+      session's) is refused apart, as `forget_receipt_stale`: check the forms
+      here and approve again (L3). The refused receipt is dropped with the
+      refusal.
+    Every surface that carries a card carries its notes, their language and
+    the jail note:
+    - `card_notes.card_fields`: the live chat frame, the pending list and its
+      checkpoint fallback;
+    - on the page, `kazmaCardFields` (agentStore.js) at every site that
+      writes a card: the socket's two pause frames, the recovered card and
+      `_payloadFromGate`.
+    The live frame and those sites copied a fixed set of fields, so a forget
+    card drew no form and every approval of it was refused (found by
+    `tests/e2e/test_forget_card_stale_receipt.py`). Gates: every builder that
+    names who answers a card (`card_who`) carries `card_fields` of that card,
+    and every page site that writes a card's payload carries
+    `kazmaCardFields`.
+    The chat store and the turn journal keep each note as a reference
+    (`card_notes.cards_for_storage`): its code, and a forget's call and
+    fingerprint.
+    - The chat store writes it where it writes any chat
+      (`SessionManager._upsert_db`, and its spool).
+    - The journal keeps it after the gate view's stamp, so the views' payloads
+      hold no form either (the recheck of 6431a0629).
+    - A forget's forms and a repository's settings stay in the gate registry
+      alone, which `memory_stores` declares. The chat kept a third copy of the
+      forms that no forget reached (the xhigh review's section 15 I Low).
+    - Chats written before were rewritten once
+      (`session_manager._rewrite_card_notes`; the chat store alone writes
+      chats, `test_chat_saves_go_through_the_spool`). The past-chat search
+      reads a chat's whole stored text, so it found the forms there. Nothing
+      else reads a card from the chat store: `outside_source` and
+      `turn_reconcile` read tool and memory parts, and `history_import`
+      reads other assistants' exports.
+    - How the rewrite runs (the recheck of 2081c77fa; gates
+      `tests/test_chat_card_notes_rewrite.py` and, armed on Postgres,
+      `tests/test_pg_armed_flows.py`):
+      - It reads a batch of 200 past the last key (rowid; tenant and chat on
+        Postgres, through `install_statements`: every space's chats). It
+        writes a row only if the row still holds what was read, and it
+        counts only what a write changed (`RETURNING` on Postgres).
+      - It never touches a chat in hand. Replacing one under the store's
+        lock but not the chat's dropped a reply written meanwhile. The next
+        save of a chat stores references.
+      - The start (`store_card_notes_at_start`) runs it off the loop,
+        through the chat store only when this process built it. Otherwise
+        it runs on a connection of its own, so a server nobody opened a chat
+        on builds no store. `get_session_manager` builds the store once,
+        under a module lock.
+      - A database that is away is a WARNING and no try. A failure is tried
+        three times, a minute apart, then alerted
+        ("chat.card_notes_unrewritten" in the catalog). A store closing
+        mid-pass stops it, said, with no mark.
+      - The store's own mark ends it: the SQLite chat file's `user_version`
+        (`CARD_NOTES_VERSION`, declared in `store_registry.STORES`), and on
+        Postgres the settings row `CARD_NOTES_KEY` in the same database.
+        A restored file or dump brings back its own "not yet", so the
+        rewrite runs again. A mark in the data dir survived a restore, and
+        a sample of the newest chats could miss older ones for good (the
+        recheck of f14852a7d). The old data-dir file is removed at a start.
+      - A writer that brings chat rows in keeps the mark honest (the
+        recheck of aa691b366; `CHAT_ROW_WRITERS` in
+        `tests/test_chat_card_notes_rewrite.py`, with a control):
+        - `scripts/migrate_sqlite_to_postgres.py` clears the Postgres row
+          unless the file's `user_version` says its notes are references.
+          It is cleared first, in the chats' own transaction: cleared after
+          their commit, a stop in between left whole notes under the mark
+          (the recheck of 25b85517d; the statements' order is tested).
+        - A space brought in stores each chat's and spooled save's notes as
+          references (`space_move._ON_ARRIVAL`, `chat_rows_as_references`).
+        - The gate reads the SQLite chat table and the spool too
+          (`sessions`, `spool`; the recheck of 25b85517d). The spool is
+          given a chat as stored. The chat apps' routing table, also named
+          `sessions`, holds no messages.
+      - A chat that holds a card's notes and does not read as JSON was kept
+        in silence (the recheck of 25b85517d), then alerted at every start
+        for good: the store stayed unmarked (the recheck of 7edff6f32).
+        - The rewrite says each one (a WARNING) and counts it. It records
+          them beside the mark by space and chat id
+          (`card_notes.CHAT_NOTES_UNREADABLE_KEY`, an install setting) and
+          marks the store as done but for them.
+        - Each is alerted once ("chat.card_notes_unrewritten",
+          `card_notes.note_unreadable_chats`). The alert names the chats
+          and says what to do: the chat opens empty, so delete it from the
+          chat list, or restore it from a backup made before it broke.
+        - A start that reads the store again (a restore cleared its mark)
+          alerts only a chat not recorded before. One that finds none
+          clears the record.
+        - A space import that brings one in says it, records and alerts
+          it, chat row or spooled save alike; a chat file also loses its
+          `user_version` in the same transaction.
+      - A forget never reaches a data fence's own wording: the preamble
+        says "colleague" and "administrator", and a forget of "colleague"
+        reached every turn that pasted a page (`mention_match`, through
+        `prompt_fence.without_fence_wording`).
+        - Only Kazma's exact layout is a fence (`prompt_fence.fence_spans`):
+          the opening line, one of the preambles and the BEGIN line,
+          through the END line and closing tag. A tag a person typed, or
+          an answer quoting one, read loosely as a fence and hid every word
+          after it from a forget (the recheck of 25b85517d's High).
+        - It is the one reader of a fence (section 35; the recheck of
+          7edff6f32). `outside_fences`, `holds_fence`, `observation_text`,
+          the gateway's transcript strip (`prompt_fence.without_fences`)
+          and the Soul cut (`prompt_fence.whole_fences`) read through it;
+          they kept loose copies, and a typed tag hid a person's words
+          there. No other module reads a fence's markers.
+        - Both preambles a stored fence may hold are written out in the
+          gate: the July 2026 one (before 2026-09-12) and today's. Planted
+          away, every test passed.
+        - A fence cut off by a bounded read is one. Past its BEGIN line it
+          holds what follows. Inside its head, at any offset, it holds
+          nothing and runs to the end of the text, or through the line of
+          the mark the read wrote there. The marks are read from the
+          writers in the source (`prompt_fence._CUT_MARK_RE`): the tool
+          result bound, code_exec, the swarm, file_read, the sandbox,
+          research, Time Travel, a card, the git tools, a mail.
+        - Linear: an opening is read where it stands (40,000 typed opening
+          lines took 4 s).
+        - Blanked wording keeps its line breaks: the first word after a
+          BEGIN line still starts a line, so a form keeps its kind.
+        - Gates (`tests/test_memory_excerpt_quotation.py`): typed and
+          quoted tags in EN and AR, and a property over drawn tag-like text
+          and fences of either preamble (the person's words around it are
+          always found). `tests/test_fence_one_reader.py`: the reader
+          against an independent reference, linear time, both preambles,
+          every cut of each head with each writer's mark, every reader in
+          both directions, and no module but `prompt_fence` reading a
+          fence; each with a control.
+    The frame sent live carries the notes whole: a card shows its notes now,
+    never only after a second request (section 7; the recheck's Medium). A
+    card that holds references -- a reload, a replay, a recovered card --
+    draws them from the pending list. Until they are drawn its Approve waits,
+    and when they cannot be drawn it stays disabled and the card says why,
+    whatever the note's kind. A settled card in the history looks nothing up.
+    The approvals panel draws no
+    forms, offers Deny alone on a forget card and says to answer it in the
+    chat, and a refused forget is said, never read as answered (L3). Gate:
+    `tests/test_forget_card_every_surface.py` (every resume site read from
+    source passes what its surface reported showing -- `forget_shown`,
+    `shown_by_receipt` or a decision's `forget_shown` -- or only denies; the
+    card's own `forget_fingerprints`, the old bug, planted as the control; the
+    route through a TestClient: refused without the receipt or with another
+    session's, nothing claimed, resumed with it).
   - **A shared space** (N32): someone who does not own it forgets only
     their own messages and the facts filed under them or said by them; the
     card says so.

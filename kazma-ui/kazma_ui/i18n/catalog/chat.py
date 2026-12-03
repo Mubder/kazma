@@ -1341,6 +1341,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
         "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
     },
+    "chat.hitl_note_forget_receipt_stale": {
+        "ar": "لم يُنسَ شيء: إيصال هذه الموافقة لا يطابق هذه البطاقة الآن. راجع صيغها هنا ووافق مرة أخرى.",
+        "en": "Nothing was forgotten: this approval's receipt does not match this card now. Check its forms here and approve again.",
+    },
+    "chat.hitl_note_refs_settled": {
+        "ar": "لا تُحفظ ملاحظات هذه البطاقة بعد الرد عليها.",
+        "en": "This card's notes are not kept once it is answered.",
+    },
+    "chat.hitl_note_refs_unread": {
+        "ar": "تعذّرت قراءة ملاحظات هذه البطاقة، فلا يمكن الموافقة عليها هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
+        "en": "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.",
+    },
     "chat.hitl_note_forget_form_chosen": {
         "ar": "✓ {form} — {count}، {kind}",
         "en": "✓ {form} — {count}, {kind}",
@@ -1416,6 +1428,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.hitl_note_forget_examples_web": {
         "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
         "en": "Examples of each form are on this card in Kazma's web chat.",
+    },
+    # A forget card whose examples (and the receipt that they were delivered)
+    # could not be read: it cannot be approved here (kazma_ui.forget_receipt).
+    "chat.hitl_note_forget_unread": {
+        "ar": "تعذّرت قراءة أمثلة الصيغ، فلا يمكن الموافقة على هذه البطاقة هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
+        "en": "The forms' examples could not be read, so this card cannot be approved here: "
+              "deny it, or open this chat again.",
     },
     "chat.hitl_note_forget_forms_choose": {
         "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ Kazma أي الصيغ يُنسى.",

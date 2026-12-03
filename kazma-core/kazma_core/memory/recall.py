@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import hashlib
 import logging
 import sqlite3
@@ -38,7 +39,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -55,6 +56,7 @@ from kazma_core.memory.episode_text import (
 from kazma_core.memory.limits import (
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
+    RECALL_LIMIT_MAX,
     LIST_SHOW_ANSWER,
     LIST_SHOW_ONE,
     LIST_SHOW_QUESTION,
@@ -118,6 +120,11 @@ class RecallResult:
     #: The question asked for every memory of a kind (part F): more lines,
     #: shorter, and a note that ``memory_list`` lists the rest.
     listing: bool = False
+    #: It asked how many there are, or their total
+    #: (``question_shape.asks_how_many``): its possibly related lines are cut
+    #: around the question's words, or the passage that brought them, not
+    #: from their start (C5 22b).
+    gathering: bool = False
     #: The time words the question named ("in August", "before"), as read.
     time_named: str = ""
     #: The question's content words (``query_terms.content_terms``, its time
@@ -140,6 +147,11 @@ class RecallResult:
     #: review M1). An explicit search says it (:data:`MIRROR_UNREAD`); the
     #: per-turn note and the quality page do not (:func:`recall_incomplete_note`).
     mirror_unread: bool = False
+    #: The turns beside a recalled turn (its follow-ups) or the facts its
+    #: turns stated could not be read: those lines are shown without them.
+    #: Said by an explicit search (``memory_search``), in the question's
+    #: language (the C4 review: the failure was only logged).
+    beside_unread: bool = False
 
     @property
     def empty(self) -> bool:
@@ -180,9 +192,39 @@ def _failed_recall(code: str) -> RecallResult:
 
 #: One recall's question vectors (a failure included) and its deadline:
 #: each text is embedded at most once per recall (Memory audit M16 -- a failed
-#: embedding was tried again by every channel, up to four times).
+#: embedding was tried again by every channel, up to four times). Also the
+#: candidates' rows the ranking read (``rows``), which the display reads
+#: again from here, and the memory config, read once (C4).
 _QUERY_MEMO: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "kazma_recall_query_memo", default=None)
+
+
+def _remember_rows(rows: Mapping[str, Any]) -> None:
+    """The candidates' rows the ranking read -- (user, assistant, summary,
+    metadata) by id -- for the rest of this recall (C4: the display read each
+    hit's row again, one statement per hit)."""
+    memo = _QUERY_MEMO.get()
+    if memo is not None:
+        memo.setdefault("rows", {}).update(
+            {eid: (row[1], row[2], row[3], row[5]) for eid, row in rows.items()})
+
+
+def _remembered_row(episode_id: str) -> tuple[Any, Any, Any, Any] | None:
+    memo = _QUERY_MEMO.get()
+    return ((memo or {}).get("rows") or {}).get(episode_id)
+
+
+def _memory_cfg() -> dict[str, Any]:
+    """The memory config (``memory.config.read_memory_cfg``), read once per
+    recall (C4: five reads per recall, about a millisecond each)."""
+    from kazma_core.memory import config
+
+    memo = _QUERY_MEMO.get()
+    if memo is None:
+        return config.read_memory_cfg() or {}
+    if "cfg" not in memo:
+        memo["cfg"] = config.read_memory_cfg() or {}
+    return memo["cfg"]
 #: How long a recall waits for the question's embedding (``memory.v2.
 #: recall_deadline_s``). Past it, recall answers from keywords and says so.
 _DEFAULT_DEADLINE_S = 5.0
@@ -272,6 +314,23 @@ def _recall_deadline_s() -> float:
     return min(60.0, max(0.5, value))
 
 
+def _normalised_once(fn: Callable[..., RecallResult]) -> Callable[..., RecallResult]:
+    """*fn* with every text and word it reads normalised once
+    (``query_terms.normalised_once``, C4): the evidence ranking of each lane,
+    the fact lane and the block's cut read the same candidates, and each
+    worked their words out again."""
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> RecallResult:
+        from kazma_core.memory.query_terms import normalised_once
+
+        with normalised_once():
+            return fn(*args, **kwargs)
+
+    return run
+
+
+@_normalised_once
 def recall(
     query: str,
     *,
@@ -309,7 +368,7 @@ def recall(
     from the space of the work bound now (``scope.space_named_or_bound``:
     the owner's while Spaces is not enforced, as before)."""
     from kazma_core.memory import speakers
-    from kazma_core.memory.question_shape import asks_for_all, asks_what_someone_said
+    from kazma_core.memory.question_shape import asks_for_all, asks_how_many, asks_what_someone_said
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tenant_id = space_named_or_bound(tenant_id)
@@ -327,7 +386,10 @@ def recall(
     memo: dict[str, Any] = {"vectors": {}, "deadline": time.monotonic() + _recall_deadline_s(),
                             "degraded": None, "names": frozenset(people.all_names())}
     ask = _time_ask(query, now)
+    # At most RECALL_LIMIT_MAX of each kind, whatever the caller asks.
+    limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
     listing = asks_for_all(query)
+    gathering = asks_how_many(query)
     shown = max(limit, LIST_LIMIT) if listing else limit
     token = _QUERY_MEMO.set(memo)
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
@@ -344,6 +406,7 @@ def recall(
     entry = _ASKER_ENTRY.set(people.entry_for(asker) if people.shared else "user")
     asked = _ASK.set(ask)
     lists = _LISTING.set(listing)
+    gathers = _GATHERING.set(gathering)
     seen = _IN_CONTEXT.set((session_id, in_context) if session_id and in_context else None)
     try:
         result = _recall(query, conn=conn, vector_engine=vector_engine, tenant_id=tenant_id, limit=shown,
@@ -352,6 +415,7 @@ def recall(
             result = _for_asker(result, people, asker, query, shown)
     finally:
         _IN_CONTEXT.reset(seen)
+        _GATHERING.reset(gathers)
         _LISTING.reset(lists)
         _ASK.reset(asked)
         _ASKER_ENTRY.reset(entry)
@@ -365,6 +429,8 @@ def recall(
     if "rerank_read" in memo:
         result.rerank = "partial" if memo.get("rerank_unread") else "whole"
     result.listing = listing
+    result.beside_unread = bool(memo.get("beside_unread"))
+    result.gathering = gathering
     result.time_named = ask.named if ask is not None else ""
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
@@ -459,6 +525,26 @@ def _roomy(hit: RecallHit) -> bool:
     return users_line(shown) or not is_two_sided(shown)
 
 
+def _gathered(hit: RecallHit, result: RecallResult) -> bool:
+    """Whether *hit* is a count's possibly related line (C5 22b): a "weak"
+    conversation of a question asking how many, or a total
+    (``RecallResult.gathering``). It names one instance of what the question
+    counts, usually past its start ("we ordered from Uber Eats" deep in a
+    talk about dinner), so the block cuts it around the question's words, or
+    the passage that brought it, at the least room
+    (``limits.RECALL_OTHER_LEAST``): it shows the instance and the block
+    does not grow (W4: such lines cut from their start answered no better).
+    The rest as :func:`_roomy`: follow-ups joined to their turn, and another
+    member's turn of both sides, keep the line recall made."""
+    from kazma_core.memory.episode_text import is_two_sided, users_line
+
+    meta = hit.metadata or {}
+    if not result.gathering or meta.get("joined") or meta.get("strength") != "weak":
+        return False
+    shown = str(meta.get("display") or "")
+    return users_line(shown) or not is_two_sided(shown)
+
+
 def _kept_who(hit: RecallHit) -> tuple[str, str] | None:
     """Who *hit*'s sides were shown as when recall made its line (``who``,
     from :func:`_shown`): room by rank labels the line as recall did."""
@@ -487,7 +573,7 @@ def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | 
              for form in sorted(held) if form not in terms}
     result.focus_terms = terms | frozenset(forms)
     result.focus_forms = tuple(sorted(forms.items()))
-    ids = [h.id for h in result.episodes if h.id and _roomy(h)]
+    ids = [h.id for h in result.episodes if h.id and (_roomy(h) or _gathered(h, result))]
     if not ids:
         return
     own = conn is None
@@ -517,7 +603,7 @@ def _keep_sides(result: RecallResult, query: str, *, conn: sqlite3.Connection | 
         heads = (str(row[1] or ""), str(row[3] or ""), str(row[5] or ""))
         whole = (int(row[2] or 0), int(row[4] or 0), int(row[6] or 0))
         for hit in result.episodes:
-            if hit.id == str(row[0]) and _roomy(hit):
+            if hit.id == str(row[0]) and (_roomy(hit) or _gathered(hit, result)):
                 hit.metadata["sides"] = heads
                 hit.metadata["beyond"] = tuple(max(0, w - len(h)) for w, h in zip(whole, heads, strict=True))
 
@@ -543,19 +629,25 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
     (docs/plans/RECALL_BLOCK_BOUNDS_PROPOSAL.md). Empty when no line is
     roomy: the block is made as before."""
     roomy = [h for h in result.episodes if (h.metadata or {}).get("sides") is not None and _roomy(h)]
-    if not roomy:
-        return {}, False
     terms = result.focus_terms
+    # A gathered line (C5 22b) at the least room, whatever the others get.
+    gathered = {h.id: display_at(*h.metadata["sides"], RECALL_OTHER_LEAST, terms,
+                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
+                                 who=_kept_who(h), forms=result.focus_forms)
+                for h in result.episodes if (h.metadata or {}).get("sides") is not None and _gathered(h, result)}
+    if not roomy:
+        return gathered, False
     steps = [(RECALL_LEAD_SHOW, other)
              for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
     steps += [(lead, RECALL_OTHER_LEAST)
               for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
 
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
-        return {h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
-                                 h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
-                                 who=_kept_who(h), forms=result.focus_forms)
-                for i, h in enumerate(roomy)}
+        return {**gathered,
+                **{h.id: display_at(*h.metadata["sides"], lead if i == 0 else other, terms,
+                                    h.metadata.get("beyond") or (0, 0, 0), anchor=h.metadata.get("passage"),
+                                    who=_kept_who(h), forms=result.focus_forms)
+                   for i, h in enumerate(roomy)}}
 
     widest = at(*steps[0])
     if kept(widest, False)[1]:
@@ -574,6 +666,8 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
 #: and the chat turns the model already reads (``(session id, turn keys)``).
 _ASK: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_time_ask", default=None)
 _LISTING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_listing", default=False)
+#: Whether it asks how many there are, or their total (C5 22b).
+_GATHERING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_gathering", default=False)
 _IN_CONTEXT: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_in_context", default=None)
 #: A question asking for every memory keeps candidates this many times
 #: further behind the best (its answers are many, not one).
@@ -661,7 +755,7 @@ def _fact_dates(conn: sqlite3.Connection, ids: list[str], tenant_id: str) -> dic
         f"prev.source_session, prev.source_turn, cur.metadata_json, cur.extraction_method FROM beliefs cur "
         f"LEFT JOIN beliefs prev ON prev.id = cur.supersedes_id AND prev.tenant_id = cur.tenant_id "
         f"AND COALESCE(prev.object, '') != '' "
-        f"WHERE cur.tenant_id = ? AND cur.id IN ({marks})",
+        f"WHERE +cur.tenant_id = ? AND cur.id IN ({marks})",
         (tenant_id, *ids)).fetchall()
     return {str(r[0]): (*r[1:7], (r[7], r[8]), (r[9], r[10]), r[11], r[12]) for r in rows}
 
@@ -674,13 +768,32 @@ def _stated_in(conn: sqlite3.Connection, turns: set[tuple[Any, Any]], tenant_id:
     pairs = sorted({(str(s), int(t)) for s, t in turns if s and t is not None})
     if not pairs:
         return {}
-    marks = " OR ".join("(session_id = ? AND turn_number = ?)" for _ in pairs)
     tiers = ",".join("?" for _ in RECALLABLE_TIERS)
-    rows = conn.execute(
-        f"SELECT session_id, turn_number, id FROM episodes WHERE tenant_id = ? "  # nosec B608 - placeholders only
-        f"AND tier IN ({tiers}) AND COALESCE(user_text, '') != '' AND ({marks}) ORDER BY created_at",
-        (tenant_id, *RECALLABLE_TIERS, *(v for pair in pairs for v in pair))).fetchall()
-    return {(str(r[0]), int(r[1])): str(r[2]) for r in rows}
+    rows: list[Any] = []
+    for chunk in _or_chunks(pairs):
+        marks = " OR ".join("(session_id = ? AND turn_number = ?)" for _ in chunk)
+        rows += conn.execute(
+            f"SELECT session_id, turn_number, id, created_at FROM episodes WHERE tenant_id = ? "  # nosec B608 - placeholders only
+            f"AND tier IN ({tiers}) AND COALESCE(user_text, '') != '' AND ({marks})",
+            (tenant_id, *RECALLABLE_TIERS, *(v for pair in chunk for v in pair))).fetchall()
+    return {(str(r[0]), int(r[1])): str(r[2]) for r in sorted(rows, key=lambda r: float(r[3] or 0.0))}
+
+
+#: Items in one statement made of an OR term each (C4 review): SQLite's
+#: expression tree is at most 1000 deep and each term nests one deeper
+#: (measured on 3.53: 998 terms read, 999 refused). Every such statement
+#: reads its items this many at a time (``tests/test_or_terms_bounded.py``).
+_OR_TERMS = 200
+#: The keyword fallback's words, an OR term each (three LIKEs inside it):
+#: under SQLite's 998 with room to spare, and more than a question of
+#: ``_QUESTION_MAX_CHARS`` holds with its forms.
+_FALLBACK_WORDS = 900
+
+
+def _or_chunks(items: Sequence[Any]) -> Iterator[Sequence[Any]]:
+    """*items*, :data:`_OR_TERMS` at a time."""
+    for start in range(0, len(items), _OR_TERMS):
+        yield items[start:start + _OR_TERMS]
 
 
 def _waiting_changes(conn: sqlite3.Connection, ids: list[str], tenant_id: str) -> dict[str, str]:
@@ -1106,10 +1219,8 @@ def _recall(
     do_explain = explain
     if do_explain is None:
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             do_explain = bool(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("explain_recall", False)
+                (_memory_cfg().get("v2") or {}).get("explain_recall", False)
             )
         except Exception:
             do_explain = False
@@ -1246,10 +1357,8 @@ def _recall_postgres_primary(
     do_explain = bool(explain)
     if explain is None:
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             do_explain = bool(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("explain_recall", False)
+                (_memory_cfg().get("v2") or {}).get("explain_recall", False)
             )
         except Exception:
             do_explain = False
@@ -1777,7 +1886,7 @@ def _add_local_methods(hits: list[RecallHit], *, tenant_id: str) -> None:
             return
         marks = ",".join("?" for _ in want)
         methods = {str(r[0]): r[1] for r in conn.execute(
-            f"SELECT id, extraction_method FROM beliefs WHERE tenant_id = ? AND id IN ({marks})",
+            f"SELECT id, extraction_method FROM beliefs WHERE +tenant_id = ? AND id IN ({marks})",
             (tenant_id, *want))}
     except sqlite3.Error:
         logger.warning("[recall] could not read who stated the shared store's facts", exc_info=True)
@@ -2365,7 +2474,7 @@ def _belief_history(conn: sqlite3.Connection, tenant_id: str, ids: list[str]) ->
         rows = conn.execute(
             f"""WITH RECURSIVE chain(id, depth) AS (
                     SELECT supersedes_id, 1 FROM beliefs
-                     WHERE tenant_id = ? AND id IN ({marks}) AND supersedes_id IS NOT NULL
+                     WHERE +tenant_id = ? AND id IN ({marks}) AND supersedes_id IS NOT NULL
                     UNION
                     SELECT b.supersedes_id, c.depth + 1 FROM beliefs b JOIN chain c ON b.id = c.id
                      WHERE b.tenant_id = ? AND b.supersedes_id IS NOT NULL AND c.depth < ?
@@ -2682,17 +2791,22 @@ def _beliefs_from_turns(
         ]
         if not turns:
             return []
-        clause = " OR ".join("(source_session = ? AND source_turn = ?)" for _ in turns)
-        return [
-            str(r[0])
-            for r in conn.execute(
-                f"SELECT id FROM beliefs WHERE tenant_id = ? AND {BELIEF_ACTIVE_SQL} "
-                f"AND ({clause})",
-                [tenant_id, *[v for turn in turns for v in turn]],
-            )
-        ]
+        found: list[str] = []
+        for chunk in _or_chunks(turns):
+            clause = " OR ".join("(source_session = ? AND source_turn = ?)" for _ in chunk)
+            found += [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT id FROM beliefs WHERE tenant_id = ? AND {BELIEF_ACTIVE_SQL} "  # nosec B608 - placeholders only
+                    f"AND ({clause})",
+                    [tenant_id, *[v for turn in chunk for v in turn]],
+                )
+            ]
+        return list(dict.fromkeys(found))
     except sqlite3.Error:
-        logger.debug("[recall] belief provenance lookup failed", exc_info=True)
+        # The facts these turns stated are left out: said (failures are said).
+        logger.warning("[recall] the facts the recalled turns stated could not be read", exc_info=True)
+        _beside_unread()
         return []
 
 
@@ -2804,10 +2918,8 @@ def _recall_episodes(
     if session_id:
         boost = 0.35
         try:
-            from kazma_core.memory.config import read_memory_cfg
-
             boost = float(
-                ((read_memory_cfg() or {}).get("v2") or {}).get("session_boost", 0.35)
+                (_memory_cfg().get("v2") or {}).get("session_boost", 0.35)
             )
         except Exception:
             pass
@@ -2824,8 +2936,9 @@ def _recall_episodes(
     # question asked in five sessions took all five slots.
     out: list[RecallHit] = []
     listing = _LISTING.get()
+    held = _display_rows(conn, [h.id for h in fused])
     for hit in fused:
-        text, shown = _episode_texts(conn, hit.id, compact=listing)
+        text, shown = _episode_texts(held.get(hit.id), compact=listing)
         if text:
             meta = dict(hit.metadata or {})
             meta.update(shown)
@@ -2966,18 +3079,27 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             )
         }
         shown = set(ids)
+        # Every hit's turns around it, _OR_TERMS hits a statement (C4: one
+        # per hit; the C4 review: one for all of them refused past 998).
+        wanted = [(lead[0], lead[1]) for hit in hits if (lead := leads.get(hit.id)) is not None and lead[0]]
+        around: dict[str, dict[int, Any]] = {}
+        for chunk in _or_chunks(wanted):
+            spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in chunk)
+            for r in conn.execute(
+                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id "  # nosec B608 - '?' placeholders only
+                f"FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
+                "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
+                (*(p for session, turn in chunk for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
+                 *RECALLABLE_TIERS, only, only),
+            ).fetchall():
+                around.setdefault(str(r[6]), {})[int(r[1])] = r
         for hit in hits:
             lead = leads.get(hit.id)
             if lead is None or not lead[0]:
                 continue
             session, turn, user_text = lead
-            rows = conn.execute(
-                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json FROM episodes "  # nosec B608 - '?' placeholders only
-                f"WHERE session_id = ? AND turn_number BETWEEN ? AND ? AND tier IN ({tiers}) "
-                "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
-                (session, turn - 1, turn + _FOLLOWERS_PER_TURN, *RECALLABLE_TIERS, only, only),
-            ).fetchall()
-            by_turn = {int(r[1]): r for r in rows}
+            by_turn = {t: r for t, r in (around.get(session) or {}).items()
+                       if turn - 1 <= t <= turn + _FOLLOWERS_PER_TURN}
             before = by_turn.get(turn - 1) if is_follow_up(user_text) else None
             after = []
             for step in range(1, _FOLLOWERS_PER_TURN + 1):
@@ -3004,8 +3126,18 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             meta["joined"] = [str(r[0]) for r in joined]
         return hits
     except sqlite3.Error:
-        logger.debug("[recall] the turns beside a recalled turn could not be read", exc_info=True)
+        # The lines are shown without their follow-ups: said (failures are said).
+        logger.warning("[recall] the turns beside the recalled turns could not be read", exc_info=True)
+        _beside_unread()
         return hits
+
+
+def _beside_unread() -> None:
+    """Mark this recall's result: a recalled turn's follow-ups, or the facts
+    its turns stated, could not be read (``RecallResult.beside_unread``)."""
+    memo = _QUERY_MEMO.get()
+    if memo is not None:
+        memo["beside_unread"] = True
 
 
 # ── Episode relevance: evidence, not ranks (Stage 2, R1/R2) ───────────────
@@ -3359,6 +3491,20 @@ def _evidence_hits(
         step = {t: 1.0 - v for t, v in step.items()}
     recency = {row[0].id: step[row[0].created_at] for row in kept}
     top_standing = max(row[0].standing for row in kept) or 1.0
+
+    def is_strong(cand: _Candidate, ev: float) -> bool:
+        return cand.id in named or (
+            relevance[cand.id] >= _RERANK_STRONG if cand.id in relevance else ev >= strong)
+
+    def passage(cand: _Candidate, ev: float) -> dict[str, Any]:
+        """The passage the block shows a line by: the one the reranker read
+        it by (W1b); in a count or a total, a gathered line's own (C5 22b)."""
+        if not cand.stretch_at:
+            return {}
+        if cand.id in read_stretch or (kind == "episode" and _GATHERING.get() and not is_strong(cand, ev)):
+            return {"passage": cand.stretch_at}
+        return {}
+
     hits = [
         RecallHit(
             id=cand.id,
@@ -3374,8 +3520,7 @@ def _evidence_hits(
                 "lift": round(lift, 4),
                 "coverage": round(cov, 3),
                 "evidence": round(ev, 4),
-                "strength": "strong" if cand.id in named or (
-                    relevance[cand.id] >= _RERANK_STRONG if cand.id in relevance else ev >= strong) else "weak",
+                "strength": "strong" if is_strong(cand, ev) else "weak",
                 # When it was said (a turn) or became true (a fact): the date
                 # the block shows (``_date_hits``, framework audit F2).
                 "at": cand.created_at,
@@ -3384,9 +3529,9 @@ def _evidence_hits(
                 **({"who": cand.who} if cand.who else {}),
                 **({"outside": True} if cand.outside else {}),
                 **({"relevance": round(relevance[cand.id], 4)} if cand.id in relevance else {}),
-                # The passage the reranker read it by: the stretch the block
-                # shows (W1b).
-                **({"passage": cand.stretch_at} if cand.id in read_stretch and cand.stretch_at else {}),
+                # The passage the reranker read it by, or a gathered line's
+                # own: the stretch the block shows (W1b, C5 22b).
+                **passage(cand, ev),
             },
         )
         for cand, ev, lift, cov in kept
@@ -3576,7 +3721,7 @@ def _own_episodes(conn: sqlite3.Connection, tenant_id: str, hits: list[RecallHit
     own = {
         str(r[0])
         for r in conn.execute(
-            f"SELECT id FROM episodes WHERE tenant_id = ? AND id IN ({','.join('?' for _ in ids)})",  # nosec B608 - only '?' placeholders are joined; the ids are bound
+            f"SELECT id FROM episodes WHERE +tenant_id = ? AND id IN ({','.join('?' for _ in ids)})",  # nosec B608 - only '?' placeholders are joined; the ids are bound
             (tenant, *ids),
         )
     }
@@ -3616,6 +3761,7 @@ def _rank_episodes_by_evidence(
             ids,
         )
     }
+    _remember_rows(rows)
     _member_meaning(query, sims, {eid: row[5] for eid, row in rows.items()},
                     lambda own, qvec: _similarities(conn, own, qvec))
     by_meaning = {h.id for h in dense}
@@ -3679,9 +3825,7 @@ def _episode_passages(conn: sqlite3.Connection, query: str, tenant_id: str | Non
 
 def _summaries_enabled() -> bool:
     """``memory.v2.summaries_enabled``: off, no summary is written or recalled."""
-    from kazma_core.memory.config import read_memory_cfg
-
-    return bool(((read_memory_cfg() or {}).get("v2") or {}).get("summaries_enabled", True))
+    return bool((_memory_cfg().get("v2") or {}).get("summaries_enabled", True))
 
 
 def _cosines(qvec: list[float], rows: list[Any], model: str) -> dict[str, float]:
@@ -3726,9 +3870,9 @@ def _summary_display(row: Any, weeks: tuple[str, str] | None = None) -> str:
 
     key = row["period_key"] if "period_key" in row.keys() else ""
     when = rollup_label(str(row["level"] or "week"), row["period_start"], row["period_end"], str(key or ""), weeks)
-    text = " ".join(str(row["summary_text"] or "").split())
-    if len(text) > _SUMMARY_SHOW_CHARS:
-        text = text[: _SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+    from kazma_core.memory.episode_text import clip
+
+    text = clip(" ".join(str(row["summary_text"] or "").split()), _SUMMARY_SHOW_CHARS)
     return f"{when} -- {row['title']}: {text}"
 
 
@@ -3792,10 +3936,10 @@ def _recall_summaries(conn: sqlite3.Connection, query: str, tenant_id: str) -> l
     hits = _summaries_in_time(hits, ask, span)
     if _LISTING.get():
         # Every memory of a kind (part F): more weeks, each shorter.
+        from kazma_core.memory.episode_text import clip
+
         for hit in hits[:_LIST_SUMMARY_LIMIT]:
-            text = str(hit.metadata.get("display") or "")
-            if len(text) > _LIST_SUMMARY_SHOW_CHARS:
-                hit.metadata["display"] = text[: _LIST_SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+            hit.metadata["display"] = clip(str(hit.metadata.get("display") or ""), _LIST_SUMMARY_SHOW_CHARS)
         return hits[:_LIST_SUMMARY_LIMIT]
     return hits[:_SUMMARY_LIMIT]
 
@@ -3886,9 +4030,11 @@ def _months_said_in(
     left_out = len(ordered) - len(shown)
 
     def display(rid: str) -> str:
+        from kazma_core.memory.episode_text import clip
+
         text = _summary_display(by_id[rid])
-        if len(shown) > _SUMMARY_LIMIT and len(text) > _LIST_SUMMARY_SHOW_CHARS:
-            text = text[: _LIST_SUMMARY_SHOW_CHARS - 1].rstrip() + "…"
+        if len(shown) > _SUMMARY_LIMIT:
+            text = clip(text, _LIST_SUMMARY_SHOW_CHARS)
         if left_out and rid == shown[-1]:
             text += (f" [{left_out} more {'weekly summaries' if by == 'week' else 'monthly summaries'} of this "
                      "period are not shown]")
@@ -3962,10 +4108,8 @@ _ARCHIVED_WEIGHT_DEFAULT = 0.98
 def _archived_weight() -> float:
     """``memory.v2.archived_recall_weight`` (default 0.98), kept in 0.1-1.0."""
     try:
-        from kazma_core.memory.config import read_memory_cfg
-
         weight = float(
-            ((read_memory_cfg() or {}).get("v2") or {}).get(
+            (_memory_cfg().get("v2") or {}).get(
                 "archived_recall_weight", _ARCHIVED_WEIGHT_DEFAULT
             )
         )
@@ -4140,7 +4284,11 @@ def _episode_word_fallback(
     """Whole-word matching for when the full-text index cannot be read."""
     from kazma_core.memory.query_terms import mentions
 
-    words = _search_words(query, asked=query)
+    # The question's words come first, their forms after (``search_terms``):
+    # at most _FALLBACK_WORDS of them in one statement, so a long question's
+    # Arabic forms are kept with its words (the C4 review: at 200 they were
+    # the first to go).
+    words = _search_words(query, asked=query)[:_FALLBACK_WORDS]
     if not words:
         return []
     clauses = " OR ".join(
@@ -4323,7 +4471,7 @@ def _hydrate_beliefs(
                       source_trust_weight, embedding, extraction_method, metadata_json
                FROM beliefs
                WHERE {BELIEF_ACTIVE_SQL}
-                 AND tenant_id = ? AND id IN ({placeholders})""",
+                 AND +tenant_id = ? AND id IN ({placeholders})""",
             (tenant_id, *ids),
         ).fetchall()
     except sqlite3.Error:
@@ -4378,9 +4526,7 @@ def _belief_graph_ppr(
         return {}
     alpha, max_iter, max_nodes, hop_radius = 0.15, 15, 200, 3
     try:
-        from kazma_core.memory.config import read_memory_cfg
-
-        v2 = (read_memory_cfg() or {}).get("v2") or {}
+        v2 = _memory_cfg().get("v2") or {}
         alpha = float(v2.get("ppr_alpha", 0.15))
         max_iter = int(v2.get("ppr_max_iter", 15))
         max_nodes = int(v2.get("ppr_max_nodes", 200))
@@ -4571,9 +4717,7 @@ def _bump_access(
     if writes_suppressed():
         logger.debug("[recall] access bump skipped inside %s", active_diagnostic())
         return
-    from kazma_core.memory.config import read_memory_cfg  # its readers swallow their own failures
-
-    if ((read_memory_cfg() or {}).get("v2") or {}).get("access_bump_enabled", True) is False:
+    if (_memory_cfg().get("v2") or {}).get("access_bump_enabled", True) is False:
         return
     now = time.time()
     with _pending_lock:
@@ -4617,13 +4761,20 @@ def flush_access_bumps(conn: sqlite3.Connection, *, busy_ms: int | None = None) 
             old_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
             conn.execute(f"PRAGMA busy_timeout = {int(busy_ms)}")
         for table in ("beliefs", "episodes"):
-            rows = [(n, last, rid) for (t, rid), (n, last) in batch.items() if t == table]
-            if rows:
-                conn.executemany(
-                    f"UPDATE {table} SET access_count = COALESCE(access_count, 0) + ?, "
-                    "last_accessed = MAX(COALESCE(last_accessed, 0), ?) WHERE id = ?",
-                    rows,
-                )
+            # One statement per count and time, never one per row (C4): a
+            # recall's bumps share both.
+            groups: dict[tuple[Any, Any], list[str]] = {}
+            for (t, rid), (n, last) in batch.items():
+                if t == table:
+                    groups.setdefault((n, last), []).append(rid)
+            for (n, last), ids in groups.items():
+                for start in range(0, len(ids), 500):
+                    part = ids[start:start + 500]
+                    conn.execute(
+                        f"UPDATE {table} SET access_count = COALESCE(access_count, 0) + ?, "  # nosec B608 - a table of a closed pair, '?' marks only
+                        f"last_accessed = MAX(COALESCE(last_accessed, 0), ?) WHERE id IN ({','.join('?' * len(part))})",
+                        (n, last, *part),
+                    )
         if began and conn.in_transaction:
             conn.commit()
         return len(batch)
@@ -4718,24 +4869,46 @@ def _dedup_gate(hits: list[RecallHit]) -> list[RecallHit]:
     return list(seen.values())
 
 
-def _episode_texts(conn: sqlite3.Connection, episode_id: str, *, compact: bool = False
+def _display_rows(conn: sqlite3.Connection, ids: list[str]) -> dict[str, tuple[Any, Any, Any, Any]]:
+    """Each of *ids*' (user, assistant, summary, metadata): the row the
+    ranking read in this recall, and the rest in one statement (C4: one
+    statement per hit). An id not there is gone; a read that fails leaves
+    the rest out, as each hit's own read did."""
+    held: dict[str, tuple[Any, Any, Any, Any]] = {}
+    missing: list[str] = []
+    for eid in dict.fromkeys(ids):
+        row = _remembered_row(eid)
+        if row is None:
+            missing.append(eid)
+        else:
+            held[eid] = row
+    for start in range(0, len(missing), 500):
+        part = missing[start:start + 500]
+        try:
+            for r in conn.execute(
+                "SELECT id, user_text, assistant_text, summary_text, metadata_json FROM episodes "  # nosec B608 - '?' marks only
+                f"WHERE id IN ({','.join('?' * len(part))})",
+                part,
+            ):
+                held[str(r[0])] = (r[1], r[2], r[3], r[4])
+        except sqlite3.Error:
+            logger.debug("[recall] a recalled turn could not be read", exc_info=True)
+    return held
+
+
+def _episode_texts(row: tuple[Any, Any, Any, Any] | None, *, compact: bool = False
                    ) -> tuple[str, dict[str, Any]]:
-    """An episode's (match text, display fields); empty when it is gone.
+    """An episode's (match text, display fields) from its row (user,
+    assistant, summary, metadata; :func:`_display_rows`); empty when it is
+    gone.
 
     Recall compares and de-duplicates by the first and shows the second
     (``memory/episode_text.py``).
     """
-    try:
-        row = conn.execute(
-            "SELECT user_text, assistant_text, summary_text, metadata_json FROM episodes WHERE id = ?",
-            (episode_id,),
-        ).fetchone()
-    except Exception:
+    if row is None:
         return "", {}
-    if not row:
-        return "", {}
-    sides = (row["user_text"], row["assistant_text"], row["summary_text"])
-    return match_text(*sides), _shown(*sides, metadata=row["metadata_json"], compact=compact)
+    sides = row[:3]
+    return match_text(*sides), _shown(*sides, metadata=row[3], compact=compact)
 
 
 # ── Formatting ────────────────────────────────────────────────────────────
@@ -5114,6 +5287,10 @@ def build_memory_explain_payload(
     max_items = 8 if detail == "full" else 3
     content_n = 220 if detail == "full" else 120
 
+    # A recalled line's quotation is never left open by the panel's bound
+    # (episode_text.clip; the recheck of f88e5ac7a).
+    from kazma_core.memory.episode_text import clip
+
     def _hit(h: RecallHit) -> dict[str, Any]:
         srcs = (h.metadata or {}).get("sources") or (
             [h.source] if h.source else []
@@ -5121,7 +5298,7 @@ def build_memory_explain_payload(
         return {
             "id": h.id,
             "kind": h.kind,
-            "content": shown_text(h)[:content_n],
+            "content": clip(shown_text(h), content_n),
             "score": round(float(h.score or 0), 4),
             "sources": list(srcs)[:6] if detail == "full" else list(srcs)[:2],
         }

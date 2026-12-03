@@ -337,7 +337,7 @@ def _still_current(conn: sqlite3.Connection, tenant: str, upserts: list[tuple[Ke
     ids = [w.bid for _k, w in upserts]
     marks = ",".join("?" * len(ids))
     now = {str(r[0]): (str(r[1]), rel_name(str(r[2] or "")), str(r[3])) for r in conn.execute(
-        f"SELECT id, subject, predicate, object FROM beliefs WHERE tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
+        f"SELECT id, subject, predicate, object FROM beliefs WHERE +tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
         f"AND {_CURRENT}", (tenant, *ids))}
     return [(k, w) for k, w in upserts if now.get(w.bid) == k]
 
@@ -452,7 +452,7 @@ def _sync_facts(conn: sqlite3.Connection, be: Any, tenant: str, bids: list[str],
     marks = ",".join("?" * len(bids))
     keys: set[Key] = {
         (str(r[0]), rel_name(str(r[1] or "")), str(r[2])) for r in conn.execute(
-            f"SELECT subject, predicate, object FROM beliefs WHERE tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
+            f"SELECT subject, predicate, object FROM beliefs WHERE +tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
             f"AND {_CURRENT}", (tenant, *bids))
     }
     _no_write_open(conn)

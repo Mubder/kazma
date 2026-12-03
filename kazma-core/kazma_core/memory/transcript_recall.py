@@ -204,11 +204,16 @@ def _window(text: str, at: int) -> tuple[int, int]:
 
 
 def _snippet(text: str, at: int) -> str:
-    """The window of *text* around *at* (its beginning when it is not there)."""
+    """The window of *text* around *at* (its beginning when it is not there),
+    what its turns quoted from outside a labelled quotation that keeps its
+    label wherever the window cuts it (``outside_source.quoted_excerpt``:
+    the C5 review's High, its sibling)."""
+    from kazma_core.memory.outside_source import quoted_excerpt
+
     start, end = _window(text, at)
     if at < 0:
-        return text[start:end].strip()
-    return ("…" if start > 0 else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+        return quoted_excerpt(text, start, end, before="", after="")
+    return quoted_excerpt(text, start, end)
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -434,8 +439,12 @@ class _Reader:
     def _read(self, title: str, messages: str) -> tuple[list[str], str, tuple[int, int]] | None:
         """(the terms it holds, a snippet, where the snippet stands in the
         readable text), or None when it holds too few."""
+        from kazma_core.safety.prompt_fence import without_fence_wording
+
         text = _readable(messages)
-        in_text = _present(self.terms, text)
+        # A word of a fence's own wording is no match, and no excerpt stands
+        # there (the recheck of aa691b366): offsets are kept.
+        in_text = _present(self.terms, without_fence_wording(text))
         in_title = _present([t for t in self.terms if t not in in_text], title)
         matched = [t for t in self.terms if t in in_text or t in in_title]
         if len(matched) < self.enough or not messages:

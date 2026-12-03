@@ -19,7 +19,10 @@ measured before it was changed:
 * the whole-fence reader (``prompt_fence.outside_fences``, 2026-11, the review
   of the memory framework audit's F3) read to the end of the text from every
   opening with no closing after it: a message of repeated openings cost the
-  square of its length. It is a scan now (``prompt_fence._fenced_blocks``).
+  square of its length. It is a scan now (``prompt_fence.fence_spans``,
+  every reader's since the recheck of 7edff6f32, which reads Kazma's exact
+  layout only: its answers are held to ``tests/test_fence_one_reader.py``'s
+  reference, not the old pattern's, which read a typed tag as a fence).
 
 Each new pattern is held to the old one's answers on random inputs, and to a
 time on hostile input that the old one could not meet; the old patterns'
@@ -108,19 +111,30 @@ def test_the_sentinel_filter_redacts_what_it_did():
         assert prompt_fence._SENTINEL_RE.sub("x", s) == OLD_SENTINEL.sub("x", s), s
 
 
-_FENCE_PIECES = (
-    '<kazma:data source="doc" untrusted="true">\n', "preamble ", "--- BEGIN OBSERVATION ---\n",
-    "body", "\n--- END OBSERVATION ---\n</kazma:data>", "words ", "\n", "<kazma:data", "\"",
-)
+def _fence_pieces() -> tuple[str, ...]:
+    from tests.test_fence_one_reader import JULY_PREAMBLE, NOW_PREAMBLE
+
+    return ('<kazma:data source="doc" untrusted="true">', "\n", NOW_PREAMBLE, JULY_PREAMBLE, "preamble ",
+            "--- BEGIN OBSERVATION ---\n", "body", "\n--- END OBSERVATION ---\n</kazma:data>", "words ",
+            "<kazma:data", "\"", "\n[truncated 9 chars]")
+
+
+def _replaced(s: str, replace) -> str:
+    from tests.test_fence_one_reader import reference_spans
+
+    out, pos = [], 0
+    for start, end, body_start, body_end in reference_spans(s):
+        out += [s[pos:start], replace(s[body_start:body_end])]
+        pos = end
+    return "".join(out) + s[pos:]
 
 
 def test_the_fence_reader_finds_the_same_blocks():
+    pieces = _fence_pieces()
     for _ in range(20000):
-        s = "".join(RNG.choice(_FENCE_PIECES) for _ in range(RNG.randint(0, 9)))
-        assert prompt_fence.observation_text(s) == OLD_FENCED_BLOCK.sub(lambda m: m.group(1), s), s
-        old = OLD_FENCED_BLOCK.sub(" ", s)
-        match = prompt_fence._FENCE_OPEN_RE.search(old)
-        assert prompt_fence.outside_fences(s) == (old[: match.start()] if match else old), s
+        s = "".join(RNG.choice(pieces) for _ in range(RNG.randint(0, 9)))
+        assert prompt_fence.observation_text(s) == _replaced(s, lambda body: body), s
+        assert prompt_fence.outside_fences(s) == _replaced(s, lambda _body: " "), s
     fenced = prompt_fence.format_untrusted_block("inside", source="doc")
     assert prompt_fence.outside_fences(f"mine {fenced} also mine") == "mine   also mine"
     assert prompt_fence.observation_text(f"a {fenced} b") == "a inside b"

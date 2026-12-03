@@ -119,11 +119,6 @@ def _sampling_shown_here() -> bool:
     return host_allowance().development
 
 
-#: The notes of a forget by text (``safety.card_notes``): both carry forms
-#: whose examples are rendered when the card is shown.
-_FORGET_NOTE_CODES = ("forget_mentions_forms", "forget_mentions_none")
-
-
 def _forget_examples_shown_to(item: dict[str, Any]) -> str | None:
     """The space whose memory a forget card's examples are read from -- the
     card's own (its gate row's), never the viewer's -- or None when this
@@ -138,31 +133,44 @@ def _forget_examples_shown_to(item: dict[str, Any]) -> str | None:
     return str(item.get("tenant_id") or "") or get_current_tenant_id()
 
 
-def _with_forget_examples(items: list[Any]) -> list[Any]:
+def _with_forget_examples(items: list[Any], session: str = "") -> list[Any]:
     """*items* with each forget-by-text note's examples read now
     (``forget_by_text.render_examples``), in the card's own space and for
     its asker alone: the card holds references only, so the approval record
     and the checkpoint keep no memory's words. A note that cannot be read
-    keeps its forms and counts. Blocking (the memory database)."""
+    keeps its forms and counts. Where every forget note's forms and examples
+    are delivered, the card carries a receipt for *session*
+    (``kazma_ui.forget_receipt``): the approve route takes a forget's
+    fingerprints from it alone, and no item carries them. A note whose
+    examples could not be read gets none: its card was not delivered whole
+    (the recheck's Low). Blocking (the memory database)."""
     from kazma_core.memory.forget_by_text import render_examples
+    from kazma_core.safety.card_notes import is_forget_note
+
+    from kazma_ui.forget_receipt import issue_receipt
 
     out: list[Any] = []
     for item in items:
         notes = item.get("card_notes") if isinstance(item, dict) else None
-        if not isinstance(notes, list) or not any(
-                isinstance(n, dict) and n.get("code") in _FORGET_NOTE_CODES for n in notes):
+        if isinstance(item, dict):
+            item = {k: v for k, v in item.items() if k not in ("forget_fp", "forget_receipt")}
+        if not isinstance(notes, list) or not any(is_forget_note(n) for n in notes):
             out.append(item)
             continue
         space = _forget_examples_shown_to(item)
         shown = []
+        unread = space is None
         for note in notes:
-            if space is not None and isinstance(note, dict) and note.get("code") in _FORGET_NOTE_CODES:
+            if space is not None and is_forget_note(note):
                 try:
                     note = {**note, "examples": render_examples(note, tenant_id=space)}
                 except (OSError, RuntimeError, ValueError, sqlite3.Error):
-                    logger.warning("[HITL] a forget by text's examples could not be read", exc_info=True)
+                    unread = True
+                    logger.warning("[HITL] a forget by text's examples could not be read: no receipt",
+                                   exc_info=True)
             shown.append(note)
-        out.append({**item, "card_notes": shown})
+        receipt = "" if unread else issue_receipt(str(item.get("thread_id") or ""), shown, session)
+        out.append({**item, "card_notes": shown, **({"forget_receipt": receipt} if receipt else {})})
     return out
 
 
@@ -985,21 +993,38 @@ def register_misc_routes(self: Any) -> None:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
 
             # A forget by text runs only from a surface that showed every form
-            # it forgets: the client sends back the fingerprints it rendered
-            # (``forget_fp``). The approvals panel shows no forms, and a client
-            # that sends none is refused here, before anything is claimed (the
-            # recall fixes' xhigh recheck).
+            # it forgets: the receipt the pending list issued where it delivered
+            # them, for this chat, these calls and this session
+            # (kazma_ui.forget_receipt) -- never fingerprints a client names.
+            # The approvals panel draws no forms; anything else is refused
+            # here, before anything is claimed (the recall fixes' xhigh
+            # recheck; the high review's M1).
             from kazma_core.safety.card_notes import forget_not_shown
 
-            _shown_forget = body.get("forget_fp") if isinstance(body.get("forget_fp"), dict) else None
+            from kazma_ui.forget_receipt import session_of, shown_by_receipt
+
+            # Off the loop: reading the credential may read settings (auth).
+            _asking = await asyncio.to_thread(session_of, request) if approved else ""
+            _shown_forget = (shown_by_receipt(body.get("forget_receipt"), thread_id, _live_payload, _asking)
+                             if approved else {})
             _forget_refused = forget_not_shown(_live_payload, _shown_forget) if approved else ""
             if _forget_refused:
-                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s); "
-                               "nothing approved", thread_id)
+                # A receipt that came and is no longer this card's (refreshed,
+                # or the server restarted) is said apart: check the forms and
+                # approve again here, not "go elsewhere" (section 59).
+                _sent = body.get("forget_receipt")
+                _stale = isinstance(_sent, str) and bool(_sent)
+                if _stale:
+                    from kazma_core.safety.card_notes import forget_receipt_stale
+
+                    _forget_refused = forget_receipt_stale(_live_payload)
+                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s, "
+                               "stale receipt=%s); nothing approved", thread_id, _stale)
                 return _JSONResponse(
                     await asyncio.to_thread(_attach_hitl_view,
                         {"ok": False, "status": "refused", "thread_id": thread_id, "error": _forget_refused,
-                         "reason": "forget_not_shown", "running": False, "hitl_state": "pending"},
+                         "reason": "forget_receipt_stale" if _stale else "forget_not_shown", "running": False,
+                         "hitl_state": "pending"},
                         thread_id, _body_interrupt_id(body), state_hint="pending"),
                     status_code=409,
                 )
@@ -1428,7 +1453,7 @@ def register_misc_routes(self: Any) -> None:
             logger.exception("[HITL] Failed to resume graph for thread=%s", thread_id)
             return _JSONResponse({"error": "Internal error"}, status_code=500)
     @self.app.get("/api/pending-approvals")
-    async def list_pending_approvals() -> _JSONResponse:
+    async def list_pending_approvals(request: Request) -> _JSONResponse:
         graph = _resolve_hitl_graph()
         checkpointer = _resolve_hitl_checkpointer()
         sampling: list[Any] = []
@@ -1495,7 +1520,10 @@ def register_misc_routes(self: Any) -> None:
             pending = await asyncio.to_thread(answerable, pending)
             # A forget by text's examples, read now (its card holds
             # references only: forget_by_text.render_examples).
-            pending = await asyncio.to_thread(_with_forget_examples, pending)
+            from kazma_ui.forget_receipt import session_of
+
+            _asking = await asyncio.to_thread(session_of, request)
+            pending = await asyncio.to_thread(_with_forget_examples, pending, _asking)
             pending = list(pending) + list(sampling)
             return _JSONResponse({"pending": pending, "count": len(pending)})
         except Exception:

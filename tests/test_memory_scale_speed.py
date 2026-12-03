@@ -444,3 +444,62 @@ def test_the_priority_drop_uses_a_pointer_handle(tmp_path):
     assert bad == "False" and err == "6"
     assert ok_scale == "True" and ok_lme == "True"
     assert cls == "16384"
+
+
+def test_a_kept_store_is_filled_once_and_reused(scale, tmp_path, monkeypatch):
+    """``run --keep``: the first run fills and keeps the store; the next times a
+    copy of it and fills nothing (C4: two versions of the code on one store).
+    A run without it fills every time: the control."""
+    questions = ({"lang": "en", "text": "Where do I live?"}, {"lang": "ar", "text": "وين أسكن؟"})
+    keep = tmp_path / "kept"
+    first = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert (keep / "1x.db").is_file() and (keep / "1x-ops.db").is_file() and (keep / "1x.json").is_file()
+    assert "reused_store" not in first["sizes"]["1"]
+    filled = []
+    real = scale.build_store
+    monkeypatch.setattr(scale, "build_store", lambda *a, **k: filled.append(1) or real(*a, **k))
+    again = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert filled == [] and again["sizes"]["1"]["reused_store"] == "1x.db"
+    assert again["sizes"]["1"]["fill_s"] == first["sizes"]["1"]["fill_s"]
+    assert again["sizes"]["1"]["episodes"] == first["sizes"]["1"]["episodes"] == 3
+    scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions)
+    assert filled == [1]
+
+
+def test_a_kept_store_filled_otherwise_is_refused(scale, tmp_path):
+    """A kept store is reused only when it was filled as the run asks: one of
+    other episodes, facts or embedder is refused, never timed in its place
+    (the C4 review). Control: the same settings reuse it."""
+    questions = ({"lang": "en", "text": "Where do I live?"},)
+    keep = tmp_path / "kept"
+    scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+
+    class Other(scale.StubEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.model = "other"
+
+    for asked in ({"episodes": 4, "fact_every": 0, "embedder": scale.StubEmbedder()},
+                  {"episodes": 3, "fact_every": 2, "embedder": scale.StubEmbedder()},
+                  {"episodes": 3, "fact_every": 0, "embedder": Other()}):
+        embedder = asked.pop("embedder")
+        with pytest.raises(ValueError, match="was filled with"):
+            scale.measure((1,), embedder, questions=questions, keep=keep, **asked)
+    again = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, keep=keep)
+    assert again["sizes"]["1"]["reused_store"] == "1x.db"
+
+
+def test_a_real_embedder_is_named_by_its_model(scale):
+    """The counting wrapper named every real embedder "counting" (they keep
+    their name in ``_model_name``), so a store a real model filled was reused
+    for another (the recheck of cccccb651's nit)."""
+
+    class Real:
+        _model_name = "BAAI/bge-m3"
+
+    class Other:
+        _model_name = "intfloat/multilingual-e5-small"
+
+    assert scale.CountingEmbedder(Real()).model == "BAAI/bge-m3"
+    assert scale.CountingEmbedder(Other()).model != scale.CountingEmbedder(Real()).model
+    assert scale.CountingEmbedder(scale.StubEmbedder()).model == "stub"

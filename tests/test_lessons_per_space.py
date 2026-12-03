@@ -492,7 +492,8 @@ def test_a_baked_soul_is_cut_whole() -> None:
     # It runs on every install: what is not a whole block is left as it is.
     truncated = f"{BASE}\n\n{block[:120]}"  # an opener with no close
     assert si.without_baked_soul(truncated) == truncated
-    named = f"{BASE}\n- The lessons arrive as {si._SOUL_FENCE_OPEN} blocks.\nMore rules.\n\n"
+    soul_tag = '<kazma:data source="self_improvement" untrusted="true">'
+    named = f"{BASE}\n- The lessons arrive as {soul_tag} blocks.\nMore rules.\n\n"
     assert si.without_baked_soul(named) == named
 
 

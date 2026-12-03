@@ -278,7 +278,7 @@ def _shown_texts(conn: sqlite3.Connection, tenant: str, shown: dict[str, list[st
             continue
         marks = ",".join("?" for _ in ids)
         for row in conn.execute(f"SELECT {columns} FROM {table} WHERE id IN ({marks}) "  # nosec B608 - fixed tables and columns; ids bound
-                                "AND tenant_id = ?", (*ids, tenant)):
+                                "AND +tenant_id = ?", (*ids, tenant)):
             text = " ".join(str(v or "")[:_TEXT_CHARS] for v in tuple(row))
             if text.strip():
                 out.append((kind, text))

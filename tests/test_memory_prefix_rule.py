@@ -86,6 +86,7 @@ REGEX_DECLARED: dict[str, tuple[int, str]] = {
     _M + "event_text.py": (4, _PHRASES + " (the user's event words, '(?:ل|ب)?' before 'this')"),
     _M + "forget_request.py": (2, _PHRASES + " (the verbs of forgetting)"),
     _M + "pasted_text.py": (1, _PHRASES),
+    _M + "question_shape.py": (1, _PHRASES + " ('[وف]?' before 'كم مرة': 'وكم مرة'; the C5 review)"),
     _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),
     _M + "time_words.py": (8, _PHRASES + " (time words; '[بفو]?شهر' before the word month, '(?:و|ف)?' before 'ago')"),
     _M + "query_terms.py": (6, "the one rule's own: the article and the one-letter prefix of proclitic() "

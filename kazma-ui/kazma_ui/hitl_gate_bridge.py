@@ -481,6 +481,8 @@ async def gate_claimed_for_thread(
 
 def gate_row_to_pending_item(row: Any) -> dict[str, Any]:
     """Dashboard / timeout card shape from a pending registry row."""
+    from kazma_core.safety.card_notes import card_fields
+
     payload = row.payload() if hasattr(row, "payload") else {}
     if not isinstance(payload, dict):
         payload = {}
@@ -513,11 +515,12 @@ def gate_row_to_pending_item(row: Any) -> dict[str, Any]:
         "tools": [t for t in payload.get("tools") or () if isinstance(t, (dict, str))],
         # The card's notes: a forget by text's forms, whose examples the
         # pending list renders live (routes_direct.misc, forget_by_text).
-        "card_notes": [n for n in payload.get("card_notes") or () if isinstance(n, dict)],
-        "card_lang": str(payload.get("card_lang") or ""),
-        # A forget by text's fingerprints: a surface that shows its forms
-        # sends them back with its approval (card_notes.forget_not_shown).
-        "forget_fp": payload.get("forget_fp") if isinstance(payload.get("forget_fp"), dict) else {},
+        "card_notes": [],
+        "card_lang": "",
+        **card_fields(payload),
+        # No forget fingerprint: a client could copy it and approve forms it
+        # never saw. The pending list issues a receipt where it delivers them
+        # (kazma_ui.forget_receipt; the high review's M1).
     }
     if isinstance(payload.get("answered_by"), list):
         item["answered_by"] = list(payload["answered_by"])

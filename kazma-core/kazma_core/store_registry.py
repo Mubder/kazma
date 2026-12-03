@@ -156,7 +156,8 @@ STORES: dict[str, Store] = {
         "the Time Travel audit trail: who restored, forked or cleared which chat (ids, no text)",
         "bundle"),
     # ── conversations and sessions ─────────────────────────────────────
-    "chat_sessions.db": Store("chat transcripts", "bundle"),
+    "chat_sessions.db": Store("chat transcripts; its user_version 1 marks that its cards keep their notes as "
+                              "references (session_manager.CARD_NOTES_VERSION)", "bundle"),
     "chat_sessions_spool.db": Store(
         "chat saves the primary transcript store refused", "bundle"),
     "sessions.db": Store(

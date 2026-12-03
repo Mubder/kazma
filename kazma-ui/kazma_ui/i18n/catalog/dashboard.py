@@ -1080,6 +1080,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذه الأداة تتطلب الموافقة دائمًا — لا يستطيع YOLO تخطّيها.",
         "en": "This tool always requires approval — YOLO cannot skip it.",
     },
+    # A forget by text is approved in the chat, where its card draws every
+    # form it forgets; the approvals panel draws none (the high review's L3).
+    "dashboard.hitl_forget_in_chat": {
+        "ar": "هذا ينسى ذكريات نهائيًا: أجب عنه في المحادثة، حيث تعرض بطاقته كل صيغة سينساها.",
+        "en": "This forgets memories for good: answer it in the chat, where its card shows every form it forgets.",
+    },
     # A trace's type and status (dashboard and its cards); a value with no
     # key is shown as it is, marked as content.
     "dashboard.trace_type_llm": {

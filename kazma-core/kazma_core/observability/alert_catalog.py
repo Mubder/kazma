@@ -172,6 +172,8 @@ CATALOG: tuple[_Entry, ...] = (
          "لم يُحفظ رد دور جرى في الخلفية"),
     _ops("session.persist_spooled", "warn", "A chat save was kept in the local spool",
          "حُفظت محادثة في المخزن المحلي المؤقت"),
+    _ops("chat.card_notes_unrewritten", "warn", "Stored chats still keep approval cards' notes whole",
+         "ما زالت المحادثات المحفوظة تحتفظ بملاحظات بطاقات الموافقة كاملة"),
     _ops("chat.reply_undeliverable.{platform}", "warn", "A chat reply could not be delivered",
          "تعذّر إيصال رد في تطبيق محادثة", page=_PROVIDERS),
     _ops("cost.daily_limit", "error", "The daily model cost limit", "حد تكلفة النماذج اليومي", page=_SYSTEM),

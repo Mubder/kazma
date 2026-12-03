@@ -46,7 +46,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-__all__ = ["Asked", "fold", "holds", "register"]
+__all__ = ["Asked", "fold", "holds", "register", "unmarked"]
 
 #: The most words of a query that are looked for, as the memories panel asks
 #: its index; a list that wants every word asks fewer (``of``'s *words*).
@@ -221,7 +221,7 @@ class Asked:
         together: list[tuple[int, ...]] = []
         for piece in (query or "").split():
             here: list[int] = []
-            for written in _TOKEN.findall(_unmarked(piece)):
+            for written in _TOKEN.findall(unmarked(piece)):
                 for term in content_terms(written):
                     term = term[:_WORD_CHARS]
                     if term not in terms:
@@ -282,10 +282,11 @@ class Asked:
         return bool(self.phrase) and value is not None and self.phrase in fold(_text(value))
 
 
-def _unmarked(piece: str) -> str:
+def unmarked(piece: str) -> str:
     """*piece* without its marks and stretches -- composed first: a letter and
     the mark that makes another letter of it ("café" typed as "e" and an
-    accent, an alef and its hamza) is that letter, never the letter without it."""
+    accent, an alef and its hamza) is that letter, never the letter without it.
+    The one rule: ``query_terms`` reads a question's words by it."""
     return "".join(ch for ch in unicodedata.normalize("NFKC", piece)
                    if unicodedata.category(ch) != "Mn" and ch != "ـ")
 

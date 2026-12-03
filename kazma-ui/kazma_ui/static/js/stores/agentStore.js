@@ -13,6 +13,32 @@
  * turns this tab watches (AUD-026 removed its send path, 2026-09-30).
  */
 
+/**
+ * What every page site that builds an approval card carries of it beside its
+ * tool and arguments: its notes (a forget by text's forms above all), their
+ * language and the jail note -- the page's one copy of kazma_core
+ * safety/card_notes.py ``card_fields``. *sources*, best first (a frame, then
+ * its data). The socket's two pause frames and the chat's recovered card
+ * built the card from a fixed list without them: a forget card drew no
+ * form, fetched no receipt, and every Approve was refused (the xhigh review
+ * of c0e526477). Read by chat.js too (loaded after this file).
+ */
+function kazmaCardFields() {
+  const out = {};
+  for (let i = 0; i < arguments.length; i++) {
+    const card = arguments[i];
+    if (!card || typeof card !== 'object') continue;
+    if (!out.card_notes && Array.isArray(card.card_notes)) {
+      const notes = card.card_notes.filter((n) => n && typeof n === 'object');
+      if (notes.length) out.card_notes = notes;
+    }
+    if (!out.card_lang && card.card_lang) out.card_lang = String(card.card_lang);
+    if (!out.jail_note && typeof card.jail_note === 'string' && card.jail_note) out.jail_note = card.jail_note;
+  }
+  return out;
+}
+window.kazmaCardFields = kazmaCardFields;
+
 function registerAgentStore() {
   function _ti(key, fallback) {
     const m = window.CHAT_I18N || {};
@@ -695,7 +721,7 @@ function registerAgentStore() {
               detail: frame.tool || data.tool || data.message || '',
               state: 'info',
             });
-            this._pauseForApproval({
+            this._pauseForApproval(Object.assign({
               thread_id: frame.thread_id || data.thread_id || this.sessionId,
               tool: frame.tool || data.tool || '',
               args: frame.args || data.args || {},
@@ -711,7 +737,7 @@ function registerAgentStore() {
                 ? frame.yolo_allowed
                 : (data.yolo_allowed !== undefined ? data.yolo_allowed : undefined),
               always_ask: frame.always_ask === true || data.always_ask === true,
-            });
+            }, kazmaCardFields(frame, data)));
           } else if (statusVal === 'idle') {
             // Do not finalize a still-streaming turn: journaled idle fans
             // out while SSE tokens are still flowing. done/turn_complete
@@ -833,7 +859,7 @@ function registerAgentStore() {
           if (st === 'pending') {
             this.isThinking = false;
             this._turnActive = false;
-            this.pendingApproval = {
+            this.pendingApproval = Object.assign({
               thread_id: frame.thread_id || data.thread_id || this.sessionId,
               tool: frame.tool || data.tool || '',
               args: frame.args || data.args || {},
@@ -842,7 +868,7 @@ function registerAgentStore() {
               interrupt_id: iid,
               kind: frame.kind || data.kind || '',
               items: frame.items || data.items || null,
-            };
+            }, kazmaCardFields(frame, data));
           } else if (this.pendingApproval
               && (!iid || String(this.pendingApproval.interrupt_id || '') === iid)) {
             this.pendingApproval = null;
@@ -857,7 +883,7 @@ function registerAgentStore() {
             detail: frame.tool || data.tool || frame.message || '',
             state: 'info',
           });
-          this._pauseForApproval({
+          this._pauseForApproval(Object.assign({
             thread_id: frame.thread_id || data.thread_id || this.sessionId,
             tool: frame.tool || data.tool || '',
             args: frame.args || data.args || {},
@@ -879,7 +905,7 @@ function registerAgentStore() {
             gate_views: data.gate_views || frame.gate_views || undefined,
             view: data.view || frame.view || undefined,
             turn_id: data.turn_id || frame.turn_id || undefined,
-          });
+          }, kazmaCardFields(frame, data)));
           break;
 
         case 'approval_started':
