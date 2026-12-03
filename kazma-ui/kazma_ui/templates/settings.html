@@ -2677,9 +2677,9 @@
                 <ul>
                     <template x-for="m in peopleMissing" :key="m.id">
                         <li>
-                            <strong x-text="m.title"></strong>
+                            <strong translate="no" x-text="m.title"></strong>
                             <span dir="auto" x-text="m.why"></span>
-                            <span dir="auto" x-show="m.fix" x-text="m.fix"></span>
+                            <span dir="auto" x-show="m.fix" x-cloak x-text="m.fix"></span>
                         </li>
                     </template>
                 </ul>

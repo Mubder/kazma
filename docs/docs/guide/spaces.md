@@ -374,8 +374,8 @@ waits for it: People refuses a new account until the lock is armed.
 
 `kazma spaces migrate --check` lists the second lock after what the switch
 asks: "Spaces' second lock on Postgres is armed" is what a second person
-waits for once Spaces is on, never the switch itself. It reads what the
-running Kazma's start kept (`second_lock.json` in the data folder) and
+waits for once Spaces is on, never the switch itself. It reads the record
+the running Kazma's start kept in its data folder (second_lock.json) and
 checks the rules on the database now; if it is missing, it says why and
 what closes it. On SQLite it reads "n/a": the first lock is the one every
 install has.

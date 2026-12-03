@@ -393,7 +393,8 @@ an install with one account behaves as before.
     and no setting of its own (`proconfig`); rewrite rules
     (`pg_rewrite`, the `_RETURN` of a view aside: their actions run as the
     table's owner); triggers on a rule's table that are not Kazma's own
-    (`row_security._OWN_TRIGGERS`) or whose function is SECURITY DEFINER;
+    (since the sixth review, compared with the reference schema below) or
+    whose function is SECURITY DEFINER;
     SECURITY DEFINER functions in any schema the space role may run
     (a column's default or a check calls one by OID); and a view or table
     the space role may reach in a schema other than `public`.

@@ -80,17 +80,23 @@ def _scratch_name(now: float) -> str:
     return f"{SCRATCH_PREFIX}{int(now):010d}_{secrets.token_hex(6)}"
 
 
-def _assert_scratch(name: str, url: str) -> None:
-    """Every CREATE and DROP passes here first."""
-    from psycopg.conninfo import conninfo_to_dict
-
+def _assert_scratch(name: str, own_database: str) -> None:
+    """Every CREATE and DROP passes here first: *name* is a scratch
+    database's, and not *own_database* (the address's own, :func:`_named_database`)."""
     if not _SCRATCH_NAME.match(name):
         raise _ScratchNameError(f"refusing to touch {name!r}: not a reference database's name")
-    if name == str(conninfo_to_dict(url).get("dbname") or ""):
+    if name == own_database:
         raise _ScratchNameError(f"refusing to touch {name!r}: it is the address's own database")
 
 
-def _drop_leftovers(conn: Any, url: str, now: float) -> list[str]:
+def _named_database(url: str) -> str:
+    """The database the address *url* names ("" when it names none)."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    return str(conninfo_to_dict(url).get("dbname") or "")
+
+
+def _drop_leftovers(conn: Any, own_database: str, now: float) -> list[str]:
     """Drop the scratch databases Kazma's login owns that a stopped
     process left (older than :data:`LEFTOVER_AFTER_S`), and nothing else; a
     newer one may be another process's reference being made."""
@@ -105,7 +111,7 @@ def _drop_leftovers(conn: Any, url: str, now: float) -> list[str]:
         if not found or int(found.group(1)) > now - LEFTOVER_AFTER_S:
             continue
         try:
-            _assert_scratch(str(name), url)
+            _assert_scratch(str(name), own_database)
             conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(str(name))))
             dropped.append(str(name))
         except (psycopg.Error, _ScratchNameError):
@@ -138,9 +144,10 @@ def scratch_database(url: str) -> Iterator[str]:
 
     now = time.time()
     name = _scratch_name(now)
-    _assert_scratch(name, url)
+    own = _named_database(url)
+    _assert_scratch(name, own)
     with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
-        _drop_leftovers(conn, url, now)
+        _drop_leftovers(conn, own, now)
         conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
     try:
         yield make_conninfo(url, dbname=name,

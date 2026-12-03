@@ -30,7 +30,6 @@ read on the proof's own owner connection, the local store with
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import closing
@@ -105,12 +104,13 @@ def _local_spaces(path: str | None) -> dict[str, dict[str, str]]:
     """id -> space of every local episode and fact, by table; empty when the
     memory store was never made. Read-only."""
     from kazma_core import paths
+    from kazma_core.db.sqlite_session import connect_read_only
 
     target = Path(path or paths.primary_memory_db())
     out: dict[str, dict[str, str]] = {"episodes": {}, "beliefs": {}}
     if not target.is_file():
         return out
-    with closing(sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)) as conn:
+    with closing(connect_read_only(target)) as conn:
         present = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         for table in out:
             if table in present:

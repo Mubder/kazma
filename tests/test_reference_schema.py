@@ -12,7 +12,10 @@ source, with a planted control.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -126,14 +129,28 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
 
 
 def test_a_name_that_is_not_a_scratch_databases_is_never_touched() -> None:
+    """Only a scratch database's name, and never the address's own database,
+    is made or dropped. No driver needed: the address's database is given."""
     from kazma_core.db import reference_schema
 
-    url = "postgresql://kazma_app@127.0.0.1/kazma_reference_1700000000_0123456789ab"
+    own = "kazma_reference_1700000000_0123456789ab"  # an address that names one
     with pytest.raises(reference_schema._ScratchNameError):
-        reference_schema._assert_scratch("kazma", url)
+        reference_schema._assert_scratch("kazma", own)
     with pytest.raises(reference_schema._ScratchNameError):
-        reference_schema._assert_scratch("kazma_reference_1700000000_0123456789ab", url)
-    reference_schema._assert_scratch("kazma_reference_1700000001_0123456789ab", url)  # the control
+        reference_schema._assert_scratch(own, own)
+    reference_schema._assert_scratch("kazma_reference_1700000001_0123456789ab", own)  # the control
+
+
+def test_the_address_names_the_database_the_check_keeps_out() -> None:
+    """The address's own database, as the driver reads the address (the one
+    part of the name check that needs it)."""
+    pytest.importorskip("psycopg")
+    from kazma_core.db import reference_schema
+
+    assert reference_schema._named_database(
+        "postgresql://kazma_app@127.0.0.1/kazma_reference_1700000000_0123456789ab") == \
+        "kazma_reference_1700000000_0123456789ab"
+    assert reference_schema._named_database("host=127.0.0.1 dbname=kazma user=kazma_app") == "kazma"
 
 
 def test_the_reference_fits_in_the_budgets_headroom() -> None:
@@ -247,6 +264,16 @@ def test_the_reference_gate_finds_a_planted_caller() -> None:
     }
 
 
+def _stand_in_driver() -> types.ModuleType:
+    """A module named ``psycopg`` with the driver's error classes only: the
+    unarmed paths import it to know a driver is there and catch its errors;
+    the catalog itself is :class:`_EmptyCatalog`."""
+    driver = types.ModuleType("psycopg")
+    driver.Error = type("Error", (Exception,), {})  # type: ignore[attr-defined]
+    driver.OperationalError = type("OperationalError", (driver.Error,), {})  # type: ignore[attr-defined]
+    return driver
+
+
 class _EmptyCatalog:
     """The owner's connection to a database that holds nothing of Kazma's
     yet (the live install: Spaces off, no space role): every read empty."""
@@ -299,6 +326,11 @@ def test_the_unarmed_paths_never_make_the_reference(monkeypatch) -> None:
         return _call
 
     url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    if importlib.util.find_spec("psycopg") is None:
+        # CI's Tests job installs no driver: doctor would stop at "no
+        # Postgres driver" and read nothing. A stand-in with the driver's
+        # error lets every path reach the (stubbed) catalog, as on a server.
+        monkeypatch.setitem(sys.modules, "psycopg", _stand_in_driver())
     monkeypatch.delenv(second_lock.SWITCH, raising=False)
     monkeypatch.setattr(reference_schema, "scratch_database", scratch)
     monkeypatch.setattr(row_security, "apply", refused("apply"))
