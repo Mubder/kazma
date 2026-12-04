@@ -63,6 +63,9 @@
     {# DS v5 "Abyss" — token remap + shell polish, loaded last so it wins.
        Rollback = delete this one line. #}
     <link rel="stylesheet" href="/static/css/kazma.v5.css?v={{ css_version() }}">
+    {# Resizable columns: the widths this browser keeps, applied here, before
+       the first paint, so no column opens at its default and jumps. #}
+    <script src="/static/js/modules/resizable_columns.js?v={{ js_version() }}"></script>
     {% block head %}{% endblock %}
     {% block head_extra %}{% endblock %}
 </head>

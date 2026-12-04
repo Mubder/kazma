@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "x_studio" %}
 {% block title %}Kazma — {{ t('x_studio.title') }}{% endblock %}
 {% block page_title %}{{ t('x_studio.title') }}{% endblock %}
@@ -40,7 +41,7 @@
   /* The tab strip is the shared .tabs / .tab (the chosen one filled). */
   .xs-tabs { margin-bottom: 1rem; }
   .xs-tabs .count { font-size: .68rem; margin-inline-start: .3rem; opacity: .8; }
-  .xd-layout { display:grid;grid-template-columns:minmax(160px,240px) minmax(0,1fr);gap:16px;margin-top:16px; }
+  .xd-layout { margin-top:16px; }
   .xd-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0; }
   .xd-actions,.xd-metrics { display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0; }
   .xd-metrics { padding:12px;background:var(--surface-sunken);border-radius:8px;font-variant-numeric:tabular-nums; }
@@ -58,7 +59,7 @@
   .xd-categories { border:1px solid var(--card-hairline);border-radius:8px;margin:12px 0; }
   .xd-observation,.xd-quote { padding:12px;border:1px solid var(--card-hairline);border-radius:8px;margin:12px 0; }
   .xd-workspace pre,.xd-workspace p { white-space:pre-wrap;overflow-wrap:anywhere; }
-  @media(max-width:700px) { .xd-layout,.xd-grid { grid-template-columns:minmax(0,1fr); } }
+  @media(max-width:700px) { .xd-grid { grid-template-columns:minmax(0,1fr); } }
   .xs-conv { border-top: 1px solid var(--card-hairline); padding: .8rem 0; }
   .xs-conv:first-of-type { border-top: 0; }
   .xs-turn { display: flex; gap: .6rem; padding: .3rem 0; font-size: .84rem; }
@@ -213,8 +214,8 @@
   </div>
 
   <div id="xs-panel-studio" role="tabpanel" aria-labelledby="xs-tab-studio" x-show="tab === 'studio'" x-cloak>
-  <div class="two-col-grid">
-    <div class="card xs-card xs-compose">
+  <div class="col-split" style="{{ split_style('xstudio-composer', 'var(--sp-4)', '1fr') }}">
+    <div data-col-panel="xstudio-composer" class="card xs-card xs-compose">
       <h2>{{ t('x_studio.composer') }}</h2>
       <p class="xs-meta" aria-live="polite" x-show="composerSavedAt && !composerError" x-cloak>{{ t('x_studio.composer_saved') }}</p>
       <div class="notice tone-warning xs-warn" x-show="composerError" role="alert" x-cloak>
@@ -276,6 +277,7 @@
       </div>
       <div class="xs-reason" translate="no" x-show="preview.allow === false && text.trim()" x-cloak x-text="preview.reason"></div>
     </div>
+    {{ col_resizer('xstudio-composer') }}
 
     <div class="card xs-card">
       <h2>{{ t('x_studio.planner') }}</h2>

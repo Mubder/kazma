@@ -1530,10 +1530,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فارغ",
         "en": "Empty",
     },
-    "ide.drag_resize": {
-        "ar": "اسحب لتغيير الحجم",
-        "en": "Drag to resize",
-    },
     "ide.editor": {
         "ar": "المحرر",
         "en": "Editor",

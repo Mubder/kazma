@@ -9,6 +9,13 @@ description: Operator guide for recent Kazma features — Hands 0.11, CodeMirror
 
 > This page is published at [kazma.ai/docs/recent-features/](https://kazma.ai/docs/recent-features/) ([Arabic](https://kazma.ai/ar/docs/recent-features/)).
 
+**New in 2026-12-04: resizable columns.** You can drag the divider
+between two columns to resize them. This works on the IDE, Documents,
+X Studio, Swarm and Agents. You can also focus the divider and use the
+arrow keys or Home/End, and a double click or Enter resets it. Each browser
+keeps its own widths. On a phone the columns stack and the dividers are
+hidden.
+
 **New in 2026-11-27 and 28.** `kazma self-check` is a read-only report you
 run. It creates nothing, and a check that did not run is not a pass.
 `kazma receipt` writes a signed receipt of one turn, and

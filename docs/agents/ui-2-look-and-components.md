@@ -132,3 +132,26 @@
 - **Responsive grids:** use `class="two-col-grid"` (collapses to one column
   ≤768px via `kazma.css`) on any inline `grid-template-columns:1fr 1fr;` —
   bare inline 2-col grids don't collapse and crush on mobile.
+- **Every side-by-side layout has a resizer, and one module draws them all**
+  (2026-12-04, the owner: "can we make all the columns in kazma resizable?").
+  `static/js/modules/resizable_columns.js` is a classic script that
+  `base.html` loads in `<head>` (it is in nav.js's `GLOBAL_LIB_PATHS`).
+  Its `COLUMNS` table holds each column's `--col-<id>` variable, range,
+  side and `mainMin`. It writes the stored widths as one `<style>` before
+  first paint, and it handles the drag, the keys, the reset and the aria
+  values for every page. A layout:
+  - draws its handle with `components/col_resizer.html`'s `col_resizer(id)`
+    (a separator named `columns.<id>` in EN and AR);
+  - marks its column `data-col-panel="<id>"`;
+  - and either uses `.col-split` with `split_style(id, ...)` (a grid: the
+    handle sits in the gap's track) or reads `var(--col-<id>, <its own
+    width>)` in its CSS.
+  Unset, a column keeps the layout's own width. Where a layout stacks, its
+  CSS hides the handle and ignores the variable. Never add a second
+  resizer. Gates: `tests/test_resizable_columns_gate.py` (every `<aside>`
+  and every grid of two or more panels in a template has a handle or a
+  declared reason; every handle is whole; planted layouts as controls),
+  `tests/js/test_resizable_columns.js` (clamping, RTL, keys, a broken
+  stored value; the RTL flip and the range check removed as controls),
+  `tests/e2e/test_resizable_columns_browser.py` (by the sidebar, EN/AR:
+  drag, reload, keys, reset, phone).

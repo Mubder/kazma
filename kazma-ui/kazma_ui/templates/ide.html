@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 {% set active_page = "ide" %}
 {% block title %}Kazma — {{ t('ide.title') }}{% endblock %}
 {% block page_title %}{{ t('ide.title') }}{% endblock %}
@@ -19,8 +20,8 @@
        gutters, the output and the file glyphs are wells (--surface-sunken);
        the panels are shared .card (the colour of the wall). */
     .ide-container { width: 100%; max-width: 100%; margin: 0; padding: 0 1px; container-type: inline-size; }
-    .ide-layout { display: grid; grid-template-columns: var(--ide-tree-w, 260px) 4px 1fr; gap: 0 8px; height: calc(100vh - 160px); min-height: 480px; }
-    .ide-layout.with-chat { grid-template-columns: var(--ide-tree-w, 260px) 4px 1fr 4px var(--ide-chat-w, 380px); }
+    .ide-layout { display: grid; grid-template-columns: var(--col-ide-tree, 260px) 4px 1fr; gap: 0 8px; height: calc(100vh - 160px); min-height: 480px; }
+    .ide-layout.with-chat { grid-template-columns: var(--col-ide-tree, 260px) 4px 1fr 4px var(--col-ide-chat, 380px); }
     .ide-tree { overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 0; }
     /* IDE panels must not inherit the decorative card hover-lift (translateY) —
        it shifts the tree/editor on every mouse-enter and feels broken. */
@@ -274,9 +275,10 @@
     .ide-chat .chat-input-row .form-input { flex: 1; resize: none; font-size: 0.82rem; font-family: inherit; }
     .ide-chat-send { display: flex; flex-direction: column; gap: 4px; }
     /* ── Resizable pane dividers ── */
-    .ide-resizer { width: 4px; cursor: col-resize; background: transparent; position: relative; z-index: 10; flex-shrink: 0; transition: background var(--transition-fast); border-radius: 2px; }
-    .ide-resizer:hover, .ide-resizer.dragging { background: var(--accent); }
-    @media (max-width: 1100px) { .ide-layout.with-chat { grid-template-columns: var(--ide-tree-w, 220px) 4px 1fr 4px var(--ide-chat-w, 320px); } }
+    /* The handles are the shared resizer (modules/resizable_columns.js):
+       each sits in its own 4px track. */
+    .ide-resizer { width: 4px; }
+    @media (max-width: 1100px) { .ide-layout.with-chat { grid-template-columns: var(--col-ide-tree, 220px) 4px 1fr 4px var(--col-ide-chat, 320px); } }
     @media (max-width: 900px) { .ide-layout, .ide-layout.with-chat { grid-template-columns: 1fr; height: auto; } .ide-chat { min-height: 320px; } .ide-resizer { display: none; } }
     /* The layout needs room of its own, and the window's width does not say
        whether it has it: with the sidebar open a 918px window left the IDE
@@ -284,8 +286,8 @@
        (2026-09-28). These decide on the width the IDE actually has; the
        media queries stay for browsers without container queries. */
     @container (max-width: 1000px) {
-      .ide-layout { grid-template-columns: var(--ide-tree-w, 200px) 4px 1fr; }
-      .ide-layout.with-chat { grid-template-columns: var(--ide-tree-w, 200px) 4px 1fr; height: auto; }
+      .ide-layout { grid-template-columns: var(--col-ide-tree, 200px) 4px 1fr; }
+      .ide-layout.with-chat { grid-template-columns: var(--col-ide-tree, 200px) 4px 1fr; height: auto; }
       .ide-layout.with-chat > .ide-resizer-chat { display: none; }
       .ide-layout.with-chat > .ide-chat { grid-column: 1 / -1; min-height: 320px; }
       .ide-layout.with-chat > .ide-tree { max-height: 70vh; }
@@ -361,7 +363,7 @@
         <span x-html="KazmaIcons.wrench()"></span> {{ t('ide.skill') }}
       </button>
       <button class="btn btn-sm" :class="chatOpen ? 'btn-primary' : 'btn-secondary'" @click="toggleChat()" title="{{ t('ide.toggle_chat_title') }}">
-        <span x-html="KazmaIcons.message()"></span> {{ t('ide.chat') }}
+        <span x-html="KazmaIcons.message()"></span> {{ t('ide-chat') }}
       </button>
     </div>
   </div>
@@ -393,7 +395,7 @@
 
   <div class="ide-layout" :class="{ 'with-chat': chatOpen }">
     <!-- ── File Tree ── -->
-    <div class="card ide-tree">
+    <div class="card ide-tree" data-col-panel="ide-tree">
       <div class="ide-panel-header">
         <div class="ide-panel-title">
           <span x-html="KazmaIcons.folder({class:'icon-md'})"></span>
@@ -426,7 +428,7 @@
     </div>
 
     <!-- ── Resizer: tree | editor ── -->
-    <div class="ide-resizer" @mousedown="startResize('tree', $event)" title="{{ t('ide.drag_resize') }}"></div>
+    {{ col_resizer('ide-tree', 'ide-resizer') }}
 
     <!-- ── Editor + Panels ── -->
     <div class="ide-main">
@@ -488,10 +490,10 @@
     </div>
 
     <!-- ── Resizer: editor | chat ── -->
-    <div class="ide-resizer ide-resizer-chat" x-show="chatOpen" x-cloak @mousedown="startResize('chat', $event)" title="{{ t('ide.drag_resize') }}"></div>
+    {{ col_resizer('ide-chat', 'ide-resizer ide-resizer-chat', 'x-show="chatOpen" x-cloak') }}
 
     <!-- ── AI Chat panel (third column; reuses /api/chat/stream) ── -->
-    <div class="card ide-chat" x-show="chatOpen" x-cloak>
+    <div class="card ide-chat" data-col-panel="ide-chat" x-show="chatOpen" x-cloak>
       <div class="ide-panel-header">
         <div class="ide-panel-title">
           <span><span class="ki" data-icon="message" aria-hidden="true"></span></span>

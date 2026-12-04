@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "swarm" %}
 {% block title %}Kazma — {{ t('swarm.title') }}{% endblock %}
 {% block page_title %}<span class="ki" data-icon="swarm" aria-hidden="true"></span> {{ t('swarm.title') }}{% endblock %}
@@ -37,7 +38,7 @@
   <div class="metrics-grid swarm-metrics-grid swarm-block">
     <div class="stat-tile tone-accent">
       <div class="stat-tile-icon"><span class="ki" data-icon="swarm" aria-hidden="true"></span></div>
-      <div class="stat-tile-label">{{ t('swarm.workers') }}</div>
+      <div class="stat-tile-label">{{ t('swarm-workers') }}</div>
       <div class="stat-tile-value" id="metric-worker-count">{{ worker_count }}</div>
       <div class="swarm-tile-sub"><span id="metric-busy">0</span> {{ t('swarm.busy') }}</div>
     </div>
@@ -92,10 +93,10 @@
   <!-- TAB: Task Builder                                                -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-task-builder" style="display:block;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-task', '20px', '1fr') }}">
 
       <!-- Left: Task Configuration -->
-      <div class="card">
+      <div data-col-panel="swarm-task" class="card">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="upload" aria-hidden="true"></span> {{ t('swarm.create_task') }}</h3>
         <form id="dispatch-form" onsubmit="return false;">
 
@@ -201,6 +202,7 @@
           </div>
         </form>
       </div>
+      {{ col_resizer('swarm-task') }}
 
       <!-- Right: Recent Results Preview -->
       <div style="display:flex;flex-direction:column;gap:16px;">
@@ -224,9 +226,9 @@
   <!-- TAB: Workflow Editor (Option A)                                 -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-workflow-editor" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-workflow', '20px', '1.2fr') }}">
       <!-- Visual Pipeline Editor Left Column -->
-      <div class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
+      <div data-col-panel="swarm-workflow" class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <h3 class="card-title swarm-card-title swarm-flush"><span class="ki" data-icon="edit" aria-hidden="true"></span> {{ t('swarm.visual_pipeline_editor') }}</h3>
           <div style="display:flex;gap:6px;">
@@ -301,6 +303,7 @@
           <div id="pipeline-terminal" class="swarm-terminal" style="height:120px;"></div>
         </div>
       </div>
+      {{ col_resizer('swarm-workflow') }}
 
       <!-- Live Rendered Right Column -->
       <div class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
@@ -317,10 +320,10 @@
   <!-- TAB: Playground (Option C)                                      -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-playground" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-playground', '20px', '1.2fr') }}">
       
       <!-- Playground Config Left Column -->
-      <div class="card" style="min-height:550px;">
+      <div data-col-panel="swarm-playground" class="card" style="min-height:550px;">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="gamepad" aria-hidden="true"></span> {{ t('swarm.playground_title') }}</h3>
         <form id="playground-form" onsubmit="return false;">
           
@@ -405,6 +408,7 @@
           </div>
         </form>
       </div>
+      {{ col_resizer('swarm-playground') }}
 
       <!-- Playground Live Monitor Right Column -->
       <div style="display:flex;flex-direction:column;gap:16px;min-height:550px;">
@@ -515,10 +519,10 @@
   <!-- TAB: Worker Registry                                            -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-worker-registry" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-workers', '20px', '1fr') }}">
 
       <!-- Left: Worker Cards -->
-      <div>
+      <div data-col-panel="swarm-workers">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="bot" aria-hidden="true"></span> {{ t('swarm.registered_workers') }}</h3>
         <div id="worker-cards-container" class="worker-list-body">
           {% if workers %}
@@ -580,6 +584,7 @@
           {% endif %}
         </div>
       </div>
+      {{ col_resizer('swarm-workers') }}
 
       <!-- Right: Add Worker + Dynamic Spawn Form -->
       <div style="display:flex;flex-direction:column;gap:16px;">
@@ -660,9 +665,9 @@
       <span class="ki" data-icon="info" aria-hidden="true"></span>
       <span>{{ t('swarm.templates_hint') }}</span>
     </div>
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-templates', '20px', '1fr') }}">
       <!-- Left: Template Cards -->
-      <div>
+      <div data-col-panel="swarm-templates">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <h3 class="card-title swarm-card-title swarm-flush"><span class="ki" data-icon="layers" aria-hidden="true"></span> {{ t('swarm.templates_title') }}</h3>
           <button class="btn btn-sm btn-secondary" onclick="KazmaSwarm.reapIdle()">{{ t('swarm.reap_idle') }}</button>
@@ -671,6 +676,7 @@
           <div style="text-align:center;padding:32px;color:var(--text-muted);">{{ t('swarm.loading') }}</div>
         </div>
       </div>
+      {{ col_resizer('swarm-templates') }}
       <!-- Right: Add/Edit Template Form -->
       <div>
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="plus-circle" aria-hidden="true"></span> <span id="template-form-title">{{ t('swarm.add_template') }}</span></h3>

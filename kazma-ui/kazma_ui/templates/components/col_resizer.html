@@ -1,0 +1,21 @@
+{#- Resizable columns: the one markup every layout uses
+    (static/js/modules/resizable_columns.js reads it; the column's range and
+    its CSS variable are in that file's COLUMNS table).
+
+    col_resizer(id, extra_class, attrs): the handle between two columns. A
+    focusable separator named from the catalog (columns.<id with _ for ->, EN and AR);
+    the script gives it its aria values and its drag, keys and reset.
+
+    split_style(id, gap, rest, first): the grid tracks of a two-column split
+    (.col-split): the first column at the reader's width (`--col-*`), else
+    `first` (the layout's own track, so nothing moves until a drag), the
+    handle in the gap's place, the rest after it.
+
+    Import with context: `t` reads the page's language. -#}
+{%- macro col_resizer(id, extra_class='', attrs='') -%}
+<div class="col-resizer{% if extra_class %} {{ extra_class }}{% endif %}" data-col="{{ id }}" role="separator" aria-orientation="vertical" tabindex="0" aria-label="{{ t('columns.' ~ (id|replace('-', '_'))) }}" title="{{ t('columns.hint') }}" {{ attrs|safe }}></div>
+{%- endmacro -%}
+
+{%- macro split_style(id, gap='1rem', rest='1fr', first='minmax(0, 1fr)') -%}
+{{ '--col-w: var(--col-' ~ id ~ ', ' ~ first ~ '); --col-gap: ' ~ gap ~ '; --col-rest: ' ~ rest ~ ';' }}
+{%- endmacro -%}
