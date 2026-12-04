@@ -262,6 +262,10 @@ _TOOL_SIDE = (
     "kazma-core/kazma_core/documents/",
     "kazma-core/kazma_core/x_api/",
     "kazma-skills/kazma_skills/native/",
+    # Memory read back (a turn, a note or a legacy memory can quote a page or
+    # a mail), and the turn's own model-written draft (2026-12-04).
+    "kazma-core/kazma_core/memory/",
+    "kazma-core/kazma_core/agent/answer_format.py",
 )
 _CALLS = frozenset({"resilient_chat", "ledgered_chat", "x_chat", "invoke_llm_chat"})
 _METHODS = frozenset({"chat", "chat_stream"})
@@ -269,10 +273,9 @@ _FENCES = frozenset({"format_untrusted_block", "fence_untrusted"})
 
 #: Modules that call a model with no fence, each with why.
 _UNFENCED_DECLARED: dict[str, str] = {
-    "kazma-core/kazma_core/tools/computer_use.py": (
-        "sends a screenshot (an image, not text) and the person's own task"),
-    "kazma-core/kazma_core/tools/computer_use_planners.py": (
-        "sends a screenshot (an image, not text) and the person's own task"),
+    "kazma-core/kazma_core/memory/benchmark.py": (
+        "_CapturingClient.chat, a wrapper that passes on messages the product built "
+        "(belief_extractor._llm_extract, which fences the turn) and records them"),
     "kazma-core/kazma_core/tools/vision_analyze.py": (
         "sends an image and the turn's own question about it; no outside text"),
     "kazma-core/kazma_core/x_api/model_selection.py": (
@@ -454,20 +457,19 @@ _OWN_LEAVES: dict[tuple[str, str], tuple[frozenset[str], str]] = {
                    "list((*s.match, *s.aliases)), 'scope': s.scope, 'exceptions': list(s.exceptions)} "
                    "for s in specifics], ensure_ascii=False)"}),
         "the owner's own stance specifics (X Studio settings), not a post"),
-    ("kazma-core/kazma_core/tools/computer_use.py", "plan_next_action"): (
-        frozenset({"prompt"}),
-        "NOT Kazma's own, accepted for now (computer_use is danger tier: the person approves every "
-        "call): the goal is the model's argument, and the step log holds the planner's reasons and "
-        "up to 500 characters of each action's result, read from the page or screen. Fencing the "
-        "goal and the history together is in REMAINING.md (Claude)"),
-    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_anthropic"): (
-        frozenset({"_planner_prompt(goal, history)"}),
-        "NOT Kazma's own, accepted for now: the goal and the step log with results read from "
-        "the screen (as plan_next_action)"),
-    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_gemini"): (
-        frozenset({"_planner_prompt(goal, history)"}),
-        "NOT Kazma's own, accepted for now: the goal and the step log with results read from "
-        "the screen (as plan_next_action)"),
+    ("kazma-core/kazma_core/memory/topic_summaries.py", "_messages"): (
+        frozenset({"(_week_monday(period_key) or _dt.datetime.fromtimestamp(float(start) + _MIDDAY_S, "
+                   "zone).date()).strftime('%Y-%m-%d')",
+                   "len(turns)", "len({t.chat for t in turns if not t.note})",
+                   "sum((1 for t in turns if t.note))", "len(shown)", "period_key"}),
+        "the head line: the week's key (Kazma's own, '2026-W39'), its Monday and counts; the "
+        "turns themselves travel in one fence"),
+    ("kazma-core/kazma_core/memory/belief_extractor.py", "_llm_extract"): (
+        frozenset({"turn_message(user_text, assistant_text, vocabulary=vocabulary, entities=entities, "
+                   "said_on=said_on, previous=previous, held=held)"}),
+        "turn_message (the one builder, also the benchmark's) fences the turn, the turn before and "
+        "the held facts in one block (framework audit F10); outside it stand the turn's day and the "
+        "predicate and subject names already in use"),
     ("kazma-core/kazma_core/tools/vision_analyze.py", "_build_vision_messages"): (
         frozenset({"question"}),
         "the turn's own question about the image; the image is not text"),

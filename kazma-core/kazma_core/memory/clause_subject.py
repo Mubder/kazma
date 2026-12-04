@@ -49,7 +49,7 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 from typing import NamedTuple
 
-__all__ = ["OTHER", "SPEAKER", "names_no_one_else", "subjects"]
+__all__ = ["OTHER", "SPEAKER", "names_no_one_else", "names_someone_else", "subjects"]
 
 SPEAKER = "speaker"
 OTHER = "other"
@@ -302,6 +302,15 @@ def _third_person_pronoun(token: str) -> bool:
     folded = _fold(token)
     bare = folded[1:] if len(folded) > 2 and folded[0] in "وف" else folded
     return folded.replace("’", "'").split("'", 1)[0] in _EN_PRONOUNS or bare in _AR_PRONOUNS
+
+
+def names_someone_else(word: str) -> bool:
+    """Whether *word* alone names someone other than the speaker, as
+    :func:`subjects` reads it: a relative or a companion in any form
+    ("أبوي", "صديقه", "sister"), a third-person pronoun, a reporting verb.
+    ``question_shape`` reads a verb's subject after "كم" by it ("كم انتظر
+    أبوي؟")."""
+    return _classify(word).person == OTHER
 
 
 def names_no_one_else(message: str | None, value: str | None) -> str | None:

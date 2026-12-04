@@ -511,10 +511,27 @@ def _words(turns: list[_Turn]) -> int:
     return _LONG_SUMMARY_WORDS if len(turns) > _LONG_TOPIC else _SUMMARY_WORDS
 
 
+#: The label of the fence the week's turns travel in.
+_TURNS_SOURCE = "memory_turns"
+
+
+def _fence_overhead() -> int:
+    """What the fence adds around a body: its tag, preamble and markers."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    return len(format_untrusted_block("x", source=_TURNS_SOURCE)) - 1
+
+
 def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[str, str]]:
+    """The model's messages for one topic of one week. The turns are memory
+    read back -- a question or answer can quote a page or a mail -- so they
+    travel inside one data fence (AGENTS.md section 11, 26 G); the fence's own
+    text comes out of :data:`_PROMPT_CHARS`, so the prompt keeps its size."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
     zone = memory_zone()
     rendered = [_render(t, zone) for t in turns]
-    shown = _sample(rendered, _PROMPT_CHARS)
+    shown = _sample(rendered, _PROMPT_CHARS - _fence_overhead())
     # The week's Monday from its key, with no zone (an old week a server
     # wrote in its own local time is rebuilt with its own Monday; the step 5
     # final review's M); else its start read at midday.
@@ -537,7 +554,8 @@ def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[st
         system += _SHARED_SPACE_LINES
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": head + "\n\n" + "\n\n".join(rendered[i] for i in shown)},
+        {"role": "user", "content": head + "\n\n" + format_untrusted_block(
+            "\n\n".join(rendered[i] for i in shown), source=_TURNS_SOURCE)},
     ]
 
 

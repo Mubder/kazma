@@ -404,7 +404,81 @@ def _kam_clause_counts(words: list[str]) -> bool:
         return False
     if bases & _KAM_COUNTABLE_AMOUNTS:
         return word in _KAM_COUNTABLE_AMOUNTS and _kam_after_is_verb(after)
-    return True
+    return not _kam_verb_by_its_subject(word, words[1:])
+
+
+def _kam_verb_by_its_subject(word: str, rest: list[str]) -> bool:
+    """Whether *word*, bare after "كم" (no verb's ending, no amount verb's
+    prefix, on no list), is a verb because its subject follows it: "كم ركض
+    أخوي؟", "كم اشتغل أحمد هناك؟", "كم انتظر الولد؟", "كم تأخر الباص؟" ask
+    how long or how far, as "How long did my brother run?" does (2026-12-04:
+    such a verb read as "how many"). A counted noun is followed by its verb,
+    a holding or nothing ("كم كتاب قريت؟", "كم كتاب؟"), not by who did it.
+
+    The subject is someone (``clause_subject.names_someone_else``: a
+    relative, a companion, a pronoun) or a name (``name_alphabets``), after
+    any bare word. A noun with the article is a subject only after a word
+    shaped as a derived verb (:func:`_verb_shaped`): "كم طابق الكيكة؟"
+    counts the cake's tiers, a part of a definite whole. A time is never a
+    subject ("كم كتاب اليوم؟", "كم ركض البارحة؟" stay as they were read). A
+    unit measures what follows it ("كم ساعة الرحلة؟", "كم سنة أبوي اشتغل؟")
+    and a word ending in "ة" is a noun ("كم صفحة الكتاب؟"): both count, as
+    does a word whose subject has a verb or a holding after it ("كم كتاب
+    أبوي عنده؟"). Known limits: a short verb before the article ("كم سهر
+    الولد؟") and a verb alone ("كم ركض؟") read as nouns."""
+    if not rest or word.endswith("ه") or word in _KAM_RATE_UNITS:
+        return False
+    subject = rest[0]
+    if len(rest) > 1 and _kam_after_is_verb(rest[1]):
+        return False
+    if subject.startswith("ال") and subject not in _KAM_NOT_THE_ARTICLE:
+        return _verb_shaped(word) and not _names_a_time(subject)
+    return _names_someone(subject)
+
+
+#: The letters a derived verb's past or a present begins with, folded: "است"
+#: (استمر، استنى), "ان" (انقطع), "ت" (تأخر، تمرن، تناقش, and a present:
+#: تركض), "ي" (يركض، ينتظر).
+_DERIVED_STARTS = ("است", "ان", "ت", "ي")
+
+
+def _verb_shaped(word: str) -> bool:
+    """Whether the folded *word* has a derived verb's shape, which a counted
+    noun before a definite whole does not take: a prefix of
+    :data:`_DERIVED_STARTS` on four letters or more, or "افتعل" (five
+    letters, "ا" then "ت" third: انتظر، اشتغل، اجتمع). A form-I or form-III
+    past ("سهر", "سافر") has a noun's shape too ("دور", "طابق")."""
+    if len(word) < 4:
+        return False
+    if len(word) == 5 and word[0] == "ا" and word[2] == "ت":
+        return True
+    return word.startswith(_DERIVED_STARTS)
+
+
+def _names_a_time(word: str) -> bool:
+    """Whether the folded *word* with the article is a time, never a
+    subject: a unit ("اليوم", "الأسبوع"), the present ("الحين"), a weekday
+    ("الجمعة") or a day ``time_words`` reads ("البارحة")."""
+    from datetime import UTC
+
+    from kazma_core.memory.time_words import is_weekday, present_ar_words, read_time
+
+    return (word[2:] in _KAM_RATE_UNITS or word in present_ar_words() or is_weekday(word)
+            or read_time(word, now=_ANY_DAY, zone=UTC) is not None)
+
+
+#: A day to read a time word against: only whether it names one is asked.
+_ANY_DAY = 1_767_268_800.0
+
+
+def _names_someone(word: str) -> bool:
+    """Whether the folded *word* names a person: someone by relation or a
+    pronoun (``clause_subject``, the one reading of who a word names), or a
+    name (``name_alphabets.is_a_name``)."""
+    from kazma_core.memory.clause_subject import names_someone_else
+    from kazma_core.memory.name_alphabets import is_a_name
+
+    return names_someone_else(word) or is_a_name(word)
 
 
 def _kam_counts(folded: str) -> bool:

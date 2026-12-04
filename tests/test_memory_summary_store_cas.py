@@ -78,8 +78,9 @@ def _fake_chat(on_call=None):
     async def chat(messages):
         if on_call is not None:
             on_call()
-        body = messages[-1]["content"]
-        return json.dumps({"title": "ShipX", "summary": "ShipX: " + body.split("\n\n", 1)[1][:600],
+        # The model reads the week's turns inside their data fence.
+        turns = messages[-1]["content"].split("--- BEGIN OBSERVATION ---\n", 1)[1]
+        return json.dumps({"title": "ShipX", "summary": "ShipX: " + turns[:600],
                            "skip": False})
     return chat
 
