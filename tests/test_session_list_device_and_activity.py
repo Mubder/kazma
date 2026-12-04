@@ -94,8 +94,8 @@ def test_this_device_first_then_the_most_recently_used(fresh_seen) -> None:
     started = {sid: web_sessions.get_session_payload(sid)["created_at"] for sid in (old_but_used, newer_idle, here)}
     web_sessions._seen.clear()
     # The phone was used after the others began; the Linux one never again.
-    web_sessions.note_seen(_key(old_but_used), started[here] + 300)
-    web_sessions.note_seen(_key(newer_idle), started[newer_idle])
+    web_sessions._note_seen(_key(old_but_used), started[here] + 300)
+    web_sessions._note_seen(_key(newer_idle), started[newer_idle])
 
     rows = web_sessions.list_sessions(user_id="u-noor", current=here)
     assert [r["current"] for r in rows] == [True, False, False]
@@ -111,7 +111,7 @@ def test_negative_control_by_start_alone_the_used_phone_sits_last(fresh_seen) ->
     web_sessions = fresh_seen
     old_but_used = _mint({"browser": "safari", "os": "ios"})
     _mint({"browser": "firefox", "os": "linux"})
-    web_sessions.note_seen(_key(old_but_used), web_sessions.time.time() + 300)
+    web_sessions._note_seen(_key(old_but_used), web_sessions.time.time() + 300)
     rows = web_sessions.list_sessions(user_id="u-noor")
     by_start = sorted(rows, key=lambda r: r["started_at"], reverse=True)
     assert by_start[0]["browser"] == "firefox"
@@ -124,11 +124,11 @@ def test_a_use_is_kept_across_a_restart_and_never_brings_a_session_back(fresh_se
     web_sessions = fresh_seen
     kept, ended = _mint({"browser": "chrome", "os": "android"}), _mint()
     when = web_sessions.time.time() + 600
-    web_sessions.note_seen(_key(kept), when)
-    web_sessions.note_seen(_key(ended), when)
+    web_sessions._note_seen(_key(kept), when)
+    web_sessions._note_seen(_key(ended), when)
     web_sessions.revoke_session(ended)
 
-    assert web_sessions.keep_last_seen() >= 1
+    assert web_sessions._keep_last_seen() >= 1
     stored = get_config_store().get(web_sessions.LAST_SEEN_KEY)
     assert stored == {_key(kept): pytest.approx(when)}
     # The ended session's record stays gone.
@@ -139,7 +139,7 @@ def test_a_use_is_kept_across_a_restart_and_never_brings_a_session_back(fresh_se
     rows = web_sessions.list_sessions(user_id="u-noor")
     assert [r["last_active_at"] for r in rows] == [pytest.approx(when)]
     # Nothing new: no write.
-    assert web_sessions.keep_last_seen() == 0
+    assert web_sessions._keep_last_seen() == 0
 
 
 def test_the_route_answers_the_new_fields(fresh_seen, tmp_path) -> None:
@@ -163,7 +163,7 @@ def test_the_route_answers_the_new_fields(fresh_seen, tmp_path) -> None:
                            device={"browser": "firefox", "os": "linux"})
     here = create_session(role="admin", actor="login", username=user.username, user_id=user.user_id,
                           device={"browser": "edge", "os": "windows"})
-    fresh_seen.note_seen(_key(other), fresh_seen.time.time() + 60)
+    fresh_seen._note_seen(_key(other), fresh_seen.time.time() + 60)
     client = TestClient(app)
     client.cookies.set(SESSION_COOKIE, here)
     rows = client.get("/api/settings/account/sessions").json()

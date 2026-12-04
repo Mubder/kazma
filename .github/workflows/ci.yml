@@ -1073,7 +1073,9 @@ jobs:
             tests/e2e/test_approval_card_reaches_the_asker.py \
             tests/e2e/test_memory_summary_dates.py \
             tests/e2e/test_reply_rate_browser.py \
-            tests/e2e/test_thinking_block_browser.py
+            tests/e2e/test_thinking_block_browser.py \
+            tests/e2e/test_resizable_columns_browser.py \
+            tests/e2e/test_settings_groups_and_sessions_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"

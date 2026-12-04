@@ -22,8 +22,6 @@ __all__ = [
     "SESSION_KEY_PREFIX",
     "create_session",
     "list_sessions",
-    "note_seen",
-    "keep_last_seen",
     "revoke_session",
     "revoke_user_sessions",
     "end_one_session",
@@ -70,7 +68,7 @@ _revoked: dict[str, float] = {}  # key -> until: no reader may re-seed it
 _cache_lock = threading.Lock()
 # When each session was last presented in this process (time.time()), by
 # its record's key: noted on every resolve, no I/O; kept in the store by
-# keep_last_seen (the session sweep) and read with it by list_sessions.
+# _keep_last_seen (the session sweep) and read with it by list_sessions.
 _seen: dict[str, float] = {}
 
 
@@ -237,11 +235,11 @@ def get_session_payload(session_id: str | None) -> dict[str, Any] | None:
             return None
     except (TypeError, ValueError):
         return None
-    note_seen(key)
+    _note_seen(key)
     return dict(raw)
 
 
-def note_seen(key: str, when: float | None = None) -> None:
+def _note_seen(key: str, when: float | None = None) -> None:
     """Note that the session stored under *key* was just used. Memory only,
     no I/O: every authenticated request resolves its session."""
     with _cache_lock:
@@ -276,7 +274,7 @@ def _last_seen(stored: dict[str, float]) -> dict[str, float]:
     return merged
 
 
-def keep_last_seen() -> int:
+def _keep_last_seen() -> int:
     """Keep this process's noted uses in the store (:data:`LAST_SEEN_KEY`),
     so a restart still knows when each session was last used, and drop the
     entries of sessions that are gone. Runs with the session sweep; returns
@@ -361,7 +359,7 @@ def purge_expired_sessions() -> int:
     if removed:
         logger.info("[web_sessions] purged %d expired session(s)", removed)
     try:
-        keep_last_seen()
+        _keep_last_seen()
     except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError):
         # The list then dates a session by the use this process noted, or
         # its start: no sign-in is affected.

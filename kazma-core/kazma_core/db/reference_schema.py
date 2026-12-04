@@ -22,7 +22,7 @@ in place there by ``row_security.apply``, read, and dropped.
   it once, from ``template0`` with pgvector alone:
   ``deploy/postgres/kazma_vector_template.sql``), and what it was given is
   read before any maker runs: anything but pgvector's own objects
-  (:func:`template_strangers`) is refused. With no template the reference
+  (:func:`_template_strangers`) is refused. With no template the reference
   says the script. Until 2026-12-04 the scratch database came from
   ``template0`` alone, and every pgvector install's look read "could not be
   made" (CI's pgvector jobs, red from 286fb8a0f).
@@ -46,7 +46,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = ["MAKERS", "OUTSIDE_THE_RULES", "VECTOR_TEMPLATE", "VectorExtensionRefused", "VectorTemplateRefused", "make",
-           "scratch_database", "template_strangers"]
+           "scratch_database"]
 
 #: Every module that makes or changes a rule's table on Postgres, and what
 #: it makes. :func:`make` runs each, as the store does.
@@ -93,7 +93,7 @@ VECTOR_TEMPLATE_SCRIPT = "deploy/postgres/kazma_vector_template.sql"
 #: The catalogs a template's objects are read from: every object made after
 #: ``initdb`` (an OID from 16384 on) is pgvector's own, or one Postgres made
 #: for one of them (an array type, an operator family's members), or it is
-#: a stranger (:func:`template_strangers`).
+#: a stranger (:func:`_template_strangers`).
 _TEMPLATE_CATALOGS = (
     "pg_namespace", "pg_class", "pg_proc", "pg_type", "pg_operator", "pg_opclass", "pg_opfamily", "pg_amop",
     "pg_amproc", "pg_am", "pg_cast", "pg_collation", "pg_conversion", "pg_language", "pg_trigger",
@@ -112,7 +112,7 @@ class _ScratchNameError(RuntimeError):
 
 class VectorTemplateRefused(RuntimeError):
     """A copy of :data:`VECTOR_TEMPLATE` holds what is not ``template0``'s
-    or pgvector's (*strangers*, :func:`template_strangers`): never used."""
+    or pgvector's (*strangers*, :func:`_template_strangers`): never used."""
 
     def __init__(self, strangers: list[str]) -> None:
         self.strangers = strangers
@@ -194,7 +194,7 @@ def _template_for(conn: Any, vectors: bool) -> str:
     return VECTOR_TEMPLATE if template and template[0] else "template0"
 
 
-def template_strangers(conn: Any) -> list[str]:
+def _template_strangers(conn: Any) -> list[str]:
     """What a database made from :data:`VECTOR_TEMPLATE` holds that is not
     ``template0``'s or pgvector's: every object made after ``initdb`` that
     is no extension's member nor made by Postgres for one (an array type,
@@ -231,7 +231,7 @@ def template_strangers(conn: Any) -> list[str]:
 
 def _check_template(url: str, name: str) -> None:
     """Refuse a scratch database made from :data:`VECTOR_TEMPLATE` that
-    holds anything but ``template0`` and pgvector (:func:`template_strangers`)."""
+    holds anything but ``template0`` and pgvector (:func:`_template_strangers`)."""
     import psycopg
     from psycopg.conninfo import make_conninfo
 
@@ -239,7 +239,7 @@ def _check_template(url: str, name: str) -> None:
 
     with psycopg.connect(_owner_conninfo(make_conninfo(url, dbname=name)), autocommit=True,
                          connect_timeout=10) as conn:
-        strangers = template_strangers(conn)
+        strangers = _template_strangers(conn)
     if strangers:
         raise VectorTemplateRefused(strangers)
 

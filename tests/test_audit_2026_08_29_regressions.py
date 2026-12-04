@@ -356,6 +356,13 @@ def test_expired_sessions_are_purged(monkeypatch, tmp_path):
             store.pop(key, None)
             return True
 
+        # The sweep also keeps when each session was last used (2026-12-04).
+        def get(self, key, default=None):
+            return store.get(key, default)
+
+        def atomic_update(self, key, fn, category=None):
+            store[key] = fn(store.get(key))
+
     monkeypatch.setattr("kazma_core.config_store.get_config_store", lambda: _Store())
     assert web_sessions.purge_expired_sessions() == 1
     assert "web_session.aaa" not in store

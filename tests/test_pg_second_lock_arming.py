@@ -1314,7 +1314,7 @@ def test_a_vector_template_holding_more_than_pgvector_is_refused(rs: Any, db: di
 
 
 def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> None:
-    """:func:`reference_schema.template_strangers` on any Postgres: a copy of
+    """:func:`reference_schema._template_strangers` on any Postgres: a copy of
     ``template0`` holds none; a function, a table and an extension that is
     not pgvector are each named, the extension's own members not one by one."""
     from kazma_core.db import reference_schema, row_security
@@ -1324,11 +1324,11 @@ def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> N
     try:
         target = _with(db["base"], db=name)
         with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
-            assert reference_schema.template_strangers(conn) == [], "the control: template0's copy"
+            assert reference_schema._template_strangers(conn) == [], "the control: template0's copy"
         _sql(target, "CREATE FUNCTION public.kz_stranger() RETURNS int LANGUAGE sql AS 'SELECT 1'; "
                      "CREATE TABLE public.kz_kept (id int); CREATE EXTENSION hstore")
         with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
-            said = reference_schema.template_strangers(conn)
+            said = reference_schema._template_strangers(conn)
         assert "function public.kz_stranger()" in said, said
         assert "table public.kz_kept" in said, said
         assert "extension hstore" in said, said

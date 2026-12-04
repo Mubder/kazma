@@ -437,7 +437,7 @@ an install with one account behaves as before.
     superuser makes once (`deploy/postgres/kazma_vector_template.sql`:
     `template0` and pgvector, no connections), and each copy is read before
     a maker runs -- anything but pgvector's own objects is refused
-    (`template_strangers`). No template: the finding names the script (from
+    (`_template_strangers`). No template: the finding names the script (from
     286fb8a0f to 2026-12-04 every pgvector install read "could not be
     made", and CI's pgvector jobs were red). Every call
     site of `ensure_schema` is a maker or declared outside the rules

@@ -234,7 +234,7 @@ def _plant_sessions() -> list[str]:
         payload["created_at"] = now - 7 * 86400 - minutes
         get_config_store().set(key, payload, category="auth")
         web_sessions._cache_evict(key)
-        web_sessions.note_seen(key, now - minutes * 60)
+        web_sessions._note_seen(key, now - minutes * 60)
     order = sorted(plan, key=lambda row: row[2])
     return [f"{b}/{o}" for b, o, _m in order]
 
