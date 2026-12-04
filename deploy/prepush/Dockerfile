@@ -8,7 +8,7 @@
 # GitHub runner has them, and an account that is not root, as there. No
 # Kazma source: each run copies the tree in. Built once per uv.lock; the tag
 # is a hash of this file and the exported set.
-FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
