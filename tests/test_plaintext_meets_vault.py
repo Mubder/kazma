@@ -813,6 +813,26 @@ def test_a_saves_copy_with_an_unknown_date_keeps_it_unknown(vault, settings) -> 
     assert _rank_of_row(_rows(vault, name)[None]) == _rank(None, 2)
 
 
+@pytest.mark.real_preconditions
+def test_a_key_that_now_reads_the_vaults_newer_copy_is_announced(vault, settings) -> None:
+    """A chat app's token read from a plaintext row: when the vault's newer
+    copy wins, the key reads another value from then on, and what applies a
+    setting at run time must hear it (§48). A plaintext that simply moves
+    reads the same value: nothing to announce."""
+    heard: list = []
+    settings.add_change_listener(heard.append)
+    key = NAMES["owner"]
+    _plant_row(vault, _vname(key), OWNER_SPACE_ID, ("saved", T3), "the-newer-token")
+    _plant_setting(settings, key, "an-older-token", T1)
+    with tenant_scope(OWNER_SPACE_ID):
+        assert settings.get(key) == "the-newer-token"
+    assert heard == [frozenset({key})]
+    heard.clear()
+    _plant_setting(settings, NAMES["install"], "a-key-that-only-moves", T1)
+    assert settings.get(NAMES["install"]) == "a-key-that-only-moves"
+    assert heard == []
+
+
 # ── The settings row: read with its date, written by compare-and-set ───
 
 @pytest.mark.real_preconditions

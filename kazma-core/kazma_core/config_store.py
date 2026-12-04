@@ -410,6 +410,17 @@ def _migrate_config_secret(vault: Any, vname: str, value: str, migration: Plaint
     return vault.migrate_plaintext(vname, value, saved_at=migration.saved_at, category="config")
 
 
+def _move_errors() -> tuple[type[BaseException], ...]:
+    """What moving one key's plaintext into the vault can fail with: the
+    settings store (either backend), the vault's file and its refusals (a
+    space's secret written for no one, a key that is not the vault's), a
+    value of a shape it did not expect."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    return (*store_errors(), *_vault_scope_refusals(), sqlite3.Error, OSError, RuntimeError, ValueError,
+            LookupError, TypeError)
+
+
 def _vault_scope_refusals() -> tuple[type[BaseException], ...]:
     """What the vault raises when a write is not the calling work's to make."""
     from kazma_core.security.vault import VaultScopeError
@@ -1778,7 +1789,12 @@ class ConfigStore(_ChangeNotices):
             logger.info("[ConfigStore] %s changed while its plaintext moved; the value saved since stands", key)
             return self._now_reads(key, self._stored_row(key))
         logger.info("[ConfigStore] Moved sensitive key %s into the vault (%s)", key, move.outcome)
-        return self._resolve_vault_value(key, pointer, migrate=False)
+        reads = self._resolve_vault_value(key, pointer, migrate=False)
+        if reads != val:
+            # The vault's newer copy, not the plaintext, is what the key reads
+            # from now on: what applies a setting at run time must hear it.
+            self._announce((key,))
+        return reads
 
     def _yaml_value(self, key: str) -> Any:
         """*key*'s value in ``kazma.yaml`` (dotted), or None -- what
@@ -1822,7 +1838,10 @@ class ConfigStore(_ChangeNotices):
         """Write *value* into *key*'s row only while it still holds
         *old_text* (None: only while there is no row): compare-and-set, so a
         save that landed since is never overwritten. *updated_at* keeps a
-        date (None: now). True when the row was written."""
+        date (None: now). True when the row was written. It announces
+        nothing itself: the plaintext move writes the pointer to what the row
+        held, and its callers announce the key when what it reads changed
+        (the vault's newer copy won)."""
         refuse_write("config", key)
         text = json.dumps(value)
         when = updated_at or datetime.now(UTC).isoformat()
@@ -1878,11 +1897,11 @@ class ConfigStore(_ChangeNotices):
             for key, val in rows.items():
                 try:
                     done = self._move_one_plaintext(key, val, category)
-                except Exception as exc:
+                except _move_errors() as exc:
                     # One key that cannot move -- a space's secret refused,
                     # a vault write failing -- never stops the keys after it.
                     logger.warning("[ConfigStore] the plaintext secret %s was not moved into the vault (%s)",
-                                   key, type(exc).__name__)
+                                   key, type(exc).__name__, exc_info=True)
                     done = False
                 if done is not None:
                     (moved if done else left).append(key)
@@ -1931,6 +1950,8 @@ class ConfigStore(_ChangeNotices):
         if not self._swap_db_value(key, text, moved, category or "general", updated_at=saved_at):
             logger.info("[ConfigStore] %s changed while its plaintext moved; the value saved since stands", key)
             return False
+        if self._resolve_vault_value(key, moved, migrate=False) != current:
+            self._announce((key,))  # a leaf now reads the vault's newer copy
         return not vaulted_paths(key, moved)
 
     def _write_db_value(self, key: str, value: Any, category: str = "general") -> None:
