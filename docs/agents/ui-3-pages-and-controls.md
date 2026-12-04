@@ -78,8 +78,13 @@
   and its page in `search_pages.js`. Each account's layout is the setting
   `ui.nav_menu` (`{account: layout}`, scope `account`), checked by
   `_normalize_layout` on every write and saved only by `PUT /api/nav-menu`
-  (every role, its own account). The page reads it from a copy refreshed
-  off the loop. Settings can never be hidden. An item the layout does not
+  (every role, its own account). Read back, it is read account by account
+  and leniently (`_stored_menus`): what a later build no longer holds (a
+  group removed, an item now always shown) is dropped from that layout,
+  never the other accounts' -- one strict failure once made every menu the
+  default and the next save erased them all. The page reads a copy
+  refreshed off the loop (with no copy yet: the default, while it is
+  read); a refresh a save overtook is dropped. Settings can never be hidden. An item the layout does not
   place goes into its default group. A hidden item is drawn with `hidden`.
   Edit mode moves items by drag and drop, by up/down buttons and by a group
   picker, each with its name. Gates: `tests/test_nav_menu.py` (catalog

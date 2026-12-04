@@ -90,6 +90,12 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             assert _items(pg, "work") == ["chat", "workspace"]
             assert _items(pg, "agents")[-1] == "ide"
             assert pg.locator('[data-nav-item="replay"]').is_visible()
+            # Outside Edit mode a link drags as the browser drags it (to a
+            # new tab, the bookmarks bar): the menu does not stop it.
+            assert pg.evaluate(
+                "() => { const ev = new DragEvent('dragstart', {bubbles: true, cancelable: true});"
+                " document.querySelector('[data-nav-item=\"memory\"] .nav-link').dispatchEvent(ev);"
+                " return ev.defaultPrevented; }") is False
 
             _arrange(pg)
             # Every control has its name, in the page's language.

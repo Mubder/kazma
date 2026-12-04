@@ -680,7 +680,9 @@ export function sidebarComponent() {
         },
 
         menuDragStart(event) {
-            if (!this.editingMenu) { event.preventDefault(); return; }
+            // Outside Edit mode a link drags as the browser drags it (to a
+            // new tab, to the bookmarks bar): nothing here.
+            if (!this.editingMenu) return;
             const item = event.target.closest && event.target.closest('[data-nav-item]');
             if (!item) return;
             this._menuDragged = item;
@@ -715,7 +717,8 @@ export function sidebarComponent() {
         },
 
         menuDragEnd() {
-            if (this._menuDragged) this._menuDragged.classList.remove('nav-item-dragging');
+            if (!this._menuDragged) return; // a link dragged outside Edit mode
+            this._menuDragged.classList.remove('nav-item-dragging');
             this._menuDragged = null;
             this._menuRefresh();
         },

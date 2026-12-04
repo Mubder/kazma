@@ -296,6 +296,81 @@ def test_a_save_is_kept_per_account_and_shown_at_once() -> None:
     assert nav_menu._layout_of("owner") is None
 
 
+#: A layout kept by an older build: a group this build removed ("tools"),
+#: Settings hidden (an item this build always shows), a name past today's
+#: length. The review of 6bdd5ba7e: one such layout made every menu the
+#: default, and the next save by anyone erased every other account's.
+_OLDER_BUILDS = {
+    "groups": [{"id": "tools", "name": "Old", "items": ["mcp"]},
+               {"id": "work", "name": "y" * 60, "items": ["ide", "chat"]}],
+    "hidden": ["settings", "replay"],
+}
+_GOOD = {"groups": [{"id": "work", "name": "Mine", "items": ["memory"]}], "hidden": ["swarm"]}
+
+
+def test_control_a_strict_reading_refuses_the_older_build_s_layout() -> None:
+    with pytest.raises(LayoutRejected, match="no group 'tools'"):
+        nav_menu.normalize_menus({"owner": _GOOD, "u0123456789ab": _OLDER_BUILDS})
+
+
+def test_one_account_s_layout_a_build_no_longer_fits_keeps_every_other() -> None:
+    get_config_store().set(NAV_MENU_KEY, {"owner": _GOOD, "u0123456789ab": _OLDER_BUILDS,
+                                          "u_bad": {"groups": "nope"}, "uaaaaaaaaaaaa": "not a layout"},
+                           category="ui")
+    menus = nav_menu._read_menus()
+    assert menus["owner"] == {"groups": [{"id": "work", "name": "Mine", "items": ["memory"]}],
+                              "hidden": ["swarm"]}
+    # Repaired, not dropped: the removed group's items go home, Settings is
+    # shown, the name too long is the catalog's.
+    assert menus["u0123456789ab"] == {"groups": [{"id": "work", "name": None, "items": ["ide", "chat"]}],
+                                      "hidden": ["replay"]}
+    assert "uaaaaaaaaaaaa" not in menus
+    drawn = nav_menu.arranged(_OLDER_BUILDS, lambda _item: True)
+    assert [entry["item"].id for entry in drawn[0]["items"]][:2] == ["ide", "chat"]
+
+    # A save by a third account carries both over.
+    nav_menu.save_layout("ubbbbbbbbbbbb", {"hidden": ["research"]})
+    stored = get_config_store().get(NAV_MENU_KEY)
+    assert stored["owner"] == menus["owner"]
+    assert stored["u0123456789ab"] == menus["u0123456789ab"]
+    assert stored["ubbbbbbbbbbbb"] == {"groups": [], "hidden": ["research"]}
+
+
+def test_a_refresh_a_save_overtook_is_not_served() -> None:
+    started = nav_menu._generation()
+    before = nav_menu._read_menus()  # read before the save commits
+    nav_menu.save_layout("owner", {"hidden": ["replay"]})
+    assert nav_menu._remember(before, read_at=started) is False
+    assert nav_menu._layout_of("owner") == {"groups": [], "hidden": ["replay"]}
+    # Control: a read that started after the save is served.
+    assert nav_menu._remember({}, read_at=nav_menu._generation()) is True
+    assert nav_menu._cache["value"] == {}
+
+
+def test_the_first_page_on_the_loop_draws_the_default_and_reads_off_it(monkeypatch) -> None:
+    get_config_store().set(NAV_MENU_KEY, {"owner": {"groups": [], "hidden": ["replay"]}}, category="ui")
+    reads: list[str] = []
+
+    def counted_read() -> dict:
+        import threading
+
+        reads.append(threading.current_thread().name)
+        return {"owner": {"groups": [], "hidden": ["replay"]}}
+
+    monkeypatch.setattr(nav_menu, "_read_menus", counted_read)
+
+    async def draw() -> Any:
+        loop_thread = __import__("threading").current_thread().name
+        first = nav_menu._layout_of("owner")
+        assert reads == []  # nothing read on the loop
+        await asyncio.sleep(0.3)
+        return first, loop_thread, nav_menu._layout_of("owner")
+
+    first, loop_thread, later = asyncio.run(draw())
+    assert first is None and later == {"groups": [], "hidden": ["replay"]}
+    assert reads and loop_thread not in reads
+
+
 def test_a_refused_layout_writes_nothing() -> None:
     nav_menu.save_layout("owner", {"hidden": ["replay"]})
     with pytest.raises(LayoutRejected):
@@ -403,6 +478,20 @@ def test_a_body_past_the_route_s_limit_is_refused_unread(client) -> None:
     big = json.dumps({"layout": {"groups": [{"id": "work", "name": "x" * nav_menu.MAX_BODY_BYTES}]}})
     answer = client.put("/api/nav-menu", content=big.encode(), headers={"content-type": "application/json"})
     assert answer.status_code == 413
+
+
+def test_the_route_holds_a_layout_to_four_kib(client) -> None:
+    # A layout of every item with five long Arabic names: under the limit.
+    whole = {"groups": [{"id": group.id, "name": "ع" * nav_menu.MAX_GROUP_NAME,
+                         "items": [item.id for item in ITEMS if item.group == group.id]} for group in GROUPS],
+             "hidden": ["replay"]}
+    body = json.dumps({"layout": whole}, ensure_ascii=False).encode()
+    assert len(body) < 2048
+    answer = client.put("/api/nav-menu", content=body, headers={"content-type": "application/json"})
+    assert answer.status_code == 200, answer.text
+    padded = json.dumps({"layout": {"hidden": ["replay"]}}) + " " * nav_menu.MAX_LAYOUT_BYTES
+    answer = client.put("/api/nav-menu", content=padded.encode(), headers={"content-type": "application/json"})
+    assert answer.status_code == 413 and answer.json()["code"] == "too_large"
 
 
 def test_a_store_that_cannot_be_written_is_said(client, monkeypatch) -> None:

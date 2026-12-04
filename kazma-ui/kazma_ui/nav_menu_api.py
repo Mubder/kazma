@@ -7,7 +7,13 @@ menu of the account the request is for (``nav_menu.menu_account``), never
 another's, and an API token below admin is refused by the middleware once
 Spaces is enforced (``auth.token_acts_for_the_owner``). Answers ``{"ok":
 true, "layout": ...}``; 400 for a layout the menu cannot hold, 403 with no
-account, 503 when the settings store cannot be written.
+account, 413 past ``nav_menu.MAX_LAYOUT_BYTES``, 503 when the settings store
+cannot be written.
+
+With Spaces off every caller is the owner's (``menu_account``), so any role
+from viewer up -- a viewer's API token too (``platform_rbac``'s
+``_OWN_ARRANGEMENT``) -- rearranges the owner's menu. Only the menu: the
+route reaches no other setting, and a single-operator install has one menu.
 """
 
 from __future__ import annotations
@@ -58,6 +64,9 @@ def create_nav_menu_router() -> APIRouter:
         if account is None:
             return JSONResponse({"ok": False, "error": "Sign in to keep your own menu.",
                                  "code": "no_account"}, status_code=403)
+        if len(await request.body()) > nav_menu.MAX_LAYOUT_BYTES:
+            return JSONResponse({"ok": False, "error": "A side menu's layout is smaller than that.",
+                                 "code": "too_large"}, status_code=413)
         try:
             body = await read_json(request)
         except InvalidJsonBody:

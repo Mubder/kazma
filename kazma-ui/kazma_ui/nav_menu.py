@@ -52,6 +52,7 @@ __all__ = [
     "ITEMS",
     "LayoutRejected",
     "MAX_BODY_BYTES",
+    "MAX_LAYOUT_BYTES",
     "MAX_GROUP_NAME",
     "NAV_MENU_KEY",
     "NavGroup",
@@ -73,10 +74,15 @@ NAV_MENU_KEY = "ui.nav_menu"
 NAV_MENU_CATEGORY = "ui"
 #: The longest group name a person may give.
 MAX_GROUP_NAME = 40
-#: The largest body ``PUT /api/nav-menu`` takes (``body_limits``): a layout
-#: of every item with five names is under 2 KiB, so the smallest limit any
-#: route has (``body_limits.OPEN_BODY_LIMIT``), not the signed-in 2 MiB.
+#: The route's limit in ``body_limits``: the smallest any route may declare
+#: (``body_limits.OPEN_BODY_LIMIT``; the middleware passes every body below
+#: it without a lookup, so a smaller declared limit would never be applied),
+#: not the signed-in 2 MiB. The route itself holds a body to
+#: :data:`MAX_LAYOUT_BYTES`.
 MAX_BODY_BYTES = 64 * 1024
+#: The largest body ``PUT /api/nav-menu`` keeps: a layout of every item with
+#: five names of 40 Arabic letters is under 2 KiB. Past it: 413.
+MAX_LAYOUT_BYTES = 4 * 1024
 #: How many accounts' arrangements one setting may hold.
 _MAX_ACCOUNTS = 10_000
 #: How long the page's copy is served before a refresh is started.
@@ -230,6 +236,81 @@ def _normalize_layout(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _repaired_layout(value: Any) -> dict[str, Any] | None:
+    """A stored layout read as far as this build can: what a strict reading
+    refuses because the build changed (a group it renamed or removed, an item
+    it now always shows, a name past today's length) is dropped, never the
+    whole layout. None for something that is no layout at all."""
+    if not isinstance(value, dict):
+        return None
+    groups_in = value.get("groups")
+    by_group: dict[str, dict[str, Any]] = {}
+    placed: set[str] = set()
+    for group in groups_in if isinstance(groups_in, list) else []:
+        if not isinstance(group, dict):
+            continue
+        group_id = group.get("id")
+        if group_id not in _GROUP_IDS or group_id in by_group:
+            continue  # a group this build does not have: its items go home
+        try:
+            items = _item_ids(group.get("items"), "A group's 'items'")
+        except LayoutRejected:
+            items = []
+        kept_items: list[str] = []
+        for entry in items:
+            if entry not in placed:
+                placed.add(entry)
+                kept_items.append(entry)
+        try:
+            name = _group_name(group.get("name"))
+        except LayoutRejected:
+            name = None
+        by_group[group_id] = {"id": group_id, "name": name, "items": kept_items}
+    try:
+        hidden = _item_ids(value.get("hidden"), "'hidden'")
+    except LayoutRejected:
+        hidden = []
+    return {
+        "groups": [by_group[group.id] for group in GROUPS if group.id in by_group],
+        "hidden": sorted({entry for entry in hidden if not _BY_ID[entry].always_shown}),
+    }
+
+
+def _stored_layout(value: Any) -> dict[str, Any] | None:
+    """A layout as it was kept: the strict reading, or, when a later build
+    no longer holds all of it, what :func:`_repaired_layout` keeps."""
+    try:
+        return _normalize_layout(value)
+    except LayoutRejected as exc:
+        logger.warning("[nav_menu] a kept side menu no longer fits this build (%s); keeping the rest of it",
+                       exc)
+        return _repaired_layout(value)
+
+
+def _stored_menus(value: Any) -> dict[str, dict[str, Any]]:
+    """The setting as it was kept, account by account: one account's layout
+    this build cannot read is repaired or skipped, never the others'."""
+    from kazma_core.spaces.scope import valid_account_id
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        logger.warning("[nav_menu] the kept side menus are not a map of accounts; every menu is the default")
+        return {}
+    menus: dict[str, dict[str, Any]] = {}
+    skipped = 0
+    for account, layout in value.items():
+        kept = _stored_layout(layout) if valid_account_id(account) else None
+        if kept is not None:
+            menus[account] = kept
+        elif layout is not None:
+            skipped += 1
+    if skipped:
+        logger.warning("[nav_menu] %d kept side menu(s) could not be read; those accounts see the default",
+                       skipped)
+    return menus
+
+
 def normalize_menus(value: Any) -> dict[str, dict[str, Any]]:
     """The setting's value: ``{account id: layout}``. The check
     ``settings_validation`` applies to every way the setting is written."""
@@ -260,12 +341,7 @@ def arranged(layout: dict[str, Any] | None, shown: Callable[[NavItem], bool]) ->
     the layout's order (an item the layout does not place at the end of its
     default group). Items *shown* refuses are left out; each kept item is
     ``{"item": NavItem, "hidden": bool}``. No I/O."""
-    try:
-        kept = _normalize_layout(layout)
-    except LayoutRejected:
-        logger.warning("[nav_menu] a stored side menu could not be read; drawing the default")
-        kept = None
-    kept = kept or {"groups": [], "hidden": []}
+    kept = _stored_layout(layout) or {"groups": [], "hidden": []}
     named = {group["id"]: group for group in kept["groups"]}
     order: dict[str, list[str]] = {group.id: list(named.get(group.id, {}).get("items") or [])
                                    for group in GROUPS}
@@ -345,7 +421,9 @@ def page_menu() -> list[dict[str, Any]]:
 #: The page's copy: the arrangements, when they were read, and from which
 #: settings store (a copy read from another store -- a test's, a restored
 #: one -- is not served).
-_cache: dict[str, Any] = {"value": None, "at": 0.0, "refreshing": False, "store": None}
+#: ``generation`` counts saves: a read that started before a save and ends
+#: after it is dropped, never served over what the save kept.
+_cache: dict[str, Any] = {"value": None, "at": 0.0, "refreshing": False, "store": None, "generation": 0}
 _cache_lock = threading.Lock()
 
 
@@ -353,11 +431,7 @@ def _read_menus() -> dict[str, dict[str, Any]]:
     """Every account's arrangement, from the settings store. Blocking."""
     from kazma_core.config_store import get_config_store
 
-    try:
-        return normalize_menus(get_config_store().get(NAV_MENU_KEY))
-    except LayoutRejected:
-        logger.warning("[nav_menu] the stored side menus could not be read; every menu is the default")
-        return {}
+    return _stored_menus(get_config_store().get(NAV_MENU_KEY))
 
 
 def _store_now() -> int | None:
@@ -368,16 +442,31 @@ def _store_now() -> int | None:
     return id(store) if store is not None else None
 
 
-def _remember(menus: dict[str, dict[str, Any]], store: int | None = None) -> None:
+def _generation() -> int:
     with _cache_lock:
+        return int(_cache["generation"])
+
+
+def _remember(menus: dict[str, dict[str, Any]], store: int | None = None, *,
+              read_at: int | None = None, saved: bool = False) -> bool:
+    """Serve *menus* from now on. A read (*read_at*: the generation when it
+    started) a save overtook is dropped: False. A save (*saved*) moves the
+    generation on."""
+    with _cache_lock:
+        if read_at is not None and read_at != _cache["generation"]:
+            return False
+        if saved:
+            _cache["generation"] += 1
         _cache.update(value=menus, at=time.monotonic(), store=store if store is not None else _store_now())
+        return True
 
 
 def _arrangements_now() -> dict[str, dict[str, Any]]:
-    """Every account's arrangement for a page being drawn, never re-read on
-    the event loop: a copy a worker thread refreshes every 15s, updated at
-    once by a save. Only the first page of a process reads it inline (the
-    pattern of ``app._appearance_now``)."""
+    """Every account's arrangement for a page being drawn, never read on the
+    event loop: a copy a worker thread refreshes every 15s, updated at once
+    by a save. With no copy yet for this store (the first page of a process,
+    a store that changed) the page is drawn with the default menu while the
+    copy is read."""
     now = time.monotonic()
     value = _cache["value"]
     if value is not None and _cache["store"] != _store_now():
@@ -387,28 +476,25 @@ def _arrangements_now() -> dict[str, dict[str, Any]]:
     try:
         asyncio.get_running_loop()
     except RuntimeError:  # drawn in a worker thread: read it here
-        value = _read_menus()
-        _remember(value)
-        return value
-    if value is None:  # the first page of this process
-        value = _read_menus()
-        _remember(value)
-        return value
+        started = _generation()
+        read = _read_menus()
+        _remember(read, read_at=started)
+        return read
     if not _cache["refreshing"]:
         _cache["refreshing"] = True
-
         store = _store_now()
+        started = _generation()
 
         async def _refresh() -> None:
             try:
-                _remember(await asyncio.to_thread(_read_menus), store)
+                _remember(await asyncio.to_thread(_read_menus), store, read_at=started)
             finally:
                 _cache["refreshing"] = False
 
         from kazma_core.background import spawn_background
 
         spawn_background(_refresh(), name="nav-menu-refresh")
-    return value
+    return value if value is not None else {}
 
 
 def _layout_of(account: str | None) -> dict[str, Any] | None:
@@ -431,11 +517,10 @@ def save_layout(account: str, layout: Any) -> dict[str, Any] | None:
     written: dict[str, Any] = {}
 
     def change(current: Any) -> dict[str, dict[str, Any]]:
-        try:
-            menus = normalize_menus(current)
-        except LayoutRejected:
-            logger.warning("[nav_menu] the stored side menus could not be read; keeping only this one")
-            menus = {}
+        # Every other account's layout is carried over as this build reads
+        # it: one that no longer fits is repaired, never the reason the
+        # others are lost.
+        menus = _stored_menus(current)
         if kept is None:
             menus.pop(account, None)
         else:
@@ -445,6 +530,6 @@ def save_layout(account: str, layout: Any) -> dict[str, Any] | None:
         return value
 
     get_config_store().atomic_update(NAV_MENU_KEY, change, category=NAV_MENU_CATEGORY)
-    _remember(written.get("menus") or {})
+    _remember(written.get("menus") or {}, saved=True)
     return kept
 
