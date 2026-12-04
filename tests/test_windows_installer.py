@@ -55,6 +55,45 @@ def test_the_installer_tree_is_the_archive_and_its_marker(tmp_path):
     assert set(marker["files"]) == {"pyproject.toml", "setup.cmd", "kazma-cli/kazma_cli/x.py"} == set(files)
 
 
+def _iscc_args_for_a_relative_out(tmp_path, monkeypatch) -> tuple[list[str], str]:
+    """Run build() as the release does (`--out installer`, relative to the
+    working folder) with ISCC stood in; returns its arguments and its cwd."""
+    archive = _archive(tmp_path, "1.2.3", {"setup.cmd": "@echo off\n"})
+    seen: dict = {}
+
+    def fake_run(args, **kwargs):
+        seen["args"], seen["cwd"] = list(args), kwargs.get("cwd")
+        (tmp_path / "installer" / "kazma-1.2.3-windows-setup.exe").write_bytes(b"MZ")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(build.subprocess, "run", fake_run)
+    build.build(archive, Path("installer"), Path("ISCC.exe"))
+    return seen["args"], seen["cwd"]
+
+
+def test_iscc_gets_an_absolute_source_folder_from_a_relative_out(tmp_path, monkeypatch):
+    """ISCC runs from scripts/windows_installer and reads a relative SourceDir
+    from there: the 0.22.0 release (`--out installer`) failed on a LICENSE
+    under scripts/windows_installer/installer/ (2026-12-04)."""
+    args, cwd = _iscc_args_for_a_relative_out(tmp_path, monkeypatch)
+    source = next(a for a in args if a.startswith("/DSourceDir="))[len("/DSourceDir="):]
+    out = next(a for a in args if a.startswith("/DOutputDir="))[len("/DOutputDir="):]
+    assert Path(cwd) == build.HERE
+    assert Path(source).is_absolute() and Path(out).is_absolute()
+    assert Path(source) == (tmp_path / "installer" / "_installer" / "kazma-1.2.3").resolve()
+
+
+def test_the_check_sees_a_relative_source_folder(tmp_path, monkeypatch):
+    """Negative control: the call as 0.22.0's first run made it fails the check."""
+    archive = _archive(tmp_path, "1.2.3", {"setup.cmd": "@echo off\n"})
+    monkeypatch.chdir(tmp_path)
+    staging = Path("installer") / "_installer"
+    build.lay_out(archive, staging)
+    relative = staging / "kazma-1.2.3"
+    assert not relative.is_absolute()
+    assert not (build.HERE / relative / "setup.cmd").is_file(), "read from ISCC's folder, it is not there"
+
+
 def test_an_archive_the_updater_refuses_is_never_built_into_an_installer(tmp_path):
     archive = tmp_path / "kazma-1.2.3.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:

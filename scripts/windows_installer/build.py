@@ -109,7 +109,11 @@ def build(archive: Path, out: Path, iscc: Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     staging = out / "_installer"
     version, files = lay_out(archive, staging)
-    tree = staging / f"kazma-{version}"
+    # Absolute: ISCC runs from this folder (cwd=HERE) and reads a relative
+    # SourceDir from here, not from the caller's folder. The release passes
+    # `--out installer`, and 0.22.0's first run looked for its LICENSE under
+    # scripts/windows_installer/installer/ (2026-12-04).
+    tree = (staging / f"kazma-{version}").resolve()
     subprocess.run([str(iscc), f"/DAppVersion={version}", f"/DSourceDir={tree}", f"/DOutputDir={out.resolve()}",
                     "/Q", str(HERE / "kazma.iss")], check=True, cwd=str(HERE), stdin=subprocess.DEVNULL,
                    timeout=1800)
