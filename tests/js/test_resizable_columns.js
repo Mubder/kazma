@@ -55,7 +55,7 @@ function makeStorage(init) {
  * A fake page: one layout box of `layoutWidth` holding a column panel of
  * `panelWidth` and its handle, in direction `dir`.
  */
-function makePage({ storage, dir = "ltr", id = "ide-tree", layoutWidth = 1200, panelWidth = 260 } = {}) {
+function makePage({ storage, dir = "ltr", id = "ide-tree", layoutWidth = 1200, panelWidth = 260, panelClass = "", innerWidth = 1400 } = {}) {
   const listeners = {};
   const styles = {};
   const head = { children: [], appendChild(el) { this.children.push(el); } };
@@ -65,7 +65,7 @@ function makePage({ storage, dir = "ltr", id = "ide-tree", layoutWidth = 1200, p
   };
   const panel = {
     parentElement: layout,
-    classList: { contains() { return false; } },
+    classList: { contains(c) { return c === panelClass; } },
     hasAttribute(a) { return a === "data-col-panel"; },
     getBoundingClientRect() { return { width: panelWidth }; },
   };
@@ -99,7 +99,7 @@ function makePage({ storage, dir = "ltr", id = "ide-tree", layoutWidth = 1200, p
   const window = {
     document,
     localStorage: storage,
-    innerWidth: 1400,
+    innerWidth,
     getComputedStyle() { return { direction: dir }; },
     addEventListener() {},
     setTimeout(fn) { fn(); },
@@ -308,6 +308,34 @@ for (const [dir, dx, expect] of [["ltr", 40, 300], ["rtl", 40, 220], ["rtl", -40
   ok("a second finger lifting keeps the drag going", storage.getItem("kazma.col.ide-tree") === null);
   fire(page, "pointerup", { pointerId: 1 });
   ok("the dragging pointer's release keeps the width", storage.getItem("kazma.col.ide-tree") === "300", storage.getItem("kazma.col.ide-tree"));
+}
+
+// ---- the side menu's room is the window, not its parent ----------------------
+{
+  // The fixed menu's parent box is no measure of the room beside it.
+  const max = C["shell-sidebar"].max;
+  const storage = makeStorage({ "kazma.col.shell-sidebar": String(max) });
+  const wide = makePage({ storage, id: "shell-sidebar", panelClass: "sidebar", layoutWidth: 300, innerWidth: 1600 });
+  boot(wide);
+  ok("the side menu keeps its stored width in a wide window",
+    wide.styles["kazma-column-widths"].textContent.indexOf(`--col-shell-sidebar:${max}px`) >= 0,
+    wide.styles["kazma-column-widths"].textContent);
+  const narrow = makePage({ storage, id: "shell-sidebar", panelClass: "sidebar", layoutWidth: 300, innerWidth: 900 });
+  boot(narrow);
+  const fitted = 900 - C["shell-sidebar"].mainMin;
+  ok("a narrow window leaves the page its room beside the menu",
+    narrow.styles["kazma-column-widths"].textContent.indexOf(`--col-shell-sidebar:${fitted}px`) >= 0,
+    narrow.styles["kazma-column-widths"].textContent);
+}
+{
+  const byParent = SRC.replace("if (panel.classList.contains('sidebar')) return root.innerWidth || 0;", "");
+  ok("control: the window rule was found in the source", byParent !== SRC);
+  const storage = makeStorage({ "kazma.col.shell-sidebar": String(C["shell-sidebar"].max) });
+  const page = makePage({ storage, id: "shell-sidebar", panelClass: "sidebar", layoutWidth: 300, innerWidth: 1600 });
+  boot(page, byParent);
+  ok("control: measured by its parent the menu is squeezed to its min",
+    page.styles["kazma-column-widths"].textContent.indexOf(`--col-shell-sidebar:${C["shell-sidebar"].min}px`) >= 0,
+    page.styles["kazma-column-widths"].textContent);
 }
 
 // ---- negative controls -----------------------------------------------------

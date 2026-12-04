@@ -3,7 +3,8 @@
    Requires Alpine.js x-data from base.html.
    ─────────────────────────────────────────── #}
 
-<aside class="sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
+{% from "components/col_resizer.html" import col_resizer with context %}
+<aside class="sidebar" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
     {# Header / Logo #}
     <div class="sidebar-header">
         <a href="/chat" class="logo" style="text-decoration:none">
@@ -192,4 +193,7 @@
             </div>
         </div>
     </div>
+    {# The menu's width: a handle on its inner edge (resizable_columns.js);
+       the folded menu has none. #}
+    {{ col_resizer('shell-sidebar') }}
 </aside>

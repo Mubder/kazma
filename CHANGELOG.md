@@ -39,6 +39,14 @@
   mouse-only resizer is gone. `tests/test_resizable_columns_gate.py` finds
   every side-by-side layout in the templates and fails if one has no
   divider.
+- The shell has dividers too: the side menu (expanded; folded it keeps its
+  icon width and has no divider, and the page beside it follows the
+  width), the chat page's session list, Settings' section list and
+  Settings -> Providers' list beside the open provider. On a phone the
+  menu and session drawers keep their own widths. The gate now reads a
+  template with its `{% include %}` files in place (Settings' list is a
+  component) and skips Jinja comments.
+
 ## Problem reports reach the developer, and Kazma says where they went (2026-12-04)
 
 - A report sent from the web's `?` said "Sent" and reached no one's email:

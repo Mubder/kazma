@@ -226,7 +226,7 @@
 
   /* Layout (the reference: a 270px sidebar, a 72px header; a phone keeps
      a 56px header, set in the 768px block) */
-  --sidebar-width: 270px;
+  --sidebar-width: var(--col-shell-sidebar, 270px);  /* the reader's width (resizable_columns.js) */
   --sidebar-collapsed: 64px;
   --header-height: calc(72px + env(safe-area-inset-top, 0px));
 
@@ -473,6 +473,18 @@ button { cursor: pointer; font-family: inherit; }
 .sidebar.collapsed {
   width: var(--sidebar-collapsed);
 }
+/* The side menu's handle: on its inner edge, over its hairline. The folded
+   menu is icons only and keeps its fixed width: no handle. */
+.sidebar > .col-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 6px;
+}
+.sidebar.collapsed > .col-resizer { display: none; }
+/* A drag moves the menu and the page with the pointer, not after it. */
+html.col-resizing .sidebar,
+html.col-resizing .main-content { transition: none; }
 .sidebar-header {
   display: flex;
   align-items: center;
@@ -2098,11 +2110,13 @@ button { cursor: pointer; font-family: inherit; }
 .col-resizer.is-dragging::after { background: var(--accent); }
 .col-resizer:focus-visible::after { background: var(--accent); width: 4px; margin-inline-start: -2px; }
 .col-resizer:focus-visible { box-shadow: 0 0 0 2px var(--accent-subtle); border-radius: 2px; }
-/* An edge handle: no track of its own, only its hit area across the
-   column's edge (the chat's session list, the side menu). */
+/* An edge handle in a flex row (the chat's session list): no track of its
+   own. Its 6px box straddles the column's edge (3px over each side), so it
+   takes no room and is still a box to grab and to focus. */
 .col-resizer.col-resizer-edge {
-  flex: 0 0 0;
-  width: 0;
+  flex: 0 0 6px;
+  width: 6px;
+  margin-inline: -3px;
 }
 /* While a column is dragged nothing else is selected and the cursor holds. */
 html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-select: none !important; }
@@ -2204,11 +2218,14 @@ tbody tr:last-child td {
    (.settings-nav-picker). Logical properties only: it mirrors in Arabic. */
 .settings-shell {
   display: grid;
-  grid-template-columns: minmax(200px, 228px) minmax(0, 1fr);
-  column-gap: var(--sp-6);
+  /* The list at the reader's width (resizable_columns.js), the handle in
+     the gap's place, the content after it. */
+  grid-template-columns: var(--col-settings-nav, minmax(200px, 228px)) var(--sp-6) minmax(0, 1fr);
+  column-gap: 0;
   align-items: start;
 }
-.settings-content { grid-column: 2; min-width: 0; }
+.settings-content { grid-column: 3; min-width: 0; }
+.settings-shell > .col-resizer { grid-column: 2; grid-row: 1; justify-self: center; width: 8px; }
 .settings-nav {
   grid-column: 1;
   grid-row: 1;
@@ -2297,6 +2314,7 @@ tbody tr:last-child td {
    the same groups as rows of pills above the content. */
 @media (max-width: 1359px) {
   .settings-shell { display: block; }
+  .settings-shell > .col-resizer { display: none; }
   .settings-nav {
     position: static;
     flex-direction: row;
@@ -2639,7 +2657,8 @@ tbody tr:last-child td {
   /* The session list is chrome, like the main menu: the page's colour, and
      a hairline on the edge facing the chat (the menu side already has the
      menu's own). It was the card colour, a lighter column in the page. */
-  width: 240px;
+  width: var(--col-chat-sessions, 240px);
+  flex: 0 0 auto;
   background: var(--surface-chrome);
   border-inline-end: 1px solid var(--card-hairline);
   padding: var(--sp-3);
@@ -2649,6 +2668,8 @@ tbody tr:last-child td {
   position: relative;
   z-index: 35; /* Elevate above chat-main frame */
 }
+/* The session list's width handle sits on its edge, above the list. */
+.chat-container > .col-resizer { z-index: 36; }
 .session-list {
   flex: 1;
   overflow-y: auto;
@@ -4496,18 +4517,26 @@ details.kazma-working > summary {
 
 .pc-grid {
   display: grid;
-  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.35fr);
-  gap: var(--sp-3);
+  /* The list at the reader's width (resizable_columns.js), the handle in
+     the gap's place, the details after it. */
+  grid-template-columns: var(--col-settings-providers, minmax(300px, 1fr)) var(--sp-3) minmax(360px, 1.35fr);
+  gap: var(--sp-3) 0;
   align-items: start;
 }
-@media (max-width: 900px) { .pc-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+  .pc-grid { grid-template-columns: 1fr; }
+  .pc-grid > .col-resizer { display: none; }
+}
 /* The two columns need about 700px of their own, and the window's width
    does not say whether they have it: with the sidebar open a 918px window
    left the panel ~680px and clipped the detail pane on one side, in both
    directions (2026-09-28). Collapse on the width the panel actually has;
    the media query above stays for browsers without container queries. */
 .pc-scope { container-type: inline-size; }
-@container (max-width: 760px) { .pc-grid { grid-template-columns: 1fr; } }
+@container (max-width: 760px) {
+  .pc-grid { grid-template-columns: 1fr; }
+  .pc-grid > .col-resizer { display: none; }
+}
 
 .pc-panel {
   overflow: hidden;
@@ -5943,6 +5972,8 @@ details.kazma-working > summary {
   /* Stacked columns: no handle, and no stored width applies. */
   .col-split { grid-template-columns: minmax(0, 1fr) !important; }
   .col-resizer { display: none !important; }
+  /* The menu drawer keeps its own width; a stored one is the desktop's. */
+  :root { --sidebar-width: 270px; }
 
   /* ── Padding reductions ──
      Use longhand, NOT the `padding` shorthand — Tier 2 (≤768px) sets

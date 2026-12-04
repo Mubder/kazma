@@ -13,7 +13,12 @@ and, in both languages:
 - double-clicks to reset it to the layout's own width;
 - at a phone's width hides the handle and stacks the columns, with a stored
   width present;
-- drags the IDE's AI chat column, which sits at the END of its row.
+- drags the IDE's AI chat column, which sits at the END of its row;
+- drags the side menu (the page beside it follows; folded, the menu has no
+  handle and its icon width), the chat page's session list, Settings'
+  section list and Settings -> Providers' list, each named in its language;
+- at a phone's width the menu and session drawers keep their own widths
+  with stored widths present.
 
 The control: the same drag with the module's RTL flip removed widens the
 wrong way in Arabic (so the Arabic check can fail).
@@ -197,5 +202,142 @@ def test_control_without_the_rtl_flip_arabic_drags_the_wrong_way() -> None:
             start = _width(pg, DOCS_PANEL)
             _drag(pg, DOCS, -90)
             assert _width(pg, DOCS_PANEL) < start, "control: the broken module still widened it"
+        finally:
+            browser.close()
+
+
+SHELL_NAMES = {
+    "shell-sidebar": {"en": "Side menu width", "ar": "\u0639\u0631\u0636 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062c\u0627\u0646\u0628\u064a\u0629"},
+    "chat-sessions": {"en": "Chat list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0627\u062a"},
+    "settings-nav": {"en": "Settings list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a"},
+    "settings-providers": {"en": "Provider list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u0632\u0648\u0651\u062f\u064a\u0646"},
+}
+
+
+def _handle(cid: str) -> str:
+    return f'.col-resizer[data-col="{cid}"]'
+
+
+def _panel(cid: str) -> str:
+    return f'[data-col-panel="{cid}"]'
+
+
+def _drag_widens(pg, cid: str, rtl: bool, by: int = 70) -> tuple[float, float]:
+    """Drag a start-side column's handle away from it; its width before and after."""
+    pg.locator(_handle(cid)).wait_for(state="visible", timeout=20000)
+    pg.wait_for_function("(s) => !!document.querySelector(s).getAttribute('aria-valuenow')",
+                         arg=_handle(cid), timeout=10000)
+    start = _width(pg, _panel(cid))
+    _drag(pg, _handle(cid), -by if rtl else by)
+    after = _width(pg, _panel(cid))
+    assert abs(after - (start + by)) <= 4, (cid, start, after)
+    stored = pg.evaluate("(k) => localStorage.getItem(k)", f"kazma.col.{cid}")
+    assert stored == str(round(after)), (cid, stored, after)
+    return start, after
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    rtl = lang == "ar"
+    with unified_turn_server() as h, sync_playwright() as p:
+        browser, pg, errors = _open(p, h, lang, viewport={"width": 1500, "height": 900})
+        try:
+            # Reached by the sidebar: away and back to the chat.
+            _soft_nav(pg, "/documents")
+            _soft_nav(pg, "/chat")
+            for cid in ("shell-sidebar", "chat-sessions"):
+                assert pg.locator(_handle(cid)).get_attribute("aria-label") == SHELL_NAMES[cid][lang]
+                assert pg.locator(_handle(cid)).get_attribute("role") == "separator"
+
+            # The side menu: the page beside it moves with it.
+            _start, menu = _drag_widens(pg, "shell-sidebar", rtl, 80)
+            edge = pg.evaluate(
+                "(rtl) => { const r = document.querySelector('.main-content').getBoundingClientRect();"
+                " return rtl ? innerWidth - r.right : r.left; }", rtl)
+            assert abs(edge - menu) <= 2, (edge, menu)
+
+            # Folded, the menu is icons only: no handle, its own width.
+            pg.locator(".sidebar .sidebar-toggle").click()
+            pg.wait_for_function("() => document.querySelector('.sidebar').classList.contains('collapsed')")
+            pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().width < 100",
+                                 timeout=5000)
+            assert not pg.locator(_handle("shell-sidebar")).is_visible()
+            pg.locator(".sidebar .sidebar-toggle").click()
+            pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
+                                 ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
+
+            # The chat page's session list.
+            _drag_widens(pg, "chat-sessions", rtl, 70)
+            sessions = _width(pg, _panel("chat-sessions"))
+
+            # A reload keeps both.
+            pg.reload(wait_until="domcontentloaded")
+            pg.locator(_panel("chat-sessions")).wait_for(state="visible", timeout=20000)
+            assert abs(_width(pg, ".sidebar") - menu) <= 1
+            assert abs(_width(pg, _panel("chat-sessions")) - sessions) <= 1
+
+            # Keys on the menu: Home is its minimum (the menu eases there).
+            pg.locator(_handle("shell-sidebar")).focus()
+            pg.keyboard.press("Home")
+            assert pg.locator(_handle("shell-sidebar")).get_attribute("aria-valuenow") == "200"
+            pg.wait_for_function("() => Math.abs(document.querySelector('.sidebar')"
+                                 ".getBoundingClientRect().width - 200) <= 1", timeout=5000)
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_settings_list_and_providers_resize(lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    rtl = lang == "ar"
+    with unified_turn_server() as h, sync_playwright() as p:
+        browser, pg, errors = _open(p, h, lang, viewport={"width": 1700, "height": 900})
+        try:
+            _soft_nav(pg, "/settings")
+            assert pg.locator(_handle("settings-nav")).get_attribute("aria-label") == SHELL_NAMES["settings-nav"][lang]
+            _drag_widens(pg, "settings-nav", rtl, 60)
+
+            pg.locator("#settings-tab-providers_connectors").click()
+            pg.locator("#hub-subtab-providers").click()
+            assert (pg.locator(_handle("settings-providers")).get_attribute("aria-label")
+                    == SHELL_NAMES["settings-providers"][lang])
+            _drag_widens(pg, "settings-providers", rtl, 60)
+            # Double click: the layout's own width again.
+            pg.locator(_handle("settings-providers")).dblclick()
+            assert pg.evaluate("() => localStorage.getItem('kazma.col.settings-providers')") is None
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_phone_keeps_the_drawers_own_widths(lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with unified_turn_server() as h, sync_playwright() as p:
+        browser, pg, errors = _open(p, h, lang, viewport={"width": 390, "height": 844})
+        try:
+            pg.evaluate("() => { localStorage.setItem('kazma.col.shell-sidebar', '450');"
+                        " localStorage.setItem('kazma.col.chat-sessions', '420'); }")
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
+            # The stored widths stay (they are the desktop's); the drawers ignore them.
+            assert pg.evaluate("() => localStorage.getItem('kazma.col.shell-sidebar')") == "450"
+            assert pg.evaluate("() => localStorage.getItem('kazma.col.chat-sessions')") == "420"
+            stored = (_width(pg, ".sidebar"), _width(pg, ".chat-sidebar"))
+            for cid in ("shell-sidebar", "chat-sessions"):
+                assert not pg.locator(_handle(cid)).is_visible(), cid
+            # The drawers' own widths: the same page with nothing stored.
+            pg.evaluate("() => localStorage.clear()")
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
+            own = (_width(pg, ".sidebar"), _width(pg, ".chat-sidebar"))
+            assert all(abs(x - y) <= 1 for x, y in zip(stored, own)), (stored, own)
+            assert own[0] < 450 and own[1] < 420, own
+            assert errors == [], errors
         finally:
             browser.close()

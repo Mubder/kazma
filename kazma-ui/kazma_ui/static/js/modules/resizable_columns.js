@@ -53,6 +53,14 @@
    * and its stacked CSS does not read the variable.
    */
   var COLUMNS = {
+    // The side menu (expanded; the folded menu keeps its icon width) and the
+    // chat page's session list: the shell's own columns.
+    'shell-sidebar': { cssVar: '--col-shell-sidebar', min: 200, max: 480, side: 'start', mainMin: 640 },
+    'chat-sessions': { cssVar: '--col-chat-sessions', min: 180, max: 480, side: 'start', mainMin: 420 },
+    // Settings: the section list beside the page, and Providers' list beside
+    // the open provider (its handle track, 12px, is inside mainMin).
+    'settings-nav': { cssVar: '--col-settings-nav', min: 180, max: 420, side: 'start', mainMin: 600 },
+    'settings-providers': { cssVar: '--col-settings-providers', min: 280, max: 900, side: 'start', mainMin: 380 },
     'ide-tree': { cssVar: '--col-ide-tree', min: 160, max: 520, side: 'start', mainMin: 320 },
     'ide-chat': { cssVar: '--col-ide-chat', min: 250, max: 700, side: 'end', mainMin: 320 },
     'documents-list': { cssVar: '--col-documents-list', min: 260, max: 760, side: 'start', mainMin: 300 },

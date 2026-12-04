@@ -59,7 +59,7 @@
 <button type="button" class="settings-tab tab" role="tab" id="settings-tab-{{ id }}" data-settings-tab="{{ id }}" :aria-selected="tab === '{{ id }}' ? 'true' : 'false'" :class="{ active: tab === '{{ id }}' }" @click="onTabChange('{{ id }}')"><svg class="settings-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{{ icons[id] | safe }}</svg><span class="settings-tab-label">{{ t('settings.tab_' ~ id) }}</span></button>
 {%- endmacro -%}
 
-<nav class="settings-nav" aria-label="{{ t('settings.title') }}">
+<nav class="settings-nav" data-col-panel="settings-nav" aria-label="{{ t('settings.title') }}">
   {%- for s in sections %}
   <div class="settings-area" data-area="{{ s.area }}">
     <span class="settings-area-label" id="{{ s.label_id }}">{{ t(s.label) }}</span>
@@ -86,6 +86,10 @@
   </div>
   {%- endif %}
 </nav>
+{#- The list's width: a handle in the gap between it and the page
+    (resizable_columns.js); where the list stands above the page, none. -#}
+{% from "components/col_resizer.html" import col_resizer with context %}
+{{ col_resizer('settings-nav') }}
 
 {#- A phone: one picker, the same groups and words. -#}
 <div class="settings-nav-picker">

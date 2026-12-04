@@ -16,8 +16,9 @@ now starts under Agents & tools
 ([Your own side menu](#your-own-side-menu)).
 
 **New in 2026-12-04: resizable columns.** You can drag the divider
-between two columns to resize them. This works on the IDE, Documents,
-X Studio, Swarm and Agents. You can also focus the divider and use the
+between two columns to resize them. This works on the side menu, the
+chat page's session list, Settings (the section list and the provider
+list), the IDE, Documents, X Studio, Swarm and Agents. You can also focus the divider and use the
 arrow keys or Home/End, and a double click or Enter resets it. Each browser
 keeps its own widths. On a phone the columns stack and the dividers are
 hidden.
