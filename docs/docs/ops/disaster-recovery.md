@@ -65,7 +65,8 @@ Each cycle produces a *staging generation* under
 separately to `kazma-data/backups/pg/` with `pg_dump -Fc`.
 
 That generation is then snapshotted into **two independent restic
-repositories**, and a third when a backup folder is chosen:
+repositories**, and one more each for a backup folder and the encrypted cloud
+copy when they are on:
 
 | Repository | Location | Credential |
 |---|---|---|
@@ -73,6 +74,7 @@ repositories**, and a third when a backup folder is chosen:
 | Offsite (recommended) | `s3:https://<account>.r2.cloudflarestorage.com/<bucket>` (or B2) | append-only host key (`PutObject`/`GetObject`/`ListBucket` + `DeleteObject` on `locks/*` only) |
 | Offsite (legacy) | `rclone:<remote>/restic` | rclone OAuth — **do not use Google Drive / a service account**. Service accounts have no Drive quota; `rclone:` write probes can look healthy while every upload 403s. |
 | Backup folder (optional) | `<folder>/kazma-restic` on another drive, a USB disk or a network share (Settings → Backup → A copy on another drive) | the same passphrase as the local repository. Restore with `python -m kazma_core.backup.restore --repo <folder>/kazma-restic --target <empty folder>`. A folder that is not there is said once and again when it is back; old copies go by its own count |
+| Encrypted cloud copy (optional, recommended) | `s3:<endpoint>/<bucket>/kazma-restic` in the bucket of the S3 / Backblaze B2 card (Cloudflare R2, B2, S3, MinIO) — Settings → Backup → **Encrypted cloud copy** | the card's key and secret (the secret from the vault, handed to each restic run alone) and the same passphrase. The Postgres WAL archive and its base backups go here too, encrypted, instead of to the provider unencrypted. Old copies go by **Keep cloud copies**. Restore with `--repo cloud` (below) |
 
 An rclone destination must name an existing configured remote, such as
 `backup:restic`. For a restic repository use `rclone:backup:restic`.
@@ -91,11 +93,23 @@ path must not fail when a connector token is revoked. Drive+rclone did
 exactly that on 2026-08-27, and 29 consecutive backups went local-only
 without anyone noticing.
 
-**Operator still to do (not code):** create the R2/B2 bucket and the
-append-only host key, set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`,
-point `backups.restic.remote` at `s3:…`, `restic init`, then run
-`python -m kazma_core.backup.restore_drill` against a restored generation
-before retiring Drive. Escrow the restic passphrase off this host.
+**The encrypted cloud copy is set up on the Backup page** (since
+2026-12-05): fill in the S3 / Backblaze B2 card (endpoint, bucket, key and
+secret) and save it, then under **Encrypted cloud copy** switch on "Copy
+every backup to the cloud, encrypted" and Save. **Test the cloud copy**
+checks restic, the passphrase, the bucket and its key, writes and removes a
+probe under `kazma-restic/locks/`, and opens the repository (the first
+backup makes it). **Back Up Now** makes the first copy; **Prove a restore**
+restores the newest backup from the bucket into a scratch folder and checks
+it (`python -m kazma_core.backup.restore_drill --cloud` runs the same). When
+both pass, turn off **Send an unencrypted copy (a zip) after each backup**
+under Offsite Backup: nothing then leaves this machine unencrypted, which is
+what Spaces asks before a second person is let in. Zips already sent stay in
+the bucket's `kazma-backups` folder until you delete them there. Escrow the
+restic passphrase **and** the bucket's key and secret off this host: a new
+machine needs all three. (The older way still works: `backups.restic.remote`
+pointing at `s3:…` with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the
+server's environment.)
 
 **Why restic rather than the zip archives** this runbook used to describe:
 deduplication, encryption, and a restore that upstream tests harder than we
@@ -188,6 +202,7 @@ consequence:
 | the dump restored into a scratch database, checked, dropped | a dump that reads back but does not restore: a schema that will not recreate, rows that will not load, Kazma's tables missing, an empty `kazma_settings`. On by default with Postgres — see below |
 | `restic check --read-data-subset=5%` | bit rot inside the repository's packs |
 | a `HEAD` read-back of the offsite object, comparing stored size to uploaded size | a truncated upload. A short object and a complete one look identical from the sending side, which returns 200 for both |
+| the encrypted cloud copy's newest backup restored from the bucket into a scratch folder and checked as the daily pass checks one here (`cloud:` checks), its Postgres dump listed, the WAL archive's copy present, and the newest backup here in it | a cloud copy that uploads and never restores, or that stopped receiving new backups. Also on the page (**Prove a restore**) and with `restore_drill --cloud` |
 
 **The restore rehearsal** (`kazma_core.backup.restore_rehearsal`) is the only
 backup check that writes to the database server. It is **on by default**
@@ -255,7 +270,20 @@ python -m kazma_core.backup.restore --target D:\fresh-kazma
 ```
 
 Add `--generation <epoch>` to pick a specific point, or `--repo <path>` to
-restore from the offsite repository when the machine is gone.
+restore from the offsite repository when the machine is gone. `--repo cloud`
+(or `folder`, `remote`) names this install's own while its settings are
+there. From the encrypted cloud copy on a new machine, set the bucket's key
+in that shell first and give the address:
+
+```powershell
+$env:AWS_ACCESS_KEY_ID = '<the key>'; $env:AWS_SECRET_ACCESS_KEY = '<the secret>'; $env:AWS_DEFAULT_REGION = 'auto'
+python -m kazma_core.backup.restore --repo s3:https://<account>.r2.cloudflarestorage.com/<bucket>/kazma-restic --target D:\fresh-kazma
+```
+
+The database's WAL archive is in the same repository (snapshots tagged
+`pgwal`): restore the newest one into empty folders, put its archive and base
+backup folders where setup records them, then `kazma restore postgres --to
+TIME --into DIR` as below.
 
 The target must be **empty** — a restore over an existing tree interleaves
 two states into one that looks plausible and is neither.

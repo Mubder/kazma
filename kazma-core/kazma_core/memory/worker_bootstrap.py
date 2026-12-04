@@ -2065,11 +2065,14 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
             # fails with "repository is already locked" while the schedule
             # keeps reporting success -- silent, and worse than any disk leak.
             await asyncio.to_thread(unlock_stale, repo, password)
-            if name == "folder":
+            if name in ("folder", "cloud"):
                 # The folder the owner chose keeps its own count
-                # (backups.folder.keep: the newest N of each kind; 0 keeps all).
-                from kazma_core.backup.folder_copy import keep_policy
+                # (backups.folder.keep), the encrypted cloud copy the cloud
+                # copies' (backups.offsite.keep): the newest N of each kind;
+                # 0 keeps all.
+                from kazma_core.backup import encrypted_cloud, folder_copy
 
+                keep_policy = folder_copy.keep_policy if name == "folder" else encrypted_cloud.keep_policy
                 policy = await asyncio.to_thread(keep_policy)
                 pruned = (await asyncio.to_thread(forget_prune, repo, password, policy)
                           if policy is not None else None)

@@ -100,9 +100,15 @@ class _SnapshotListError(RuntimeError):
 
 
 def _snapshots(repo: str, password: str) -> list[dict[str, Any]]:
-    env = dict(os.environ)
-    env["RESTIC_REPOSITORY"] = repo
-    env["RESTIC_PASSWORD"] = password
+    from kazma_core.backup.encrypted_cloud import CloudCredentialsMissing
+    from kazma_core.backup.restic_repo import child_env
+
+    try:
+        # One builder for every restic Kazma starts: the encrypted cloud
+        # copy's run gets its bucket key from the vault and nothing else.
+        env = child_env(repo, password)
+    except CloudCredentialsMissing as exc:
+        raise _SnapshotListError(str(exc)) from exc
     try:
         # --retry-lock: a prune or check holding the repository exclusively
         # is waited for, never read as "no snapshots" (restic_repo._run).
@@ -630,7 +636,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", help="empty directory to restore into")
     ap.add_argument("--generation", type=int, default=None,
                     help="which generation (default: newest DATA, not newest snapshot)")
-    ap.add_argument("--repo", default="", help="restic repo (default: local)")
+    ap.add_argument("--repo", default="",
+                    help="restic repo: a path or address, or local, folder, cloud or remote "
+                         "(this install's own; default: local)")
     ap.add_argument("--list", action="store_true", help="show restore points and exit")
     ap.add_argument("--allow-nonempty", action="store_true",
                     help="restore into a directory that already has files")
@@ -646,7 +654,15 @@ def main(argv: list[str] | None = None) -> int:
         print("No restic passphrase. Set KAZMA_RESTIC_PASSWORD or create "
               f"{password_file()}")
         return 2
-    repo = args.repo or repo_paths()["local"]
+    alias = args.repo or "local"
+    if alias in ("local", "folder", "cloud", "remote"):
+        repo = repo_paths().get(alias, "")
+        if not repo:
+            print(f"This install has no {alias} repository now (Settings -> Backup); "
+                  "give its address with --repo.")
+            return 2
+    else:
+        repo = args.repo
 
     if args.list or not args.target:
         try:

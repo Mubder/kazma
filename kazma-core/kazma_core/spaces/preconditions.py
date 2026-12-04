@@ -314,13 +314,23 @@ def _feature_grants() -> tuple[Any, ...]:
 # ── encrypted_copy ──────────────────────────────────────────────────────
 
 
+#: What closes ``encrypted_copy``, in the Backup page's own words (the People
+#: page words the code ``plain_copy`` in both languages from the catalog).
+PLAIN_COPY_FIX = (
+    "Settings -> Backup -> Encrypted cloud copy: switch on \"Copy every backup to the cloud, "
+    "encrypted\", Save, then Back Up Now and Prove a restore. When both pass, under Offsite "
+    "Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\"."
+)
+
+
 def _encrypted_copy() -> tuple[Any, ...]:
     from kazma_core.backup.universal import plain_copy_configured
 
     if not plain_copy_configured():
-        return True, "no plain copy of the backup is set to leave the machine", ""
-    return (False, "a plain copy of the backup is set to leave the machine (a provider's zip or rclone's folder)",
-            "Settings -> Backup: use restic's encrypted copy and turn the plain copy off.", True, "plain_copy")
+        return True, "no unencrypted copy of the backup is set to leave the machine", ""
+    return (False, "an unencrypted copy of the backup is set to leave the machine (the backup's zip or "
+            "rclone folder, or the database's WAL archive sent to the cloud provider)",
+            PLAIN_COPY_FIX, True, "plain_copy")
 
 
 # ── owner_token ─────────────────────────────────────────────────────────

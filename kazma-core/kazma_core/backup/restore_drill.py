@@ -38,6 +38,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["DrillResult", "verify_backup", "run_drill", "drill_scheduler",
            "DRILL_INTERVAL_HOURS", "run_deep_drill", "deep_drill_is_due",
-           "DEEP_DRILL_INTERVAL_HOURS"]
+           "DEEP_DRILL_INTERVAL_HOURS", "run_cloud_drill"]
 
 # pg_restore --list on a multi-GB archive reads only the TOC, but a busy or
 # containerised host can still be slow. Generous on purpose: a false failure
@@ -787,6 +788,161 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
     )
 
 
+def _merge(res: DrillResult, inner: DrillResult, prefix: str) -> None:
+    """Add *inner*'s checks to *res*, each named ``<prefix><check>``, with its
+    status kept (passed, failed, unverified)."""
+    for c in inner.checks:
+        ok = True if c["status"] == "passed" else False if c["status"] == "failed" else None
+        res.add(f"{prefix}{c['check']}", ok, c["detail"])
+
+
+def _newest_local_generation() -> int:
+    """The newest complete universal backup made here (its epoch), or 0."""
+    from kazma_core.backup.universal import _newest_complete, _universal_dir
+
+    base = _universal_dir()
+    folders = sorted((p for p in base.iterdir() if p.is_dir() and p.name.isdigit()),
+                     key=lambda p: int(p.name), reverse=True) if base.is_dir() else []
+    newest = _newest_complete(folders)
+    return int(newest.name) if newest is not None else 0
+
+
+def _cloud_drill(res: DrillResult, scratch: Path) -> None:
+    """The body of :func:`run_cloud_drill` (its checks into *res*)."""
+    from kazma_core.backup import encrypted_cloud, restic_repo
+    from kazma_core.backup import restore as restore_mod
+
+    repo = encrypted_cloud.repo_for_backup()
+    if not repo:
+        res.add("cloud:configured", None, "the encrypted cloud copy is off or has no bucket; nothing to prove")
+        return
+    if not restic_repo.restic_available():
+        res.add("cloud:restic", None, "restic is not installed; the encrypted cloud copy is unverified")
+        return
+    password, _ = restic_repo.ensure_password()
+    if not password:
+        res.add("cloud:passphrase", False, "no restic passphrase: the encrypted cloud copy cannot be read")
+        return
+    try:
+        points = restore_mod.list_restore_points(repo, password)
+    except restore_mod._SnapshotListError as exc:
+        res.add("cloud:list", False, str(exc)[:200])
+        return
+    if not points:
+        res.add("cloud:generation", False, "no backup has been copied to the encrypted cloud copy yet")
+        return
+    point = restore_mod.select_point(points)
+    if point is None:  # never: points is not empty
+        return
+    res.backup_dir = f"cloud {point.generation}"
+    local = _newest_local_generation()
+    res.add("cloud:current", point.generation >= local,
+            f"generation {point.generation}" if point.generation >= local
+            else f"the newest backup here ({local}) is not in the cloud copy; its newest is {point.generation}")
+
+    restored = scratch / "universal"
+    got = restic_repo.restore(repo, password, str(restored), snapshot=point.snapshot_id)
+    res.add("cloud:restore", got.ok, (got.error or "")[:200] or f"snapshot {point.snapshot_id} restored")
+    if not got.ok:
+        return
+    root = restore_mod._find_backup_root(restored)
+    if root is None:
+        res.add("cloud:locate", False, "the restored snapshot holds no manifest.json with a dbs/ folder")
+        return
+    # The daily drill's own checks on what came back from the cloud: the
+    # manifest, .env, every database's integrity and tables, the vault opens
+    # with the backup's own key, completeness against the manifest.
+    _merge(res, verify_backup(root, scratch_dir=scratch / "verify"), "cloud:")
+
+    if point.pg_snapshot_id:
+        pg_dir = scratch / "pg"
+        pg_got = restic_repo.restore(repo, password, str(pg_dir), snapshot=point.pg_snapshot_id)
+        dumps = sorted(pg_dir.rglob("pg_shared_*.dump")) if pg_got.ok else []
+        if dumps:
+            inner = DrillResult(backup_dir=str(dumps[-1]))
+            _check_pg_dump(dumps[-1], inner)
+            _merge(res, inner, "cloud:")
+        else:
+            res.add("cloud:postgres", False, (pg_got.error or "")[:200] or "the dump's snapshot held no dump")
+    elif restore_mod._postgres_not_used(root):
+        res.add("cloud:postgres", True, "not used by this install")
+    else:
+        res.add("cloud:postgres", False, "no Postgres dump in the encrypted cloud copy")
+
+    from kazma_core.backup.wal_archive import archive_set_up
+
+    if archive_set_up():
+        newest = restic_repo.newest_snapshot_time(repo, password, tag="pgwal")
+        res.add("cloud:wal_archive", bool(newest),
+                f"newest copy {newest}" if newest else "the WAL archive has not been copied there yet")
+
+
+#: One drill of the encrypted cloud copy at a time, in this process.
+_CLOUD_DRILL_LOCK = threading.Lock()
+
+
+def cloud_drill_running() -> bool:
+    """Is a drill of the encrypted cloud copy running in this server now?
+    (The kept record's ``running`` can outlive a stop; this cannot.)"""
+    return _CLOUD_DRILL_LOCK.locked()
+
+
+def run_cloud_drill(*, record: bool = True) -> DrillResult:
+    """Prove the encrypted cloud copy restores: its newest backup restored
+    from the bucket into a scratch folder and checked as the daily drill
+    checks a backup here (``cloud:`` checks), its Postgres dump read
+    (``pg_restore --list``), the WAL archive's copy there when this install
+    has one, and the copy current (the newest complete backup here is in it).
+
+    Never touches the live data. The scratch folder holds a whole backup
+    (vault and ``.env`` included, restricted to this account) and is removed
+    at the end. Weekly in the deep drill, and on Settings -> Backup ->
+    Encrypted cloud copy -> Prove a restore. *record* keeps the verdict for
+    the page (``encrypted_cloud.DRILL_KEY``)."""
+    from kazma_core.backup.restore import _force_rmtree
+
+    res = DrillResult(backup_dir="(encrypted cloud copy)")
+    if not _CLOUD_DRILL_LOCK.acquire(blocking=False):
+        # One at a time (a page's second click, the weekly drill at the same
+        # moment): the running one keeps the verdict.
+        res.add("cloud:drill", None, "a drill of the encrypted cloud copy is already running")
+        return res
+    started = time.time()
+    if record:
+        _keep_cloud_drill({"at": started, "running": True})
+    scratch = Path(tempfile.mkdtemp(prefix="kazma-cloud-drill-"))
+    try:
+        _cloud_drill(res, scratch)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        # The verdict is kept and said whatever stopped it: a file, a
+        # database copy or a process that failed (restic's own runs answer).
+        logger.warning("[restore-drill] the encrypted cloud copy's drill raised", exc_info=True)
+        res.add("cloud:drill", False, f"the drill raised {type(exc).__name__}")
+    finally:
+        _force_rmtree(scratch)
+        _CLOUD_DRILL_LOCK.release()
+        if record:
+            _keep_cloud_drill({
+                "at": started, "finished_at": time.time(), "running": False,
+                "verdict": res.verdict, "summary": res.summary()[:600],
+                "failed": [c["check"] for c in res.failures][:12],
+            })
+    logger.info("[restore-drill] encrypted cloud copy: %s", res.summary())
+    return res
+
+
+def _keep_cloud_drill(value: dict[str, Any]) -> None:
+    from kazma_core.backup.encrypted_cloud import DRILL_KEY
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        from kazma_core.config_store import get_config_store
+
+        get_config_store().set(DRILL_KEY, value, category="backup")
+    except store_errors():
+        logger.warning("[restore-drill] the encrypted cloud copy's drill result could not be kept", exc_info=True)
+
+
 #: Weekly. The cheap checks run daily; these read gigabytes.
 DEEP_DRILL_INTERVAL_HOURS = 168.0
 _DEEP_LAST_RUN_KEY = "backup.restore_drill.last_deep_run"
@@ -859,6 +1015,13 @@ def run_deep_drill(pg_dump: str | Path | None = None) -> DrillResult:
             if dsn:
                 rehearse_pg_restore(dump, dsn, res)
     _check_restic_data(res)
+    # The encrypted cloud copy, restored from the bucket and checked: the
+    # copy that leaves the machine is proven by reading it back whole
+    # (Settings -> Backup -> Prove a restore runs the same).
+    from kazma_core.backup.encrypted_cloud import repo_for_backup
+
+    if repo_for_backup():
+        _merge(res, run_cloud_drill(), "")
 
     try:
         from kazma_core.backup.universal import _universal_dir, latest_universal_backup
@@ -1115,12 +1278,16 @@ def main(argv: list[str] | None = None) -> int:
                          "backups.pg.restore_rehearsal / KAZMA_PG_RESTORE_REHEARSAL=1 "
                          "is on -- restore it into a scratch database, check it, "
                          "drop it")
+    ap.add_argument("--cloud", action="store_true",
+                    help="prove the encrypted cloud copy instead: restore its newest backup "
+                         "from the bucket into a scratch folder and check it (Settings -> "
+                         "Backup -> Encrypted cloud copy -> Prove a restore)")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
     # The deep drill otherwise only runs on its weekly cadence, so switching
     # the restore rehearsal on had no way to be seen working until then.
-    res = run_deep_drill() if args.deep else run_drill(args.backup)
+    res = run_cloud_drill() if args.cloud else run_deep_drill() if args.deep else run_drill(args.backup)
     for c in res.checks:
         mark = c["status"].upper()
         detail = f" -- {c['detail']}" if c["detail"] else ""

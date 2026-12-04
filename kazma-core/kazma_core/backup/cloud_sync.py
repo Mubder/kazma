@@ -1299,6 +1299,24 @@ def _s3_list_page(body: bytes) -> tuple[list[str], str] | None:
     return keys, token if truncated else ""
 
 
+def s3_settings(*, with_secret: bool = True) -> dict[str, str]:
+    """The S3 / Backblaze B2 card's bucket and key, as saved: ``access_key``,
+    ``secret_key`` (from the vault; "" when *with_secret* is False),
+    ``bucket``, ``endpoint``, ``region`` (default ``us-east-1``).
+
+    The one reader of those settings: the unencrypted zip's upload
+    (:class:`S3Sync`) and the encrypted cloud copy
+    (``backup.encrypted_cloud``) use the same bucket and key. Blocking (a
+    settings read and a vault read): off the event loop."""
+    return {
+        "access_key": _read_config("backups.offsite.s3.access_key", ""),
+        "secret_key": _read_vault("backups.offsite.s3.secret_key") if with_secret else "",
+        "bucket": _read_config("backups.offsite.s3.bucket", ""),
+        "endpoint": _read_config("backups.offsite.s3.endpoint", ""),
+        "region": _read_config("backups.offsite.s3.region", "us-east-1"),
+    }
+
+
 class S3Sync:
     """S3-compatible backup via raw httpx with SigV4 signing.
 
@@ -1313,13 +1331,7 @@ class S3Sync:
     _ROOT_FOLDER = "kazma-backups"
 
     def _get_config(self) -> dict[str, str]:
-        return {
-            "access_key": _read_config("backups.offsite.s3.access_key", ""),
-            "secret_key": _read_vault("backups.offsite.s3.secret_key"),
-            "bucket": _read_config("backups.offsite.s3.bucket", ""),
-            "endpoint": _read_config("backups.offsite.s3.endpoint", ""),
-            "region": _read_config("backups.offsite.s3.region", "us-east-1"),
-        }
+        return s3_settings()
 
     def _sign_request(
         self,

@@ -976,6 +976,77 @@ class SettingsRouterBuilder:
 
             return test_folder(str(req.get("path") or ""))
 
+        # ── The encrypted cloud copy (backup.encrypted_cloud) ─────────────────
+        @router.get("/api/settings/backup/encrypted-cloud")
+        def api_get_encrypted_cloud() -> dict[str, Any]:
+            """The encrypted cloud copy's switch and where it stands: its
+            bucket, the last copy, where the WAL archive's copy goes now,
+            what still leaves the machine unencrypted, the last restore
+            drill. Reads settings and the setup record, never the network."""
+            from kazma_core.backup.encrypted_cloud import page_state
+            from kazma_core.backup.restore_drill import cloud_drill_running
+
+            out = page_state()
+            out["drill_running"] = cloud_drill_running()
+            return out
+
+        @router.put("/api/settings/backup/encrypted-cloud")
+        def api_set_encrypted_cloud(req: dict[str, Any]) -> dict[str, Any]:
+            """Switch the encrypted cloud copy on or off (``enabled``).
+
+            On needs a bucket (the S3 / Backblaze B2 card's key, secret and
+            bucket), restic and the backup passphrase: a switch with nowhere
+            to go would copy nothing and still stop the WAL archive's plain
+            copy, so it is refused with a code the page words."""
+            from kazma_core.backup import encrypted_cloud
+            from kazma_core.config_store import get_config_store as _gcs
+
+            if "enabled" not in req:
+                raise HTTPException(status_code=400, detail={
+                    "code": "nothing", "message": "Say whether the encrypted cloud copy is on (enabled)."})
+            try:
+                enabled, _category = validate_setting(encrypted_cloud.ENABLED_KEY, req["enabled"])
+            except SettingRejected as exc:
+                raise HTTPException(status_code=400, detail=validation_error(exc)) from None
+            if enabled:
+                problem = encrypted_cloud.switch_on_problem()
+                if problem:
+                    raise HTTPException(status_code=400, detail={
+                        "code": problem,
+                        "message": "The encrypted cloud copy cannot be switched on yet: Test shows why.",
+                    })
+            _gcs().set(encrypted_cloud.ENABLED_KEY, enabled, category="backups")
+            return {"status": "ok", **encrypted_cloud.page_state()}
+
+        @router.post("/api/settings/backup/encrypted-cloud/test")
+        def api_test_encrypted_cloud() -> dict[str, Any]:
+            """Check the encrypted cloud copy, saving nothing: restic, the
+            passphrase, the bucket with its key and secret, a probe written
+            and removed under the repository's ``locks/``, the repository
+            itself and its newest copy."""
+            from kazma_core.backup.encrypted_cloud import test
+
+            return test()
+
+        @router.post("/api/settings/backup/encrypted-cloud/drill",
+                     dependencies=[Depends(rate_limit("backup", 3))])
+        async def api_drill_encrypted_cloud() -> dict[str, Any]:
+            """Prove a restore of the encrypted cloud copy, in the background:
+            its newest backup restored from the bucket into a scratch folder
+            and checked (``restore_drill.run_cloud_drill``). The page polls
+            the GET above for the verdict."""
+            from kazma_core.background import spawn_background
+            from kazma_core.backup.restore_drill import cloud_drill_running, run_cloud_drill
+
+            if cloud_drill_running():
+                return {"started": False, "running": True}
+
+            async def _drill() -> None:
+                await asyncio.to_thread(run_cloud_drill)
+
+            spawn_background(_drill(), name="encrypted-cloud-drill")
+            return {"started": True, "running": True}
+
         @router.post("/api/settings/backup/folder/browse")
         def api_browse_backup_folder(req: dict[str, Any]) -> dict[str, Any]:
             """The folders under a folder of this computer, for the page's

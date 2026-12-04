@@ -188,6 +188,81 @@ path; every code worded by the page in both languages; the old rule, the old
 save and the drive-letter check as negative controls; the loopback share
 where this account can reach it).
 
+**An encrypted copy in the owner's own bucket** (2026-12-05,
+`kazma_core/backup/encrypted_cloud.py`, Settings -> Backup -> "Encrypted
+cloud copy"). The owner's only cloud copy was the provider's zip, which is
+not encrypted, and the WAL archive sent every segment to the same provider
+plain whatever the zip's switch said: Spaces' switch-on condition N10 (no
+plain copy leaves the machine) could not be met without losing his only
+off-machine copy, and the page never called the zip plain. Now:
+- **Where.** A restic repository at `s3:<endpoint>/<bucket>/kazma-restic`
+  (`encrypted_cloud.destination`), in the bucket of the S3 / Backblaze B2
+  card -- its key, endpoint and region, the secret from the vault, one
+  reader `cloud_sync.s3_settings` for the zip and this copy. An endpoint is
+  `scheme://host[:port]` (a path would move the repository: `bad_endpoint`),
+  a bucket one segment (`bad_bucket`). `restic_repo.repo_paths()["cloud"]`
+  while `backups.encrypted_cloud.enabled` (strict yes or no) is on, so every
+  universal backup and every Postgres dump is copied there, encrypted with
+  the backup passphrase. The repository is made by its first copy (exit code
+  10, `restic_repo._cloud_repo_made`) -- unlike a `backups.restic.remote`,
+  which is never made -- and the outcome is kept for the page
+  (`system.backups.encrypted_cloud.last_copy`). The nightly maintenance keeps
+  the cloud keep count there (`backups.offsite.keep`, `--keep-last` per kind;
+  0 keeps all: `encrypted_cloud.keep_policy`).
+- **The credentials reach restic alone.** `restic_repo.child_env` is the one
+  builder of every restic Kazma starts (`_run`, `restore._snapshots`): for the
+  cloud repository `tool_child_env()` plus the repository, the passphrase and
+  `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION` read for
+  that run (`encrypted_cloud.restic_env`), never a command line and never the
+  server's environment; without the secret, `CloudCredentialsMissing` and
+  restic never starts. The write probe signs with the same key
+  (`_s3_writable(repo, creds)`). Any other repository runs as before.
+- **The WAL archive goes encrypted, never plain.** With the switch on,
+  `wal_archive._push_offsite` takes `_push_encrypted`: one restic snapshot
+  (tag `pgwal`) of the archive folder and the base backups when the newest
+  segment or a base backup is new (`system.backups.encrypted_cloud.wal_copy`
+  says what the last good copy held), `*.part` / `*.partial` left out, so the
+  newest snapshot alone holds every segment since the older base backup and
+  both base backups (the `.history` files too, which the plain push never
+  sent). It does not wait for a backup's run on the repository
+  (`restic_repo._run(wait=False)`, `BUSY`: the next sweep sends it). A failed
+  copy is a WARNING and `backup.restic_snapshot_failed`, never a fall back to
+  plain; a switch that cannot be read raises and sends nothing. The local
+  archive and point-in-time restore are unchanged; from the cloud, restore
+  the newest `pgwal` snapshot into the archive and base folders first.
+- **One answer.** `encrypted_cloud.covers_wal` is the rule the push and
+  `universal.plain_copy_configured` both ask: `plain_copy_configured` is the
+  zip's copy or (a provider and not `covers_wal`). Gate:
+  `tests/test_encrypted_cloud_plain_answer.py` (every plain sender
+  `_plain_uploads` finds in the source has a driver; under every combination
+  of provider, zip switch, rclone remote and encrypted switch the answer is
+  "no" exactly when nothing plain was sent; an answer that forgets the WAL
+  archive, the push of before and a planted sender as controls).
+- **Said, not silent.** Switched on with no bucket (the card emptied since),
+  no restic or no passphrase is a failed copy; with the zip off that is
+  "Backups are LOCAL ONLY" (`backup.offsite_failed`, critical:
+  `universal._alert_cloud_copy_failed`, the zip's state read from the
+  manifest), with the zip on a missed snapshot. Switching on is refused
+  without a bucket, the secret, restic or the passphrase (codes the page
+  words). The history shows "☁ encrypted" (`cloud_encrypted`), not "local
+  only".
+- **Proven.** `restore_drill.run_cloud_drill` (weekly in the deep drill,
+  `--cloud`, and the page's "Prove a restore", one at a time,
+  its verdict kept as `encrypted_cloud.DRILL_KEY`): the newest generation restored from the
+  bucket into a scratch folder and checked by `verify_backup` (`cloud:`
+  checks), its Postgres dump listed, the WAL archive's copy there when this
+  install has one, and current (the newest complete backup here is in it).
+- **Honest words.** The zip's switch reads "Send an unencrypted copy (a zip)
+  after each backup", its section "Offsite Backup (Cloud Sync) — not
+  encrypted", and the page says when the WAL archive goes to the provider
+  unencrypted. Routes: GET/PUT `/api/settings/backup/encrypted-cloud`, POST
+  `.../test` (a probe under `locks/`, the repository, its newest copy), POST
+  `.../drill`. Gates: `tests/test_encrypted_cloud_copy.py` (real restic, the
+  bucket a folder of the test; the builder of before, a remote never made,
+  the push with the switch off, the default maintenance policy and the fix
+  text of before as controls), `tests/e2e/test_backup_encrypted_cloud_browser.py`
+  (by the sidebar, EN/AR, the owner's path to nothing plain).
+
 **Every copy of a live SQLite database is one step, through one helper**
 (`kazma_core.db.sqlite_snapshot.snapshot_copy`, 2026-10-13, Memory audit M19):
 the universal backup, the native memory backup (`memory/backup.backup_one`,
@@ -351,7 +426,8 @@ takes a weekly base backup
 (`pg_basebackup -Ft -z -X fetch`, two kept, a failed one leaves no folder),
 prunes the WAL the older one no longer needs, and sends new segments and base
 backups offsite (`pgwal-*`, `pgbase-*`, in order; a failed upload stops the
-pass). **Each major has its own archive, base backups and offsite names**
+pass) -- or, with the encrypted cloud copy on, into its restic repository and
+never plain (F, "An encrypted copy in the owner's own bucket"). **Each major has its own archive, base backups and offsite names**
 (2026-11-13): `wal_archive.default_archive_dir(platform, major)`,
 `default_base_dir(major)`, `offsite_tag(major)`, named by the record
 (`base_backup_dir`, `offsite_tag`; empty on an install made before 18, which

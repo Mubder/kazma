@@ -579,14 +579,17 @@ def _zip_backup_dir(dest: Path) -> Path:
 
 def plain_copy_configured() -> bool:
     """True when a plain copy of the install's data is set to leave the
-    machine (restic's copy is encrypted and is not this):
+    machine (restic's copies are encrypted and are not this):
 
     * the universal backup's copy, while the offsite copy is on and has
       somewhere to go: a native provider's zip or rclone's folder
       (:func:`_offsite_sync` sends nothing with neither set);
     * the Postgres WAL archive's: every segment and weekly base backup goes
       to the native provider (``wal_archive._push_offsite``) whatever
-      ``backups.offsite.enabled`` says, so a provider set is a plain copy.
+      ``backups.offsite.enabled`` says, so a provider set is a plain copy --
+      unless the encrypted cloud copy is switched on
+      (``encrypted_cloud.covers_wal``, the rule the push itself asks): then
+      the archive goes encrypted, or stays here, never plain.
 
     The switch alone is not a copy: ``kazma.yaml`` ships it on with no
     provider and no remote, and the rule that read the switch alone said
@@ -594,13 +597,16 @@ def plain_copy_configured() -> bool:
     telling the cloud profile a backup left the machine (2026-12-02).
 
     The one answer to "is a plain copy configured": asked by the Spaces
-    switch-on check (S1-33, decision N10). Every path that sends a plain
-    copy also asks :func:`_plain_copy_refused` before anything leaves.
+    switch-on check (S1-33, decision N10) and the backup page. False only
+    when nothing plain leaves (``tests/test_encrypted_cloud_plain_answer.py``
+    runs every plain sender under every setting). Every path that sends a
+    plain copy also asks :func:`_plain_copy_refused` before anything leaves.
     Raises when the settings cannot be read: unknown is never "no"."""
+    from kazma_core.backup.encrypted_cloud import covers_wal
     from kazma_core.config_store import get_config_store
 
     provider, _remote, universal_copy = _universal_copy_settings(get_config_store())
-    return universal_copy or bool(provider)
+    return universal_copy or (bool(provider) and not covers_wal())
 
 
 def _plain_copy_refused() -> str:
@@ -620,12 +626,13 @@ def _plain_copy_refused() -> str:
     try:
         several = bool(accounts_besides_owner())
     except IdentityUnavailable:
-        return ("The accounts could not be read, so no plain copy of the backup left the machine; "
-                "restic's encrypted copy is not affected.")
+        return ("The accounts could not be read, so no unencrypted copy of the backup left the machine; "
+                "the encrypted copies are not affected.")
     if not several:
         return ""
-    return ("This install holds several people's spaces, so a plain copy of its backup does not leave "
-            "the machine. Use restic's encrypted copy (Settings -> Backup) and turn the plain copy off.")
+    return ("This install holds several people's spaces, so an unencrypted copy of its backup does not "
+            "leave the machine. Settings -> Backup: switch on the Encrypted cloud copy, then under "
+            "Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\".")
 
 
 def _offsite_sync(dest: Path) -> dict[str, Any]:
@@ -1257,6 +1264,63 @@ def _read_retention() -> int:
 _OFFSITE_ALERT_COOLDOWN_S = 6 * 3600
 
 
+def _cloud_copy_missing() -> str:
+    """Why the encrypted cloud copy, switched on, gets no copy this run, or
+    "": it has no bucket (the S3 card's key, secret or bucket is gone since
+    it was switched on). Never raises."""
+    from kazma_core.backup import encrypted_cloud
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        if not encrypted_cloud.switched_on() or encrypted_cloud.repo_for_backup():
+            return ""
+    except store_errors():
+        return ""  # repo_for_backup said it, and the page shows "unreadable"
+    _dest, problem = encrypted_cloud.destination()
+    return (f"the Encrypted cloud copy is switched on, but the S3 / Backblaze B2 card has no "
+            f"usable bucket ({problem}): no encrypted copy left this machine")
+
+
+def _zip_state(dest: Path) -> str:
+    """What this backup's unencrypted copy did, from its manifest's
+    ``offsite`` (written before the restic copies): ``ok``, ``skipped``
+    (switched off, or nowhere to go) or ``failed`` (also when it cannot be
+    read)."""
+    try:
+        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "failed"
+    offsite = manifest.get("offsite") if isinstance(manifest, dict) else None
+    if not isinstance(offsite, dict):
+        return "failed"
+    if offsite.get("ok"):
+        return "ok"
+    return "skipped" if offsite.get("skipped") else "failed"
+
+
+def _alert_cloud_copy_failed(error: str, zip_state: str) -> None:
+    """Say that the encrypted cloud copy failed, as bad as it is. While the
+    unencrypted zip went, a missed snapshot (warn); with the zip switched off
+    it was the one copy that leaves the machine: "local only" (critical,
+    ``backup.offsite_failed``). With the zip failing too, its own
+    ``backup.offsite_failed`` says "local only" and this adds the missed
+    snapshot."""
+    if zip_state != "skipped":
+        _alert_snapshot_failed("cloud", error, zip_went=zip_state == "ok")
+        return
+    from kazma_core.observability.ops_alerts import alert  # never raises
+
+    alert(
+        "backup.offsite_failed",
+        "Backups are LOCAL ONLY -- the encrypted cloud copy is failing.",
+        f"{str(error or 'unknown error')[:300]} The unencrypted copy is off, so no copy of this "
+        "backup left the machine. Settings -> Backup -> Encrypted cloud copy: Test the cloud copy "
+        "shows what is wrong; the next backup (6 h) tries again.",
+        severity="critical",
+        cooldown_s=_OFFSITE_ALERT_COOLDOWN_S,
+    )
+
+
 def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
     """Snapshot the finished backup into the restic repositories.
 
@@ -1268,9 +1332,19 @@ def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
     is precisely when you want the old copies, and cutting over before the
     new path has proven itself is how a backup rewrite loses data.
 
+    The encrypted cloud copy (``cloud``) keeps its outcome for the page
+    (``encrypted_cloud.LAST_COPY_KEY``). A failed one is a warning here only
+    while the plain zip still went (the manifest's ``offsite``,
+    :func:`_zip_state`); with the zip switched off it was the only way off
+    the machine and is said as "local only" (:func:`_alert_cloud_copy_failed`).
+    Switched on with nowhere to go, or with no restic or passphrase, it is a
+    failed copy too, never a silent one.
+
     Never raises: the backup has already succeeded by this point.
     """
+    zip_state = _zip_state(dest)
     try:
+        from kazma_core.backup import encrypted_cloud
         from kazma_core.backup.restic_repo import (
             backup as restic_backup,
         )
@@ -1280,13 +1354,28 @@ def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
             restic_available,
         )
 
+        paths = repo_paths()
+        missing_cloud = _cloud_copy_missing()
+        cloud_on = "cloud" in paths or bool(missing_cloud)
+
+        def _no_cloud_copy(why: str) -> dict[str, Any]:
+            encrypted_cloud.record_copy(encrypted_cloud.LAST_COPY_KEY, False, error=why)
+            logger.warning("[universal-backup] no encrypted cloud copy: %s", why)
+            _alert_cloud_copy_failed(why, zip_state)
+            return {"ok": False, "error": why}
+
         if not restic_available():
+            if cloud_on:
+                return {"cloud": _no_cloud_copy(missing_cloud or "restic is not installed")}
             return None
         password, _ = ensure_password()
         if not password:
             from kazma_core.backup.restic_repo import alert_missing_password
 
             alert_missing_password("universal backup")
+            if cloud_on:
+                return {"skipped": "no restic passphrase",
+                        "cloud": _no_cloud_copy(missing_cloud or "no restic passphrase")}
             return {"skipped": "no restic passphrase"}
 
         out: dict[str, Any] = {}
@@ -1297,12 +1386,21 @@ def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
 
         if note_presence() == "missing":
             out["folder"] = {"ok": False, "skipped": "missing"}
-        for name, repo in repo_paths().items():
+        if missing_cloud:
+            out["cloud"] = _no_cloud_copy(missing_cloud)
+        for name, repo in paths.items():
             if not repo:
                 continue
+            if name == "cloud":
+                _set_progress("offsite", detail="Encrypted cloud copy…")
             res = restic_backup(repo, password, [str(dest)],
                                 tags=["kazma", "universal"])
             out[name] = res.as_dict()
+            if name == "cloud":
+                encrypted_cloud.record_copy(
+                    encrypted_cloud.LAST_COPY_KEY, res.ok and not res.skipped, error=res.error or res.skipped,
+                    interrupted=res.interrupted, generation=dest.name,
+                    snapshot_id=str(res.detail.get("snapshot_id") or ""))
             if res.ok:
                 # Success was silent, so the firing ledger read "restic
                 # snapshot: never" while snapshots were being taken every
@@ -1315,14 +1413,17 @@ def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
             else:
                 logger.warning("[universal-backup] restic %s failed: %s",
                                name, res.error[:200])
-                _alert_snapshot_failed(name, res.error)
+                if name == "cloud":
+                    _alert_cloud_copy_failed(res.error, zip_state)
+                else:
+                    _alert_snapshot_failed(name, res.error)
         return out or None
     except Exception:  # noqa: BLE001 -- must never fail a completed backup
         logger.warning("[universal-backup] restic snapshot failed", exc_info=True)
         return {"ok": False, "error": "restic snapshot raised"}
 
 
-def _alert_snapshot_failed(name: str, error: str) -> None:
+def _alert_snapshot_failed(name: str, error: str, *, zip_went: bool = True) -> None:
     """Say when a restic repository missed a snapshot.
 
     It was a WARNING line only: on 2026-09-28 the offsite repository missed a
@@ -1336,8 +1437,10 @@ def _alert_snapshot_failed(name: str, error: str) -> None:
         alert(
             "backup.restic_snapshot_failed",
             f"The {name} restic repository missed a snapshot.",
-            f"{str(error or 'unknown error')[:300]} The local generations and "
-            "the offsite zip still ran; the next backup (6 h) tries again.",
+            f"{str(error or 'unknown error')[:300]} "
+            + ("The local generations and the offsite zip still ran; " if zip_went
+               else "The local generations still ran; ")
+            + "the next backup (6 h) tries again.",
             severity="warn",
             cooldown_s=12 * 3600,
         )
@@ -1722,6 +1825,8 @@ def perform_universal_backup(
         "env_backed_up": bool(root_artifacts.get("env") and not root_artifacts["env"].get("error")),
         "root_artifacts": [a.get("path") for a in root_artifacts.get("artifacts", [])],
         "offsite": offsite,
+        # The encrypted cloud copy's outcome (None when it is off).
+        "cloud": (restic_result or {}).get("cloud"),
     }
     logger.info(
         "[universal-backup] complete: %d DBs, %d asset groups, %.1f MB, %.1fs, pruned %d",
@@ -1762,6 +1867,7 @@ def list_universal_backups() -> list[dict[str, Any]]:
             "incomplete": not manifest_path.is_file(),
             "trigger": "auto",
             "archived": (d.parent / f"{d.name}.zip").is_file(),
+            "cloud_encrypted": False,
         }
         if manifest_path.is_file():
             try:
@@ -1776,7 +1882,11 @@ def list_universal_backups() -> list[dict[str, Any]]:
                 offsite = m.get("offsite") or {}
                 entry["cloud_synced"] = bool(offsite.get("ok"))
                 entry["cloud_remote"] = offsite.get("remote", "")
-                if not entry["cloud_synced"] and offsite.get("skipped"):
+                # The encrypted cloud copy (restic's "cloud" repository): a
+                # backup whose zip is off is not "local only" when it went.
+                cloud = (m.get("restic") or {}).get("cloud")
+                entry["cloud_encrypted"] = bool(isinstance(cloud, dict) and cloud.get("ok"))
+                if not entry["cloud_synced"] and not entry["cloud_encrypted"] and offsite.get("skipped"):
                     entry["cloud_skipped_reason"] = str(offsite.get("skipped", ""))[:80]
             except Exception:
                 pass

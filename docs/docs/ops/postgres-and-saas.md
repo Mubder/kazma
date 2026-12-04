@@ -472,7 +472,11 @@ It takes a base backup every week
 (`pg_basebackup` into `kazma-data/backups/pg/base-18/`, two kept; `base/`
 on an install made before 18), prunes the
 archived WAL the older one no longer needs, and sends new segments and base
-backups to your offsite backup provider (the one the universal backup uses).
+backups to your offsite backup provider (the one the universal backup uses),
+unencrypted. With Settings → Backup → **Encrypted cloud copy** on, they go to
+its restic repository in your bucket instead, encrypted with the backup
+passphrase, and never to the provider unencrypted; the Backup page says which
+of the two the WAL archive does.
 `kazma doctor` says whether the archive is current.
 
 To restore to a time, into a new folder (the live database is never touched):
