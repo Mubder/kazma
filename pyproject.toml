@@ -73,6 +73,9 @@ dependencies = [
     "langgraph-sdk>=0.4.14",
     "multidict>=7.2.1",
     "werkzeug>=3.1.9",
+    # 2026-12-04: GHSA-5gvf-7wqf-r4cv and GHSA-vfhw-gfwp-vxfj. The HTML
+    # cleaner for outside pages (trafilatura -> justext -> lxml[html-clean]).
+    "lxml-html-clean>=0.4.7",
 ]
 
 [project.optional-dependencies]

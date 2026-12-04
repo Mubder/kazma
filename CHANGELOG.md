@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
+
+- `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv
+  and GHSA-vfhw-gfwp-vxfj. Kazma uses it through trafilatura and justext to
+  clean the pages it reads. The floor makes `kazma update` raise an install
+  that still has 0.4.5, and `uv.lock` pins 0.4.7 for fresh installs.
+
 ## The benchmarks page shows BEAM 1M and GroupMemBench, measured on Gemini (2026-12-04)
 
 - D2 wrote the two runs W9 could not finish fresh: BEAM 1M (37,315 rounds)
