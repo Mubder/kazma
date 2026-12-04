@@ -110,11 +110,49 @@ def get_cron_scheduler() -> CronScheduler | None:
 
 
 class CronLimitError(ValueError):
-    """A booking refused by a bound (prompt size, the job caps). ``code`` names it."""
+    """A booking refused by a bound (prompt size, the job caps), always
+    before anything is written. ``code`` names it; ``limit`` is the cap a job
+    cap refusal reached (None for the others)."""
 
-    def __init__(self, message: str, *, code: str) -> None:
+    def __init__(self, message: str, *, code: str, limit: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.limit = limit
+
+
+#: A booking refused at a job cap, ``(English, Arabic)`` by the cap and whose
+#: it is, each naming the limit (the many-spaces soak S4-09: a refusal at the
+#: per-space cap read "effects unknown, must not be repeated").
+_JOB_LIMIT_WORDS: dict[tuple[str, str], tuple[str, str]] = {
+    ("tenant_job_limit", "install"): (
+        "Not booked: this install holds as many scheduled jobs as its limit allows ({n}). Cancel "
+        "some first, or raise the limit (cron.max_jobs_per_tenant) in Settings.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذا التثبيت حدّها ({n}). ألغِ بعضها أولًا، أو "
+        "ارفع الحد (cron.max_jobs_per_tenant) من الإعدادات.",
+    ),
+    ("tenant_job_limit", "space"): (
+        "Not booked: this space holds as many scheduled jobs as its limit allows ({n}). Cancel "
+        "some first, or ask the admin to raise it.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذه المساحة حدّها ({n}). ألغِ بعضها أولًا، أو "
+        "اطلب من المسؤول رفعه.",
+    ),
+    ("thread_job_limit", ""): (
+        "Not booked: this conversation holds as many scheduled jobs as its limit allows ({n}). "
+        "Cancel some of them first.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذه المحادثة حدّها ({n}). ألغِ بعضها أولًا.",
+    ),
+}
+
+
+def _job_limit_refusal(code: str, whose: str, limit: int, prompt: str) -> CronLimitError:
+    """The refusal of a booking at the job cap *code* (*whose*: ``install``
+    or ``space`` for the jobs a tenant holds), in the language the job is
+    written in."""
+    from kazma_core.language_lock import in_their_language
+
+    english, arabic = _JOB_LIMIT_WORDS[(code, whose)]
+    text = in_their_language(prompt, english.format(n=limit), arabic.format(n=limit))
+    return CronLimitError(text, code=code, limit=limit)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -634,13 +672,11 @@ class CronScheduler:
                 raise CronLimitError(NO_OWN_ADDRESS, code="no_own_address")
         settings = await asyncio.to_thread(cron_settings)
         if await self._store.count_jobs(tenant_id=tenant_id) >= settings.max_jobs_per_tenant:
-            raise CronLimitError(
-                f"This install already holds {settings.max_jobs_per_tenant} scheduled jobs; cancel some "
-                "first, or raise cron.max_jobs_per_tenant in Settings.", code="tenant_job_limit")
+            # Once Spaces is enforced the cap is each space's (its tenant).
+            raise _job_limit_refusal("tenant_job_limit", "space" if spaces_enforced() else "install",
+                                     settings.max_jobs_per_tenant, text)
         if thread_id and await self._store.count_jobs(thread_id=thread_id) >= settings.max_jobs_per_thread:
-            raise CronLimitError(
-                f"This conversation already holds {settings.max_jobs_per_thread} scheduled jobs.",
-                code="thread_job_limit")
+            raise _job_limit_refusal("thread_job_limit", "", settings.max_jobs_per_thread, text)
         catchup = 0
         if catchup_minutes:
             catchup = max(1, min(7 * 24 * 60, int(catchup_minutes))) * 60

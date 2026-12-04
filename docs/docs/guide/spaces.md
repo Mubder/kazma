@@ -254,6 +254,10 @@ own limits beside the install's:
   image, a new document or library page is refused with the reason -- and
   everything it holds stays. Your own space keeps the install's folders and
   has no files limit.
+- **Knowledge libraries.** A space holds at most 100 libraries by default,
+  a fifth of the install's 500, so one space never takes them all. A new
+  library past it is refused with the limit named; the install's 500 still
+  bound every space together.
 
 Settings → People shows each space's usage beside its limits (counts and
 sizes, never what it holds), and sets the limits for spaces and, for any

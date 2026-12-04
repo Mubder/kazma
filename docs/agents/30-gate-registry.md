@@ -270,7 +270,19 @@ its module's own helpers that returns one, followed to any depth (2026-10-31:
 missed) -- and on a
 `raise RefusedBeforeEffect` that the tool's own `except Exception` would turn
 back into a returned error (pass it through with `except RefusedBeforeEffect:
-raise`). An error returned from a handler (the action raised) stays uncertain;
+raise`). **A limit that refuses before anything is written is a refusal too,
+even when it is caught in a handler** (the many-spaces soak S4-09,
+2026-12-04: `schedule_task` at the per-space job cap returned the
+scheduler's `CronLimitError` as `{"ok": false}`, and the turn ended "effects
+unknown"). `tests/test_limit_refusals_keep_the_turn.py` declares every
+exception a limit refuses with (`LIMIT_REFUSALS`, read from the source by
+name: "before" anything is written, or why it comes after) and fails on
+every place a tool that changes something, or its delegate, reaches a
+function that raises a "before" one -- directly, through a function of its
+own, or through a helper that turns one into another exception
+(`share_file`'s `ValueError`) -- and returns it from a handler or lets it
+leave the tool; the old `schedule_task`, `knowledge_create_library`,
+`knowledge_ingest_site` and `send_file` shapes, planted, are its controls. An error returned from a handler (the action raised) stays uncertain;
 one known to come after the action (`send_file`'s "was not sent") is marked
 `effect_unknown(...)`. A patch set whose failed hunk was rolled back checks
 it: every file hashed as it was before the set is a `KnownEffectError` ("No

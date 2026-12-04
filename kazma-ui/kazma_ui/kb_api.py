@@ -79,7 +79,8 @@ _BODY_MAX_BYTES = 64 * 1024
 #: entry in English and Arabic (tests/test_kb_api_contract.py).
 KB_ERROR_CODES = (
     "kb_single_operator", "invalid_request", "invalid_json", "request_too_large",
-    "not_found", "library_exists", "url_refused", "kb_storage_full", "kb_library_limit", "library_busy",
+    "not_found", "library_exists", "url_refused", "kb_storage_full", "kb_library_limit",
+    "kb_space_library_limit", "library_busy",
     "crawl_owns_library", "documents_unavailable", "page_not_ingested", "no_seed",
     "resume_refused", "internal_error", "tool_off", "identity_unavailable",
 )
@@ -138,10 +139,20 @@ def _acquisition_failure(exc: AcquisitionError) -> JSONResponse:
 
 
 def _capacity_refusal(lib_id: str, exc: Exception) -> JSONResponse:
-    """A store at its quota (507 ``kb_storage_full``), or an install at its
-    library ceiling (409 ``kb_library_limit``, KB-Q01), as a stable code."""
-    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeSpaceFull
+    """A store at its quota (507 ``kb_storage_full``), an install at its
+    library ceiling (409 ``kb_library_limit``, KB-Q01), or a space at its own
+    limit of libraries (409 ``kb_space_library_limit``, the soak S4-09), as a
+    stable code with the ``limit`` it reached."""
+    from kazma_core.stores.knowledge import (
+        KnowledgeLibraryLimit,
+        KnowledgeSpaceFull,
+        KnowledgeSpaceLibraryLimit,
+    )
 
+    if isinstance(exc, KnowledgeSpaceLibraryLimit):
+        # One space at its own limit: that space's to settle, not the install's.
+        logger.info("[kb_api] library %s refused: its space holds its limit", lib_id)
+        return _fail("kb_space_library_limit", validation_error(exc), 409, limit=exc.ceiling)
     if isinstance(exc, KnowledgeLibraryLimit):
         logger.info("[kb_api] library %s refused: %s", lib_id, exc)
         return _fail("kb_library_limit", validation_error(exc), 409, limit=exc.ceiling)

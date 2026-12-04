@@ -157,8 +157,12 @@ class World:
         space, account = self.space_of(who), self.account_of(who)
 
         async def as_them() -> str:
+            from tests._tool_answer import answer
+
             with scope.bind_scope(space, account):
-                return str(await fn(*args, **kwargs))
+                # A refusal before anything was booked is raised
+                # (RefusedBeforeEffect, §30 G): the answer the model reads.
+                return str(await answer(fn(*args, **kwargs)))
 
         return self.client.portal.call(as_them)
 

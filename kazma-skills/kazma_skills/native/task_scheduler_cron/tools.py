@@ -49,6 +49,20 @@ def _context() -> dict[str, Any]:
             "thread": thread, "actor": actor, "source": source}
 
 
+def _booking_refused(exc: Exception, code: str) -> RefusedBeforeEffect:
+    """A booking the scheduler refused before it wrote anything -- a job
+    cap, the prompt, the address (``CronLimitError``), a timing it cannot
+    book (``TimingError``) -- as a refusal: the model can correct the call
+    and the turn goes on. Returned as ``{"ok": false}`` it read "effects
+    unknown; this call must not be repeated" (the many-spaces soak S4-09, at
+    the per-space cap). The cap it reached is named (``limit``)."""
+    answer: dict[str, Any] = {"ok": False, "code": code, "error": str(exc)}
+    limit = getattr(exc, "limit", None)
+    if limit is not None:
+        answer["limit"] = limit
+    return RefusedBeforeEffect(_out(answer))
+
+
 def _public(job: dict[str, Any]) -> dict[str, Any]:
     """A job as the model sees it: never the delivery address (SCH-S10)."""
     job = dict(job)
@@ -86,8 +100,17 @@ async def schedule_task(timing: str, prompt: str, kind: str = "reminder", tools:
     refused = await _refused()
     if refused:
         raise RefusedBeforeEffect(refused)
+    from kazma_core.cron.capabilities import normalize_capabilities, normalize_kind
     from kazma_core.cron.scheduler import CronLimitError, get_cron_scheduler, needs_own_address
+    from kazma_core.cron.timing import TimingError
     from kazma_core.tools.send_message import resolve_delivery_target
+
+    try:
+        # The scheduler's own reading of both, asked before anything else.
+        normalize_kind(kind, default="task")
+        normalize_capabilities(tools)
+    except ValueError as e:
+        raise _booking_refused(e, "invalid_request") from None
 
     scheduler = get_cron_scheduler()
     if scheduler is None:
@@ -138,7 +161,9 @@ async def schedule_task(timing: str, prompt: str, kind: str = "reminder", tools:
         )
         return _out({"ok": True, **_public(result)})
     except CronLimitError as e:
-        return _out({"ok": False, "code": e.code, "error": str(e)})
+        raise _booking_refused(e, e.code) from None
+    except TimingError as e:
+        raise _booking_refused(e, "invalid_timing") from None
     except ValueError as e:
         return _out({"ok": False, "code": "invalid_timing", "error": str(e)})
     except Exception as e:  # noqa: BLE001 — the tool answers; the log has the traceback

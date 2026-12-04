@@ -188,10 +188,41 @@ class CheckpointManager(BaseCheckpointSaver):
                 raise _threads.ThreadInAnotherSpace(
                     "this chat belongs to another space: its state can only be changed there"
                 )
-            logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
-                           str(thread_id)[:12])
+            if await self._read_crosses(str(thread_id), home):
+                logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
+                               str(thread_id)[:12])
             return None, None
         return await self._saver_of(home), home
+
+    async def _read_crosses(self, thread_id: str, home: str) -> bool:
+        """Whether a refused read of *thread_id* reached another space's chat:
+        one recorded there, or one with no record (from before Spaces, the
+        owner's: N19) whose home already holds its state.
+
+        A thread with neither is a new chat of the asker's own space whose
+        first turn has not recorded it yet: the reads its request makes
+        before that turn (the card checks, the turn's messages) find nothing
+        either way, and are no crossing. Said as a WARNING on every first
+        turn of every member's chat, 556 times in a 28-minute soak (S4-09),
+        it drowned the real ones. Asked only on a refused read; a home that
+        cannot be read is said as a crossing."""
+        if _threads.known_space(thread_id) is not None:
+            return True  # recorded (``_home`` remembered the record it read)
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            saver = await self._saver_of(home)
+            with self._door(home):
+                held = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+        except store_errors():  # unknown is said, never taken for a new chat
+            logger.warning("[Checkpoint] thread %s: its home's state could not be read", thread_id[:12],
+                           exc_info=True)
+            return True
+        if held is None:
+            logger.debug("[Checkpoint] thread %s has no record and no state yet: a new chat, read as empty",
+                         thread_id[:12])
+            return False
+        return True
 
     async def _saver_of(self, tenant_id: str) -> AsyncSqliteSaver:
         """The saver of one space: the shared table on Postgres (once Spaces

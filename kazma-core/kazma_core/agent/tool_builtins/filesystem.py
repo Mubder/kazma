@@ -772,7 +772,11 @@ def register_filesystem_tools(registry: Any) -> None:
                 raise RefusedBeforeEffect("Error: this web chat has no conversation to share the file into.")
             try:
                 shared = await asyncio.to_thread(share_file, p, thread_id=thread)
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
+                # Refused before the copy (no chat, too large, the space's
+                # disk limit -- share_file's ValueError): nothing was shared.
+                raise RefusedBeforeEffect(f"Error sharing file: {exc}") from exc
+            except OSError as exc:
                 return f"Error sharing file: {exc}"
             return (
                 f"File shared in this chat: {shared.name} ({max(1, shared.size // 1024)} KB). "

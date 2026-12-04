@@ -90,6 +90,7 @@ def register_knowledge_tools(registry: Any) -> None:
             if refused:
                 raise RefusedBeforeEffect(refused)
             from kazma_core.stores.knowledge import (
+                KnowledgeStorageFull,
                 KnowledgeUrlRefused,
                 get_knowledge_store,
                 validate_web_url,
@@ -114,12 +115,18 @@ def register_knowledge_tools(registry: Any) -> None:
                     )
                 raise RefusedBeforeEffect(f"Error: Library already exists: id={existing.get('id')} "
                     f"name={existing.get('name')!r}.")
-            created = store.create_library(
-                lib_id,
-                display,
-                description=description or "",
-                seed_url=seed_url or "",
-            )
+            try:
+                created = store.create_library(
+                    lib_id,
+                    display,
+                    description=description or "",
+                    seed_url=seed_url or "",
+                )
+            except KnowledgeStorageFull as exc:
+                # The install's ceiling or the space's own limit of libraries
+                # (the soak S4-09), counted before the row is written: nothing
+                # was made, so a refusal, never "effects unknown".
+                raise RefusedBeforeEffect(f"Error: create library refused — {exc}") from exc
             return (
                 f"Created knowledge library id={created.get('id')} "
                 f"name={created.get('name')!r}. "
@@ -243,6 +250,13 @@ def register_knowledge_tools(registry: Any) -> None:
 
             try:
                 await asyncio.to_thread(_ensure_library)
+            except KnowledgeStorageFull as exc:
+                # Another library took the last place since the admission
+                # (the install's, or this space's own limit): nothing was
+                # fetched or made, so the admitted crawl ends and the call is
+                # refused (the soak S4-09).
+                await call(prepared[0].finish, "interrupted")
+                raise RefusedBeforeEffect(f"Error: knowledge_ingest_site refused — {exc}") from exc
             except Exception:
                 await call(prepared[0].finish, "interrupted")
                 raise

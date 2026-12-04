@@ -484,6 +484,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kazma holds as many libraries as it can. Delete a library you no longer need to add another.",
         "ar": "بلغ كازما الحد الأقصى لعدد المكتبات. احذف مكتبة لم تعد تحتاجها لتضيف أخرى.",
     },
+    "knowledge.err.kb_space_library_limit": {
+        "en": "This space holds as many libraries as its limit allows ({limit}). Delete a library it "
+              "no longer needs, or ask the admin to raise the limit (Settings → People).",
+        "ar": "بلغت هذه المساحة حدّها من المكتبات ({limit}). احذف مكتبة لم تعد تحتاجها، "
+              "أو اطلب من المسؤول رفع الحد (الإعدادات ← الأشخاص).",
+    },
     "knowledge.err.tool_off": {
         "en": "The admin switched this tool off for you; ask them to turn it on in Settings → People.",
         "ar": "أطفأ المسؤول هذه الأداة لك؛ اطلب منه تشغيلها من الإعدادات ← الأشخاص.",

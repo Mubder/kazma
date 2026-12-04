@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Spaces: libraries per space, a quiet first turn, and a reminder refused at a limit says which (2026-12-04)
+
+The three findings of the many-spaces soak (S4-09), fixed before a second
+person gets an account.
+
+- Each space has its own limit of Knowledge libraries: 100 by default, set
+  on Settings -> People beside the space's other limits ("Knowledge
+  libraries", "مكتبات المعرفة"), where each space's count is shown too. The
+  install's 500 were counted for every space together, so one space could
+  make them all and stop every other space from making any. A space at its
+  limit is refused a new library with the limit named ("This space holds as
+  many libraries as its limit allows (100)", in English and Arabic on the
+  Knowledge page);
+  the install's ceiling still bounds every space together. With Spaces off
+  nothing changes.
+- A member's new chat no longer logs "a read of thread ... was refused: it
+  is another space's" on its first turn: 556 of them in a 28-minute soak
+  run, drowning real warnings. The warning stays for a real crossing: a
+  chat recorded in another space, or the owner's chat from before Spaces.
+- A reminder or task refused at a job limit (500 a space, 50 a
+  conversation) is a refusal that names the limit, in the language the job
+  was written in, and the chat goes on. It answered "its effects are
+  unknown ... must not be repeated" and ended the turn, though nothing had
+  been booked; anyone could meet it, with Spaces on or off. A timing that
+  cannot be booked and an unknown kind are refusals too.
+- The same refusal, found by a new check over every tool that changes
+  something: creating a Knowledge library at a limit, a site crawl whose
+  library lost the last place after the crawl was admitted, and sharing a
+  file into a web chat at the space's disk limit.
+
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
 
 - Settings → Providers → **rows to tidy** listed rows that are off and have
