@@ -11,6 +11,12 @@
  *   @click.self="KazmaDialogGuard.close($el, () => open = false)"
  *   @keydown.escape.window="open && KazmaDialogGuard.escape($event, $el, () => open = false)"
  *
+ * A plain-script dialog (no Alpine) does the same by its id: the overlay's
+ * `onclick` calls `KazmaDialogGuard.close(this, closeIt)`, and its script
+ * calls `KazmaDialogGuard.opened($('its-id'))` once it has filled the fields
+ * in and `KazmaDialogGuard.escape(e, $('its-id'), closeIt)` on Escape (the
+ * swarm's edit-worker dialog).
+ *
  * What was typed is an `input` or `change` event inside it since it opened.
  * Its own Cancel and x close it as they say. tests/test_dialogs_keep_typed_input.py
  * finds every overlay a click outside closes and asks for the guard.
@@ -73,7 +79,13 @@ async function close(overlay, done) {
 /** Escape pressed over a dialog: nothing when it was meant for what is above. */
 function escape(event, overlay, done) {
     if (escapeTaken || event.defaultPrevented) return false;
-    return close(overlay, done);
+    // Asked once this key press has gone round: the question's own Escape
+    // listener (on the window) would otherwise dismiss it at once for a
+    // dialog that listens before it, as the swarm's edit-worker dialog does
+    // on the document (2026-12-04).
+    return new Promise((resolve) => {
+        setTimeout(() => { close(overlay, done).then(resolve); }, 0);
+    });
 }
 
 /** Tab stays in an open dialog: from its last control to its first, and
