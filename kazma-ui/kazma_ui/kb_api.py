@@ -602,6 +602,9 @@ def create_kb_router() -> APIRouter:
         except Exception as exc:
             logger.exception("[kb_api] page ingest failed")
             return _fail("internal_error", safe_error(exc), 500)
+        reached = getattr(result, "capacity_refusal", None)  # a limit reached since the check above
+        if reached is not None:
+            return _capacity_refusal(lib_id, reached)
         if result.pages_failed or not result.pages_fetched:
             reason = result.errors[0] if result.errors else "The page was not stored."
             logger.info("[kb_api] page not ingested into %s: %s", lib_id, reason)

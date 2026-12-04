@@ -18,7 +18,10 @@ limits, beside the install's own (which still bound the whole install):
   install holds a fixed number of them (``stores.knowledge.library_ceiling``,
   500): one space at its own limit leaves the rest to the others (the
   many-spaces soak, S4-09: one space could take all 500). The install's
-  ceiling still bounds every space together;
+  ceiling still bounds every space together. The owner's space keeps the
+  install's ceiling, as before Spaces, unless a limit is set for that space
+  itself: an owner holding more than the limit for spaces when Spaces is
+  switched on could otherwise make no library at all;
 * **work running at once**: Knowledge crawls (``crawls``), research runs
   (``research``) and swarm tasks (``swarm``) -- a space's share of the
   install's slots, so one space's work never takes them all -- and its
@@ -245,12 +248,37 @@ def knowledge_bytes(space_id: str, install_default: int) -> int:
 
 def library_limit(space_id: str) -> int | None:
     """The most Knowledge libraries *space_id* may hold: its own limit, else
-    the one for spaces, else :data:`SHIPPED`'s. None while the install does
-    not enforce Spaces: nothing is read, and the install's own ceiling alone
-    bounds it, as before. Blocking (the identity store)."""
+    the one for spaces, else :data:`SHIPPED`'s. The owner's space: only a
+    limit set for it itself, else None -- it keeps the install's ceiling,
+    as before Spaces (the S4-09 review: an owner holding more than 100
+    libraries was refused every new one once Spaces was switched on). None
+    while the install does not enforce Spaces: nothing is read, and the
+    install's own ceiling alone bounds it, as before. Blocking (the identity
+    store)."""
     if not spaces_enforced():
         return None
+    if space_id == OWNER_SPACE_ID:
+        return _set_own(space_id, "libraries")
     return _limits_of(space_id).libraries
+
+
+def _set_own(space_id: str, name: str) -> int | None:
+    """*name*'s limit set for *space_id* itself, or None."""
+    from kazma_core.spaces.identity import read_registry
+
+    space = (read_registry().get("spaces") or {}).get(str(space_id or "")) or {}
+    return _set_in(space.get("limits")).get(name)
+
+
+def _libraries_shown(space_id: str) -> int:
+    """The library limit the admin's page shows for *space_id*: its own,
+    or the install's ceiling where none holds (the owner's space)."""
+    limit = library_limit(space_id)
+    if limit is not None:
+        return limit
+    from kazma_core.stores.knowledge import library_ceiling
+
+    return int(library_ceiling())
 
 
 #: A space folder's size is measured at most this often.
@@ -377,6 +405,7 @@ def usage_of(space_id: str) -> dict[str, Any]:
     limits = _limits_of(space_id).as_dict()
     limits["documents_bytes"] = _measured(lambda: documents_bytes(space_id, _install_documents_bytes()))
     limits["knowledge_bytes"] = knowledge_bytes(space_id, _install_knowledge_bytes())
+    limits["libraries"] = _libraries_shown(space_id)
     usage: dict[str, Any] = {"limits": limits,
                              # The owner's space keeps the install's folders.
                              "has_folder": space_id != OWNER_SPACE_ID}

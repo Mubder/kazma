@@ -279,10 +279,15 @@ exception a limit refuses with (`LIMIT_REFUSALS`, read from the source by
 name: "before" anything is written, or why it comes after) and fails on
 every place a tool that changes something, or its delegate, reaches a
 function that raises a "before" one -- directly, through a function of its
-own, or through a helper that turns one into another exception
-(`share_file`'s `ValueError`) -- and returns it from a handler or lets it
-leave the tool; the old `schedule_task`, `knowledge_create_library`,
-`knowledge_ingest_site` and `send_file` shapes, planted, are its controls. An error returned from a handler (the action raised) stays uncertain;
+own, through a function it imports by name (read on its own source, three
+calls deep: `knowledge_ingest_url` -> `ingest_url` -> `_ensure_library`, the
+review's sibling), or through a helper that turns one into another
+exception (`share_file`'s `ValueError`, followed as the new exception) --
+and returns it from a handler or lets it leave the tool. A pair the read
+cannot judge from names is declared with why (`ADMITTED`: `ingest_site` is
+handed the admission) and fails the gate once it is no longer met; the old
+`schedule_task`, `knowledge_create_library`, `knowledge_ingest_site`,
+`knowledge_ingest_url` and `send_file` shapes, planted, are its controls. An error returned from a handler (the action raised) stays uncertain;
 one known to come after the action (`send_file`'s "was not sent") is marked
 `effect_unknown(...)`. A patch set whose failed hunk was rolled back checks
 it: every file hashed as it was before the set is a `KnownEffectError` ("No

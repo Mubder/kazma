@@ -338,7 +338,13 @@
     collection); `KnowledgeSpaceLibraryLimit` (a `KnowledgeLibraryLimit`, so
     every surface refuses it), 409 `kb_space_library_limit` with its
     `limit` on the Web (EN/AR). The install's ceiling is asked first and
-    still bounds every space. Not enforced: nothing read, the ceiling alone.
+    still bounds every space. **The owner's space keeps the ceiling** unless
+    a limit is set for it itself (not the limits for spaces): an owner with
+    more than 100 libraries would otherwise make none once Spaces is on (the
+    S4-09 review); People shows the ceiling there. A page ingest whose
+    library loses the last place after its admission is refused too
+    (`IngestResult.capacity_refusal`, the Web's same code). Not enforced:
+    nothing read, the ceiling alone.
   - **A share of the install's slots**: asked at admission, before a slot
     is taken, so a space at its share is refused and holds no place another
     space's work could run in -- the swarm in `SwarmEngine._dispatch`

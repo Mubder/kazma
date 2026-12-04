@@ -20,7 +20,11 @@ something turned into a returned error:
   its crawl was admitted (``create_library`` in ``_ensure_library``, caught by
   the tool's own ``except Exception``);
 * ``send_file`` in a web chat at the space's disk limit (``share_file``
-  turns ``SpaceOverLimit`` into ``ValueError`` before the copy).
+  turns ``SpaceOverLimit`` into ``ValueError`` before the copy);
+* ``knowledge_ingest_url`` when its page's library lost the last place after
+  admission (``ingest_url``'s ``_ensure_library``: two calls under the tool,
+  found by the review; the gate now reads functions a tool imports, three
+  calls deep).
 
 The gate: every exception a limit refuses with is declared here, raised
 before or after the action began; every place a tool that changes something
@@ -275,6 +279,67 @@ def test_a_crawl_whose_library_lost_its_place_after_admission_is_a_refusal(works
         store.close()
 
 
+def _page_whose_library_loses_its_place(monkeypatch: Any, tmp_path: Path) -> Any:
+    """A store whose page ingest is admitted (``ensure_capacity`` passes),
+    reads the page (no network: the address check and the fetch are stood
+    in for), and then finds its space's last place taken when it makes the
+    library."""
+    from kazma_core.stores import knowledge as kb
+    from kazma_core.stores import knowledge_ingest
+    from kazma_core.web_acquire import dns_worker
+
+    store = kb.KnowledgeStore(db_path=str(tmp_path / "knowledge.db"))
+    monkeypatch.setattr(kb, "_knowledge_store", store)
+    monkeypatch.setattr(knowledge_ingest, "_knowledge_index", lambda: None)
+
+    async def public(url: str, **_k: Any) -> None:
+        return None
+
+    async def read(url: str, **_k: Any) -> tuple[str, str, str]:
+        return "The page's words.", "ok", ""
+
+    def taken(*_a: Any, **_k: Any) -> Any:
+        raise kb.KnowledgeSpaceLibraryLimit(2)
+
+    monkeypatch.setattr(dns_worker, "validate_public_url", public)
+    monkeypatch.setattr(knowledge_ingest, "_extract_page", read)
+    monkeypatch.setattr(store, "create_library", taken)
+    return store
+
+
+def test_a_page_whose_library_lost_its_place_after_admission_is_a_refusal(workspace, monkeypatch,
+                                                                        tmp_path) -> None:
+    """The S4-09 review: ``ingest_url`` let the limit leave it, and the tool
+    answered "knowledge_ingest_url failed" (effects unknown)."""
+    store = _page_whose_library_loses_its_place(monkeypatch, tmp_path)
+    registry = LocalToolRegistry(include_builtins=True)
+    try:
+        out = _run(registry, "knowledge_ingest_url", {"library_id": "docs",
+                                                      "url": "https://docs.example.test/page"})
+        assert out.get("refused") and not out.get("effect_uncertain"), out
+        assert "as its limit allows (2)" in str(out["content"]) and "refused" in str(out["content"])
+        assert store.get_library("docs") is None
+    finally:
+        store.close()
+
+
+def test_the_page_names_the_limit_it_lost_its_place_to(monkeypatch, tmp_path) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_ui import kb_api
+
+    store = _page_whose_library_loses_its_place(monkeypatch, tmp_path)
+    app = FastAPI()
+    app.include_router(kb_api.create_kb_router())
+    try:
+        refused = TestClient(app).post("/api/kb/ingest", json={
+            "library_id": "docs", "url": "https://docs.example.test/page", "mode": "page"})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["code"] == "kb_space_library_limit" and refused.json()["limit"] == 2
+    finally:
+        store.close()
+
+
 def test_a_file_shared_at_the_space_s_disk_limit_is_a_refusal(workspace, monkeypatch) -> None:
     from kazma_core.spaces import space_limits
 
@@ -317,6 +382,7 @@ LIMIT_REFUSALS: dict[str, str] = {
 }
 
 _LIMIT_NAME = re.compile(r"Limit|Quota|Full|Exceeded|TooMany|Budget|Capacity")
+_BEFORE = frozenset(n for n, why in LIMIT_REFUSALS.items() if why == "before")
 _REFUSING = {"RefusedBeforeEffect", "KnownEffectError"}
 
 
@@ -425,25 +491,83 @@ def _refuses(raised: ast.AST, func: Any) -> bool:
     return False
 
 
-def _handler_end(handler: ast.ExceptHandler, func: Any) -> str:
-    """``refused``, ``raised`` (passed on: the next handler out decides) or
-    ``returned`` (the limit becomes the tool's returned error)."""
+def _handler_end(handler: ast.ExceptHandler, func: Any, kind: str) -> tuple[str, set[str]]:
+    """``refused``, ``raised`` (passed on, as the exceptions it raises: the
+    same for a bare ``raise`` or the caught name, the new one for a
+    conversion; the next handler out decides) or ``returned`` (the limit
+    becomes the tool's returned error)."""
     raises = [n for n in ast.walk(handler) if isinstance(n, ast.Raise)]
     if any(_refuses(n.exc, func) for n in raises if n.exc is not None):
-        return "refused"
-    return "raised" if raises else "returned"
+        return "refused", set()
+    if not raises:
+        return "returned", set()
+    kinds = {_name(n.exc.func) if isinstance(n.exc, ast.Call) and _name(n.exc.func) else kind for n in raises}
+    return "raised", kinds
+
+
+#: How many calls deep the gate follows a function it can resolve: the tool,
+#: what it imports by name, and what that imports (``knowledge_ingest_url``
+#: -> ``ingest_url`` -> its own ``_ensure_library``: the S4-09 review's
+#: sibling, a limit two hops under the tool).
+_DEPTH = 3
+
+
+def _imported(root: ast.AST, func: Any) -> dict[str, Any]:
+    """The functions of Kazma's own packages *func* can name: imported in its
+    body (``from kazma_core.stores.knowledge_ingest import ingest_url``) or
+    in its module. (This file's own, for the planted controls.)"""
+    import importlib
+
+    own = ("kazma_", __name__)
+    found: dict[str, Any] = {}
+    for node in ast.walk(root):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(own):
+            try:
+                module = importlib.import_module(node.module)
+            except ImportError:
+                continue
+            for alias in node.names:
+                found[alias.asname or alias.name] = getattr(module, alias.name, None)
+    for name, value in getattr(func, "__globals__", {}).items():
+        found.setdefault(name, value)
+    return {name: value for name, value in found.items()
+            if inspect.isfunction(value) and str(value.__module__).startswith(own)}
+
+
+_LEAKS: dict[Any, set[str]] = {}
+
+
+def _leaks(func: Any, raisers: dict[str, set[str]], bases: dict[str, set[str]], depth: int) -> set[str]:
+    """The limits refused before anything is written that leave *func*."""
+    func = inspect.unwrap(func)
+    key = (func, depth)
+    if key not in _LEAKS:
+        _LEAKS[key] = set()  # a call back into itself adds nothing
+        _LEAKS[key] = _analysed(func, raisers, bases, depth)[1]
+    return _LEAKS[key]
 
 
 def returned_limits(func: Any, raisers: dict[str, set[str]], bases: dict[str, set[str]]) -> list[tuple[int, str]]:
     """(line, what) of each limit refused before anything is written that
     *func* turns into a returned error, or lets leave it (the registry then
     answers "failed after invocation"): every name of a raiser it calls or
-    hands on (``asyncio.to_thread(share_file, ...)``), and every function of
-    its own it hands on that reaches one."""
+    hands on (``asyncio.to_thread(share_file, ...)``), every function of its
+    own it hands on that reaches one, and every function it imports by name
+    that lets one leave it, to :data:`_DEPTH` calls."""
+    found, leaving = _analysed(func, raisers, bases, _DEPTH)
+    start = inspect.getsourcelines(inspect.unwrap(func))[1]
+    return found + [(start, f"{kind} leaves the tool") for kind in sorted(leaving)]
+
+
+def _analysed(func: Any, raisers: dict[str, set[str]], bases: dict[str, set[str]],
+              depth: int) -> tuple[list[tuple[int, str]], set[str]]:
+    """What :func:`returned_limits` finds in *func*, and the limits that
+    leave it."""
     func = inspect.unwrap(func)
     source = textwrap.dedent(inspect.getsource(func))
     start = inspect.getsourcelines(func)[1]
     root = ast.parse(source).body[0]
+    callees = _imported(root, func) if depth > 1 else {}
     nested = {n.name: n for n in ast.walk(root) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n is not root}
     parents: dict[int, ast.AST] = {}
     for parent in ast.walk(root):
@@ -452,24 +576,33 @@ def returned_limits(func: Any, raisers: dict[str, set[str]], bases: dict[str, se
 
     def escaping(fn: ast.AST, seen: frozenset[str], found: list[tuple[int, str]]) -> set[str]:
         """The limits that leave *fn*; each one a handler of it returns is
-        added to *found*."""
+        added to *found*. A site is a ``raise`` of a limit, or a name that
+        reaches one: a function of its own, a function it imports (by its
+        own analysis: a name it resolves is never matched by name alone --
+        ``book_x_post``'s ``schedule`` is the X service's, not the
+        scheduler's), else a raiser known by name (a method)."""
         leaving: set[str] = set()
         for node in ast.walk(fn):
-            if not isinstance(node, ast.Name | ast.Attribute) or not isinstance(node.ctx, ast.Load):
-                continue
-            name = _name(node)
-            if name in nested and name not in seen and nested[name] is not fn:
-                kinds = escaping(nested[name], seen | {name}, found)
+            if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and _name(node.exc.func) in _BEFORE:
+                name, kinds = "raise", {_name(node.exc.func)}
+            elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load):
+                name = _name(node)
+                if name in nested and name not in seen and nested[name] is not fn:
+                    kinds = escaping(nested[name], seen | {name}, found)
+                elif isinstance(node, ast.Name) and name in callees:
+                    kinds = set() if callees[name] is func else _leaks(callees[name], raisers, bases, depth - 1)
+                else:
+                    kinds = set(raisers.get(name, ()))
             else:
-                kinds = set(raisers.get(name, ()))
+                continue
             if not kinds or _owner(node) is not fn:
                 continue
             for kind in kinds:
-                end = _travel(node, kind, fn)
-                if end == "returned":
-                    found.append((node.lineno + start - 1, f"{name}: {kind} returned"))
-                elif end == "left":
-                    leaving.add(kind)
+                for end, as_kind in _travel(node, kind, fn):
+                    if end == "returned":
+                        found.append((node.lineno + start - 1, f"{name}: {as_kind} returned"))
+                    elif end == "left":
+                        leaving.add(as_kind)
         return leaving
 
     def _owner(node: ast.AST) -> ast.AST:
@@ -478,26 +611,26 @@ def returned_limits(func: Any, raisers: dict[str, set[str]], bases: dict[str, se
             here = parents.get(id(here))
         return here if here is not None else root
 
-    def _travel(node: ast.AST, kind: str, fn: ast.AST) -> str:
-        """Where *kind*, raised at *node*, ends inside *fn*."""
+    def _travel(node: ast.AST, kind: str, fn: ast.AST) -> list[tuple[str, str]]:
+        """Where *kind*, raised at *node*, ends inside *fn*, and as what:
+        ``refused``, ``returned``, or ``left`` (it leaves *fn*)."""
         child, here = node, parents.get(id(node))
         while here is not None and here is not parents.get(id(fn)):
             if isinstance(here, ast.Try) and child in here.body:
                 for handler in here.handlers:
                     if _caught(handler) & _ancestors(kind, bases):
-                        end = _handler_end(handler, func)
+                        end, kinds = _handler_end(handler, func, kind)
                         if end != "raised":
-                            return end
-                        break
+                            return [(end, kind)]
+                        return [out for new in sorted(kinds) for out in _travel(here, new, fn)]
             if here is fn:
                 break
             child, here = here, parents.get(id(here))
-        return "left"
+        return [("left", kind)]
 
     found: list[tuple[int, str]] = []
-    for kind in escaping(root, frozenset(), found):
-        found.append((start, f"{kind} leaves the tool"))
-    return found
+    leaving = escaping(root, frozenset(), found)
+    return found, leaving
 
 
 @cache
@@ -509,16 +642,36 @@ def _read() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     return _class_bases(trees), limit_raisers(trees, before)
 
 
-def _violations() -> dict[str, list[tuple[int, str]]]:
+#: (tool, function it calls) whose limit cannot reach the tool there, with
+#: why: the read follows names, not the arguments a call is given.
+ADMITTED: dict[tuple[str, str], str] = {
+    ("knowledge_ingest_site", "ingest_site"): (
+        "the tool admits the crawl first and hands ingest_site the admission (_prepared): "
+        "ingest_site asks _prepare_ingest_site, the one place its limits come from, only "
+        "when it is given none"),
+}
+
+
+def _violations() -> tuple[dict[str, list[tuple[int, str]]], set[tuple[str, str]]]:
+    """Each tool's limits refused before it acted that it returns or lets
+    leave it, and the :data:`ADMITTED` pairs that were met."""
     bases, raisers = _read()
     out: dict[str, list[tuple[int, str]]] = {}
+    met: set[tuple[str, str]] = set()
     for name, func in _mutating_tools().items():
         hits = returned_limits(func, raisers, bases)
         for spec in DELEGATES.get(name, []):
             hits += returned_limits(_resolve(spec, func), raisers, bases)
-        if hits:
-            out[name] = hits
-    return out
+        kept = []
+        for line, what in hits:
+            pair = (name, what.split(":", 1)[0])
+            if pair in ADMITTED:
+                met.add(pair)
+            else:
+                kept.append((line, what))
+        if kept:
+            out[name] = kept
+    return out, met
 
 
 def test_every_limit_exception_is_declared() -> None:
@@ -530,9 +683,11 @@ def test_every_limit_exception_is_declared() -> None:
 
 
 def test_no_tool_that_changes_something_returns_a_limit_refused_before_it_acted() -> None:
-    violations = _violations()
+    violations, met = _violations()
     assert not violations, "\n".join(
         f"{name}: line {line}: {what}" for name, hits in violations.items() for line, what in hits)
+    stale = sorted(set(ADMITTED) - met)
+    assert not stale, f"declared pairs the gate no longer meets (drop them): {stale}"
 
 
 def test_the_raisers_are_read_from_the_source() -> None:
@@ -619,6 +774,29 @@ async def _old_send_file(path: Any) -> str:
     return str(shared)
 
 
+async def _old_ingest_url_tool(url: str) -> str:
+    """The S4-09 review's shape: the tool hands the page to a function it
+    imports, which lets the library limit leave it."""
+    try:
+        from tests.test_limit_refusals_keep_the_turn import _old_ingest_url
+
+        await _old_ingest_url(url)
+        return "done"
+    except RefusedBeforeEffect:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        return f"Error: knowledge_ingest_url failed — {exc}"
+
+
+async def _old_ingest_url(url: str) -> None:
+    store: Any = None
+
+    def _ensure_library() -> None:
+        store.create_library("docs", "Docs", seed_url=url)
+
+    await asyncio.to_thread(_ensure_library)
+
+
 async def _unguarded(store: Any) -> str:
     store.create_library("docs", "Docs")
     return "done"
@@ -629,6 +807,7 @@ async def _unguarded(store: Any) -> str:
     (_old_ingest_site, "KnowledgeLibraryLimit returned"),
     (_old_send_file, "ValueError returned"),
     (_unguarded, "KnowledgeLibraryLimit leaves the tool"),
+    (_old_ingest_url_tool, "KnowledgeLibraryLimit returned"),
 ])
 def test_control_the_gate_sees_each_old_shape(planted: Any, kind: str) -> None:
     bases, raisers = _read()

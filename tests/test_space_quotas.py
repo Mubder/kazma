@@ -652,6 +652,66 @@ def test_control_without_the_space_s_own_limit_one_space_takes_every_library(mat
         store.close()
 
 
+def _as_owner() -> Any:
+    return scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID)
+
+
+def test_the_owner_s_space_keeps_the_install_s_ceiling(matrix, enforced, tmp_path, monkeypatch) -> None:
+    """The S4-09 review: an owner holding more than the limit for spaces
+    when Spaces is switched on made no library at all. The owner's space
+    keeps the install's ceiling, unless a limit is set for it itself."""
+    from kazma_core.stores import knowledge
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeSpaceLibraryLimit
+
+    monkeypatch.setattr(knowledge, "library_ceiling", lambda: 10)
+    people.set_default_space_limits({"libraries": 1}, by=OWNER_ACCOUNT_ID)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        with _as_owner():
+            for name in ("one", "two", "three"):  # past the limit for spaces
+                store.create_library(name, name)
+        assert space_limits.library_limit(OWNER_SPACE_ID) is None
+        assert space_limits.usage_of(OWNER_SPACE_ID)["limits"]["libraries"] == 10  # the ceiling
+        _make(store, matrix, A, "one")
+        with _as(matrix, A), pytest.raises(KnowledgeSpaceLibraryLimit):  # A takes the limits for spaces
+            store.create_library("two", "two")
+        _limits(OWNER_SPACE_ID, libraries=3)  # one set for the owner's space itself
+        assert space_limits.library_limit(OWNER_SPACE_ID) == 3
+        assert space_limits.usage_of(OWNER_SPACE_ID)["limits"]["libraries"] == 3
+        with _as_owner():
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.create_library("four", "four")
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.ensure_capacity("four")
+        _limits(OWNER_SPACE_ID)  # taken away: the ceiling again
+        with _as_owner():
+            store.create_library("four", "four")
+            monkeypatch.setattr(knowledge, "library_ceiling", lambda: 5)
+            with pytest.raises(KnowledgeLibraryLimit) as refused:  # the ceiling still holds it
+                store.create_library("five", "five")
+            assert type(refused.value) is KnowledgeLibraryLimit
+    finally:
+        store.close()
+
+
+def test_control_without_the_owner_s_exemption_the_owner_makes_none(matrix, enforced, tmp_path,
+                                                                     monkeypatch) -> None:
+    """Negative control: the owner's space read as any other's takes the
+    limit for spaces, and an owner past it is refused every new library."""
+    from kazma_core.stores.knowledge import KnowledgeSpaceLibraryLimit
+
+    monkeypatch.setattr(space_limits, "library_limit", lambda space: space_limits._limits_of(space).libraries)
+    people.set_default_space_limits({"libraries": 1}, by=OWNER_ACCOUNT_ID)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        with _as_owner():
+            store.create_library("one", "one")
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.create_library("two", "two")
+    finally:
+        store.close()
+
+
 def test_not_enforced_the_install_s_ceiling_alone_bounds_libraries(tmp_path, monkeypatch) -> None:
     """Spaces off: nothing is read, and no library limit but the install's,
     as before."""

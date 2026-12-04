@@ -134,6 +134,21 @@ def test_a_recorded_chat_with_nothing_yet_still_warns(matrix, enforced, tmp_path
     assert _warned(caplog)
 
 
+def test_a_crossing_is_said_when_the_memo_was_cleared_meanwhile(matrix, enforced, tmp_path, caplog,
+                                                                 monkeypatch) -> None:
+    """The memo of recorded threads is cleared when it is full: a record
+    ``_home`` read a moment ago is then not known, and asked again the
+    crossing into another space's empty chat was said at DEBUG only."""
+    theirs = "t-recorded-chat-of-b-memo-cleared"
+    threads.record_thread(theirs, Matrix.SPACE_B, matrix.account_b)
+    monkeypatch.setattr(threads, "_spaces", {})  # cleared, as a full memo is
+    monkeypatch.setattr(threads, "_remember", lambda record: None)  # and stays so
+    with caplog.at_level("WARNING", logger=_LOGGER):
+        found, _again = _read_as(matrix, tmp_path, theirs)
+    assert found is None
+    assert len(_warned(caplog)) == 2
+
+
 def test_a_read_of_the_owners_chat_from_before_spaces_still_warns(matrix, enforced, tmp_path,
                                                                 caplog) -> None:
     """No record, and checkpoints at its home: the owner's chat from before
@@ -181,7 +196,7 @@ def test_control_the_old_rule_warns_on_every_new_chat(matrix, enforced, tmp_path
     new chat's first reads are the false alarm the soak counted."""
     from kazma_gateway.stores.checkpoint import CheckpointManager
 
-    async def every_refusal_crosses(self: Any, thread_id: str, home: str) -> bool:
+    async def every_refusal_crosses(self: Any, thread_id: str, home: str, *, recorded: bool) -> bool:
         return True
 
     monkeypatch.setattr(CheckpointManager, "_read_crosses", every_refusal_crosses)

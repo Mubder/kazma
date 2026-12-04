@@ -257,7 +257,8 @@ own limits beside the install's:
 - **Knowledge libraries.** A space holds at most 100 libraries by default,
   a fifth of the install's 500, so one space never takes them all. A new
   library past it is refused with the limit named; the install's 500 still
-  bound every space together.
+  bound every space together. Your own space keeps the install's 500, as
+  before Spaces, unless you set a limit for it on Settings → People.
 
 Settings → People shows each space's usage beside its limits (counts and
 sizes, never what it holds), and sets the limits for spaces and, for any

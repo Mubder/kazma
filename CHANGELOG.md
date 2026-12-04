@@ -13,8 +13,9 @@ person gets an account.
   limit is refused a new library with the limit named ("This space holds as
   many libraries as its limit allows (100)", in English and Arabic on the
   Knowledge page);
-  the install's ceiling still bounds every space together. With Spaces off
-  nothing changes.
+  the install's ceiling still bounds every space together. Your own space
+  keeps the install's 500, as before Spaces, unless you set a limit for it.
+  With Spaces off nothing changes.
 - A member's new chat no longer logs "a read of thread ... was refused: it
   is another space's" on its first turn: 556 of them in a 28-minute soak
   run, drowning real warnings. The warning stays for a real crossing: a
@@ -26,8 +27,9 @@ person gets an account.
   been booked; anyone could meet it, with Spaces on or off. A timing that
   cannot be booked and an unknown kind are refusals too.
 - The same refusal, found by a new check over every tool that changes
-  something: creating a Knowledge library at a limit, a site crawl whose
-  library lost the last place after the crawl was admitted, and sharing a
+  something: creating a Knowledge library at a limit, a site crawl or a
+  page whose library lost the last place after it was admitted (the page is
+  refused on the Knowledge page too, with the limit named), and sharing a
   file into a web chat at the space's disk limit.
 
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
