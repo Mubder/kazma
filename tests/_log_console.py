@@ -2,7 +2,7 @@
 
 ``setup_logging`` runs once per process, and its console handler writes to
 the process's own stdout from the log writer thread
-(``logging_config.ProcessStreamHandler``). In a test run that is file
+(``logging_config._ProcessStreamHandler``). In a test run that is file
 descriptor 1: a record the thread writes while pytest has paused its
 capture, between a test's phases, goes straight to the run's output. On
 2026-12-04 WARNING lines and a traceback holding a test's planted secret
@@ -21,7 +21,7 @@ import sys
 def _on_a_process_stream(handler: logging.Handler) -> bool:
     """A handler that writes to the process's own stdout or stderr."""
     config = sys.modules.get("kazma_core.logging_config")
-    if config is not None and isinstance(handler, config.ProcessStreamHandler):
+    if config is not None and isinstance(handler, config._ProcessStreamHandler):
         return True
     if isinstance(handler, logging.FileHandler) or not isinstance(handler, logging.StreamHandler):
         return False

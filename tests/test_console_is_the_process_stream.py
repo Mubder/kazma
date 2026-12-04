@@ -146,7 +146,7 @@ def test_the_console_writes_to_the_process_stdout_never_the_command_s(fresh_logg
     process = fresh_logging.getvalue()
     assert RECORD in process and FAILED in process and "Traceback" in process, process
     console = [h for h in logging_config._written_handlers if h.get_name() == "console"]
-    assert len(console) == 1 and isinstance(console[0], logging_config.ProcessStreamHandler)
+    assert len(console) == 1 and isinstance(console[0], logging_config._ProcessStreamHandler)
 
 
 def test_control_the_held_console_prints_a_logging_error(fresh_logging, monkeypatch):
@@ -177,15 +177,15 @@ def test_a_closed_process_stdout_skips_the_record_without_a_report(fresh_logging
 def test_no_process_stdout_skips_the_record(monkeypatch):
     """``pythonw``: no stdout at all."""
     monkeypatch.setattr(sys, "__stdout__", None)
-    handler = logging_config.ProcessStreamHandler("stdout")
+    handler = logging_config._ProcessStreamHandler("stdout")
     handler.emit(logging.LogRecord("x", logging.INFO, __file__, 1, RECORD, None, None))
     handler.flush()
 
 
 def test_the_handler_names_only_the_two_streams():
-    assert logging_config.ProcessStreamHandler("stderr").stream is sys.__stderr__
+    assert logging_config._ProcessStreamHandler("stderr").stream is sys.__stderr__
     with pytest.raises(ValueError):
-        logging_config.ProcessStreamHandler("stdin")
+        logging_config._ProcessStreamHandler("stdin")
 
 
 # ── Gate 1: no log handler in Kazma or its scripts holds a replaceable stream ──

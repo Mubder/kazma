@@ -21,7 +21,7 @@ This module wires up a proper two-handler setup:
     older than the window, so the log always holds the last N days with no
     line lost. UTF-8. Retention is configurable via the Settings UI
     (``logging.retention_days`` in ConfigStore) or ``KAZMA_LOG_RETENTION_DAYS``.
-  - **ProcessStreamHandler** → the process's own stdout at the same level —
+  - **_ProcessStreamHandler** → the process's own stdout at the same level —
     preserves the "logs in the terminal" behaviour during interactive
     development.
 
@@ -105,7 +105,6 @@ from kazma_core.security.url_credentials import mask_urls_in_text
 __all__ = [
     "StructuredJSONFormatter",
     "SafeTimedRotatingFileHandler",
-    "ProcessStreamHandler",
     "setup_logging",
     "is_debug",
     "LOG_LEVELS",
@@ -171,7 +170,7 @@ class SafeTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             self.rolloverAt = self.computeRollover(int(_time.time()))
 
 
-class ProcessStreamHandler(logging.StreamHandler):
+class _ProcessStreamHandler(logging.StreamHandler):
     """A console handler on the process's own stdout or stderr
     (``sys.__stdout__`` / ``sys.__stderr__``), read at each record.
 
@@ -349,7 +348,7 @@ def _console_never_raises() -> None:
     """A console that cannot encode a character writes it escaped, never raises.
 
     The console handler writes to the process's own stdout
-    (:class:`ProcessStreamHandler`). When it is a file or a pipe on
+    (:class:`_ProcessStreamHandler`). When it is a file or a pipe on
     Windows its encoding is the locale's (cp1252), and every line holding a
     character outside it -- an arrow, Arabic text, an emoji -- raised in the
     handler: a "--- Logging error ---" traceback on stderr per line, and the
@@ -477,8 +476,8 @@ def setup_logging(level: str | None = None) -> str:
             },
             "console": {
                 # The process's own stdout, never a capture or a command's
-                # output put in sys.stdout's place (ProcessStreamHandler).
-                "()": "kazma_core.logging_config.ProcessStreamHandler",
+                # output put in sys.stdout's place (_ProcessStreamHandler).
+                "()": "kazma_core.logging_config._ProcessStreamHandler",
                 "which": "stdout",
                 "formatter": console_formatter,
                 "level": effective,
@@ -501,7 +500,7 @@ def setup_logging(level: str | None = None) -> str:
     except Exception:
         # Last-resort fallback: basic config so we at least get stderr --
         # its records one line each, like the queue handler's.
-        logging.basicConfig(level=effective, handlers=[ProcessStreamHandler("stderr")])
+        logging.basicConfig(level=effective, handlers=[_ProcessStreamHandler("stderr")])
         for handler in logging.getLogger().handlers:
             if not any(isinstance(f, _OneLineFilter) for f in handler.filters):
                 handler.addFilter(_OneLineFilter())

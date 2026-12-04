@@ -120,7 +120,7 @@ has a gate that fails on the old code.
   (`kazma_gateway/outbound_flags.py`, FA-128). Logging writes on a writer
   thread behind one `QueueHandler`; the turn id is read on the caller's side
   and exceptions are rendered there (`logging_config._write_behind_a_queue`,
-  `drain_logs`, FA-135). The console handler is `ProcessStreamHandler`: it
+  `drain_logs`, FA-135). The console handler is `_ProcessStreamHandler`: it
   writes to the process's own stdout (`sys.__stdout__`, read at each
   record), never to whatever sits in `sys.stdout` (a test's capture, closed
   when the test ends, printed "--- Logging error ---" into later tests; a

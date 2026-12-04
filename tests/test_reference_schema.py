@@ -94,7 +94,7 @@ class _Server:
         return False
 
     def execute(self, statement, *args):
-        from psycopg import sql
+        sql = pytest.importorskip("psycopg").sql  # the main Tests job has no psycopg
 
         self._last = statement.as_string(None) if isinstance(statement, sql.Composable) else str(statement)
         self.said.append(self._last)
