@@ -289,6 +289,13 @@ packages = ["kazma-core/kazma_core", "kazma-skills/kazma_skills", "kazma-ui/kazm
 # verified wheel. Git ignores it; an artifact is included all the same.
 artifacts = ["kazma-cli/kazma_cli/locked_versions.txt"]
 
+# `uv build` makes the source archive first and the wheel from that archive,
+# so a git-ignored file the wheel must carry has to be in the archive too:
+# without this the 0.22.0 release's wheel had no locked versions and the
+# release refused it (2026-12-04). Gate: tests/test_release_artifacts_reach_the_wheel.py.
+[tool.hatch.build.targets.sdist]
+artifacts = ["kazma-cli/kazma_cli/locked_versions.txt"]
+
 # Kazma Watch's Worker, for `kazma observer setup` on an install made from a
 # wheel (a checkout reads deploy/observer itself: watch_setup.worker_source).
 [tool.hatch.build.targets.wheel.force-include]
