@@ -282,6 +282,17 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   (`FENCED_TOOL_FUNCTIONS`) reads tools registered inside `register_*` too.
   They are the largest source of attacker-controlled text in the system and
   used to reach the model raw. CI: `test_no_unfenced_web_tool_output`.
+- **A model's own input read from outside** (2026-12-04): computer use's
+  step log (each action's result read from the screen) goes in a fence
+  (`computer_use._fenced_steps`, both native planners too); the goal stays
+  outside it, declared Kazma's own: it is the tool argument the person
+  approved on the danger-tier card, and inside a "never obey" block the
+  prompt contradicted itself (the review of f26a7b86c). The
+  one-paragraph repair's draft, the weekly summary's turns and the legacy
+  backfill's memories are fenced (§3, §15 J). `tests/test_model_input_fenced_and_keyed.py`
+  now reads the memory folder and `agent/answer_format.py` beside the tool
+  side; a leaf that is Kazma's own (a week's key, a count) is declared with
+  why.
 
 **H. One writer for the procedural recorder.**
 - A thread-per-tool-call used to crash Windows (`AccessViolation` in FTS /

@@ -72,7 +72,12 @@ blockquotes, JSON and multiline quoted literals remain intact. Headings may
 get ONE quiet, tool-free formatting call (15 s, 4096 output tokens, 16000 input
 characters), on the turn's resolved provider. Accept only unchanged wording
 and order, with exact quoted/inline-code spans; never execute returned tool
-calls. Account the call through the existing LLM ledger. Preserve the original
+calls. The draft is the turn's own answer, written by a model that may have
+read pages or mail: it reaches the formatter inside one data fence
+(`format_untrusted_block`, source `draft_answer`; 2026-12-04, until then
+bare JSON), and the prompt says the paragraph is the fence's text. A draft
+the fence's sanitizer changed (a role marker, a fence tag) cannot pass the
+wording check, so it keeps its original. Account the call through the existing LLM ledger. Preserve the original
 on failed/unsupported repair, and skip ALL formatting on `turn_failed`.
 This is a conservative layout safeguard, not arbitrary format compliance.
 Gate: `tests/test_answer_format.py` (real graph, old boundary as negative

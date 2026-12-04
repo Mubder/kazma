@@ -39,6 +39,7 @@ from typing import Any
 from kazma_core.memory import fact_names
 from kazma_core.memory.limits import episode_text
 from kazma_core.memory.entity_resolution import slug as _slug
+from kazma_core.safety.prompt_fence import format_untrusted_block
 from kazma_core.spaces.scope import OWNER_SPACE_ID
 
 logger = logging.getLogger(__name__)
@@ -269,7 +270,10 @@ def _llm_extract_beliefs_from_memories(
             "- object: SHORT value (1-4 words max), NOT a sentence\n"
             "- Skip if nothing durable. Return {\"beliefs\": []} if no facts.\n"
             "- Never extract 'noted' or generic predicates.\n\n"
-            f"Memory entries:\n{batch_text}"
+            # Memory read back: it can quote a page or a mail, so the entries
+            # travel inside a data fence (AGENTS.md section 11, 26 G).
+            "Memory entries:\n"
+            + format_untrusted_block(batch_text, source="legacy_memories")
         )
         try:
             import asyncio

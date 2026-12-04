@@ -511,10 +511,38 @@ def _words(turns: list[_Turn]) -> int:
     return _LONG_SUMMARY_WORDS if len(turns) > _LONG_TOPIC else _SUMMARY_WORDS
 
 
+#: The label of the fence the week's turns travel in.
+_TURNS_SOURCE = "memory_turns"
+
+
+def _turns_shown(rendered: list[str]) -> list[int]:
+    """The turns shown, their data fence within :data:`_PROMPT_CHARS`.
+    The fence's own text (tag, preamble, markers) comes out of the budget,
+    and the fenced block is measured after sampling: the sanitizer writes a
+    planted role marker ("<|x|>") as "[redacted-marker]", longer than it
+    was, so a week of them is sampled again with less (the review of
+    f26a7b86c). Never fewer than :func:`_sample`'s first and last turn."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
+    budget = _PROMPT_CHARS - (len(format_untrusted_block("x", source=_TURNS_SOURCE)) - 1)
+    while True:
+        shown = _sample(rendered, budget)
+        block = format_untrusted_block("\n\n".join(rendered[i] for i in shown), source=_TURNS_SOURCE)
+        if len(block) <= _PROMPT_CHARS or len(shown) <= 2:
+            return shown
+        budget -= len(block) - _PROMPT_CHARS
+
+
 def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[str, str]]:
+    """The model's messages for one topic of one week. The turns are memory
+    read back -- a question or answer can quote a page or a mail -- so they
+    travel inside one data fence (AGENTS.md section 11, 26 G); the fence's own
+    text comes out of :data:`_PROMPT_CHARS`, so the prompt keeps its size."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
+
     zone = memory_zone()
     rendered = [_render(t, zone) for t in turns]
-    shown = _sample(rendered, _PROMPT_CHARS)
+    shown = _turns_shown(rendered)
     # The week's Monday from its key, with no zone (an old week a server
     # wrote in its own local time is rebuilt with its own Monday; the step 5
     # final review's M); else its start read at midday.
@@ -537,7 +565,8 @@ def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[st
         system += _SHARED_SPACE_LINES
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": head + "\n\n" + "\n\n".join(rendered[i] for i in shown)},
+        {"role": "user", "content": head + "\n\n" + format_untrusted_block(
+            "\n\n".join(rendered[i] for i in shown), source=_TURNS_SOURCE)},
     ]
 
 

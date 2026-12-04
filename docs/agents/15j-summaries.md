@@ -35,7 +35,22 @@ queued by the maintenance sweep with at most two weeks in flight.
   (`topic_summary_rebuild`), or retired below the minimum. A summary the
   user forgets is a tombstone its week never writes again (`_covered`: a
   topic mostly made of another summary's turns is that summary, even after a
-  late turn joins it). The model's text passes `prompt_fence.filter_injection`
+  late turn joins it). The week's turns are memory read back (an answer can
+  quote a page or a mail): they reach the model inside one data fence
+  (`format_untrusted_block`, source `memory_turns`; 2026-12-04, sent bare
+  until then), after the head line. The fence's own text (777 characters)
+  comes out of `_PROMPT_CHARS`, so the message keeps its size: a week that
+  fits grows by the fence, a week sampled to fit shows about 5% fewer
+  characters of turns (15,223). The fenced block is measured after
+  sampling and sampled again when it is over (`_turns_shown`): the
+  sanitizer writes a role marker ("<|x|>") as "[redacted-marker]", longer.
+  The system prompt is unchanged, so a provider's cached prefix is too.
+  Gates: `tests/test_memory_topic_summaries.py` (a planted instruction in EN
+  and AR inside the one fence; the budget, the old budget as control; a
+  week of markers, the fixed budget as control),
+  `tests/test_model_input_fenced_and_keyed.py` (the memory folder is in its
+  scan). Whether the summaries read as well on a real model is the owner's
+  call: no paid run was made. The model's text passes `prompt_fence.filter_injection`
   and a credential mask (`_scrub`: its own colon rule, plus the phrase
   forms in `mask_urls_in_text`; "token: expired" stays). **The store is a compare-and-set** (`_store`,
   Memory audit M05, 2026-10-13): the model call takes up to a minute per
