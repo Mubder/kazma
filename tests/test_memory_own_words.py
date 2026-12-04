@@ -15,7 +15,6 @@ pass still reads all of it, at an inference's trust.
 from __future__ import annotations
 
 import re
-import time
 from unittest.mock import patch
 
 import pytest
@@ -24,6 +23,7 @@ from kazma_core.memory.belief_extractor import extract_beliefs_heuristic
 from kazma_core.memory.own_words import own_words
 from kazma_core.memory.provenance import USER_EXPLICIT, agent_write_source
 from kazma_core.memory.remember_request import is_remember_request
+from tests._growth import costs_no_more
 
 #: One sentence per quick-pass pattern, and the fact each gives said plainly.
 STATEMENTS = [
@@ -150,13 +150,11 @@ def test_the_attachment_shape_in_the_write_scenarios_is_the_builders(tmp_path, m
 
 
 def test_a_long_message_is_read_in_linear_time():
+    """Counted, never timed (``tests/_growth.py``): four times the text costs
+    at most six times the work."""
     hostile = ("she said: x\n" * 20000) + ("\"I " * 20000) + ("[Attached: " * 5000) + ("> " * 20000)
-    started = time.perf_counter()
-    own_words(hostile)
-    small = time.perf_counter() - started
-    started = time.perf_counter()
-    own_words(hostile * 4)
-    assert time.perf_counter() - started < max(1.0, small * 12)
+    holds, small, big = costs_no_more(own_words, hostile, hostile * 4, slack=6)
+    assert holds, (small, big)
 
 
 # ── negative control: the paths as they were ─────────────────────────────
@@ -337,12 +335,8 @@ def test_control_the_first_rules_missed_the_reviews_forms(monkeypatch):
 ])
 def test_the_reviews_rules_read_a_long_message_in_linear_time(piece):
     small = piece * 4000
-    started = time.perf_counter()
-    own_words(small)
-    once = time.perf_counter() - started
-    started = time.perf_counter()
-    own_words(small * 4)
-    assert time.perf_counter() - started < max(1.0, once * 12), piece
+    holds, once, big = costs_no_more(own_words, small, small * 4, slack=6)
+    assert holds, (piece, once, big)
 
 
 # ── the security review of F1's second half (2026-11-18) ─────────────────
@@ -491,35 +485,37 @@ def test_a_long_message_is_read_to_its_last_paragraph_break_before_the_cap():
 def test_every_scanner_reads_a_long_message_in_bounded_time(shape):
     """The review measured about six microseconds a line (12 s for 2 MiB).
     Read at most ``_SCAN_MAX`` characters: four times the text costs no more
-    than the cap's."""
+    than three times the cap's. Counted, never timed (``tests/_growth.py``):
+    the characters the three hand the regex engine, the measure of a cap
+    (their 2.4 million Python calls on a capped text cost seconds under a
+    profiler)."""
     from kazma_core.memory.belief_extractor import extract_beliefs_heuristic as quick
     from kazma_core.memory.clause_subject import names_no_one_else
 
-    def took(text: str) -> float:
-        started = time.perf_counter()
+    def read(text: str) -> None:
         own_words(text)
         quick(text)
         names_no_one_else(text, "Lyon")
-        return time.perf_counter() - started
 
-    small = shape * (100_000 // len(shape))
-    once = took(small)
-    assert took(small * 4) < max(0.5, once * 3), shape
+    small = shape * (25_000 // len(shape))  # past the cap, which is 2,000 characters
+    holds, once, big = costs_no_more(read, small, small * 4, slack=3, mode="read")
+    assert holds, (shape, once, big)
 
 
 def test_control_without_the_cap_a_long_message_costs_its_length(monkeypatch):
-    """Negative control: with every line read, 200,000 lines cost far more
-    than the cap's."""
+    """Negative control: with the cap, four times the lines cost the same
+    work; with every line read, more than three times as much. Counted, never
+    timed (``tests/_growth.py``), under a cap of 200 characters: the same
+    reading at a hundredth of the calls."""
     from kazma_core.memory import own_words as ow
 
-    text = "\n" * 200_000
-    started = time.perf_counter()
-    ow.own_words(text)
-    bounded = time.perf_counter() - started
+    monkeypatch.setattr(ow, "_SCAN_MAX", 200)
+    text = "\n" * 300
+    holds, capped, capped_big = costs_no_more(ow.own_words, text, text * 4, slack=1.0, mode="chars")
+    assert holds, (capped, capped_big)
     monkeypatch.setattr(ow, "_bounded", lambda body: body)
-    started = time.perf_counter()
-    ow.own_words(text)
-    assert time.perf_counter() - started > max(0.05, bounded * 10)
+    holds, whole, whole_big = costs_no_more(ow.own_words, text, text * 4, slack=3, mode="chars")
+    assert not holds, (whole, whole_big)
 
 
 # ── rule B of the second security review of F1 (2026-11-18) ──────────────
@@ -694,12 +690,8 @@ def test_control_the_rules_before_rule_b_gave_each_paste_and_lost_the_greeting(m
 ])
 def test_rule_bs_shapes_read_a_long_message_in_bounded_time(piece):
     small = piece * (100_000 // len(piece))
-    started = time.perf_counter()
-    own_words(small)
-    once = time.perf_counter() - started
-    started = time.perf_counter()
-    own_words(small * 4)
-    assert time.perf_counter() - started < max(0.5, once * 3), piece
+    holds, once, big = costs_no_more(own_words, small, small * 4, slack=3)
+    assert holds, (piece, once, big)
 
 
 # ── rule C: a pasted text the user asks to remember is not their statement ──

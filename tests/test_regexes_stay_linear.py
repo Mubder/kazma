@@ -42,7 +42,7 @@ from kazma_core.security import token_shapes
 from kazma_core.support import problem_report
 from kazma_core.url_utils import normalize_provider_url
 
-from tests._growth import grows_faster_than_linear
+from tests._growth import grows_faster_than_linear, stays_linear
 
 OLD_VERSION = re.compile(r"^v?\d+([._]\d+)+([._-]?[a-z0-9]+)*$", re.I)
 OLD_VERSIONED = re.compile(r"/v\d+[a-z0-9]*(?:/|$)")
@@ -181,45 +181,24 @@ def test_hostile_inputs_finish_at_once():
 
 
 def _grows_faster_than_linear(fn, make, small: int, factor: int = 2) -> bool:
-    """True when multiplying the input by ``factor`` multiplies the time by more than 1.5 x ``factor``.
+    """True when multiplying the input by ``factor`` multiplies the work by more than 1.5 x ``factor``.
 
-    The quadratic controls use a factor of 4: their time then grows 16-fold
-    against a bar of 6, so a busy CI runner's noise cannot hide it (a factor
-    of 2 gave 4-fold against 3, and a loaded Linux runner measured under it,
-    2026-11-15). The exponential one keeps 2: four times its input would take
-    minutes.
-
-    Measured by ``tests/_growth.py``: the two inputs timed in turns, the
-    majority of three comparisons. A linear function at a size that runs in
-    microseconds read as growing once on a busy CI runner (2026-11-21), and
-    one noisy measurement must decide neither way. A function that does grow
-    faster reads so every time.
+    The quadratic controls use a factor of 4 (their work grows 16-fold
+    against a bar of 6); the exponential one keeps 2, four times its input
+    would run for minutes. Counted by ``tests/_growth.py`` (the regex
+    engine's steps and the Python calls), never timed: a loaded CI runner
+    read a quadratic pattern as linear, and a linear one as growing, while
+    this was timed (2026-11-15, 2026-11-21).
     """
     return grows_faster_than_linear(fn, make, small, factor)
 
 
-#: The time the smaller input must take before a "stays linear" reading
-#: means anything. outside_fences reads 400 fence openings (16 KB) in about a
-#: microsecond, and at that size a fixed cost alone made four times the input
-#: take seven times as long: CI read the linear reader as growing (2026-11-22).
-_LINEAR_FLOOR_S = 0.0005
-
-
 def _stays_linear(fn, make, small: int, factor: int = 4) -> bool:
-    """The opposite claim to ``_grows_faster_than_linear``, made where it can hold.
-
-    The input grows (doubling, at most 2**12 times) until the smaller size
-    takes ``_LINEAR_FLOOR_S``; only then is the growth compared. The
-    controls that a function DOES grow faster never use this: doubling an
-    exponential pattern's input would run for minutes.
-    """
-    size = small
-    for _ in range(12):
-        fn(make(size))  # warm
-        if min(_timed(fn, make(size)) for _ in range(3)) >= _LINEAR_FLOOR_S:
-            break
-        size *= 2
-    return not _grows_faster_than_linear(fn, make, size, factor)
+    """The opposite claim to ``_grows_faster_than_linear``, counted at *small*
+    as given (``tests/_growth.stays_linear``). A count has no floor to wait
+    for: timed, a fixed cost at a size that ran in microseconds read as
+    growth (2026-11-22)."""
+    return stays_linear(fn, make, small, factor)
 
 
 def test_control_a_token_shape_without_its_run_start_grows_faster_than_the_input():
@@ -232,7 +211,7 @@ def test_control_a_token_shape_without_its_run_start_grows_faster_than_the_input
 
 
 def test_control_the_old_patterns_grow_faster_than_the_input():
-    assert _grows_faster_than_linear(OLD_VERSION.match, lambda n: "0.0" + "a" * n + "!", 9)
+    assert _grows_faster_than_linear(OLD_VERSION.match, lambda n: "0.0" + "a" * n + "!", 5)
     assert _grows_faster_than_linear(lambda s: OLD_FENCE.sub("x", s), lambda n: "<kazma:data" * n, 1500, 4)
     assert _grows_faster_than_linear(lambda s: OLD_VERSIONED.search(s), lambda n: "/v0" + "0" * n + "!", 3000, 4)
     assert _grows_faster_than_linear(lambda s: OLD_EMAIL.sub("x", s), lambda n: "%" * n, 3000, 4)

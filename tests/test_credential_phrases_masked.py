@@ -18,7 +18,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import time
 from pathlib import Path
 
 import pytest
@@ -37,6 +36,7 @@ from kazma_core.errors import (
 )
 from kazma_core.security.config_mask import MASK, mask_deep
 from kazma_core.security.url_credentials import mask_urls_in_text
+from tests._growth import grows_faster_than_linear, stays_linear
 
 ROOT = Path(__file__).resolve().parents[1]
 _MARK = r"[\u064B-\u065F\u0670\u0640]*+"
@@ -327,43 +327,35 @@ def test_control_the_old_no_colon_form_over_masked():
 
 
 def test_control_the_old_userinfo_pattern_grew_and_the_new_one_does_not():
+    """Counted, never timed (``tests/_growth.py``): the old pattern's work
+    grows sixteen-fold on four times the input, the new patterns' and
+    ``mask_urls_in_text``'s four-fold. Timed, twice the input read 2.3 times
+    as long on a shared CI runner, under a bar of 3 (run 47420775058), and
+    2.9 times on its rerun; a wider margin only moved the bar."""
     old = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^@\s/'\"]+@", re.IGNORECASE)
-
-    def elapsed(pattern, text):
-        start = time.perf_counter()
-        pattern.findall(text)
-        return time.perf_counter() - start
-
-    short = elapsed(old, "a" * 6_000)
-    long = elapsed(old, "a" * 12_000)
-    assert long > short * 3, (short, long)
-    for pattern, text in (
-        (_REDACT_SECRETS, "a" * 200_000),
-        (_PROSE_SECRETS, "password " + "a" * 200_000),
-        (_PROSE_SECRETS, '"' + "a" * 200_000),
-        (_PROSE_SECRETS, "pin " * 50_000),
-        (_PROSE_SECRETS, "ab-cd-ef-" * 25_000),
-        (_PROSE_SECRETS, "password ab-cd-ef " * 10_000),
-        (_ARABIC_SECRET, "ا" * 200_000),
-        (_ARABIC_JSON_SECRET, '"' + "ا" * 200_000),
+    assert grows_faster_than_linear(old.findall, lambda n: "a" * n, 200)
+    for pattern, make in (
+        (_REDACT_SECRETS, lambda n: "a" * n),
+        (_PROSE_SECRETS, lambda n: "password " + "a" * n),
+        (_PROSE_SECRETS, lambda n: '"' + "a" * n),
+        (_PROSE_SECRETS, lambda n: "pin " * (n // 4)),
+        (_PROSE_SECRETS, lambda n: "ab-cd-ef-" * (n // 9)),
+        (_PROSE_SECRETS, lambda n: "password ab-cd-ef " * (n // 18)),
+        (_ARABIC_SECRET, lambda n: "ا" * n),
+        (_ARABIC_JSON_SECRET, lambda n: '"' + "ا" * n),
     ):
-        took = elapsed(pattern, text)
-        assert took < 1.0, (pattern, took)
-        assert took < long
-    for text in (
-        "a" * 200_000,
-        "password " + "a" * 200_000,
-        "password:" + "a" * 200_000,
-        "password:\n" + "a" * 200_000,
-        "-" * 200_000,
-        "pin " * 50_000,
-        "ab-cd-ef-" * 25_000,
-        "password ab-cd-ef " * 10_000,
+        assert stays_linear(pattern.findall, make, 2000), (pattern.pattern[:40], make(20))
+    for make in (
+        lambda n: "a" * n,
+        lambda n: "password " + "a" * n,
+        lambda n: "password:" + "a" * n,
+        lambda n: "password:\n" + "a" * n,
+        lambda n: "-" * n,
+        lambda n: "pin " * (n // 4),
+        lambda n: "ab-cd-ef-" * (n // 9),
+        lambda n: "password ab-cd-ef " * (n // 18),
     ):
-        start = time.perf_counter()
-        mask_urls_in_text(text)
-        took = time.perf_counter() - start
-        assert took < 1.0, (len(text), took)
+        assert stays_linear(mask_urls_in_text, make, 2000), make(20)
 
 
 def _marked(label: str) -> str:

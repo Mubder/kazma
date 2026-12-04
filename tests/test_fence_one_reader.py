@@ -34,6 +34,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._growth import stays_linear
+
 REPO = Path(__file__).resolve().parents[1]
 
 #: The two preambles a fence Kazma stored may hold, written out here (not
@@ -212,12 +214,16 @@ def _timed(text: str) -> float:
 ], ids=["typed lines", "a typed head", "bare tags"])
 def test_the_reader_is_linear_in_typed_openings(unit):
     """40,000 typed opening lines took 4 s: the rest of the text was copied
-    at each (the recheck of 7edff6f32). Four times the openings take about
-    four times as long, and 1.6 MB of them well under a second."""
+    at each (the recheck of 7edff6f32). Four times the openings cost about
+    four times the work, counted (``tests/_growth.py``: the regex engine's
+    steps and the Python calls); and 1.6 MB of them read well under a second,
+    the one reading a count cannot make: a copy made by slicing is no call."""
+    from kazma_core.safety.prompt_fence import without_fence_wording
+
     n = max(1000, 1_600_000 // len(unit) // 4)
-    small, big = _timed(unit * n), _timed(unit * 4 * n)
+    big = _timed(unit * 4 * n)
     assert big < 1.0, (n, big)
-    assert big < 8 * max(small, 0.002), (small, big)
+    assert stays_linear(without_fence_wording, lambda k: unit * k, max(25, 4000 // len(unit))), unit
 
 
 # -- both preambles, written out here ------------------------------------------

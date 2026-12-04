@@ -20,15 +20,20 @@ names; the same after the pattern's literal head (``<`` before the spaces of
 pattern). A pattern is used the way its call uses it: ``match`` and
 ``fullmatch`` anchored, everything else read to the end (as ``sub`` and
 ``findall`` do). Each input is run at a quarter of the size, then the whole
-size, and one that takes over :data:`SUSPECT_S` there at four times the size:
-slow means more than :data:`SLOW_S` at four times and more than eight times
-the whole size's time (linear grows four-fold, quadratic sixteen), or more
-than :data:`CLEARLY_SLOW_S` at the quarter or the whole size. The first slow
-input names the pattern. A quadratic pattern with a small constant
-(``<[^>]+>``: 3 ms at 3,000 characters, 0.5 s at 40,000) is caught by the
-growth, not by a time at one size. A pattern with no unbounded repeat is
-linear by its shape (:func:`every_repeat_bounded`): only its time at each
-size is read, since a busy runner's timing of its growth decides nothing.
+size, and one that takes over :data:`SUSPECT_S` there at four times the size.
+Slow means more than :data:`CLEARLY_SLOW_S` at the quarter or the whole
+size, or growth: over :data:`SLOW_S` at four times the size (the clock only
+screens), then the regex engine's work counted at two small sizes
+(``tests/_regex_work.py``, a matcher checked against ``re``) grows more
+than six-fold on four times the input (linear four-fold, quadratic
+sixteen). The count decides, never a ratio of two timings: a busy runner
+paused a plain character class's runs (2026-11-24) and read a bounded
+pattern at 8.9 times (2026-11-27), and six timed confirmations still left it
+to the clock. The first slow input names the pattern. A quadratic pattern
+with a small constant (``<[^>]+>``: 3 ms at 3,000 characters, 0.5 s at
+40,000) is caught by the growth, not by a time at one size. A pattern with
+no unbounded repeat is linear by its shape (:func:`every_repeat_bounded`):
+only its time at each size is read.
 
 The patterns run in a child process, one at a time; a pattern that does not
 finish within :data:`PATTERN_TIMEOUT_S` is named (the child is stopped and
@@ -459,8 +464,56 @@ def _run(compiled: re.Pattern[str], op: str, text: str) -> float:
     return time.perf_counter() - start
 
 
-#: How many more runs a slow growth must survive before it names a pattern.
-CONFIRMATIONS = 6
+#: The smallest and the largest size (characters) at which a growth the clock
+#: screened is counted, and the larger is four times the smaller. The work is
+#: exact, so a small input shows it; a cubic pattern costs the matcher about
+#: a million steps at 187 characters.
+COUNTED_SMALLEST = N // 64
+COUNTED_LARGEST = N // 4
+
+
+def largest_bound(pattern: str, flags: int) -> int:
+    """The largest finite bound of a repeat in *pattern* (60 for ``{1,60}?``), or 0."""
+    def walk(items) -> int:
+        most = 0
+        for op, av in items:
+            if op in (sre_c.MAX_REPEAT, sre_c.MIN_REPEAT, sre_c.POSSESSIVE_REPEAT):
+                most = max(most, 0 if av[1] == sre_c.MAXREPEAT else av[1], walk(av[2]))
+            elif op is sre_c.SUBPATTERN:
+                most = max(most, walk(av[3]))
+            elif op is sre_c.ATOMIC_GROUP:
+                most = max(most, walk(av))
+            elif op in (sre_c.ASSERT, sre_c.ASSERT_NOT):
+                most = max(most, walk(av[1]))
+            elif op is sre_c.BRANCH:
+                most = max(most, *(walk(branch) for branch in av[1]))
+            elif op is sre_c.GROUPREF_EXISTS:
+                most = max(most, walk(av[1]), walk(av[2]) if av[2] else 0)
+        return most
+
+    try:
+        return walk(sre_parse.parse(pattern, flags))
+    except (re.error, ValueError, TypeError):
+        return 0
+
+
+def counted_sizes(pattern: str, flags: int) -> tuple[int, int]:
+    """Where to count: past twice the pattern's largest bound. Below it a
+    bounded repeat's work at each start still grows with the input, and
+    ``event_text._NO_THEN`` (``{1,60}?``) read 7.9-fold at 46 and 187
+    characters, linear past 250."""
+    small = min(max(COUNTED_SMALLEST, 2 * largest_bound(pattern, flags)), COUNTED_LARGEST // 4)
+    return small, 4 * small
+
+
+def counted_growth(compiled: re.Pattern[str], op: str, recipe) -> tuple[int, int] | None:
+    """The regex engine's work on *recipe* at :func:`counted_sizes`, when four
+    times the input costs more than six times the work; else None."""
+    from tests._regex_work import steps
+
+    how = op if op in ("match", "fullmatch") else "all"
+    small, large = (steps(compiled, recipe.text(n), how) for n in counted_sizes(compiled.pattern, compiled.flags))
+    return (small, large) if large > 6 * small else None
 
 
 def every_repeat_bounded(pattern: str, flags: int) -> bool:
@@ -521,17 +574,16 @@ def measure(literal: Literal) -> dict | None:
         if whole < SUSPECT_S or linear_by_shape:
             continue
         four = _run(compiled, literal.op, recipe.text(4 * N))
-        # Confirmed, so a late scheduling slice decides nothing: the fastest of
-        # up to CONFIRMATIONS more runs. A busy CI runner paused both of two
-        # runs of a plain character class (0.5 ms, then 20.6 ms, 2026-11-24).
-        for _ in range(CONFIRMATIONS):
-            if not (four > SLOW_S and four > 8 * whole):
-                break
-            whole = min(whole, _run(compiled, literal.op, recipe.text(N)))
-            four = min(four, _run(compiled, literal.op, recipe.text(4 * N)))
-        else:
-            if four > SLOW_S and four > 8 * whole:
-                return {"input": str(recipe), "seconds at n": round(whole, 4), "seconds at 4n": round(four, 4)}
+        if four <= SLOW_S:
+            continue
+        # The clock only screens: a busy CI runner paused both of two runs of
+        # a plain character class (0.5 ms, then 20.6 ms, 2026-11-24). The
+        # engine's work, counted, decides.
+        grown = counted_growth(compiled, literal.op, recipe)
+        if grown is not None:
+            sizes = counted_sizes(compiled.pattern, compiled.flags)
+            return {"input": str(recipe), "seconds at 4n": round(four, 4),
+                    f"steps at {sizes[0]} and {sizes[1]} characters": grown}
     return None
 
 
@@ -570,7 +622,10 @@ def sweep(packages: tuple[str, ...] = PACKAGES, root: Path = REPO, pattern_timeo
     deadline = time.monotonic() + overall_timeout
     while start < len(literals):
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import sys, json; sys.path.insert(0, sys.argv[1]);"
+            # The repository's root on the path too: a growth is counted by
+            # tests._regex_work (CI's Linux child had only tests/, 2026-12-05).
+            [sys.executable, "-c", "import sys, json, os; sys.path.insert(0, sys.argv[1]);"
+             " sys.path.insert(1, os.path.dirname(sys.argv[1]));"
              " import test_regex_sweep as s; s._child(json.loads(sys.argv[2]), int(sys.argv[3]))",
              str(Path(__file__).parent), json.dumps(list(packages)), str(start)],
             cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
@@ -647,23 +702,19 @@ def test_every_product_regex_literal_is_linear_or_declared():
     assert not problems, "\n".join(problems)
 
 
-@pytest.mark.parametrize(("paused_runs", "named"), [(2, False), (10_000, True)])
-def test_a_paused_runner_is_no_patterns_time(monkeypatch, paused_runs, named):
-    """Two paused runs of a fast pattern decide nothing (with one
-    confirmation they named it); a pattern that stays slow is named."""
-    calls = {"four": 0}
-
+@pytest.mark.parametrize(("pattern", "named"), [("[a-z]+", False), ("[a-z]+@", True)])
+def test_a_paused_runner_is_no_patterns_time(monkeypatch, pattern, named):
+    """A runner paused on every large run (2026-11-24: a plain character
+    class, 0.5 ms then 20.6 ms) names no linear pattern: the clock only
+    screens, the engine's work, counted, decides. A pattern whose work does
+    grow (each letter's start scans the rest of the run for an ``@``) is
+    named."""
     def run(compiled, op, text):
-        if len(text) < 3 * N:
-            return SUSPECT_S
-        calls["four"] += 1
-        slow = max(SLOW_S, 8 * SUSPECT_S) * 2
-        return slow if calls["four"] <= paused_runs else 4 * SUSPECT_S
+        return SUSPECT_S if len(text) < 3 * N else 2 * SLOW_S
 
     monkeypatch.setattr(sys.modules[__name__], "_run", run)
-    # Unbounded, so its growth is timed (``[a-z]`` alone is linear by shape).
-    literal = Literal(*[{"pattern": "[a-z]+", "flags": 0, "op": "sub"}.get(f, "x") for f in Literal.__dataclass_fields__])
-    assert (measure(literal) is not None) is named
+    # Unbounded, so its growth is read (``[a-z]`` alone is linear by shape).
+    assert (measure(Literal("x.py", 1, pattern, 0, "scan")) is not None) is named
 
 
 @pytest.mark.parametrize(("pattern", "bounded"), [
@@ -694,6 +745,19 @@ def test_a_bounded_pattern_is_not_named_for_a_noisy_growth(monkeypatch, pattern,
 
     monkeypatch.setattr(sys.modules[__name__], "_run", run)
     assert (measure(Literal("x.py", 1, pattern, 0, "scan")) is not None) is named
+
+
+def test_a_bounded_repeat_is_counted_past_its_bound(monkeypatch):
+    """``event_text._NO_THEN`` holds ``{1,60}?``: counted at 46 and 187
+    characters its work grew 7.9-fold, linear past 250. Counted past twice
+    its bound, it is linear; the control counts it below."""
+    from kazma_core.memory.event_text import _NO_THEN
+
+    recipe = Recipe("no,يا a ", "\t", "a.a")
+    assert counted_sizes(_NO_THEN.pattern, _NO_THEN.flags)[0] >= 120
+    assert counted_growth(_NO_THEN, "match", recipe) is None
+    monkeypatch.setattr(sys.modules[__name__], "largest_bound", lambda pattern, flags: 0)
+    assert counted_growth(_NO_THEN, "match", recipe) is not None
 
 
 def test_a_bounded_pattern_that_is_slow_at_one_size_is_still_named(monkeypatch):
