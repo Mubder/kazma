@@ -111,6 +111,8 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("acquisition.", INSTALL, "the web acquisition journal, allowances and monitor: "
               "the install's; each crawl row names its library or folder"),
     _ScopeRule("agent.", INSTALL, "how Kazma behaves: language, personality, commitment, budgets"),
+    _ScopeRule("agent.show_thinking", INSTALL, "whether the web chat shows the model's thinking "
+              "text (each chat's text stays in that chat, in its space)"),
     _ScopeRule("agent_skills.", INSTALL, "Agent Skills switched on or off"),
     _ScopeRule("a2a.", INSTALL, "whether other agents may call Kazma"),
     _ScopeRule("appearance.", INSTALL, "the interface's look (one for the install; a look per "

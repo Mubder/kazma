@@ -1,0 +1,35 @@
+{
+  "name": "thinking_parts",
+  "why": "The model's thinking text (agent.show_thinking, the owner's request of 2026-11-25) is kept with the turn as `thinking` parts, one per running stretch of the turn (`segment`: a turn that pauses for approval thinks again after it). It is never the answer, never an activity row: the page draws it in its own block above the answer, every stretch's text in order, one paragraph apart (_thinking_of / thinkingOf), in Arabic as in English.",
+  "message": {
+    "role": "assistant",
+    "turn_id": "utb-fixture-thinking-1",
+    "content": "The meeting is on Thursday at ten.",
+    "parts": [
+      {"type": "thinking", "segment": "2026-12-04T09:00:00+00:00", "text": "The user asks when the meeting is.\nI should check the calendar."},
+      {"type": "tool", "name": "calendar_list", "call_id": "call_1", "state": "done", "result": "Thursday 10:00"},
+      {"type": "thinking", "segment": "2026-12-04T09:00:07+00:00", "text": "  الاجتماع يوم الخميس، أكتب الرد.  "},
+      {"type": "text", "text": "The meeting is on Thursday at ten."}
+    ]
+  },
+  "expect": {
+    "turn_id": "utb-fixture-thinking-1",
+    "text": "The meeting is on Thursday at ten.",
+    "part_keys": [
+      "thinking:2026-12-04T09:00:00+00:00",
+      "tool#call_1",
+      "thinking:2026-12-04T09:00:07+00:00",
+      "text"
+    ],
+    "gates": [],
+    "activity": [
+      {"id": "tool#call_1", "kind": "tool", "title": "calendar_list", "detail": "Thursday 10:00", "state": "done"}
+    ],
+    "thinking": "The user asks when the meeting is.\nI should check the calendar.\n\nالاجتماع يوم الخميس، أكتب الرد."
+  },
+  "notes": [
+    "One thinking part per segment (key `thinking:<segment>`); a later record of the same segment merges (thinking_merge.json).",
+    "No activity row: the thinking text is not a step of the turn.",
+    "The answer text is untouched by it."
+  ]
+}

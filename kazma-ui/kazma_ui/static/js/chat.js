@@ -776,6 +776,9 @@
       case 'memory_explain':
         _paintMemory(data);
         return true;
+      case 'thinking':
+        _applyThinkingFrame(data, 'ws');
+        return true;
       case 'hitl': {
         var st = String(data.state || 'pending');
         if (st === 'pending' && data.replay) return true;
@@ -805,6 +808,11 @@
           turn_id: data.turn_id || _liveTurnId,
           source: 'sse',
         });
+      },
+      onThinking: function(data) {
+        if (!_mine()) return;
+        _noteSeq();
+        _applyThinkingFrame(data, 'sse');
       },
       onToolCall: function(data) {
         if (!_mine()) return;
@@ -3300,6 +3308,14 @@
         if (!_mine()) return;
         noteTurnActivity();
         applyJournalFrame('memory_explain', data || {});
+      },
+
+      // The model's thinking text: its own block, never the answer.
+      onThinking: function(data) {
+        if (!_mine()) return;
+        noteTurnActivity();
+        _noteSeq();
+        _applyThinkingFrame(data, 'sse');
       },
 
       // SSE CoT parity with WS agentStore — routing / synthesizing / heartbeats
@@ -8331,11 +8347,133 @@
     if (st === 'done' || st === 'error' || st === 'paused') return true;
     if (_answerFromDoc(window.KazmaTurnDocument, doc)) return true;
     if (_activityOfDoc(doc).length) return true;
+    if (_thinkingOfDoc(doc)) return true;
     var parts = doc.parts || [];
     for (var i = 0; i < parts.length; i++) {
       if (parts[i] && parts[i].type === 'hitl') return true;
     }
     return false;
+  }
+
+  // ══ The model's thinking text (agent.show_thinking) ═════════════════
+  //
+  // Its own region right above the answer (turn_view.js 'thinking'), drawn
+  // from the turn's `thinking` parts: the live `thinking` frames, and the
+  // parts the server kept with the turn, so a reload draws the same block.
+  // Plain text only -- textContent, never HTML -- in its own direction. With
+  // the setting off (chat-root's data-show-thinking) nothing is drawn, and
+  // the server sends no frame either. A turn whose model sent no thinking
+  // has no block.
+
+  function _showThinking() {
+    var rootEl = document.getElementById('chat-root');
+    return !!(rootEl && rootEl.getAttribute('data-show-thinking') === '1');
+  }
+
+  function _thinkingOfDoc(doc) {
+    var TD = window.KazmaTurnDocument;
+    if (!_showThinking() || !TD || typeof TD.thinkingOf !== 'function') return '';
+    return String(TD.thinkingOf((doc && doc.parts) || []) || '');
+  }
+
+  /** A `thinking` frame, from either mouth (the same journaled frame comes
+   *  over the stream and the socket; its seq makes the second a no-op). */
+  function _applyThinkingFrame(data, source) {
+    data = data || {};
+    if (!_showThinking() || !data.content) return false;
+    return applyTurnEvent({
+      type: 'thinking',
+      content: String(data.content),
+      segment: String(data.segment || ''),
+      seq: data.seq,
+      turn_id: data.turn_id || _liveTurnId,
+      source: source,
+    });
+  }
+
+  /** Open unless this reader folded it (the fold is the reader's,
+   *  turn_preferences 'thinking'). */
+  function _thinkingExpanded(turnId) {
+    var prefs = _turnPrefs();
+    if (!prefs) return true;
+    return prefs.isExpanded(String(turnId || ''), 'thinking', true);
+  }
+
+  function _applyThinkingFold(box, turnId) {
+    if (!box || !box.classList) return;
+    var open = _thinkingExpanded(turnId);
+    if (box.classList.contains('is-collapsed') === open) {
+      if (open) box.classList.remove('is-collapsed');
+      else box.classList.add('is-collapsed');
+    }
+    var chev = box.querySelector('.turn-thinking-chevron');
+    var want = open ? '\u25BE' : '\u25B8';
+    if (chev && chev.textContent !== want) chev.textContent = want;
+    var head = box.querySelector('.turn-thinking-toggle');
+    if (head && head.getAttribute('aria-expanded') !== String(open)) {
+      head.setAttribute('aria-expanded', String(open));
+    }
+  }
+
+  var _thinkingSeq = 0;
+  function _buildThinkingBlock() {
+    var box = document.createElement('div');
+    box.className = 'turn-thinking';
+    _thinkingSeq += 1;
+    var bodyId = 'turn-thinking-body-' + _thinkingSeq;
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'turn-thinking-toggle';
+    head.setAttribute('aria-controls', bodyId);
+    head.setAttribute('aria-expanded', 'true');
+    head.title = ti('thinking_block_hint', 'What the model thought before answering. It is not part of the answer.');
+    var chev = document.createElement('span');
+    chev.className = 'turn-thinking-chevron';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '\u25BE';
+    var label = document.createElement('span');
+    label.className = 'turn-thinking-title';
+    label.textContent = ti('thinking_block', 'Thinking');
+    head.appendChild(chev);
+    head.appendChild(label);
+    var body = document.createElement('div');
+    body.className = 'turn-thinking-body';
+    body.id = bodyId;
+    // The model's own words, in their own direction, never translated.
+    body.setAttribute('dir', 'auto');
+    body.setAttribute('translate', 'no');
+    box.appendChild(head);
+    box.appendChild(body);
+    head.addEventListener('click', function () {
+      var turnId = _turnIdOfPanel(box);
+      var wasOpen = !box.classList.contains('is-collapsed');
+      if (_writeFoldPreference(turnId, 'thinking', !wasOpen)) {
+        _applyThinkingFold(box, turnId);
+      } else {
+        // No store (blocked site data): honour the click for this paint.
+        box.classList.toggle('is-collapsed', wasOpen);
+      }
+    });
+    return box;
+  }
+
+  function _paintThinkingBlock(box, doc) {
+    var text = _thinkingOfDoc(doc);
+    var body = box.querySelector('.turn-thinking-body');
+    if (body && body.textContent !== text) {
+      // Follow the end while the reader is at the end; never pull them
+      // back down when they scrolled up to read.
+      var atEnd = (body.scrollHeight - body.scrollTop - body.clientHeight) < 24;
+      body.textContent = text;
+      if (atEnd) body.scrollTop = body.scrollHeight;
+    }
+    var st = String((doc && doc.status) || '');
+    var live = !(st === 'done' || st === 'error' || st === 'paused');
+    if (box.classList.contains('is-live') !== live) {
+      if (live) box.classList.add('is-live');
+      else box.classList.remove('is-live');
+    }
+    _applyThinkingFold(box, (doc && doc.turnId) || '');
   }
 
   function _answerFromDoc(TD, doc) {
@@ -8980,6 +9118,8 @@
     has: function(kind, doc) {
       if (kind === 'text') return !!_answerFromDoc(window.KazmaTurnDocument, doc);
       if (kind === 'workbench') return _activityOfDoc(doc).length > 0;
+      // Only when the setting is on and the model sent some.
+      if (kind === 'thinking') return !!_thinkingOfDoc(doc);
       // The header is unconditional once a turn exists — it is the thing
       // that says "this turn is starting" before there is anything else
       // to show (plan §3).
@@ -8991,6 +9131,7 @@
         return _buildTurnHeader(String((ctx.doc && ctx.doc.turnId) || ''));
       }
       if (entry.kind === 'approvals') return _buildApprovalGroup();
+      if (entry.kind === 'thinking') return _buildThinkingBlock();
       if (entry.kind === 'text') {
         var t = document.createElement('div');
         t.className = 'message-text';
@@ -9019,6 +9160,7 @@
       if (entry.kind === 'header') return _paintTurnHeader(el, ctx.doc);
       if (entry.kind === 'approvals') return _paintApprovalGroup(el, entry, ctx);
       if (entry.kind === 'text') return _paintTextSlot(el, ctx.doc, ctx.meta);
+      if (entry.kind === 'thinking') return _paintThinkingBlock(el, ctx.doc);
       if (entry.kind === 'workbench') return _paintWorkbenchSlot(el, ctx.doc);
       if (entry.kind === 'hitl') return _paintHitlSlotCard(el, entry.part, ctx, entry.state);
     },

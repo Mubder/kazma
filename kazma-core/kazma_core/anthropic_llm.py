@@ -36,8 +36,8 @@ from kazma_core.llm_provider import (
     own_key_delta,
     retry_after_seconds,
 )
-from kazma_core.llm_stream import GenerationClock, StreamDelta
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
@@ -599,11 +599,17 @@ class AnthropicProvider(LLMProvider):
                                       or delta.get("partial_json") or "")
                         if carried:
                             generation.tick(len(carried), reasoning=dtype == "thinking_delta")
+                        if dtype == "thinking_delta" and delta.get("thinking"):
+                            # Extended thinking: its own blocks, never the answer.
+                            yield StreamDelta(thinking=str(delta.get("thinking")))
                         if dtype == "text_delta":
                             piece = str(delta.get("text") or "")
                             if piece:
                                 text_parts.append(piece)
                                 shown = thinking.feed(piece)
+                                thought = thinking.take_thinking()
+                                if thought:
+                                    yield StreamDelta(thinking=thought)
                                 if shown:
                                     _emitted_any = True
                                     yield StreamDelta(content=shown)
@@ -678,8 +684,8 @@ class AnthropicProvider(LLMProvider):
         }
         cost, cost_known = self._anthropic_cost(payload["model"], usage_blob)
         shown = thinking.finish(cut=stop_reason == "max_tokens")
-        if shown:
-            yield StreamDelta(content=shown)
+        for out in answer_deltas(shown, thinking.take_thinking()):
+            yield out
         if thinking.retracted:
             yield StreamDelta(retract=thinking.retracted)
         content, hidden = split_reasoning("".join(text_parts), cut=stop_reason == "max_tokens")
@@ -708,12 +714,16 @@ class AnthropicProvider(LLMProvider):
     ) -> LLMResponse:
         """Map an Anthropic Messages response onto :class:`LLMResponse`."""
         text_parts: list[str] = []
+        thought_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         stop_reason = data.get("stop_reason", "")
         for block in data.get("content", []):
             btype = block.get("type")
             if btype == "text":
                 text_parts.append(block.get("text", ""))
+            elif btype == "thinking" and block.get("thinking"):
+                # Extended thinking: shown apart when asked, never the answer.
+                thought_parts.append(str(block.get("thinking")).strip())
             elif btype == "tool_use":
                 tool_calls.append(
                     ToolCall(
@@ -751,6 +761,7 @@ class AnthropicProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model,

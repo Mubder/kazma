@@ -70,6 +70,7 @@ def test_values_a_setting_cannot_hold(key, value) -> None:
 
 def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
+    from kazma_core.agent.show_thinking import SHOW_THINKING_KEY
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
@@ -117,7 +118,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     # each named by the module that reads it.
     assert set(_rules()) == {"cron.timezone", RETENTION_KEY, EVENTS_KEY, TASK_RETENTION_KEY, TENANT_MODE_KEY,
                              *SETTING_BOUNDS, FIRE_WITHOUT_HITL_KEY, TURN_TIMEOUT_KEY, OCR_ENGINE_KEY,
-                             RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, OFFSITE_KEEP_KEY,
+                             RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, SHOW_THINKING_KEY, OFFSITE_KEEP_KEY,
                              TURN_TOKEN_BUDGET_KEY, DAILY_COST_LIMIT_KEY, OWNER_PRICES_KEY,
                              MODEL_DETAILS_KEY, NOTICES_TO_CHATS_KEY, EMAIL_TO_KEY,
                              # The alerts group, 2026-11-09: a chat id Telegram cannot send to.

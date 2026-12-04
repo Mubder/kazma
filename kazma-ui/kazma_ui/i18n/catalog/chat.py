@@ -8,6 +8,16 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    # The model's thinking text above the answer (agent.show_thinking,
+    # kazma_core/agent/show_thinking.py): its own block, never the answer.
+    "chat.thinking_block": {
+        "ar": "التفكير",
+        "en": "Thinking",
+    },
+    "chat.thinking_block_hint": {
+        "ar": "ما فكّر به النموذج قبل الرد. ليس جزءًا من الرد.",
+        "en": "What the model thought before answering. It is not part of the answer.",
+    },
     "chat.restarting_notice": {
         "ar": "يُعاد تشغيل Kazma. سيظهر الرد كاملًا في هذه المحادثة عند عودته.",
         "en": "Kazma is restarting. The full answer will appear in this chat when it is back.",

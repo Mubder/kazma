@@ -258,7 +258,9 @@ def test_the_page_reads_the_level_and_whether_the_provider_takes_it(tmp_path, mo
     monkeypatch.setattr("kazma_core.model_registry.get_model_registry", lambda: Registry(DEEPSEEK))
     assert client.get("/api/settings/chat-reasoning").json() == {
         "level": "low", "levels": ["default", "off", "low", "high", "max"],
-        "provider": "deepseek", "applies": True, "takes": "all"}
+        "provider": "deepseek", "applies": True, "takes": "all",
+        # The same card's switch for the thinking text (agent/show_thinking.py).
+        "show_thinking": False}
     monkeypatch.setattr("kazma_core.model_registry.get_model_registry",
                         lambda: Registry("https://api.example.org/v1"))
     answer = client.get("/api/settings/chat-reasoning").json()

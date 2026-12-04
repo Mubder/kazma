@@ -7670,3 +7670,49 @@ html.kazma-soft-nav #main-content {
   .ps-step > span:last-child { display: none; }
   .ps-step.is-current > span:last-child { display: inline; }
 }
+
+/* The model's thinking text (agent.show_thinking): its own block right above
+   the answer, plain text, never the answer. Folded by the reader only
+   (turn_preferences 'thinking'); open until the reader folds it. */
+.turn-thinking {
+  margin: 0 0 var(--sp-2, 8px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 55%, transparent);
+  font-size: 0.8rem;
+  overflow: hidden;
+}
+.turn-thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-thinking-toggle:hover {
+  color: var(--text-primary);
+}
+.turn-thinking.is-live .turn-thinking-title::after {
+  content: "\2026";
+}
+.turn-thinking-body {
+  padding: 4px 11px 9px;
+  max-height: 16em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  text-align: start;
+  /* Each paragraph in its own language's direction, as .message-text. */
+  unicode-bidi: plaintext;
+}
+.turn-thinking.is-collapsed .turn-thinking-body {
+  display: none;
+}

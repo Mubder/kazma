@@ -605,6 +605,27 @@
             this.chatReasoningSaving = false;
         },
 
+        async saveShowThinking() {
+            this.showThinkingSaving = true;
+            try {
+                await window.kazmaSave('/api/settings/single', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        key: 'agent.show_thinking',
+                        value: !!this.showThinking,
+                        category: 'agent',
+                    }),
+                });
+                showToast(_k('settings.show_thinking_saved', 'Thinking display saved'), 'success');
+            } catch (e) {
+                // Not saved: the switch shows what is stored.
+                this.showThinking = !this.showThinking;
+                showToast(e.message || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
+            }
+            this.showThinkingSaving = false;
+        },
+
         async loadProxy() {
             try {
                 const data = await this._fetch('/api/settings/proxy');

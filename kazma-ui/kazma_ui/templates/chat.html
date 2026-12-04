@@ -17,7 +17,8 @@
    page script before it pushes the new address (chat.js). #}
 <div class="chat-container" id="chat-root" data-s="{{ request.query_params.get('s', '') | e }}"
      data-new="{{ '1' if request.query_params.get('new') == '1' else '' }}"
-     data-development="{{ '1' if development_here is defined and development_here() else '' }}">
+     data-development="{{ '1' if development_here is defined and development_here() else '' }}"
+     data-show-thinking="{{ '1' if show_thinking else '' }}">
 <div class="setup-wall" id="setup-wall"
      x-data="setupWall()"
      x-cloak
@@ -255,6 +256,8 @@ function setupWall() {
     // The turn's memory row, and keys chat.js used with no entry here (they
     // showed in English in every language; tests/test_chat_i18n_bridge.py).
     memory_used: {{ t('chat.memory_used') | tojson }},
+    thinking_block: {{ t('chat.thinking_block') | tojson }},
+    thinking_block_hint: {{ t('chat.thinking_block_hint') | tojson }},
     memory_nothing: {{ t('chat.memory_nothing') | tojson }},
     memory_kind_fact: {{ t('chat.memory_kind_fact') | tojson }},
     memory_kind_turn: {{ t('chat.memory_kind_turn') | tojson }},

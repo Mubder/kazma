@@ -266,6 +266,12 @@ var KazmaStream = (function() {
             if (callbacks.onMemoryExplain) callbacks.onMemoryExplain(data || {});
             else if (callbacks.onEvent) callbacks.onEvent(type, data);
             break;
+          case 'thinking':
+            // The model's thinking text (agent.show_thinking): never a
+            // token, never the answer.
+            if (callbacks.onThinking) callbacks.onThinking(data || {});
+            else if (callbacks.onEvent) callbacks.onEvent(type, data);
+            break;
           case 'context_compacted':
             // Context-integrity S3-1: earlier turns were trimmed/stubbed —
             // surface a chip so the user knows why the agent forgot.

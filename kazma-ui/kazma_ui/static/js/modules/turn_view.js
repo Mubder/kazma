@@ -32,7 +32,11 @@
 
    2. ORDER IS DECLARED, NOT PATCHED:
 
-          [header] [activity] [approvals] [answer] [chrome]
+          [header] [activity] [approvals] [thinking] [answer] [chrome]
+
+      `thinking` is the model's thinking text (agent.show_thinking), drawn
+      only when the host says it has some to show: its own region, right
+      above the answer and never inside it.
 
       This is the docs/plans/UNIFIED_TURN_BLOCK.md §3 layout. It replaces
 
@@ -116,6 +120,15 @@
   // that got a card sorted as pending while it was painted as approved
   // (2026-09-19). Ordering asks the host's resolver, via slotPlan's
   // `gateState`, and nothing else may ask anything else.
+
+  /** Whether the parts hold any thinking text (agent.show_thinking). */
+  function hasThinking(parts) {
+    for (var i = 0; i < (parts || []).length; i++) {
+      var p = parts[i];
+      if (p && p.type === 'thinking' && String(p.text || '').trim()) return true;
+    }
+    return false;
+  }
 
   function textOf(doc, TD) {
     if (TD && typeof TD.textOf === 'function') {
@@ -225,6 +238,10 @@
     // dedupes with — so the renderer inside the region keys off exactly
     // what the projector keys off (contract 1).
     if (rows.length) plan.push({ key: 'approvals', kind: 'approvals', rows: rows });
+    // The model's thinking text: right above the answer, its own region,
+    // only when the document holds some AND the host shows it
+    // (agent.show_thinking). A turn whose model sent none has no region.
+    if (has.thinking && hasThinking(parts)) plan.push({ key: 'thinking', kind: 'thinking' });
     if (has.text) plan.push({ key: 'text', kind: 'text' });
     return plan;
   }
@@ -359,6 +376,7 @@
         else if (n.classList.contains('turn-header')) key = 'header';
         else if (n.classList.contains('agent-progress')) key = 'workbench';
         else if (n.classList.contains('turn-approvals')) key = 'approvals';
+        else if (n.classList.contains('turn-thinking')) key = 'thinking';
         else if (n.classList.contains('hitl-approval-card')) {
           // A LOOSE card, from history hydration or a transcript written
           // before the approvals region existed. It is adopted under its
@@ -444,7 +462,8 @@
 
       var plan = slotPlan(
         doc,
-        { header: can('header'), workbench: can('workbench'), text: can('text') },
+        { header: can('header'), workbench: can('workbench'), text: can('text'),
+          thinking: can('thinking') },
         TD, renderers.gateState
       );
 
@@ -677,7 +696,7 @@
       // present, the gate has a row, nothing is missing. It just says
       // everything twice. Counting is the only way to see it, and the
       // count is cheap because these are direct children.
-      var UNIQUE = ['turn-header', 'turn-approvals', 'agent-progress', 'message-text'];
+      var UNIQUE = ['turn-header', 'turn-approvals', 'agent-progress', 'turn-thinking', 'message-text'];
       for (var u = 0; u < UNIQUE.length; u++) {
         var seen = 0;
         var kids2 = content.children;

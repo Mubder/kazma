@@ -265,6 +265,11 @@
     if (kind === 'status') return 'status:' + String(part.title || '');
     // One per turn: the memory the turn was shown.
     if (kind === 'memory') return 'memory';
+    // One per running stretch of the turn (a turn that pauses for approval
+    // thinks again after it): the model's thinking text, shown apart from
+    // the answer when the owner asks (agent.show_thinking). Mirrors
+    // turn_document.py::_part_key.
+    if (kind === 'thinking') return 'thinking:' + String(part.segment || '');
     // One slot PER GATE, keyed by interrupt id — NOT one slot per turn.
     // A turn can pause more than once (sequential "Allow this tool" clicks).
     // Collapsing every gate into a single 'hitl' slot meant the second gate
@@ -366,6 +371,40 @@
       found = all[i];
     }
     return found;
+  }
+
+  /**
+   * Merge two records of the SAME stretch's thinking text. It only grows
+   * while the stretch runs, and the page may hold more of it than the last
+   * checkpoint stored (or the other way round): the longer record of the
+   * same text wins, and otherwise the later one. Mirrors
+   * turn_document.py::_merge_thinking_part; shared cases in
+   * tests/fixtures/unified_turn/merge/thinking_merge.json.
+   */
+  function mergeThinkingPart(existing, incoming) {
+    if (!incoming || typeof incoming !== 'object') {
+      return existing && typeof existing === 'object' ? existing : {};
+    }
+    var oldT = String((existing && existing.text) || '');
+    var newT = String(incoming.text || '');
+    var text = newT;
+    if (!newT || (oldT.indexOf(newT) === 0 && oldT.length > newT.length)) text = oldT;
+    return { type: 'thinking', segment: String(incoming.segment || ''), text: text };
+  }
+
+  /** The turn's thinking text: every stretch's, in order, one paragraph
+   *  apart. "" when the model sent none (no block is drawn then). Mirrors
+   *  turn_document.py::_thinking_of. */
+  function thinkingOf(parts) {
+    var out = [];
+    if (!Array.isArray(parts)) return '';
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p || p.type !== 'thinking') continue;
+      var t = String(p.text || '').trim();
+      if (t) out.push(t);
+    }
+    return out.join('\n\n');
   }
 
   function mergeReasoningPart(existing, incoming) {
@@ -578,6 +617,11 @@
           // The latest record of the turn's memory wins.
           for (var rm = 0; rm < out.length; rm++) {
             if (partKey(out[rm]) === key) { out[rm] = Object.assign({}, part); return; }
+          }
+        }
+        if (replace && part.type === 'thinking') {
+          for (var rk = 0; rk < out.length; rk++) {
+            if (partKey(out[rk]) === key) { out[rk] = mergeThinkingPart(out[rk], part); return; }
           }
         }
         return;
@@ -938,6 +982,22 @@
       next.status = 'streaming';
       return next;
     }
+    if (type === 'thinking') {
+      // The model's thinking text (the `thinking` frame): its own part,
+      // never the answer -- `stream` and the text part are untouched.
+      var thought = String(ev.content || '');
+      if (!thought) return doc;
+      var segment = String(ev.segment || '');
+      var sofar = '';
+      for (var ti = 0; ti < next.parts.length; ti++) {
+        var tp = next.parts[ti];
+        if (tp && tp.type === 'thinking' && String(tp.segment || '') === segment) {
+          sofar = String(tp.text || '');
+        }
+      }
+      next.parts = mergeParts(next.parts, [{ type: 'thinking', segment: segment, text: sofar + thought }]);
+      return next;
+    }
     if (type === 'turn_heartbeat') {
       // The one frame that carries a server-measured elapsed. Monotone:
       // a replayed older heartbeat must not walk the clock backwards.
@@ -1115,6 +1175,8 @@
     mergeParts: mergeParts,
     mergeHitlPart: mergeHitlPart,
     mergeReasoningPart: mergeReasoningPart,
+    mergeThinkingPart: mergeThinkingPart,
+    thinkingOf: thinkingOf,
     mergeToolPart: mergeToolPart,
     activityToParts: activityToParts,
     toolCallIdOf: toolCallIdOf,

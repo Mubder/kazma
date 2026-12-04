@@ -386,6 +386,17 @@ def _chat_reasoning(value: Any) -> str:
     return level
 
 
+def _show_thinking(value: Any) -> bool:
+    """``agent.show_thinking``: on or off (``agent/show_thinking.py``; the
+    owner's request of 2026-11-25)."""
+    from kazma_core.agent.show_thinking import parse_show
+
+    shown = parse_show(value)
+    if shown is None:
+        raise SettingRejected("agent.show_thinking is on or off (true or false).")
+    return shown
+
+
 def _container_engine(value: Any) -> str:
     """``containers.engine``: ``kazma`` (Kazma's own engine), ``desktop``
     (Docker Desktop) or ``""`` (no choice: the docker CLI's current context).
@@ -550,6 +561,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     and importing those modules here at import time would load the swarm
     package for every settings read."""
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
+    from kazma_core.agent.show_thinking import SHOW_THINKING_KEY
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
@@ -594,6 +606,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),
         DAILY_COST_LIMIT_KEY: (_daily_cost_limit, "agent"),
         CHAT_REASONING_KEY: (_chat_reasoning, "agent"),
+        SHOW_THINKING_KEY: (_show_thinking, "agent"),
         ENGINE_KEY: (_container_engine, "containers"),
         EVENTS_KEY: (_lifecycle_events, "notifications"),
         # Settings -> Alerts (the unified alerts plan, Stage 3).

@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## The web chat can show the model's thinking (2026-12-04)
+
+- A new switch, Settings -> System -> "Show the model's thinking in the
+  chat" (`agent.show_thinking`, off by default), shows the model's thinking
+  text in a "Thinking" block above the answer ("التفكير" in Arabic). It
+  fills while the model thinks, folds with a click, and comes back after a
+  reload. A model that sends no thinking shows no block.
+- Every provider's thinking is read: the reasoning field of DeepSeek, Qwen,
+  OpenRouter and the other OpenAI-compatible providers, Mistral's thinking
+  parts, Anthropic's thinking blocks, Bedrock's reasoning content, and a
+  think block inside the text. Kazma asks Gemini for no thoughts, so Gemini
+  on its own API shows none.
+- The thinking text is never part of the answer, the saved answer, memory,
+  summaries or the chat apps' replies, and it is never sent to a model. The
+  answer is the same with the switch on or off. It is kept only in the
+  chat's own saved turn, so deleting or forgetting the chat removes it.
+- With the switch off, nothing is sent, kept or drawn: the page is as
+  before. Whether the model thinks, and how much, is still the "Reasoning
+  before a chat answer" setting.
+
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 
 - `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv

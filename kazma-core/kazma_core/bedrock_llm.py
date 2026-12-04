@@ -37,8 +37,8 @@ from kazma_core.llm_provider import (
     refused_by_finish,
     own_key_delta,
 )
-from kazma_core.llm_stream import GenerationClock, StreamDelta
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 
 logger = logging.getLogger(__name__)
 
@@ -332,10 +332,17 @@ class BedrockProvider(LLMProvider):
         """Map a Converse response onto :class:`LLMResponse`."""
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
+        thought_parts: list[str] = []
         output = (resp.get("output") or {}).get("message") or {}
         for block in output.get("content", []):
             if "text" in block:
                 text_parts.append(block["text"])
+            elif "reasoningContent" in block:
+                # A reasoning model's thinking: shown apart when asked, never
+                # the answer (a redacted one carries no text).
+                said = ((block.get("reasoningContent") or {}).get("reasoningText") or {}).get("text")
+                if said:
+                    thought_parts.append(str(said).strip())
             elif "toolUse" in block:
                 tu = block["toolUse"]
                 tool_calls.append(ToolCall(
@@ -377,6 +384,7 @@ class BedrockProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model_id,
@@ -463,15 +471,17 @@ class BedrockProvider(LLMProvider):
                     delta = (event.get("contentBlockDelta") or {}).get("delta") or {}
                     if delta:  # output of any kind: timed for tokens per second
                         _tick_output(generation, delta)
+                    # Reasoning content and a think block in the text are the
+                    # thinking text, apart from the answer.
+                    thought, shown = _reasoning_of(delta), ""
                     if "text" in delta:
                         chunk = str(delta.get("text") or "")
                         if chunk:
                             text_parts.append(chunk)
                             shown = thinking.feed(chunk)
-                            if shown:
-                                loop.call_soon_threadsafe(
-                                    queue.put_nowait, StreamDelta(content=shown)
-                                )
+                            thought += thinking.take_thinking()
+                    for out in answer_deltas(shown, thought):
+                        loop.call_soon_threadsafe(queue.put_nowait, out)
                     if "toolUse" in delta and current_tool is not None:
                         current_tool["input"] += str(
                             (delta.get("toolUse") or {}).get("input") or ""
@@ -500,8 +510,8 @@ class BedrockProvider(LLMProvider):
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 return
             shown = thinking.finish(cut=stop_reason == "max_tokens")
-            if shown:
-                loop.call_soon_threadsafe(queue.put_nowait, StreamDelta(content=shown))
+            for out in answer_deltas(shown, thinking.take_thinking()):
+                loop.call_soon_threadsafe(queue.put_nowait, out)
             if thinking.retracted:
                 loop.call_soon_threadsafe(queue.put_nowait, StreamDelta(retract=thinking.retracted))
             fake = {
@@ -563,6 +573,12 @@ class BedrockProvider(LLMProvider):
         # boto3 clients hold no asyncio resources.
         self._client = None
         self._bounded = {}
+
+
+def _reasoning_of(delta: dict[str, Any]) -> str:
+    """The reasoning text a Converse stream delta carries ("" for none, and
+    for a signature or redacted reasoning)."""
+    return str((delta.get("reasoningContent") or {}).get("text") or "")
 
 
 def _tick_output(clock: GenerationClock, delta: dict[str, Any]) -> None:
