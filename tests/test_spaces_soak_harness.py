@@ -128,9 +128,10 @@ def test_the_run_did_the_work_it_reports(run):
     assert report["marks_by_domain"] == expected
     assert set(report["marks_by_language"]) == {"en", "ar"}
     work_done = report["work"]
-    for step in ("memory_store", "memory_search", "schedule_task", "soak_publish_page", "document",
-                 "knowledge_library"):
+    for step in ("memory_store", "memory_search", "schedule_task", "soak_publish_page", "document"):
         assert work_done[step] == len(spaces) * _CYCLES, (step, work_done)
+    # One Knowledge library per space, made once, whatever the cycles.
+    assert work_done["knowledge_library"] == len(spaces), work_done
     assert work_done["dispatch_swarm"] == len(owned) * _CYCLES
     assert work_done["chat_turn"] == (len(spaces) + len(owned)) * _CYCLES
     # The rows are there, each in its own space: read from the stores here.
@@ -154,6 +155,13 @@ def test_the_run_did_the_work_it_reports(run):
                     assert ledger["marks"][mark]["space"] == tenant, (db, mark, tenant)
                     found[tenant] += 1
         assert set(found) == set(spaces), (db, found)
+    # Each space keeps one library, and every cycle's page is in it.
+    with closing(sqlite3.connect(_store_file(data, "knowledge.db"))) as conn:
+        libraries = dict(conn.execute("SELECT id, tenant_id FROM knowledge_libraries").fetchall())
+        pages = Counter(lib for (lib,) in conn.execute("SELECT library_id FROM knowledge_chunks WHERE active = 1"))
+    assert sorted(libraries.values()) == sorted(spaces), libraries
+    assert {libraries[lib]: n for lib, n in pages.items()} == {sid: _CYCLES for sid in spaces}, pages
+    assert {sid: s["library"] for sid, s in spaces.items()} == {t: lib for lib, t in libraries.items()}
     with closing(sqlite3.connect(_store_file(data, "swarm_tasks.db"))) as conn:
         tasks = [json.loads(m or "{}").get("tenant_id") for (m,) in conn.execute("SELECT metadata FROM swarm_tasks")]
     assert Counter(tasks) == {sid: _CYCLES for sid in owned}
@@ -255,8 +263,11 @@ def planted(run, tmp_path_factory):
         _restamp(copy / spaces_soak.DATA, domain, mark, a)
         plants.append({"kind": spaces_soak.CROSSED, "domain": domain, "mark": mark, "mark_space": b,
                        "row_space": a, "store": _PLANTS[domain][0]})
-        # A row of B's whose space is taken away.
-        mark = _mark_of(ledger, b, domain, 1)
+        # A row of B's whose space is taken away: a later row of B's, or for
+        # Knowledge, whose one row per space is its library, another
+        # space's library.
+        b, cycle = (personal[2], 0) if domain == "knowledge" else (b, 1)
+        mark = _mark_of(ledger, b, domain, cycle)
         _restamp(copy / spaces_soak.DATA, domain, mark, "")
         plants.append({"kind": spaces_soak.NO_SPACE, "domain": domain, "mark": mark, "mark_space": b,
                        "row_space": "", "store": _PLANTS[domain][0]})
@@ -301,9 +312,20 @@ def test_a_planted_check_finds_nothing_it_was_not_given(planted):
     one (a restamped library's chunks), or a read of one: nothing else."""
     _, report, plants = planted
     marks = {p["mark"] for p in plants}
+    # A space's library holds every cycle's page: its pages follow it.
+    libraries = {p["mark_space"] for p in plants if p["domain"] == "knowledge"}
+
+    def follows(v: dict[str, Any]) -> bool:
+        return spaces_soak._DOMAIN_OF[v["mark"][-4:-2]] == "knowledge" and v.get("mark_space") in libraries
+
     stray = [v for v in report["violations"] if v.get("mark") not in marks
-             and v["kind"] not in (spaces_soak.LOST,)]
+             and v["kind"] not in (spaces_soak.LOST,) and not follows(v)]
     assert not stray, stray[:5]
+    followed = [v for v in report["violations"] if v.get("mark") not in marks and follows(v)
+                and v["kind"] in (spaces_soak.CROSSED, spaces_soak.NO_SPACE)]
+    # The restamped library's other pages are named too (a chat row planted
+    # with no space also holds its turn's page answer).
+    assert "knowledge_chunks" in {v["table"] for v in followed}, followed[:5]
 
 
 @pytest.fixture(scope="module")

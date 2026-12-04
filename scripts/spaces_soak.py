@@ -42,10 +42,10 @@ checked by their tests); the space is named as the page names it
   bound as ``graph_tool_worker`` binds them): ``memory_store`` (the user's
   words ask to remember), ``memory_search`` (the fact just stored must be
   recalled), ``schedule_task`` (a reminder to the person's own linked chat,
-  a month out), ``dispatch_swarm`` (a scripted worker) and a Knowledge page
-  published into a library of the space (``publish_page``, as a crawl
+  a month out), ``dispatch_swarm`` (a scripted worker) and a new Knowledge
+  page published into the space's library (``publish_page``, as a crawl
   does: nothing is fetched);
-* makes that library (``POST /api/kb/libraries``) and uploads a document
+* uploads a document
   (``POST /api/documents``; the parser workers are not started, so it
   stays received: its rows, version and stored bytes are what this checks).
 
@@ -785,8 +785,9 @@ class Slot:
 
 #: The request each kind of work rides on: the turn carries the chat, the
 #: memory it stores and recalls, the reminder it books and the page it
-#: publishes; the owner's own turn carries the swarm task.
-_REQUEST_OF = {"chat": "turn", "memory": "turn", "scheduled": "turn", "knowledge": "library",
+#: publishes into its space's library; the owner's own turn carries the
+#: swarm task.
+_REQUEST_OF = {"chat": "turn", "memory": "turn", "scheduled": "turn", "knowledge": "turn",
                "document": "document", "swarm": "swarm_turn"}
 
 
@@ -815,6 +816,11 @@ def _plan_cycle(ledger: Ledger, cycle: int, plant_wrong: set[str], last: bool) -
 def _work(world: World, ledger: Ledger, cycle: int, slots: list[Slot], *, control_no_work: bool,
           problems: list[dict[str, Any]]) -> Counter[str]:
     done: Counter[str] = Counter()
+    if not control_no_work:
+        try:
+            _libraries(world, ledger, cycle, slots, problems, done)
+        except Exception as exc:  # noqa: BLE001 -- a failed step is a finding, never the end of the run
+            problems.append({"kind": WORK_FAILED, "step": "libraries", "error": f"{type(exc).__name__}: {exc}"[:300]})
     for slot in slots:
         marks = {d: ledger.mark(slot.space, d, cycle, 1) for d in domains_of(ledger, slot.space)}
         for domain, mark in marks.items():
@@ -822,7 +828,7 @@ def _work(world: World, ledger: Ledger, cycle: int, slots: list[Slot], *, contro
             ledger.note(mark, space=slot.space, domain=domain, cycle=cycle, by=by, lang=slot.lang)
         if control_no_work:
             continue
-        for step in (_knowledge_library, _document, _turn, _swarm_turn):
+        for step in (_document, _turn, _swarm_turn):
             try:
                 step(world, ledger, slot, marks, problems, done)
             except Exception as exc:  # noqa: BLE001 -- a failed step is a finding, never the end of the run
@@ -838,16 +844,26 @@ def _failed(problems: list[dict[str, Any]], step: str, slot: Slot, answer: Any) 
                      "answer": (answer.text if hasattr(answer, "text") else str(answer))[-400:]})
 
 
-def _knowledge_library(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
-                       problems: list[dict[str, Any]], done: Counter[str]) -> None:
-    mark = marks["knowledge"]
-    made = world.call(slot.person, slot.to["library"], "POST", "/api/kb/libraries",
-                      json={"id": f"lib{mark}", "name": f"library {mark}"})
-    if made.status_code != 200 or not made.json().get("ok"):
-        _failed(problems, "knowledge_library", slot, made)
-        return
-    ledger.marks[mark]["library"] = made.json()["library"]["id"]
-    done["knowledge_library"] += 1
+def _libraries(world: World, ledger: Ledger, cycle: int, slots: list[Slot],
+               problems: list[dict[str, Any]], done: Counter[str]) -> None:
+    """Every space keeps one Knowledge library, made by one of its members
+    (``POST /api/kb/libraries``) in the first cycle that finds none, before
+    any turn: each cycle's turn publishes a new page into it. A library per
+    cycle reached the install's library limit (500) after 71 cycles of seven
+    spaces (2026-12-04). Its name carries the space's first Knowledge
+    marker, so the library row is judged like any other."""
+    for slot in slots:
+        held = ledger.spaces[slot.space]
+        if held.get("library"):
+            continue
+        mark = ledger.mark(slot.space, "knowledge", cycle, 1)
+        made = world.call(slot.person, slot.space, "POST", "/api/kb/libraries",
+                          json={"id": f"lib{mark}", "name": f"library {mark}"})
+        if made.status_code != 200 or not made.json().get("ok"):
+            _failed(problems, "knowledge_library", slot, made)
+            continue
+        held["library"] = made.json()["library"]["id"]
+        done["knowledge_library"] += 1
 
 
 def _document(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
@@ -907,8 +923,8 @@ def _turn(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
         ("schedule_task", {"timing": "30d", "prompt": _words(slot.lang, "reminder", marks["scheduled"])}),
     ]
     expected = {"memory_store": "Stored memory", "memory_search": marks["memory"], "schedule_task": '"ok": true'}
-    library = ledger.marks[marks["knowledge"]].get("library")
-    if library and slot.to["library"] == space:
+    library = ledger.spaces[space].get("library")
+    if library:
         calls.append(("soak_publish_page", {"library_id": library, "mark": marks["knowledge"],
                                             "lang": slot.lang}))
         expected["soak_publish_page"] = "published"
