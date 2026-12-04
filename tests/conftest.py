@@ -126,24 +126,6 @@ def _reset_workspace_singleton():
 
 
 @pytest.fixture(autouse=True)
-def _project_root_cache_undone():
-    """``paths.get_project_root`` caches its first answer for the process.
-
-    A test that moves into a temporary folder with no ``pyproject.toml``
-    (``monkeypatch.chdir``) and resolves a path cached that folder, and every
-    later test in the batch read the repository's files from it: the
-    pre-push of 2026-12-04 failed two tests that way after
-    ``test_git_tree_writes.py``. The cached root is put back after each test.
-    Gate: ``tests/test_project_root_cache_undone.py``.
-    """
-    from kazma_core import paths
-
-    kept = paths._project_root
-    yield
-    paths._project_root = kept
-
-
-@pytest.fixture(autouse=True)
 def _isolated_config_store(tmp_path):
     """Reset the ConfigStore singleton to an isolated temp DB per test.
 

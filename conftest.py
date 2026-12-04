@@ -950,8 +950,25 @@ def _isolate_process_singletons(tmp_path):
     except Exception:
         _prev_ended = None
 
+    # The project root: ``paths.get_project_root()`` caches its first answer
+    # for the process. test_git_tree_writes's fixture moves into a temporary
+    # repository with no pyproject.toml; a path resolved there cached that
+    # folder, and later tests in the batch read pyproject.toml from it
+    # (pre-push, 2026-12-04: test_portability and test_setup_postgres, each
+    # passing alone).
+    try:
+        from kazma_core import paths as _paths
+
+        _prev_project_root = _paths._project_root
+    except Exception:
+        _paths = None
+        _prev_project_root = None
+
     # ---- teardown: restore + park (never close/GC — see _PARKED) ---------
     yield
+
+    if _paths is not None:
+        _paths._project_root = _prev_project_root
 
     if _prev_ended is not None:
         with _threads._spaces_lock:
