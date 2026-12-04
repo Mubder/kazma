@@ -163,6 +163,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     _S + "tidy_title": _w("Tidy the provider list", "ترتيب قائمة المزوّدين"),
     _S + "tidy_merge": _w("Merge into it:", "ادمج فيه:"),
     _S + "tidy_unused": _w("Off, with no key", "متوقفة وبلا مفتاح"),
+    _S + "tidy_unused_note": _w("Nothing uses these rows: they are off and have no key. The ticked ones are removed.",
+                                "لا يستخدم شيءٌ هذه الصفوف: هي متوقفة وبلا مفتاح. تُحذف المعلَّمة منها."),
+    _S + "tidy_nothing": _w("Nothing to tidy: no rows repeat each other, and every row is on or has a key.",
+                            "لا شيء للترتيب: لا صفوف تكرر بعضها، وكل صف يعمل أو له مفتاح."),
+    _S + "tidy_pick": _w("Tick a row to tidy it.", "علِّم صفًّا لترتيبه."),
     _S + "tidy_off_with_key": _w("(off: its key would be used again)", "(متوقف: سيُستخدم مفتاحه من جديد)"),
     _S + "tidy_note": _w(
         "Work that named a merged row uses {name} from now on: its own key first, the merged ones when that fails.",

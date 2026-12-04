@@ -339,6 +339,61 @@ def test_one_row_per_provider_and_the_list_is_tidied(kazma, provider, lang) -> N
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_owners_unused_qwen_rows_are_tidied(kazma, provider, lang) -> None:  # noqa: F811
+    """The owner's live list (2026-12-04): "rows to tidy" opened a plain card
+    with nothing ticked, and its Tidy could not be pressed. The two Qwen rows
+    that are off with no key are ticked to go, the dialog says what happens to
+    them, Tidy removes them, and the row in use stays."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    url, server = provider
+    for row in ({"name": "Qwen 1", "display_name": "Qwen (Alibaba Cloud Model Studio)", "preset": "dashscope",
+                 "base_url": url, "api_key": KEY, "models": ["qwen-plus"]},
+                {"name": "Qwen", "base_url": "https://ws-demo.qwen.example/compatible-mode/v1", "enabled": False},
+                {"name": "QwenCloud", "base_url": "https://intl.qwen.example/compatible-mode/v1", "enabled": False}):
+        assert httpx.post(f"{base}/api/providers", json=row, timeout=10).status_code == 200
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = _open_settings(browser, base, lang, errors)
+            page.locator("#provider-tidy-open").click()
+            unused = page.locator("#provider-tidy .tidy-unused")
+            unused.first.wait_for(state="visible", timeout=10000)
+            assert sorted(t.strip() for t in unused.locator("bdi:not(.setting-desc)").all_inner_texts()) == [
+                "Qwen", "QwenCloud"]
+            assert unused.locator("input:checked").count() == 2
+            assert page.locator("#tidy-unused-note").inner_text().strip() == TRANSLATIONS[
+                "settings.setup.tidy_unused_note"][lang]
+            assert page.locator("#tidy-run").is_enabled() and not page.locator("#tidy-pick").is_visible()
+            # Nothing ticked: Tidy cannot be pressed, and the dialog says why.
+            for box in unused.locator("input").all():
+                box.uncheck()
+            assert page.locator("#tidy-run").is_disabled()
+            assert page.locator("#tidy-pick").inner_text().strip() == TRANSLATIONS["settings.setup.tidy_pick"][lang]
+            for box in unused.locator("input").all():
+                box.check()
+            _shot(page, f"tidy_unused_qwen_{lang}")
+            page.locator("#tidy-run").click()
+            page.locator(".modal-overlay:has(#modal-title) .modal-footer .btn").last.click()
+            page.locator("#provider-tidy").wait_for(state="hidden", timeout=15000)
+            names = {r["name"] for r in httpx.get(f"{base}/api/providers", timeout=10).json()}
+            assert "Qwen 1" in names and not names & {"Qwen", "QwenCloud"}
+            # The page's list follows, and there is nothing left to tidy.
+            page.wait_for_function(
+                "(() => { const shown = [...document.querySelectorAll('.pc-row .pc-rname > span[translate=no]')]"
+                ".map(e => e.textContent.trim()); return shown.length > 0 && !shown.includes('Qwen')"
+                " && !shown.includes('QwenCloud'); })()", timeout=10000)
+            page.locator("#provider-tidy-open").wait_for(state="hidden", timeout=10000)
+        finally:
+            browser.close()
+    assert server.asked == []
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
 def test_a_key_goes_to_its_own_provider_alone(kazma, provider, lang) -> None:  # noqa: F811
     """The review of 470f10299, M3: a key pasted for OpenRouter was carried to
     a custom endpoint and sent there by "Find the models". And a name that is
