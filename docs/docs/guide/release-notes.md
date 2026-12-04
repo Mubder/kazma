@@ -6,6 +6,25 @@ description: Dated changes and links to the Kazma upgrade guides.
 
 > This page is published at [kazma.ai/docs/release-notes/](https://kazma.ai/docs/release-notes/) ([Arabic](https://kazma.ai/ar/docs/release-notes/)).
 
+## What's new (2026-12-04): 0.22.0
+
+| Area | Change |
+|---|---|
+| **WhatsApp** | Kazma answers on WhatsApp through Meta's Cloud API: Settings → Providers & Connectors → Platform Connectors → WhatsApp. Kazma refuses any webhook call Meta did not sign. |
+| **Adding a provider** | A guided setup: the provider, its region or address, the key (with a link to where the provider makes one), the models it finds and one test message, then save. A dialog asks before it drops what you typed. |
+| **The model's thinking** | The web chat can show a model's thinking in its own block above the answer, never in the answer (Settings, off by default). |
+| **Your own side menu** | Arrange menu, at the end of the sidebar, moves a page to another group or up and down, renames a group and hides a page; Settings always stays. Kept for each person. |
+| **Resizable columns** | Drag the divider between two columns, or use the arrow keys; a double click resets it. Each browser keeps its own widths. |
+| **Settings** | The tabs sit in labelled groups; My account lists this device first, then the sessions most recently used, five at a time. |
+| **Problem reports** | A report from the **?** icon, `kazma report` or `/report` reaches the developer by email and Telegram with its link, and Kazma says where it went. |
+| **Memory** | Memory keeps all of its text; the Memory page is reworked; recall reads time words, follow-ups and lists, and finds an Arabic question's answer as it finds an English one. A lighter memory model suits smaller PCs. |
+| **Benchmarks** | LongMemEval, LoCoMo, BEAM and GroupMemBench, measured and published with the baselines beside Kazma's numbers ([Benchmarks](../reference/benchmarks.md)). |
+| **Kazma's own container engine** | Kazma runs its containers on its own engine and moves an install off Docker Desktop with one command; it keeps running while Docker waits for a sign-in. |
+| **PostgreSQL 18** | Setup installs PostgreSQL 18, and one command moves an install to it. |
+| **Updates and installs** | `kazma update` installs the versions Kazma was tested with and repairs a failed update; a Windows installer needs no git and no terminal; Kazma works with Windows' file check (Smart App Control). |
+| **Spaces** | A space of its own for each person (memory, chats, files, keys and limits), built and tested, and off until it is switched on. |
+| **Security** | The HTML cleaner for outside pages at its fixed release; what Kazma masks in answers, errors and the log; code-scanning and SonarCloud findings fixed; the security policy rewritten in English and Arabic. |
+
 ## What's new (2026-11-11): 0.21.2
 
 | Area | Change |

@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 0.22.0 — WhatsApp, Kazma's own container engine, memory that keeps everything, and a Kazma you arrange (2026-12-04)
+
+Kazma talks on WhatsApp, runs its containers on its own engine with no
+Docker Desktop, and moves to PostgreSQL 18 with one command. Adding a
+provider is a guided setup that never loses what you typed. Memory keeps all
+of its text, finds an Arabic question's answer as it finds an English one,
+reads time, follow-ups and lists, and is measured on public benchmarks: every
+number is on the benchmarks page, where it trails included. The web chat
+shows the model's thinking apart from its answer when you want it; each
+person arranges their own side menu; columns are resizable; Settings groups
+its tabs. A problem report reaches the developer by email and Telegram, and
+Kazma says where it went. Spaces, a space of its own for each person, is
+built and stays off until it is switched on. Updates install the versions
+Kazma was tested with, a Windows installer needs no git and no terminal, and
+Kazma works with Windows' file check (Smart App Control).
+
 ## The web chat can show the model's thinking (2026-12-04)
 
 - A new switch, Settings -> System -> "Show the model's thinking in the
