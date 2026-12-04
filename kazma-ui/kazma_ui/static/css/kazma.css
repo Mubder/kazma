@@ -2225,7 +2225,21 @@ tbody tr:last-child td {
   align-items: start;
 }
 .settings-content { grid-column: 3; min-width: 0; }
-.settings-shell > .col-resizer { grid-column: 2; grid-row: 1; justify-self: center; width: 8px; }
+.settings-shell { --settings-nav-height: calc(100vh - var(--header-height) - var(--sp-6)); }
+/* The handle stays with the list: sticky as the list is, and exactly its
+   height, so its line is the list's edge and not a line down the whole
+   page past the list's end (the owner, 2026-12-05: "the settings sub side
+   menu then look short"). */
+.settings-shell > .col-resizer {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  width: 8px;
+  height: var(--settings-nav-height);
+}
 .settings-nav {
   grid-column: 1;
   grid-row: 1;
@@ -2234,7 +2248,9 @@ tbody tr:last-child td {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
-  max-height: calc(100vh - var(--header-height) - var(--sp-6));
+  /* The list fills its column to the window's foot at any height (a tall
+     window no longer ends it mid-page), and scrolls inside when longer. */
+  height: var(--settings-nav-height);
   overflow-y: auto;
   padding-block: 2px var(--sp-4);
   padding-inline: 2px var(--sp-3);
@@ -2321,7 +2337,7 @@ tbody tr:last-child td {
     flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--sp-3) var(--sp-5);
-    max-height: none;
+    height: auto;
     overflow: visible;
     margin-bottom: var(--sp-5);
     padding: 2px 2px var(--sp-4);

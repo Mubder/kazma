@@ -11,7 +11,9 @@
  * - Home/End go to the min and the max, Enter and a double click reset;
  * - a stored value that is broken or out of range is dropped (the default
  *   stands) and a good one is applied before first paint, as one <style>;
- * - the registry is sane (each column's variable, range and side).
+ * - the registry is sane (each column's variable, range and side);
+ * - a later drag is the pointer's: a fit pass mid-drag (the layout's box
+ *   resized) leaves the dragged width, and a lost capture ends the drag.
  *
  * Negative controls: the module with its RTL flip removed, and with its
  * range check removed, each fail the check that holds the real one.
@@ -336,6 +338,61 @@ for (const [dir, dx, expect] of [["ltr", 40, 300], ["rtl", 40, 220], ["rtl", -40
   ok("control: measured by its parent the menu is squeezed to its min",
     page.styles["kazma-column-widths"].textContent.indexOf(`--col-shell-sidebar:${C["shell-sidebar"].min}px`) >= 0,
     page.styles["kazma-column-widths"].textContent);
+}
+
+// ---- a later drag is the pointer's, not the stored width's (2026-12-05) ------
+// The owner: the first drag took, every later one shook in place. A drag
+// resizes its layout's box; the box's observer asked for a fit, and the fit
+// put the last drag's stored width back every frame.
+function watchedPage(src, storage) {
+  const page = makePage({ storage, panelWidth: 300 });
+  let resized = null;
+  page.window.ResizeObserver = function (cb) { resized = cb; this.observe = function () {}; };
+  boot(page, src);
+  return { page, resize() { resized([]); } };
+}
+function css(page) { return page.styles["kazma-column-widths"].textContent; }
+{
+  const storage = makeStorage({ "kazma.col.ide-tree": "300" });
+  const { page, resize } = watchedPage(SRC, storage);
+  const steps = [];
+  for (const [down, to] of [[500, 540], [540, 600], [600, 570]]) {
+    fire(page, "pointerdown", { clientX: down });
+    fire(page, "pointermove", { clientX: to });
+    const moved = css(page);
+    resize();  // the layout's box changed size: a fit pass, mid-drag
+    steps.push([moved, css(page)]);
+    fire(page, "pointerup", {});
+  }
+  steps.forEach(([moved, fitted], i) => {
+    ok(`drag ${i + 1}: a fit mid-drag leaves the dragged width`, moved === fitted, [moved, fitted]);
+  });
+  // The fake panel measures 300 at each drag's start: the last drag (-30) ends at 270.
+  ok("three drags in a row each take", storage.getItem("kazma.col.ide-tree") === "270", storage.getItem("kazma.col.ide-tree"));
+  const before = css(page);
+  resize();
+  ok("a fit after the drag writes nothing new", css(page) === before, [before, css(page)]);
+}
+{
+  const storage = makeStorage({ "kazma.col.ide-tree": "300" });
+  const { page } = watchedPage(SRC, storage);
+  fire(page, "pointerdown", { clientX: 500 });
+  fire(page, "pointermove", { clientX: 550 });
+  fire(page, "lostpointercapture", {});
+  ok("a lost capture ends the drag and keeps its width", storage.getItem("kazma.col.ide-tree") === "350", storage.getItem("kazma.col.ide-tree"));
+  fire(page, "pointermove", { clientX: 700 });
+  ok("no drag is left open after a lost capture", /--col-ide-tree:350px/.test(css(page)), css(page));
+}
+{
+  const fitsDragged = SRC.replace("if (drag && drag.id === id) return;", "");
+  ok("control: the drag guard was found in the source", fitsDragged !== SRC);
+  const storage = makeStorage({ "kazma.col.ide-tree": "300" });
+  const { page, resize } = watchedPage(fitsDragged, storage);
+  fire(page, "pointerdown", { clientX: 500 });
+  fire(page, "pointermove", { clientX: 560 });
+  resize();
+  ok("control: without the guard a fit mid-drag puts the stored width back",
+    /--col-ide-tree:300px/.test(css(page)), css(page));
 }
 
 // ---- negative controls -----------------------------------------------------

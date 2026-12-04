@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Columns drag every time, and Settings' list keeps its height (2026-12-05)
+
+- After a column's first drag, later drags on the side menu, the chat list
+  and Settings' list shook in place and did not take: while you dragged,
+  the column was put back to the width the last drag had saved. Each drag
+  now takes, as often as you like, and holds still where you leave it.
+- Settings' section list fills its column to the bottom of the window,
+  and its resize handle is exactly its edge, so the list no longer looks
+  cut short beside a long page.
+
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
 
 - Settings → Providers → **rows to tidy** listed rows that are off and have

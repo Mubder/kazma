@@ -160,3 +160,14 @@
   stored value; the RTL flip and the range check removed as controls),
   `tests/e2e/test_resizable_columns_browser.py` (by the sidebar, EN/AR:
   drag, reload, keys, reset, phone).
+  - **The column being dragged is the pointer's** (2026-12-05, the owner:
+    the first drag took, every later one "shaking"). A drag resizes its
+    layout's box; the box's observer asks for a fit, and `fitToRoom` must
+    skip the dragged column (it would put the last stored width back every
+    frame). A lost pointer capture ends a drag. Held by three drags in a
+    row on each shell column, held still with no width change and no style
+    write, before and after a reload; the guard removed is the control.
+  - **A handle that stands beside a sticky column is sticky with it and
+    exactly its height** (Settings' list: the list fills its column to the
+    window's foot, `--settings-nav-height`, and its handle is its edge, not
+    a line down the whole page).
