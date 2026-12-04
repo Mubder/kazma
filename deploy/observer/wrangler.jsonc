@@ -45,6 +45,10 @@
   //   ACCESS_CLIENT_ID      the Access service token for my.kazma.ai/health/*
   //   ACCESS_CLIENT_SECRET
   //   HEALTHCHECKS_URL      the Healthchecks.io ping URL (watches this Worker)
+  //   REPORTS_TELEGRAM_CHAT_ID  optional: a chat for problem reports alone
+  //                         (else TELEGRAM_CHAT_ID)
+  //   REPORTS_EMAIL_TO      optional: an address for problem reports alone
+  //                         (else the owner's alert address, else EMAIL_TO)
 
   // Email pages: Email Service's binding, allowed to send only as
   // EMAIL_FROM (any recipient: Email Sending on Workers Paid).

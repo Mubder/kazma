@@ -69,7 +69,16 @@ Every surface shows
 `https://status.kazma.ai/v1/report`, the Kazma Watch Worker's
 `src/reports.js`: size-capped, rate-limited, D1, the owner told, listed behind
 Access at `/reports`), at most `MAX_PER_HOUR` an hour; anything it cannot send
-is saved in `<data dir>/problem_reports/` and the person told where. It is
+is saved in `<data dir>/problem_reports/` and the person told where. **A
+sent report says to whom** (2026-12-04: the web said "Sent" and the owner's
+report reached no one's email): `send` answers the inbox's `host` and
+whether it is Kazma's own (`developers`, `problem_report.destination`);
+`describe(result, lang)` and the dialog say "Sent to Kazma's developers
+(<host>)" or "Sent to <host>" from the catalog (`support.sent`,
+`support.sent_to`), in the language of the person's words for `kazma report`
+and `/report` (`language_of`); Settings -> System shows where reports go now
+(`settings.report_url_goes_<kind>`, one line per kind `destination` answers).
+Kazma Watch emails and pages each report with its link (§39). It is
 offered where something went wrong: a turn that failed or ended without an
 answer (`turn-header-report`), stuck or failed work (the Running work card),
 an error toast (its action), `/report` in the web chat (opens the dialog), and
@@ -77,7 +86,7 @@ an error toast (its action), `/report` in the web chat (opens the dialog), and
 not healthy, `REPORT_HINT`) name `kazma report`; the dialog's Save
 to file keeps the report shown. Gates:
 `tests/test_problem_report.py`, `tests/e2e/test_problem_report_browser.py`,
-`deploy/observer/test/reports.test.mjs`.
+`deploy/observer/test/reports.test.mjs`, `deploy/observer/test/report_inbox.test.mjs`.
 
 **`kazma uninstall` takes off what setup put on, and keeps data unless
 asked** (2026-11-14, REMAINING 2.5; `kazma_cli/uninstall.py`). One plan

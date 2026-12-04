@@ -39,6 +39,27 @@
   mouse-only resizer is gone. `tests/test_resizable_columns_gate.py` finds
   every side-by-side layout in the templates and fails if one has no
   divider.
+## Problem reports reach the developer, and Kazma says where they went (2026-12-04)
+
+- A report sent from the web's `?` said "Sent" and reached no one's email:
+  Kazma Watch paged it to Telegram only, with no link, and emailed nothing.
+  Kazma Watch now emails each report, with the subject
+  `Kazma problem report <number> (<version>)`. The email holds the person's
+  words, the version and system, the last error lines and the report's link.
+  It goes to `REPORTS_EMAIL_TO`, else the owner's alert address, else
+  `EMAIL_TO`.
+- The Telegram message carries the link too, and can go to a chat for
+  reports alone (`REPORTS_TELEGRAM_CHAT_ID`).
+- Everything in the email and the message is the sender's text. It is
+  plain, one line per part, and its links are made inert.
+- The reports page (`/reports`, behind Access) groups reports by their top
+  error, with a count, newest first. Each report is new, seen or done, set
+  from the page: Access, the page's own origin and its form token are each
+  required.
+- The web dialog, `kazma report` and `/report` in Telegram, Discord and
+  Slack now say where a report went: "Sent to Kazma's developers
+  (status.kazma.ai)", or the host of another inbox. They say it in English
+  or Arabic. Settings -> System says where problem reports go now.
 
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 

@@ -2,7 +2,9 @@
 
 Shows the whole report (``kazma_core.support.problem_report``) and sends it
 only on a yes (``-y`` says yes; ``--dry-run`` only shows it). A report that
-cannot be sent is saved, and the command says where.
+cannot be sent is saved, and the command says where; one sent says to whom
+(Kazma's developers, or the host of another inbox), in the language of the
+person's words.
 """
 
 from __future__ import annotations
@@ -44,6 +46,6 @@ def main(argv: list[str] | None = None, *, ask: Callable[[str], str] = input,
             say("Not sent.")
             return 2
     result = problem_report.send(report)
-    say(problem_report.describe(result))
+    say(problem_report.describe(result, problem_report.language_of(note)))
     return 0 if result.sent else 1
 

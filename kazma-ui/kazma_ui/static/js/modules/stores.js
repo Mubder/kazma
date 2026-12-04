@@ -581,9 +581,14 @@ export function registerStores() {
             resultText() {
                 const r = this.result;
                 if (!r) return '';
-                return r.sent
-                    ? window.kazmaT('support.sent', 'Sent.', { id: r.id })
-                    : window.kazmaT('support.saved', 'Not sent.', { why: r.why, path: r.saved });
+                // Where it went, by name (2026-12-04: "Sent" said not to whom);
+                // the host isolated (U+2068..U+2069) so it reads whole in Arabic.
+                if (r.sent) {
+                    const host = String.fromCharCode(0x2068) + String(r.to || '') + String.fromCharCode(0x2069);
+                    return window.kazmaT(r.developers ? 'support.sent' : 'support.sent_to', 'Sent.',
+                        { id: r.id, host: host });
+                }
+                return window.kazmaT('support.saved', 'Not sent.', { why: r.why, path: r.saved });
             },
         });
         window.kazmaReportProblem = (opts) => Alpine.store('report').open(opts);

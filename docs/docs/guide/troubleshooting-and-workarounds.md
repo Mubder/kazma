@@ -28,9 +28,13 @@ the open problems' titles and the last error lines of Kazma's log. It never
 holds chats, memories, documents, settings or keys, and home folders, emails
 and IP addresses are taken out. You see the whole report before it is sent.
 
-Reports go to Kazma's private inbox (`https://status.kazma.ai/v1/report`); the
-reply gives the report's number. Settings → System → **Problem reports**
-changes where they go, and empty keeps them on this computer only. A report
+Reports go to Kazma's developers, through Kazma's private inbox
+(`https://status.kazma.ai/v1/report`): each one reaches them by email and in a
+chat message. The answer says where it went and gives the report's number:
+"Sent to Kazma's developers (status.kazma.ai). Your report's number is …", in
+the language you wrote in. Settings → System → **Problem reports** says where
+reports go now and changes it: another inbox's address (the answer then names
+that host), or empty to keep them on this computer only. A report
 that cannot be sent is saved in the data folder's `problem_reports` and you are
 told where, so you can attach it to a GitHub issue. At most ten reports leave
 an install in an hour.

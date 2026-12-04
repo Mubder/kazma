@@ -13,10 +13,12 @@
 //                  cloudflare.js)
 //   POST /v1/settings, /v1/test-page, /v1/leave  Kazma's Settings -> Alerts,
 //                  signed with the install's key (watch_settings.js)
+//   POST /v1/report, GET /reports, POST /reports/<id>/status  the problem
+//                  report inbox (reports.js)
 //
 // Each run pings Healthchecks.io, which emails the owner if the runs stop.
 
-import { handleReport, handleReportsPage, pruneReports } from "./reports.js";
+import { handleReport, handleReportStatus, handleReportsPage, pruneReports } from "./reports.js";
 import { checkAccess } from "./access.js";
 import { page } from "./alerts.js";
 import { closeHeldNotice, handleCloudflare, pagedNotices, processNotices } from "./cloudflare.js";
@@ -197,6 +199,9 @@ export async function handle(request, env, now, deps = {}) {
   }
   if (route === "POST /v1/leave") return handleLeave(request, env, now);
   if (route === "POST /v1/report") return handleReport(request, env, now, d);
+  if (request.method === "POST" && /^\/reports\/[^/]+\/status$/.test(url.pathname)) {
+    return handleReportStatus(request, env, now, d);
+  }
   if (request.method === "GET" && (url.pathname === "/reports" || url.pathname.startsWith("/reports/"))) {
     return handleReportsPage(request, env, now, d);
   }

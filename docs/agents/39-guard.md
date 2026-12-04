@@ -434,6 +434,17 @@ code) and Kazma ran with nobody supervising it.
   invisible characters out, one line, links and `@` made inert, 160
   characters), and the page says someone sent it and nothing in it is
   checked: a crafted version made fake Watch alerts.
+  **Each report reaches the developer** (2026-12-04: one reached no
+  email): an email (reports.js, plain text, every part cleaned as
+  the page is, subject `Kazma problem report <id> (<version>)`) to
+  `REPORTS_EMAIL_TO`, else the owner's alert address
+  (`watch_settings.ownerSettings`), else `EMAIL_TO`; Telegram to
+  `REPORTS_TELEGRAM_CHAT_ID`, else `TELEGRAM_CHAT_ID`; both carry the
+  report's own link, the only live one. `/reports` groups by the top
+  error's signature and keeps a status (`report_triage`, a
+  table, not columns: `schema.sql` stays re-runnable) set by
+  `POST /reports/<id>/status`: Access, same origin and the page's HMAC form
+  token, each refused alone (`deploy/observer/test/report_inbox.test.mjs`).
 - **A secret is compared with `secret_compare.same_secret`** (UTF-8 bytes;
   2026-11-15): `hmac.compare_digest` raised on non-ASCII text, and a webhook
   answered 500 with a traceback. Nothing else calls `compare_digest` but the

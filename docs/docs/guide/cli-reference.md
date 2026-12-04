@@ -392,7 +392,9 @@ kazma import conversations.json --dry-run
 
 ### 2.17 `kazma report` {#kazma-report}
 
-Sends a problem report to Kazma's makers ([what it holds](troubleshooting-and-workarounds#report-a-problem)).
+Sends a problem report to Kazma's developers ([what it holds](troubleshooting-and-workarounds#report-a-problem)),
+and says where it went (Kazma's developers, or another inbox's host) and its
+number, in the language of your words.
 It prints the whole report first and sends it only when you answer `y`
 (`-y` answers for you; `--dry-run` only prints it). A report that cannot be
 sent is saved, and the command says where.

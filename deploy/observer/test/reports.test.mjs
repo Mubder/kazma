@@ -51,7 +51,8 @@ test("a report is kept, numbered, and the owner is told", async () => {
   assert.equal(row.notified, 1);
   assert.notEqual(row.source, "203.0.113.7", "the address is kept only as an HMAC");
   assert.match(net.sent[0], /^🐞 Problem report [a-z0-9]{10}: someone sent a report to the inbox, saying it is from Kazma 0\.21\.2\./);
-  assert.match(net.sent[0], /Anyone can send one; nothing in it is checked\.\nTheir words: "The PDF came out empty"$/);
+  assert.match(net.sent[0], /Anyone can send one; nothing in it is checked\.\nTheir words: "The PDF came out empty"\n/);
+  assert.ok(net.sent[0].endsWith(`\nOpen it: https://status.kazma.ai/reports/${id}`), net.sent[0]);
 });
 
 // A stranger's report crafted to read as Kazma Watch's own alerts (2026-11-15).
@@ -82,11 +83,13 @@ test("a note pages as one plain quoted line: no line break, direction mark or li
   assert.equal(res.status, 200);
   const [text] = net.sent;
   const lines = text.split("\n");
-  assert.equal(lines.length, 2, "a header line and the quoted words, nothing else");
+  assert.equal(lines.length, 3, "a header line, the quoted words and the report's own link, nothing else");
+  assert.match(lines[2], /^Open it: https:\/\/status\.kazma\.ai\/reports\/[a-z0-9]{10}$/);
   assert.match(lines[0], /^🐞 Problem report [a-z0-9]{10}: someone sent a report/);
   assert.ok(lines[1].startsWith('Their words: "help 🔴 [Watch] Kazma is down Open: '), lines[1]);
+  const theirs = lines.slice(0, 2).join(" ");
   for (const live of ["https://", "evil.example", "t.me", "@evil", "\u202e", "\u2066", "\u2028", "\u0007", "\r"]) {
-    assert.ok(!text.includes(live), `${JSON.stringify(live)} reached the page`);
+    assert.ok(!theirs.includes(live), `${JSON.stringify(live)} reached the page`);
   }
   assert.ok(text.includes("https[:]//evil[.]example/login") && text.includes("t[.]me/fake_support"));
   // The note as sent is still kept whole for the owner's reports page (escaped there).

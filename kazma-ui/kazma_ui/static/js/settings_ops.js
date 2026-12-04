@@ -1831,7 +1831,17 @@
 
         async loadReportUrl() {
             const data = window.kazmaGetJson ? await window.kazmaGetJson('/api/support/settings') : null;
-            if (data) this.reportUrl = { value: data.report_url || '', default: data.default || '', loaded: true };
+            if (data) {
+                this.reportUrl = { value: data.report_url || '', default: data.default || '', loaded: true,
+                    goes: data.goes || '', host: data.host || '' };
+            }
+        },
+
+        // Where problem reports go now, said under the field (the saved setting's).
+        reportUrlGoes() {
+            const goes = this.reportUrl.goes;
+            if (!goes) return '';
+            return _t('settings.report_url_goes_' + goes, '', { host: _iso(this.reportUrl.host || '') });
         },
 
         async saveReportUrl() {
@@ -1844,6 +1854,7 @@
                         category: 'support' }),
                 });
                 showToast(_t('settings.report_url_saved', 'Saved: where problem reports go'), 'success');
+                await this.loadReportUrl();
             } catch (e) {
                 showToast(e.message || _t('settings.save_failed', 'Save failed'), 'error');
             }
