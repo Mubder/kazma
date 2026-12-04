@@ -188,6 +188,8 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("observability.daily_digest.last_sent", RUNTIME, "when the daily digest was last sent"),
     KeyRule("observability.firing_ledger.last_run", RUNTIME, "when the weekly report last ran"),
     KeyRule("backup.restore_drill.", RUNTIME, "when the restore drill last ran"),
+    KeyRule("web_session_seen", RUNTIME, "when each signed-in browser was last used: about "
+            "sessions a restore never brings back"),
     KeyRule("auth.oidc.", RUNTIME, "single sign-ons in progress (auth.oidc.pending), and the "
             "one-at-a-time keys an older build kept (state, state_exp, pkce_verifier)"),
     KeyRule("auth.oauth.", RUNTIME, "GitHub, Google and Microsoft sign-ins in progress "

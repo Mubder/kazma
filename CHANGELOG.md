@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Settings lists its tabs in groups, and My account its sessions by use (2026-12-04)
+
+- Settings' tabs stand in labelled groups under its three areas: My
+  account; This space; and Install as AI & models, Tools & connections,
+  Interface and Operations. A wide window shows the list beside the page, a
+  narrower one the same groups in rows above it, and a phone one picker.
+  Every tab keeps its address (`?tab=`), the old ones included, and a
+  member is shown the same tabs as before. The Providers tab's sub-tabs are
+  the same pills as the tabs.
+- Account -> Active sessions lists this device first, then the rest by when
+  each was last used. Each row names the browser and system, how it signed
+  in, when it was last active and when it began. The first five are shown,
+  and "Show N more" opens the rest.
+- Each new sign-in keeps its browser and system as two short names, never
+  the browser's own text. When each session was last used is kept in one
+  settings key with the session sweep, apart from the session itself.
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 
 - `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv

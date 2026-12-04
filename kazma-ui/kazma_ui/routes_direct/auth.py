@@ -464,6 +464,7 @@ def register_auth_routes(self: Any) -> None:
         try:
             import asyncio as _asyncio
 
+            from kazma_core.security.session_device import device_of
             from kazma_core.security.web_sessions import SESSION_COOKIE, create_session
 
             sid = await _asyncio.to_thread(
@@ -473,6 +474,7 @@ def register_auth_routes(self: Any) -> None:
                 role=session_role,
                 user_id=session_uid,
                 tenant_id=session_tenant,
+                device=device_of(request.headers.get("user-agent")),
             )
             # When the person last signed in, for People (Spaces S2-10).
             from kazma_core.spaces.people import note_sign_in
@@ -558,6 +560,7 @@ def register_auth_routes(self: Any) -> None:
         binding = binding_cookie_name(state)
         try:
             from kazma_core.security.oidc import exchange_code
+            from kazma_core.security.session_device import device_of
             from kazma_core.security.web_sessions import create_session, use_opaque_sessions
 
             result = await exchange_code(
@@ -577,6 +580,7 @@ def register_auth_routes(self: Any) -> None:
                 role=result.get("role") or "operator",
                 user_id=result.get("user_id"),
                 tenant_id=result.get("tenant_id"),
+                device=device_of(request.headers.get("user-agent")),
             )
             resp = RedirectResponse(url="/", status_code=302)
             resp.set_cookie(

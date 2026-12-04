@@ -347,6 +347,64 @@
             return key ? _t(key, origin) : _t('settings.web', 'Web');
         },
 
+        /* The sessions the list shows: the route answers this device's
+         * first, then the most recently used; the first five until "Show N
+         * more" opens the rest. */
+        shownSessions() {
+            const all = Array.isArray(this.sessions) ? this.sessions : [];
+            return this.sessionsExpanded ? all : all.slice(0, this.sessionsShownFirst);
+        },
+
+        sessionsMoreLabel() {
+            const hidden = (Array.isArray(this.sessions) ? this.sessions.length : 0) - this.sessionsShownFirst;
+            if (this.sessionsExpanded) return _t('settings.sessions_show_less', 'Show fewer');
+            return window.kazmaCount
+                ? window.kazmaCount('settings.sessions_show_more', hidden)
+                : _t('settings.sessions_show_more.other', 'Show {n} more sessions', { n: hidden });
+        },
+
+        /* The browser and system a session signed in from ("Edge on
+         * Windows"): the route answers codes from a fixed list. Product names
+         * read the same in every language. */
+        sessionDevice(s) {
+            const browsers = {
+                edge: 'Edge', chrome: 'Chrome', firefox: 'Firefox', safari: 'Safari',
+                opera: 'Opera', samsung: 'Samsung Internet',
+            };
+            const systems = {
+                windows: 'Windows', macos: 'macOS', ios: 'iOS', android: 'Android',
+                linux: 'Linux', chromeos: 'ChromeOS',
+            };
+            const browser = browsers[(s && s.browser) || ''] || '';
+            const system = systems[(s && s.os) || ''] || '';
+            if (browser && system) return _t('settings.session_device', '{browser} on {os}', { browser: browser, os: system });
+            if (browser || system) return browser || system;
+            return _t('settings.session_unknown_device', 'Unknown device');
+        },
+
+        sessionIsPhone(s) {
+            return !!s && (s.os === 'ios' || s.os === 'android');
+        },
+
+        sessionLastActive(s) {
+            const when = s && (s.last_active_at || s.started_at);
+            if (!when || !window.KazmaFormat) return '';
+            return _t('settings.session_last_active', 'Active {when}', { when: window.KazmaFormat.relative(when) });
+        },
+
+        sessionStarted(s) {
+            if (!s || !s.started_at || !window.KazmaFormat) return '';
+            return _t('settings.session_started', 'Signed in {when}', { when: window.KazmaFormat.dateTime(s.started_at) });
+        },
+
+        sessionFullTime(when) {
+            return when && window.KazmaFormat ? window.KazmaFormat.dateTime(when) : '';
+        },
+
+        sessionEndLabel(s) {
+            return _t('settings.session_end_label', 'End the session on {device}', { device: this.sessionDevice(s) });
+        },
+
         async loadAccount() {
             // The API tokens are the owner's account's and the platform users
             // the admin's (Install): a member's page reads their own sessions

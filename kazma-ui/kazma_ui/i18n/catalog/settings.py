@@ -8285,4 +8285,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "خادم FTP",
         "en": "FTP server",
     },
+    # Settings' section list in groups (2026-12-04, components/settings_nav.html).
+    "settings.group_ai": {"en": "AI & models", "ar": "الذكاء الاصطناعي والنماذج"},
+    "settings.group_tools": {"en": "Tools & connections", "ar": "الأدوات والاتصالات"},
+    "settings.group_interface": {"en": "Interface", "ar": "الواجهة"},
+    "settings.group_operations": {"en": "Operations", "ar": "التشغيل"},
+    "settings.nav_picker": {"en": "Settings section", "ar": "قسم الإعدادات"},
+    # My account's session list (2026-12-04).
+    "settings.sessions_help": {
+        "en": "Where you are signed in: this device first, then the most recently used.",
+        "ar": "الأجهزة التي سجّلت الدخول منها: هذا الجهاز أولاً، ثم الأحدث استخداماً.",
+    },
+    "settings.session_this_device": {"en": "This device", "ar": "هذا الجهاز"},
+    "settings.session_device": {"en": "{browser} on {os}", "ar": "{browser} على {os}"},
+    "settings.session_unknown_device": {"en": "Unknown device", "ar": "جهاز غير معروف"},
+    "settings.session_last_active": {"en": "Active {when}", "ar": "آخر نشاط {when}"},
+    "settings.session_started": {"en": "Signed in {when}", "ar": "تسجيل الدخول {when}"},
+    "settings.session_end_label": {"en": "End the session on {device}", "ar": "إنهاء الجلسة على {device}"},
+    "settings.sessions_show_less": {"en": "Show fewer", "ar": "عرض أقل"},
+    "settings.sessions_show_more.zero": {"en": "Show {n} more sessions", "ar": "لا جلسات أخرى"},
+    "settings.sessions_show_more.one": {"en": "Show {n} more session", "ar": "عرض جلسة أخرى"},
+    "settings.sessions_show_more.two": {"en": "Show {n} more sessions", "ar": "عرض جلستين أخريين"},
+    "settings.sessions_show_more.few": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسات أخرى"},
+    "settings.sessions_show_more.many": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسةً أخرى"},
+    "settings.sessions_show_more.other": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسة أخرى"},
 }

@@ -1694,7 +1694,10 @@ def _mint_auth_cookie(response: Response, request: Request, expected: str, via: 
             # written out because create_session no longer guesses: when
             # sessions become per-user, this line is the one that has to be
             # revisited, and it should be visible when that happens.
-            sid = create_session(actor="auto-cookie", role="admin", via=via or None)
+            from kazma_core.security.session_device import device_of
+
+            sid = create_session(actor="auto-cookie", role="admin", via=via or None,
+                                 device=device_of(request.headers.get("user-agent")))
             response.set_cookie(
                 key=_SC,
                 value=sid,
