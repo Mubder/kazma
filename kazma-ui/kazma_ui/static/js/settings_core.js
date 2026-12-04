@@ -378,6 +378,10 @@
         apiTokensLoaded: false,
         sessions: [],
         sessionsLoaded: false,
+        // My account's session list shows the first few; the rest open on
+        // "Show N more" (2026-12-04).
+        sessionsShownFirst: 5,
+        sessionsExpanded: false,
         // A member's own model keys (Spaces S2-04): never the keys themselves.
         ownKeys: [],
         ownKeysLoaded: false,

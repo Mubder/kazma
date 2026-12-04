@@ -425,8 +425,11 @@ def _site_pages() -> set[str]:
 
 
 def _settings_tabs() -> set[str]:
+    """The tabs settings.html draws a panel for (``x-show="tab === 'x'"``,
+    or ``hidden: tab !== 'x'``). The tab buttons moved to
+    components/settings_nav.html (2026-12-04); a panel is what a link opens."""
     text = (REPO / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
-    return set(re.findall(r"tab === '([a-z_]+)'", text))
+    return set(re.findall(r"tab [!=]== '([a-z_]+)'", text))
 
 
 def _page_problems(catalog) -> list[str]:

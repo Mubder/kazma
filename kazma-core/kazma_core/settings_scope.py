@@ -76,6 +76,8 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("account.", ACCOUNT, "the owner's sign-in: name, password, API tokens; another "
               "account's sign-in is in the identity store"),
     _ScopeRule("web_session.", ACCOUNT, "a browser signed in as one account"),
+    _ScopeRule("web_session_seen", ACCOUNT, "when each signed-in browser was last used, by "
+              "session: My account's session list orders and dates by it"),
     # ── a space's own ───────────────────────────────────────────────────
     _ScopeRule("connectors.x.", SPACE, "the owner's space's X account (every other space's is "
               "under tenant.<id>., S1-17 part b)"),

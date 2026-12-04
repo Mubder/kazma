@@ -2059,9 +2059,8 @@ tbody tr:last-child td {
 /* ── 10. Tabs ───────────────────────────────────────────────────── */
 /* Pills (the reference): the chosen tab a filled accent pill with the
    on-accent ink and a small shadow, the others transparent ink-2. The
-   row (.tabs, Settings' .settings-nav) ends on the hairline. */
-.tabs,
-.settings-nav {
+   row (.tabs) ends on the hairline. */
+.tabs {
   display: flex;
   flex-wrap: nowrap;
   gap: 6px;
@@ -2074,33 +2073,193 @@ tbody tr:last-child td {
   scrollbar-width: thin;
   scroll-snap-type: x proximity;
 }
-/* Settings' three areas (Spaces S1-23): My account, This space, Install.
-   Each area is its label over its own row of pills; the rail (.settings-nav)
-   keeps the hairline, the rows inside it draw none and never stick alone. */
+/* Settings: the section list (2026-12-04, the owner). The three areas of
+   Spaces S1-23 -- My account, This space, Install -- each a small upper
+   label, Install's tabs in four labelled groups. A wide page shows the list
+   beside the content (sticky, its own scroll); a narrower one the same
+   groups as rows of pills above it; a phone one picker
+   (.settings-nav-picker). Logical properties only: it mirrors in Arabic. */
+.settings-shell {
+  display: grid;
+  grid-template-columns: minmax(200px, 228px) minmax(0, 1fr);
+  column-gap: var(--sp-6);
+  align-items: start;
+}
+.settings-content { grid-column: 2; min-width: 0; }
 .settings-nav {
-  align-items: flex-end;
+  grid-column: 1;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-4);
+  max-height: calc(100vh - var(--header-height) - var(--sp-6));
+  overflow-y: auto;
+  padding-block: 2px var(--sp-4);
+  padding-inline: 2px var(--sp-3);
+  border-inline-end: 1px solid var(--card-hairline);
 }
 .settings-area {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  flex: 0 0 auto;
+  gap: var(--sp-2);
+}
+.settings-area + .settings-area {
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--card-hairline);
 }
 .settings-area-label {
-  padding-inline-start: 14px;
-  font-size: 0.7rem;
-  font-weight: 600;
+  padding-inline-start: 12px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
-.settings-area-tabs.tabs {
-  position: static;
-  padding: 0;
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-section + .settings-section { margin-top: var(--sp-2); }
+.settings-section-label {
+  padding-inline-start: 12px;
+  margin-bottom: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.settings-area-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-nav .settings-tab {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 10px;
+  font-size: 0.95rem;
+  text-align: start;
+}
+.settings-tab-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.settings-nav-picker { display: none; }
+
+/* A tab's own sub-tabs: the same pills, a row above its content. */
+.settings-subtabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+  border-bottom: 1px solid var(--card-hairline);
+}
+.settings-subtabs-row > .settings-subtabs.tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-bottom: 0;
   border-bottom: 0;
-  background: transparent;
-  overflow: visible;
+  padding-bottom: var(--sp-3);
+}
+.settings-subtabs-row > .btn { margin-inline-start: auto; margin-bottom: var(--sp-3); }
+
+/* Narrower than the list and the page side by side with room for the
+   page's own tables (the Models table turns to cards below a 760px panel):
+   the same groups as rows of pills above the content. */
+@media (max-width: 1359px) {
+  .settings-shell { display: block; }
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--sp-3) var(--sp-5);
+    max-height: none;
+    overflow: visible;
+    margin-bottom: var(--sp-5);
+    padding: 2px 2px var(--sp-4);
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--card-hairline);
+  }
+  .settings-area + .settings-area { padding-top: 0; border-top: 0; }
+  .settings-area[data-area="install"] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--sp-2) var(--sp-5);
+  }
+  .settings-area[data-area="install"] > .settings-area-label { flex-basis: 100%; }
+  .settings-section + .settings-section { margin-top: 0; }
+  .settings-area-tabs { flex-direction: row; flex-wrap: wrap; }
+  .settings-nav .settings-tab { width: auto; min-height: 34px; }
+}
+
+/* A phone: one picker with the same groups, kept in reach as the page
+   scrolls. */
+@media (max-width: 768px) {
+  .settings-nav { display: none; }
+  .settings-nav-picker {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    padding: 8px 0;
+    margin-bottom: var(--sp-4);
+    background: var(--surface-chrome);
+  }
+  .settings-nav-picker .form-select { width: 100%; }
+}
+
+/* My account's session list (2026-12-04): this device first, a row each,
+   the device, where and when at a glance. */
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding-block: 12px;
+  border-bottom: 1px solid var(--card-hairline);
+}
+.session-row:last-child { border-bottom: 0; }
+.session-main { flex: 1 1 auto; min-width: 0; }
+.session-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-2);
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.session-meta > span + span::before {
+  content: "\00B7";
+  margin-inline-end: var(--sp-2);
+  color: var(--text-tertiary);
+}
+.session-actions { flex: 0 0 auto; }
+.session-more { margin-top: var(--sp-2); }
+@media (max-width: 768px) {
+  .session-meta { flex-direction: column; }
+  .session-meta > span + span::before { content: none; }
 }
 
 .tab,
@@ -5627,9 +5786,8 @@ details.kazma-working > summary {
   }
   .dash-session-delete { align-self: flex-end; }
 
-  /* Settings + Swarm tab rail: the same pills, a size smaller, on the
-     chrome's colour while it sticks. */
-  .settings-nav,
+  /* Swarm's tab rail (and any .tabs row): the same pills, a size smaller,
+     on the chrome's colour while it sticks. Settings shows its picker. */
   .tabs {
     flex-wrap: nowrap;
     position: sticky;

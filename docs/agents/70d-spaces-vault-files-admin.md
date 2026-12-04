@@ -273,7 +273,8 @@
     (`platform_rbac._reaches_own_settings`) and is shown My account and This
     space; Install, the API tokens and the platform users are the admin's
     and are not on a member's page at all. A new Settings tab is placed in
-    an area (`settings_core.js` `_tabArea`).
+    an area (`settings_core.js` `_tabArea`) and in that area's group of
+    `components/settings_nav.html` (`tests/test_settings_nav_groups.py`).
   - Gates: `tests/test_settings_scope.py` (a planted key, the
     not-enforced save and a page built for everyone as controls),
     `tests/e2e/test_settings_areas_browser.py` (EN and AR, by the sidebar).

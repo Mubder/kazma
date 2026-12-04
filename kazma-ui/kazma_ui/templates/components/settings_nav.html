@@ -1,0 +1,110 @@
+{#- Settings' section list (2026-12-04, the owner: "organize them in a better
+    professional way"). The tabs stand in labelled groups under the three
+    areas of Spaces S1-23 -- My account, This space and Install -- and the
+    Install area's sixteen tabs in four groups by what they hold. A wide
+    window shows the list beside the page, a narrower one the same groups in
+    rows above it, a phone one picker with the same groups.
+
+    A member is shown exactly what they were before: My account and This
+    space (kazma_ui.settings._settings_areas), the features their space has
+    (data-tabs-off), and nothing of Install. Every tab keeps its id, so
+    ?tab=<id> and every link to a tab open it as before (settings_core.js
+    onTabChange); a new tab goes in a group here and in an area
+    (settings_core.js _tabArea). -#}
+{%- set email_here = feature_here is not defined or feature_here('email_calendar') -%}
+{%- set x_here = feature_here is not defined or feature_here('x_studio') -%}
+{%- set spaces_on = spaces_enforced is defined and spaces_enforced() -%}
+{%- set install_area = settings_areas is not defined or 'install' in settings_areas -%}
+
+{#- Each icon: a 24-unit stroked drawing in the ink of its tab. -#}
+{%- set icons = {
+  'account': '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  'email': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  'x': '<path d="M5 4l14 16M19 4L5 20"/>',
+  'space_data': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  'providers_connectors': '<path d="M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0V8zM12 17v5"/>',
+  'agent': '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01"/>',
+  'memory': '<path d="M12 4a3 3 0 0 0-5.6 1.5A3.5 3.5 0 0 0 4 11a3.5 3.5 0 0 0 1.5 5.5A3 3 0 0 0 12 19z"/><path d="M12 4a3 3 0 0 1 5.6 1.5A3.5 3.5 0 0 1 20 11a3.5 3.5 0 0 1-1.5 5.5A3 3 0 0 1 12 19"/>',
+  'voice': '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  'tools': '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
+  'mcp': '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  'skills': '<path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+  'documents': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  'appearance': '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z"/>',
+  'shortcuts': '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  'system': '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+  'alerts': '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+  'backup': '<path d="M4 8h16v12H4zM2 4h20v4H2zM10 12h4"/>',
+  'import': '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
+  'packages': '<path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/>',
+  'people': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+} -%}
+
+{#- The sections: an area, and Install's groups. Each is (id, label key,
+    label element id, tabs). -#}
+{%- set sections = [
+  {'area': 'account', 'label': 'settings.area_account', 'label_id': 'settings-area-account', 'tabs': ['account']},
+  {'area': 'space', 'label': 'settings.area_space', 'label_id': 'settings-area-space',
+   'tabs': (['email'] if email_here else []) + (['x'] if x_here else []) + (['space_data'] if spaces_on else [])},
+] -%}
+{%- set install_groups = [
+  {'id': 'ai', 'label': 'settings.group_ai', 'tabs': ['providers_connectors', 'agent', 'memory', 'voice']},
+  {'id': 'tools', 'label': 'settings.group_tools', 'tabs': ['tools', 'mcp', 'skills', 'documents']},
+  {'id': 'interface', 'label': 'settings.group_interface', 'tabs': ['appearance', 'shortcuts']},
+  {'id': 'operations', 'label': 'settings.group_operations',
+   'tabs': ['system', 'alerts', 'backup', 'import', 'packages'] + (['people'] if spaces_on else [])},
+] -%}
+
+{%- macro tab_button(id) -%}
+<button type="button" class="settings-tab tab" role="tab" id="settings-tab-{{ id }}" data-settings-tab="{{ id }}" :aria-selected="tab === '{{ id }}' ? 'true' : 'false'" :class="{ active: tab === '{{ id }}' }" @click="onTabChange('{{ id }}')"><svg class="settings-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{{ icons[id] | safe }}</svg><span class="settings-tab-label">{{ t('settings.tab_' ~ id) }}</span></button>
+{%- endmacro -%}
+
+<nav class="settings-nav" aria-label="{{ t('settings.title') }}">
+  {%- for s in sections %}
+  <div class="settings-area" data-area="{{ s.area }}">
+    <span class="settings-area-label" id="{{ s.label_id }}">{{ t(s.label) }}</span>
+    <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="{{ s.label_id }}">
+      {%- for id in s.tabs %}
+      {{ tab_button(id) }}
+      {%- endfor %}
+    </div>
+  </div>
+  {%- endfor %}
+  {%- if install_area %}
+  <div class="settings-area" data-area="install">
+    <span class="settings-area-label" id="settings-area-install">{{ t('settings.area_install') }}</span>
+    {%- for g in install_groups %}
+    <div class="settings-section" data-section="{{ g.id }}">
+      <span class="settings-section-label" id="settings-section-{{ g.id }}">{{ t(g.label) }}</span>
+      <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="settings-section-{{ g.id }}">
+        {%- for id in g.tabs %}
+        {{ tab_button(id) }}
+        {%- endfor %}
+      </div>
+    </div>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+</nav>
+
+{#- A phone: one picker, the same groups and words. -#}
+<div class="settings-nav-picker">
+  <select class="form-select" id="settings-nav-select" aria-label="{{ t('settings.nav_picker') }}" :value="tab" @change="onTabChange($event.target.value)">
+    {%- for s in sections %}
+    <optgroup label="{{ t(s.label) }}">
+      {%- for id in s.tabs %}
+      <option value="{{ id }}">{{ t('settings.tab_' ~ id) }}</option>
+      {%- endfor %}
+    </optgroup>
+    {%- endfor %}
+    {%- if install_area %}
+    {%- for g in install_groups %}
+    <optgroup label="{{ t(g.label) }}">
+      {%- for id in g.tabs %}
+      <option value="{{ id }}">{{ t('settings.tab_' ~ id) }}</option>
+      {%- endfor %}
+    </optgroup>
+    {%- endfor %}
+    {%- endif %}
+  </select>
+</div>
