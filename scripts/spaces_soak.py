@@ -1413,7 +1413,8 @@ def _child(args: argparse.Namespace) -> int:
     work = Path(args.work_dir)
     out = work / f"cycle-{args.cycle:04d}.json"
     database_url = os.environ.get("KAZMA_DATABASE_URL") or None
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    from kazma_core.logging_config import StdStreamHandler
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s", handlers=[StdStreamHandler("stderr")])
     started = time.monotonic()
     result: dict[str, Any] = {"cycle": args.cycle, "mode": args.child, "violations": [], "checks": []}
     try:
