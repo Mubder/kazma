@@ -1489,6 +1489,16 @@ def _keep_space_door_report() -> None:
     space_doors.flush()
 
 
+def _check_second_lock_rules() -> None:
+    # Spaces S4-01 step 6: while the second lock is armed, its rules are read
+    # again: a role, policy, right or row security changed by hand (or taken
+    # by a restore) is put back and said, or the alert and an open problem.
+    # Never disarmed for it: what the rules no longer allow is refused.
+    from kazma_core.db import second_lock
+
+    second_lock.check_rules()
+
+
 def _provider_health() -> None:
     # Providers stage 4: once an hour every switched-on chat provider is
     # asked for its model list (no tokens); unreachable twice is said, a
@@ -1573,6 +1583,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("chat moves", _settle_chat_moves),
     ("file moves", _settle_file_moves),
     ("space door report", _keep_space_door_report),
+    ("second lock rules", _check_second_lock_rules),
     ("forget convergence", _converge_forgets),
     ("memory vector repair", _repair_memory_vectors),
     ("memory vector codes", _fill_vector_codes),

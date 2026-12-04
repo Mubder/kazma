@@ -112,7 +112,11 @@ an install with one account behaves as before.
   last, M10). A table made later gets its rule as it is made
   (`ensure_schema` -> `apply_made_tables`; the checkpointer after `setup()`),
   only once `apply` succeeded in this process (`in_place`) and only in a
-  database that holds the rules: with Spaces off nothing more is sent.
+  database that holds the rules: with Spaces off nothing more is sent, and
+  where the rules are not, one read safe on the store's own path
+  (`_HOLDS_RULES_SQL`, every name and operator written whole) and the
+  store's session untouched; each table's rule is put in place on the
+  pinned catalog path (`_apply_table`).
   `kazma doctor` and `kazma spaces migrate --check` show it (not a
   precondition, decision 3); `scripts/row_security.py` checks, lists, proves
   and applies by hand. Gates: `tests/test_row_security_rules.py` (rules both
@@ -292,13 +296,12 @@ an install with one account behaves as before.
   test starts says its own. A test that pins how an install reads with the
   lock not armed says so (`not_armed`; every arm or disarm in the tests is
   `not_armed` or `lock_armed`, `tests/test_armed_state_declared.py`): Spaces
-  off as before -- which holds armed only by step 6's requirement that the
-  lock is armed only with Spaces enforced and switching Spaces off disarms
-  or is refused -- step 1's
+  off as before (`spaces_off`, which holds armed by step 6: the lock arms
+  only with Spaces enforced and switching Spaces off disarms it) -- step 1's
   report mode, the first lock's controls, a database of a test's own that
   never had the rules, the mirror's own connections, and a restore of the
   shared tables while running, which takes the space role's rights until a
-  whole `apply` (step 6's to handle). A disarmed test's armed answer is
+  whole `apply` (step 6 puts them back). A disarmed test's armed answer is
   pinned beside it where it matters: armed, a delete of a fact kept under
   another space reads gone and the copy stays (`tests/test_pg_armed_flows.py`),
   the answer step 6's arming proof stands in for. The armed run found two
@@ -319,6 +322,236 @@ an install with one account behaves as before.
   them; the same outcomes, warnings and rows, while the sweeps changed rows
   of every space; the control, a sweep with its install declaration taken
   away, is seen).
+- **Arming the second lock** (S4-01 step 6, `db/second_lock.py`):
+  - **At start only, only with Spaces enforced.** `arm_at_start` runs once
+    in the server's start, right after the Spaces switch is read, and only
+    when the owner's switch `KAZMA_PG_ROW_SECURITY=1` asks for it: Postgres,
+    Spaces enforced by its stored switch (`scope.enforced_by_switch`, never
+    `as_if_enforced`), a whole `apply` (backfill included), `prove`
+    holding, and the connection budget fitting; then `row_security.arm()`,
+    the product's only way to arm (it refuses with Spaces off; `_arm` is the
+    tests' seam, and a gate refuses any other arm in the product). Anything
+    missing: not armed, a WARNING, the alert
+    `spaces.second_lock_not_armed` and an open problem (decision 3). Never
+    later in a running process (review M7). What it decided, and every
+    change since, is kept in `<data dir>/second_lock.json`
+    (`second_lock.RECORD_FILE`, declared in `store_registry`; never the
+    database's address) for the commands run beside the server.
+  - **Spaces switched off disarms it** (`identity.prime_enforcement` ->
+    `second_lock.spaces_switched_off`): with Spaces off nothing is bound, so
+    armed every unbound checkout would be refused for the process's life
+    (step 3 review M3). Not refused instead: the switch is a settings write,
+    other processes make it too, and this process only follows it. So an
+    install with Spaces off is never armed, which is what the tests of
+    "Spaces off, as before" rest on (`tests/_as_request.spaces_off`; a gate
+    keeps them saying it). Said: the alert `spaces.second_lock_disarmed`
+    and an open problem until a start arms it again.
+  - **The proof compares memory's copies** (`memory/copy_spaces.py`): for
+    the mirror and pgvector in Kazma's own database (told by identity), a
+    row kept under another space than its local row's, a local memory of
+    no space (`telegram:42`), or a copy whose address cannot be told
+    refuses to arm (0b delta review L-b, section 15 I). Every space table
+    memory makes is compared (gate).
+  - **A restore while armed**: a refused right (`42501`) on a space half,
+    or the mirror's "went back" probe, starts one look (a thread, at most
+    once a minute): `check`, and a whole `apply` when something is missing;
+    not put back, the alert `spaces.second_lock_not_in_place`. Every space
+    half's checkout hands its driver errors to `space_right_refused` (gate).
+  - **Every 15 minutes while armed** the maintenance sweep "second lock
+    rules" (`second_lock.check_rules`) reads the rules again. **A drift is
+    not always refused**: row security off, a second permissive policy,
+    PUBLIC's rights (TRUNCATE ignores row security) or SUPERUSER/BYPASSRLS
+    on the space role OPEN a space's rows to the others until the next look
+    (at most 15 minutes), and no refused statement shows them. The look runs
+    a whole `apply` (Kazma's own pieces only: its "complete" says nothing of
+    anything else), then `row_security.remove_opening` (as the tables'
+    owner, each change said at WARNING: a PERMISSIVE policy that is not
+    Kazma's on a table of the rules and applies to the space role -- to
+    PUBLIC, to it, or to a role it is a member of; PUBLIC's rights there,
+    on the whole table or on single columns; the space role's own grants
+    beyond the rules, on a relation elsewhere or the use of another schema;
+    CREATE on the schema; the role's SUPERUSER or BYPASSRLS. A REVOKE is
+    read again, since a non-owner's only warns. A RESTRICTIVE policy, or one
+    for other roles only, opens nothing: kept, and a note that holds no one
+    back), then **reads the rules again** (review H1). Clean: said as
+    `spaces.second_lock_put_back`, with what was removed. Anything still
+    blocking -- a view, a SECURITY DEFINER function, a rewrite rule or a
+    trigger on a rule's table that is not Kazma's, default privileges, what
+    only a superuser changes -- is `spaces.second_lock_not_in_place`
+    (titled "not in place") and an open problem naming each, until a look
+    reads clean. **A problem found while running never disarms**: what the
+    rules no longer allow is refused, and the next start arms only once
+    `apply` and the proof hold again. Only Spaces switched off disarms
+    (gate, with a planted disarm).
+  - **What `check` reads** (the second review, all on Postgres with a
+    planted control each, `tests/test_pg_second_lock_arming.py`): the
+    space role's rights on a table, whole or on any column
+    (`pg_attribute.attacl`; the rules grant whole tables only); Kazma's
+    policy by what it depends on (`pg_depend`, by OID: the table and
+    `public.kazma_space_id()` alone; its printed text depends on the
+    reader's search path); the policy function's body, volatility, invoker
+    and no setting of its own (`proconfig`); rewrite rules
+    (`pg_rewrite`, the `_RETURN` of a view aside: their actions run as the
+    table's owner); triggers on a rule's table that are not Kazma's own
+    (since the sixth review, compared with the reference schema below) or
+    whose function is SECURITY DEFINER;
+    SECURITY DEFINER functions in any schema the space role may run
+    (a column's default or a check calls one by OID); and a view or table
+    the space role may reach in a schema other than `public`.
+  - **Compared with what Kazma makes, by structure** (the fourth and sixth
+    reviews; `row_security._shape`, `_shape_differences`,
+    `db/reference_schema.py`). What a space's statement runs is whatever is
+    on its table, as the space role; Postgres' own functions are recorded
+    nowhere a walk could find them, so the look does not reason about what an
+    object runs. Kazma's own schema is made beside the real one -- a scratch
+    database on the same server (`CREATE DATABASE ... TEMPLATE template0`,
+    Kazma's login has CREATEDB from the role file), every maker of
+    `reference_schema.MAKERS` run by its own code on the search path
+    `public,pg_temp` whatever the login's settings say, the rules put in
+    place by `apply(mark=False)`, read, dropped -- once a process, kept for
+    its looks. Its name carries its time; one a stopped process left is
+    dropped by the next a day later, and no other database is touched. It
+    is asked for by name (`check(reference=True)`): only the arming proof,
+    the armed look, the armed precondition and `scripts/row_security.py
+    check` do (`tests/test_reference_schema.py` lists every caller); doctor,
+    `migrate --check` and an unarmed precondition read the catalog only.
+    It is built under `availability.elsewhere` (§44 takes no report from
+    its makers), and every failure of it, a pool's timeout included, is
+    the finding, never an outage of Kazma's database. The
+    tests' store setup is `reference_schema.make` too (one list).
+    Each rule's table is compared with it: the table's own flags, every
+    column (type, typmod, collation, NOT NULL, identity, generated), every
+    default, constraint, index (method, classes, collations, options,
+    expression), trigger (WHEN included, enabled), policy (roles,
+    expressions) and rule, each with every `pg_depend` edge of its
+    expressions by identity, what inherits it, its publications and
+    statistics, and every function, operator, collation and type those
+    edges reach, defined as Kazma's. An object more, or one that differs,
+    holds a second person back; one of Kazma's this database lacks (its
+    store has not made it yet) is a note. A column whose collation is not
+    Postgres' own is said on its own too. A reference that cannot be made
+    (no CREATEDB) is a finding: unknown is never "the same". Every call
+    site of `ensure_schema` is a maker or declared outside the rules
+    (`reference_schema.OUTSIDE_THE_RULES`, gate). Kazma's policy compares
+    the row's space and the transaction's in the collation C by
+    `OPERATOR(pg_catalog.=)` (`_policy_match`), so a column's collation or
+    an operator on the path never decides it; `apply` makes the policy and
+    the checkpoints' space default again when either is not Kazma's (the
+    default by its text and its edges, `_space_default_is_kazmas`). Kazma's
+    two functions are compared with `KAZMA_PG_FUNCTIONS` (PL/pgSQL, body,
+    invoker, settings, owner). A database Kazma's makers made compares with
+    nothing more, different or lacking; an install upgraded from v0.21.2
+    (`tests/fixtures/second_lock_upgrade_v0.21.2.sql`) has nothing more or
+    different; pgvector's table as memory makes it runs in CI's "Tests
+    (second lock on pgvector)" job (a local engine cannot always pull the
+    image), and each case has a planted control showing a space's
+    transaction moved before the look.
+  - **The names Kazma's statements resolve** (the fifth review): they run
+    on a path of `public`, where Postgres prefers a function or an operator
+    whose argument types match more closely than its own. Every function,
+    procedure, aggregate and operator in `public` is a finding unless it is
+    one of Kazma's two or a member of a named extension
+    (`_NAMED_EXTENSIONS`: `vector`) owned by a superuser
+    (`_trusted_members`: Kazma's login owns its database and can make a
+    trusted extension and add its own objects to it). The same trust rule
+    holds for casts, operator classes and pgvector's type, method and class.
+    At the source, Kazma's lock keys name Postgres' own whole
+    (`pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s,
+    0::bigint))`), and no Postgres statement passes a parameter as it is
+    into a function named without its schema -- psycopg sends a Python int
+    as the smallest integer type that holds it, which a function in public
+    could match more closely -- each names `pg_catalog` or casts it (gates in
+    `tests/test_row_security_rules.py`, each with a planted control). A cast
+    with no function is trusted only in a named extension a superuser owns.
+  - **The rules' catalog reads are pinned** (`row_security._owner_conninfo`,
+    `CATALOG_PATH`): their connections start with `search_path=pg_catalog,
+    pg_temp`, a store's cursor gets it for the block (`_pinned_path`), every
+    catalog relation is written `pg_catalog.`, and a relation in `public`
+    named like one of the catalog's is a finding. Also read: an extension's
+    view or table open to the space role, a relation named like a rule's
+    table in Postgres' own schemas, and every enabled event trigger. "Put
+    back" needs a whole `apply` and a clean reading. The open problem
+    carries what it names (`OpenProblem.names`), shown beside the page's
+    sentence.
+  - **The space connection's start** (`row_security.space_conninfo`,
+    `PINNED_OPTIONS`): `search_path=public,pg_temp` (a temporary table
+    never answers for a rule's) and `kazma.space=` empty come
+    after the address's own options and before the role, so neither a
+    database's nor a login's default (`ALTER DATABASE/ROLE ... SET`) points
+    a name at another schema or names a space for a statement that set none;
+    `RESET ALL` at a checkout's end goes back to them. The proof reads, as
+    the space role, the search path and that each rule's table named with
+    no schema is `public`'s.
+  - **An outage is the outage's** (review M1): while `availability.is_away()`
+    no look runs (the sweep or a refused right); an outage met while
+    reading is raised from `check_rules`, so the sweeps' runner records
+    "waiting for the database" (one WARNING for the outage, §44), and the
+    refused-right thread notes it to `availability`. Never
+    `not_in_place` for an outage.
+  - **A start without the switch is said when it matters** (review H2):
+    before writing its record, `arm_at_start` reads the one before, and the
+    switch from the settings store itself (`identity.enforcement_enabled`:
+    this process may not have read it yet). Armed before, a record that
+    cannot be read, or Spaces on with accounts besides the owner's:
+    `spaces.second_lock_not_armed` and an open problem (`SWITCH_GONE`), at
+    every such start. A switch or accounts that cannot be read are said too
+    (`SWITCH_UNREAD`), never read as off; the 15-minute look reads them again
+    once the store answers (`_settle_unread`): people in Spaces make it
+    `SWITCH_GONE`, the owner alone settles it and the problem leaves. Off
+    before with the owner alone: quiet. Whether anyone besides the owner
+    has an account has one answer, `identity.accounts_besides_owner` (§35;
+    a gate finds a copy written anywhere else).
+  - **The record** is written under the state's lock (`_record`,
+    `_changed`), so a look racing a switch-off never leaves the older armed
+    state on disk (L1). It names the process that kept it
+    (`process_start.own_fields`); another process reads it only while that
+    process runs (`process_start.start_verdict`), else "stale" -- a failed
+    write, or a start still arming, leaves the previous start's record (L2).
+  - **A second person waits for it on Postgres** (S1-33's row
+    `second_lock`, `second_lock.precondition`, the main session's decision
+    of 2026-11-28): asked before each new account, never at the switch
+    (`preconditions.ASKED_FOR_ACCOUNT`: it holds only once Spaces is on and
+    Kazma started with it). It holds while the lock is armed (its `apply`
+    and proof held at the start, the process still armed) and
+    `row_security.check` finds its rules in place now; else MISSING with
+    why, as words and as a code (the finding's `reason`), and what closes
+    it (`second_lock._CLOSES`, one per arming reason, gate). The server
+    answers from its own state, any other process from the record; on
+    SQLite it reads "n/a", never MISSING. The Postgres soak arms as a start
+    does, or stops and says why.
+  - **The People page says it** (the review's decision 5): a refused new
+    account lists each missing precondition under the form, its title from
+    `settings.people_pre.<id>` and why from `settings.people_pre_why.<code>`
+    in English or Arabic. Every precondition that does not hold gives its
+    code (the second review: `plain_copy`, `not_built`, `space_keys_missing`,
+    ...; a check that could not be made, `unchecked`); the server's own
+    words (data, `dir="auto"`) only for a code the catalog lacks. A gate
+    reads every code each check and `second_lock.precondition` and
+    `open_problem` return, and every precondition id, and needs both
+    languages; a planted answer with no code is its control. A browser test
+    in both languages (`tests/e2e/test_people_page_browser.py`).
+  - **The open problem** (`open_problems._second_lock`, an install source,
+    admin only): asked for and not armed (a start without the switch when
+    it matters included), disarmed, or rules not put back, read from the
+    server's state each time and titled from the catalog in the page's
+    language. Its why is a code too (`Problem.reason`): `/api/problems`
+    words it from the same catalog sentence in the page's language; the log
+    and the daily digest keep the English. An error ops alert reaches the
+    chats, never the bell, so the alert alone was not on the Dashboard.
+  - **A memory store's own outage**: armed, a mirror or pgvector whose
+    address was not told because a server did not answer
+    (`availability.identity_away`) raises that outage
+    (`state_backend._store_away`), never `_UntoldDatabase`; a server that
+    answered and could not tell is still the refusal (gate).
+  - **The budget**: the shared pool, the two checkpointers' pools
+    (`CHAT_APPS_POOL_MAX` 10, `AGENT_POOL_MAX` 8), each with a space half as
+    large, the mirror's own pool when it is on Kazma's server in another
+    database, and 10 for other sign-ins, against `max_connections` less
+    the reserved slots and other databases' connections: refused when over,
+    with the numbers. Every pool the product makes is counted, its size by
+    name (gate). Tests: `tests/test_second_lock_arming.py`,
+    `tests/test_pg_second_lock_arming.py`,
+    `tests/test_second_account_preconditions.py`.
 - **The identity store** (`spaces/identity.py`): accounts, spaces and
   memberships in one document (`identity.REGISTRY_KEY`) changed only by
   `update_registry`, one `atomic_update` per change. The owner

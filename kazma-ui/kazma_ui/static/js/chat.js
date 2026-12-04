@@ -2821,6 +2821,10 @@
       html += '<optgroup label="' + escapeHtml(g.label) + '">';
       g.models.forEach(function(o) {
         var label = o.model + (o.ref === _modelOptions.default ? ' · ' + ti('model_default_mark', 'default') : '');
+        // The default kept although its provider's location does not serve
+        // it (models/options.py `served`): listed, so the picker is not
+        // blank, and said.
+        if (o.served === false) label += ' · ' + ti('model_not_served_mark', "not served at this provider's location");
         html += '<option value="' + escapeHtml(o.ref) + '">' + escapeHtml(label) + '</option>';
       });
       html += '</optgroup>';
@@ -4312,6 +4316,11 @@
    *  repository's settings are content, shown as they are. */
   function _hitlCardNoteHtml(note) {
     if (!note || typeof note !== 'object') return '';
+    // A note as the chat keeps it (card_notes.card_for_storage): its code
+    // alone, drawn when the card is shown, from the pending list
+    // (_hitlFillForgetExamples) -- a forget's forms and a repository's
+    // settings are never kept in the chat.
+    if (note.ref) return '<div class="hitl-note-ref" data-note-code="' + escapeHtml(String(note.code || '')) + '"></div>';
     var mark = '\u0001';
     var value = '';
     var text = '';
@@ -4326,11 +4335,222 @@
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',
         'This repository sets programs git runs for this command: {items}', { items: mark });
+    } else if (note.code === 'forget_mentions_forms' || note.code === 'forget_mentions_none') {
+      return _hitlForgetFormsHtml(note);
     } else {
       return '';
     }
+    // A function replacer: a string one reads "$&" and "$'" in the value.
+    var shown = '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>';
     return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(text).replace(mark,
-      '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>') + '</p>';
+      function () { return shown; }) + '</p>';
+  }
+
+  /** What kind of form a forget by text found (kazma_core memory/
+   *  mention_match.py KINDS), in the reader's language. */
+  var _FORGET_KINDS = {
+    exact: function () { return ti('hitl_note_forget_kind_exact', 'the words as written'); },
+    chosen: function () { return ti('hitl_note_forget_kind_chosen', 'chosen'); },
+    start: function () { return ti('hitl_note_forget_kind_start', 'a capital that starts a sentence'); },
+    'case': function () { return ti('hitl_note_forget_kind_case', 'another case'); },
+    spelling: function () { return ti('hitl_note_forget_kind_spelling', 'another spelling'); },
+    joined: function () { return ti('hitl_note_forget_kind_joined', 'written joined or apart'); },
+    prefixed: function () { return ti('hitl_note_forget_kind_prefixed', 'with a prefix'); },
+    article: function () { return ti('hitl_note_forget_kind_article', 'with or without the article'); },
+    attached: function () { return ti('hitl_note_forget_kind_attached', 'inside a handle or beside digits'); },
+    id: function () { return ti('hitl_note_forget_kind_id', 'in a name or id Kazma keeps'); },
+    other_alphabet: function () { return ti('hitl_note_forget_kind_other_alphabet', 'the name in the other alphabet'); },
+  };
+  function _hitlForgetKind(form) {
+    var kind = String(form.kind || 'exact').replace(/ /g, '_');
+    if (!Object.prototype.hasOwnProperty.call(_FORGET_KINDS, kind)) kind = 'chosen';
+    return _FORGET_KINDS[kind]();
+  }
+
+  /** A forget by text's note (kazma_core memory/forget_by_text.py): what it
+   *  forgets, then every form the memory holds -- forgotten (✓) or kept
+   *  (○), what kind of form, "may be a different word" where so -- each
+   *  with its count and room for its examples, which the card loads when it
+   *  is shown (_hitlFillForgetExamples): the note carries references to
+   *  them, never their text. A form and an example are content: each in its
+   *  own direction. */
+  function _hitlForgetFormsHtml(note) {
+    var mark = '\u0001';
+    var head = note.code === 'forget_mentions_forms'
+      ? tiFmt('hitl_note_forget_mentions_forms',
+          'Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. ' +
+          'Every form of the words in memory (✓ forgotten, ○ kept):',
+          { total: String(note.total || 0), text: String(note.text || '') })
+      : tiFmt('hitl_note_forget_mentions_none',
+          'Forget everything that mentions \u201c{text}\u201d. Nothing would be forgotten now.',
+          { text: String(note.text || '') });
+    var forms = Array.isArray(note.forms) ? note.forms : [];
+    var items = forms.map(function (form) {
+      if (!form || typeof form !== 'object') return '';
+      var count = Number(form.count) || 0;
+      var line = escapeHtml(tiFmt(form.chosen ? 'hitl_note_forget_form_chosen' : 'hitl_note_forget_form_kept',
+        form.chosen ? '✓ {form} — {count}, {kind}' : '○ {form} — {count}, {kind}', {
+          form: mark,
+          count: count ? String(count) : ti('hitl_note_forget_form_none_now', 'none now'),
+          kind: _hitlForgetKind(form),
+        }));
+      // A form found in a name or id: what can be read of it first, then
+      // its key (the id itself shows among its examples).
+      var formText = form.shown && form.shown !== form.form
+        ? String(form.shown) + ' (' + String(form.form || '') + ')' : String(form.form || '');
+      var shownForm = '<bdi dir="auto" translate="no">' + escapeHtml(formText) + '</bdi>';
+      return '<li>' + line.replace(mark, function () { return shownForm; }) +
+        '<ul class="hitl-forget-examples" data-forget-form="' + escapeHtml(String(form.form || '')) +
+        '"></ul></li>';
+    }).join('');
+    var out = '<div class="hitl-jail-note hitl-forget-note" dir="auto"><p>' + escapeHtml(head) + '</p>';
+    if (items) out += '<ul>' + items + '</ul>';
+    if (Number(note.more) > 0) {
+      out += '<p>' + escapeHtml(tiFmt('hitl_note_forget_forms_more', 'Forms not listed here: {more}.',
+        { more: String(note.more) })) + '</p>';
+    }
+    if (Number(note.total) > 0) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_turn_facts',
+        'Each memory forgotten takes with it the facts its message taught.')) + '</p>';
+    }
+    if (note.own_only) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_own_only',
+        "In this shared space it forgets only your own messages and the facts about you; " +
+        "the space's owner can forget the rest.")) + '</p>';
+    }
+    if (items) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_forms_choose',
+        'To forget other forms, deny, and tell Kazma which forms to forget.')) + '</p>';
+    }
+    return out + '</div>';
+  }
+
+  /** A forget by text's examples, read now from memory: the card's note
+   *  holds references only, and /api/pending-approvals renders them for
+   *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
+   *  render_examples), with the receipt the approve route asks of a
+   *  forget: the server delivered these forms to this session
+   *  (kazma_ui/forget_receipt.py). Approve waits for it; without one the
+   *  card says so and offers Deny alone. Nothing is kept: a card shown
+   *  again asks again. */
+  function _hitlIsForgetCard(data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    return notes.some(function (n) {
+      return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
+    });
+  }
+
+  function _hitlForgetApprove(card, ready) {
+    card.querySelectorAll('.hitl-approve, .hitl-approve-tool, .hitl-approve-yolo').forEach(function (b) {
+      b.disabled = !ready;
+    });
+  }
+
+  function _hitlHasNoteRefs(data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    return notes.some(function (n) { return n && n.ref; });
+  }
+
+  function _hitlFillForgetExamples(card, data, opts) {
+    // Another person's card (_markHitlWaiting) stays as it is: its examples
+    // are its asker's, and its buttons stay hidden.
+    if (!card || card.getAttribute('data-hitl-waiting') === '1') return;
+    var refs = _hitlHasNoteRefs(data);
+    var forget = _hitlIsForgetCard(data);
+    if (!refs && !forget) return;
+    // A settled card in the history asks nothing: nothing is approved there
+    // (the recheck of 6431a0629's nit). Its notes the chat keeps as
+    // references are not drawn, and it says so where they would be (the
+    // recheck of 2081c77fa).
+    if (opts && opts.store === false) {
+      var box = card.querySelector('.hitl-card-notes');
+      if (refs && box && !box.querySelector('.hitl-notes-settled')) {
+        var kept = document.createElement('p');
+        kept.className = 'hitl-jail-note hitl-notes-settled';
+        kept.setAttribute('dir', 'auto');
+        kept.textContent = ti('hitl_note_refs_settled', "This card's notes are not kept once it is answered.");
+        box.appendChild(kept);
+      }
+      return;
+    }
+    // Approve waits for what the card must show: every note drawn whole (a
+    // stored or replayed card keeps references), and a forget's receipt.
+    // A note that cannot be drawn keeps it disabled and says why, whatever
+    // its kind: a git command's programs or a fetch's address taken from
+    // outside text are never approved unseen (section 7; the recheck's
+    // Medium).
+    _hitlForgetApprove(card, false);
+    var iid = _hitlInterruptIdOf(data);
+    var say = function (cls, key, fallback) {
+      if (card.querySelector('.' + cls)) return;
+      // Under the forget's note, or with the card's notes when none was
+      // drawn (the recheck's Low: a failed lookup showed no reason).
+      var host = card.querySelector('.hitl-forget-note') || card.querySelector('.hitl-card-notes');
+      if (!host) return;
+      var p = document.createElement('p');
+      p.className = cls;
+      p.setAttribute('dir', 'auto');
+      p.textContent = ti(key, fallback);
+      host.appendChild(p);
+    };
+    var unread = function () {
+      say('hitl-forget-unread', 'hitl_note_forget_unread',
+        "The forms' examples could not be read, so this card cannot be approved here: " +
+        'deny it, or open this chat again.');
+    };
+    var notesUnread = function () {
+      say('hitl-notes-unread', 'hitl_note_refs_unread',
+        "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.");
+    };
+    fetch('/api/pending-approvals', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) {
+        var items = (body && Array.isArray(body.pending)) ? body.pending : [];
+        var mine = items.filter(function (it) {
+          return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
+        })[0];
+        if (refs) {
+          // The notes the chat keeps as references, drawn whole (a reload, a
+          // replayed frame, a recovered card).
+          if (!(mine && Array.isArray(mine.card_notes) && mine.card_notes.length)) {
+            notesUnread();
+            return;
+          }
+          data.card_notes = mine.card_notes;
+          var box = card.querySelector('.hitl-card-notes');
+          if (box) box.innerHTML = mine.card_notes.map(_hitlCardNoteHtml).join('');
+          if (_hitlHasNoteRefs(data)) {
+            notesUnread();
+            return;
+          }
+        }
+        if (!_hitlIsForgetCard(data)) {
+          _hitlForgetApprove(card, true);
+          return;
+        }
+        if (mine && typeof mine.forget_receipt === 'string' && mine.forget_receipt) {
+          data.forget_receipt = mine.forget_receipt;
+          _hitlForgetApprove(card, true);
+        } else {
+          unread();
+        }
+        var shown = (mine && Array.isArray(mine.card_notes)) ? mine.card_notes : [];
+        shown.forEach(function (note) {
+          var examples = (note && note.examples && typeof note.examples === 'object') ? note.examples : {};
+          card.querySelectorAll('.hitl-forget-examples').forEach(function (list) {
+            var key = list.getAttribute('data-forget-form') || '';
+            var lines = Array.isArray(examples[key]) ? examples[key] : [];
+            if (!lines.length) return;
+            list.innerHTML = lines.map(function (line) {
+              return '<li><bdi dir="auto">' + escapeHtml(String(line)) + '</bdi></li>';
+            }).join('');
+          });
+        });
+      })
+      .catch(function () {
+        // The forms and counts stay; Approve does not.
+        if (refs) notesUnread(); else unread();
+      });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -4873,6 +5093,20 @@
     return bits.join(' · ');
   }
 
+  // A reply's tokens per second, as the server measured it (output tokens
+  // over the time its model calls spent producing them,
+  // kazma_ui.turn_usage.turn_rate): "42.3 t/s", in the page's language with
+  // Latin digits. Nothing when the server sent none (no call reported its
+  // output tokens): a rate is never worked out here.
+  function _rateText(tokensPerSecond) {
+    var rate = Number(tokensPerSecond);
+    if (!(tokensPerSecond != null && isFinite(rate) && rate > 0)) return '';
+    var n = (window.KazmaFormat && typeof window.KazmaFormat.number === 'function')
+      ? window.KazmaFormat.number(rate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      : rate.toFixed(1);
+    return tiFmt('tokens_per_second', '{rate} t/s', { rate: n });
+  }
+
   // The stats line under the bubble of the turn a terminal frame ends. BOTH
   // mouths call this: the WebSocket bridge used to update the badges only,
   // so a second tab never showed the line under an answer it watched
@@ -4886,19 +5120,23 @@
     el = el || fallbackEl || null;
     var meta = (el && el.querySelector) ? el.querySelector('.message-meta') : null;
     if (!meta) return;
-    var fields = { stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known) };
+    var fields = {
+      stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known),
+      // The frame's own rate, or none: a frame without one clears a stale one.
+      rate: _rateText(data.tokens_per_second),
+    };
     if (data.model) fields.model = data.model;
     _paintMetaTail(meta, fields);
   }
 
   // The ONE writer of a bubble's meta line after its time:
-  //   [📎 file · ] <time> [ · stats] [ · model]
-  // Each caller sets only the fields it knows (the terminal frame: stats and
-  // model; a turn render: model), kept on the element, and the tail is
-  // rebuilt from them. Two writers used to assign textContent, which
+  //   [📎 file · ] <time> [ · stats] [ · rate] [ · model]
+  // Each caller sets only the fields it knows (the terminal frame: stats,
+  // rate and model; a turn render: model), kept on the element, and the tail
+  // is rebuilt from them. Two writers used to assign textContent, which
   // flattened the <time> element -- the next write then dropped the time
   // (2026-09-26).
-  var _META_FIELDS = ['stats', 'model'];
+  var _META_FIELDS = ['stats', 'rate', 'model'];
 
   function _paintMetaTail(metaEl, fields) {
     if (!metaEl) return;
@@ -4926,6 +5164,15 @@
         name.setAttribute('translate', 'no');
         name.textContent = p[1];
         metaEl.appendChild(name);
+      } else if (p[0] === 'rate') {
+        // Its own isolate, so the number and its unit stay together in an
+        // Arabic line ("42.3 رمز/ث" reads right to left as one run).
+        var rate = document.createElement('bdi');
+        rate.className = 'message-rate';
+        rate.setAttribute('title', ti('tokens_per_second_title',
+          'Output tokens per second the model spent writing this reply'));
+        rate.textContent = p[1];
+        metaEl.appendChild(rate);
       } else {
         metaEl.appendChild(document.createTextNode(p[1]));
       }
@@ -5008,6 +5255,7 @@
       '</div>';
     _paintMetaTail(wrapper.querySelector('.message-meta'), {
       stats: statsText,
+      rate: (role === 'assistant' && usage) ? _rateText(usage.tokens_per_second) : '',
       model: (opts && opts.model) ? String(opts.model) : '',
     });
 
@@ -5504,7 +5752,7 @@
   function _payloadFromGate(g) {
     g = g || {};
     var p = (g.payload && typeof g.payload === 'object') ? g.payload : {};
-    return {
+    var out = {
       thread_id: p.thread_id || _serverThreadId || chatSessionId || '',
       kind: p.kind || g.kind || 'security',
       tool: p.tool || g.tool || 'unknown',
@@ -5517,6 +5765,11 @@
       items: p.items || null,
       approval_deadline: g.approval_deadline || p.approval_deadline || 0,
     };
+    // A card's notes, their language and the jail note: a forget by text's
+    // forms above all. A card built again from the server's view (after a
+    // refused receipt, a reload) drew none of them, fetched no receipt and
+    // offered an Approve that could only be refused (the recheck's Medium).
+    return Object.assign(out, window.kazmaCardFields(p, g));
   }
 
   function _payloadFromView(v) {
@@ -5725,7 +5978,7 @@
           state: 'pending',
           tool: hit.tool_name || hit.tool || 'unknown',
           interrupt_id: hit.interrupt_id || '',
-          payload: {
+          payload: Object.assign({
             thread_id: hit.thread_id,
             kind: hit.kind || 'security',
             tool: hit.tool_name || hit.tool || 'unknown',
@@ -5734,7 +5987,7 @@
             yolo_allowed: hit.yolo_allowed !== false,
             always_ask: hit.always_ask === true,
             interrupt_id: hit.interrupt_id || '',
-          },
+          }, window.kazmaCardFields(hit)),
           turn_id: _liveTurnId,
           source: 'recover',
         });
@@ -6241,7 +6494,9 @@
         (data.jail_note
           ? '<p class="hitl-jail-note" dir="auto">' + escapeHtml(String(data.jail_note)) + '</p>'
           : '') +
-        (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '<div class="hitl-card-notes">' +
+          (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '</div>' +
         '<p class="hitl-message" dir="auto">' + _hitlMessageHtml(truncateStr(data.message || '', 400)) + '</p>' +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
           (publicAction
@@ -6279,6 +6534,7 @@
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
     content.appendChild(card);
+    _hitlFillForgetExamples(card, data, opts);
     _revealHitlCard(card);
     _attachHitlCountdown(card, data);
     _clearStoreApproval();
@@ -6378,6 +6634,10 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
+      // A forget by text's card listed every form it forgets above: the
+      // receipt the server gave where it delivered them (the route refuses a
+      // forget without one).
+      if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
 
       _pinLiveAssistantBubble();
 
@@ -6433,6 +6693,52 @@
             turn_id: _liveTurnId, source: 'approve-409',
           });
           _awaitingApproval = false;
+          return;
+        }
+        if (res.status === 409 && res.body
+            && (res.body.reason === 'forget_not_shown' || res.body.reason === 'forget_receipt_stale')) {
+          // A forget by text refused because this session holds no receipt
+          // of its forms (a stale one too: a restart makes a new key).
+          // Nothing was decided and the gate still waits for its asker. Say
+          // why (the server's words, in the card's language) -- and stop
+          // here: the generic 409 path below stamped the card "error"
+          // (rank 3, which the server's "pending" can never undo) and left
+          // the turn streaming while it is paused (section 59, the recheck's
+          // Medium).
+          // The refused receipt goes with the refusal: the card's merged part
+          // kept it, and the card rebuilt below fetches its own (the xhigh
+          // review's nit). Cleared here, not when a fetch starts: a card drawn
+          // twice shares its data, and the second fetch took the first one's.
+          delete data.forget_receipt;
+          var notShown = String(res.body.error || ti('hitl_note_forget_unread',
+            "The forms' examples could not be read, so this card cannot be approved here: " +
+            'deny it, or open this chat again.'));
+          try {
+            if (typeof window.showToast === 'function') window.showToast(notShown, 'warning', 8000);
+          } catch (eForget) { /* the notice must never break the card */ }
+          // A note, not a step done: nothing ran (section 59).
+          logProgress({ kind: 'status', title: notShown, state: 'info' });
+          // The gate still waits (the answer's own hitl_state): when the
+          // answer's view is not interactive -- the registry could not be
+          // read, or its kill-switch is on, and the view said "inflight" --
+          // the card is rebuilt from its part as pending, not frozen at
+          // "Sending decision..." with Deny disabled while the turn is
+          // paused (the xhigh review's L2).
+          if (!(acceptedView && acceptedView.interactive)) {
+            var refusedIid = String((res.body && res.body.interrupt_id) || data.interrupt_id || ovIid || '');
+            _mergeGateView({
+              gate_id: refusedIid, interrupt_id: refusedIid, tool: String(data.tool || ''),
+              kind: String(data.kind || 'security'), state: 'pending', interactive: true, slot: 'pending',
+            });
+          }
+          // The turn is paused again (the click began a resume), and the
+          // card the click froze is rebuilt from the server's pending view
+          // merged above (_applyApproveView): live buttons, its examples and
+          // a new receipt (_hitlFillForgetExamples), Approve once it holds
+          // one. Without a view in the answer, the reconciler's /status does
+          // the same.
+          pauseForApproval(data);
+          _rerenderHitlDocs();
           return;
         }
         if (res.status === 409) {
@@ -7533,7 +7839,7 @@
               author_name: msg.author_name || '',
               turn_id: msg.turn_id || '',
               usage: { tokens: msg.tokens, cost: _savedCost(msg).cost, cost_known: _savedCost(msg).known,
-                       duration_ms: msg.duration_ms },
+                       duration_ms: msg.duration_ms, tokens_per_second: msg.tokens_per_second },
             });
             if (role === 'assistant' && window.KazmaTurnDocument && KazmaTurnDocument.fromMessage) {
               var hydratedDoc = KazmaTurnDocument.fromMessage(msg);

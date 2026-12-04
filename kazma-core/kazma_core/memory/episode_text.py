@@ -27,6 +27,20 @@ memory keeps all of its text; the vector is made from its first
 memories shows of one is bounded and says how much more there is
 (:func:`display_parts`), so the model knows to read the rest with
 ``memory_read``.
+
+**Who said it** (finding 23 of the memory plan, step C1 of
+``docs/plans/MEMORY_RECALL_FIXES_PLAN.md``, 2026-12-02). A line is labelled
+by where its turn came from (:func:`speakers`, from the episode's
+``metadata_json["source"]``), never by whether it has two sides: a chat
+turn with no answer (a reply that failed or was cut, one of many messages
+in a busy group) shows "User: <text>" -- or its member's name -- and one
+with no question "Assistant: <text>". Until then one side alone was shown
+bare, so in a shared space the model could not tell who said it. A swarm
+result (kept whole in ``user_text``), a lesson, the model's own note and a
+V1 memory keep their bare line: none of them is something a person said.
+:func:`labelled` is the one place a line is labelled; every renderer of a
+memory passes it the episode's ``who``
+(``tests/test_memory_one_sided_turn_author.py`` reads them from the source).
 """
 
 from __future__ import annotations
@@ -45,6 +59,11 @@ from kazma_core.memory.limits import (
 )
 
 __all__ = [
+    "ASSISTANT",
+    "BARE_SOURCES",
+    "CHAT_SOURCES",
+    "USER",
+    "clip",
     "display_at",
     "display_parts",
     "display_text",
@@ -52,9 +71,86 @@ __all__ = [
     "embed_text",
     "is_small_talk",
     "is_small_talk_words",
+    "is_two_sided",
+    "labelled",
     "match_text",
     "more_note",
+    "read_metadata",
+    "speakers",
+    "users_line",
 ]
+
+
+# ── Who said it: the one place a line is labelled (C1, finding 23) ─────────
+
+#: The label of the person's side, and of Kazma's. In a shared space another
+#: member's side carries their name instead (``speakers.Room.shown_author``).
+USER = "User"
+ASSISTANT = "Assistant"
+#: Where an episode came from (``metadata_json["source"]``, the writers'
+#: ``source=``) when it is a chat turn: a person's message and Kazma's
+#: answer. ``dual_write_mirror`` is the live turn's (the writer's default).
+CHAT_SOURCES = frozenset({"dual_write_mirror", "turn_reconcile", "history_import", "benchmark", "golden_eval"})
+#: Shown bare: what no person said in a chat. A swarm result keeps its
+#: whole text in ``user_text`` (``swarm_bridge``) and must not read as the
+#: user's; a lesson (``soul_evolution``); the model's own note
+#: (``memory_store_tool``: the model's words, never the user's, §15 H); a V1
+#: memory brought over (``backfill_*``), whose text carries its own labels.
+BARE_SOURCES = frozenset({
+    "swarm_result", "swarm_worker", "soul_evolution", "memory_store_tool",
+    "backfill_memories", "backfill_memory_chunk", "backfill_kg_nodes", "backfill_kg_edges",
+})
+
+
+def read_metadata(metadata: object) -> dict:
+    """An episode's metadata as a dict, from a dict or its JSON; {} for
+    anything else."""
+    if isinstance(metadata, (str, bytes)):
+        import json
+
+        try:
+            metadata = json.loads(metadata or "{}")
+        except (TypeError, ValueError):
+            return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def speakers(metadata: object, author: str | None = None) -> tuple[str, str] | None:
+    """Who each side of an episode is shown as -- ``(question's label,
+    answer's label)`` -- or None for a line shown bare. *metadata* is the
+    episode's (a dict or its JSON); *author* the name another member's turn
+    is shown under (``speakers.Room.shown_author``), None for the asker's
+    own and for a personal space. A source this module does not declare is
+    shown bare, as every one-sided line was before C1."""
+    source = str(read_metadata(metadata).get("source") or "")
+    if source not in CHAT_SOURCES:
+        return None
+    return (author or USER, ASSISTANT)
+
+
+def labelled(question: str, answer: str, who: tuple[str, str] | None, *, between: str = " / ") -> str:
+    """The line of an episode whose shown sides are *question* and *answer*
+    (either may be empty): both sides as "<who>: question / Assistant:
+    answer" -- labelled whatever the source, as always --, one side alone
+    labelled only for a chat turn (*who* from :func:`speakers`), else bare.
+    *between*: what stands between the sides (``memory_read``'s whole text
+    puts a blank line). The one place a memory's line is labelled."""
+    asker = who[0] if who else USER
+    if question and answer:
+        return f"{asker}: {question}{between}{ASSISTANT}: {answer}"
+    if who is None:
+        return question or answer
+    return f"{who[0]}: {question}" if question else f"{who[1]}: {answer}"
+
+
+def users_line(line: str) -> bool:
+    """Whether a shown line reads as the asker's own turn ("User: ...")."""
+    return line.startswith(f"{USER}: ")
+
+
+def is_two_sided(line: str) -> bool:
+    """Whether a shown line holds both sides of its turn."""
+    return f" / {ASSISTANT}: " in line
 
 
 #: The whole message is small talk (plan W5) -- the words themselves, never a
@@ -179,8 +275,148 @@ def _quoted(user_text: str | None) -> str:
     return quote_outside(user_text)
 
 
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+def clip(text: str, limit: int) -> str:
+    """*text*'s first ``limit - 1`` characters and an ellipsis when it is
+    longer than *limit*: a summary's or a list line's bound, cut as every
+    memory display is (:func:`_cut`). Never longer than *limit*: a cut
+    ending inside a quotation closes it ("…»]", two characters more than an
+    ellipsis) and is drawn in to make the room (:func:`_within`; it was 1-2
+    over: the recheck of 25b85517d)."""
+    return _clipped(text, limit)[0]
+
+
+def _clipped(text: str, limit: int) -> tuple[str, int, int]:
+    """:func:`clip`'s text, and where its cut stands in *text*."""
+    if len(text) <= limit:
+        return text, 0, len(text)
+    return _within(text, limit - 1, limit)
+
+
+def _clip_hidden(text: str, limit: int) -> tuple[str, int]:
+    """:func:`clip`'s text, and how many of *text*'s characters it leaves
+    out, counted from where its cut stands."""
+    shown, start, stop = _clipped(text, limit)
+    return shown, len(text) - (stop - start)
+
+
+_clip = clip
+
+
+def _cut(text: str, start: int, stop: int, *, before: str = "…", after: str = "…", more: bool = False) -> str:
+    """:func:`_cut_span`'s text."""
+    return _cut_span(text, start, stop, before=before, after=after, more=more)[0]
+
+
+def _cut_span(text: str, start: int, stop: int, *, before: str = "…", after: str = "…",
+              more: bool = False) -> tuple[str, int, int]:
+    """*text* from *start* to *stop* as a display shows it, stripped: *before*
+    when it starts past the text's start, *after* when it ends before the
+    text's end or *more* says the memory holds more past it.
+
+    A labelled quotation of outside text (``outside_source.quote_outside``)
+    is never cut from its label: a cut starting inside one shows its label
+    first ("[from a web page: «…"), one ending inside it closes it ("…»]"),
+    and a label is never cut in two -- shown whole, or not at all. Cut from
+    its label, a page's words read as the person's own: "How many concerts
+    did I go to?" showed a page's line-up as the person's concerts (section
+    15 H2; the C5 review's High). Every cut of a memory's display goes
+    through here (``tests/test_memory_quotation_cut.py``). Also returns
+    where the cut stands in *text*, once a quotation moved it: what it
+    leaves out is counted from there (the recheck of f88e5ac7a)."""
+    from kazma_core.memory.outside_source import QUOTE_CLOSE, quotation_spans
+
+    start, stop = max(0, start), min(len(text), stop)
+    lead = tail = ""
+    for open_at, body_at, end_at in quotation_spans(text):
+        closes = len(QUOTE_CLOSE) if text.endswith(QUOTE_CLOSE, 0, end_at) else 0
+        if open_at < start < end_at:
+            if start <= body_at:
+                start = open_at  # inside its label: the label is shown whole
+            elif start >= end_at - closes:
+                start = end_at  # on its closing marks
+            else:
+                lead = text[open_at:body_at] + "…"
+        if open_at < stop < end_at or (stop == end_at and not closes and stop > body_at):
+            if stop <= body_at:
+                stop = open_at  # a label is never cut in two
+            elif stop >= end_at - closes and closes:
+                stop = end_at
+            else:
+                tail = "…" + QUOTE_CLOSE
+    core = text[start:stop].strip()
+    lead = lead or (before if start > 0 else "")
+    tail = tail or (after if stop < len(text) or more else "")
+    return lead + core + tail, start, stop
+
+
+def _fitted(text: str, best_at: int, best_end: int, room: int, lead_in: int, limit: int, *, floor: int = 0,
+            before: str = "…", more: bool = False,
+            spans: tuple[tuple[int, int, str], ...] = ()) -> tuple[str, int, int]:
+    """The stretch from *best_at* to *best_end* cut (:func:`_cut_span`) in
+    *limit* characters, and never more. A quotation's label the cut opens
+    with stands in the room: the window narrows by what it overshot (the
+    recheck of f88e5ac7a), the lead-in last (aa691b366). At the stretch, the
+    stretch is chosen again from *spans* (where the question's words stand)
+    in the room less what it overshot. When no stretch holding one of the
+    words fits beside its labels, the text is clipped from its start
+    (:func:`clip`); past a kept opening (*floor*), the cut is left as it is,
+    longer than *limit*, and the caller shows the stretch alone (the recheck
+    of 25b85517d: such lines stayed over by up to a label's length). Text
+    with no quotation is cut as before: it never overshoots."""
+    start, stop = _window(text, best_at, best_end, room, lead_in, floor)
+    shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
+    stretch = best_end - best_at
+    for _ in range(_FIT_TRIES):  # a window ends at a word: it can shrink by less than asked
+        over = len(shown) - limit
+        if over <= 0:
+            return shown, start, stop
+        if room <= stretch and lead_in == 0:
+            # The stretch alone overshoots with its labels: the stretch in
+            # less room holding the most of the words.
+            best = 0
+            if stretch - over > 0:
+                best, at, end = _best_stretch(spans, stretch - over)
+            if best == 0:
+                break
+            best_at, best_end = at, end
+            room = stretch = best_end - best_at
+        else:
+            # Less room, and less before the stretch: a window at the text's
+            # end shrinks only from its start. Never less than the stretch;
+            # at the stretch, nothing before it.
+            room, lead_in = max(stretch, room - over), max(0, lead_in - over)
+            if room == stretch:
+                lead_in = 0
+        start, stop = _window(text, best_at, best_end, room, lead_in, floor)
+        shown, start, stop = _cut_span(text, start, stop, before=before, more=more)
+    if len(shown) <= limit or floor:
+        return shown, start, stop
+    return _clipped(text, limit)
+
+
+def _within(text: str, stop: int, limit: int, **how: str | bool) -> tuple[str, int, int]:
+    """:func:`_cut_span` of *text* from its start to *stop* (*how*: its
+    marks), its end drawn in until the cut is at most *limit* characters: a
+    cut ending inside a quotation closes it ("…»]"), two characters more
+    than an ellipsis alone. Empty under a limit of nothing."""
+    if limit < 1:
+        return "", 0, 0
+    shown, start, end = _cut_span(text, 0, stop, **how)
+    for _ in range(_FIT_TRIES):
+        over = len(shown) - limit
+        if over <= 0:
+            return shown, start, end
+        stop = max(0, min(stop - 1, end - over))
+        shown, start, end = _cut_span(text, 0, stop, **how)
+    if len(shown) > limit:
+        shown, start, end = _cut_span(text, 0, 0, **how)  # its marks alone: at most an ellipsis
+    return shown, start, end
+
+
+#: How often :func:`_fitted` narrows a window that overshot (it ends at a
+#: word, so a step can take less than asked), and :func:`_within` draws a
+#: cut's end in.
+_FIT_TRIES = 16
 
 
 def embed_text(user_text: str | None, assistant_text: str | None,
@@ -207,42 +443,54 @@ def match_text(user_text: str | None, assistant_text: str | None,
 
 def display_parts(user_text: str | None, assistant_text: str | None,
                   summary_text: str | None = "", *, question_max: int = RECALL_SHOW_QUESTION,
-                  answer_max: int = RECALL_SHOW_ANSWER, one_max: int = RECALL_SHOW_ONE) -> tuple[str, int]:
+                  answer_max: int = RECALL_SHOW_ANSWER, one_max: int = RECALL_SHOW_ONE,
+                  who: tuple[str, str] | None = None) -> tuple[str, int]:
     """What a list shows of an episode, and how many of its characters it
     leaves out: who said what, each side bounded (the recall block's bounds
     unless given; ``memory_search`` and the probe pass ``limits.MEMORY_SHOW_*``).
 
-    Labelled only when both sides are there -- a swarm result keeps its
+    Labelled by :func:`labelled`: both sides always; one side alone only for
+    a chat turn (*who*, from :func:`speakers`) -- a swarm result keeps its
     whole text in one field and must not read as something the user said.
-    What the question quotes from outside (a page, a file, a forward) is
-    shown as a labelled quotation (``outside_source.quote_outside``).
+    *who* None (no source known) is how every line read before C1. Labels
+    stand outside the bounds. What the question quotes from outside (a page,
+    a file, a forward) is shown as a labelled quotation
+    (``outside_source.quote_outside``).
     """
     question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     if question and answer:
-        shown_q, shown_a = _clip(question, question_max), _clip(answer, answer_max)
-        hidden = _hidden(question, question_max) + _hidden(answer, answer_max)
-        return f"User: {shown_q} / Assistant: {shown_a}", hidden
-    text = question or answer or _flat(summary_text)
-    return _clip(text, one_max), _hidden(text, one_max)
+        (shown_q, hidden_q), (shown_a, hidden_a) = _clip_hidden(question, question_max), _clip_hidden(answer, answer_max)
+        return labelled(shown_q, shown_a, who), hidden_q + hidden_a
+    if question or answer:
+        shown, hidden = _clip_hidden(question or answer, one_max)
+        return labelled(shown if question else "", "" if question else shown, who), hidden
+    return _clip_hidden(_flat(summary_text), one_max)
 
 
-def focused(text: str, limit: int, terms: frozenset[str] | set[str]) -> str:
+#: Each form a question's word was asked with and that word
+#: (``query_terms.asked_forms``, C3): a memory's word holding the form holds
+#: the question's word, counted once.
+_Forms = tuple[tuple[str, str], ...]
+
+
+def focused(text: str, limit: int, terms: frozenset[str] | set[str], forms: _Forms = ()) -> str:
     """*text* cut to *limit* characters around the stretch that holds the most
     of *terms* (the question's content words, ``query_terms.content_terms``),
     a word holding a term by ``query_terms.word_term``; its start when none
     of them is there. Whole words; an ellipsis where text was left out. Only
     the first ``limits.RECALL_FOCUS_READ`` characters are searched for the
-    words (the memory's start is shown when they are past it)."""
-    return _focus(text, limit, frozenset(terms))[0]
+    words (the memory's start is shown when they are past it). *forms*: the
+    forms among *terms* and the question's word each stands for."""
+    return _focus(text, limit, frozenset(terms), forms=forms)[0]
 
 
 @functools.lru_cache(maxsize=64)
-def _spans_of(head: str, terms: frozenset[str]) -> tuple[tuple[int, int, str], ...]:
+def _spans_of(head: str, terms: frozenset[str], forms: _Forms = ()) -> tuple[tuple[int, int, str], ...]:
     """Where *head* holds the question's words: read once per memory and
     question, though the block tries several rooms (W1a)."""
     from kazma_core.memory.query_terms import word_spans
 
-    return tuple(word_spans(head, terms))
+    return tuple(word_spans(head, terms, dict(forms)))
 
 
 def _best_stretch(spans: tuple[tuple[int, int, str], ...], room: int) -> tuple[int, int, int]:
@@ -313,19 +561,26 @@ def _with_opening(text: str, spans: tuple[tuple[int, int, str], ...], room: int,
     rest = room - len(head) - len(_JOIN)
     if not head or alone_at <= len(head) or rest < _LEAST_STRETCH:
         return None
-    best, best_at, best_end = _best_stretch(tuple(s for s in spans if s[0] >= len(head)), rest)
+    after_head = tuple(s for s in spans if s[0] >= len(head))
+    best, best_at, best_end = _best_stretch(after_head, rest)
     if best == 0:
         return None
     start, stop = _window(text, best_at, best_end, rest, limit // 5, floor=len(head))
     if start <= len(head) + len(_JOIN):
         return None  # the stretch follows the opening: the start is shown whole
-    core = text[start:stop].strip()
-    shown = head + _JOIN + core + ("…" if stop < len(text) or beyond else "")
-    return shown, max(0, len(text) - len(head) - len(core)) + beyond
+    opening = _cut(text, 0, len(head), after="")
+    if not opening:
+        return None  # the opening was a quotation's label alone
+    room_left = limit - len(opening) - len(_JOIN)
+    cut, start, stop = _fitted(text, best_at, best_end, rest, limit // 5, room_left,
+                               floor=len(head), before="", more=bool(beyond), spans=after_head)
+    if not cut or len(cut) > room_left:
+        return None  # the stretch and its label do not fit beside the opening: shown alone
+    return opening + _JOIN + cut, max(0, len(text) - len(head) - len(text[start:stop].strip())) + beyond
 
 
 def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
-           anchor: tuple[int, int] | None = None) -> tuple[str, int]:
+           anchor: tuple[int, int] | None = None, forms: _Forms = ()) -> tuple[str, int]:
     """:func:`focused`'s text and how many characters it leaves out. *beyond*:
     how many more characters the memory holds past *text* (the part of it
     that was read, ``limits.RECALL_FOCUS_READ``); they are left out.
@@ -335,16 +590,19 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
     if not beyond and len(text) <= limit:
         return text, 0
     if len(text) < limit:  # only what lies past the part read is left out
-        return text + "…", beyond
+        shown, start, stop = _within(text, len(text), limit, more=True)
+        return shown, max(0, len(text) - len(text[start:stop].strip())) + beyond
     if anchor is not None and 0 <= anchor[0] < min(len(text), anchor[1]) and limit >= 3:
-        return _at_anchor(text, limit, terms, beyond, anchor)
+        return _at_anchor(text, limit, terms, beyond, anchor, forms)
     if not terms or limit < 3:
-        return _clip(text, limit), _hidden(text, limit) + beyond
+        shown, hidden = _clip_hidden(text, limit)
+        return shown, hidden + beyond
     room = limit - 2  # the two ellipses
-    spans = _spans_of(text[:RECALL_FOCUS_READ], terms)
+    spans = _spans_of(text[:RECALL_FOCUS_READ], terms, forms)
     best, best_at, best_end = _best_stretch(spans, room)
     if best == 0:
-        return _clip(text, limit), _hidden(text, limit) + beyond
+        shown, hidden = _clip_hidden(text, limit)
+        return shown, hidden + beyond
     # A little before the stretch, so its sentence reads, as far as the room
     # after its last word allows; never into a word.
     start, stop = _window(text, best_at, best_end, room, limit // 5)
@@ -352,42 +610,41 @@ def _focus(text: str, limit: int, terms: frozenset[str], beyond: int = 0,
         kept = _with_opening(text, spans, room, limit, beyond, start)
         if kept is not None:
             return kept
-    core = text[start:stop].strip()
-    shown = ("…" if start > 0 else "") + core + ("…" if stop < len(text) or beyond else "")
-    return shown, max(0, len(text) - len(core)) + beyond
+    shown, start, stop = _fitted(text, best_at, best_end, room, limit // 5, limit, more=bool(beyond), spans=spans)
+    return shown, max(0, len(text) - len(text[start:stop].strip())) + beyond
 
 
 def _at_anchor(text: str, limit: int, terms: frozenset[str], beyond: int,
-               anchor: tuple[int, int]) -> tuple[str, int]:
+               anchor: tuple[int, int], forms: _Forms = ()) -> tuple[str, int]:
     """*text* in *limit* characters around the passage at *anchor*: the
     stretch of it holding the most of the question's words when it holds
     any, else its start (W1b)."""
     room = limit - 2  # the two ellipses
     start_at, stop_at = anchor[0], min(len(text), anchor[1])
-    inside = (tuple(s for s in _spans_of(text[:RECALL_FOCUS_READ], terms) if start_at <= s[0] < stop_at)
+    inside = (tuple(s for s in _spans_of(text[:RECALL_FOCUS_READ], terms, forms) if start_at <= s[0] < stop_at)
               if terms else ())
     best, best_at, best_end = _best_stretch(inside, room)
     if best == 0:
         best_at, best_end = start_at, min(stop_at, start_at + room)
-    start, stop = _window(text, best_at, best_end, room, limit // 5 if best else 0)
-    core = text[start:stop].strip()
-    shown = ("…" if start > 0 else "") + core + ("…" if stop < len(text) or beyond else "")
-    return shown, max(0, len(text) - len(core)) + beyond
+    shown, start, stop = _fitted(text, best_at, best_end, room, limit // 5 if best else 0, limit,
+                                 more=bool(beyond), spans=inside)
+    return shown, max(0, len(text) - len(text[start:stop].strip())) + beyond
 
 
 def display_at(user_text: str | None, assistant_text: str | None, summary_text: str | None,
                room: int, terms: frozenset[str] | set[str],
                beyond: tuple[int, int, int] = (0, 0, 0),
-               anchor: tuple[str, int, int] | None = None) -> tuple[str, int]:
+               anchor: tuple[str, int, int] | None = None,
+               who: tuple[str, str] | None = None, forms: _Forms = ()) -> tuple[str, int]:
     """An episode's display in *room* characters, and how many of its
     characters it leaves out (the memory plan's W1a): each side cut around
     the question's words (:func:`focused`); a short side gives its room to
     the other, the question keeping at least two fifths when both are long.
-    Labelled as :func:`display_parts` labels. *beyond*: how many characters
+    Labelled as :func:`display_parts` labels (*who*). *beyond*: how many characters
     each side (question, answer, summary) holds past the text given (recall
     reads ``limits.RECALL_FOCUS_READ`` of each). *anchor*: ``(side, start,
     stop)`` of the passage that matched the question by meaning (W1b): that
-    side shows that stretch."""
+    side shows that stretch. *forms*: :func:`focused`'s."""
     terms = frozenset(terms)
     question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
     marks: dict[str, tuple[int, int] | None] = {"question": None, "answer": None}
@@ -404,23 +661,26 @@ def display_at(user_text: str | None, assistant_text: str | None, summary_text: 
         q_room = max(1, min(whole_q, max(room * 2 // 5, room - whole_a)))
         a_room = max(1, room - q_room)
         (shown_q, hidden_q), (shown_a, hidden_a) = (
-            _focus(question, q_room, terms, beyond[0], marks["question"]),
-            _focus(answer, a_room, terms, beyond[1], marks["answer"]))
-        return f"User: {shown_q} / Assistant: {shown_a}", hidden_q + hidden_a
+            _focus(question, q_room, terms, beyond[0], marks["question"], forms),
+            _focus(answer, a_room, terms, beyond[1], marks["answer"], forms))
+        return labelled(shown_q, shown_a, who), hidden_q + hidden_a
     if question or answer:
-        return _focus(question or answer, room, terms, beyond[0] if question else beyond[1],
-                      marks["question" if question else "answer"])
-    return _focus(_flat(summary_text), room, terms, beyond[2])
+        shown, hidden = _focus(question or answer, room, terms, beyond[0] if question else beyond[1],
+                               marks["question" if question else "answer"], forms)
+        return labelled(shown if question else "", "" if question else shown, who), hidden
+    return _focus(_flat(summary_text), room, terms, beyond[2], forms=forms)
 
 
 def display_text(user_text: str | None, assistant_text: str | None,
-                 summary_text: str | None = "") -> str:
+                 summary_text: str | None = "", *, who: tuple[str, str] | None = None) -> str:
     """What recall shows of an episode: :func:`display_parts`' text."""
-    return display_parts(user_text, assistant_text, summary_text)[0]
+    return display_parts(user_text, assistant_text, summary_text, who=who)[0]
 
 
 def _hidden(text: str, limit: int) -> int:
-    """Characters :func:`_clip` leaves out of *text* (it keeps limit - 1)."""
+    """Characters a plain :func:`_clip` leaves out of *text* (it keeps
+    limit - 1). A clip a quotation drew in counts from where it stands
+    (:func:`_clip_hidden`)."""
     return 0 if len(text) <= limit else len(text) - (limit - 1)
 
 

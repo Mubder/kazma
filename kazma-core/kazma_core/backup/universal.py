@@ -17,7 +17,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -616,10 +615,10 @@ def _plain_copy_refused() -> str:
 
     if not spaces_enforced():
         return ""
-    from kazma_core.spaces.identity import IdentityUnavailable, read_registry
+    from kazma_core.spaces.identity import IdentityUnavailable, accounts_besides_owner
 
     try:
-        several = len(read_registry()["accounts"]) > 1
+        several = bool(accounts_besides_owner())
     except IdentityUnavailable:
         return ("The accounts could not be read, so no plain copy of the backup left the machine; "
                 "restic's encrypted copy is not affected.")
@@ -870,7 +869,8 @@ def _table_count(db: Path) -> int | None:
     real loss on the strength of a failed read.
     """
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(db)  # the live source, at the moment of its copy
         try:
             return int(
                 conn.execute(
@@ -904,9 +904,10 @@ def _backup_one_db(src: Path, dest: Path) -> bool:
     is a longer-held read lock, not a stalled application.
     """
     try:
-        from kazma_core.db.sqlite_snapshot import snapshot_copy
+        from kazma_core.db.sqlite_snapshot import snapshot_to_new_file
 
-        snapshot_copy(src, dest, timeout_s=_DB_BUSY_TIMEOUT_S)
+        # Whole or absent: rehydrate and the restore read these copies.
+        snapshot_to_new_file(src, dest, timeout_s=_DB_BUSY_TIMEOUT_S)
         return True
     except Exception as exc:
         logger.warning("[universal-backup] DB copy failed %s: %s", src.name, exc)

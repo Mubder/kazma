@@ -943,7 +943,7 @@ _LOOP_STALL_HELPERS = frozenset({
     # pointers a read resolves.
     "read_registry", "update_registry", "move_platform_users", "prime_enforcement",
     "watch_enforcement", "enforcement_enabled", "local_users",
-    "update_local_users", "list_accounts", "spaces_of",
+    "update_local_users", "list_accounts", "accounts_besides_owner", "spaces_of",
     "is_member", "create_space", "add_member", "remove_member", "_update_users",
     # Work for one row (kazma_core/spaces/row_work.py, S4-01): the same reads.
     "resolve_work_of", "resolve_act_of", "work_of",
@@ -2826,7 +2826,9 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         "email_send": False,
         "email_delete": False,
         "email_categorize": False,
-        "email_analyze": False,
+        # Its summary and action items are the sender's words (the keyword
+        # check quotes the body): fenced since 2026-12-03.
+        "email_analyze": True,
     },
     # Crawled documentation read back to the model (Knowledge KB-S01, fixed
     # with Memory M11). The rest return the operator's names and our receipts.

@@ -565,6 +565,10 @@
         peopleRecordWhole: true,
         closedSpaces: [],
         newPerson: { name: '', password: '' },
+        // What a new account waits for, from the server's own refusal (S1-33):
+        // [{id, title, why, fix}], each worded in the page's language where
+        // the catalog has it (S4-01 step 6, the review's decision 5).
+        peopleMissing: [],
         // Why a person's code cannot be given the network here, or '' (S4-05b).
         codeNetworkRefusal: '',
         // Shared spaces (Spaces S2-12): a plain one by default.
@@ -580,6 +584,9 @@
         limitDraft: { tokens: '', usd: '' },
         // Models per person (Spaces S2-03): every model the install offers.
         peopleModelOptions: [],
+        // The references whose provider's location does not serve them
+        // (models/options.py `served`): marked in the boxes and the select.
+        peopleModelUnserved: [],
         // Limits per space (Spaces S2-08): bytes are shown and typed in MiB.
         spaceUsage: [],
         spaceUsageLoaded: false,
@@ -593,6 +600,30 @@
         _peopleError(data) {
             const code = (data && data.error) || 'failed';
             return _t('settings.people_err.' + code, _t('settings.people_err.failed', 'That did not work. Try again.'));
+        },
+
+        // The preconditions a refused new account waits for, as the server
+        // named them (people.create_person: 409 preconditions_missing with
+        // `missing`): each one's title, and why with what closes it, in the
+        // page's language from its id and reason; the server's own words
+        // (data) where the catalog has none.
+        _missingFromRefusal(data) {
+            if (!data || data.error !== 'preconditions_missing' || !Array.isArray(data.missing)) return [];
+            return data.missing.map((m) => {
+                const id = String((m && m.id) || '');
+                const reason = String((m && m.reason) || '');
+                // _t gives the key back for a code the catalog lacks: then
+                // the server's own words are shown.
+                const key = 'settings.people_pre_why.' + reason;
+                const said = reason ? _t(key, key) : '';
+                const worded = said && said !== key ? said : '';
+                return {
+                    id: id,
+                    title: _t('settings.people_pre.' + id, String((m && m.title) || id)),
+                    why: worded || String((m && m.detail) || ''),
+                    fix: worded ? '' : String((m && m.fix) || ''),
+                };
+            });
         },
 
         async loadPeople() {
@@ -617,8 +648,9 @@
             }
             const models = typeof window.kazmaGetJson === 'function'
                 ? await window.kazmaGetJson('/api/models/options') : null;
-            this.peopleModelOptions = models && Array.isArray(models.options)
-                ? models.options.map((o) => o.ref) : [];
+            const listed = models && Array.isArray(models.options) ? models.options : [];
+            this.peopleModelOptions = listed.map((o) => o.ref);
+            this.peopleModelUnserved = listed.filter((o) => o.served === false).map((o) => o.ref);
             this.peopleLoaded = true;
             await this.loadSpaceUsage();
         },
@@ -832,6 +864,21 @@
             await this.loadPeople();
         },
 
+        // ── Gender: what a person's account records, set when they were
+        // added to a shared space and corrected here (admin only) ──
+        async setPersonGender(person, gender) {
+            try {
+                await window.kazmaSave('/api/people/' + encodeURIComponent(person.id) + '/gender',
+                    { method: 'PUT', body: { gender: gender || '' } });
+            } catch (e) {
+                showToast(this._peopleError(e && e.body), 'error');
+                await this.loadPeople();
+                return;
+            }
+            showToast(_t('settings.people_gender_saved', 'Saved.'), 'success');
+            await this.loadPeople();
+        },
+
         // ── Tools (Spaces S2-01): single tools per person ──
         personToolGroupLabel(key) {
             if (key === 'chat' || key === 'memory') {
@@ -881,6 +928,25 @@
         personModelOn(person, ref) {
             const m = this.personModels(person);
             return m.allowed === null || m.allowed === undefined || m.allowed.indexOf(ref) >= 0;
+        },
+
+        // A model's words in People: its reference, marked when its
+        // provider's location does not serve it (the chat picker's words).
+        peopleModelLabel(ref) {
+            const name = String(ref || '');
+            if (this.peopleModelUnserved.indexOf(name) < 0) return name;
+            return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
+        // What People says of a person's default in use (GET /api/people
+        // `models.in_use`, person_models.default_shown): not served where
+        // its provider is, or offered by no working provider; else ''.
+        personDefaultProblem(person) {
+            const use = (this.personModels(person) || {}).in_use;
+            if (!use || !use.ref) return '';
+            const key = use.state === 'not_offered' ? 'settings.people_models_default_not_offered'
+                : (use.state === 'not_served' ? 'settings.people_models_default_not_served' : '');
+            return key ? window.t(key, { model: String(use.ref) }) : '';
         },
 
         personModelChoices(person) {
@@ -975,6 +1041,8 @@
         spaceMembersLoaded: false,
         spaceMembersFailed: false,
         spaceAddChoice: {},
+        // A person's gender, said when they are added ("f", "m"; empty: not said).
+        spaceAddGender: {},
 
         async loadSpaceMembers() {
             const space = this._thisSpace();
@@ -1065,8 +1133,11 @@
             const chosen = this.spaceAddChoice[space.id] || '';
             if (!chosen) return;
             try {
+                // The gender is sent only when said: adding someone to a second
+                // space never takes back what was said for them.
+                const gender = this.spaceAddGender[space.id] || '';
                 const done = await this._memberRequest('/api/spaces/' + encodeURIComponent(space.id) + '/members',
-                    'POST', { account_id: chosen });
+                    'POST', gender ? { account_id: chosen, gender: gender } : { account_id: chosen });
                 if (!done.ok) {
                     showToast(this._peopleError(done.data), 'error');
                     return;
@@ -1075,6 +1146,7 @@
                 showToast(_t('settings.space_added', '{name} was added. They are told at their next page load.',
                     { name: _iso(person ? person.name : chosen) }), 'success');
                 this.spaceAddChoice[space.id] = '';
+                this.spaceAddGender[space.id] = '';
             } catch (e) {
                 showToast(this._peopleError(null), 'error');
                 return;
@@ -1304,6 +1376,7 @@
                     body: JSON.stringify({ name: this.newPerson.name, password: this.newPerson.password }),
                 });
                 const data = await resp.json().catch(() => ({}));
+                this.peopleMissing = resp.ok ? [] : this._missingFromRefusal(data);
                 if (!resp.ok) {
                     showToast(this._peopleError(data), 'error');
                     return;

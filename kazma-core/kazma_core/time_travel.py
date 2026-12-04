@@ -1177,7 +1177,8 @@ _VACUUM_MIN_FREE_BYTES = 8 * 1024 * 1024
 
 def _free_pages(db: Path) -> tuple[int, int, int]:
     """``(page_size, page_count, freelist_count)`` of *db*."""
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(db)
     try:
         size = int(conn.execute("PRAGMA page_size").fetchone()[0])
         count = int(conn.execute("PRAGMA page_count").fetchone()[0])
@@ -1292,7 +1293,8 @@ def maintain_snapshots(
     # left, and say so loudly when the prune did not stick.
     remaining_old = -1
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(db)
         try:
             remaining_old = conn.execute(
                 "SELECT count(*) FROM snapshots WHERE timestamp < ?", (cutoff,)

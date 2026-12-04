@@ -320,8 +320,9 @@ def _load_turns(
                 said_by = (json.loads(row["metadata_json"] or "{}") or {}).get("said_by")
             except (TypeError, ValueError):
                 said_by = None
-            # Each turn under its author's name (asker None: nobody is "User").
-            author = people.shown_author(said_by, None) or ""
+            # Each turn under its author's name (asker None: nobody is "User");
+            # one with no author under the neutral label (line_author).
+            author = people.line_author(said_by, None, question or answer) or ""
         turns.append(_Turn(
             id=str(row["id"]), chat=chat, at=float(row["created_at"] or 0),
             question=question, answer=answer, vector=vector,

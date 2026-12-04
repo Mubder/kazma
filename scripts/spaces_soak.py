@@ -16,6 +16,10 @@ network, never a real provider or the real embedder. SQLite by default;
 Postgres address the run may fill (never the address itself on the command
 line, AGENTS.md section 26 D). It is made the product's way: the switch's
 own steps (``preconditions.apply``), the switch (``preconditions.switch_on``),
+on Postgres Spaces' second lock armed as a start arms it
+(``KAZMA_PG_ROW_SECURITY=1``, ``second_lock.arm_at_start``, again at every
+cycle's start: a second person waits for it, S4-01 step 6; not armed, the
+run stops and says why),
 then ``--people`` people (``people.create_person``, each with a personal
 space and a chat-app link of their own, ``chat_links.issue_code`` /
 ``redeem``) and ``--shared`` shared spaces (``people.create_shared_space``,
@@ -235,7 +239,7 @@ class Ledger:
 
 _ENV_KEYS = ("KAZMA_DATA_DIR", "KAZMA_DB_BACKEND", "KAZMA_DATABASE_URL", "KAZMA_USER_HOME",
              "KAZMA_SKILLS_HOME", "KAZMA_PROCESS_PRIORITY", "KAZMA_SECRET", "KAZMA_SELF_IMPROVEMENT",
-             "KAZMA_RATE_LIMIT_ENABLED", "KAZMA_SPACE_DOOR_REPORT")
+             "KAZMA_RATE_LIMIT_ENABLED", "KAZMA_SPACE_DOOR_REPORT", "KAZMA_PG_ROW_SECURITY")
 
 
 def _child_env(work: Path, database_url: str | None) -> dict[str, str]:
@@ -254,7 +258,26 @@ def _child_env(work: Path, database_url: str | None) -> dict[str, str]:
     })
     if database_url:
         env["KAZMA_DATABASE_URL"] = database_url
+        # On Postgres a second person waits for Spaces' second lock (S1-33,
+        # S4-01 step 6): the soak's install asks for it, as one must.
+        env["KAZMA_PG_ROW_SECURITY"] = "1"
     return env
+
+
+def _arm_as_a_start() -> str:
+    """On Postgres, Spaces' second lock armed as the server's start arms it
+    (``second_lock.arm_at_start``): the soak's people wait for it, and every
+    cycle -- a real restart -- runs with it, as a Spaces install on Postgres
+    does. Not armed: the reason, and the run stops. "" on SQLite."""
+    if not (os.environ.get("KAZMA_DATABASE_URL") or ""):
+        return ""
+    from kazma_core.db import second_lock
+
+    state = second_lock.arm_at_start()
+    if not state.armed:
+        raise RuntimeError(f"the second lock was not armed: {state.why}"
+                           + (f" ({'; '.join(state.detail[:3])})" if state.detail else ""))
+    return "armed"
 
 
 def _keep_models_out() -> None:
@@ -301,6 +324,9 @@ def _setup(work: Path, args: argparse.Namespace) -> dict[str, Any]:
     preconditions.switch_on(by="spaces-soak")
     if not scope.spaces_enforced():
         raise RuntimeError("Spaces did not switch on")
+    # The start after the switch: on Postgres it arms the second lock, which
+    # a second person waits for.
+    _arm_as_a_start()
     # The owner is a person too: the admin, in their own space and in every
     # shared space (the admin makes them), and the only one who starts swarm
     # work once Spaces is on (``swarm.single_operator.swarm_write_refusal``).
@@ -618,8 +644,10 @@ class World:
         from kazma_ui.swarm_panel import create_swarm_router
 
         _keep_models_out()
-        # The stored switch, read as a start reads it.
+        # The stored switch, read as a start reads it; then, on Postgres, the
+        # second lock armed as the start arms it.
         identity.prime_enforcement()
+        _arm_as_a_start()
         people = {key: _principal(p) for key, p in self.ledger.people.items()}
         auth.get_request_principal = lambda request: people.get(request.headers.get(PERSON_HEADER, ""))
         documents_api._active_workspace_id = lambda: "default"

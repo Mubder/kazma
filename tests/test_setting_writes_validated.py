@@ -95,6 +95,8 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
+    from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
 
     # The scheduler's bounded settings joined 2026-10-14 (Scheduled audit
     # SCH-E06/E14/S05), the turn time limit and the OCR engine (Q02: an
@@ -133,7 +135,13 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              "support.report_url", "a2a.enabled",
                              # The backup folder, 2026-11-20: a relative folder, one inside
                              # the data folder it should outlive, a count below zero.
-                             FOLDER_ENABLED_KEY, FOLDER_PATH_KEY, FOLDER_KEEP_KEY}
+                             FOLDER_ENABLED_KEY, FOLDER_PATH_KEY, FOLDER_KEEP_KEY,
+                             # The owner's switch for Kazma's own install, 2026-12-01: a
+                             # value that is not a yes or no would open the install.
+                             INSTALL_EDITS_KEY,
+                             # The projects folder, 2026-12-01: a folder inside the
+                             # install, one holding it, or the data folder is refused.
+                             PROJECTS_FOLDER_KEY}
 
 
 # ── the TUI's client: an answered refusal is not "no server" ───────────────

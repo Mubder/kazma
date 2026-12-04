@@ -174,7 +174,7 @@ def score_report_markdown(
         from kazma_core.memory.query_terms import content_terms, coverage
 
         terms = content_terms(topic)
-        checks["answers_topic"] = not terms or coverage(terms, body) >= 0.5
+        checks["answers_topic"] = not terms or coverage(terms, body, asked=topic) >= 0.5
     else:
         checks["answers_topic"] = True  # nothing to compare: not held against the report
 

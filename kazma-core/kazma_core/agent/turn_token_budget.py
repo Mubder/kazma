@@ -231,9 +231,13 @@ def add_call_tokens(used: int, usage: Any) -> int:
         return int(used or 0)
     total = usage.get("total_tokens")
     try:
-        spent = int(total) if total is not None else (
-            int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
-        )
+        if total is not None:
+            spent = int(total)
+        else:
+            from kazma_core.token_usage import token_counts
+
+            counts = token_counts(usage)
+            spent = counts.prompt + counts.completion
     except (TypeError, ValueError):
         spent = 0
     return int(used or 0) + max(0, spent)

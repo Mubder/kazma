@@ -172,6 +172,8 @@ CATALOG: tuple[_Entry, ...] = (
          "لم يُحفظ رد دور جرى في الخلفية"),
     _ops("session.persist_spooled", "warn", "A chat save was kept in the local spool",
          "حُفظت محادثة في المخزن المحلي المؤقت"),
+    _ops("chat.card_notes_unrewritten", "warn", "Stored chats still keep approval cards' notes whole",
+         "ما زالت المحادثات المحفوظة تحتفظ بملاحظات بطاقات الموافقة كاملة"),
     _ops("chat.reply_undeliverable.{platform}", "warn", "A chat reply could not be delivered",
          "تعذّر إيصال رد في تطبيق محادثة", page=_PROVIDERS),
     _ops("cost.daily_limit", "error", "The daily model cost limit", "حد تكلفة النماذج اليومي", page=_SYSTEM),
@@ -200,6 +202,18 @@ CATALOG: tuple[_Entry, ...] = (
          page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
          "حفظ الإعدادات لا يدوم", page=_SYSTEM),
+    # Spaces' second lock (S4-01 step 6, db/second_lock.py): wanted and not
+    # armed at a start; armed, and the space role's rights not put back;
+    # armed, and disarmed while running (Spaces switched off); armed, and
+    # rules found missing or changed and put back.
+    _ops("spaces.second_lock_not_armed", "error", "Spaces' second lock is not armed",
+         "القفل الثاني للمساحات غير مُفعَّل", page=_SYSTEM),
+    _ops("spaces.second_lock_not_in_place", "error", "Spaces' second lock is not in place",
+         "القفل الثاني للمساحات ليس في موضعه", page=_SYSTEM),
+    _ops("spaces.second_lock_disarmed", "warn", "Spaces' second lock was disarmed",
+         "أُلغي تفعيل القفل الثاني للمساحات", page=_SYSTEM),
+    _ops("spaces.second_lock_put_back", "warn", "Spaces' second lock's rules were put back",
+         "أُعيدت قواعد القفل الثاني للمساحات", page=_SYSTEM),
     # -- backups --------------------------------------------------------------------
     _ops("backup.restic_passphrase_missing", "critical", "Encrypted snapshots are skipped: no restic passphrase",
          "تُتخطّى اللقطات المشفّرة: لا توجد كلمة مرور restic", page=_BACKUP),
@@ -332,6 +346,10 @@ CATALOG: tuple[_Entry, ...] = (
     # feature working; a fallback that worked is an INFO line, never an alert.
     _ops("windows.feature_waits", "warn", "Kazma could not keep a feature working on this PC",
          "لم يتمكن كاظمه من إبقاء ميزة تعمل على هذا الجهاز", page=_SYSTEM),
+    # The workspace is inside Kazma's own install (kazma_core.workspace.projects_folder): said once
+    # at boot, with the one-click move on the Workspace page and in Settings -> System.
+    _ops("workspace.inside_install", "warn", "Kazma's workspace is inside its own install",
+         "مساحة عمل كاظمه داخل مجلد تثبيته", page="/workspace"),
     _ops("guard.gone", "critical", "Kazma is running without its guard", "يعمل كاظمه دون حارسه",
          condition="guard_gone", owner=False),
     _ops("resilience.firing_ledger", "warn", "The weekly report of what fired", "التقرير الأسبوعي لما عمل"),

@@ -439,6 +439,12 @@ class KazmaAppBuilder:
                 "it is read again at the next sign-in",
                 type(e).__name__, e,
             )
+        # Spaces' second lock (S4-01 step 6): armed here, at start only, once
+        # the switch above is read -- only when KAZMA_PG_ROW_SECURITY asks for
+        # it and Spaces is enforced. Never raises: it says why when it cannot.
+        from kazma_core.db import second_lock
+
+        second_lock.arm_at_start()
 
         # Before the first client too: a substitution an earlier process
         # announced is still owed its "resolved" note (outage_pages).
@@ -2144,6 +2150,15 @@ class KazmaAppBuilder:
 
             spawn_background(_aio.to_thread(_windows_file_check), name="windows-file-check")
 
+            # ── The workspace inside Kazma's own install ─────────────
+            # Kazma's file, git and code tools work in the workspace; one
+            # inside the install works in Kazma's running code (2026-12-01).
+            # Said once at boot (WARNING + the one alert, EN and AR), with
+            # the one-click move on the Workspace page. In the background.
+            from kazma_core.workspace.projects_folder import report_at_boot as _workspace_check
+
+            spawn_background(_aio.to_thread(_workspace_check), name="workspace-inside-install")
+
             # ── Secrets stored as plaintext move into the vault ──────
             # The lazy migration moves a row only when it is read (FA-271:
             # the GitHub App key stayed plaintext in every pg_dump).
@@ -2160,6 +2175,15 @@ class KazmaAppBuilder:
             from kazma_core.spaces.space_move import settle_at_start
 
             spawn_background(_aio.to_thread(settle_at_start), name="unfinished-space-imports")
+
+            # ── Chats written before keep their cards' notes whole ───
+            # Rewritten once to references (section 15 I; the recheck of
+            # 6431a0629), off the loop, through the chat store only when
+            # this process built it (the recheck of 2081c77fa): a mark in
+            # the data dir ends it, a failure is tried again and then said.
+            from kazma_ui.session_manager import store_card_notes_at_start
+
+            spawn_background(store_card_notes_at_start(), name="stored-card-notes")
 
             # ── The document worker broker the guard runs ───────────
             # Tell the guard now whether documents need it (it then starts

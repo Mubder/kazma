@@ -79,7 +79,10 @@ class _PostgresRuntimeLease:
                 keepalives=1, keepalives_idle=2, keepalives_interval=1,
                 keepalives_count=3, tcp_user_timeout=5000,
             )
-            owned = conn.execute("SELECT pg_try_advisory_lock(%s, %s)", (_LOCK_NAMESPACE, _LOCK_SLOT)).fetchone()
+            # Postgres' own, named whole: a function in public matching the
+            # arguments' types more closely would answer a bare name.
+            owned = conn.execute("SELECT pg_catalog.pg_try_advisory_lock(%s, %s)",
+                                 (_LOCK_NAMESPACE, _LOCK_SLOT)).fetchone()
             if not owned or not owned[0]:
                 raise RuntimeWriterBusy("Another Kazma runtime owns this Postgres database; wait for fenced failover")
             identity = _volume_identity(self.root)

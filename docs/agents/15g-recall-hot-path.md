@@ -6,6 +6,50 @@
   bump, archive move or re-embed used to rewrite the index rows it touched.
   `ensure_primary_schema` upgrades old triggers. `tests/test_memory_fts_triggers.py`.
   With S4, recall p50 on the benchmark went 27 ms -> 8 ms.
+- **One recall normalises each text and word once, and its statements do
+  not grow with what it shows (C4 of the recall fixes plan, 2026-12-03;
+  finding 25: 10x p50 0.182 s, over its 0.15 s budget):**
+  `recall` runs inside `query_terms.normalised_once` -- each distinct text's
+  `content_terms` and each distinct word's `normalised_word` worked out once,
+  held for the recall alone and dropped when it ends (nothing outlives it, a
+  forgotten memory's words included); `normalised_word` tries the Arabic
+  article forms only on a word whose first letter can begin one. The display
+  reads the rows the ranking read (`_remember_rows`, `_display_rows`: one
+  statement for any it did not), the turns around every hit are one
+  statement a `recall._OR_TERMS` (200) of them (`_with_neighbours`), the
+  access bumps one `UPDATE ... IN` per table and count
+  (`flush_access_bumps`), and the memory config is read once per recall
+  (`_memory_cfg`). A statement of one OR term per item reads its items
+  `_or_chunks` at a time: SQLite refuses an expression tree past 1000 deep
+  (999 terms), and with 1,000 hits every line lost its follow-ups, unsaid
+  (the C4 review).
+  - A read that fails is a WARNING and marks the result
+    (`RecallResult.beside_unread`): `memory_search` says it, in the
+    question's language.
+  - A recall returns at most `limits.RECALL_LIMIT_MAX` (100) of each kind,
+    and `memory_search` bounds the model's limit the same way: a recall's
+    id lists fail past SQLite's 32,766 variables.
+  - The keyword fallback reads at most `_FALLBACK_WORDS` (900) of the
+    question's words and forms. At 200 a long question's Arabic forms, which
+    come after all its words, were the first to go. A read of rows of an
+  id-keyed memory table by an id list writes its tenant test
+  `+tenant_id = ?`: with no statistics (no ANALYZE runs on these stores)
+  SQLite otherwise read a tenant index from about ten ids on -- every row of
+  the tenant -- and recall's own candidate check took 20 ms a call at 10x,
+  0.05 ms by the key; the same rows either way. The `+` drops the column's
+  TEXT affinity, so a tenant passed as a number now matches nothing (every
+  caller passes text). Gates: `tests/test_or_terms_bounded.py`. Every
+  `" OR ".join` in the product joins the chunk of an `_or_chunks` loop, or
+  is declared, join by join, with its bound; planted joins over hits are
+  the control. 1,100 hits keep their follow-ups. `tests/test_recall_statement_count.py`
+  (a recall's statements are the same for 2 hits and 6, English and Arabic;
+  each text and word normalised once; every benchmark store -- Kazma's, the
+  speakers set, the small store and a scale store -- gives the same results
+  with the memo and without it; no statement runs per candidate or hit in a
+  loop of `recall.py`, read from source, but the declared bounded loops, a
+  planted per-hit statement as the control; no read by ids beside a bare
+  tenant test in any package, planted reads as the control, and recall's
+  candidate check planned by the key).
 - **`/new` promotes, never deletes (W3):** `consolidator.promote_working_memory`.
   Every hard delete of an episode, fact or entity is declared with why
   nothing is lost (`tests/test_memory_deletes.py`); the pattern-delete
@@ -76,6 +120,113 @@
     `limits.LIST_LIMIT` of each, compact, twice the gap, and a rule naming
     `memory_list` (`memory/memory_list.py`, read tier, fenced, the caller's
     tenant, a forgotten memory never listed).
+  - *A count's line holds its instance* (C5 22b of the recall fixes plan,
+    2026-12-03).
+    - What counts: a question asking how many, or a total
+      (`question_shape.asks_how_many`).
+      - English: "how many", "number of", "count of", "sum of", "in total",
+        "totals", "total" as a question's noun ("the total cost", "what's
+        my total?"), and "the combined". "altogether", "combined", "in all"
+        and "overall" count only ending a question that asks an amount or a
+        count ("How much did the trips cost altogether?").
+      - Arabic: "(و|ف)كم مرة", "عدد" and "مجموع" with "ال" or an owner
+        ("عددهم كم؟"), "الإجمالي", "إجمالاً", "الكلي" after the noun it
+        totals ("المبلغ الكلي"; alone it is "الكلى"), and "كم" before a
+        noun.
+      - "كم" asks how much or how long before a verb, a measure, an amount
+        or "من الوقت". A measure or an amount is read with its "ال" and its
+        owner taken off ("كم السعر", "كم عمرك", "كم راتبي"). A past verb is
+        read by its ending ("صرفت", "صرفوا", "دفعتها", "كلفتني"); a word so
+        ending is still the noun counted before a verb or a holding ("كم
+        تيشيرت اشتريت؟", "كم جاكيت عندي؟"), and "ات" is a plural ("كم
+        مرات"). An amount verb is read bare or with its present prefix
+        ("كم دفع أبوي؟", "كم أصرف؟"). "كم لي ما" asks how long; "كم من" +
+        a noun counts (MSA), and "كم من الوقت" does not. Money that is also
+        counted ("فاتورة", "حساب") counts only bare before a verb or a
+        holding (the C5 review's Medium and Lows, 2026-12-03).
+      - Its rechecks (2026-12-03):
+        - "بال" is a rate only before a unit ("كم بالشهر؟"); "كم بالون"
+          counts, and بالضبط, بالتحديد and بالتقريب are read through ("كم
+          بالضبط كتاب قريت؟").
+        - English totals count in money, time and distance alike: a bare
+          "total" ending the question or before what it totals over ("How
+          long did I practice piano total this week?"), "total running
+          miles", "in all" but before what it ranges over, and "overall"
+          attached to the amount.
+        - Gates: every total word in each kind of amount, both languages
+          (`TOTAL_CONTEXTS`, with `NOT_TOTALS`), and the positive side of
+          "كم", each with a control.
+      - One reading of "كم", by clause (the recheck of 25b85517d: three
+        rounds of patterns each broke a reading that worked). The folded
+        question is split into sentences, then words. A clause runs from
+        "كم", "وكم" or "فكم" to the next of them or the sentence's end
+        (`_kam_clauses`). Each clause is read by its first word, adverbs
+        read through (`_kam_clause_counts`):
+        - nothing after it ("كم؟", "كم بالضبط؟"): how much;
+        - "من" + a noun counts, "من الوقت" does not;
+        - "بال" + a unit, money or a share ("كم بالريال؟", "كم بالمية
+          خصم؟"): a rate or a price;
+        - a measure, an amount or a verb: how much or how long;
+        - any other noun is counted.
+        The question counts when any clause does: "كم دفعت أمس وكم كتاب
+        اشتريت؟" counts by its second clause, which a window of three
+        words after the first "كم" swallowed.
+      - English: in a question that asks an amount ("how much", "how
+        long", "how far", "how many"), a total word counts wherever it
+        stands ("How much overall did I spend?", "Combined, how far did I
+        run?"). Elsewhere it counts only in its own places, above.
+        - Never as a word it qualifies (the recheck of 7edff6f32): "total"
+          and "combined" count at the end, before a comma, before what
+          they total over, or before the clause's verb or subject;
+          "overall" right after or before the amount, set off by a comma,
+          at the end, or before a time ("this month"). "How long was the
+          total eclipse?", "How much is a total station survey?", "How far
+          was the hotel overall from the beach?" read as no count. "The
+          combined" counts only before what it totals ("the combined page
+          count").
+      - "كم" before a noun with the article, a holding, "حق" or a verb of
+        how long or how far asks how much (the recheck of 7edff6f32):
+        - "كم" counts an indefinite noun ("كم كتاب"). After the article it
+          asks what the noun comes to: "كم النتيجة؟", "كم الحين الساعة؟",
+          and "كم الكتب اللي قريت؟" (how much were the books). Words that
+          start with "أل", folded the same ("ألف", "ألبوم"), are read as
+          before.
+        - "كم عندك؟", "كم معك؟", "كم حقه؟": how much.
+        - "نمت", "رحت", "جيت", a third person's past ("استمر", "دام",
+          "نام", "مشى", "سافر") and a present ("تبي", "يبي", "يطول",
+          "بيطول"): "كم نمت أمس؟" reads as "How long did I sleep
+          yesterday?" does. Other verbs are read by their ending or prefix;
+          one with neither is a known limit.
+        - Measures added: "مرتب", "حرارة", "سرعة", "نتيجة", "معدل", "كمية",
+          "فرق".
+      - Gates (`tests/test_memory_gathered_line.py`), from word lists the
+        test owns, not the module's: nouns, amounts, verbs, units and
+        adverbs after "كم", at the start, mid-question, at the end and as
+        a second clause. English total words, read from the patterns, in
+        money, time and distance at the start, the middle, the end and
+        after a comma, each with its Arabic twin. Each gate has controls
+        (first clause only, no money units, no adverbs; total words only
+        in their own places). A negative gate asks "كم" before words the
+        module's lists do not hold: measures with the article and past
+        verbs, at every place, with controls (no article rule, no verb
+        endings). Every word "كم" reads as no count, the verbs and "حق"
+        included, has an English twin.
+      - Every count reading that changed from f88e5ac7a to the recheck's
+        tip, with a verdict on each: 285, all on test questions and all
+        right; LongMemEval's 864 questions read as before.
+    - What changes: its possibly related lines are cut around the question's
+      words, or the passage that brought them, at `RECALL_OTHER_LEAST`
+      (`recall._gathered`, `RecallResult.gathering`), not from their start.
+    - What does not: the count reading lists nothing and lowers no floor.
+      Gathering below the floor (22a) cost locked precision and was
+      declined, and so was a count read as a list, which showed a
+      neighbour's wedding for "كم حفلة غنائية حضرت؟". Every other
+      question's block is byte-identical.
+    - Measured: dev answered 128 -> 135 of 200, none lost.
+    - Gate: `tests/test_memory_gathered_line.py`. Every alternative of the
+      count patterns is paired in English and Arabic, and every word "كم"
+      reads as no count has an English twin, with its "ال" and owner forms;
+      each with a planted control. The review's readings are paired rows.
   - *A list finds a word in any spelling* (`memory/word_search.py`, W6,
     2026-11-25): what was typed and memory's text are both folded and compared
     word by word, in `memory_list`, `memory_list_beliefs`,

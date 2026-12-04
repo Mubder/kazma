@@ -20,6 +20,14 @@
     statement, before its limit, and a listing or a clear asks the record
     store once (`threads.space_threads`: the owner's space is every thread
     no other space recorded, N19).
+    A listing or a clear that names no thread is for the space
+    `row_work.listing_space` answers (the door said: a declared space, the
+    bound scope, or the install's; else the bound tenant): nothing said
+    raises `NoSpaceBound`, never the owner's (S1-02, a `PROBES` entry). The
+    install's door lists every space's file on SQLite (a start's scan of cut
+    turns, `turn_resume`), every row on Postgres; the Dashboard's list and
+    its clear of every chat are a space's act and refuse the install's door
+    (`tests/test_checkpoint_listing_names_a_space.py`).
   - **Time Travel** steps are kept by id alone. Restore and fork ask
     `thread_rewind._in_this_space`, and a fork's thread is recorded
     (`threads.record_new_thread`) before anything is written under it. A
@@ -167,7 +175,7 @@
   - **Reading**: on every install the supervisor adds a turn's lessons at
     its first step, one current fenced copy (§11): the one Soul, or once
     enforced the lessons of `space_of_state(state)`.
-  - **Forgetting**: `forget_text` and `forget_lessons_from` take the
+  - **Forgetting**: `lesson_items`, `forget_lessons` and `forget_lessons_from` take the
     tenant; with none (Kazma's own replay) they read every Soul.
   - **A held lesson** (`mint_soul_commitment(space=)`) is a commitment of
     its space; the confirm queue's routes act only on a `soul_delta`

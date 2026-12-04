@@ -1,0 +1,248 @@
+{
+ "ibm-granite__granite-embedding-97m-multilingual-r2-thresholds": {
+  "BAAI/bge-m3": {
+   "drift": {
+    "all": {
+     "drift_scale": null,
+     "fitted": null,
+     "median_distance": 0.6429,
+     "pairs": 450,
+     "shift_at_bge": 0.8978
+    },
+    "other_session/ar": {
+     "median_distance": 0.6423,
+     "pairs": 79,
+     "shift_at_bge": 0.9114,
+     "shift_at_fitted": null,
+     "shift_on_scale": 0.9114
+    },
+    "other_session/en": {
+     "median_distance": 0.6554,
+     "pairs": 125,
+     "shift_at_bge": 0.944,
+     "shift_at_fitted": null,
+     "shift_on_scale": 0.944
+    },
+    "same_session/ar": {
+     "median_distance": 0.6502,
+     "pairs": 69,
+     "shift_at_bge": 0.8986,
+     "shift_at_fitted": null,
+     "shift_on_scale": 0.8986
+    },
+    "same_session/en": {
+     "median_distance": 0.6342,
+     "pairs": 177,
+     "shift_at_bge": 0.8588,
+     "shift_at_fitted": null,
+     "shift_on_scale": 0.8588
+    }
+   },
+   "merges": {
+    "bar_on_scale": 0.12,
+    "closest": [
+     {
+      "a": "senior structural engineer",
+      "b": "structural engineer",
+      "l2": 0.5193
+     },
+     {
+      "a": "Monday and Thursday evenings",
+      "b": "Tuesday and Friday mornings",
+      "l2": 0.5843
+     },
+     {
+      "a": "file_read",
+      "b": "file_search",
+      "l2": 0.674
+     },
+     {
+      "a": "Tuesday and Friday mornings",
+      "b": "الثلاثاء الساعة عشرة الصبح",
+      "l2": 0.7823
+     },
+     {
+      "a": "Bolt, a greyhound",
+      "b": "greyhound, four years old",
+      "l2": 0.8197
+     }
+    ],
+    "merged_at_bge": 0,
+    "merged_on_scale": 0,
+    "names": 44,
+    "pairs": 945
+   },
+   "rollups": {
+    "all/floor_at_bge": {
+     "bar": 0.65,
+     "groups": 73,
+     "largest_project": 11,
+     "p90": 0.5792,
+     "projects": 15,
+     "training_group_other": 0,
+     "training_group_size": 11,
+     "training_in_one_group": true,
+     "training_largest_share": 1.0
+    },
+    "all/floor_on_scale": {
+     "bar": 0.65,
+     "groups": 73,
+     "largest_project": 11,
+     "p90": 0.5792,
+     "projects": 15,
+     "training_group_other": 0,
+     "training_group_size": 11,
+     "training_in_one_group": true,
+     "training_largest_share": 1.0
+    },
+    "first_19/floor_at_bge": {
+     "bar": 0.65,
+     "groups": 17,
+     "largest_project": 0,
+     "p90": 0.576,
+     "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
+     "training_in_one_group": false,
+     "training_largest_share": null
+    },
+    "first_19/floor_on_scale": {
+     "bar": 0.65,
+     "groups": 17,
+     "largest_project": 0,
+     "p90": 0.576,
+     "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
+     "training_in_one_group": false,
+     "training_largest_share": null
+    },
+    "summaries": 144,
+    "training_weeks": 11
+   }
+  },
+  "ibm-granite/granite-embedding-97m-multilingual-r2": {
+   "drift": {
+    "all": {
+     "drift_scale": 2.2033,
+     "fitted": 0.2496,
+     "median_distance": 0.2903,
+     "pairs": 450,
+     "shift_at_bge": 0.0
+    },
+    "other_session/ar": {
+     "median_distance": 0.2847,
+     "pairs": 79,
+     "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8861,
+     "shift_on_scale": 0.9747
+    },
+    "other_session/en": {
+     "median_distance": 0.2929,
+     "pairs": 125,
+     "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.912,
+     "shift_on_scale": 0.992
+    },
+    "same_session/ar": {
+     "median_distance": 0.2934,
+     "pairs": 69,
+     "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8841,
+     "shift_on_scale": 1.0
+    },
+    "same_session/en": {
+     "median_distance": 0.2904,
+     "pairs": 177,
+     "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8983,
+     "shift_on_scale": 0.9774
+    }
+   },
+   "merges": {
+    "bar_on_scale": 0.0745,
+    "closest": [
+     {
+      "a": "senior structural engineer",
+      "b": "structural engineer",
+      "l2": 0.3405
+     },
+     {
+      "a": "Monday and Thursday evenings",
+      "b": "Tuesday and Friday mornings",
+      "l2": 0.3642
+     },
+     {
+      "a": "Inês Carvalho",
+      "b": "Paulo Mendes",
+      "l2": 0.4688
+     },
+     {
+      "a": "Bolt, a greyhound",
+      "b": "greyhound, four years old",
+      "l2": 0.5003
+     },
+     {
+      "a": "file_read",
+      "b": "file_search",
+      "l2": 0.5037
+     }
+    ],
+    "merged_at_bge": 0,
+    "merged_on_scale": 0,
+    "names": 44,
+    "pairs": 945
+   },
+   "rollups": {
+    "all/floor_at_bge": {
+     "bar": 0.8093,
+     "groups": 23,
+     "largest_project": 15,
+     "p90": 0.8093,
+     "projects": 15,
+     "training_group_other": 3,
+     "training_group_size": 14,
+     "training_in_one_group": true,
+     "training_largest_share": 1.0
+    },
+    "all/floor_on_scale": {
+     "bar": 0.8653,
+     "groups": 84,
+     "largest_project": 11,
+     "p90": 0.8093,
+     "projects": 11,
+     "training_group_other": 0,
+     "training_group_size": 11,
+     "training_in_one_group": true,
+     "training_largest_share": 1.0
+    },
+    "first_19/floor_at_bge": {
+     "bar": 0.65,
+     "groups": 1,
+     "largest_project": 0,
+     "p90": 0.8089,
+     "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
+     "training_in_one_group": false,
+     "training_largest_share": null
+    },
+    "first_19/floor_on_scale": {
+     "bar": 0.8653,
+     "groups": 15,
+     "largest_project": 0,
+     "p90": 0.8089,
+     "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
+     "training_in_one_group": false,
+     "training_largest_share": null
+    },
+    "summaries": 144,
+    "training_weeks": 11
+   }
+  },
+  "model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+  "scale": 2.5977
+ }
+}

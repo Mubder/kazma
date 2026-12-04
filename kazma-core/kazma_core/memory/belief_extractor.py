@@ -1317,7 +1317,7 @@ def _tells_an_undated_event(clean: dict[str, Any], named: str, user_text: str) -
 
 
 def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
-                    sources: list[str] | None = None) -> str | None:
+                    sources: list[str] | None = None, names: Any = ()) -> str | None:
     """The source *clean* is filed with when its turn read outside text, or
     None when it is not filed (the memory poisoning fix, 2026-12-01).
 
@@ -1328,7 +1328,8 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
     the user's own words hold its value (``users_words_hold``); a fact about
     the user or a member they do not hold is not filed, whatever the model
     read, and any other fact is ``outside_text``. An unstamped turn is as
-    before."""
+    before. *names*: the space's people's names (a word that is one of them
+    is never a prefix and a tail, ``outside_source.users_words_hold``)."""
     from kazma_core.memory.outside_source import OUTSIDE_TEXT, holds_outside, users_words_hold
     from kazma_core.memory.speakers import is_member_entry
 
@@ -1341,7 +1342,7 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
 
     about_user = _person(subject) or _person(value)
     probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
-    if users_words_hold(probe, user_text):
+    if users_words_hold(probe, user_text, names=names):
         return method
     if about_user:
         stats["outside_text"] = stats.get("outside_text", 0) + 1
@@ -1369,7 +1370,7 @@ def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_
     from kazma_core.memory.fact_names import users_predicate
     from kazma_core.memory.speakers import is_member_entry
 
-    method = _outside_method(clean, method, user_text, stats, outside)
+    method = _outside_method(clean, method, user_text, stats, outside, names=people.all_names())
     if method is None:
         return None
     _read_days(clean, now, user_text)

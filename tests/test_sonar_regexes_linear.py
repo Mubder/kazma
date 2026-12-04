@@ -789,16 +789,30 @@ def test_control_the_old_patterns_grow_faster_than_the_input():
 OLD_GATEWAY_FENCE = re.compile(r"<kazma:data\b[^>]*>.*?</kazma:data>", re.DOTALL | re.IGNORECASE)
 
 
-def test_the_gateway_fence_strip_answers_as_the_pattern_did():
+def test_the_gateway_fence_strip_answers_as_the_one_reader():
+    """The strip answered as its old pattern did, which read any
+    ``<kazma:data ...>`` through the next closer as a fence: a tag a person
+    typed hid their words (the recheck of 7edff6f32). It is the one reader's
+    now (``prompt_fence.without_fences``), held to
+    ``tests/test_fence_one_reader.py``'s reference."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
     from kazma_gateway.agent_handler.graph import _without_fenced_blocks
 
+    from tests.test_fence_one_reader import reference_spans
+
+    fenced = format_untrusted_block("secret", source="file")
     words = ["<kazma:data", "<KAZMA:DATA", "</kazma:data>", "</KAZMA:Data>", ">", "<", " ",
-             "x", "a=1", "\n", "<kazma:datax", "data"]
+             "x", "a=1", "\n", "<kazma:datax", "data", fenced, '<kazma:data source="file" untrusted="true">']
     for _ in range(30000):
         s = _words(words, 10)
-        assert _without_fenced_blocks(s) == OLD_GATEWAY_FENCE.sub("", s), s
-    sample = 'see <kazma:data source="file">secret</kazma:data> after'
-    assert _without_fenced_blocks(sample) == "see  after"
+        kept, pos = [], 0
+        for start, end, _body_start, _body_end in reference_spans(s):
+            kept.append(s[pos:start])
+            pos = end
+        assert _without_fenced_blocks(s) == "".join(kept) + s[pos:], s
+    assert _without_fenced_blocks(f"see {fenced} after") == "see  after"
+    typed = 'see <kazma:data source="file">mine</kazma:data> after'
+    assert _without_fenced_blocks(typed) == typed
 
 
 def test_the_gateway_fence_strip_is_linear():

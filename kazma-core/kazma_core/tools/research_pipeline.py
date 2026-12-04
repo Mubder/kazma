@@ -573,6 +573,7 @@ async def _run_research_pipeline(
 
     from kazma_core.tools.read_url import digest_research_file, save_url_extract
     from kazma_core.tools.research_synthesize import (
+        KazmaOutline,
         report_language,
         report_words,
         synthesize_from_digests,
@@ -883,7 +884,8 @@ async def _run_research_pipeline(
 
     # ── Stage 5: synthesize ───────────────────────────────────────────
     await _emit(progress_cb, "reduce", "Synthesizing multi-source analysis…")
-    outline = words["outline"]
+    # Kazma's own sections: an instruction to the synthesis, never fenced.
+    outline = KazmaOutline(words["outline"])
     synth_paths = digests
     synth_paths = digests + [(await call(_rel, out_dir / "claims-0.md"))]
     synthesis = await _job.effect('synthesis:0', {'paths': synth_paths}, lambda: synthesize_from_digests(

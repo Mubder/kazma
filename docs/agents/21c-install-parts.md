@@ -299,3 +299,96 @@ pinned commit without re-embedding (the vectors are that commit's). Gate:
 `snapshot_download(` call in product code and scripts names `revision=`; the
 old unpinned lines as the negative control).
 
+**Two local models by name: Standard and Light** (2026-12, the owner: "the
+one we are using right now, or a smaller one in case their PC can't handle
+this one"). `memory/embedding_profiles.py` names them: Standard is
+`embedder.DEFAULT_MODEL` (bge-m3, 1024), Light is `embedder.LIGHT_MODEL`
+(`ibm-granite/granite-embedding-97m-multilingual-r2`, 384), chosen by
+measuring five small candidates on the memory benchmarks and LongMemEval in
+English and Arabic (`docs/plans/EMBEDDER_LIGHT_2026-12.md`, with what it
+loses; `scripts/embedder_compare.py`). The rules:
+- A profile is the ordinary `embedding.*` setting (`profile_settings`,
+  written by `SettingsManager.save_embedder_settings({"profile": ...})`):
+  never a second copy of the config, never a revision written into it.
+- The Light model is pinned like bge-m3 (`LIGHT_MODEL_REVISION` in
+  `_PINNED_REVISIONS`), and loaded in float32 (`embedder._load_kwargs`): its
+  weights are stored in bfloat16, which sentence-transformers would load and
+  a CPU emulates (slower, and not the vectors measured). Every
+  `SentenceTransformer(` in product code takes `**_load_kwargs(name)`.
+- Nothing switches by itself: the default stays bge-m3, an install keeps the
+  model it has, a suggestion writes nothing. `suggest_profile` reads the
+  machine without importing torch (Light below 8.5 GB as the machine reports
+  it, or with no graphics card the embedder can use and fewer than four
+  cores) and gives a reason code each path words in English and Arabic.
+- The figures each path prints (`ram_gb`, `disk_gb`, `rebuild_s_per_1000`)
+  are the measured ones in `docs/audits/evidence/embedder_light_2026-12`
+  (score-only, `scripts/embedder_compare.py evidence`), read by a test.
+- **The model that makes a vector names it** (the 2026-12 review).
+  `embedder.get_embedding_model_name()` / `get_embedding_dim()` are the built
+  embedder's, never a saved setting waiting for a restart: between a Save and
+  the restart every new row, recall's filter and the repair pass named the
+  saved model on the running model's vectors. A rebuild while a saved model
+  waits (`embedder.pending_model_switch`) is refused (`reembed.RestartFirst`,
+  on both rebuild routes), and the rebuild re-embeds a row of another size
+  whatever its name says (`reembed._REBUILD_STALE`, which `rebuild_counts`
+  reads for the page's count).
+- **A revision goes with the model it was given for**
+  (`_read_embedding_config`): the variable's with the variable's model (or,
+  when no variable names one, kazma.yaml's), Settings' with Settings'; a save
+  from the page clears Settings' own.
+- **Values set on bge-m3's scale are read on the running model's**, each
+  through a number measured where it acts (1 for bge-m3 and any model not
+  measured): the entity merge (`scaled_unit_l2`) and the roll-ups' bar floor
+  (`scaled_similarity`) on the similarity scale (`embedder._SIMILARITY_SCALES`),
+  topic drift (`scaled_cosine_distance`) on its own (`embedder._DISTANCE_SCALES`:
+  the distance at which the model flags as many message pairs as bge-m3 does;
+  the similarity number over-corrected it, the 7c0449138 review). Recall's own
+  values, the Knowledge index's floors and the swarm router's margin are
+  bge-m3's still. **Every bar is found from the source**: a value between 0
+  and 1 named like a similarity or distance bar in a module that works with
+  embeddings is read through a scale helper (`SCALED`) or kept with its reason
+  (`KEPT`) in `tests/test_embedder_scale.py`; a new one fails until it is one
+  or the other.
+- **Setup asks once, every path, one paragraph** (the owner, 2026-12-02).
+  `kazma setup install --memory-model standard|light`
+  (`kazma_cli/memory_model_setup.py`), setup.cmd/setup.ps1 `-MemoryModel`,
+  setup.sh `--memory-model`, the Windows installer's page (`kazma.iss`,
+  `CreateMemoryPage`) and the /setup guide's step (the Settings picker,
+  `components/memory_model.html` + `static/js/memory_model.js`, shared) say
+  `embedding_profiles.EXPLANATION` with the measured figures and this PC's
+  suggestion (`SUGGESTIONS`), in English and Arabic: the catalog
+  (`setup.memory_model_explanation`, `settings.embedder_suggest_*`,
+  `settings.embedder_profile_<name>`) and the installer's Pascal
+  (`MemoryWords`, `MemoryFigures`, `LightBelowRamTenths`/`LightBelowCores`)
+  are held equal to the Python. Enter takes the suggestion; an install that
+  asks nothing keeps Standard unless the flag says Light (the installer's page
+  picks Standard when silent); a model chosen before
+  (`embedding_profiles.chosen_before`, decided from the plan the embedder
+  runs: a saved `embedding.model`, a `KAZMA_EMBED_*` variable that changes
+  what runs (`EMBED_VARIABLES`: model, remote provider or base URL, size, the
+  fleet switch with a key), a kazma.yaml embedding block other than the
+  shipped one (`auto` and `""` are local, a size the embedder cannot read is
+  its 1024), or memories
+  already embedded, `reembed.embedded_rows`; a remote embedder names no local
+  model to look for or download, and the meaning-search step plans none; the
+  page reads the same answer and says when it could not be read)
+  is kept and never replaced; a Custom install without meaning search is not
+  asked. The choice is kept by `keep_profile` (the page's own write,
+  `settings_manager.write_embedder_settings`), and the meaning-search part
+  downloads the model chosen, not bge-m3 by name.
+Gates: `tests/test_embedding_profiles.py` (profile -> settings, the
+suggestion with given hardware, the page's answer writes nothing, the wrong
+order refused, a row of another size rebuilt with the name-only filter as
+the control, old rows kept until rebuilt, the revision rule, the published
+figures read from the evidence), `tests/test_embedder_scale.py` (each of the
+three on both scales, the drift scale read from the evidence, the bars found
+from the source; a planted bar and a threshold read as it is as the negative
+controls), `tests/test_memory_model_setup.py` (the words in both languages,
+the catalog and the installer held to them with drifted copies as controls,
+the choice on each kind of run, chosen before, the install downloading the
+chosen model with the old plan as the control, each path's option),
+`tests/test_embedding_model_pinned.py` (the Light pin and number type; a load
+without `_load_kwargs` as the negative control),
+`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR),
+`tests/e2e/test_memory_model_setup_browser.py` (the guide's step, EN and AR).
+

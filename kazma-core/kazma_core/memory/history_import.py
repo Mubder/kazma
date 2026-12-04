@@ -280,14 +280,15 @@ def _existing(ids: list[str], tenant_id: str) -> set[str]:
     db = Path(primary_memory_db())
     if not db.exists() or not ids:
         return set()
-    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=10)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(db, timeout=10)
     try:
         held: set[str] = set()
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]
             rows = conn.execute(
                 f"SELECT id FROM episodes WHERE id IN ({','.join('?' for _ in chunk)}) "  # nosec B608 - placeholders
-                "AND tenant_id = ?", (*chunk, tenant_id))
+                "AND +tenant_id = ?", (*chunk, tenant_id))
             held.update(r[0] for r in rows)
         return held
     except sqlite3.Error:

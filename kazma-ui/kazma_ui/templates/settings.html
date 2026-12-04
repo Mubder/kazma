@@ -381,7 +381,7 @@
                                 <template x-for="g in modelDetailGroups()" :key="'dg-' + g.provider">
                                     <optgroup :label="g.label">
                                         <template x-for="m in g.models" :key="'d-' + m.ref">
-                                            <option :value="m.ref" x-text="m.model" :selected="m.ref === defaultModelRef"></option>
+                                            <option :value="m.ref" x-text="modelOptionLabel(m)" :selected="m.ref === defaultModelRef"></option>
                                         </template>
                                     </optgroup>
                                 </template>
@@ -1736,7 +1736,7 @@
     <!-- ═══════════════════════════════════════════════════════════════
          TAB: MEMORY (isolation, KB merge, backends, Neo4j)
          ═══════════════════════════════════════════════════════════════ -->
-    <div x-show="tab === 'memory'" x-transition x-cloak>
+    <div x-show="tab === 'memory'" x-transition x-cloak @kazma-memory-model-changed.window="loadEmbedder()">
         <!-- About me (plan C1): the user's own words, read on every reply -->
         <div class="settings-group mb-6" id="memory-about-me-section">
             <h3>{{ t('settings.about_me_title') }}</h3>
@@ -1974,6 +1974,11 @@
                 </div>
             </div>
         </div>
+
+        {#- Standard or Light: the two named local models (embedding_profiles), the
+            same embedding.* keys as the form below; the picker is shared with the
+            /setup guide (components/memory_model.html, static/js/memory_model.js). -#}
+        {% include "components/memory_model.html" %}
 
         <div x-show="embedderRestartNeeded()" x-cloak class="notice tone-warning" style="margin-bottom:24px;">
             <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
@@ -2664,6 +2669,22 @@
                 <input type="password" class="form-input" id="people-new-password" x-model="newPerson.password" aria-label="{{ t('settings.password') }}" placeholder="{{ t('settings.password_min8') }}" style="flex:1;min-width:140px" autocomplete="new-password">
                 <button class="btn btn-primary" type="button" id="people-add" @click="createPerson()">{{ t('settings.people_add') }}</button>
             </div>
+            <!-- What a refused new account waits for, as the server named it
+                 (S1-33; S4-01 step 6): worded in the page's language from each
+                 precondition's id and reason, the server's own words otherwise. -->
+            <div class="notice tone-warning" id="people-missing" role="status" x-show="peopleMissing.length > 0" x-cloak>
+                <p>{{ t('settings.people_missing_head') }}</p>
+                <ul>
+                    <template x-for="m in peopleMissing" :key="m.id">
+                        <li>
+                            <strong translate="no" x-text="m.title"></strong>
+                            <span dir="auto" x-text="m.why"></span>
+                            <span dir="auto" x-show="m.fix" x-cloak x-text="m.fix"></span>
+                        </li>
+                    </template>
+                </ul>
+                <p class="form-hint">{{ t('settings.people_missing_more') }}</p>
+            </div>
             <div class="notice tone-danger" x-show="peopleFailed" x-cloak>{{ t('settings.people_load_failed') }}</div>
             <div class="account-list-table" x-show="peopleLoaded && people.length > 0" x-cloak>
               <div class="account-list-head">
@@ -2814,6 +2835,12 @@
                       <template x-for="p in peopleOutside(s)" :key="s.id + ':' + p.id">
                         <option :value="p.id" x-text="p.name"></option>
                       </template>
+                    </select>
+                    <label class="form-label" :for="'people-space-gender-' + s.id" :title="window.t('settings.space_gender_hint')">{{ t('settings.space_add_gender') }}</label>
+                    <select class="form-input" :id="'people-space-gender-' + s.id" x-model="spaceAddGender[s.id]">
+                      <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                      <option value="f">{{ t('settings.space_gender_f') }}</option>
+                      <option value="m">{{ t('settings.space_gender_m') }}</option>
                     </select>
                     <button class="btn btn-secondary btn-sm" type="button" :data-space-add="s.id" :disabled="!spaceAddChoice[s.id]" @click="addToSpace(s)">{{ t('settings.space_add') }}</button>
                   </div>
@@ -2989,6 +3016,28 @@
               </template>
             </div>
         </div>
+        <!-- Gender: what each person's account records ("not said" when
+             none), set when they were added to a shared space and corrected
+             here; memory reads a verb that is "she" or "you" after their
+             name by it. -->
+        <div class="settings-group mb-6" id="people-gender" x-show="peopleLoaded && !peopleFailed" x-cloak>
+            <h3>{{ t('settings.people_gender_title') }}</h3>
+            <p class="form-hint">{{ t('settings.space_gender_hint') }}</p>
+            <div class="account-list-table">
+              <template x-for="p in people" :key="'gender-' + p.id">
+                <div class="people-features-row" :data-person-gender="p.id">
+                  <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi></span>
+                  <select class="form-input" :value="p.gender || ''"
+                          :aria-label="window.t('settings.people_gender_of', {name: p.name || window.t('settings.people_owner')})"
+                          @change="setPersonGender(p, $event.target.value)">
+                    <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                    <option value="f">{{ t('settings.space_gender_f') }}</option>
+                    <option value="m">{{ t('settings.space_gender_m') }}</option>
+                  </select>
+                </div>
+              </template>
+            </div>
+        </div>
         <!-- Code (Spaces S4-05, S4-05b): a person's code runs only in a
              container, with no network unless the admin allows it here, and
              then the public internet only. Offered only where Kazma can hold
@@ -3065,9 +3114,9 @@
                       <template x-for="ref in peopleModelOptions" :key="p.id + '-model-' + ref">
                         <span class="people-feature">
                           <input type="checkbox" :checked="personModelOn(p, ref)" :data-model="ref"
-                                 :aria-label="window.t('settings.people_model_of', {model: ref, name: p.name})"
+                                 :aria-label="window.t('settings.people_model_of', {model: peopleModelLabel(ref), name: p.name})"
                                  @change="togglePersonModel(p, ref, $event.target.checked)">
-                          <code aria-hidden="true" translate="no" x-text="ref"></code>
+                          <code aria-hidden="true" translate="no" x-text="peopleModelLabel(ref)"></code>
                         </span>
                       </template>
                     </span>
@@ -3078,9 +3127,11 @@
                             @change="setPersonModelDefault(p, $event.target.value)">
                       <option value="" :selected="!personModels(p).default">{{ t('settings.people_models_default_install') }}</option>
                       <template x-for="ref in personModelChoices(p)" :key="p.id + '-default-' + ref">
-                        <option :value="ref" :selected="personModels(p).default === ref" x-text="ref" translate="no"></option>
+                        <option :value="ref" :selected="personModels(p).default === ref" x-text="peopleModelLabel(ref)" translate="no"></option>
                       </template>
                     </select>
+                    <p class="form-hint" role="status" data-models-default-problem x-cloak x-show="personDefaultProblem(p)"
+                       x-text="personDefaultProblem(p)"></p>
                   </div>
                 </details>
               </template>
@@ -3499,6 +3550,18 @@
          TAB 11: SYSTEM
          ═══════════════════════════════════════════════════════════════ -->
     <div x-show="tab === 'system'" x-transition x-cloak>
+        <!-- The projects folder: where Kazma creates and clones projects, and
+             the one-click move while the workspace is inside Kazma's install
+             (kazma_core.workspace.projects_folder). Made when the tab opens. -->
+        <div class="settings-group mb-6" id="settings-projects-folder">
+            <template x-if="tab === 'system'">
+                <div>
+                    {% set pf_field_id = 'settings-pf-folder-input' %}
+                    {% include "components/projects_folder.html" %}
+                </div>
+            </template>
+        </div>
+
         <!-- Diagnostics -->
         <div class="settings-group mb-6">
             <h3>{{ t('settings.system_diagnostics') }}</h3>
@@ -4842,7 +4905,7 @@
                                 @change="xReplyPickModel($event.target.value)">
                             <option value="" :selected="!xReply.ai.model && !xReplyAIModelTyping()">{{ t('settings.xt.ai_choose_model') }}</option>
                             <template x-for="m in xReplyAIModels()" :key="m">
-                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="m"></option>
+                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="xReplyAIModelLabel(m)"></option>
                             </template>
                             <option value="other" :selected="xReplyAIModelTyping()">{{ t('settings.xt.ai_model_other') }}</option>
                         </select>
@@ -5997,6 +6060,8 @@
 {% block scripts %}
 <script src="/static/js/providers.js?v={{ js_version() }}"></script>
 <script src="/static/js/models.js?v={{ js_version() }}"></script>
+<script src="/static/js/projects_folder.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_model.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_core.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_hub.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_provider_setup.js?v={{ js_version() }}"></script>

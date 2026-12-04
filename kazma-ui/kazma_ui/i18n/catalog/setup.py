@@ -7,6 +7,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "setup.steps_label": {"en": "Setup steps", "ar": "خطوات الإعداد"},
     "setup.step_welcome": {"en": "Welcome", "ar": "الترحيب"},
     "setup.step_model": {"en": "Model", "ar": "النموذج"},
+    "setup.step_workspace": {"en": "Projects folder", "ar": "مجلد المشاريع"},
+    "setup.workspace_title": {"en": "Where Kazma keeps your projects", "ar": "أين يحفظ كاظمه مشاريعك"},
+    "setup.step_memory_model": {"en": "Memory model", "ar": "نموذج الذاكرة"},
+    "setup.memory_model_title": {"en": "Standard or Light: the model Kazma's memory runs on",
+                                 "ar": "قياسي أم خفيف: النموذج الذي تعمل به ذاكرة كاظمه"},
+    # The paragraph every setup path says (embedding_profiles.EXPLANATION, equal:
+    # tests/test_memory_model_setup.py); the page fills in the figures and the suggestion.
+    "setup.memory_model_explanation": {
+        "en": "Memory model: Kazma remembers your conversations and finds what they are about with a model that runs on this computer. Standard ({standard_label}) finds the most, in English and in Arabic; it needs about {standard_ram} of RAM and a {standard_disk} download. Light ({light_label}) needs about {light_ram} of RAM and a {light_disk} download, but it finds somewhat fewer memories, most of all in Arabic, and shows more unrelated ones beside them. You can change it later in Settings → Memory → Model size; the memories kept by then are redone with the new model. {suggestion}",
+        "ar": "نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي ({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من الذاكرة العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر. يمكنك تغييره لاحقًا من الإعدادات ← الذاكرة ← حجم النموذج، وتُعاد حينها معالجة الذكريات المحفوظة بالنموذج الجديد. {suggestion}",
+    },
+    # The route could not tell whether a model was chosen before (chosen_before's
+    # why "unread"): the guide suggests none and says why.
+    "setup.memory_model_unread": {
+        "en": "Kazma could not read whether a memory model was chosen before, so it suggests none. "
+              "The model it runs now stays unless you keep another.",
+        "ar": "تعذّر على كاظمه أن يقرأ هل اختير نموذج ذاكرة من قبل، لذا لا يقترح نموذجًا. "
+              "يبقى النموذج الذي يعمل الآن ما لم تعتمد غيره.",
+    },
+    "setup.memory_model_keep": {"en": "Keep this model", "ar": "اعتمد هذا النموذج"},
+    "setup.memory_model_kept": {"en": "Kept: Kazma uses it from its next start.",
+                                "ar": "اعتُمد: يستخدمه كاظمه من تشغيله القادم."},
     "setup.step_extras": {"en": "Extras", "ar": "الإضافات"},
     "setup.step_done": {"en": "Done", "ar": "تم"},
     "setup.loading": {"en": "Reading Kazma's setup…", "ar": "جارٍ قراءة إعداد كاظمه…"},

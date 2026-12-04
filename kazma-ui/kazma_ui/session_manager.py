@@ -13,6 +13,7 @@ can import it from one canonical location.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import itertools
 import json
@@ -31,6 +32,11 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Iterator
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.safety.card_notes import (
+    CHAT_NOTES_AS_REFERENCES_KEY,
+    CHAT_NOTES_AS_REFERENCES_VERSION,
+    RETIRED_CHAT_NOTES_MARK,
+)
 from kazma_core.db.pg_helpers import is_space_refusal
 from kazma_core.spaces import threads
 from kazma_core.spaces.row_work import install_statements, statements_of
@@ -514,10 +520,12 @@ class SessionManager:
             return False
         tenant_id = session.tenant_id or OWNER_SPACE_ID
         try:
+            from kazma_core.safety.card_notes import cards_for_storage
+
             spool.save(
                 tenant_id,
                 session.session_id,
-                dataclasses.asdict(session),
+                cards_for_storage(dataclasses.asdict(session)),
                 error=f"{type(exc).__name__}: {exc}",
             )
         except (sqlite3.Error, OSError, ValueError):
@@ -727,7 +735,14 @@ class SessionManager:
     # ── DB helpers ──────────────────────────────────────────────────
 
     def _upsert_db(self, session: ChatSession) -> None:
-        """Insert or update a session row (SQLite or Postgres)."""
+        """Insert or update a session row (SQLite or Postgres). An approval
+        card's notes are written as references (``card_notes
+        .cards_for_storage``): a forget's forms and a repository's settings
+        stay in the gate registry alone (section 15 I; the recheck of
+        6431a0629). Every writer of a chat comes here."""
+        from kazma_core.safety.card_notes import cards_for_storage
+
+        messages = cards_for_storage(session.messages)
         try:
             if self._pg:
                 from kazma_core.db.pg_helpers import get_pool, json_dumps
@@ -753,7 +768,7 @@ class SessionManager:
                     (
                         session.tenant_id,
                         session.session_id,
-                        json_dumps(session.messages),
+                        json_dumps(messages),
                         session.created_at,
                         session.total_cost,
                         session.total_tokens,
@@ -791,7 +806,7 @@ class SessionManager:
                         session.tenant_id,
                         session.session_id,
                         # Same encoder as Postgres: NUL-free on both backends.
-                        json_dumps(session.messages),
+                        json_dumps(messages),
                         session.created_at,
                         session.total_cost,
                         session.total_tokens,
@@ -1167,6 +1182,20 @@ class SessionManager:
         for key in [k for k in self._sessions if k.startswith(f"{space}:")]:
             del self._sessions[key]
         self._list_refreshed_at.pop(space, None)
+
+    def store_card_notes_as_references(self) -> tuple[str, dict[str, int]]:
+        """Store every stored chat's approval cards' notes as references,
+        once (section 15 I): :func:`_rewrite_card_notes` over this store --
+        its Postgres table, or its SQLite file through its own connection
+        under its lock.
+
+        The chats in hand are left as they are: they are the live chats, and
+        the next save of each stores references (``_upsert_db``). Replacing
+        their messages here, under the store's lock but not the chat's,
+        dropped a reply written meanwhile (the recheck of 2081c77fa)."""
+        if self._pg:
+            return _rewrite_card_notes(_PgChats())
+        return _rewrite_card_notes(_SqliteChats(lambda: self._conn, self._lock))
 
     def put(self, session: ChatSession) -> None:
         """Insert or replace a session in the store. A chat deleted in this
@@ -1705,28 +1734,346 @@ class SessionManager:
                     self._conn = None
 
 
+# ── Chats written before: their cards' notes stored as references ────────
+
+#: The mark that the stored chats keep their approval cards' notes as
+#: references (:func:`_rewrite_card_notes`), kept in the chat store itself, so
+#: a restored store brings back its own "not yet": a mark in the data dir
+#: survived a restored dump or file, and the chats it brought back kept their
+#: notes whole for good (the recheck of f14852a7d). A SQLite chat file's
+#: ``PRAGMA user_version`` (declared in ``store_registry.STORES``)...
+CARD_NOTES_VERSION = CHAT_NOTES_AS_REFERENCES_VERSION
+#: ...and on Postgres, a row of the settings in the same database
+#: (``kazma_settings``, in every dump with the chats). Named in
+#: ``safety.card_notes``, where an importer of chat rows reads them.
+CARD_NOTES_KEY = CHAT_NOTES_AS_REFERENCES_KEY
+#: Only a chat whose messages say this can hold a card's notes.
+_HOLDS_CARD_NOTES = '%"card_notes"%'
+#: Chats read a statement, and written a transaction.
+_CARD_NOTES_BATCH = 200
+#: Tries at a start before an alert says the rewrite keeps failing, and the
+#: wait between two.
+_CARD_NOTES_TRIES = 3
+_CARD_NOTES_RETRY_S = 60.0
+
+
+class _RewriteStoppedError(Exception):
+    """The chat store closed, or the process began to stop, mid-rewrite."""
+
+
+class _UnreadableChatError(ValueError):
+    """A stored chat's messages hold a card's notes and do not decode."""
+
+
+def _rewritten_messages(messages: Any) -> str | None:
+    """*messages* as stored with every card's notes as references, or None
+    when nothing in them changes. :class:`_UnreadableChatError` when they do
+    not decode: they may keep a card's notes whole, and no write can say
+    otherwise (the recheck of 25b85517d: such a row was kept in silence)."""
+    from kazma_core.db.pg_helpers import json_dumps
+    from kazma_core.safety.card_notes import cards_for_storage
+
+    try:
+        held = json.loads(messages) if isinstance(messages, str) else messages
+    except (TypeError, ValueError) as exc:
+        raise _UnreadableChatError(str(type(exc).__name__)) from exc
+    kept = cards_for_storage(held)
+    return None if kept == held else json_dumps(kept)
+
+
+class _PgChats:
+    """The Postgres chat table for the rewrite: every space's chats, so its
+    statements are the install's own (no request reaches them; without the
+    door a checkout raises ``NoSpaceBound`` once the second lock is armed)."""
+
+    @install_statements("every space's stored chats, a batch by key, read to store their approval cards' "
+                        "notes as references once")
+    def batch(self, after: tuple[str, str] | None) -> list[tuple[tuple[str, str], str]]:
+        from kazma_core.db.pg_helpers import get_pool
+
+        tenant_id, session_id = after if after is not None else ("", "")
+        rows = get_pool().execute(
+            "SELECT tenant_id, session_id, messages::text AS messages FROM kazma_chat_sessions "
+            "WHERE messages::text LIKE %s AND (%s OR (tenant_id, session_id) > (%s, %s)) "
+            "ORDER BY tenant_id, session_id LIMIT %s",
+            (_HOLDS_CARD_NOTES, after is None, tenant_id, session_id, _CARD_NOTES_BATCH)) or []
+        return [((row["tenant_id"], row["session_id"]), row["messages"]) for row in rows]
+
+    @install_statements("every space's stored chats whose approval cards' notes are stored as references "
+                        "once, each only if it still holds what was read")
+    def write(self, changes: list[tuple[tuple[str, str], str, str]]) -> int:
+        from kazma_core.db.pg_helpers import get_pool
+
+        pool, done = get_pool(), 0
+        for (tenant_id, session_id), old, new in changes:
+            done += len(pool.execute(
+                "UPDATE kazma_chat_sessions SET messages = %s::jsonb "
+                "WHERE tenant_id = %s AND session_id = %s AND messages::text = %s RETURNING 1",
+                (new, tenant_id, session_id, old)) or [])
+        return done
+
+    def done(self) -> bool:
+        """Whether this database's mark (:data:`CARD_NOTES_KEY`) says the rewrite ran."""
+        from kazma_core.config_store import get_config_store
+
+        return bool(get_config_store().get(CARD_NOTES_KEY))
+
+    def mark(self, counts: dict[str, int]) -> None:
+        from kazma_core.config_store import get_config_store
+
+        get_config_store().set(CARD_NOTES_KEY, dict(counts), category="internal")
+
+    @staticmethod
+    def names(keys: list[tuple[str, str]]) -> list[str]:
+        """Each chat's "space/chat id"."""
+        return [f"{tenant_id}/{session_id}" for tenant_id, session_id in keys]
+
+
+class _SqliteChats:
+    """The SQLite chat file for the rewrite: the chat store's connection
+    under its lock (a closed store stops it), or a connection of its own."""
+
+    def __init__(self, conn_of: Callable[[], sqlite3.Connection | None], lock: Any) -> None:
+        self._conn_of = conn_of
+        self._lock = lock
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = self._conn_of()
+        if conn is None:
+            raise _RewriteStoppedError
+        return conn
+
+    def batch(self, after: int | None) -> list[tuple[int, str]]:
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT rowid, messages FROM sessions WHERE rowid > ? AND messages LIKE ? ORDER BY rowid LIMIT ?",
+                (after or 0, _HOLDS_CARD_NOTES, _CARD_NOTES_BATCH)).fetchall()
+        return [(int(rowid), messages) for rowid, messages in rows]
+
+    def write(self, changes: list[tuple[int, str, str]]) -> int:
+        with self._lock:
+            conn = self._conn()
+            with conn:
+                return sum(conn.execute("UPDATE sessions SET messages = ? WHERE rowid = ? AND messages = ?",
+                                        (new, rowid, old)).rowcount for rowid, old, new in changes)
+
+    def done(self) -> bool:
+        """Whether the file's mark (its ``user_version``) says the rewrite ran."""
+        with self._lock:
+            return int(self._conn().execute("PRAGMA user_version").fetchone()[0]) >= CARD_NOTES_VERSION
+
+    def mark(self, counts: dict[str, int]) -> None:
+        with self._lock:
+            self._conn().execute("PRAGMA user_version = 1")  # CARD_NOTES_VERSION
+
+    def names(self, keys: list[int]) -> list[str]:
+        """Each chat's "space/chat id", by its row (a few: the chats that
+        do not read)."""
+        with self._lock:
+            conn = self._conn()
+            rows = [conn.execute("SELECT tenant_id, session_id FROM sessions WHERE rowid = ?", (key,)).fetchone()
+                    for key in keys]
+        return [f"{row[0] or OWNER_SPACE_ID}/{row[1]}" for row in rows if row is not None]
+
+
+def _rewrite_card_notes(store: _PgChats | _SqliteChats) -> tuple[str, dict[str, int]]:
+    """Store the stored chats' approval cards' notes as references (section
+    15 I): chats written before kept a card's notes whole -- a forget's
+    forms, a repository's settings -- and the past-chat search reads a
+    chat's whole stored text.
+
+    Every chat whose messages hold a card's notes, a batch at a time by key;
+    each row only if it still holds what was read (a save in between wins:
+    it stores references itself); only what a write changed is counted. The
+    store's own mark ends it (:data:`CARD_NOTES_VERSION`,
+    :data:`CARD_NOTES_KEY`): a restored store brings its own back.
+
+    A chat whose messages hold a card's notes and do not decode is a
+    WARNING, counted (``counts["unreadable"]``) and recorded beside the
+    mark; the store is marked as done but for them, and each is alerted
+    once with what the operator can do (``card_notes.note_unreadable_chats``;
+    the recheck of 7edff6f32: the store stayed unmarked, and every start
+    read them again and alerted them again).
+
+    Returns ``("done", counts)`` (counts ``{}`` when nothing was left),
+    ``("stopped", counts)`` when the store closed or the process began to
+    stop (said; the next start goes on), or ``("failed", counts)`` when the
+    store refused (a WARNING with the error; no mark)."""
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.safety.card_notes import note_unreadable_chats
+    from kazma_core.shutdown import is_shutting_down
+
+    counts = {"read": 0, "rewritten": 0}
+    unreadable: list[Any] = []
+    try:
+        if store.done():
+            return "done", {}
+        after: Any = None
+        while True:
+            if is_shutting_down():
+                raise _RewriteStoppedError
+            rows = store.batch(after)
+            if not rows:
+                break
+            changes = []
+            for key, messages in rows:
+                after = key
+                counts["read"] += 1
+                try:
+                    new = _rewritten_messages(messages)
+                except _UnreadableChatError:
+                    counts["unreadable"] = counts.get("unreadable", 0) + 1
+                    unreadable.append(key)
+                    logger.warning("[SessionManager] a stored chat (%r) holds approval cards' notes and does "
+                                   "not read as JSON: its notes may be whole, and it is not rewritten", key)
+                    continue
+                if new is not None:
+                    changes.append((key, messages, new))
+            if changes:
+                counts["rewritten"] += store.write(changes)
+        # Recorded (and alerted) before the mark: a failure or a stop in
+        # between leaves the store unmarked, so a later start reads them
+        # again, and the record keeps that from alerting twice (the final
+        # review of 357452622: marked first, they were never recorded).
+        note_unreadable_chats(store.names(unreadable), every=True)
+        store.mark(counts)
+    except _RewriteStoppedError:
+        logger.info("[SessionManager] storing the chats' cards' notes as references stopped: the store is "
+                    "closing (%d of %d chats rewritten); the next start goes on",
+                    counts["rewritten"], counts["read"])
+        return "stopped", counts
+    except store_errors():
+        logger.warning("[SessionManager] the stored chats' cards could not be rewritten to note references "
+                       "(%d of %d chats rewritten); it is tried again", counts["rewritten"], counts["read"],
+                       exc_info=True)
+        return "failed", counts
+    logger.info("[SessionManager] the stored chats keep their cards' notes as references: %d of %d chats "
+                "rewritten", counts["rewritten"], counts["read"])
+    return "done", counts
+
+
+def _store_card_notes_now() -> tuple[str, dict[str, int]]:
+    """One try of the start's rewrite: through the chat store when this
+    process built it, else on a connection of its own -- a server nobody
+    opened a chat on does not build the store for it (the recheck of
+    2081c77fa: the start built it in a worker thread)."""
+    from kazma_core.db.pg_helpers import use_postgres
+
+    _retire_old_mark()
+    manager = peek_session_manager()
+    if manager is not None:
+        return manager.store_card_notes_as_references()
+    if use_postgres():
+        return _rewrite_card_notes(_PgChats())
+    path = _chat_store_path()
+    if not os.path.exists(path):
+        return "done", {}  # no chat was ever stored here
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(path, check_same_thread=False)
+        apply_sqlite_pragmas(conn)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").fetchone() is None:
+            return "done", {}
+        held = conn
+        return _rewrite_card_notes(_SqliteChats(lambda: held, threading.Lock()))
+    except sqlite3.Error:
+        logger.warning("[SessionManager] the chat store %s could not be opened to rewrite its cards' notes; "
+                       "it is tried again", path, exc_info=True)
+        return "failed", {}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _retire_old_mark() -> None:
+    """The data-dir mark an earlier build wrote (``RETIRED_CHAT_NOTES_MARK``)
+    goes: undeclared, the store registry would read it as the operator's own
+    file and carry it (the recheck of aa691b366)."""
+    from kazma_core.paths import data_dir
+
+    try:
+        (data_dir() / RETIRED_CHAT_NOTES_MARK).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("[SessionManager] the retired mark %s could not be removed", RETIRED_CHAT_NOTES_MARK,
+                       exc_info=True)
+
+
+def _say_card_notes_keep_failing() -> None:
+    """The alert after the start's last try failed (section 33). Chats it
+    cannot read are alerted once each (``card_notes.note_unreadable_chats``)."""
+    from kazma_core.observability.ops_alerts import alert
+
+    alert(
+        "chat.card_notes_unrewritten",
+        "Stored chats still keep approval cards' notes whole: rewriting them failed.",
+        f"{_CARD_NOTES_TRIES} tries at this start failed (the log has each error). A forget's forms and a "
+        "repository's settings stay in those chats' stored text, which the past-chat search reads, until "
+        "a start rewrites them.",
+        severity="warn",
+    )
+
+
+async def store_card_notes_at_start() -> None:
+    """Started once at the app's start (``spawn_background``): the stored
+    chats' approval cards keep their notes as references
+    (:func:`_rewrite_card_notes`), off the loop.
+
+    A database that is away (a read-only start, section 44) is a WARNING and
+    no try: the next start runs it. A try the store refuses is tried again,
+    :data:`_CARD_NOTES_TRIES` in all, and then an alert says so. A stop
+    ends it, said, with no alert."""
+    from kazma_core.db.availability import is_away
+    from kazma_core.shutdown import sleep_or_shutdown
+
+    for attempt in range(1, _CARD_NOTES_TRIES + 1):
+        if is_away():
+            logger.warning("[SessionManager] the database is away: the stored chats' approval cards are "
+                           "rewritten to note references at the next start")
+            return
+        status, _counts = await asyncio.to_thread(_store_card_notes_now)
+        if status != "failed":
+            return
+        if attempt < _CARD_NOTES_TRIES and await sleep_or_shutdown(_CARD_NOTES_RETRY_S):
+            return
+    await asyncio.to_thread(_say_card_notes_keep_failing)
+
+
 # ── Singleton accessor ──────────────────────────────────────────────
 
 _session_manager: SessionManager | None = None
+#: One build of the store: two first callers on two threads built two, and
+#: one of them was lost with whatever it was given (the recheck of
+#: 2081c77fa). Reentrant: a build that asks for the store waits for nothing.
+_session_manager_lock = threading.RLock()
+
+
+def _chat_store_path() -> str:
+    """The file the process's chat store keeps its chats in (SQLite)."""
+    try:
+        from kazma_core.paths import data_dir
+        db_path = str(data_dir() / "chat_sessions.db")
+    except Exception:
+        db_path = str(_paths_data_dir() / "chat_sessions.db")
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        db_path = str(_paths_data_dir() / "chat_sessions_test.db")
+    return db_path
 
 
 def get_session_manager() -> SessionManager:
-    """Return the process-wide :class:`SessionManager` singleton.
+    """Return the process-wide :class:`SessionManager` singleton, built once
+    (under :data:`_session_manager_lock`).
 
     Both ``chat.py`` and ``sse_chat.py`` call this so they share the
     same underlying dict.
     """
     global _session_manager
-    if _session_manager is None:
-        try:
-            from kazma_core.paths import data_dir
-            db_path = str(data_dir() / "chat_sessions.db")
-        except Exception:
-            db_path = str(_paths_data_dir() / "chat_sessions.db")
-        if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
-            db_path = str(_paths_data_dir() / "chat_sessions_test.db")
-        _session_manager = SessionManager(db_path=db_path)
-    return _session_manager
+    manager = _session_manager
+    if manager is not None:
+        return manager
+    with _session_manager_lock:
+        if _session_manager is None:
+            _session_manager = SessionManager(db_path=_chat_store_path())
+        return _session_manager
 
 
 #: Per-process test DBs already scheduled for removal at exit, so repeated
@@ -1832,4 +2179,5 @@ def set_session_manager(manager: SessionManager | None) -> None:
     closed here; callers own its lifecycle.
     """
     global _session_manager
-    _session_manager = manager
+    with _session_manager_lock:
+        _session_manager = manager

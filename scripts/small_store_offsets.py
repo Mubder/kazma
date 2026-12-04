@@ -49,7 +49,7 @@ def main() -> int:
     for session in data["sessions"]:
         for i, turn in enumerate(session["turns"], 1):
             row = episode_row(session_id="s", turn_number=i, user_text=turn["user"],
-                              assistant_text=turn["assistant"], tenant_id="t", source="b", created_at=0)
+                              assistant_text=turn["assistant"], tenant_id="t", source="benchmark", created_at=0)
             if row["embed_text"]:
                 turns.append(_unit(replay.encode(row["embed_text"])))
     facts = [_unit(replay.encode(fact_vector_text(f["subject"], f["predicate"], f["object"])))

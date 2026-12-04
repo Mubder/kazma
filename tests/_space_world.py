@@ -299,6 +299,13 @@ def own_install(monkeypatch, folder: Path, *, vault_key: str = "a" * 64,
     from kazma_core.security.vault import reset_posture_cache
 
     data = _own_data_folder(monkeypatch, folder)
+    # No embedder in an install of the test's own: the erase and move paths
+    # build one through get_embedder, and the real one was left held in the
+    # process for a later test to encode (2026-12-02; tests/_egress_guard.py
+    # held_real_embedder). The guard refused every encode, so nothing here
+    # ever had a vector.
+    monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda *_a, **_k: None)
+    monkeypatch.setattr("kazma_core.memory.vector_store_global.get_embedder", lambda *_a, **_k: None)
     monkeypatch.setenv("KAZMA_MEMORY_STATE_DB", str(data / "memory_state.db"))
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(data / "memory_ops.db"))
     settings = ConfigStore(db_path=str(data / "settings.db"), yaml_path=str(folder / "kazma.yaml"))

@@ -39,6 +39,8 @@ DECLARED = {
     ("memory/speakers.py", frozenset({"آ", "آخر", "آدم", "آسف", "آلة", "آمن", "آية"})): "refers_to_asker reads the word as "
                                                                                  "written (unjoined)",
     ("memory/held_facts.py", frozenset({"ة"})): "_Said reads whether the word was written with a taa marbuta",
+    ("memory/outside_source.py", frozenset({"إلكتروني", "رسالة", "صفحة", "محوّلة"})):
+        "_OPENER_RE finds the labels quote_outside writes, as it writes them (the C5 review's High)",
     ("memory/query_terms.py", frozenset({"إلى", "الى", "على", "متى"})): "_word_pattern's terms are folded already "
                                                                        "(content_terms); a name it shares is another function's",
     ("memory/fact_names.py", "ASKED_WITH"): "_all_mine joins the English words of the table alone (isascii)",
@@ -161,7 +163,10 @@ def test_no_pattern_waits_for_a_spelling_the_fold_took_away():
     asked, wrong, used = 0, [], set()
     for path in _files():
         source = (ROOT / path).read_text(encoding="utf-8")
-        if "fold" not in source:
+        # A file that folds text, not one that names a "folder" (2026-12-02:
+        # the task ledger's data-folder docstrings pulled its raw-reply
+        # patterns in).
+        if not re.search(r"fold(?!er)", source):
             continue
         asked += 1
         for line, words in unfolded(source):

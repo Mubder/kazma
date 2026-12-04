@@ -137,6 +137,15 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
         export="forgotten", bound="one row per forgotten turn per chat key",
     ),
     MemoryStore(
+        "memory_fact_keepouts", "state", "no_turn_text", "ids_only",
+        forget="written by a forget by text: for each turn it kept that taught a forgotten fact, the chosen "
+               "forms as marks (an id's salted hash, or the number and hash of a form's words) with the turn's "
+               "question hash, never text; mutate_belief asks it first (forget.fact_kept_out). Never the "
+               "forget ledger: a row there is a forgotten turn",
+        export="", excluded="hashes: what the export's 'forgotten' section would show adds nothing to read",
+        bound="one row per forgotten fact per chat key",
+    ),
+    MemoryStore(
         "memory_mirror_outbox", "state", "no_turn_text", "ids_only",
         forget="nothing to forget: the kind and id of a row changed since the last mirror pass",
         export="", excluded="the Postgres mirror's change queue (state_backend.sync_state_mirror)",
@@ -380,12 +389,27 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
     MemoryStore(
         "self-improvement lessons (settings self_improvement.agent_evolution)", "external", "forget",
         "derived_text",
-        forget="forget_mentions removes every lesson holding the text, folded as every forget by text "
-               "is, from the Soul and its history (self_improvement.forget_text); since 2026-10-19 a "
-               "lesson no longer quotes the task; "
+        forget="forget_mentions removes every lesson holding a chosen form of the text, read as every "
+               "forget by text reads, from the Soul and its history (self_improvement.forget_lessons, by "
+               "the ids the card's scan found); since 2026-10-19 a lesson no longer quotes the task; "
                "since 2026-11 forgetting a turn or a chat takes back the lessons it taught "
                "(self_improvement.forget_lessons_from, by the source each lesson records)",
         export="", excluded="the agent's own guidance, not the user's memory",
+    ),
+    MemoryStore(
+        "forget-by-text approval cards (hitl_gates.db payload, the checkpoint's interrupt)", "external",
+        "retention", "names_only",
+        forget="a card holds the forms of the words (with a prefix; a name or id as a short hash), their "
+               "counts and opaque references to its examples (store, rowid, a hash of the id, column, span), "
+               "never a memory's text: the web "
+               "renders the examples when it shows the card (forget_by_text.render_examples), and a chat "
+               "app's card lists forms and counts only (the recall fixes' review, H3, 2026-12-02). The "
+               "chat store and the turn journal keep each note as a reference (its code, a forget's call "
+               "and fingerprint; card_notes.cards_for_storage), chats written before rewritten once "
+               "(session_manager._rewrite_card_notes, again when a restored store brings them back): no "
+               "third copy of the forms (the recheck of 6431a0629)",
+        export="", excluded="approval records, not memory",
+        retention="hitl_gates.db: 90 days after the decision; a checkpoint as its chat's",
     ),
     MemoryStore(
         "chat store and checkpoints", "external", "retention", "turn_text",
@@ -423,6 +447,8 @@ def _external_space_rules() -> dict[str, Any]:
                 "document keyed by space (self_improvement.space_evolution); one Soul for an "
                 "install that does not enforce Spaces",
             today="apart"),
+        "forget-by-text approval cards (hitl_gates.db payload, the checkpoint's interrupt)":
+            ("hitl_gates.db", "checkpoints.db"),
         "chat store and checkpoints": ("chat_sessions.db", "checkpoints.db"),
     }
 
@@ -444,8 +470,10 @@ ERASURE_HORIZON: tuple[tuple[str, str], ...] = (
      "(memory_state.db.pre_entity_key, memory_state.db.pre_relabel, memory_state.db.pre_reopen); "
      "never carried by a migration", "until the operator removes them"),
     ("space SQLite freed in the memory databases and their write-ahead logs", "until SQLite reuses it"),
-    ("approval records (hitl_gates.db): a decided card's tool arguments, which can quote a memory",
-     "90 days after the decision"),
+    ("approval records (hitl_gates.db): a decided card's tool arguments, which can quote a memory, and "
+     "a forget by text's forms (never an example of them)", "90 days after the decision"),
+    ("a chat app's approval card of a forget by text (Telegram, Discord, Slack, WhatsApp): the forms of "
+     "the words the memory holds and their counts, never an example", "as the chat app keeps the message"),
     ("Kazma's Postgres dumps (backups/pg), which hold the memory mirror's tables when memory has a "
      "Postgres copy", "3 kept, one every 6 hours"),
     ("Postgres's archived write-ahead log and base backups, and their offsite copies",

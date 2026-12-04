@@ -24,6 +24,7 @@ from kazma_core.memory.belief_mutation import mutate_belief
 from kazma_core.memory.list_reopen import find_closed_entries, reopen_entries
 from kazma_core.memory.schema_v2 import ensure_ops_schema, ensure_primary_schema
 
+from tests._forget_approval import approved_card
 from tests._tool_answer import answer as tool_answer
 from tests.test_memory_forget import _chat, _live_turn
 from tests.test_memory_routes_tenant_scope import _as_tenant, _memory_tools
@@ -329,7 +330,8 @@ def test_forget_mentions_reaches_every_memory_search_would_not_show(mem):
                          extraction_method="user_explicit")
     mem.db.commit()
     tool = _memory_tools()["memory_forget_mentions"]
-    out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
+    with approved_card("memory_forget_mentions", {"text": "BLUE-HERON-42"}, tenant_id="default"):
+        out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
     assert out["ok"] and sorted(out["memories_forgotten"]) == sorted(held)
     assert out["facts_invalidated"] == [fact["belief_id"]]
     tiers = dict(mem.db.execute("SELECT id, tier FROM episodes").fetchall())
@@ -363,7 +365,8 @@ def test_forget_mentions_removes_the_lessons_that_quote_it(mem, monkeypatch):
     monkeypatch.setattr(si, "_migrate_legacy_evolution_if_present", lambda: None)
     try:
         tool = _memory_tools()["memory_forget_mentions"]
-        out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
+        with approved_card("memory_forget_mentions", {"text": "BLUE-HERON-42"}, tenant_id="default"):
+            out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
         entry = settings.get(si._AGENT_EVO_KEY)["agents"]["supervisor"]
     finally:
         if previous is None:
@@ -397,7 +400,8 @@ def test_the_turn_asking_to_forget_is_kept_out_of_memory(mem, monkeypatch):
     monkeypatch.setattr("kazma_core.tools.export_session.get_current_session_messages",
                         lambda: [{"role": "user", "content": asked}])
     tool = _memory_tools()["memory_forget_mentions"]
-    out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
+    with approved_card("memory_forget_mentions", {"text": "BLUE-HERON-42"}, tenant_id="default"):
+        out = json.loads(_as_tenant("default", lambda: tool_answer(tool("BLUE-HERON-42"))))
     assert out["this_turn_kept_out"] is True
     written = _live_turn(turn=1, question=asked, answer="Done.", key="forget-chat")
     tiers = [r[0] for r in mem.db.execute("SELECT tier FROM episodes WHERE user_text = ?", (asked,))]

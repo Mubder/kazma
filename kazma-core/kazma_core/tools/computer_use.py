@@ -164,7 +164,8 @@ async def plan_next_action(
                 resolve_planner_kind,
             )
 
-            kind = resolve_planner_kind()
+            # The turn's model names the kind: a registry read, off the loop.
+            kind = await asyncio.to_thread(resolve_planner_kind)
             if kind != "vision_json":
                 native_act = await plan_with_native_api(
                     goal, screenshot_b64, history, kind=kind
@@ -187,7 +188,7 @@ async def plan_next_action(
             resolve_planner_kind,
         )
 
-        native = adapt_planner_payload(resolve_planner_kind(), result)
+        native = adapt_planner_payload(await asyncio.to_thread(resolve_planner_kind), result)
         if native is not None:
             return native
     except Exception:

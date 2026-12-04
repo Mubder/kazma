@@ -173,6 +173,7 @@ curl -s https://your.domain/api/auth/status
 | `KAZMA_PG_POOL_MAX` | `10` | Optional | Maximum connections in the psycopg pool. |
 | `KAZMA_PG_POOL_TIMEOUT` | `5` | Optional | Seconds a caller waits for a free pool connection. A hang here used to freeze `/health/ready` on the event loop. |
 | `KAZMA_SPACE_DOOR_REPORT` | `1` | Optional | Spaces S4-01 report mode: every checkout of Kazma's own Postgres is counted by whose statements they are (a space's, the install's with its reason, or nobody's) and by the function that asked, in `space_doors.json` in the data folder (`python scripts/space_doors_report.py` prints it). Nothing is refused and nothing else changes; about 5 microseconds a checkout, about 20 in LangGraph's checkpoint calls (measured). `0` turns the counting off. |
+| `KAZMA_PG_ROW_SECURITY` | unset (not armed) | Before a second person joins | Spaces' second lock (S4-01): `1` arms it at the server's start, and only then, when Spaces is enforced: Kazma puts the rules in place (`row_security.apply`, the checkpoints' backfill included), proves them (memory's copies too) and checks that the armed pools fit the server's `max_connections`; then each space's rows are held apart by Postgres as well as by Kazma's own code. Anything missing: not armed, said in the log, as the alert `spaces.second_lock_not_armed` and as an open problem on the Dashboard. On Postgres a second person waits for it (`kazma spaces migrate --check` names it). Switching Spaces off disarms it at once, said as `spaces.second_lock_disarmed`. Unset or `0`: not armed, as before. How to arm and disarm: [Spaces](../guide/spaces#the-second-lock-on-postgres). |
 | `KAZMA_PG_UPGRADING` | `0` | Never set it by hand | Compose deployments only (`docker-compose.postgres.yml`, `docker-compose.ha.yml`): `1` lets the Postgres 18 container start empty while a Postgres 16 database is still in the old volume. `scripts/pg_compose_upgrade.py` sets it for its own start, then restores the 16 data into it; set by hand, Kazma could start on an empty database. |
 | `KAZMA_REPLICA_AFFINITY` | on | Multi-replica | `0` stops setting the `kazma-replica` cookie (HttpOnly). Chat SSE and some swarm state live in one process, so behind a load balancer keep it on and make the balancer sticky on that cookie (or on a source-IP hash). |
 | `KAZMA_REPLICA_ID` | hostname | Multi-replica | The value this node writes into the `kazma-replica` cookie. |
@@ -250,12 +251,12 @@ after.
 
 | Variable | Default | Prod required? | Purpose |
 |----------|---------|----------------|---------|
-| `KAZMA_WORKSPACE` | active WorkspaceStore / data dir | Prod root policy | Agent filesystem workspace root. |
+| `KAZMA_WORKSPACE` | active WorkspaceStore / the projects folder | Prod root policy | The first workspace of a fresh install (never one inside Kazma's install); afterwards the active workspace row wins. |
 | `KAZMA_VECTOR_COLLECTION` | `agent_memory` | No | Chroma collection name. |
 | `KAZMA_VECTOR_MODEL` | `BAAI/bge-m3` | No | Legacy alias for the embedding model id (prefer `KAZMA_EMBED_MODEL`). |
 | `KAZMA_EMBED_PROVIDER` | `local` | No | Embedding provider (`local` or `openai-compatible`). |
 | `KAZMA_EMBED_MODEL` | `BAAI/bge-m3` | No | Embedding model id (overrides `memory.embedding.model`). |
-| `KAZMA_EMBED_REVISION` | unset (the pin) | No | The Hugging Face revision (a commit) of a local embedding model you configured (overrides `memory.embedding.revision`). Unset, Kazma's own `BAAI/bge-m3` loads at its pinned commit and any other model follows its repository's main branch. |
+| `KAZMA_EMBED_REVISION` | unset (the pin) | No | The Hugging Face revision (a commit) of a local embedding model you configured. It goes with the model named in `KAZMA_EMBED_MODEL`, or, when no variable names one, in `kazma.yaml`; it never reaches a model chosen in Settings (Standard or Light). Unset, the two models Kazma ships (`BAAI/bge-m3` and the Light profile's) load at their pinned commits and any other model follows its repository's main branch. |
 | `KAZMA_EMBED_DIM` | `1024` | No | Embedding dimension (must match the model's output). |
 | `KAZMA_EMBED_BASE_URL` | unset | Remote only | `/embeddings` endpoint base URL for `openai-compatible`. |
 | `KAZMA_EMBED_API_KEY` | unset | Remote only | API key for the remote `/embeddings` endpoint. |
@@ -265,7 +266,8 @@ after.
 | `KAZMA_MEMORY_STATE_ROLE` | unset (`mirror`) | Multi-replica only | `primary` makes the Postgres state backend the recall SoT (fail-closed if down — no silent SQLite). Dense search is pgvector fused with ILIKE. Do **not** enable until `python scripts/reconcile_memory_mirror.py --dry-run` reports no dead-in-mirror / only-in-mirror rows. |
 | `KAZMA_PGVECTOR` | auto when a Postgres DSN is set | No | `0` keeps sqlite-vec even if Postgres is on, without checking the server. Unset = pgvector auto-select from `KAZMA_DATABASE_URL` / `memory.backends.state.url`, used only if that Postgres ships the `vector` extension (checked at boot; `postgres:16-alpine` does not). Explicit Qdrant in Settings still wins. |
 | `KAZMA_WORKSPACE_ROOT` | unset | Multi-project hardening | When set, a workspace picked in the UI (Switch Repo, the path picker) must live under this directory. It is also a base under which cloned workspaces may be deleted. |
-| `KAZMA_CLONE_DIR` | `~/kazma-repos` | No | Where repositories cloned from the UI or `/ide clone` are put; cloned workspaces under it may be deleted from the UI. |
+| `KAZMA_WORKSPACE_HOME` | `~/kazma-workspace` | No | Where the projects folder is when the setting `workspace.home` names none: the folder where Kazma creates and clones your projects ([Your workspace](../guide/your-workspace)). The setting wins; setup asks for it. The test suite sets it to a folder of its own; the container image uses the default `/home/kazma/kazma-workspace` (the compose volume `kazma_projects`). Never inside Kazma's install or its data folder. Replaces `KAZMA_CLONE_DIR` (2026-12-01): clones land in the projects folder. |
+| `KAZMA_CLONE_DIR` | (none) | No | Retired (2026-12-01): clones land in the projects folder (`KAZMA_WORKSPACE_HOME`, the setting `workspace.home`). While it is set, Kazma says so with a WARNING at each start, and clones already under it stay deletable from the Workspace page. |
 | `KAZMA_MEMORY_STATE_REGION` | unset | Multi-region only | Region id stamped on the rows this install mirrors to the Postgres state backend. |
 | `KAZMA_MEMORY_CONFLICT_POLICY` | `last_write_wins` | Multi-region only | What a mirrored write does to a row that another region wrote first: `last_write_wins` overwrites it; `origin_wins` keeps the other region's row, quietly (memory health counts it as `kept_by_origin`); `fail_closed` refuses the same write and reports it: memory health counts `region_conflicts`, and the mirror sync logs a warning each pass and pages the operator (`memory.region_conflict`, at most every 6 hours). |
 | `KAZMA_GRAPH_PROVIDER` | `sqlite` | No | `neo4j` puts the knowledge graph on Neo4j, as does setting `KAZMA_NEO4J_URL` / `NEO4J_URI` or `KAZMA_NEO4J_DEFAULT=1`. These only fill settings that are empty: a provider already chosen in Settings wins. |
@@ -675,13 +677,13 @@ Which remotes `kazma update` trusts at all is `KAZMA_UPDATE_REMOTE_ALLOWLIST`, i
 
 ## Google Agent Platform
 
-The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill what a Google Agent Platform provider row leaves blank. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
+The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill a key or project a Google Agent Platform provider row leaves blank. A row is always called at its own location (`global` unless a region was chosen), so `VERTEX_LOCATION` is read only by the benchmark scripts' `--provider vertex-key`, which have no row. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
 
 | Variable | Purpose |
 |----------|---------|
 | `VERTEX_API_KEY` | API key for Google Agent Platform (Vertex AI), billed to the owner's Google Cloud credits. |
 | `VERTEX_PROJECT_ID` | Google Cloud project the key is billed to. The address is built from this and the location. |
-| `VERTEX_LOCATION` | Location in that address. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
+| `VERTEX_LOCATION` | Location in the benchmark scripts' address (`--provider vertex-key`); a provider row uses its own. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
 
 ---
 
@@ -694,7 +696,8 @@ The owner's space reads these through `owners_environment` (the same reader as `
 | `KAZMA_GITHUB_APP_ID` / `KAZMA_GITHUB_APP_INSTALLATION_ID` | Commit and authenticate as a GitHub App; with both set the app identity is on (overrides `connectors.github.app_*`). |
 | `KAZMA_GITHUB_APP_PRIVATE_KEY` / `KAZMA_GITHUB_APP_PRIVATE_KEY_PATH` | The app's private key, inline or as a file path. |
 | `KAZMA_GITHUB_APP_SLUG` | The app's slug, used to find the app's own bot email (the one that carries its avatar). |
-| `KAZMA_CLONE_DIR` | See [Workspace, memory, demo](#workspace-memory-demo). `KAZMA_CLONE_HOSTS` is in the security table. |
+| `KAZMA_WORKSPACE_HOME` | Clones land in the projects folder: see [Workspace, memory, demo](#workspace-memory-demo). `KAZMA_CLONE_HOSTS` is in the security table. |
+| `KAZMA_CLONE_DIR` | Retired: see [Workspace, memory, demo](#workspace-memory-demo). |
 
 ---
 

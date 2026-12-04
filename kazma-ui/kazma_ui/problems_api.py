@@ -24,6 +24,22 @@ __all__ = ["create_problems_router"]
 _ID = re.compile(r"^[0-9a-f]{16}$")
 
 
+def _word_reason(problem: dict, lang: str) -> None:
+    """A problem whose source gives its reason as a code (Spaces' second
+    lock) is said in the page's language: the catalog's sentence for the code
+    (what is wrong and what closes it) replaces the source's English detail
+    and fix; what it names (a view, a table, a role) stays beside it, as
+    data (``names``). A code the catalog lacks keeps the source's words (a
+    gate holds every code the second lock gives to the catalog)."""
+    from kazma_ui.i18n import TRANSLATIONS, t
+
+    reason = str(problem.get("reason") or "")
+    key = f"settings.people_pre_why.{reason}"
+    if reason and key in TRANSLATIONS:
+        problem["detail"] = t(key, lang)
+        problem["fix"] = ""
+
+
 def create_problems_router() -> APIRouter:
     router = APIRouter()
 
@@ -34,6 +50,8 @@ def create_problems_router() -> APIRouter:
 
         lang = current_language()
         data = await asyncio.to_thread(open_problems, lang, include_hidden=bool(hidden))
+        for problem in data.get("problems") or []:
+            _word_reason(problem, lang)
         return JSONResponse({"ok": True, **data})
 
     async def _decide(request: Request, problem_id: str, how: str) -> JSONResponse:

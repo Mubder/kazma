@@ -105,9 +105,19 @@ def _uses(s: SessionManager) -> dict[str, Callable[[], Any]]:
         "hand_over": cold(hand_over),
         "delete_if": cold(lambda: s.delete_if("u-1", lambda _row: False)),
         "delete": cold(lambda: s.delete("u-1")),
+        # The one-time rewrite of the cards' notes, its mark beside the
+        # store (never in a data dir another test reads).
+        "store_card_notes_as_references": lambda: _rewritten_beside(s),
         "clear": s.clear,
         "close": s.close,
     }
+
+
+def _rewritten_beside(s: SessionManager) -> Any:
+    from unittest import mock
+
+    with mock.patch("kazma_core.paths.data_dir", lambda *_a, **_k: Path(s.db_path).parent):
+        return s.store_card_notes_as_references()
 
 
 def test_no_delete_comes_between_an_unmarks_question_and_its_answer(chats, monkeypatch) -> None:

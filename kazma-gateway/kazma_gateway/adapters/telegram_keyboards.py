@@ -99,8 +99,13 @@ def build_provider_keyboard(providers: list[dict[str, Any]]) -> dict[str, Any]:
     return {"inline_keyboard": buttons}
 
 
-def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any]:
+def build_model_keyboard(provider_name: str, models: list[str],
+                         marked: dict[str, str] | None = None) -> dict[str, Any]:
     """Build inline keyboard for model selection within a provider.
+
+    *marked* maps a model to words its button adds after the name (the
+    active model its provider's location does not serve); the button still
+    picks the model alone.
 
     Each button names ``provider:model`` (providers stage 3): one model name
     under two providers is two buttons that pick two things. A long one is
@@ -111,6 +116,8 @@ def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any
         display = model_id
         if "/" in display:
             display = display.split("/")[-1]
+        if (marked or {}).get(model_id):
+            display = f"{display} {marked[model_id]}"
         ref = f"{provider_name}:{model_id}" if provider_name else model_id
         buttons.append(
             [{"text": display, "callback_data": encode_callback_data(f"model_select:{ref}")}]

@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 _PRODUCT = ("kazma-core/kazma_core", "kazma-ui/kazma_ui", "kazma-gateway/kazma_gateway",
             "kazma-cli/kazma_cli", "kazma-tui/kazma_tui", "kazma-skills/kazma_skills", "scripts")
@@ -160,3 +162,56 @@ def test_snapshot_into_refuses_a_missing_source_instead_of_copying_an_empty_one(
     # database, the silent "success" the read-only default prevents.
     sqlite3.connect(missing).close()
     assert missing.exists()
+
+
+def test_a_new_backup_file_appears_only_whole(tmp_path, monkeypatch):
+    """A reader of backups (rehydrate, a restore) met a backup mid-write:
+    snapshot_copy writes its destination in place (the 294a3cf02 review).
+    snapshot_to_new_file writes ``<dest>.tmp`` and renames it; a failed copy
+    leaves neither."""
+    import sqlite3 as _sqlite3
+
+    from kazma_core.db import sqlite_snapshot
+
+    src = tmp_path / "memory_state.db"
+    con = _sqlite3.connect(str(src))
+    con.execute("CREATE TABLE t (x)")
+    con.execute("INSERT INTO t VALUES (1)")
+    con.commit()
+    con.close()
+    dest = tmp_path / "backups" / "memory_state_1.db"
+    dest.parent.mkdir()
+    seen: list[list[str]] = []
+    real = sqlite_snapshot.snapshot_copy
+
+    def watching(s, d, **kw):
+        real(s, d, **kw)
+        seen.append(sorted(p.name for p in dest.parent.iterdir()))
+
+    monkeypatch.setattr(sqlite_snapshot, "snapshot_copy", watching)
+    sqlite_snapshot.snapshot_to_new_file(src, dest)
+    assert seen == [["memory_state_1.db.tmp"]]  # the name rehydrate globs is absent while copying
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["memory_state_1.db"]
+
+    def failing(s, d, **kw):
+        Path(d).write_bytes(b"half")
+        raise _sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite_snapshot, "snapshot_copy", failing)
+    again = tmp_path / "backups" / "memory_state_2.db"
+    with pytest.raises(_sqlite3.OperationalError):
+        sqlite_snapshot.snapshot_to_new_file(src, again)
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["memory_state_1.db"]
+
+
+def test_the_backup_writers_rehydrate_reads_write_whole_files():
+    """Both writers of the backups rehydrate reads go through
+    snapshot_to_new_file; the control is the in-place copy they made."""
+    import inspect
+
+    from kazma_core.backup import universal
+    from kazma_core.memory import backup
+
+    for fn in (backup._backup_one, universal._backup_one_db):
+        source = inspect.getsource(fn)
+        assert "snapshot_to_new_file(" in source and "snapshot_copy(" not in source, fn.__name__

@@ -134,6 +134,67 @@ def test_the_environment_note_of_the_other_space_names_nothing_of_the_machine(tw
     assert "MCP global root" not in note
 
 
+def _clone_in(space: str, name: str) -> Path:
+    """What both clones do (``routers/github.clone_repo``, ``/ide repo
+    clone``): a folder from the projects folder, registered and made the
+    active workspace of the space the work is bound to."""
+    from kazma_core.stores import get_workspace_store
+    from kazma_core.workspace import projects_folder
+
+    with scope.bind_scope(space, OWNER_ACCOUNT_ID):
+        target = projects_folder.new_project_dir(name, fallback=f"octo-{name}")
+        target.mkdir()
+        store = get_workspace_store()
+        row = store.create_workspace(target.name, str(target))
+        assert store.set_active_workspace(row["id"])
+    return target
+
+
+def test_a_clone_in_a_host_space_lands_in_its_project_folder(two_hosts) -> None:
+    """The 538b42073 review, H1: in a host space other than the owner's, the
+    projects folder is the space's own project folder (its first workspace,
+    the folder its admin chose), so a clone there is the space's and the
+    space keeps working; the owner's root never moves."""
+    store, folders, other = two_hosts["store"], two_hosts["folders"], two_hosts["other"]
+    with scope.bind_scope(other, OWNER_ACCOUNT_ID):
+        made = store.create_workspace("project", str(folders["project-repo"]))  # the admin's choice
+        assert store.set_active_workspace(made["id"])
+    target = _clone_in(other, ".github")
+    assert target == folders["project-repo"].resolve() / "github"
+    assert _root_in(other) == target.resolve()  # resolved, never refused
+    assert _root_in(OWNER_SPACE_ID) == folders["admin-repo"].resolve()
+
+
+def test_a_host_space_with_no_project_folder_refuses_the_clone(two_hosts) -> None:
+    """With no project folder of its own, the clone says why and makes
+    nothing (it went into the space's files folder under Kazma's data, where
+    every later use of the space was refused)."""
+    from kazma_core.spaces.files import space_dir
+    from kazma_core.workspace import projects_folder
+
+    other = two_hosts["other"]
+    with scope.bind_scope(other, OWNER_ACCOUNT_ID), pytest.raises(projects_folder.ProjectsFolderRefused) as refused:
+        projects_folder.new_project_dir("shipx")
+    assert refused.value.code == "no_space_folder"
+    assert projects_folder.problem_words("no_space_folder", "ar")
+    assert not (space_dir(other) / "files" / "shipx").exists()
+    assert _root_in(other) == (space_dir(other) / "files").resolve()  # the space still works
+
+
+def test_control_a_clone_in_the_space_s_files_folder_breaks_the_space(two_hosts, monkeypatch) -> None:
+    """Negative control: the projects folder of before for a host space -- its
+    files folder under Kazma's data -- lands the clone where the space's
+    folder check refuses it, so every resolve of the space is refused."""
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.spaces.files import host_space_root
+    from kazma_core.workspace import projects_folder
+
+    monkeypatch.setattr(projects_folder, "_host_space_project_folder", lambda _space: host_space_root())
+    _clone_in(two_hosts["other"], "shipx")
+    with pytest.raises(RefusedBeforeEffect):
+        _root_in(two_hosts["other"])
+
+
 def test_control_one_active_row_for_the_install_moves_both(two_hosts, monkeypatch) -> None:
     from kazma_core.spaces import files as space_files
     from kazma_core.stores.workspaces import WorkspaceStore

@@ -175,7 +175,8 @@ class TurnJournal:
         """Assign the next seq for *thread_id*, stamp it on a copy of *frame*,
         store, and return the stamped frame (``frame["seq"]`` is canonical).
         The input dict is never mutated — the returned copy is exactly what
-        was stored and must be what gets broadcast live."""
+        was stored, and what gets broadcast live but for an approval card's
+        notes (:meth:`TurnBroker.emit` keeps their references)."""
         if not thread_id:
             raise ValueError("thread_id is required")
         with self._lock:
@@ -350,8 +351,12 @@ class TurnBroker:
 
     async def emit(self, thread_id: str, event: Any) -> dict[str, Any]:
         """Journal then fan-out one turn event. Returns the STAMPED frame
-        (the exact dict stored in the journal — ``frame["seq"]`` is its
-        canonical sequence number).
+        (``frame["seq"]`` is its canonical sequence number): the dict stored
+        in the journal, but for an approval card's notes, which the journal
+        keeps as references (``card_notes.cards_for_storage``, section 15 I)
+        and the live frame carries whole -- a card shows its notes now,
+        never only after a second request (section 7; the recheck of
+        6431a0629).
 
         Accepts a wire dict or anything exposing ``to_dict()`` (e.g.
         ``TelemetryEvent``). Raises only on programmer errors (empty thread
@@ -382,7 +387,17 @@ class TurnBroker:
                     frame = await asyncio.to_thread(_stamp_gate_view, frame, ftype, thread_id)
                 except asyncio.CancelledError:
                     cancelled = True
-            stamped = self._journal.append(thread_id, frame)
+            if needs_view:
+                # The journal keeps a card's notes as references, made after
+                # the gate view's stamp: its view and every view carry the
+                # card's payload too. A replay draws them from the pending
+                # list; the live frame carries them whole.
+                from kazma_core.safety.card_notes import cards_for_storage
+
+                stored = self._journal.append(thread_id, cards_for_storage(frame))
+                stamped = {**frame, "seq": stored["seq"]}
+            else:
+                stamped = self._journal.append(thread_id, frame)
             with self._lock:
                 sockets = list(self._sockets.get(thread_id, {}).items())
                 queues = list(self._subscribers.get(thread_id, []))

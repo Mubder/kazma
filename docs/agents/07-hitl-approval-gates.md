@@ -132,6 +132,22 @@ the operator turned off still refuses them. Gate:
 `tests/test_folder_access_always_asks.py` (the old list and the config without
 `yolo` as negative controls).
 
+**A forget by text always asks** (2026-12-02, the recall fixes' review):
+`memory_forget_mentions` forgets every memory holding some words, and a
+forget is final (§15 I). As a plain danger tool a YOLO window, a task grant
+or the card's own "allow for this chat" ran it unseen, and approvals off
+ran it. It is on `ALWAYS_HITL_TOOLS` and the swarm's fallback copy, not
+public (`NOT_PUBLIC`), and its card stays its asker's: N21 never sends it to
+the admin, since it shows what the asker's memories say
+(`call_preflight.OWN_MEMORY_ASKS`). Gate:
+`tests/test_forget_mentions_always_asks.py` (the old list as control).
+Its card is approved only where its forms were shown: every surface renders
+the card's notes and says what it showed -- on the web, the receipt the
+pending list issued where it delivered them (`kazma_ui.forget_receipt`), never
+fingerprints a client names -- and the approve route and the ask resume
+refuse one that did not; the approvals panel offers Deny alone (§15 I;
+`tests/test_forget_card_every_surface.py`).
+
 **A fetch after outside text asks, narrowly** (2026-11-11, the owner's
 decision; `safety/outside_text_fetch.py`, the one decision). `read_url`,
 `crawl_site` and `web_search` are read tier, so text a turn read could send

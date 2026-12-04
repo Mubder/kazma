@@ -35,8 +35,10 @@ code to one another).
                      (/long, /plan, /yolo)
   error              content (the request or the turn failed), code
                      ("chat_deleted": the chat was deleted or moved)
-  done               content, tokens, cost, cost_known, duration_ms, interrupted, empty,
-                     model, turn_id, session_tokens, session_cost, gate_views;
+  done               content, tokens, cost, cost_known, duration_ms, tokens_per_second,
+                     interrupted, empty, model, turn_id, session_tokens, session_cost,
+                     gate_views (tokens_per_second: null when no call reported
+                     output tokens);
                      stopped_for_shutdown, notice (Kazma is restarting: the
                      turn did not end, content is empty)
   turn_complete      the same data, right after done
@@ -1652,6 +1654,8 @@ def create_sse_chat_router(
                             turn_usage["cost"] = data.get("cost")
                         if isinstance(data.get("cost_known"), bool):
                             turn_usage["cost_known"] = data["cost_known"]
+                        if data.get("tokens_per_second") is not None:
+                            turn_usage["tokens_per_second"] = data["tokens_per_second"]
                         # The model that answered (FA-210). This save comes
                         # after the pump's and replaced its model with the one
                         # requested: live said "harness", reload "harness-model".
@@ -1715,6 +1719,7 @@ def create_sse_chat_router(
                         tokens=turn_usage.get("tokens"),
                         cost=turn_usage.get("cost"),
                         cost_known=turn_usage.get("cost_known"),
+                        tokens_per_second=turn_usage.get("tokens_per_second"),
                         thread_id=thread_id,
                     )
 

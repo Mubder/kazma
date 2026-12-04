@@ -1384,6 +1384,140 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مُضمِّن الذاكرة",
         "en": "Memory Embedder",
     },
+    # Standard or Light (embedding_profiles, 2026-12): the two named local
+    # models, their measured costs, the machine's suggestion and the switch.
+    "settings.embedder_profile_title": {
+        "ar": "حجم النموذج",
+        "en": "Model size",
+    },
+    "settings.embedder_profile_hint": {
+        "ar": "يحفظ Kazma كل ذكرى مع تضمينها: أرقام تمثّل معنى النص، فيجد الذكرى بمعناها لا بكلماتها وحدها. النموذج القياسي يجد أكثر ويحتاج ذاكرة أكبر، والخفيف لجهاز ذاكرته قليلة ويجد أقل قليلًا، ولا سيما بالعربية. يمكنك التبديل هنا متى شئت، والتبديل يعيد تضمين الذكريات المحفوظة.",
+        "en": "Kazma keeps each memory with an embedding: numbers that stand for what the text means, so it finds a memory by its meaning and not only by its words. Standard finds the most and needs more memory; Light is for a PC with little memory and finds somewhat less, most of all in Arabic. You can switch here at any time; switching re-embeds the stored memories.",
+    },
+    "settings.embedder_profile_standard": {
+        "ar": "قياسي (أفضل جودة)",
+        "en": "Standard (best quality)",
+    },
+    "settings.embedder_profile_light": {
+        "ar": "خفيف (للأجهزة الأصغر)",
+        "en": "Light (for smaller PCs)",
+    },
+    "settings.embedder_profile_standard_what": {
+        "ar": "النموذج الذي استخدمه Kazma حتى الآن: الأفضل في إيجاد الذكريات، بالإنجليزية وبالعربية.",
+        "en": "The model Kazma has used so far: the best at finding memories, in English and in Arabic.",
+    },
+    "settings.embedder_profile_light_what": {
+        "ar": "لجهاز ذاكرته قليلة. يجد ذكريات أقل قليلًا من القياسي، ولا سيما بالعربية، ويُظهر معها ذكريات لا صلة لها أكثر.",
+        "en": "For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.",
+    },
+    "settings.embedder_gb": {
+        "ar": "{size} غيغابايت",
+        "en": "{size} GB",
+    },
+    "settings.embedder_rows_here.zero": {
+        "ar": "لا ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.one": {
+        "ar": "ذكرى واحدة هنا",
+        "en": "{n} memory here",
+    },
+    "settings.embedder_rows_here.two": {
+        "ar": "ذكريان هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.few": {
+        "ar": "{n} ذكريات هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.many": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_rows_here.other": {
+        "ar": "{n} ذكرى هنا",
+        "en": "{n} memories here",
+    },
+    "settings.embedder_profile_cost": {
+        "ar": "نحو {ram} من الذاكرة، وتنزيل {disk}.",
+        "en": "About {ram} of memory, {disk} to download.",
+    },
+    "settings.embedder_profile_current": {
+        "ar": "قيد الاستخدام",
+        "en": "In use",
+    },
+    "settings.embedder_profile_custom_in_use": {
+        "ar": "يستخدم هذا الخادم نموذجًا اخترته بنفسك في الإعدادات أدناه. اختر حجمًا هنا لتستبدله به، أو اتركه كما هو.",
+        "en": "This server uses a model of your own, set in the form below. Pick a size here to replace it, or leave it as it is.",
+    },
+    "settings.embedder_suggest_low_ram": {
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.",
+    },
+    "settings.embedder_suggest_no_gpu_few_cores": {
+        "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.",
+    },
+    "settings.embedder_suggest_enough": {
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.",
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.",
+    },
+    "settings.embedder_suggest_unknown": {
+        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
+    },
+    "settings.embedder_switch_warning": {
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد ({rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_rows_unknown": {
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها Kazma بكلماتها وحدها.",
+        "en": "Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.",
+    },
+    "settings.embedder_switch_restart": {
+        "ar": "يسري التبديل بعد إعادة التشغيل؛ ثم اضغط «إعادة بناء التضمينات»، وإلا نقلت الصيانة الذكريات قليلًا قليلًا. وتُرفض إعادة البناء قبل إعادة التشغيل، لأنها كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.",
+    },
+    "settings.embedder_switch_download": {
+        "ar": "النموذج الجديد ليس على هذا الجهاز بعد: أول تشغيل بعد التبديل ينزّله ({disk})، وينتظر البحث بالمعنى حتى يكتمل التنزيل.",
+        "en": "The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.",
+    },
+    "settings.embedder_switch_knowledge": {
+        "ar": "تبدأ مكتبة المعرفة مستنداتها من جديد في فضاء النموذج الجديد: يتوقف البحث فيها بالمعنى حتى تعيد تضمينها، وهي تفعل ذلك بنفسها.",
+        "en": "The Knowledge Library starts its documents over in the new model's space: its meaning search is off until it has re-embedded them, which it does on its own.",
+    },
+    "settings.embedder_switch_pgvector": {
+        "ar": "متجهات الذاكرة في Postgres (جدول pgvector باسم {table}) تبقى بالحجم القديم، فيتوقف البحث المتجهي البعيد (عدم تطابق الأبعاد) حتى تسمّي الإعدادات ← الذاكرة جدولًا جديدًا وتُعاد بناء الذكريات.",
+        "en": "Memory's vectors in Postgres (the pgvector table {table}) keep the old size, so remote vector search stops (dimension mismatch) until Settings → Memory names a new table and the memories are rebuilt.",
+    },
+    "settings.embedder_profile_saved": {
+        "ar": "محفوظ: يسري بعد إعادة التشغيل",
+        "en": "Saved: applies after a restart",
+    },
+    "settings.embedder_rebuild_restart_first": {
+        "ar": "المحفوظ هو {saved}، لكن الذي ما زال يعمل هو {running}. أعد تشغيل الخادم أولًا ثم أعد البناء: إعادة البناء الآن كانت ستعيد التضمين بالنموذج القديم.",
+        "en": "{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.",
+    },
+    "settings.embedder_switch_nothing_stored": {
+        "ar": "لا ذكرى محفوظة بنموذج آخر، فلا شيء يحتاج إلى إعادة تضمين. يُستخدم النموذج الجديد بعد إعادة التشغيل.",
+        "en": "No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.",
+    },
+    "settings.embedder_switch_btn": {
+        "ar": "التبديل إلى الحجم المختار",
+        "en": "Switch to the size picked",
+    },
+    "settings.embedder_switch_title": {
+        "ar": "التبديل إلى {name}؟",
+        "en": "Switch to {name}?",
+    },
+    "settings.embedder_switch_confirm": {
+        "ar": "بدّل",
+        "en": "Switch",
+    },
+    "settings.embedder_switch_saved": {
+        "ar": "حُفظ. أعد تشغيل الخادم ليستخدم النموذج الجديد، ثم اضغط «إعادة بناء التضمينات» لإعادة تضمين الذكريات.",
+        "en": "Saved. Restart the server to use the new model, then press Rebuild embeddings to re-embed the memories.",
+    },
     "settings.enable": {
         "ar": "تفعيل",
         "en": "Enable",
@@ -2477,8 +2611,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Turn on Agent Platform API for this project ({project}).",
     },
     "settings.provider_check.agent_model_location": {
-        "ar": "هذا النموذج غير متاح في هذه المنطقة؛ جرّب المنطقة global.",
-        "en": "This model is not available in this location; try location global.",
+        "ar": "النموذج {model} غير متاح في {location}، لكنه أجاب في global. اجعل المنطقة global، أو اختر نموذجًا آخر.",
+        "en": "{model} is not served at {location}, but it answered at global. Set the location to global, or choose another model.",
+    },
+    "settings.provider_check.agent_model_unknown": {
+        "ar": "لا يقدّم Google النموذج {model} في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_nowhere": {
+        "ar": "لا يقدّم Google النموذج {model} في {location} ولا في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at {location} or at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_unchecked": {
+        "ar": "النموذج {model} غير متاح في {location} (HTTP 404). وتعذّر فحص النموذج نفسه في global.",
+        "en": "{model} is not served at {location} (HTTP 404). The same model could not be checked at global.",
     },
     "settings.provider_check.agent_prepaid": {
         "ar": "يُحتسب هذا كمفتاح AI Studio بلا رصيد مدفوع مسبقًا؛ استخدم هنا مفتاحًا من Cloud Console.",
@@ -3067,6 +3213,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_models_default": {"en": "Their default model", "ar": "نموذجه الافتراضي"},
     "settings.people_models_default_install": {"en": "This install's default, when they may use it",
                                                "ar": "النموذج الافتراضي لهذا التثبيت، إن كان متاحًا له"},
+    "settings.people_models_default_not_served": {
+        "en": "Their default in use, {model}, is not served at its provider's location: calls on it fail. "
+              "Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يُقدَّم في موقع مزوّده: تفشل الطلبات عليه. "
+              "اختر له نموذجًا آخر.",
+    },
+    "settings.people_models_default_not_offered": {
+        "en": "Their default in use, {model}, is offered by no working provider (removed, switched off or "
+              "without a key): calls on it fail. Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يقدّمه أي مزوّد عامل (محذوف أو متوقف أو بلا مفتاح): "
+              "تفشل الطلبات عليه. اختر له نموذجًا آخر.",
+    },
     "settings.people_models_saved": {"en": "Models saved.", "ar": "حُفظت النماذج."},
     "settings.people_err.bad_models": {"en": "Name the models as provider:model references.",
                                        "ar": "حدّد النماذج بصيغة المزوّد:النموذج."},
@@ -3266,7 +3424,49 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_data_err.identity_unavailable": {"en": "Accounts cannot be read right now. Try again.", "ar": "تتعذّر قراءة الحسابات الآن. حاول مجددًا."},
     "settings.people_err.failed": {"en": "That did not work. Try again.", "ar": "لم ينجح ذلك. حاول مجددًا."},
     "settings.people_err.spaces_off": {"en": "People are added once Spaces is on for this install.", "ar": "يُضاف الأشخاص بعد تشغيل المساحات في هذا التثبيت."},
-    "settings.people_err.preconditions_missing": {"en": "Not yet: some things must be in place before another person is added. On this computer, run \"kazma spaces migrate --check\" to see them.", "ar": "ليس بعد: يجب استيفاء بعض الأمور قبل إضافة شخص آخر. على هذا الحاسوب، شغّل «kazma spaces migrate --check» لعرضها."},
+    "settings.people_err.preconditions_missing": {"en": "Not yet: what must be in place before another person is added is listed under the form.", "ar": "ليس بعد: ما يجب استيفاؤه قبل إضافة شخص آخر مذكور تحت النموذج."},
+    "settings.people_missing_head": {"en": "Before another person is added:", "ar": "قبل إضافة شخص آخر:"},
+    "settings.people_missing_more": {"en": "More on this computer: kazma spaces migrate --check", "ar": "المزيد على هذا الحاسوب: «kazma spaces migrate --check»"},
+    "settings.people_pre.unbound_work": {"en": "Work with no space is refused", "ar": "رفض أي عمل بلا مساحة"},
+    "settings.people_pre.vault_copies": {"en": "One value per secret", "ar": "قيمة واحدة لكل سر"},
+    "settings.people_pre.daily_limits": {"en": "A daily limit per person", "ar": "حد يومي لكل شخص"},
+    "settings.people_pre.feature_grants": {"en": "Features per person", "ar": "ميزات لكل شخص"},
+    "settings.people_pre.encrypted_copy": {"en": "Copies that leave the machine are encrypted", "ar": "النسخ التي تغادر الجهاز مشفّرة"},
+    "settings.people_pre.owner_token": {"en": "The deploy check signs in with an owner API token", "ar": "فحص النشر يسجّل الدخول برمز API خاص بالمالك"},
+    "settings.people_pre.space_keys": {"en": "A key per space", "ar": "مفتاح لكل مساحة"},
+    "settings.people_pre.earlier_mode": {"en": "Nothing left of the older multi-user mode", "ar": "لم يبقَ شيء من وضع تعدّد المستخدمين القديم"},
+    "settings.people_pre.second_lock": {"en": "Spaces' second lock on Postgres is armed", "ar": "القفل الثاني للمساحات على Postgres مُفعَّل"},
+    "settings.people_pre_why.off": {"en": "The switch is off: KAZMA_PG_ROW_SECURITY was not set when Kazma started. Make the role kazma_space (kazma setup postgres), add KAZMA_PG_ROW_SECURITY=1 to the install's .env, then reload Kazma when it is idle.", "ar": "المفتاح مطفأ: لم يكن «KAZMA_PG_ROW_SECURITY» مضبوطًا عند بدء Kazma. أنشئ الدور «kazma_space» («kazma setup postgres»)، وأضف «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.switch_gone": {"en": "KAZMA_PG_ROW_SECURITY is not set, but the lock was armed before or people are in Spaces. Put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، مع أن القفل كان مُفعَّلًا من قبل أو أن في المساحات أشخاصًا. أعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.spaces_off": {"en": "Spaces was off when Kazma started: the lock arms only at a start with Spaces on. Reload Kazma when it is idle.", "ar": "كانت المساحات مطفأة عند بدء Kazma، والقفل لا يُفعَّل إلا عند بدءٍ والمساحات مشغّلة. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.no_driver": {"en": "The Postgres driver (psycopg) is not installed. Run kazma update --reinstall -y, then reload Kazma when it is idle.", "ar": "مشغّل Postgres («psycopg») غير مثبّت. شغّل «kazma update --reinstall -y»، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.failed": {"en": "Its rules could not be put in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "تعذّر وضع قواعده في مكانها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.rules": {"en": "Not all of its rules were in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تكن كل قواعده في مكانها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.backfill": {"en": "The saved chat states were not given their spaces when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تُنسب حالات المحادثات المحفوظة إلى مساحاتها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.proof": {"en": "Its proof did not hold when Kazma started. python scripts/row_security.py prove lists each row or table to fix first; then reload Kazma when it is idle.", "ar": "لم يثبت برهانه عند بدء Kazma. يسرد «python scripts/row_security.py prove» كل صف أو جدول يجب إصلاحه أولًا؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.budget": {"en": "Its connections would not fit the database server's limit. Lower KAZMA_PG_POOL_MAX or raise the server's max_connections, then reload Kazma when it is idle.", "ar": "لن تتسع اتصالاته لحدّ خادم قاعدة البيانات. اخفض «KAZMA_PG_POOL_MAX» أو ارفع «max_connections» في الخادم، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.refused": {"en": "Spaces was switched off while the lock was arming. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء تفعيل القفل. شغّل المساحات، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.not_here": {"en": "It was armed when Kazma started and is no longer armed in this Kazma. Reload Kazma when it is idle; its log says why if it does not arm.", "ar": "كان مُفعَّلًا عند بدء Kazma ولم يعد مُفعَّلًا فيه. أعد تحميل Kazma حين يكون خاملًا؛ وسجلّه يبيّن السبب إن لم يُفعَّل."},
+    "settings.people_pre_why.disarmed": {"en": "Spaces was switched off while Kazma ran, and the lock with it. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء عمل Kazma، وأُلغي القفل معها. شغّل المساحات، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.rules_missing": {"en": "It is armed, but some of its rules are not in place and Kazma could not put them back. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن بعض قواعده ليست في مكانها ولم يستطع Kazma إعادتها. يسردها «python scripts/row_security.py check»."},
+    "settings.people_pre_why.differ_now": {"en": "It is armed, but its rules in the database differ now. Kazma puts them back at its next check (every 15 minutes); python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن قواعده في قاعدة البيانات تختلف الآن. يعيدها Kazma في فحصه التالي (كل 15 دقيقة)؛ ويسردها «python scripts/row_security.py check»."},
+    "settings.people_pre_why.nothing_kept": {"en": "No start of Kazma has said yet whether it is armed. Reload Kazma when it is idle.", "ar": "لم يُبيّن أي بدء لـ Kazma بعدُ هل هو مُفعَّل. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.stale": {"en": "What was kept about it comes from a Kazma that is no longer running. Reload Kazma when it is idle.", "ar": "ما حُفظ عنه صادر عن Kazma لم يعد يعمل. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.not_postgres": {"en": "Does not apply: Kazma's database is not Postgres.", "ar": "لا ينطبق: قاعدة بيانات Kazma ليست Postgres."},
+    "settings.people_pre_why.unbound_answers": {"en": "Some of Kazma's own code still answers when no space is bound. It closes with a Kazma update, not a setting.", "ar": "ما زال بعض شيفرة Kazma نفسها يجيب حين لا تكون أي مساحة مربوطة. يُغلق هذا بتحديث لـ Kazma، لا بإعداد."},
+    "settings.people_pre_why.unbound_fallbacks": {"en": "Places in Kazma's own code still fall back to the owner's space when no space is named. It closes with a Kazma update, not a setting.", "ar": "ما زالت مواضع في شيفرة Kazma نفسها ترجع إلى مساحة المالك حين لا تُسمّى أي مساحة. يُغلق هذا بتحديث لـ Kazma، لا بإعداد."},
+    "settings.people_pre_why.vault_disagree": {"en": "Some secrets are held in copies that disagree. kazma spaces migrate gives each one value.", "ar": "بعض الأسرار محفوظة في نسخ لا تتطابق. يعطي «kazma spaces migrate» كلًّا منها قيمة واحدة."},
+    "settings.people_pre_why.not_built": {"en": "It is not built in this version of Kazma: it comes with a Kazma update.", "ar": "ليس مبنيًّا في هذا الإصدار من Kazma: يأتي مع تحديث لـ Kazma."},
+    "settings.people_pre_why.not_held": {"en": "It is built but does not hold yet: see its own setting.", "ar": "هو مبنيّ لكنه لا يتحقق بعد: راجع إعداده الخاص."},
+    "settings.people_pre_why.plain_copy": {"en": "A plain copy of the backup is set to leave the machine. In Settings, Backup, use restic's encrypted copy and turn the plain copy off.", "ar": "نسخة غير مشفّرة من النسخة الاحتياطية مضبوطة لتغادر الجهاز. في الإعدادات، النسخ الاحتياطي، استخدم نسخة restic المشفّرة وأطفئ النسخة غير المشفّرة."},
+    "settings.people_pre_why.no_owner_token": {"en": "The deploy check has no owner API token: it signs in with the shared secret. kazma spaces migrate makes the token.", "ar": "ليس لفحص النشر رمز API خاص بالمالك: يسجّل الدخول بالسر المشترك. يُنشئ «kazma spaces migrate» الرمز."},
+    "settings.people_pre_why.owner_token_unknown": {"en": "The deploy check's token is not one of this install's admin API tokens. kazma spaces migrate makes a new one.", "ar": "رمز فحص النشر ليس من رموز API الإدارية لهذا التثبيت. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},
+    "settings.people_pre_why.owner_token_expired": {"en": "The deploy check's owner API token has expired. kazma spaces migrate makes a new one.", "ar": "انتهت صلاحية رمز API الخاص بالمالك لفحص النشر. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},
+    "settings.people_pre_why.space_keys_missing": {"en": "Some spaces have no key, or their secrets are still under the install's key. kazma spaces migrate makes the keys and seals those secrets.", "ar": "بعض المساحات بلا مفتاح، أو أن أسرارها ما زالت تحت مفتاح التثبيت. يُنشئ «kazma spaces migrate» المفاتيح ويختم تلك الأسرار."},
+    "settings.people_pre_why.space_key_lost": {"en": "Some secrets name a key that is lost, and cannot be recovered here. Restore the vault from a backup that holds the key.", "ar": "بعض الأسرار تشير إلى مفتاح مفقود ولا يمكن استعادتها هنا. استعد الخزنة من نسخة احتياطية تحوي المفتاح."},
+    "settings.people_pre_why.earlier_accounts": {"en": "Accounts from the older multi-user mode are still here. Remove those users in Settings, or wait for the Kazma update that moves them.", "ar": "ما زالت هنا حسابات من وضع تعدّد المستخدمين القديم. احذف أولئك المستخدمين من الإعدادات، أو انتظر تحديث Kazma الذي ينقلها."},
+    "settings.people_pre_why.unchecked": {"en": "It could not be checked: kazma.log says why. Check again once that is fixed.", "ar": "تعذّر فحصه: يبيّن «kazma.log» السبب. افحصه مجددًا بعد إصلاح ذلك."},
+    "settings.people_pre_why.switch_unread": {"en": "KAZMA_PG_ROW_SECURITY is not set, and whether Spaces is on with people in it could not be read when Kazma started. Kazma reads it again within 15 minutes once its settings database answers; if people are in Spaces, put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، وتعذّرت عند بدء Kazma قراءة هل المساحات مشغّلة وفيها أشخاص. يعيد Kazma قراءته خلال 15 دقيقة حين تجيب قاعدة بيانات إعداداته؛ وإن كان في المساحات أشخاص فأعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
     "settings.people_err.bad_name": {"en": "A name is 1 to 64 characters.", "ar": "الاسم من حرف واحد إلى 64 حرفًا."},
     "settings.people_err.weak_password": {"en": "A password is at least 8 characters.", "ar": "كلمة المرور 8 أحرف على الأقل."},
     "settings.people_err.name_taken": {"en": "Someone already has that name.", "ar": "هذا الاسم مستخدم لشخص آخر."},
@@ -3383,6 +3583,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_add_person": {"en": "Add a person", "ar": "إضافة شخص"},
     "settings.space_choose_person": {"en": "Choose a person", "ar": "اختر شخصًا"},
     "settings.space_add": {"en": "Add", "ar": "إضافة"},
+    "settings.space_add_gender": {"en": "Gender", "ar": "الجنس"},
+    "settings.space_gender_hint": {
+        "en": "Arabic writes \"she says\" and \"you say\" alike. Kazma reads such a word after this person's name by this.",
+        "ar": "العربية تكتب «هي تقول» و«أنت تقول» بنفس الكلمة. يقرأ Kazma هذه الكلمة بعد اسم هذا الشخص بحسب هذا الاختيار.",
+    },
+    "settings.space_gender_unsaid": {"en": "Not said", "ar": "غير محدد"},
+    "settings.people_gender_title": {"en": "Gender", "ar": "الجنس"},
+    "settings.people_gender_of": {"en": "Gender of {name}", "ar": "جنس {name}"},
+    "settings.people_gender_saved": {"en": "Gender saved.", "ar": "حُفظ الجنس."},
+    "settings.space_gender_f": {"en": "Woman", "ar": "امرأة"},
+    "settings.space_gender_m": {"en": "Man", "ar": "رجل"},
     "settings.space_added": {
         "en": "{name} was added. They are told at their next page load.",
         "ar": "أُضيف {name}. سيُبلَّغ عند تحميل صفحته التالية.",
@@ -5407,8 +5618,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Open APIs & Services, then Credentials. Choose Create credentials, then API key. Under API restrictions, choose Agent Platform API.",
     },
     "settings.hub.vertex_guide_4": {
-        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global.",
-        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global.",
+        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global. نماذج 3.x لا تجيب إلا في global: وفي منطقة واحدة مثل us-central1 يعرض كاظمه نماذج 2.5 وحدها.",
+        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global. The 3.x models answer only at global: in one region, such as us-central1, Kazma lists only the 2.5 models.",
     },
     "settings.hub.vertex_guide_header": {
         "ar": "يرسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",

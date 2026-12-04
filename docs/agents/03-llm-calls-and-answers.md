@@ -181,3 +181,40 @@ code before styles, links and images. Gate: `tests/js/test_markdown_render.js`.
   `tests/test_content_refusal_failover.py` (every function of a client that
   raises `LLMError` where it reads a status code in any spelling,
   `is_error`, an HTTP or boto error class, asks `content_refusal`).
+- **Background calls are bounded by their work, not by a person's 60 s**
+  (2026-12-02, the recall fixes plan's B1, `kazma_core/call_bounds.py`).
+  Every client bounded every call at `LLMConfig.timeout` (60 s), httpx's
+  read bound. Memory's own calls are not streamed, so on a thinking model it
+  covered all of the thinking: W9 lost 250 of MemoryAgentBench's 1,461
+  chunks' deep passes, GroupMemBench crawled on 2,814 timeouts. One table,
+  `call_bounds.BOUNDS`, gives each `work` its bound and reasoning level:
+  `deep_pass`, `summaries`, `lessons` and `backfill` get `BACKGROUND_S`
+  (300 s: 16,384 tokens at 55 a second); a call a person waits on, and every
+  call made outside a bound, keeps the client's own 60 s (a turn's stream,
+  the intent refiner's 4 s). `llm_ledger.ledgered_chat` opens the bound from
+  its `work` (an unknown `work` is refused before the call, `UnknownWork`);
+  the bound travels in the call's context, so a failover chain, a reply
+  cache or an own-key twin carries it unknowing. Every client style applies
+  it per request: the four httpx styles build their `AsyncClient` with
+  `event_hooks={"request": [call_bounds.bound_request]}`, Bedrock builds a
+  boto3 client per bound (`read_timeout`). Never past `CEILING_S` (600 s)
+  without the main session's word; a call that comes within 20 % of its
+  bound is a stuck call to diagnose, not a reason to raise it. **The level
+  (B1b)**: `default` sends nothing (the model's own thinking); another level
+  reaches `_chat_payload` through `call_bounds.call_reasoning` and the
+  endpoint's switch: DeepSeek's `thinking`/`reasoning_effort`, Qwen's
+  `enable_thinking`, and Google's compatible endpoints (`_is_google_api`,
+  `_google_thinking`, measured on Agent Platform 2026-12-02: `reasoning_effort`
+  low/high/max; `off` is `extra_body.google.thinking_config.thinking_budget`
+  0, which gemini-3.8-flash takes as its lowest level; `none` is refused).
+  A style with no switch says so (`reasoning_switch = False`: Anthropic,
+  Azure, Bedrock). Turns are unchanged: `can_turn_off_reasoning` still says
+  False for Google, so `resilient_chat` passes no level there. Gate:
+  `tests/test_background_call_bounds.py` (the deep pass in English and
+  Arabic against a provider that takes 90 s, today's unbounded call as the
+  control; a turn's stream keeps 60 s; every `ledgered_chat(` names a bounded
+  work, a planted unknown work as the control; every style of
+  `provider_adapters.ADAPTER_STYLES` bounds its request, an unhooked style as
+  the control; every style carries the level or says it has none, a style
+  that drops it unsaid as the control; a deep pass inside its bound is
+  cancelled at once).

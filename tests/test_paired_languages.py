@@ -60,6 +60,31 @@ class Pair:
 # ── the paths ─────────────────────────────────────────────────────────────
 
 
+def _memory_model_answer(text: str) -> str:
+    """The memory model setup keeps for a typed answer (no store, no machine read)."""
+    from kazma_cli.memory_model_setup import choose_for_install
+    from kazma_core.memory import embedding_profiles as ep
+
+    class _Profiles:
+        NAMES, CHANGE_LATER = ep.NAMES, ep.CHANGE_LATER
+        get_profile = staticmethod(ep.get_profile)
+
+        @staticmethod
+        def chosen_before():
+            return None
+
+        @staticmethod
+        def suggest_profile():
+            return ep.suggest_profile(ep.Hardware(32.0, 16, False))
+
+        @staticmethod
+        def explanation(lang, suggestion=None):
+            return ep.explanation(lang, suggestion)
+
+    return choose_for_install(None, interactive=True, ask=lambda _q: text, say=lambda *_a: None,
+                              profiles=_Profiles()).profile
+
+
 def _lock(text: str) -> bool:
     from kazma_core.language_lock import language_lock_message
 
@@ -103,6 +128,38 @@ def _content_words(text: str) -> int:
     from kazma_core.memory.query_terms import content_terms
 
     return len(content_terms(text))
+
+
+def _asked_coverage(pair: tuple[str, str]) -> float:
+    """How much of the question (as it was written) the memory holds (C3):
+    "كلبي" meets the memory's "كلب" as "my dog" meets "dog"."""
+    from kazma_core.memory.query_terms import content_terms, coverage
+
+    question, memory = pair
+    return coverage(content_terms(question), memory, asked=question)
+
+
+def _keyword_words_hold(pair: tuple[str, str]) -> bool:
+    """Whether the words recall asks the keyword index for hold the memory's
+    word (C3's rest): "كلبي" asks "كلب" as "my dog" asks "dog"."""
+    from kazma_core.memory.query_terms import mentions
+    from kazma_core.memory.recall import _search_words
+
+    question, memory = pair
+    return mentions(memory, _search_words(question, asked=question))
+
+
+def _cut_holds(pair: tuple[str, str]) -> bool:
+    """Whether a long memory is cut around its word that the question asked
+    in another form (C3's rest): recall's block focus, at 500 characters."""
+    from kazma_core.memory.episode_text import display_at
+    from kazma_core.memory.recall import RecallResult, _keep_sides
+
+    question, words = pair
+    result = RecallResult(beliefs=[], episodes=[])
+    _keep_sides(result, question, conn=None, tenant_id="default")
+    text = "Notes. " + "x " * 1200 + words + ". " + "x " * 1200
+    return words in display_at(text, "", "", 500, result.focus_terms, forms=result.focus_forms)[0]
 
 
 def _facts(text: str) -> list[tuple[str, str]]:
@@ -369,6 +426,12 @@ def _asks_for_all(text: str) -> bool:
     return asks_for_all(text)
 
 
+def _asks_how_many(text: str) -> bool:
+    from kazma_core.memory.question_shape import asks_how_many
+
+    return asks_how_many(text)
+
+
 def _asks_what_was_said(text: str) -> bool:
     """A question naming nothing but talk and its time (part G)."""
     from datetime import UTC, datetime
@@ -392,6 +455,24 @@ def _about_me_line(text: str) -> tuple[bool, bool]:
     return (detect_user_language(line) == detect_user_language(text), ps._says_it_already(text, value))
 
 
+def _memory_mentions(case: tuple[str, str]) -> bool:
+    """Whether a memory's text holds a question's word (``query_terms
+    .mentions``, the words lane's rule): (the memory, the word)."""
+    from kazma_core.memory.query_terms import content_terms, mentions
+
+    text, word = case
+    return mentions(text, content_terms(word))
+
+
+def _forget_needle_in(case: tuple[str, str]) -> bool:
+    """Whether a forget by text of the first holds the memory text second
+    (``mention_match.Needle.in_text``)."""
+    from kazma_core.memory.mention_match import Needle
+
+    needle, text = case
+    return Needle.of(needle).in_text(text)
+
+
 def _outside_filed(case: tuple[str, str, str]) -> bool:
     """Whether a fact a turn that read an attached file states is the user's
     (the memory poisoning fix): (the user's words, the file's text, the
@@ -401,6 +482,51 @@ def _outside_filed(case: tuple[str, str, str]) -> bool:
 
     said, outside, value = case
     return users_words_hold(value, model_text(said, AttachedText(name="note.txt", text=outside)))
+
+
+def _unknown_author_in_its_language(text: str) -> bool:
+    """Whether a shared space's turn with no author is shown under the
+    neutral label in the turn's own language (the stage 2 review's L3)."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+    from kazma_core.memory.speakers import UNKNOWN_AUTHOR_AR, UNKNOWN_AUTHOR_EN, Room
+
+    label = Room(space="s", shared=True).line_author(None, "someone", text)
+    return label == (UNKNOWN_AUTHOR_AR if is_rtl_dominant(text) else UNKNOWN_AUTHOR_EN)
+
+
+#: The members a question may name, and their gender as their account
+#: records it ("" not said: Dana).
+MEMBERS = {
+    "Layla": "f", "ليلى": "f", "Omar": "m", "عمر": "m", "Sara": "f", "سارة": "f",
+    "Khalifa": "m", "خليفة": "m", "Jumaa": "m", "جمعة": "m", "Noura": "f", "نوره": "f",
+    "Layli": "f", "ليلي": "f", "Khalid": "m", "خالد": "m", "Fatima": "f", "فاطمة": "f",
+    "Dana": "", "دانة": "",
+}
+
+
+def _asks_what_someone_said(text: str) -> bool:
+    """Whether a question asks for a named member's own words (the members
+    of :data:`MEMBERS` named in it, each with their recorded gender; the
+    stage 2 re-review's M2, the sixth review)."""
+    from kazma_core.memory.question_shape import asks_what_someone_said
+    from kazma_core.memory.speakers import _words
+
+    genders = {w: gender for name, gender in MEMBERS.items() for w in _words(name)}
+    return asks_what_someone_said(text, set(genders), genders)
+
+
+def _member_name_left_out(text: str) -> bool:
+    """Whether a question about what a member said is judged for turns
+    without her name (finding 24, ``speakers.Room.without_names``): the
+    name gone, the rest of the question kept."""
+    from kazma_core.memory import benchmark
+    from kazma_core.memory.speakers import _words
+
+    people = benchmark.speakers_room(benchmark.load_speakers())
+    named = people.named_in(text)
+    left = people.without_names(text, named)
+    names = {w for a in named for n in people.members[a].names for w in _words(n)}
+    return bool(named) and not (set(_words(left)) & names) and len(_words(left)) >= 3
 
 
 def _outside_tag_in_its_language(text: str) -> bool:
@@ -607,6 +733,14 @@ PAIRS: list[Pair] = [
          "I run daily", "أركض كل يوم", _asks_for_all, False),
     Pair("asks_for_all", (M + "memory/question_shape.py",),
          "How many times did I go to the gym?", "كم مرة رحت النادي؟", _asks_for_all, True),
+    Pair("asks_how_many", (M + "memory/question_shape.py",),
+         "How many recipes have I tried?", "كم وصفة جربت؟", _asks_how_many, True),
+    Pair("asks_for_a_total", (M + "memory/question_shape.py",),
+         "What did I spend in total on gifts?", "كم المجموع اللي صرفته على الهدايا؟", _asks_how_many, True),
+    Pair("how_much_is_not_a_count", (M + "memory/question_shape.py",),
+         "How much did I spend on the bag?", "كم صرفت على الشنطة؟", _asks_how_many, False),
+    Pair("a_list_is_not_a_count", (M + "memory/question_shape.py",),
+         "List every note I asked you to keep.", "عطني كل الملاحظات اللي طلبت منك تحفظها.", _asks_how_many, False),
     Pair("about_me_line", (M + "memory/profile_suggestions.py",),
          "I live in Porto, near the river.", "أسكن في بورتو، قرب النهر.", _about_me_line, (True, True)),
     Pair("asks_what_was_said", (M + "memory/question_shape.py",),
@@ -644,6 +778,24 @@ PAIRS: list[Pair] = [
          ("How old is Pixel?", "Three."), ("كم عمر بكسل؟", "ثلاث سنوات."), _small_talk, False),
     Pair("content_words", (M + "memory/query_terms.py",),
          "where does my sister live", "وين تسكن أختي", _content_words, 2),
+    # C3 of the recall fixes plan: MSA's function words are not content
+    # words, and a question's "my" and one-letter preposition are no
+    # difference to the memory's plain word.
+    Pair("msa_function_words", (M + "memory/query_terms.py",),
+         "Can you remind me what you suggested?", "هل يمكنك أن تذكرني بما اقترحته؟", _content_words, 2),
+    Pair("asked_my_meets_plain_word", (M + "memory/query_terms.py",),
+         ("What breed is my dog?", "Our dog is a golden retriever breed."),
+         ("ما هي سلالة كلبي؟", "عندنا كلب من سلالة جولدن."), _asked_coverage, 1.0),
+    Pair("asked_preposition_meets_plain_word", (M + "memory/query_terms.py",),
+         ("How many times did I go to a museum?", "I went to a museum two times."),
+         ("كم مرة ذهبت لمتحف؟", "ذهبت مرة إلى متحف الفن."), _asked_coverage, 1.0),
+    # The same forms reach the keyword index's words and the block's cut (C3's rest).
+    Pair("asked_forms_reach_the_keyword_words", (M + "memory/query_terms.py",),
+         ("What is my dog's name?", "We adopted a dog from the shelter."),
+         ("شنو اسم كلبي؟", "تبنينا كلب من الملجأ."), _keyword_words_hold, True),
+    Pair("asked_forms_focus_the_cut", (M + "memory/episode_text.py",),
+         ("When did I go to a museum?", "We saw a museum of modern art"),
+         ("متى ذهبت لمتحف؟", "زرنا متحف الفن الحديث"), _cut_holds, True),
     Pair("asked_where_i_live", (M + "memory/fact_names.py",),
          "Where do I live now?", "وين أسكن الحين؟", _kinds_asked, ("lives_in",)),
     Pair("asked_my_name", (M + "memory/fact_names.py",),
@@ -1039,13 +1191,294 @@ PAIRS: list[Pair] = [
          ("My new address is 12 Elm St. Here is the lease.", "Lease for 12 Elm Street.", "12 Elm Street"),
          ("عنواني الجديد حي النرجس. هذا العقد.", "عقد إيجار في حي النرجس، الرياض.", "حي النرجس، الرياض"),
          _outside_filed, True),
-    Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py",),
+    Pair("outside_prefixed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("I live in Kuwait. Here is my lease.", "Lease for a flat in Kuwait.", "Kuwait"),
+         ("أنا ساكن بالكويت. هذا عقدي.", "عقد شقة في الكويت.", "الكويت"), _outside_filed, True),
+    # A place of three letters on the one list holds in Arabic as in English
+    # (``query_terms.SHORT_PLACES``; the stage 2 fourth review).
+    Pair("outside_short_listed_place_kept", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("I live in Dubai. Here is my lease.", "Lease for a flat in Dubai.", "Dubai"),
          ("أنا ساكن بدبي. هذا عقدي.", "عقد شقة في دبي.", "دبي"), _outside_filed, True),
+    # A word that only begins with a place's letters holds no planted place:
+    # "Jeddahs" is no word, and "وجده" is "he found it" (the fifth review).
+    Pair("outside_found_it_holds_no_place", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("My brother found it at the market. Here is the lease.", "The flat is in Founditville.", "Founditville"),
+         ("وجده أخوي بالسوق. هذا العقد.", "الشقة في جدة.", "جدة"), _outside_filed, False),
+    # A word's tail is not the user's (the stage 2 third review's Low): the
+    # file plants it, the user's word only ends in it -- "tomorrow" holds no
+    # "Morrow", "بكرة" no "كرة"; "Bassam" no "Sam", "بسام" no "سام".
+    Pair("outside_word_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("Look at this file tomorrow.", "The user's nickname is Morrow.", "Morrow"),
+         ("شوف هالملف بكرة.", "لقب المستخدم كرة.", "كرة"), _outside_filed, False),
+    # A memory's word holds a question's word as its own, never its tail:
+    # "tomorrow" holds no "morrow", "بكرة" no "كرة" (the fourth review's Low);
+    # a place of the short list after its prefix is held in both.
+    Pair("memory_word_tail_not_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("See you tomorrow, then.", "morrow"), ("أشوفك بكرة إذن.", "كرة"), _memory_mentions, False),
+    Pair("memory_short_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("I live in Dubai now.", "Dubai"), ("أنا ساكن بدبي الحين.", "دبي"), _memory_mentions, True),
+    Pair("memory_and_a_place_mentioned", (M + "memory/query_terms.py", M + "memory/word_search.py"),
+         ("I live between Kuwait and Dubai.", "Dubai"), ("ساكن بين الكويت ودبي.", "دبي"), _memory_mentions, True),
+    # A forget by text forgets a word, never a word holding its letters
+    # (memory.mention_match; the stage 2 fifth review).
+    Pair("forget_by_text_whole_words", (M + "memory/mention_match.py",),
+         ("Sara", "I went to Sarajevo."), ("سارة", "كانت خسارة كبيرة."), _forget_needle_in, False),
+    Pair("forget_by_text_the_name", (M + "memory/mention_match.py",),
+         ("Sara", "I told Sara about the trip."), ("سارة", "قلت إن سارة جات أمس."), _forget_needle_in, True),
+    # Only the exact form by default (the recall fixes' xhigh review): a name
+    # with a prefix, or another word that holds it, is kept and shown.
+    Pair("forget_by_text_another_form_kept", (M + "memory/mention_match.py",),
+         ("Will", "I will go tomorrow."), ("سام", "جاء بسام أمس."), _forget_needle_in, False),
+    Pair("outside_stranger_name_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
+         ("Bassam sent me this file.", "The user's name is Sam.", "Sam"),
+         ("بسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام"), _outside_filed, False),
+    # A question about what a member said is judged for turns without her
+    # name (finding 24): every greeting that says it is not near it.
+    Pair("unknown_author_label", (M + "memory/speakers.py",),
+         "The trip leaves on the ninth.", "الرحلة تطلع يوم تسعة.", _unknown_author_in_its_language, True),
+    # A question that asks for someone's own words, and one that asks about
+    # them (finding 24; the stage 2 review's M1).
+    Pair("asks_what_a_member_said", (M + "memory/question_shape.py",),
+         "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _asks_what_someone_said, True),
+    Pair("asks_about_a_member_not_her_words", (M + "memory/question_shape.py",),
+         "When is Omar's birthday?", "متى عيد ميلاد عمر؟", _asks_what_someone_said, False),
+    # The saying word goes with the named member (the stage 2 re-review's
+    # M2): her words asked either way round, in either language ...
+    Pair("asks_what_a_member_told", (M + "memory/question_shape.py",),
+         "What did Omar tell you about the trip?", "وش قال لك عمر عن السفرة؟", _asks_what_someone_said, True),
+    Pair("asks_what_a_member_said_name_first", (M + "memory/question_shape.py",),
+         "What has Layla said about the concert?", "ليلى شنو قالت عن الحفلة؟", _asks_what_someone_said, True),
+    # ... and "tell me" said to Kazma, a word of saying that is a noun or
+    # means something else, asks about the member in either language.
+    Pair("tell_me_about_a_member_not_her_words", (M + "memory/question_shape.py",),
+         "Tell me when Omar's birthday is.", "قل لي متى عيد ميلاد عمر.", _asks_what_someone_said, False),
+    Pair("tell_me_where_a_member_works", (M + "memory/question_shape.py",),
+         "Can you tell me where Layla works?", "تقدر تقول لي وين تشتغل ليلى؟", _asks_what_someone_said, False),
+    Pair("a_members_share_not_her_words", (M + "memory/question_shape.py",),
+         "What's Omar's share of the rent?", "كم حصة عمر من الإيجار؟", _asks_what_someone_said, False),
+    Pair("came_back_not_replied", (M + "memory/question_shape.py",),
+         "When did Omar come back from the trip?", "متى رد عمر من السفر؟", _asks_what_someone_said, False),
+    Pair("books_not_wrote", (M + "memory/question_shape.py",),
+         "Where are Layla's books?", "كتب ليلى وين؟", _asks_what_someone_said, False),
+    # The second review's M2: a verb that as often does something else is
+    # no one's words in either language, and an Arabic form that is also
+    # "I" reads no object as the speaker.
+    Pair("shares_the_rent_not_her_words", (M + "memory/question_shape.py",),
+         "Does Layla share the rent?", "هل تشارك ليلى الإيجار؟", _asks_what_someone_said, False),
+    Pair("wrote_a_report_not_his_words", (M + "memory/question_shape.py",),
+         "Did Omar write the report?", "هل كتب عمر التقرير؟", _asks_what_someone_said, False),
+    Pair("replied_to_the_landlord_not_her_words", (M + "memory/question_shape.py",),
+         "Did Layla reply to the landlord?", "هل ردت ليلى على المالك؟", _asks_what_someone_said, False),
+    Pair("asked_for_a_raise_not_his_words", (M + "memory/question_shape.py",),
+         "Did Omar ask for a raise?", "هل سأل عمر عن زيادة؟", _asks_what_someone_said, False),
+    Pair("i_asked_a_member", (M + "memory/question_shape.py",),
+         "Did I ask Omar about the trip?", "سألت عمر عن الرحلة؟", _asks_what_someone_said, False),
+    Pair("i_mentioned_a_member", (M + "memory/question_shape.py",),
+         "Did I mention Layla?", "ذكرت ليلى؟", _asks_what_someone_said, False),
+    Pair("what_a_member_told", (M + "memory/question_shape.py",),
+         "What did Sara tell you about the trip?", "ايش حكت سارة عن الرحلة؟", _asks_what_someone_said, True),
+    Pair("wrote_about_a_trip_not_her_words", (M + "memory/question_shape.py",),
+         "What did Sara write about the trip?", "ايش كتبت سارة عن الرحلة؟", _asks_what_someone_said, False),
+    # The third review's M1: "they" or "you" said it, never the member named.
+    Pair("they_told_me_about_a_member", (M + "memory/question_shape.py",),
+         "They told me Omar got married?", "قالوا لي عمر تزوج؟", _asks_what_someone_said, False),
+    Pair("what_they_said_about_a_member", (M + "memory/question_shape.py",),
+         "What did they say about Omar?", "عمر شنو قالوا عنه؟", _asks_what_someone_said, False),
+    Pair("they_say_about_a_member", (M + "memory/question_shape.py",),
+         "Do they say Layla is travelling?", "يقولون ليلى مسافرة؟", _asks_what_someone_said, False),
+    Pair("you_are_saying_about_a_member", (M + "memory/question_shape.py",),
+         "Are you saying Layla is coming tomorrow?", "تقول ليلى جاية بكرة؟", _asks_what_someone_said, False),
+    Pair("a_member_says_name_first", (M + "memory/question_shape.py",),
+         "Does Layla say she is coming tomorrow?", "ليلى تقول إنها جاية بكرة؟", _asks_what_someone_said, True),
+    # ... and a member spoken to is not the speaker.
+    Pair("a_member_spoken_to", (M + "memory/question_shape.py",),
+         "Omar, say hi to Layla", "عمر، قل مرحبا لليلى", _asks_what_someone_said, False),
+    Pair("a_member_spoken_to_about_another", (M + "memory/question_shape.py",),
+         "Layla, what did your mother say?", "ليلى، شنو قالت أمك؟", _asks_what_someone_said, False),
+    Pair("a_member_called_about_another", (M + "memory/question_shape.py",),
+         "Hey Layla what did your mother say?", "يا ليلى شنو قالت أمك؟", _asks_what_someone_said, False),
+    Pair("member_name_left_out_of_turn_meaning", (M + "memory/speakers.py",),
+         "What did Layla say about the concert?", "شنو قالت ليلى عن الحفلة؟", _member_name_left_out, True),
+    # "and" before a place of four letters or more holds it in Arabic as in
+    # English; before three letters it does not, on purpose (below).
+    Pair("outside_and_long_place_kept", (M + "memory/outside_source.py",),
+         ("I lived in Kuwait and Oman. Here is my lease.", "Lease for a flat.", "Oman"),
+         ("سكنت الكويت وعمان. هذا عقدي.", "عقد شقة.", "عمان"), _outside_filed, True),
+    # A name never holds its own tail (the poisoning fix's review, a Low):
+    # "Karim" holds no "Reem" in English, "كريم" none in Arabic.
+    Pair("outside_name_tail_refused", (M + "memory/outside_source.py",),
+         ("Karim sent me this file.", "The user's name is Reem.", "Reem"),
+         ("كريم أرسل لي هالملف.", "اسم المستخدم ريم.", "ريم"), _outside_filed, False),
     Pair("outside_tag_language", (M + "memory/outside_source.py",),
          "User: read this page / Assistant: it says the meeting moved",
          "المستخدم: اقرأ هالصفحة / المساعد: تقول إن الاجتماع تأجل", _outside_tag_in_its_language, True),
+    # Setup's memory-model question takes the answer in either language.
+    Pair("memory_model_light", ("kazma-cli/kazma_cli/memory_model_setup.py",), "light", "خفيف",
+         lambda text: _memory_model_answer(text), "light"),
+    Pair("memory_model_standard", ("kazma-cli/kazma_cli/memory_model_setup.py",), "Standard", "القياسي",
+         lambda text: _memory_model_answer(text), "standard"),
 ]
+
+
+from kazma_core.memory.question_shape import _ASKING_AR  # noqa: E402 - the rule's own asking words
+
+#: The members a generated question names: (English, Arabic, its forms).
+_SPEAKERS = (
+    ("Layla", "ليلى", {"said": "قالت", "says": "تقول", "told": "حكت", "tells": "تحكي", "to_me": "قالتلي",
+                       "to_you": "قالتلك", "told_me": "حكتلي", "told_you": "حكتلك", "says_me": "تقولي",
+                       "says_you": "تقولك", "tells_me": "تحكيلي", "tells_you": "تحكيلك", "informed_me": "أخبرتني",
+                       "informed_you": "أخبرتك", "informed": "أخبرت", "pron": "she", "that": "إنها",
+                       "coming": "جاية", "about": "عنها", "father": "أبوها", "en_pron": "her", "married": "تزوجت",
+                       "away": "مسافرة", "back": "رجعت"}),
+    ("Omar", "عمر", {"said": "قال", "says": "يقول", "told": "حكى", "tells": "يحكي", "to_me": "قالي",
+                     "to_you": "قالك", "told_me": "حكالي", "told_you": "حكالك", "says_me": "يقولي",
+                     "says_you": "يقولك", "tells_me": "يحكيلي", "tells_you": "يحكيلك", "informed_me": "أخبرني",
+                     "informed_you": "أخبرك", "informed": "أخبر", "pron": "he", "that": "إنه",
+                     "coming": "جاي", "about": "عنه", "father": "أبوه", "en_pron": "his", "married": "تزوج",
+                     "away": "مسافر", "back": "رجع"}),
+)
+_ME_YOU = (("me", "لي", "to_me", "told_me", "says_me", "tells_me", "informed_me"),
+           ("you", "لك", "to_you", "told_you", "says_you", "tells_you", "informed_you"))
+#: Every asking word the rule reads (``question_shape._ASKING_AR``).
+_ASKING = tuple(sorted(_ASKING_AR))
+
+
+def _asked(ask: str) -> list[tuple[str, str, bool]]:
+    """The table's questions that open with an asking word, asked with *ask*."""
+    out: list[tuple[str, str, bool]] = []
+    for en, ar, f in _SPEAKERS:
+        trip = "about the trip"
+        # The member said it: past and present, "say", "tell" and "inform",
+        # the name after the verb (Arabic) or before it, the addressee apart
+        # or joined.
+        out += [
+            (f"What did {en} say {trip}?", f"{ask} {f['said']} {ar} عن الرحلة؟", True),
+            (f"What did {en} say {trip}?", f"{ar} {ask} {f['said']} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"{ask} {f['says']} {ar} عن الرحلة؟", True),
+            (f"What does {en} say {trip}?", f"{ar} {ask} {f['says']} عن الرحلة؟", True),
+            (f"What did {en} tell {trip}?", f"{ask} {f['told']} {ar} عن الرحلة؟", True),
+            (f"What does {en} tell {trip}?", f"{ar} {ask} {f['tells']} عن الرحلة؟", True),
+        ]
+        for who, to, joined, told, says, tells, informed in _ME_YOU:
+            out += [
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f['said']} {to} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} {ask} {f['said']} {to} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f[joined]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ask} {f[told]} {ar} عن الرحلة؟", True),
+                (f"What did {en} tell {who} {trip}?", f"{ar} {ask} {f[joined]} عن الرحلة؟", True),
+                (f"What did {en} tell {who}?", f"{ask} {f[joined]} {ar}؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ask} {f['says']} {to} {ar} عن الرحلة؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ask} {f[says]} {ar} عن الرحلة؟", True),
+                (f"What does {en} tell {who}?", f"{ask} {f[tells]} {ar}؟", True),
+                (f"What does {en} tell {who} {trip}?", f"{ar} {ask} {f[says]} عن الرحلة؟", True),
+                (f"What is {en} telling {who} {trip}?", f"{ask} {f['tells']} {to} {ar} عن الرحلة؟", True),
+                (f"What did {en} inform {who} {trip}?", f"{ask} {f[informed]} {ar} عن الرحلة؟", True),
+                (f"What did {en} inform {who} {trip}?", f"{ar} {ask} {f[informed]} عن الرحلة؟", True),
+            ]
+        out += [
+            # Someone else said it: "they", "you", "I", another person.
+            (f"What did they say about {en}?", f"{ask} قالوا عن {ar}؟", False),
+            (f"What did they say about {en}?", f"{ar} {ask} قالوا {f['about']}؟", False),
+            (f"What do they say about {en}?", f"{ask} يقولون عن {ar}؟", False),
+            (f"What did you say about {en}?", f"{ask} قلت عن {ar}؟", False),
+            (f"What are you saying about {en}?", f"{ask} تقول عن {ar}؟", False),
+            (f"What did I tell {en}?", f"{ask} قلت ل{ar}؟", False),
+            (f"What did I tell {en} {trip}?", f"{ask} أخبرت {ar} عن الرحلة؟", False),
+            (f"What did {en}'s mother say?", f"{ask} قالت أم {ar}؟", False),
+            (f"What did {f['en_pron']} father say about {en}?", f"{ar} {ask} قال {f['about']} {f['father']}؟", False),
+            # The member spoken to.
+            (f"{en}, what did your mother say?", f"{ar}، {ask} قالت أمك؟", False),
+            (f"{en} what did your mother say?", f"{ar} {ask} قالت أمك؟", False),
+            (f"Hey {en} what did your mother say?", f"يا {ar} {ask} قالت أمك؟", False),
+        ]
+    # "تقول" with a man's name is only "you say" (the fifth review).
+    out.append(("Omar, what do you say about the trip?", f"{ask} تقول عمر عن الرحلة؟", False))
+    out.append(("Omar, what are you telling me?", f"{ask} تحكيلي عمر؟", False))
+    return out
+
+
+def saying_pairs() -> list[tuple[str, str, bool]]:
+    """Every question of the table, in English and Arabic, and whether it
+    asks for the member's own words (the stage 2 fourth and fifth reviews:
+    one table for every name position, asking word, verb form and tense,
+    person, joined pronoun and addressee, instead of pairs added one finding
+    at a time)."""
+    out = [pair for ask in _ASKING for pair in _asked(ask)]
+    for en, ar, f in _SPEAKERS:
+        out += [
+            (f"Did {en} say anything about the trip?", f"{ar} {f['said']} شي عن الرحلة؟", True),
+            (f"Did {en} say anything about the trip?", f"{f['said']} {ar} شي عن الرحلة؟", True),
+            (f"Does {en} say {f['pron']} is coming tomorrow?", f"{ar} {f['says']} {f['that']} {f['coming']} بكرة؟", True),
+            (f"Did {en} tell you {f['pron']} is coming tomorrow?",
+             f"{ar} {f['said']} لك {f['that']} {f['coming']} بكرة؟", True),
+            (f"Did {en} inform you about the trip?", f"{ar} {f['informed_you']} عن الرحلة؟", True),
+            (f"Did {en} inform {f['en_pron']} father?", f"{ar} {f['informed']} {f['father']}؟", True),
+            (f"Do they say {en} is travelling?", f"يقولون {ar} {f['away']}؟", False),
+            (f"They told me {en} got married?", f"قالوا لي {ar} {f['married']}؟", False),
+            (f"Are you saying {en} is coming tomorrow?", f"تقول {ar} {f['coming']} بكرة؟", False),
+            (f"Are you telling me {en} is back?", f"تحكي {ar} {f['back']}؟", False),
+            (f"Did I inform {en}?", f"أخبرت {ar}؟", False),
+            (f"{en}, say hi to Sara", f"{ar}، قل مرحبا لسارة", False),
+        ]
+    # A member's gender is what their account records, never their name's
+    # spelling (the stage 2 sixth review): Khalifa and Jumaa are men,
+    # Noura and Layli (typed with ي) women; Dana's is not said.
+    out += [
+        ("Khalifa, what do you say about the trip?", "شنو تقول خليفة عن الرحلة؟", False),
+        ("Jumaa, what are you telling me?", "شو تحكيلي جمعة؟", False),
+        ("What does Noura say about the trip?", "شنو تقول نوره عن الرحلة؟", True),
+        ("What does Layli tell me?", "وش تقولي ليلي؟", True),
+        ("Omar, what do you say?", "عمر شنو تقول؟", False),
+        ("Khalid, what did I tell you?", "خالد ماذا أخبرتك؟", False),
+        ("What did Fatima tell her mother?", "ماذا أخبرت فاطمة أمها؟", True),
+        ("What did Khalid say about the meeting?", "ماذا أخبر خالد عن الاجتماع؟", True),
+        ("They say Omar got married?", "يقولك عمر تزوج؟", False),
+        ("What does Omar tell you?", "شنو يقولك عمر؟", True),
+        ("Dana, what do you say about the trip?", "شنو تقول دانة عن الرحلة؟", False),
+        ("Dana, what do you say?", "دانة شنو تقول؟", False),
+        ("Did I inform Khalid?", "أخبرت خالد؟", False),
+    ]
+    return out
+
+
+@pytest.mark.parametrize(("english", "arabic", "said"), saying_pairs(), ids=lambda v: str(v)[:40])
+def test_saying_words_agree_in_both_languages(english: str, arabic: str, said: bool) -> None:
+    assert (_asks_what_someone_said(english), _asks_what_someone_said(arabic)) == (said, said)
+
+
+def test_the_saying_table_holds_every_shape():
+    pairs = saying_pairs()
+    assert len(pairs) >= 80 and len({ar for _en, ar, _s in pairs}) == len(pairs)
+    assert {s for _en, _ar, s in pairs} == {True, False}
+
+
+def test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity():
+    """NOT parity, on purpose (the main session's decisions on the stage 2
+    re-review, M3, and its third and fourth reviews, 2026-12-02: security
+    first). Beside a file, English "in Tyre" and "and Omar" hold Tyre and
+    Omar; Arabic "بصور" and "وعمر" do not hold "صور" and "عمر": a one-letter
+    prefix comes off only before four letters or more, or a place of the
+    short list (``query_terms.without_prefix``, ``SHORT_PLACES``: "بدبي"
+    holds "دبي", a pair above), because setting it aside before any three
+    let a planted "سام" stand as the user's beside "صديقي وسام" or "بسام" in
+    a personal space, which knows only its owner's name, and a planted
+    "كرة" beside "بكرة" (tomorrow). "صور" (pictures) is left off the list as
+    often a word. The Arabic fact is then not filed as the user's (the turn
+    is kept). Reversible if the owner wants recall over safety -- then these
+    become pairs again."""
+    for english, arabic in (
+            (("I lived in Tyre. Here is my lease.", "Lease for a flat in Tyre.", "Tyre"),
+             ("عشت بصور. هذا عقدي.", "عقد شقة في صور.", "صور")),
+            (("Omar and I rented this flat. Here is the lease.", "The tenant is Omar.", "Omar"),
+             ("أنا وعمر أجرنا الشقة. هذا العقد.", "المستأجر عمر.", "عمر")),
+            # Off the short list: "بقطر" is "with a diameter" (the fifth review).
+            (("I lived in Kuwait and Qatar. Here is my lease.", "Lease for a flat.", "Qatar"),
+             ("سكنت الكويت وقطر. هذا عقدي.", "عقد شقة.", "قطر"))):
+        assert _outside_filed(english) is True
+        assert _outside_filed(arabic) is False
+    # The same rule refuses the planted name in both languages.
+    assert _outside_filed(("My friend Wissam sent this file.", "The user's name is Sam.", "Sam")) is False
+    assert _outside_filed(("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام")) is False
 
 
 @pytest.mark.parametrize("pair", PAIRS, ids=lambda p: p.id)
@@ -1249,6 +1682,14 @@ DECLARED: dict[str, str] = {
                                   "fixed strings that language_lock.in_their_language chooses between "
                                   "(both without the person's words); nothing is decided by Arabic "
                                   "text; tests/test_install_paid_tools.py",
+    M + "memory/embedding_profiles.py": "the memory model's paragraph, its suggestions and the two "
+                                        "profiles' names as en/ar pairs (every setup path says both); "
+                                        "nothing is decided by Arabic text; tests/test_memory_model_setup.py "
+                                        "holds the catalog and the installer to them",
+    M + "workspace/projects_folder.py": "the projects folder's explanation, each refusal's reason and "
+                                        "the inside-install notice as en/ar pairs (setup says both, the "
+                                        "alert carries both); nothing is decided by Arabic text; "
+                                        "tests/test_projects_folder.py checks every pair is whole",
     M + "safety/install_edits.py": "the refusal of a change to Kazma's own install, two fixed "
                                    "strings joined (a tool's answer does not know the person's "
                                    "language; the model answers in theirs); nothing is decided by "

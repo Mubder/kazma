@@ -1,8 +1,11 @@
 """``kazma spaces`` -- the move to several people on one Kazma (Spaces S1-33).
 
 ``kazma spaces migrate --check``
-    What must hold before a second person is let in, and whether each does.
-    Reads only. Exit 0 when everything holds, 1 when something is missing.
+    What must hold before a second person is let in, and whether each does:
+    first what the switch asks, then what only a new account asks once
+    Spaces is on (the second lock on Postgres, read from the record the
+    running server keeps; "n/a" on SQLite). Reads only. Exit 0 when
+    everything holds, 1 when something is missing.
 ``kazma spaces migrate --dry-run``
     The steps the move would make itself, with what each would change. Reads
     only.
@@ -31,16 +34,21 @@ import argparse
 __all__ = ["run"]
 
 
-def _print_findings(findings: list) -> int:
+def _print_findings(findings: list, *, once_on: bool = False) -> int:
+    """Each finding, then what they add up to; the number missing. *once_on*:
+    the ones only a new account asks, which hold only once Spaces is on."""
     left = [f for f in findings if not f.ok]
     for f in findings:
-        print(f"  [{'ok' if f.ok else 'MISSING'}] {f.title}")
+        mark = "n/a" if not getattr(f, "applies", True) else ("ok" if f.ok else "MISSING")
+        print(f"  [{mark}] {f.title}")
         print(f"        {f.detail}")
         if not f.ok and f.fix:
             print(f"        What closes it: {f.fix}")
     print()
     if left:
         print(f"{len(left)} of {len(findings)} are missing: a second person cannot be added yet.")
+    elif once_on:
+        print("These hold: once Spaces is on, nothing more waits before a second person.")
     else:
         print("Everything holds: Spaces can be switched on (kazma spaces migrate --switch-on).")
     return len(left)
@@ -66,8 +74,13 @@ def _check() -> int:
     print()
     with read_only_diagnostic("kazma spaces migrate --check"):
         findings = preconditions.check(for_switch=True)
+        later = preconditions.once_on()
         notes = preconditions.notes()
     left = _print_findings(findings)
+    print()
+    print("And once Spaces is on, before a second person:")
+    print()
+    left += _print_findings(later, once_on=True)
     for note in notes:
         print(f"Note: {note}")
     return 1 if left else 0
@@ -140,6 +153,11 @@ def _migrate(options: argparse.Namespace) -> int:
         return 1
     print("Spaces is on. Reload Kazma when it is idle (kazma_guard.py --reload --when-idle) so the")
     print("running server reads the switch; then add people in Settings -> Install -> People.")
+    # What only a new account asks (the second lock on Postgres) can hold
+    # only from the next start: said now, so the reload is the one that arms.
+    for f in preconditions.once_on():
+        if not f.ok:
+            print(f"Before a second person: {f.title}. {f.detail}. What closes it: {f.fix}")
     return 0
 
 

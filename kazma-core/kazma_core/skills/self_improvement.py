@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import logging
 import re
 import threading
@@ -26,7 +27,8 @@ from kazma_core.config_store import get_config_store
 from kazma_core.observability.llm_ledger import ledgered_chat
 
 __all__ = [
-    "SelfImprovementSkill", "forget_text", "get_self_improvement", "learn_from_finished_turn", "worker_lessons",
+    "SelfImprovementSkill", "forget_lessons", "get_self_improvement", "learn_from_finished_turn",
+    "lesson_items", "worker_lessons",
 ]
 
 logger = logging.getLogger(__name__)
@@ -283,7 +285,7 @@ Output ONLY the delta text (or NOTHING), no preamble."""
                 response = await ledgered_chat(provider, [
                     {"role": "system", "content": "You are a concise meta-learning expert."},
                     {"role": "user", "content": refiner_prompt},
-                ], work="lessons")
+                ], work="swarm_lessons")
                 # Prompt-injection guard (audit C1): the Meta-Refiner reads
                 # untrusted conversation/tool text, so a malicious input can
                 # ask it to emit an override directive. Reject any delta that
@@ -381,7 +383,7 @@ Output ONLY the delta text (or NOTHING), no preamble."""
                 response = await ledgered_chat(provider, [
                     {"role": "system", "content": "You are a concise meta-learning expert."},
                     {"role": "user", "content": refiner_prompt},
-                ], work="lessons")
+                ], work="swarm_lessons")
                 # Prompt-injection guard (audit C1) — see _analyze_success.
                 from kazma_core.safety.prompt_fence import is_override_delta
 
@@ -817,7 +819,7 @@ def _update_soul(space: str, change: Callable[[dict[str, Any]], bool]) -> None:
     processes too). *change* edits the document it is given in place and says
     whether it changed it: a space's Soul it did not change is not added to
     the spaces' document. A caller that needs a count keeps it in its own
-    *change* (``forget_text``): nothing read this function's answer, so it
+    *change* (``forget_lessons``): nothing read this function's answer, so it
     has none (SonarCloud S3516, 2026-11-21).
 
     The read is inside the step: read outside it, a lesson another process
@@ -865,32 +867,74 @@ def _soul_spaces(tenant_id: str | None) -> list[str]:
     return [_owner_space(), *held]
 
 
-def forget_text(text: str, tenant_id: str | None = None) -> int:
-    """Remove every main-agent lesson that holds *text* (any case), from the
-    Soul injected into every prompt and from its history. Returns how many.
-    The Soul is *tenant_id*'s space's (:func:`_soul_spaces`): a forget in one
-    space never edits another's lessons.
+def _lesson_id(space: str, agent: str, where: str, text: str) -> str:
+    """A lesson's id for a forget by text: its space, agent, place (the Soul
+    or its history) and the hash of its words -- never the words."""
+    return f"{space}:{agent}:{where}:" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _legacy_evolution() -> dict[str, Any] | None:
+    """The owner's Soul document still in the old ``agent_evolution.json``,
+    read only (the write path migrates it first)."""
+    import json
+
+    legacy = _agent_evolution_path()
+    if not legacy.exists():
+        return None
+    try:
+        data = json.loads(legacy.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("[SelfImprovement] the legacy Soul could not be read for a forget by text", exc_info=True)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def lesson_items(tenant_id: str | None = None) -> list[tuple[str, str]]:
+    """Every main-agent lesson and history entry of *tenant_id*'s Soul
+    (:func:`_soul_spaces`), as ``(id, text)``, read only: nothing is migrated
+    or written (the approval card of a forget by text reads it,
+    ``memory.forget_by_text``; until 2026-12-02 its count ran the legacy
+    migration, a write on a read path)."""
+    out: list[tuple[str, str]] = []
+    for space in _soul_spaces(tenant_id):
+        data = _load_agent_evolution(space)
+        if space == _owner_space() and not (data.get("agents") or {}):
+            data = _legacy_evolution() or data
+        for agent, entry in (data.get("agents") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            _base, lessons = _lessons(str(entry.get("soul") or ""))
+            out += [(_lesson_id(space, str(agent), "soul", text), text) for text in lessons]
+            for item in entry.get("history") or []:
+                delta = str(item.get("delta") or "") if isinstance(item, dict) else ""
+                if delta:
+                    out.append((_lesson_id(space, str(agent), "history", delta), delta))
+    return out
+
+
+def forget_lessons(ids: Any, tenant_id: str | None = None) -> int:
+    """Remove the lessons and history entries named by *ids*
+    (:func:`lesson_items`) from *tenant_id*'s Soul -- injected into every
+    prompt -- and its history. Returns how many. The Soul is that space's: a
+    forget in one space never edits another's lessons.
 
     The user's "forget everything that mentions X" (``memory.forget.
     forget_mentions``): a lesson quoted the user's message and its own
     example ("as done here with BLUE-HERON-42"), and the codeword reached
     every later prompt after every memory of it was forgotten (live
-    2026-10-19). Case and Arabic spelling are folded on both sides, as every
-    forget by text does (``memory.mention_match``).
-    """
-    from kazma_core.memory.mention_match import Needle
-
-    needle = Needle.of(text)
-    if not needle.folded:
+    2026-10-19)."""
+    wanted = {str(i) for i in ids or ()}
+    if not wanted:
         return 0
 
-    def strip(data: dict[str, Any]) -> int:
+    def strip(space: str, data: dict[str, Any]) -> int:
         here = 0
-        for entry in (data.get("agents") or {}).values():
+        for agent, entry in (data.get("agents") or {}).items():
             base, lessons = _lessons(str(entry.get("soul") or ""))
-            kept = [b for b in lessons if not needle.in_text(b)]
+            kept = [b for b in lessons if _lesson_id(space, str(agent), "soul", b) not in wanted]
             hist = list(entry.get("history") or [])
-            kept_hist = [h for h in hist if not needle.in_text(str(h.get("delta") or ""))]
+            kept_hist = [h for h in hist if not (isinstance(h, dict) and _lesson_id(
+                space, str(agent), "history", str(h.get("delta") or "")) in wanted)]
             if len(kept) == len(lessons) and len(kept_hist) == len(hist):
                 continue
             here += (len(lessons) - len(kept)) + (len(hist) - len(kept_hist))
@@ -903,12 +947,12 @@ def forget_text(text: str, tenant_id: str | None = None) -> int:
         _migrate_legacy_evolution_if_present()
         for space in _soul_spaces(tenant_id):
             # A read first, so a Soul with nothing to forget is not written.
-            if not strip(copy.deepcopy(_load_agent_evolution(space))):
+            if not strip(space, copy.deepcopy(_load_agent_evolution(space))):
                 continue
             counted = [0]
 
-            def change(data: dict[str, Any]) -> bool:
-                counted[0] = strip(data)
+            def change(data: dict[str, Any], space: str = space) -> bool:
+                counted[0] = strip(space, data)
                 return counted[0] > 0
 
             _update_soul(space, change)
@@ -1039,13 +1083,6 @@ def _agent_evolution_block(agent_id: str = _DEFAULT_AGENT_ID, *, space: str | No
         return _render(*_lessons(str(entry.get("soul") or ""))).strip()
 
 
-#: The first line ``format_untrusted_block`` writes for the Soul. A baked
-#: block starts a line with it; a prompt that names it in passing holds no
-#: block.
-_SOUL_FENCE_OPEN = '<kazma:data source="self_improvement" untrusted="true">'
-_SOUL_FENCE_CLOSE = "</kazma:data>"
-
-
 def without_baked_soul(prompt: str) -> str:
     """*prompt* without any fenced Soul block inside it (unchanged when it
     holds none).
@@ -1057,24 +1094,20 @@ def without_baked_soul(prompt: str) -> str:
     whole block is cut -- its opening line at the start of a line, through
     its close: the cut runs on every install, and a base prompt that names
     the fence in passing, or an opener with no close, is left as it is.
-    One pass, no pattern.
+    The blocks are the one fence reader's (``prompt_fence.whole_fences``;
+    its own scan was a second copy: the recheck of 7edff6f32).
     """
+    from kazma_core.safety.prompt_fence import whole_fences
+
     text = prompt or ""
     kept: list[str] = []
-    at = search = 0
-    while True:
-        start = text.find(_SOUL_FENCE_OPEN, search)
-        if start < 0:
-            break
+    at = 0
+    for start, end in whole_fences(text, source="self_improvement"):
         if start > 0 and text[start - 1] != "\n":  # inside a line: named, not a block
-            search = start + 1
             continue
-        end = text.find(_SOUL_FENCE_CLOSE, start)
-        if end < 0:  # no close: not a whole block
-            break
         part = text[at:start]
         kept.append(part.strip() if kept else part.rstrip())
-        at = search = end + len(_SOUL_FENCE_CLOSE)
+        at = end
     if not kept:
         return prompt
     rest = text[at:].strip()

@@ -35,6 +35,13 @@ judged with and without itself on one model.
 It needs Playwright's Chromium and the embedding model in this machine's
 cache (``HF_HUB_OFFLINE=1``). Nothing of an install on this machine is read:
 the server starts in an empty folder with a scrubbed environment.
+
+``--stop-usd`` is required: a hard stop for the judge's requests and the
+private Kazma's own. The private Kazma's provider calls go through a spend
+proxy in this process (``bench_spend_proxy``), each reserved before it is
+sent; its ledger is a cross-check that fails closed; past the stop its
+process tree is killed (``child_tree``), and the run is written as
+``*_stopped.json`` and exits 3 (:class:`ChildCap`).
 """
 
 from __future__ import annotations
@@ -47,6 +54,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -132,7 +140,35 @@ def server_env(home: Path, data: Path, port: int, checkout: Path = REPO) -> dict
     env = scrubbed_env(home, data, port)
     env["PYTHONPATH"] = os.pathsep.join(str(checkout / p) for p in PACKAGES)
     env["KAZMA_WORKSPACE"] = str(home / "workspace")
+    # No sign-in of this machine's reaches the install (the review of
+    # 6287371b4): Google's default credentials (APPDATA's gcloud folder),
+    # AWS's (the home's .aws) and any other tool's under the home are read
+    # from the private home instead, empty. The embedding model is still
+    # read from this machine's cache, named outright.
+    env["HF_HOME"] = hf_home()
+    private = str(home)
+    for name in ("HOME", "USERPROFILE"):
+        env[name] = private
+    env["APPDATA"] = str(home / "AppData" / "Roaming")
+    env["CLOUDSDK_CONFIG"] = str(home / "gcloud")
+    # No LiteLLM gateway (llm_gateway): its calls would go to a relay that
+    # holds its own key (the review of c8d3dfc4f); the child's fence refuses
+    # its port anyway.
+    env["KAZMA_LITELLM"] = "0"
     return env
+
+
+def hf_home() -> str:
+    """This machine's Hugging Face folder (where the embedding model is
+    cached), as the hub reads it."""
+    held = os.environ.get("HF_HOME")
+    if held:
+        return held
+    try:
+        from huggingface_hub import constants
+    except ImportError:
+        return str(Path.home() / ".cache" / "huggingface")
+    return str(constants.HF_HOME)
 
 
 #: What a kept store holds: the memory databases only. The data folder's
@@ -190,6 +226,233 @@ def spent_tokens(data: Path) -> dict[str, int]:
         conn.close()
     return {"calls": int(row[0]), "prompt_tokens": int(row[1]), "completion_tokens": int(row[2]),
             "cached_tokens": int(row[3])}
+
+
+class LedgerError(RuntimeError):
+    """The private install's ledger could not be read, or names a model with
+    no price: its cross-check fails closed and the run stops."""
+
+
+def ledger_rows(data: Path) -> list[tuple[str, int, int, int]]:
+    """Each call in the private install's ledger: its model, prompt,
+    completion and cached tokens (none before the ledger is written).
+    Read-only; a ledger that cannot be read raises :class:`LedgerError`."""
+    path = data / "llm_calls.db"
+    if not path.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise LedgerError(f"the private install's ledger could not be opened ({type(exc).__name__})") from exc
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "llm_calls" not in tables:
+            return []
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(llm_calls)")}
+        cached = "COALESCE(cached_tokens, 0)" if "cached_tokens" in columns else "0"
+        model = "COALESCE(model, '')" if "model" in columns else "''"
+        rows = conn.execute(f"SELECT {model}, COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), "
+                            f"{cached} FROM llm_calls").fetchall()
+    except sqlite3.Error as exc:
+        raise LedgerError(f"the private install's ledger could not be read ({type(exc).__name__})") from exc
+    finally:
+        conn.close()
+    return [(str(m), int(p), int(c), int(h)) for m, p, c, h in rows]
+
+
+def ledger_usd(rows: list[tuple[str, int, int, int]]) -> float:
+    """What *rows* (:func:`ledger_rows`) cost, each at its own model's list
+    price (``longmemeval_bench.PRICES``). A row whose model has no price
+    raises :class:`LedgerError`: it cannot be checked."""
+    total = 0.0
+    for model, prompt, completion, hits in rows:
+        price = lme.SpendCap.price(model)
+        if price is None:
+            name = lme.bench_spend.price_name(model) or "none"
+            raise LedgerError(f"a ledger row names a model with no price ({name})")
+        hit, miss, out = price
+        hits = min(hits, prompt)
+        total += ((prompt - hits) * miss + hits * hit + completion * out) / 1_000_000
+    return total
+
+
+class ChildCap:
+    """The private install's own spend, capped (the fourth and fifth reviews).
+
+    The child's model calls go through the parent's spend proxy
+    (``bench_spend_proxy``): each request is reserved against the run's one
+    stop (``longmemeval_bench.SPEND``, which the judge's requests reserve
+    on too) before it is sent, so the run's spend passes its stop only by a
+    request that cost more than its worst case (counted, and the run stops
+    at the first: at most the overruns of the requests in flight then).
+
+    What the fence holds, exactly (the reviews of 6287371b4 and
+    c8d3dfc4f): in the private Kazma and every Python it starts that reads
+    ``PYTHONPATH``, the start-up hook refuses every connection, UDP send and
+    name lookup but to the spend proxy's port, the install's own port, a
+    port that process itself is bound to, and ``localhost``'s name, whatever
+    client makes it (httpx, boto3's urllib3, aiohttp, urllib, websockets).
+    No proxy (``NO_PROXY=*``, none of this machine's), no LiteLLM gateway
+    and no sign-in of this machine's reach the child (``server_env``). A
+    Python started with ``-I`` and a native program (Chromium, git, node)
+    are not fenced; none of them is given the provider's key, but each
+    could reach a relay on this machine that holds its own, so no such
+    relay may run during a real-use run. So a call with the run's key goes
+    through the proxy, and the spend passes the stop only by the overruns
+    above. Each refusal is counted in the language's ``fence_refusals``.
+
+    The child's own ledger is a second line that fails closed: a ledger
+    that cannot be read, a row whose model has no price, more calls in it
+    than the proxy sent on or refused, more cost than it counted, or a
+    finished turn that left no row stops the run (a path that writes no
+    ledger row, a summary or a compaction, is held by the proxy alone). A
+    watcher reads it every *poll_s* seconds for the child's whole life, its
+    start-up and its shutdown's drain included. A run stopped kills the
+    child's process tree (``child_tree.ChildTree``), says why, and exits 3.
+    """
+
+    def __init__(self, stop: float, share: Any, poll_s: float = 1.0) -> None:
+        self.stop, self.share, self.poll_s = stop, share, poll_s
+        self.stopped = False
+        self.why = ""
+        self.spent = 0.0
+        #: Processes of a child that survived its kill.
+        self.survivors: list[int] = []
+        self.child: Any = None
+        #: Readings taken (:meth:`check`).
+        self.readings = 0
+        #: The proxy's count (requests sent on or refused, and their cost)
+        #: when this language's child started.
+        self._start = (0, 0.0)
+        self._lock = threading.Lock()
+
+    def total(self) -> float:
+        """The stage's spend: everything settled and everything in flight."""
+        return lme.SPEND.usd + lme.SPEND.reserved
+
+    def over(self) -> bool:
+        """Whether the run must stop: stopped here, the run's cap stopped
+        (a request refused or over its reservation), or the total at its
+        stop."""
+        self.spent = self.total()
+        return self.stopped or bool(lme.SPEND.stopped) or self.spent >= self.stop
+
+    def halt(self, why: str, child: Any = None) -> None:
+        """Stop the run, saying *why* (the first reason is kept), and kill
+        the child's process tree."""
+        with self._lock:
+            first = not self.stopped
+            self.stopped = True
+            if first:
+                self.why = why
+        if first:
+            print(f"STOPPED: {why} (spent ${self.total():.2f} of ${self.stop:.2f})", file=sys.stderr, flush=True)
+        child = child if child is not None else self.child
+        if child is not None:
+            survivors = child.kill()
+            if survivors:
+                self.survivors = sorted(set(self.survivors) | set(survivors))
+                unknown = " (-1: the tree could not be listed)" if -1 in survivors else ""
+                print(f"STOPPED: {len(survivors)} process(es) of the private Kazma still running when the kill "
+                      f"ended{unknown}: {survivors}", file=sys.stderr, flush=True)
+
+    def cross_check(self, data: Path) -> str:
+        """Why the child's ledger disagrees with the proxy ("" when it
+        agrees)."""
+        try:
+            rows = ledger_rows(data)
+            usd = ledger_usd(rows)
+        except LedgerError as exc:
+            return str(exc)
+        requests = self.share.requests + self.share.unsent - self._start[0]
+        proxied = self.share.usd - self._start[1]
+        if len(rows) > requests:
+            return (f"the private install's ledger holds {len(rows)} calls and the spend proxy saw {requests} "
+                    "(sent on or refused): a call went round the proxy")
+        if usd > proxied * 1.01 + 1e-4:
+            return (f"the private install's ledger holds ${usd:.4f} of calls and the spend proxy counted "
+                    f"${proxied:.4f}: a call went round the proxy")
+        return ""
+
+    def check(self, data: Path, child: Any = None) -> bool:
+        """One reading: the ledger checked, the stop checked; True once the
+        run is stopped (the child killed)."""
+        self.readings += 1
+        if child is not None:
+            child.snapshot()
+        why = self.cross_check(data)
+        if why:
+            self.halt(why, child)
+        elif self.over():
+            self.halt(f"the spend reached its stop ({lme.SPEND.said})", child)
+        return self.stopped
+
+    def rows(self, data: Path) -> int | None:
+        """The ledger's calls so far; None (the run stopped) when it cannot
+        be read."""
+        try:
+            return len(ledger_rows(data))
+        except LedgerError as exc:
+            self.halt(str(exc))
+            return None
+
+    def turn_left_a_row(self, data: Path, before: int, wait_s: float = 5.0) -> bool:
+        """Whether a finished turn left a row in the ledger beyond *before*
+        (a turn makes a model call). One that did not stops the run: its
+        calls cannot be checked."""
+        deadline = time.monotonic() + wait_s
+        while True:
+            now = self.rows(data)
+            if now is None:
+                return False
+            if now > before:
+                return True
+            if time.monotonic() >= deadline:
+                self.halt("a finished turn left no row in the private install's ledger: its calls cannot be "
+                          "checked")
+                return False
+            time.sleep(0.25)
+
+    def watching(self, data: Path, child: Any) -> Any:
+        """A context in which a thread checks the child every *poll_s*
+        seconds, and once more as it ends. A watcher that fails stops the
+        run (it fails closed)."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def watch() -> Any:
+            self._start = (self.share.requests + self.share.unsent, self.share.usd)
+            self.child = child
+            done = threading.Event()
+
+            def reading() -> bool:
+                try:
+                    return self.check(data, child)
+                except BaseException as exc:  # noqa: BLE001 - any failure of the watcher stops the run
+                    self.halt(f"the spend watcher failed ({type(exc).__name__})", child)
+                    return True
+
+            def loop() -> None:
+                while not done.wait(self.poll_s):
+                    if reading():
+                        return
+
+            thread = threading.Thread(target=loop, name="real-use-child-cap", daemon=True)
+            thread.start()
+            try:
+                yield self
+            finally:
+                done.set()
+                thread.join(timeout=30)
+                reading()
+                self.child = None
+
+        return watch()
+
+    def language_done(self) -> None:
+        """After a language: past the stop, the run stops here."""
+        if self.over():
+            self.halt(f"the spend reached its stop ({lme.SPEND.said})")
 
 
 class Browser:
@@ -330,70 +593,129 @@ def set_up_model(browser: Any, *, provider: str, model: str, key: str, base_url:
 def run_language(language: Language, *, model: str, key: str, judge: lme.Chat, playwright: Any,
                  workdir: Path, reasoning: str = "low", transcript: list[dict[str, Any]] | None = None,
                  provider: str = "deepseek", base_url: str | None = None, checkout: Path = REPO,
-                 keep_memory: Path | None = None) -> dict[str, Any]:
+                 keep_memory: Path | None = None, cap: ChildCap | None = None,
+                 proxy: Any = None) -> dict[str, Any]:
+    """One language in its own private install. With *cap* and *proxy*, the
+    install's model calls go through the proxy and the cap watches it from
+    its start to the end of its shutdown (the fifth review: the set-up's
+    call and the shutdown's drain were not watched)."""
+    from child_tree import ChildTree
+
     home, data = workdir / language.lang / "home", workdir / language.lang / "data"
     for folder in (home, data, home / "workspace"):
         folder.mkdir(parents=True, exist_ok=True)
     port = free_port()
-    server = Server(Path(sys.executable), server_env(home, data, port, checkout), home,
-                    workdir / f"{language.lang}.log", port)
+    env = server_env(home, data, port, checkout)
+    fence = workdir / language.lang / "fence"
+    if proxy is not None:
+        env = proxy.child_env(env)
+        # Each refusal of the child's fence is counted here (the review of
+        # 66b001660: a refused service on this machine looked down).
+        fence.mkdir(parents=True, exist_ok=True)
+        env["REAL_USE_SPEND_REFUSALS"] = str(fence)
+    server = Server(Path(sys.executable), env, home, workdir / f"{language.lang}.log", port, suspended=True)
+    child = ChildTree(server.proc, suspended=True)
     steps: list[dict[str, Any]] = []
-    from kazma_core.token_usage import token_counts
-
     # The judge's own calls (the install's are in its ledger): calls, tokens,
     # the cache's share, read as the ledger reads it (token_counts).
     judged = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
     browser = None
+    steps_run = False
+    page_errors: list[str] = []
+    import contextlib
+
+    watching = cap.watching(data, child) if cap is not None else contextlib.nullcontext()
     try:
-        server.wait_live()
-        browser = Browser(server.base, language.lang, playwright)
-        set_up_model(browser, provider=provider, model=model, key=key, base_url=base_url)
-        saved = browser.api("PUT", "/api/settings/single", {"key": "agent.chat_reasoning", "value": reasoning})
-        if saved.get("status") != "ok":
-            raise SystemExit(f"the reasoning level could not be set: {saved}")
-        for n, step in enumerate(language.steps, 1):
-            row: dict[str, Any] = {"n": n, "kind": step.kind, "action": step.action}
-            answer = ""
-            if step.action == "forget":
-                row["forgotten"] = browser.forget(step.words)
-                row["passed"] = row["forgotten"] > 0
-            else:
-                if step.new_chat:
-                    browser.new_chat()
-                answer, phase, asked = browser.send(step.text)
-                row["phase"] = phase
-                row["answered"] = bool(answer.strip())
-                # A turn that ended in Kazma's own error (friendly_llm_error's
-                # sign: a model call the provider refused, such as Qwen's
-                # content inspection) is no memory miss: said apart.
-                if turn_failed(answer):
-                    row["turn_failed"] = True
-                if asked:
-                    row["approval_tools"] = asked
-                if step.action == "tell":
-                    row["passed"] = phase == "completed" and browser.wait_for_memory(step.words)
-                else:
-                    verdict, usage = judge.ask(lme.judge_prompt(judge_item(step, n), answer), max_tokens=10)
-                    judged["calls"] += 1
-                    counts = token_counts(usage)
-                    judged["prompt_tokens"] += counts.prompt
-                    judged["completion_tokens"] += counts.completion
-                    judged["cached_tokens"] += counts.cached
-                    row["passed"] = phase == "completed" and verdict.strip().lower().startswith("yes")
-            steps.append(row)
-            if transcript is not None:
-                transcript.append({"lang": language.lang, **row, "text": step.text, "reply": answer})
-            print(f"  {language.lang} {n}. {step.kind:<11} {step.action:<6} "
-                  f"{'pass' if row['passed'] else 'FAIL'}", flush=True)
-        page_errors = list(browser.errors)
+        with watching:
+            try:
+                server.wait_live()
+                browser = Browser(server.base, language.lang, playwright)
+                set_up_model(browser, provider=provider, model=model, key=key, base_url=base_url)
+                saved = browser.api("PUT", "/api/settings/single", {"key": "agent.chat_reasoning",
+                                                                     "value": reasoning})
+                if saved.get("status") != "ok":
+                    raise SystemExit(f"the reasoning level could not be set: {saved}")
+                steps_run = _run_steps(language, browser, judge, judged, steps, transcript, cap, data)
+                page_errors = list(browser.errors)
+            except (Exception, SystemExit):
+                # The run is past its stop (the cap killed the private Kazma,
+                # or the proxy refused a call before the watcher's next
+                # reading, the review of 6287371b4): the language ends here,
+                # said as stopped; any other failure is the run's.
+                if cap is None or not cap.over():
+                    raise
+            finally:
+                if browser is not None:
+                    with contextlib.suppress(Exception):
+                        browser.close()
+                server.stop()
     finally:
-        if browser is not None:
-            browser.close()
-        server.stop()
+        child.close()
+        if cap is not None:
+            cap.language_done()
         if keep_memory is not None:
             keep_memory_databases(data, keep_memory / language.lang)
-    return {"lang": language.lang, "steps": steps, "passed": all(s["passed"] for s in steps),
-            "page_errors": len(page_errors), "spent": spent_tokens(data), "judge_spent": judged}
+    stopped = cap is not None and cap.stopped
+    from bench_spend_proxy import fence_refusals
+
+    refused = fence_refusals(fence)
+    if refused:
+        print(f"  {language.lang}: the private Kazma's fence refused: "
+              + ", ".join(f"{key} x{n}" for key, n in sorted(refused.items())), file=sys.stderr, flush=True)
+    return {"lang": language.lang, "steps": steps, "passed": all(s["passed"] for s in steps) and steps_run,
+            "page_errors": len(page_errors), "spent": spent_tokens(data), "judge_spent": judged,
+            **({"fence_refusals": refused} if refused else {}), **({"stopped": True} if stopped else {})}
+
+
+def _run_steps(language: Language, browser: Any, judge: lme.Chat, judged: dict[str, int],
+               steps: list[dict[str, Any]], transcript: list[dict[str, Any]] | None,
+               cap: ChildCap | None, data: Path) -> bool:
+    """The language's steps; False when the cap stopped the run before every
+    step ran. Each finished turn must leave a row in the install's ledger."""
+    from kazma_core.token_usage import token_counts
+
+    for n, step in enumerate(language.steps, 1):
+        if cap is not None and cap.stopped:
+            return False
+        row: dict[str, Any] = {"n": n, "kind": step.kind, "action": step.action}
+        answer = ""
+        if step.action == "forget":
+            row["forgotten"] = browser.forget(step.words)
+            row["passed"] = row["forgotten"] > 0
+        else:
+            if step.new_chat:
+                browser.new_chat()
+            before = cap.rows(data) if cap is not None else 0
+            if before is None:
+                return False
+            answer, phase, asked = browser.send(step.text)
+            if cap is not None and not cap.turn_left_a_row(data, before):
+                return False
+            row["phase"] = phase
+            row["answered"] = bool(answer.strip())
+            # A turn that ended in Kazma's own error (friendly_llm_error's
+            # sign: a model call the provider refused, such as Qwen's
+            # content inspection) is no memory miss: said apart.
+            if turn_failed(answer):
+                row["turn_failed"] = True
+            if asked:
+                row["approval_tools"] = asked
+            if step.action == "tell":
+                row["passed"] = phase == "completed" and browser.wait_for_memory(step.words)
+            else:
+                verdict, usage = judge.ask(lme.judge_prompt(judge_item(step, n), answer), max_tokens=10)
+                judged["calls"] += 1
+                counts = token_counts(usage)
+                judged["prompt_tokens"] += counts.prompt
+                judged["completion_tokens"] += counts.completion
+                judged["cached_tokens"] += counts.cached
+                row["passed"] = phase == "completed" and verdict.strip().lower().startswith("yes")
+        steps.append(row)
+        if transcript is not None:
+            transcript.append({"lang": language.lang, **row, "text": step.text, "reply": answer})
+        print(f"  {language.lang} {n}. {step.kind:<11} {step.action:<6} "
+              f"{'pass' if row['passed'] else 'FAIL'}", flush=True)
+    return True
 
 
 def suite_covers_every_kind() -> list[str]:
@@ -418,56 +740,125 @@ def main(argv: list[str] | None = None) -> int:
                         "(never the vault or the settings), to read a failure with no model call")
     p.add_argument("--transcript", type=Path, default=None,
                    help="a folder outside the repository for the replies and the servers' logs (to read why)")
+    p.add_argument("--stop-usd", type=float, default=None,
+                   help="the run's hard stop at list prices: the judge's requests and the private Kazma's "
+                        "own, each reserved before it is sent (required)")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     key = os.environ.get(args.key_env, "")
     if not key:
         print(f"set {args.key_env}", file=sys.stderr)
         return 2
+    judge_model = args.judge or args.model
+    # The judge's requests are capped like every bench's, and the private
+    # Kazma's model is priced and held by its limit too (the fourth review:
+    # unpriced means unrun), before anything else is loaded.
+    if not lme.open_spend_cap(args.stop_usd, [judge_model, args.model]):
+        return 2
     from kazma_core.providers import PROVIDER_PRESETS
-    from playwright.sync_api import sync_playwright
 
     address = args.base_url or str((PROVIDER_PRESETS.get(args.provider) or {}).get("base_url") or "")
     if not address:
         print(f"no address for provider {args.provider!r}: give --base-url", file=sys.stderr)
         return 2
     checkout = args.checkout.resolve()
-    judge_model = args.judge or args.model
-    judge = lme.Chat(model=judge_model, base_url=address, key=key)
-    wanted = [x.strip() for x in args.languages.split(",") if x.strip()]
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=checkout, capture_output=True,
-                            text=True, check=False).stdout.strip()
     for folder, what in ((args.transcript, "the transcript"), (args.keep_memory, "the kept memory")):
         if folder is not None and REPO in folder.resolve().parents:
             print(f"{what} holds the replies' text: keep it outside the repository", file=sys.stderr)
             return 2
+    from bench_spend_proxy import SpendProxy, SpendShare
+    from playwright.sync_api import sync_playwright
+
+    share = SpendShare(lme.SPEND)
+    cap = ChildCap(args.stop_usd, share)
+    judge = lme.Chat(model=judge_model, base_url=address, key=key)
+    wanted = [x.strip() for x in args.languages.split(",") if x.strip()]
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=checkout, capture_output=True,
+                            text=True, check=False).stdout.strip()
     transcript: list[dict[str, Any]] | None = [] if args.transcript is not None else None
-    results = []
-    with tempfile.TemporaryDirectory(prefix="kazma-real-use-", ignore_cleanup_errors=True) as tmp, \
-            sync_playwright() as playwright:
-        for language in SUITE:
-            if language.lang in wanted:
+    results: list[dict[str, Any]] = []
+
+    def report(stopped: bool) -> dict[str, Any]:
+        return {
+            "made_on": datetime.now(UTC).date().isoformat(), "commit": commit, "model": args.model,
+            "provider": args.provider, "judge": judge_model, "reasoning": args.reasoning,
+            "what": "Kazma's shipped path in a private install, driven in the browser by the sidebar; each "
+                    "answer judged with LongMemEval's prompts. Pass or fail per step, and tokens; no reply text.",
+            "passed": all(r["passed"] for r in results), "languages": results,
+            "spend": spend_line(cap, share, args.stop_usd, stopped),
+        }
+
+    try:
+        with SpendProxy([address], share) as proxy,                 tempfile.TemporaryDirectory(prefix="kazma-real-use-", ignore_cleanup_errors=True) as tmp,                 sync_playwright() as playwright:
+            for language in SUITE:
+                if language.lang not in wanted:
+                    continue
+                # A language starts a fresh private Kazma: never past the stop.
+                if cap.over():
+                    cap.halt(f"the spend reached its stop before {language.lang} ({lme.SPEND.said})")
+                    break
                 results.append(run_language(language, model=args.model, key=key, judge=judge,
                                             playwright=playwright, workdir=Path(tmp), reasoning=args.reasoning,
                                             transcript=transcript, provider=args.provider,
                                             base_url=args.base_url, checkout=checkout,
-                                            keep_memory=args.keep_memory))
-        if args.transcript is not None:
-            args.transcript.mkdir(parents=True, exist_ok=True)
-            (args.transcript / "transcript.json").write_text(json.dumps(transcript, indent=1, ensure_ascii=False),
-                                                             encoding="utf-8")
-            for log in Path(tmp).glob("*.log"):
-                (args.transcript / log.name).write_bytes(log.read_bytes())
-    report = {
-        "made_on": datetime.now(UTC).date().isoformat(), "commit": commit, "model": args.model,
-        "provider": args.provider, "judge": judge_model, "reasoning": args.reasoning,
-        "what": "Kazma's shipped path in a private install, driven in the browser by the sidebar; each "
-                "answer judged with LongMemEval's prompts. Pass or fail per step, and tokens; no reply text.",
-        "passed": all(r["passed"] for r in results), "languages": results,
-    }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
-    print(f"wrote {args.out}; {'every step passed' if report['passed'] else 'a step failed'}")
+                                            keep_memory=args.keep_memory, cap=cap, proxy=proxy))
+                if cap.stopped:
+                    break
+            if args.transcript is not None:
+                args.transcript.mkdir(parents=True, exist_ok=True)
+                (args.transcript / "transcript.json").write_text(
+                    json.dumps(transcript, indent=1, ensure_ascii=False), encoding="utf-8")
+                for log in Path(tmp).glob("*.log"):
+                    (args.transcript / log.name).write_bytes(log.read_bytes())
+    except BaseException as exc:
+        # Every way out writes what was spent (the review of 6287371b4): a
+        # run past its stop is a stop, said and exit 3; anything else (a
+        # failure, Ctrl-C) is written as interrupted and raised on.
+        stopped = cap.over()
+        if stopped and not isinstance(exc, KeyboardInterrupt):
+            return write_report(args.out, report(True), stopped=True)
+        write_report(args.out, report(stopped), stopped=stopped, interrupted=type(exc).__name__)
+        raise
+    # The judge's cap refusing, or the stop reached after the last check,
+    # is a stop too (the fifth review).
+    stopped = cap.over()
+    return write_report(args.out, report(stopped), stopped=stopped)
+
+
+def spend_line(cap: ChildCap, share: Any, stop: float, stopped: bool) -> dict[str, Any]:
+    """The run's spend for its report: the whole, the private Kazma's
+    share (from its requests, through the proxy) and the judge's."""
+    out: dict[str, Any] = {"usd_list_price": round(lme.SPEND.usd, 4), "private_kazma_usd": round(share.usd, 4),
+                           "judge_usd": round(lme.SPEND.usd - share.usd, 4), "stop_usd": stop, "stopped": stopped}
+    if cap.why:
+        out["why"] = cap.why
+    if cap.survivors:
+        out["survivors"] = cap.survivors
+    return out
+
+
+def write_report(out: Path, report: dict[str, Any], *, stopped: bool, interrupted: str = "") -> int:
+    """The run's report written, and its exit code. A run its stop ended is
+    no result: it says ``"stopped": true``, is written beside the result as
+    ``*_stopped.json`` (never over it) and exits 3, like every bench run. A
+    run that ended another way (*interrupted*: what ended it) is written as
+    ``*_interrupted.json`` with what it spent; its caller raises on."""
+    if interrupted:
+        report = {**report, "interrupted": interrupted, "passed": False, "stopped": stopped}
+        out = out.with_name(f"{out.stem}_interrupted{out.suffix}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"INTERRUPTED ({interrupted}): the partial report is {out.name}", file=sys.stderr)
+        return 3
+    if stopped:
+        report = {**report, "stopped": True, "passed": False}
+        out = out.with_name(f"{out.stem}_stopped{out.suffix}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if stopped:
+        print(f"STOPPED at the spend limit: the partial report is {out.name}", file=sys.stderr)
+        return 3
+    print(f"wrote {out}; {'every step passed' if report['passed'] else 'a step failed'}")
     return 0 if report["passed"] else 1
 
 

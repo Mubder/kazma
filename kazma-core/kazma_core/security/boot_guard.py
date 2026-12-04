@@ -154,10 +154,9 @@ def open_switches_refusal() -> str:
     if not on:
         return ""
     from kazma_core.spaces import identity
-    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
     try:
-        others = [a for a in identity.list_accounts() if a.get("id") != OWNER_ACCOUNT_ID]
+        others = identity.accounts_besides_owner()
     except identity.IdentityUnavailable as exc:
         return (
             f"Kazma will not start: {', '.join(on)} {'is' if len(on) == 1 else 'are'} on, and whether "

@@ -76,9 +76,10 @@ def _reported_pool_class() -> type:
     space's checkout goes to the space half: a pool signed in as the space
     role, opened on the loop at its first use (review H4), every connection
     role-checked and given back reset (step 3's guards)."""
+    import psycopg
     from psycopg_pool import AsyncConnectionPool  # type: ignore
 
-    from kazma_core.db import row_security, space_doors
+    from kazma_core.db import row_security, second_lock, space_doors
 
     made = _REPORTED.get(AsyncConnectionPool)
     if made is not None:
@@ -109,6 +110,11 @@ def _reported_pool_class() -> type:
                 try:
                     yield conn
                     ok = True
+                except psycopg.Error as exc:
+                    # A right refused: a restore may have taken the space
+                    # role's rights (S4-01 step 6); looked at once, off the loop.
+                    second_lock.space_right_refused(exc)
+                    raise
                 finally:
                     if not conn.closed:
                         await row_security.end_space_transaction_async(conn, ok)
@@ -200,7 +206,15 @@ def _saver_class() -> type:
     return KazmaPostgresSaver
 
 
-async def open_postgres_checkpointer(dsn: str, *, max_size: int = 8) -> Any:
+#: The chat apps' checkpointer's pool (``kazma_gateway.stores.checkpoint``).
+CHAT_APPS_POOL_MAX = 10
+#: The agent's checkpointer's pool (``agent_runner``). Armed, each has a
+#: space half as large again: ``db.second_lock``'s connection budget counts
+#: both (S4-01 step 4 review L7).
+AGENT_POOL_MAX = 8
+
+
+async def open_postgres_checkpointer(dsn: str, *, max_size: int = AGENT_POOL_MAX) -> Any:
     """An ``AsyncPostgresSaver`` on its own pool, with its tables set up.
 
     The pool is ``saver.conn``; close it with

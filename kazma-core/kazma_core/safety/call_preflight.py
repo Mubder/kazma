@@ -43,7 +43,7 @@ BROWSER_TOOLS = frozenset({
 #: The tools that publish to X or delete from it, and the booking of a post.
 X_PUBLISH_TOOLS = frozenset({"x_post", "x_delete_post", "x_schedule_post"})
 
-__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "PREFLIGHT_TOOLS",
+__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "OWN_MEMORY_ASKS", "PREFLIGHT_TOOLS",
            "X_PUBLISH_TOOLS", "call_refusal", "browser_refusal"]
 
 #: The doors that would change Kazma's own install, asked before their card
@@ -176,10 +176,15 @@ def _outbound_refusal(name: str, args: dict[str, Any]) -> str | None:
     return None
 
 
+#: Always-ask tools about the asker's own memory. Their card shows what the
+#: asker's memories say, so it stays the asker's: N21 never sends it to the
+#: admin (memory_forget_mentions, 2026-12-02).
+OWN_MEMORY_ASKS = frozenset({"memory_forget_mentions"})
+
 #: The always-ask actions and folder grants: the cards the admin answers for
 #: a person other than the admin who holds Development, in a shared space
 #: with a project folder (N21, ``spaces.approvals``).
-ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"})
+ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"}) - OWN_MEMORY_ASKS
 
 #: Every tool ``call_refusal`` answers for.
 PREFLIGHT_TOOLS = frozenset({

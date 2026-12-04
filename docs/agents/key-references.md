@@ -15,6 +15,7 @@
 - `docs/plans/DOCUMENTS_INDUSTRIAL_HARDENING_GOAL.md` — Documents hardening tracker (F01–F10, Q01–Q05): what is implemented, with evidence, and what stays open (independent review, the 48–72 h soak, Arabic OCR); handoff `docs/plans/DOCUMENTS_INDUSTRIAL_HANDOFF_2026-10-13.md`
 - `docs/plans/DOCUMENT_DOCS_REMEDIATION_GOAL.md` — Document docs remediation goal
 - `docs/plans/MEMORY_REMAINING.md` — Memory done vs later backlog
+- `docs/plans/EMBEDDER_LIGHT_2026-12.md` — Standard (bge-m3) and Light (the smaller embedding model setup offers): the five small candidates measured in English and Arabic, what Light loses, RAM, disk and speed
 - `docs/ARCHITECTURE_AND_SYSTEM_MAP.md` — Monorepo system map + remediation crosswalk
 - `docs/docs/reference/tools-catalog.md` — Built-in + native tools
 - `docs/docs/ops/production-checklist.md` — Production go-live checklist

@@ -26,6 +26,9 @@ services:
       - kazma_data:/app/kazma-data
       # Match Dockerfile USER kazma home (not /root/...)
       - kazma_vectors:/home/kazma/.kazma/vector_memory
+      # The projects folder (where Kazma creates and clones projects): its
+      # own volume, never in the install (/app) or its data folder.
+      - kazma_projects:/home/kazma/kazma-workspace
     env_file:
       - .env
     environment:
@@ -95,4 +98,6 @@ volumes:
   kazma_data:
     driver: local
   kazma_vectors:
+    driver: local
+  kazma_projects:
     driver: local

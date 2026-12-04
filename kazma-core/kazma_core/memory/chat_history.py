@@ -155,7 +155,8 @@ def _json(val: Any, default: Any) -> Any:
 def _ro(path: Path) -> sqlite3.Connection | None:
     if not Path(path).exists():
         return None
-    conn = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True, timeout=5.0)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(path)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -824,7 +825,7 @@ def _search_postgres(
                " - length(replace(lower(messages::text), %s, ''))) / %s)",
                "position(%s in lower({})) > 0"),
         spelled=("(CASE WHEN title ~ %s THEN 5 ELSE 0 END)",
-                 "(SELECT LEAST(4, count(*)) FROM regexp_matches(messages::text, %s, 'g'))",
+                 "(SELECT LEAST(4, count(*)) FROM pg_catalog.regexp_matches(messages::text, %s, 'g'))",
                  "{} ~ %s"),
         text="messages::text",
     )

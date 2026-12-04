@@ -71,7 +71,7 @@ class Component:
 #: machine needs, then what runs on it, and the service that starts Kazma last.
 COMPONENTS: tuple[Component, ...] = (
     Component(
-        "meaning_search", "Meaning search (bge-m3)",
+        "meaning_search", "Meaning search (the memory model: Standard or Light)",
         "memory and the Knowledge Library find what a question is about, not only its words",
         "memory recall and the Knowledge Library match words only",
         express=True, extras=("rag",), system=("vcruntime",), size="about 2 GB (PyTorch)", admin=True),

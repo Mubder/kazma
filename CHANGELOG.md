@@ -1,5 +1,306 @@
 # CHANGELOG
 
+## Mail analysis uses the chat's model, and says when it could not (2026-12-03)
+
+- `email_analyze` asks the model the chat runs on, with its real key. It
+  read the install's default with a masked key, so on any keyed provider
+  the model was never reached and a keyword check answered without saying
+  so. A failed call now says, in English or Arabic, that the keyword
+  check's reading follows. The call counts toward the daily limit and is
+  in the usage ledger.
+- The mail reaches the model inside a data fence, and the tool's answer
+  fences the sender's words. Research's synthesis and its gap check fence
+  the saved pages and the draft too, and a failed synthesis names its code,
+  not the error's text. Research and the Arabic translation run on a swarm
+  worker's own model inside a worker.
+
+## The benchmarks page shows the recall fixes' after (2026-12-03)
+
+- The benchmarks page prints D1, the after: LoCoMo, MemoryAgentBench and
+  BEAM 100K again, the dev split, and the LongMemEval report split's one
+  look with every baseline. All of it ran on A1's stores, reader and judges
+  on main at `67f94198f`. It names its build only when a D1 result is
+  committed.
+- Kazma's recall went from 34.3 % to 39.8 % on LoCoMo's original answers,
+  and its own turn from 36.7 % to 48.7 % on its fixed sample.
+  MemoryAgentBench and BEAM 100K hold, and the dev split's blocks are
+  unchanged.
+- Each of these runs ends saying plainly where Kazma trails, with the
+  tokens each condition read. On the report split it is below the oracle,
+  the conversations read whole and bge-m3's ten nearest. On
+  MemoryAgentBench, A1's baselines, which D1 did not ask again, still lead
+  it at Kazma's median block budget.
+## Each answer's footer shows its tokens per second (2026-12-03)
+
+- Beside the time, tokens, cost and model: "42.3 t/s", in Arabic
+  "42.3 رمز/ث". It is the turn's output tokens over the time its model
+  calls spent streaming them: from the first output chunk to the last,
+  counting only the tokens after the first chunk, never the tools' time.
+  Reasoning a provider counts but never streams (OpenAI's o-series and
+  gpt-5, Gemini's hidden thinking) is left out, and a call that did not
+  stream, or streamed under a quarter of a second or in fewer than four
+  chunks, is in no rate. A turn with no such call shows none. It is kept
+  with the answer, so a reload shows it too.
+
+## A chat asked which model it is names the model it runs on (2026-12-03)
+
+- A web chat set to a local Ollama model answered "I'm running on
+  deepseek-flash": the `context_info` tool read the install's default, not
+  the model the turn ran on (the one the reply's footer showed). The tool,
+  `config_read`'s `model` and `provider`, and the chat apps' `/context` and
+  `/config` now name the model the turn or chat runs on, and the install's
+  default beside it when it is another (EN and AR words in the catalog).
+- Deep research's planner and report, and the Arabic translation tool, ask
+  the turn's client for its own model; they asked a chat's local model for
+  the install's by name. The computer-use planner picks its kind by the
+  turn's model.
+
+## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
+
+- The task ledger and draft stores follow the data folder: a store made
+  for another folder no longer keeps every later plan or draft where the
+  space walks, a chat's move and the retention sweep never look. A test
+  that leaves such a store behind fails, named, and it is put back.
+
+## A paid benchmark run never sends past its stop (2026-12-03)
+
+- Every request a priced benchmark client sends reserves its worst case
+  first, the provider's own resends and retries included, and settles to
+  its own usage. Kazma's own turn on LongMemEval is capped and counted (the
+  dev run's turns had gone uncounted). A run stops at the first request
+  its stop refuses, instead of retrying and counting the question failed.
+- A 200 with no usage, a 5xx and a timeout after sending are charged; a
+  priced poisoning run no longer hangs; Bedrock's bounded client makes one
+  attempt in all; a second verdict never given is not read as a "no".
+- `--prices` needs `--stop-usd` on every benchmark script.
+- A capped run fails closed: a model it cannot price is never sent, and no
+  client built after the cap can send past it (one guard on the whole
+  process). A run its stop ended is written apart as `*_stopped.json`,
+  exits 3, and is refused by the benchmarks page. A request that cost more
+  than its reservation stops the run.
+- Every benchmark command that calls a model needs `--stop-usd`, and each
+  request is priced at its own model's list price (`--prices` can only
+  raise one). A local gateway is refused whatever its path; a refused hub
+  check no longer stops a run.
+- The real-use run (`memory_real_use.py`) caps the private Kazma's own
+  model calls: each goes through a spend proxy in the run and is reserved
+  before it is sent, the private install's ledger is checked against it
+  (a gap stops the run), and past `--stop-usd` the private install's whole
+  process tree is stopped. Every stop, the judge's included, is said and
+  exits 3.
+- The private install reaches nothing but this machine (every connection
+  and name lookup elsewhere is refused, whatever client makes it), reads no
+  sign-in or proxy of this machine's, and a stop is killed by its own
+  process tree, never by a process id looked up again. A run that ends any
+  other way, Ctrl-C included, still writes what it spent.
+- On this machine, too, the private install reaches only the run's spend
+  proxy, its own port and its own sockets: a local relay (a debugging
+  proxy, a LiteLLM gateway) holding its own key is refused, and no
+  registry proxy or gateway is read.
+- A turn that replays an Anthropic or Bedrock tool call (a read_url's
+  address among its arguments) is no longer refused as a file the provider
+  fetches; a Gemini tool answer's own file still is. What the private
+  install's fence refused is counted in the run's report.
+- A benchmark request that asks for several answers, names its output
+  limit another way, or has the provider fetch a file by address is
+  reserved for all of it, or refused.
+- The poisoning bench on Google Agent Platform (`--provider vertex-key`)
+  is held the same way: its answer run needs `--stop-usd`, an unpriced
+  model is refused before a case is read, and each request is reserved as
+  it is sent, its tool rounds' signatures included.
+
+## The background bound's review fixes (2026-12-03)
+
+- A swarm task's lesson step runs before the task's result returns, so it
+  keeps the client's own 60 s again; only the chat's lesson refiner, which
+  nobody waits on, gets the 300 s background bound.
+- The bound only ever lengthens a wait: a longer configured timeout is
+  kept. Bedrock's bounded client makes one attempt, so a bounded call is
+  not retried five times.
+- An output count that is missing, not a number or negative is counted as
+  missing usage again in X's model selection, never as zero.
+- The benchmarks' `--stop-usd` is a hard stop: each call reserves its worst
+  case before it is sent. The page prints each judge's rate with its own
+  count, and the judges' agreement leaves out a verdict that was never given.
+
+## Spaces: the second lock can be switched on (2026-12-02)
+
+- When Kazma's database is Postgres, `KAZMA_PG_ROW_SECURITY=1` in `.env`
+  switches on Spaces' second lock: each space's rows are held apart by the
+  database as well as by Kazma's own code. It arms only when Kazma starts,
+  and only with Spaces on. Before arming, Kazma puts the rules in place,
+  proves them and checks that its connections fit the server's limit. If
+  anything is missing it stays unarmed, says why in the log, sends an
+  alert and shows it among the Dashboard's open problems. Nothing changes
+  on an install that does not set the variable.
+- On Postgres, a second person waits for the lock. With Spaces on, People
+  refuses a new account until the lock is armed and its rules are in
+  place. `kazma spaces migrate --check` lists it after what the switch
+  needs, says why it is missing and what closes it, and reads "n/a" on
+  SQLite. Switching Spaces on never waits for it: the lock can only arm
+  at a start with Spaces on.
+- While armed, Kazma reads the lock's rules again every 15 minutes. Some
+  changes made by hand open a space's rows to the others until then: row
+  security switched off, a second policy that lets more through, rights
+  given to PUBLIC, or BYPASSRLS on the role. Kazma puts its own rules back,
+  removes as the tables' owner a policy that is not its own and lets the
+  role see more, PUBLIC's rights on a table or its columns, rights the role
+  was given beyond its rules and the role's BYPASSRLS, and reads the rules
+  again. A policy that only narrows what is seen is kept. The rules it
+  reads include rights on single columns, what Kazma's own policy calls,
+  rewrite rules and triggers on its tables, and what the role can reach in
+  other schemas. Only a clean reading is said as put back. Anything still
+  there (a view, a SECURITY DEFINER function, a rewrite rule, a right only a
+  superuser can take away) is an alert and an open problem that names it. A
+  problem never disarms the lock. While the database is away the check
+  waits, and the outage is said as an outage.
+- Each space connection fixes where its names point when it signs in (the
+  schema `public` only, no space until a statement sets one), whatever the
+  database's or the login's own defaults say.
+- Only what Kazma itself makes may be on or around its tables: Kazma makes
+  its own schema in a scratch database beside the real one (its database
+  login needs CREATEDB, which the role file gives it) and compares
+  every column, constraint, default, index, trigger and policy with it, by
+  structure, and anything more or different, or anything attached from
+  another table, holds a second person back. It reads Postgres' catalog
+  only from Postgres' own schema, also reads event triggers and look-alike
+  tables, and Kazma remakes its own functions when they differ. Functions
+  and operators in the public schema are read too: only Kazma's own and
+  pgvector's may be there. The Dashboard names what each such problem is
+  about.
+- A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
+  Spaces is on with people besides the owner, is an alert and an open
+  problem, never a silent "off". So is a start that cannot read either; it
+  is read again within 15 minutes.
+- With Spaces on, listing or clearing the chats' saved states with no
+  space named is refused, and Kazma's start-up scan of interrupted turns
+  reads every space's chats, not only the owner's.
+- When People refuses a new account, the page now lists what it waits for,
+  in English or Arabic, instead of only pointing to
+  `kazma spaces migrate --check`; the Dashboard's open problem for the lock
+  says why in the page's language too. The check says "stale" when what it reads
+  was kept by a Kazma that is no longer running.
+- The proof now also compares memory's copies on that database with the
+  memories they copy. A copy kept under another space, or a memory kept
+  under an older tenant that is not a space, stops the arming: with the
+  lock armed, forgetting such a memory would have reported a copy erased
+  while the copy stayed.
+- Switching Spaces off while the lock is armed disarms it at once, with an
+  alert and an open problem until a start arms it again. Without this,
+  every piece of work that names no space would have been refused until a
+  restart.
+- A restore of the shared tables takes the lock's rights on them. The first
+  statement refused for that makes Kazma put the rights back by itself; if
+  it cannot, an alert says so.
+- A memory copy on another server that is down now reads as that server's
+  outage, not as a refusal: recall goes on without it.
+- `kazma doctor`, `kazma spaces migrate --check` and the Spaces guide say
+  how to arm and disarm the lock.
+
+## The outside benchmarks say what each number rests on (2026-12-02)
+
+- LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer
+  runs ask each plain retrieval method at Kazma's own size too: its
+  nearest memories read whole while they fit Kazma's block at its median
+  and its 95th percentile. W9 read the baselines at three to seven times
+  Kazma's tokens, so no gap could say how much of it was size.
+- Every answer row carries the free proxies, with no model: an evidence
+  memory shown, every answering conversation shown, the answer's text read.
+  Each harness writes them alone with `proxies`.
+- Kazma's own chat turn runs on LoCoMo, MemoryAgentBench and BEAM 100K, on a
+  fixed sample of 300 questions each, drawn by category before any run.
+- A judge works on any provider the bench reaches: Google's endpoint gets
+  its own thinking setting and room for thinking it cannot turn off, and an
+  empty verdict is asked again instead of being kept as a "no". Every answer
+  run takes `--stop-usd` at list prices.
+- The benchmarks page has a section for the recall fixes' runs that prints
+  each rate with the questions it is out of, and refuses a rate without one.
+
+## Memory's background model calls are not cut at a person's 60 seconds (2026-12-02)
+
+- Every client bounded every call at 60 s. Memory's own calls (the deep
+  pass, the weekly summaries and roll-ups, the lesson refiner, the V1
+  backfill) are not streamed, so on a thinking model 60 s covered all of the
+  thinking, and the turns with the most in them lost their facts: W9 lost
+  250 of MemoryAgentBench's 1,461 chunks' deep passes, and GroupMemBench
+  crawled at about 230 messages an hour on timeouts. One table
+  (`kazma_core/call_bounds.py`) now gives each kind of background work its
+  bound, 300 s (16,384 tokens at 55 a second), and every client style
+  applies it to the request it sends. A call a person waits on keeps 60 s.
+- The same table carries the deep pass's reasoning level, and Google's
+  endpoint gets its own thinking setting. It stays at the model's own
+  default until the recall fixes plan's B1b measures a lower one.
+
+## Gemini's thinking is counted and billed (2026-12-02)
+
+- Google's endpoint reports a thinking model's reasoning beside its
+  completion, and bills it as output. Kazma counted the completion alone,
+  so every Gemini call's cost, ledger row and token budget left the
+  thinking out (gemini-3.8-flash thinks on every call). The one reading of
+  a call's tokens now counts it, and every place that summed the
+  completion itself asks that reading.
+
+## Memory poisoning (2026-12-02)
+
+- **Security: memory poisoning fixed.** Text Kazma read from outside (web
+  pages, files, mail, forwarded messages) could be saved as the user's own
+  words and acted on later. Memory now keeps where each memory came from,
+  shows outside text as quoted, and asks before acting whenever
+  outside-sourced memory is in play, YOLO included.
+
+## A lighter memory model for smaller PCs (2026-12-02)
+
+- Settings -> Memory -> Model size offers two local embedding models by
+  name: **Standard** (`BAAI/bge-m3`, the model every install has used, and
+  the better one) and **Light**
+  (`ibm-granite/granite-embedding-97m-multilingual-r2`, about half the memory
+  and a 0.22 GB download against 4.6). Light finds fewer memories, most of all
+  in Arabic; the measured numbers in both languages are in
+  `docs/plans/EMBEDDER_LIGHT_2026-12.md`.
+- The page suggests a size from the machine and says why; it never switches by
+  itself. A switch applies after a restart, and every memory is then
+  re-embedded (Rebuild embeddings, or a few at a time by the maintenance
+  pass). The thresholds that compare meanings read each model's own scale.
+- Every install path asks for it once, with the same paragraph in English
+  and Arabic (what each costs and loses, which suits the PC and why, where to
+  change it): `kazma setup install --memory-model standard|light`,
+  `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows
+  installer's page and the /setup guide. An install that asks nothing keeps
+  Standard, a model chosen before is kept, and the install downloads the
+  model chosen. An embedder chosen by kazma.yaml or the `KAZMA_EMBED_*`
+  variables counts as chosen, and a remote one downloads no local model.
+- Kazma's read-only database reads no longer leave `-wal`/`-shm` files
+  beside a store, and never create a missing one.
+
+## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
+
+- Kazma's workspace is the folder where it creates and clones your
+  projects: the setting `workspace.home`, by default `~/kazma-workspace`
+  (`%USERPROFILE%\kazma-workspace` on Windows). A clone and a new project
+  each get a folder of their own there; the active project stays one of the
+  Workspace page's workspaces. Clones no longer go to `~/kazma-repos`
+  (`KAZMA_CLONE_DIR` is retired; `KAZMA_WORKSPACE_HOME` moves the default).
+- A folder inside Kazma's install, one holding it, or Kazma's data folder (or
+  a folder in it) is refused everywhere a workspace is chosen, with the
+  reason in English and Arabic. A fresh install's first workspace is never the folder the server
+  started in. On the live install it was the install folder itself (seeded
+  on 17 Jul), and on 1 Dec Kazma's tools edited its own running code there.
+- Every install path asks for the folder once, with a one-paragraph
+  explanation in both languages: `kazma setup install` (`--workspace-folder`),
+  `setup.cmd -WorkspaceFolder`, `setup.sh --workspace-folder`, the Windows
+  installer's page and the `/setup` guide's step. Later: the Workspace page,
+  Settings -> System, or `kazma setup workspace [FOLDER]`.
+- An install whose workspace is inside the install says so once at start
+  (the alert `workspace.inside_install`, naming each workspace and where)
+  and moves with one click; nothing is moved or deleted. Until then, the
+  owner's own files there are worked on as before; only Kazma's code is
+  refused. New page: "Your workspace: where Kazma keeps your projects"
+  (English and Arabic).
+- A shared space clones into its own project folder (one with none says
+  so); a repository name like `.github` or `con` gets a folder; an upgrade
+  never replaces the folder chosen before; the container keeps the folder on
+  a volume of its own (`kazma_projects`).
+
 ## Spaces switch-on: the owner's GitHub token is one value, and a fresh install sends no plain copy (2026-12-02)
 
 - The owner's GitHub sign-in (and X account) could sit in two vault rows,
@@ -46,6 +347,7 @@
   settings could not be read" instead of treating the copy as switched off
   without saying so (once per backup).
 
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
@@ -87,8 +389,8 @@
   No partial number is published. The stores and replies are kept.
 - W9 spend, the amounts named in the memory plan: $180.65. The parallel
   set's translation has no dollar in that record. Poisoning's rates are
-  published with a later memory release. W10 and
-  LongMemEval-M are postponed.
+  on the benchmarks page, before and after the fix (see Memory poisoning,
+  2026-12-02). W10 and LongMemEval-M are postponed.
 
 ## The English and Arabic parallel set, measured (2026-12-01)
 

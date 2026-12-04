@@ -115,6 +115,9 @@ CLIENT_ROW_FIELDS: tuple[str, ...] = (
     "cost",
     "cost_known",
     "duration_ms",
+    # The reply's tokens per second (output tokens over generation time,
+    # kazma_ui.turn_usage.turn_rate); absent when no call reported output.
+    "tokens_per_second",
     # The model the chat runs with (providers stage 3): the chat's picker
     # shows it when the chat is opened; ``model`` is the one that answered.
     "run_model",
@@ -573,6 +576,7 @@ def upsert_reply(
     cost: float | None = None,
     cost_known: bool | None = None,
     duration_ms: float | None = None,
+    tokens_per_second: float | None = None,
     allow_shrink: bool = False,
 ) -> bool:
     """Idempotently write the reply for *turn_id* into *session_id*.
@@ -595,7 +599,12 @@ def upsert_reply(
     Merge never deletes earlier reasoning or tools. ``content`` and
     ``activity`` are derived from parts for older clients.
 
-    Returns True when the store was updated.
+    ``tokens_per_second`` is kept only when measured (None leaves the row
+    without one: the footer shows no rate, never a guess).
+
+    Returns True when the store was updated. A card's notes are kept as
+    references where the chat store writes a chat
+    (``SessionManager._upsert_db``, ``card_notes.cards_for_storage``).
     """
     if not session_id or not turn_id:
         return False
@@ -683,6 +692,8 @@ def upsert_reply(
                 row["cost_known"] = bool(cost_known)
             if duration_ms is not None:
                 row["duration_ms"] = int(round(float(duration_ms or 0.0)))
+            if tokens_per_second is not None and float(tokens_per_second) > 0:
+                row["tokens_per_second"] = round(float(tokens_per_second), 1)
 
             # ── Authoritative document revision ────────────────────────
             # The delivery `seq` orders FRAMES on a thread; this orders

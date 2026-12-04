@@ -491,10 +491,12 @@ def _verify_databases(data_dir: Path, restored: list[str]) -> tuple[str, bool, s
     not work. Proof belongs in the restore, not in a follow-up command
     somebody has to remember.
 
-    Read ``immutable=1``: ``mode=ro`` on a WAL database creates its ``-wal``
-    and ``-shm`` beside it (FA-270), files the backup did not hold.
+    Read as a snapshot (``connect_read_only(snapshot=True)``, immutable):
+    the restore wrote a fresh folder no Kazma runs on yet, and ``mode=ro`` on
+    a WAL database creates its ``-wal`` and ``-shm`` beside it (FA-270),
+    files the backup did not hold.
     """
-    import sqlite3
+    from kazma_core.db.sqlite_session import connect_read_only
 
     if not restored:
         return ("databases readable", False, "no databases restored")
@@ -503,7 +505,7 @@ def _verify_databases(data_dir: Path, restored: list[str]) -> tuple[str, bool, s
     for rel in restored:
         f = data_dir / rel
         try:
-            conn = sqlite3.connect(f"{f.resolve().as_uri()}?immutable=1", uri=True)
+            conn = connect_read_only(f, snapshot=True)
             try:
                 row = conn.execute("PRAGMA integrity_check").fetchone()
             finally:

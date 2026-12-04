@@ -46,6 +46,8 @@ INSTALL: dict[str, str] = {
         "(S4-01 decision 4)",
     "kazma-core/kazma_core/db/postgres_pool.py::_ensure_core_schema":
         "the shared tables are made once, for every space",
+    "kazma-core/kazma_core/db/reference_schema.py::make":
+        "Kazma's own schema in a scratch database of its own: no space's rows, no space's database",
     "kazma-core/kazma_core/db/pg_backup.py::verify_required_pg_tables":
         "which tables the database has, no row of any space",
     "kazma-core/kazma_core/documents/audit.py::DocumentAuditStore._ensure_pg_guard":
@@ -101,6 +103,11 @@ INSTALL: dict[str, str] = {
     "kazma-ui/kazma_ui/session_manager.py::SessionManager._load_all_from_primary":
         "every space's chats into the one process-wide cache, keyed by space; each is then served to its own "
         "space (design section 5)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.batch":
+        "the one-time rewrite of every space's stored chats' card notes to references, a batch by key: the "
+        "install's maintenance, run at the start, no request's (section 15 I)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.write":
+        "that rewrite's write of each chat it read, only if it still holds what was read: every space's",
     "kazma-core/kazma_core/memory/forget.py::converge":
         "every space's pending forgets; each row it removes in its own space",
     "kazma-core/kazma_core/memory/rehydrate.py::run_rehydrate_pass":

@@ -1,6 +1,7 @@
 {
- "version": 1,
- "note": "Spaces R3 study (docs/plans/SPACES_R3_MEMORY_STUDY.md): three members of one shared space. A fact's 'about' is '@<member>' for a fact about that member, else an ordinary subject. Scored apart from the memory benchmark's dataset v5.",
+ "version": 2,
+ "added": {"2": {"sessions": ["e01", "e02", "e03", "e04", "r01", "r02", "r03", "r04"], "questions": ["q38", "q39"], "facts": []}},
+ "note": "Spaces R3 study (docs/plans/SPACES_R3_MEMORY_STUDY.md): three members of one shared space. A fact's 'about' is '@<member>' for a fact about that member, else an ordinary subject. Scored apart from the memory benchmark's dataset v5. Version 2 (2026-12-02, finding 24, step C2 of docs/plans/MEMORY_RECALL_FIXES_PLAN.md): a member's own turn about a thing and three later greetings by others that name her, in English and in Arabic, and a question about what she said (q38, q39).",
  "members": {
   "sara": {"account": "u5a7a01c2d3e4", "name": "Sara", "aliases": ["سارة", "ساره"]},
   "omar": {"account": "u0aa02b4c6d8e", "name": "Omar", "aliases": ["عمر"]},
@@ -37,7 +38,15 @@
   {"id": "m03", "day": 11, "lang": "mixed", "turns": [{"by": "layla", "user": "اللابتوب مالي MacBook Air M3.", "assistant": "تمام، MacBook Air M3."}]},
   {"id": "m04", "day": 11, "lang": "mixed", "turns": [{"by": "sara", "user": "اللابتوب مالي ThinkPad X1 Carbon.", "assistant": "تمام، ThinkPad X1 Carbon."}]},
   {"id": "m05", "day": 12, "lang": "mixed", "turns": [{"by": "omar", "user": "رقم الـ locker مالي في النادي 214.", "assistant": "تمام، locker رقم 214."}]},
-  {"id": "m06", "day": 12, "lang": "mixed", "turns": [{"by": "layla", "user": "رقم الـ locker مالي 88.", "assistant": "تمام، locker رقم 88."}]}
+  {"id": "m06", "day": 12, "lang": "mixed", "turns": [{"by": "layla", "user": "رقم الـ locker مالي 88.", "assistant": "تمام، locker رقم 88."}]},
+  {"id": "e01", "day": 27, "lang": "en", "turns": [{"by": "layla", "user": "The concert at the Royal Opera House starts at eight, and I have our tickets.", "assistant": "Eight o'clock at the Royal Opera House, noted."}]},
+  {"id": "e02", "day": 28, "lang": "en", "turns": [{"by": "sara", "user": "Thanks Layla, you're the best!", "assistant": ""}]},
+  {"id": "e03", "day": 28, "lang": "en", "turns": [{"by": "omar", "user": "Good morning Layla, welcome back!", "assistant": ""}]},
+  {"id": "e04", "day": 29, "lang": "en", "turns": [{"by": "sara", "user": "Congratulations on the promotion, Layla!", "assistant": ""}]},
+  {"id": "r01", "day": 27, "lang": "ar", "turns": [{"by": "layla", "user": "الحفلة في دار الأوبرا تبدأ الساعة ثمانية، والتذاكر عندي.", "assistant": "الساعة ثمانية في دار الأوبرا، سجلتها."}]},
+  {"id": "r02", "day": 28, "lang": "ar", "turns": [{"by": "omar", "user": "مشكورة ليلى، ما قصرتي!", "assistant": ""}]},
+  {"id": "r03", "day": 28, "lang": "ar", "turns": [{"by": "sara", "user": "صباح الخير ليلى، الحمد لله على السلامة!", "assistant": ""}]},
+  {"id": "r04", "day": 29, "lang": "ar", "turns": [{"by": "omar", "user": "مبروك الترقية يا ليلى!", "assistant": ""}]}
  ],
  "facts": [
   {"id": "k01", "about": "@sara", "by": "sara", "session": "s01", "turn": 1, "day": 0, "predicate": "lives_in", "object": "Kuwait City", "predicate_type": "functional", "method": "user_stated"},
@@ -108,7 +117,9 @@
   {"id": "q34", "by": "omar", "lang": "mixed", "category": "self", "text": "كم رقم الـ locker مالي؟", "gold": ["k31|m05#1"]},
   {"id": "q35", "by": "layla", "lang": "mixed", "category": "self", "text": "what's my locker number؟", "gold": ["k32|m06#1"]},
   {"id": "q36", "by": "sara", "lang": "mixed", "category": "self_none", "text": "كم رقم الـ locker مالي؟", "gold": []},
-  {"id": "q37", "by": "layla", "lang": "mixed", "category": "other", "text": "شنو اللابتوب مال سارة؟", "gold": ["k30|m04#1"]}
+  {"id": "q37", "by": "layla", "lang": "mixed", "category": "other", "text": "شنو اللابتوب مال سارة؟", "gold": ["k30|m04#1"]},
+  {"id": "q38", "by": "omar", "lang": "en", "category": "other", "text": "What did Layla say about the concert?", "gold": ["e01#1"]},
+  {"id": "q39", "by": "sara", "lang": "ar", "category": "other", "text": "شنو قالت ليلى عن الحفلة؟", "gold": ["r01#1"]}
  ],
  "extraction": [
   {"id": "x01", "lang": "en", "by": "omar", "user": "I live in Lusail now.", "own": true, "facts": [[{"about": "@omar", "predicates": ["lives_in", "location", "city"], "object": "Lusail"}]]},

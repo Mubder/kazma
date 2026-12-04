@@ -279,6 +279,58 @@ the baselines' ten rounds:
 
 The same work cost about $45 at W9's Qwen prices.
 
+**Ran 2 Dec.** The dev main run ran from `4cb68e4c4`; the rest ran from a
+worktree pinned at `5059b61f3`, with Hugging Face read offline, one run at
+a time. `4cb68e4c4` is an ancestor of `5059b61f3`, and nothing under
+`kazma_core/memory` or `kazma_core/agent` changed between them.
+
+**A1 measures the code from before lanes A, B and C.** The pinned build
+carries lane A's benchmark harness and lane B's bound on memory's
+background calls. Neither touches what A1 measures: recall and the answer,
+read from stores that W9 wrote before either existed. Lane C is not in it.
+The stores are W9's, written on Qwen. Reader
+`gemini-2.5-flash-lite`; judges `gemini-2.5-flash-lite` and
+`gemini-3.1-flash-lite`, on Google Agent Platform (`global`).
+
+Spend, from every call's usage at list price:
+
+| Run | Calls | Spend | The plan's runs so far, of the owner's $65 |
+|---|---|---|---|
+| Before A1 (the plan's earlier runs) | | $13.55 | $13.55 |
+| Dev main | 5,633 | $1.1381 | $14.69 |
+| Dev noise | 1,200 | $0.0907 | $14.79 |
+| LoCoMo | 29,545 | $2.5302 | $17.32 |
+| MemoryAgentBench | 7,292 | $3.6118 | $20.93 |
+| BEAM 100K | 13,660 | $4.2087 | $25.14 |
+| **A1** | **57,330** | **$11.58** | **$25.14 of $65** |
+
+The dev main run's own cap counted $0.67: it missed Kazma's turns. The
+$1.14 was re-counted from every call's usage in its cache, and that gap is
+why the spend guard holds per request now (`scripts/bench_spend.py`). No
+run stopped, and no request was refused or went over its reservation.
+
+The stop rule holds: 0 of 200 dev answers flip between the main and noise
+runs, both for Kazma's block (128 right both times) and for the
+conversations alone (112). At temperature 0 the reader repeats itself, so
+the noise line every later dev step must clear is 0 flips.
+
+The results are `tests/fixtures/longmemeval/answers_dev_a1.json` (and
+`answers_dev_a1-noise.json`), `tests/fixtures/locomo/answers_a1.json`,
+`tests/fixtures/memoryagentbench/answers_a1.json` and
+`tests/fixtures/beam/answers_100K_a1.json`. The benchmarks page prints them.
+Rates at the first judge (LoCoMo's on its original answers):
+
+| Set | Kazma | Kazma's turn | Oracle | bm25 top 10 | bge top 10 | bm25 p50 | bge p50 |
+|---|---|---|---|---|---|---|---|
+| Dev | 0.640 | 0.665 | 0.795 | 0.640 | 0.695 | 0.495 | 0.505 |
+| LoCoMo | 0.343 | 0.367 | 0.569 | 0.394 | 0.257 | 0.402 | 0.298 |
+| MemoryAgentBench | 0.394 | 0.387 | | 0.506 | 0.485 | 0.494 | 0.387 |
+| BEAM 100K | 0.313 | 0.470 | | 0.322 | 0.330 | 0.246 | 0.272 |
+
+Dev also scored 0.650 with the same conversations read whole and 0.560 on
+the conversations alone. BEAM's turn sample left 1 of 150 questions
+unanswered.
+
 ### B1. Background model calls are cut at 60 seconds (M)
 
 **What it costs a person.** Take a message long enough, or full enough,
@@ -686,6 +738,121 @@ losses are translation errors.
 start at once, beside the other work. The diagnosis sets the fix's size and
 files, likely `memory/query_terms.py` and `kazma_core/arabic/`. $0.
 
+**Diagnosis (2 Dec, no model).** The stores' cached vectors reproduce W9's
+three rates exactly on today's code. What they rest on, and what loses:
+
+* **The instrument.** "Answer shown" counted any shown round that held
+  evidence, and the parallel set's store holds every question's sessions,
+  so another question's evidence counted. Counting each question's own
+  answer sessions, the rates are English 84.0 %, Gulf Arabic 79.0 %, MSA
+  75.7 % (gaps 5.0 and 8.3 points, not 2.2 and 6.1). A per-question store
+  (dev, the report split) holds no evidence outside its answer sessions,
+  checked over all 500 questions, so it reads as before.
+* **Meaning, the larger cause.** The Arabic evidence round's lift is about
+  0.02 lower (similarity 0.04 to 0.06 lower, the background lower too);
+  most losses are 0.003 to 0.07 under the 0.04 floor. That is C5's floor.
+* **Words, the second cause.** MSA function words count as content words
+  (عدد in "كم عدد", يمكنك, قمت, بما, عليه, كنت, ...), and an affixed form does
+  not meet its plain form (كلبي/كلب, لمتحف/متحف). Words alone recover about
+  2 of 16 MSA losses and 3 of 11 Gulf.
+* **The translation.** A few question translations choose another word
+  than the store's ("tanks" as خزانات where the store says حوض).
+
+**Decided (the main session, 2 Dec).** In order: the instrument counts each
+question's own evidence round, and no C3 number is published until it does
+(done: `scripts/longmemeval_bench.py` `ask`); the set's translation errors
+are fixed, with a version and the new texts' vectors appended; the words are
+fixed (MSA function words, affixed forms), with EN/AR pairs and no English
+recall lost on the locked sets. The meaning cause is C5's; C5, C4's runs and
+every measure that needs a paid model are later, and need their own budget.
+
+**Built (2 Dec, no model).** All three, each measured on the strict
+instrument:
+
+* **The translations, version 2.** Eleven fields of eight questions fixed,
+  each with its reason in the file (`fixes`, read by Claude, model-read, not
+  yet a person's check): "tanks" as fish tanks (حوض, the store's word), "best
+  friend", "most recently", "you gave me a list", "ocean sculpture", one
+  grammar error, and book titles kept as the store keeps them. Version 1 is
+  kept beside it; the new texts' vectors were appended to the cache (local
+  bge-m3). The result file names the version and the fixed fields.
+* **The words.** MSA's function words are stopwords (measured and left
+  out: عدد, به, بها each lost a question; إذا showed one more chunk in the
+  Knowledge benchmark's words-only lane). A question's Arabic word also
+  meets the memory's word without the one-letter preposition ل or the
+  "my" it was asked with, by `word_search`'s rule for "my" (ب stays on: in
+  Gulf Arabic it is also the future, "بنبات" is no "نبات"; measured without
+  it, every number read the same -- the stage 2 second review); every caller of
+  `coverage` passes the question as written, except a fact's, whose "my"
+  its own tables read (with both, the fact kinds' told set showed a fact
+  in another sense more often). One way only: read on the memory's side
+  too, the speakers set's Arabic precision fell (another member's "سيارتي"
+  for "Omar's car") and dataset v9's dense precision fell, so the memory's
+  side stays as written. That leaves one difference with English open (a
+  memory's "my car" meets "car" in English; "سيارتي" does not meet
+  "سيارة"): a decision for parity against the locked precision.
+
+| Answer shown (of 181) | English | Gulf Arabic | MSA |
+|---|---|---|---|
+| Old instrument, translations v1 (the page) | 91.7 % | 89.5 % | 85.6 % |
+| Each question's own evidence, translations v1 | 84.0 % | 79.0 % | 75.7 % |
+| Each question's own evidence, translations v2 | 84.0 % | 81.2 % | 77.3 % |
+| ... and the words | 84.0 % | 81.2 % | 77.9 % |
+
+The locked sets: nothing fell; dataset v9's Arabic precision 0.5065 ->
+0.5214 and overall precision 0.4868 -> 0.4878 (the lock raised, no
+rebaseline). English lost nothing. The gap is 2.8 points to Gulf and 6.1 to
+MSA; W9's target is not met, and what is left is the meaning cause (C5's).
+The published page still shows the old instrument's numbers: its result file
+also carries the model reader's answers, a paid run, so it is regenerated
+with C5's budget, not from this lane. Not measured, not changed: the
+keyword query, `mentions` and the block's focus do not read the question's
+"my" and preposition forms (built 3 Dec, below).
+
+**Tried and declined (the main session, 3 Dec): the memory's side.** Read
+on the memory's side as well (a memory's "my" and ل off too), MSA rose
+77.90 -> 79.01 % but Gulf Arabic fell 81.22 -> 80.66 % (one question), and
+locked precision fell: the speakers set's overall precision 0.6167 ->
+0.6069, its Arabic precision 0.62 -> 0.5867 (q28 "شنو سيارة عمر؟" showed
+another member's "سيارتي") and its "another member" precision 0.6708 ->
+0.6292, and the benchmark's dense precision 0.2259 -> 0.2223 (q1006, a
+memory's preposition). Read on the memory's side alone, the same losses.
+Not now: a memory's "سيارتي" still does not meet a question's "سيارة".
+
+**Built (3 Dec, no model): the rest.** The keyword index, its confirm and
+the block's cut read the question's forms too:
+
+* `query_terms.search_terms(asked=)` follows each Arabic word with its
+  forms, in the question's spelling and folded: the full-text index holds a
+  memory as written and folds no Arabic letter, so "اطروحه" finds no
+  "أطروحة" (`_as_written`). Recall's turn lanes ask with them (the FTS
+  query, the word fallback's LIKE and its `mentions` confirm, the words the
+  Postgres mirror searches and confirms by); a fact's lanes keep the words
+  as asked, as `coverage`'s fact lane does.
+* The block's cut centres on a form as on the word, and counts the
+  question's word once whichever form a memory says it in (`word_spans`'
+  *forms*), the space's names only themselves.
+* Left as they were, declared in the gate: the past-chat fallback (no
+  locked set measures it) and the memory panel's search box (an operator's
+  typed words).
+
+**Measured (3 Dec, no model, two cores).** The parallel set reads the same,
+question by question: English 83.98 %, Gulf Arabic 81.22 %, MSA 77.90 %, with
+the same rounds shown and the same precision. The questions it still loses
+are lost by meaning (C5). Every locked set reads the same too:
+* all 111 of the benchmark's gated scores (overall hit rate 0.9005,
+  precision 0.4878);
+* all 30 of the speakers set's (overall precision 0.6167, nothing
+  misattributed);
+* the small store's.
+
+Latency is within run-to-run noise: over two alternating pairs, the main
+set's p50 was 119.7 and 123.4 ms on the parent and 114.0 and 110.9 ms here.
+The sets do not hold what the change earns: a question whose only shared
+word is affixed (the tests' pairs). No set measures the block's cut either:
+the parallel set counts the rounds shown, not their text. No lock was
+raised, because nothing rose.
+
 ### C4. Finding 25: at ten times the store, recall is over its time budget (M)
 
 **What it costs a person.** A year of daily use makes a store about ten
@@ -755,6 +922,135 @@ decision, for the main session; nothing more is built here.
 
 C4 comes before C5 because C5 adds gathered candidates. C5's time cost is
 then measured on the faster recall.
+
+**Built (3 Dec, no model).** Measured first, the cause was not where the plan
+put it. On Kazma's benchmark store a recall's distinct texts were 258 of its 263
+`content_terms` calls, so a memo of texts alone saved little. The cost was in
+each word: 16,000 `normalised_word` calls a recall, the same few thousand words
+over and over, each trying 15 Arabic article forms, an English word too. At
+10x, recall's own tenant check of its candidates read every row of the store,
+twice a recall.
+
+* (a) A recall runs inside `query_terms.normalised_once`: each distinct
+  text's content words and each distinct word's normal form are worked out
+  once, held for the recall alone and dropped when it ends. `normalised_word`
+  tries the article forms only on a word whose first letter can begin one.
+* (b) The display reads the rows the ranking read, plus one statement for
+  any it did not (it read each hit's row again). The turns around every hit
+  are one statement (one each). The access bumps are one `UPDATE ... IN`
+  per table and count (one per row). The memory config is read once (five
+  times). With no ANALYZE on the memory stores, SQLite read
+  `tenant_id = ? AND id IN (...)` through a tenant index from about ten
+  ids on: every row of the tenant. Recall's candidate check took 20 ms a
+  call at 10x, against 0.05 ms by the key. Every such read of an id-keyed
+  memory table now writes `+tenant_id = ?`, which gives the same rows (recall
+  5, and forget, the graph copy, history import, recall records and
+  roll-ups 7).
+* Nothing a recall returns moved. All 384 results of Kazma's store (both
+  sets), the speakers set and the small store were identical, before and
+  after, with each seeded fact id by its order. The gate keeps this: memo
+  on against memo off, on those stores and a scale store.
+
+**Measured (no model, two cores, below normal).** The real-vector fill
+takes 1.1 s an episode on this PC (the 10x took 7.5 hours on 29 Nov), so
+the scale bench's stores were filled with its stand-in embedder: the same
+17,230 turns and 672 facts at 10x, filled in 20 s. The parent and C4 were
+timed on copies of the same store, three rounds each, in both orders:
+
+| | 1x p50 | 1x p95 | 10x p50 | 10x p95 |
+|---|---|---|---|---|
+| Before (dca845247) | 0.042-0.043 s | 0.070 s | 0.147-0.148 s | 0.204 s |
+| After | 0.035-0.039 s | 0.056 s | 0.119 s | 0.155 s |
+
+These are recall without the question's real embedding, which takes about
+0.043 s (W8). The W8 real-vector 10x p50 of 0.182 s less the 0.028 s saved
+gives about 0.154 s, at the budget and not proven under it: no real 10x
+store was timed. The exact vector scan is now the largest part of a 10x
+recall (0.087 s of 0.156 s profiled), the evidence ranking 0.042 s, the
+keyword index 0.006 s. Per the stop rule, nothing more is built here: the
+vector index is the main session's decision.
+
+**Found, not changed.** On Kazma's store the weekly summaries cost 35 ms a
+recall in a pure-Python cosine (`_cosines`, 10 million multiplications for
+60 questions). numpy would be faster but could move a tie by rounding, so
+it waits for its own measurement. Of one recall's 208 statements, 151 ran
+inside the full-text index (segment reads of the prefix query), which an
+`optimize` or a prefix index would cut: a schema decision.
+
+### C6. The MAB reading: the words lane's best match, and a long question's cut (S; tried and declined)
+
+**Where it came from.** This lane's reading of MemoryAgentBench (2 Dec),
+with no model, on the stores and cached vectors of the run whose answers
+it read: the questions BM25 answers and Kazma misses, and where the
+answer's chunk stands in recall. Of the 74 whose answer chunk BM25 ranked
+first:
+
+* Kazma showed the chunk for 46, and the answer was cut from its line;
+* 24 sat under the evidence floor (0.026 to 0.039 against 0.04);
+* only 4 cleared the floor and were cut behind the best.
+
+In `ruler_qa1_197K` alone the counts are 25 shown, 12 under the floor, 7 cut
+behind the best and 1 never a candidate. On eventqa a question lists its
+options before it asks. Its median question has 77 content words, against
+LongMemEval dev's 7 (7 of 200 over 15) and at most 9 in Kazma's benchmark.
+
+**Two candidates** (agreed with the main session, 3 Dec). Each was chosen on
+dev and the locked sets, because MAB is a transfer set: it measures and
+never chooses.
+
+* (a) The words lane's best match (the full-text index's first hit) is kept
+  when it clears the floor, even where the gap behind the best meaning would
+  cut it.
+* (b) A long question (over 15 content words) has its lines cut around its
+  six words that the fewest of the recall's candidates hold, not around all
+  of its words.
+
+**Measured (3 Dec, no model, four cores at below normal),** each against
+the parent (c0e526477):
+
+* **(a) on dev.** Every answering conversation was shown for 0.8247 -> 0.8299:
+  one question gained (852ce960) and none was lost. Every other measure read
+  the same.
+* **(a) on the locked sets.** Every hit rate read the same, but precision
+  fell:
+  * the speakers set's overall precision went 0.6167 -> 0.6069, below its
+    lock. q13 ("What is Sara allergic to?") showed one more line, which did
+    not answer it. The set's "another member" precision went 0.6708 ->
+    0.6292 and its English precision 0.5843 -> 0.5647, both below their
+    locks too;
+  * Kazma's benchmark (dataset v9) went 0.4878 -> 0.4890 in overall
+    precision. Two
+    questions gained an answering line (q957, q1305 in Arabic) and two gained
+    one that does not answer (q003, q101). Its single precision went
+    0.5217 -> 0.5125 and its paraphrase precision 0.4236 -> 0.4206, both
+    below their locks;
+  * the small store read the same, with 2.76 -> 2.77 lines shown;
+  * the parallel set read the same in every wording and every kind of
+    question.
+* **(a) on MAB.** The gold answer was in the block for 323 of 1,400 before
+  and after, the gold chunk was shown for the same questions, and no eventqa
+  block changed.
+* **(b) on dev.** No question moved. No locked question is long enough for
+  (b) to touch.
+* **(b) on MAB.** It changed 197 of eventqa's 500 blocks, and it cut the gold
+  option's own words out of them: the share of those words in the block went
+  0.4404 -> 0.4136 (14 up, 63 down), and 11 blocks held them all, against 17.
+  The densest stretch around the rarest words is not where the answer is.
+
+**Declined (3 Dec), by the plan's rule.**
+
+* (a) earns one dev question and nothing on MAB, and the locks refuse five
+  of its precisions (three of the speakers set's, two of the benchmark's).
+  The gap is what drops only 4 of the 74. MAB
+  loses at the floor and at the line's cut, and both are C5's.
+* (b) loses more of eventqa than it finds.
+
+No paid run was made. With nothing moved on MAB and one question moved on
+dev, the reader run planned for C6 (about 1,400 calls, about $0.30) would
+have measured noise. Spend: $0. The code is unchanged.
+
+C5's 22b cuts a weak line around the question's words, or around the
+passage that brought it, as its own section says. It does not build on (b).
 
 ### C5. Finding 22: questions across conversations or over time see too few of them (M-L)
 
@@ -884,6 +1180,142 @@ built, and the main session decides what follows.
 * Files: `memory/recall.py`, `memory/question_shape.py`,
   `memory/episode_text.py` and `memory/limits.py`.
 
+**Built (3 Dec): 22b alone, on Kazma's dev answers.**
+
+* **What changed.** A question asking how many, or a total
+  (`question_shape.asks_how_many`), has its possibly related lines cut
+  around the question's words, or around the passage that brought them.
+  The cut is at the least room (`RECALL_OTHER_LEAST`, 250 characters), not
+  from the line's start (200 + 300; a list's 120 + 160). That is where a
+  count's instance usually stands: "By the way, my weekends have been all
+  about Uber Eats" after a talk about recipes.
+* **What did not change.**
+  * The count reading lists nothing and lowers no floor: `asks_for_all`
+    reads as before.
+  * Every other question's line is made exactly as before. All 183 of the
+    product measures' blocks are byte-identical, the benchmark's 5 count
+    questions included: none of them shows a possibly related line.
+* **The question shapes.**
+  * English: "how many", "total", "altogether", "combined", "sum of".
+  * Arabic, folded: "كم مرة", "عدد", "المجموع", "الإجمالي" and
+    "الإجمالية", "إجمالاً", "الكلي", and "كم" before a noun ("كم وصفة
+    جربت؟").
+  * "كم" before a verb ("كم صرفت", "كم صرفنا"), a measure ("كم سعر",
+    "كم رقم") or "من الوقت" is "how much" or "how long", as English's "how
+    much" is.
+  * On the LongMemEval translations, 73 of the 77 English count questions
+    read as one in Gulf Arabic and 74 in MSA. The plan's Arabic list alone
+    gave 12 and 43.
+  * Every alternative of both patterns is paired in English and Arabic
+    (`tests/test_memory_gathered_line.py`, a planted alternative as the
+    control).
+* **Measured: Kazma's block, dev 200 answered.** Reader
+  gemini-2.5-flash-lite; judges gemini-2.5-flash-lite and
+  gemini-3.1-flash-lite; the w9-dev-qwen written stores.
+
+  | | judge 1 right | up / down | judge 2 right | prompt tokens, mean | spend |
+  |---|---|---|---|---|---|
+  | before | 128 (0.64) | | 132 | 1,451 | $0.09 |
+  | 22b | 135 (0.675) | 7 / 0 | 134 | 1,448 | $0.09 |
+  | 22b, noise run | 135 | 0 flips | 134 | | $0.09 |
+
+  * The 7 gained are 4 multi-session questions and 3 temporal ones.
+  * This reader gives the same answer to the same block (A1's main and
+    noise runs: 0 flips in 200).
+* **Measured: no model.**
+  * Every locked set reads the same as a plain lock: the benchmark's 111
+    gated scores, the speakers set, the small store, the fact kinds'
+    lists and the product measures.
+  * The parallel set reads the same in every wording.
+  * Dev's free proxies read the same but the block: p50 5,347 -> 5,300
+    characters, tokens p50 1,337 -> 1,325 and p95 1,489 -> 1,493.
+
+**Reviewed (3 Dec, xhigh) and fixed.**
+
+* **High: a cut took a quotation's label away.**
+  * A line cut around the question's words could begin inside a page's
+    quotation and keep only its closing "»]". "How many concerts did I go
+    to?" then read a page's line-up as the person's concerts.
+  * It hit the strong lines (on main) and, since 22b, a count's weak
+    lines, in both languages.
+  * Every cut now goes through `episode_text._cut`, which re-opens the
+    label or closes the quotation. Gates:
+    `tests/test_memory_quotation_cut.py`.
+* **Medium and Lows: the count shape.**
+  * "كم" before a measure, an amount, a verb, "لي ما" or a pronoun reads
+    as how much or how long, with "ال" and the owner taken off.
+  * "total", "altogether", "combined", "in all" and "overall" count only
+    in a question that asks an amount or a count.
+  * "وكم", "كم من", "عددهم" and "مجموعهم" count; so do a noun ending as a
+    verb before a verb or a holding, and "the number of" in a question.
+  * Over the 500 English questions and their 182 Gulf and 182 MSA
+    translations, the count reading changed for one: "What was the page
+    count of the two novels…" now counts. A draft changed 6 more, each
+    wrong, and was fixed before this commit: "total weight" lost, "the
+    phone number of" and "the number of cups" read as counts, "مجموعة"
+    read as "مجموعه" (twice), and "نبتة" read as a verb.
+* **Low: "كم وصفة جربت؟" against "How many recipes have I tried?"** The
+  Arabic read as a list too was measured on the locks:
+  * dense gated precision went 0.2259 -> 0.2199;
+  * overall gated precision went 0.4878 -> 0.4871;
+  * the small store went 0.6771 -> 0.6712;
+  * the fact kinds' lock failed.
+
+  Declined, and recorded in AGENTS.md section 57 (`DECLINED_PARITY`).
+* **Measured, no model, against 22b.** All read the same:
+  * the benchmark's 111 gated scores;
+  * the speakers set and the small store;
+  * the fact kinds' lists;
+  * all 183 product-measure blocks, byte-identical;
+  * dev's free proxies, every field of all 200 questions;
+  * the parallel set in every wording.
+* **Dev answered** (the same reader and judges, written run
+  `w9-dev-qwen`): **135 of 200 holds**.
+  * All 400 prompts were the same as 22b's run, so every answer and
+    verdict came from its cache.
+  * Spend: $0.00 (hard stop $0.50). Lane C's spend is still $0.54.
+
+**Tried and declined (3 Dec): 22a, gathering, with 22b.** A count kept
+every conversation above the question's background, and a count was read
+as a list.
+
+| | before | 22a | 22a + 22b |
+|---|---|---|---|
+| dev: right (judge 1) | 128 | 127 (3 up, 4 down) | 135 (9 up, 2 down) |
+| dev: every answering conversation shown (no model) | 0.8247 | 0.8763 | 0.8763 |
+| dev: precision of the shown | 0.828 | 0.7859 | 0.7859 |
+| parallel set, evidence turn EN / Gulf / MSA | 83.98 / 81.22 / 77.90 | | 86.19 / 84.53 / 81.77 |
+
+* **Five gated precisions fell:**
+  * dense 0.2259 -> 0.2092;
+  * list 0.5071 -> 0.5002;
+  * overall 0.4878 -> 0.4854;
+  * second.dense 0.2732 -> 0.2420;
+  * second.overall 0.4050 -> 0.4022.
+* **Elsewhere:**
+  * the small store's precision went 0.6771 -> 0.6699;
+  * the product measures' token maximum went 1,341 -> 1,487;
+  * the fact kinds' lock failed: "كم حفلة غنائية حضرت؟", read as a list,
+    showed a neighbour's wedding as possibly related.
+* **Why declined.** The trade rule refuses this trade: nothing gated rises by
+  0.05. The main session declined to lock it outside the rule, since that
+  would be editing a gate to pass. The owner may overrule.
+* **What follows.** 22b alone gains as much as 22a + 22b, with no lock
+  moved. By the stop rule, 22c and 22d are for the main session to decide.
+* **For the owner's memory audit (after 8 Dec).** Gathering showed 10 more
+  dev questions with every answering conversation, and raised the parallel
+  set by 2 to 4 points. Its cost fell on locked precision, and its answers
+  came only with 22b. A measured dev gain cannot pay for a trade today.
+  Whether it should is the audit's question.
+
+Spend (lane C): $0.54 at list prices. That is six dev runs of $0.09,
+each with a hard $0.30 stop:
+
+* before;
+* 22a;
+* 22a + 22b and its noise run;
+* 22b and its noise run.
+
 ### D1. The transfer sets again, and the report split's one look (S of work; about two days of runs)
 
 This runs after lane C has landed on main and been deployed. B1 changes no
@@ -903,6 +1335,134 @@ as A1.
 Spend: about 18,000 calls, about $15 at W9's Qwen prices. That is LoCoMo
 4,620, MemoryAgentBench 1,400, BEAM 100K about 2,500, the report split about
 6,300, and the own turn about 3,000.
+
+**Ran 2-3 Dec.** D1 ran from a worktree pinned at `67f94198f`, main with
+lane C landed and deployed, with Hugging Face read offline, one run at a
+time on four cores at below-normal priority. The order was LoCoMo,
+MemoryAgentBench, BEAM 100K, dev, then the report split once those three
+were read. It used A1's stores (W9's, written on Qwen), A1's reader
+`gemini-2.5-flash-lite`, and A1's judges `gemini-2.5-flash-lite` and
+`gemini-3.1-flash-lite`, on Google Agent Platform (`global`).
+
+Spend, from every call's usage at list price, each run under its own hard
+stop:
+
+| Run | Calls | Spend | Stop | The plan's runs so far, of the owner's $65 |
+|---|---|---|---|---|
+| Before D1 (through A1) | | | | $25.14 |
+| LoCoMo | 5,452 | $0.7196 | $1.50 | $25.86 |
+| MemoryAgentBench | 1,715 | $0.6084 | $2.00 | $26.47 |
+| BEAM 100K | 3,646 | $1.2598 | $2.50 | $27.73 |
+| Dev | 2,664 | $0.7697 | $1.50 | $28.50 |
+| The report split's one look | 7,200 | $0.9459 | $2.00 | $29.44 |
+| **D1** | **20,677** | **$4.30** | **$9.50** | **$29.44 of $65** |
+
+No run stopped, and no request was refused or went over its reservation.
+
+Each run's log, A1's and D1's alike, has one line: "Model 'gpt-4o-mini'
+not found in any configured provider". It is the registry building a client
+at start. No request ever named that model, since the cap prices only the
+Gemini models and refuses any other before it is sent. Kazma's own turn
+answers through the run's one reader client (`longmemeval_turn` patches
+the live client, failover off). So the turn's columns are comparable
+between A1 and D1.
+
+Rates at the first judge (LoCoMo's on its original answers), A1 → D1:
+
+| Set | Kazma | Kazma's turn |
+|---|---|---|
+| Dev | 0.640 → 0.640 | 0.665 → 0.660 |
+| LoCoMo | 0.343 → 0.398 | 0.367 → 0.487 |
+| MemoryAgentBench | 0.394 → 0.392 | 0.387 → 0.407 |
+| BEAM 100K | 0.313 → 0.313 | 0.470 → 0.470 |
+
+* **LoCoMo gains**, at both judges. Kazma's recall went from 0.343 to 0.398
+  (second judge 0.284 to 0.349), and its own turn on the fixed 150 went from
+  0.367 to 0.487. C1 and C2 said LoCoMo's questions about one speaker
+  should gain here. This run does not split the gain by fix.
+* **MemoryAgentBench and BEAM 100K hold.** BEAM's turn now answers all 150
+  of its sample (A1 left one).
+* **Dev's blocks are unchanged.** Kazma's block, the conversations read
+  whole and the conversations alone flip 0 of 200 answers against A1, and
+  only one question's prompt changed size. Kazma's turn flips 29 answers in
+  all, 14 gained and 15 lost (net one fewer right). It now makes more calls (464 against 433) and
+  tool requests (253 against 226), reading 29.2K tokens a question against
+  26.7K. A1's noise run measured only the blocks, so the turn's own repeat
+  noise is not known: the turn is unchanged within its flips, not down.
+
+**The report split, looked at once** (logged in
+`tests/fixtures/longmemeval/report_looks.json`), 300 questions, first judge
+and second:
+
+| Condition | Rate | Second judge | Tokens a question |
+|---|---|---|---|
+| Kazma's recall | 0.670 | 0.660 | 1,445 |
+| The conversations alone | 0.600 | 0.583 | 1,332 |
+| The same conversations read whole | 0.700 | 0.690 | 2,421 |
+| Oracle | 0.733 | 0.727 | 6,326 |
+| bge-m3's 10 nearest | 0.687 | 0.677 | 4,947 |
+| BM25's 10 best | 0.643 | 0.630 | 5,217 |
+| bge-m3 at Kazma's median block budget | 0.563 | 0.513 | 1,134 |
+| BM25 at Kazma's median block budget | 0.557 | 0.530 | 1,147 |
+
+The judges agree on 94.7 % of its answers.
+
+Kazma's recall scores 0.670 on the report split. That is below the oracle's
+0.733, the same conversations read whole at 0.700, and bge-m3's ten nearest
+at 0.687. bge-m3's ten read about 3.4 times Kazma's tokens (4,947 against
+1,445).
+
+At Kazma's median block budget, Kazma beats both plain methods by about 11
+points (0.670 against 0.563 and 0.557). That budget is not equal tokens: the
+plain methods sent 1,134 and 1,147 tokens a question against Kazma's 1,445.
+On MemoryAgentBench it goes the other way at the same budget. A1's BM25 at
+Kazma's median block budget scores 0.494, against D1's 0.392 for Kazma, about
+10 points ahead, and BM25's ten best score 0.506. D1 did not ask the
+baselines again there, so A1's stand. On LoCoMo, A1's BM25 at Kazma's median
+block budget (0.402) is still just above D1's 0.398.
+
+Kazma is lowest on two types: multi-session 0.575 (of 80) and temporal
+reasoning 0.550 (of 80). Those are C5's targets: questions across
+conversations and over time (finding 22). The report split's gate (80 %)
+is not met.
+
+**The free runs** (no model) ran after the paid ones, on the same build.
+Their files are the transfer sets' `proxies_d1.json` /
+`proxies_100K_d1.json` and `tests/fixtures/longmemeval/parallel_d1.json`.
+
+* **LoCoMo's proxies say why it gained.** Kazma's block now shows the
+  evidence message for 43.4 % of questions (A1 20.5 %, of 1,536), and every
+  answering session for 65.5 % (53.6 %). The answer's text is in its block
+  for 21.2 % (16.2 %, of 1,517), and in the memories it showed, read whole,
+  for 16.9 % (8.8 %). The plain baselines' columns did not
+  move. Their columns at Kazma's block budget moved by under a point,
+  because Kazma's block sizes changed.
+* **MemoryAgentBench's and BEAM 100K's proxies hold**, as their answers
+  did. BEAM's are A1's to the fourth decimal. MemoryAgentBench's differ only
+  in the answer's text in Kazma's block, 23.07 % against 23.14 %.
+* **The parallel set**, each question's own evidence round, translations
+  version 2. Answer shown (of 181): English 84.0 %, Gulf Arabic 81.2 %, MSA
+  77.9 %. These are exactly C3's last measured row, so C3's after holds on
+  the deployed build: 2.8 points to Gulf and 6.1 to MSA. On the old instrument
+  (any answer session shown), English holds at 92.3 %, Gulf goes from
+  88.9 % to 90.6 %, and MSA from 86.2 % to 87.9 %.
+* **The page's parallel section is not changed.** It still reads
+  `parallel.json`, on the old instrument and translations version 1. C3's
+  decision publishes the parallel set's new numbers with C5's run. D1's run
+  is kept beside it, unpublished.
+
+The report split's file holds 300 questions under eight conditions. That
+passed the result files' size rule (under 200,000 characters), so
+LongMemEval's answer files now keep each condition's verdicts and tokens as
+one list a row, as BEAM's do. They are read back as the same columns
+(`longmemeval_bench.pack_answer_run` and `read_answer_run`). The 11
+committed answer files that have a conditions list were re-encoded
+losslessly.
+
+Each run's section on the benchmarks page ends with a "Said plainly" line,
+as the page's earlier sections do. It names every condition above Kazma's
+block, with its tokens. An after that did not ask the baselines again is
+set against A1's and says so (the review of D1).
 
 ### D2. BEAM 1M and GroupMemBench, measured on Gemini (L of running; S of work)
 
@@ -981,6 +1541,7 @@ Wall clock:
 | C2 Finding 24 | S-M | $0 | `memory/recall.py`, `memory/speakers.py` | C1 | B1, D2's writes |
 | C3 The Arabic gap | S diagnosis; fix sized by it | $0 | diagnosis: none; fix: likely `memory/query_terms.py`, `arabic/` | diagnosis: P0; fix: C2 | the diagnosis runs beside everything |
 | C4 Finding 25 | M | $0 | `memory/recall.py`, `memory/query_terms.py`, `memory/episode_text.py` | C3 | B1, D2's writes |
+| C6 The MAB reading (two candidates) | S | $0 (its ~$0.30 reader run was not needed) | none: both declined | C4 | B1, D2's writes |
 | C5 Finding 22 (22a to 22d) | M-L | ~6,000 calls; ~$5 | `memory/recall.py`, `memory/question_shape.py`, `memory/episode_text.py`, `memory/limits.py` | C4 | D2's writes |
 | D1 Transfer sets, report look | S + 2 days of runs | ~18,000 calls; ~$15 | none | lane C on main | D2 |
 | D2 BEAM 1M and GroupMemBench | L of running | ~95,000 calls, ~240M prompt tokens; ~$120 | none | writes: B1b; answers: C5 | lane C |
@@ -1009,7 +1570,7 @@ first, as soon as the Gemini provider lands):
 
 1. B1, and B1b if it is adopted;
 2. C1 and C2 (shared spaces);
-3. C3 and C4;
+3. C3, C4 and C6 (C6 built nothing: both candidates were declined);
 4. C5;
 5. D1, D2 and the page.
 
@@ -1058,3 +1619,126 @@ day later.
 5. **Spend.** On these Gemini models the plan comes to roughly $250 to
    $300, or about $200 with gemini-2.5-flash-lite for the bulk writes. G0's
    small priced run confirms that before the big ones (section 4).
+
+### Decided by the owner (2 Dec 2026): the budget and the scope
+
+These replace the spend line of item 5 and the models of item 1 above.
+
+1. **Budget.** $65 for every run of this plan, the poisoning measurement's
+   $2.90 included. $100 is an absolute ceiling that only the owner opens,
+   and only if $65 truly is not enough. Every run has its own `--stop-usd`,
+   a hard stop (each call reserves its worst case before it is sent), and
+   the stops together never pass what is left. Spend is counted at list
+   prices from third-party price lists, not the billed amount; the measured
+   spend is used wherever there is one.
+2. **Models.** The reader is gemini-2.5-flash-lite; the first judge is
+   gemini-2.5-flash-lite; the second judge is gemini-3.1-flash-lite.
+   gemini-3.8-flash is used nowhere (it always thinks, about 18 times a
+   reader call's cost). Scores from this reader are not comparable to W9's
+   Qwen numbers: the comparison is before (A1) against after (D1) on the
+   same reader and judges, and the page says so. The writer, when a write
+   is funded, is gemini-3.1-flash-lite: G0 measured gemini-2.5-flash-lite
+   below it on the facts table beyond its noise.
+3. **Scope.** A0 and B1 (built); G0 (run: $2.49); A1's "before" and D1's
+   "after", on LongMemEval (dev, and the report split's one look at D1),
+   LoCoMo, MemoryAgentBench, BEAM 100K and the English and Arabic parallel
+   set. A1 and D1 read the same stores: the ones W9 wrote, their deep pass on
+   Qwen (qwen3.8-flash; 2.2 item 3). They make no writer call and are priced
+   as the reader and the two judges only, and the page says the before and
+   the after share one set of stores. Cuts: LoCoMo's whole conversation is not asked, the
+   equal-size columns are at Kazma's median size only, and Kazma's own turn
+   is asked on 150 questions a set.
+4. **Not run now, each needing a budget of its own:** D2 (BEAM 1M and
+   GroupMemBench stay "not measured" on the page; GroupMemBench is planned
+   for just before Spaces is switched on, BEAM 1M is for the Fable audit to
+   decide; the harness's `written` step is built); B1b (the deep pass's
+   level stays `default`; the live DeepSeek deep pass's level is
+   unmeasured); B1's 60 s against 300 s measure beyond the run already
+   made; C5's dev answer runs; the real-use runs (`scripts/memory_real_use.py`,
+   later, needing a budget of their own: not part of A1 or D1). A real-use
+   run needs a required `--stop-usd` that caps the private Kazma's own
+   calls too (`ChildCap` reads its ledger as the run goes and kills its
+   process tree past the stop; a stop reached exits 3), and every model it
+   uses in `PRICES` and `THINKING_IN_LIMIT` from a measurement; DeepSeek has
+   the owner's standing yes for credit, and still a hard stop.
+5. `can_turn_off_reasoning` stays False for Google's endpoint, so a turn on
+   Gemini sends no reasoning level and turns do not change.
+## 7. Decided while building (lane C)
+
+1. **"And" before a short value: security first, not parity** (the main
+   session, on the stage 2 re-review's M3, 2 Dec 2026). When a turn read
+   outside text, a fact is the user's only when the user's own words hold
+   its value (`outside_source.users_words_hold`). Arabic "و" ("and") is set
+   aside there only before four letters or more. So "سكنت الكويت وقطر" does
+   not hold "قطر", where "I lived in Kuwait and Qatar" holds "Qatar": beside
+   a file or a page, that Arabic fact is not filed as the user's (the turn
+   itself is kept and recalled). Why: set aside before three letters, a
+   personal space, which knows only its owner's name, filed a planted "سام"
+   beside "صديقي وسام" ("وجدي" held "جدي", "وهبة" held "هبة"). This is a
+   deliberate exception to §57's parity. The test asserts both outcomes
+   (`tests/test_paired_languages.py`), and §15 H records it. Reversible if
+   the owner prefers recall over safety.
+2. **One rule for a one-letter prefix: four letters left** (the main
+   session, on the stage 2 third review's M2 and Low, 2 Dec 2026). The
+   question's forms (`query_terms._asked_forms`, ل only) and the user's own
+   words beside outside text (`outside_source._word_forms`, و ب ل ك ف) both
+   ask `query_terms.without_prefix`: a prefix comes off only when four
+   letters or more are left, and never off one of the space's people's
+   names. Three letters were too few on both sides: "لطيف" read as "طيف",
+   "اللجنة" as "جنه"; "بكرة" held a planted "كرة", "بسام" a planted "سام".
+   Measured without a model: ل earns one MSA question of the parallel set
+   ("لمتحف", 77.35 -> 77.90 %), which the rule keeps; the locked sets read
+   the same with or without it. The cost, the same exception as item 1,
+   kept small by a closed list (the fourth review, 2 Dec 2026): a prefix
+   still comes off a three-letter word on `query_terms.SHORT_PLACES`, so
+   "ساكن بدبي" holds "دبي" as "I live in Dubai" holds "Dubai"; a
+   three-letter word off it does not ("بصور", in Tyre -- صور is as often
+   "pictures"). The fifth review cut the list to دبي and مكة: folded, "وجده"
+   (he found it) held a planted "جدة", and "بقطر" (with a diameter), "ومصر"
+   (and insisting), "وعدن" (they promised) are words of their own -- so
+   "and Qatar" is the exception again. The memory's side reads the same rule
+   (`query_terms.proclitic`: a memory's "بكرة" no longer holds a question's
+   "كرة"). Still open: a word or a stranger's name that leaves four
+   letters ("بطاقة", a card, holds "طاقة", energy; "بدرية" holds "درية").
+   Not on the rule yet: `event_text._forms` (an event value's words, two
+   letters left), declared in the gate and left as a follow-up that needs
+   its own measurement on the fact sets; and `forget_mentions`, which
+   matches by substring (`mention_match.Needle.in_text`: "forget كرة"
+   forgets "بكرة", as "forget art" forgets "party") -- its own rule
+   (§15 I), a follow-up.
+
+## 8. Later, each with what starts it
+
+1. **A vector index for recall** (the main session, 3 Dec 2026: not now).
+   * Why not now:
+     * today's store recalls at a p50 of 0.035 to 0.039 s, far under the
+       0.15 s budget;
+     * ten times today's store is a future size;
+     * an index means a new dependency and approximate search, which risks
+       the nothing-lost rule (§15 F).
+   * What starts it: a real store passes about 5 times today's size, or a
+     10x timing with the real embedder goes over 0.15 s.
+   * At 10x, C4 measured the exact scan at 0.087 s of a 0.156 s recall.
+2. **The weekly summaries' cosine** (found in C4, not changed).
+   * `_cosines` (`memory/recall.py`) multiplies in pure Python. On Kazma's
+     store it takes 35 ms a recall (10 million multiplications for 60
+     questions).
+   * numpy would be faster, but rounding could move a tie, so the change
+     needs a measurement of its own: every benchmark result identical, or
+     the tie's order pinned.
+   * What starts it: the next step on recall's time.
+3. **The full-text index's prefix reads** (found in C4, not changed).
+   * Of one recall's 208 statements on Kazma's store, 151 ran inside the
+     FTS5 index, reading segments for the prefix query. An `optimize` after
+     a fill, or a prefix index on the table, would cut them.
+   * Either is a schema decision for every store.
+   * What starts it: the keyword lane showing in recall's profile. At 10x it
+     took 0.006 s of 0.156 s.
+4. **One statement for each event among the ranked facts** (found in C4, not
+   changed).
+   * `_by_event` reads each event's latest occasions by a per-event order
+     and LIMIT, which one statement does not keep.
+   * It is declared in `tests/test_recall_statement_count.py`
+     (`DECLARED_LOOPS`). A question names few events.
+   * What starts it: a store whose recalls rank many events at once (a habit
+     logged daily), seen in a recall's statement count.

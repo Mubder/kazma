@@ -84,6 +84,35 @@ def _explicit_workspace() -> Path | None:
     return path if path.is_dir() else None
 
 
+def _first_root() -> Path:
+    """The first workspace of a fresh store, made: ``KAZMA_WORKSPACE`` (the
+    operator's own choice) unless it is inside Kazma's install; in an HA
+    container the paired volume's sandbox (its application folder is
+    ephemeral); else the projects folder (``workspace.projects_folder``, the
+    install's own). Never the working folder, never the install: a projects
+    folder the rule refuses (a setting from before it) gives the default
+    sandbox, said."""
+    from kazma_core import store_registry
+    from kazma_core.workspace.binding import default_sandbox_root
+
+    explicit = _explicit_workspace()
+    if explicit is not None:
+        if not store_registry.is_in_install_tree(explicit):
+            return explicit
+        logger.warning("[WorkspaceStore] KAZMA_WORKSPACE (%s) is inside Kazma's own install: "
+                       "the projects folder is the first workspace instead", explicit)
+    if os.environ.get("KAZMA_RUNTIME_HA") == "1":
+        return default_sandbox_root()
+    from kazma_core.workspace.projects_folder import ProjectsFolderRefused, projects_folder
+
+    try:
+        return projects_folder(create=True, space=False)
+    except (ProjectsFolderRefused, OSError) as exc:
+        logger.warning("[WorkspaceStore] the projects folder cannot be the first workspace (%s): "
+                       "the default sandbox is, until one is chosen on the Workspace page", exc)
+        return default_sandbox_root()
+
+
 class WorkspaceStore:
     """SQLite-backed store for multi-project workspaces.
 
@@ -119,37 +148,22 @@ class WorkspaceStore:
             conn.executescript(_SCHEMA)
             self._migrate_repo_columns(conn)
 
-            # Boot-time: seed the workspace store with the operator's
-            # KAZMA_WORKSPACE, else the current project CWD, else the default
-            # sandbox. The seeded row outranks the environment in the binding
-            # ladder (resolve_active_root), so a CWD guess seeded over an
-            # explicit KAZMA_WORKSPACE kept the guess for good -- and under
-            # pytest the guess is the checkout the tests run in (2026-11: a
-            # test's file_write landed in the repository).
+            # Boot-time: a fresh store seeds its first active row
+            # (:func:`_first_root`): the operator's KAZMA_WORKSPACE, else the
+            # projects folder -- never the working folder. The seeded row
+            # outranks everything after it in the binding ladder
+            # (resolve_active_root), so a guess seeded once is kept for good:
+            # the live install's first row (2026-07-17) was the server's
+            # working folder, Kazma's own install, and on 2026-12-01 Kazma
+            # edited its own running code there. Under pytest the guess was
+            # the checkout the tests run in (2026-11).
             try:
                 row = conn.execute("SELECT COUNT(*) as count FROM workspaces").fetchone()
-                cwd = _explicit_workspace() or Path.cwd().resolve()
-                from kazma_core.workspace.binding import default_sandbox_root
-
-                sandbox = default_sandbox_root().resolve()
-                # An HA container's application directory is ephemeral. The
-                # complete paired volume owns the default coding workspace.
-                ha_runtime = os.environ.get("KAZMA_RUNTIME_HA") == "1"
-
                 if row and row["count"] == 0:
-                    # Prefer CWD if CWD is a real project directory (contains files or .git)
-                    if not ha_runtime and cwd != sandbox and (
-                        cwd == _explicit_workspace() or cwd.joinpath(".git").exists() or any(cwd.iterdir())
-                    ):
-                        ws_id = str(uuid.uuid4())
-                        name = cwd.name or "Project Workspace"
-                        root_path = str(cwd)
-                    else:
-                        ws_id = str(uuid.uuid4())
-                        name = "Default Workspace"
-                        root_path = str(sandbox)
-                        Path(root_path).mkdir(parents=True, exist_ok=True)
-
+                    first = _first_root()
+                    ws_id = str(uuid.uuid4())
+                    name = first.name or "Projects"
+                    root_path = str(first)
                     created_at = datetime.now(UTC).isoformat()
 
                     conn.execute("BEGIN")
@@ -159,26 +173,6 @@ class WorkspaceStore:
                     )
                     conn.execute("COMMIT")
                     logger.info("[WorkspaceStore] Initialized active workspace '%s' at %s", name, root_path)
-
-                # If store only has a blank Default Workspace sandbox and CWD is a real project, auto-register CWD
-                else:
-                    rows = conn.execute("SELECT id, name, root_path FROM workspaces").fetchall()
-                    if not ha_runtime and len(rows) == 1 and rows[0]["name"] == "Default Workspace":
-                        sandbox_path = Path(rows[0]["root_path"]).resolve()
-                        if cwd != sandbox_path and (
-                            cwd == _explicit_workspace() or cwd.joinpath(".git").exists() or any(cwd.iterdir())
-                        ):
-                            ws_id = str(uuid.uuid4())
-                            name = cwd.name or "Project Workspace"
-                            created_at = datetime.now(UTC).isoformat()
-                            conn.execute("BEGIN")
-                            conn.execute("UPDATE workspaces SET is_active = 0 WHERE id = ?", (rows[0]["id"],))
-                            conn.execute(
-                                "INSERT INTO workspaces (id, name, root_path, created_at, is_active) VALUES (?, ?, ?, ?, 1)",
-                                (ws_id, name, str(cwd), created_at),
-                            )
-                            conn.execute("COMMIT")
-                            logger.info("[WorkspaceStore] Auto-registered active workspace '%s' at %s", name, cwd)
             except Exception as exc:
                 try:
                     conn.execute("ROLLBACK")

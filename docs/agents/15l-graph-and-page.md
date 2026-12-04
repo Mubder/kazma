@@ -18,7 +18,9 @@ drawing, the rest by extraction.
   did not exist, so under `ensure_primary_schema`'s foreign keys every
   auto-merge raised (logged at DEBUG) and created a duplicate. Quarantine
   creates the new entity before its ledger row for the same reason. The
-  extractor files a fact under the id a name resolved onto.
+  extractor files a fact under the id a name resolved onto. The merge bar
+  (`entity_vector_merge_threshold`, 0.12) is on bge-m3's scale and read on
+  the running model's (`embedder.scaled_unit_l2`, §21c).
 - **An entity's id keeps its script** (`entity_resolution.slug`, the ONE
   id rule, Memory audit M02, 2026-10-13): NFKC, casefolded, the letters,
   marks and digits of every script, other runs one `_`, 80 characters; an

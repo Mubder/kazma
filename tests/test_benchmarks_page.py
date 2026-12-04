@@ -269,7 +269,8 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     retired = "BEAM's 1M tier is still running. Its result lands later, in its own commit."
     assert retired not in rendered
     assert "$180.65" in plan
-    assert "Poisoning's three rates are published with a later memory release." in plan
+    assert "Poisoning is published on the benchmarks page" in plan
+    assert "published with a later memory release" not in plan
     assert "W10 and LongMemEval-M are postponed" in plan
 
     one_m = tmp_path / "answers_1M.json"
@@ -297,6 +298,158 @@ def test_unmeasured_w9_runs_are_printed_from_the_generator(tmp_path, monkeypatch
     assert module.GROUPMEM_NOT_MEASURED not in text and "**GroupMemBench**" in text
     assert module.BEAM_1M_NOT_MEASURED in text
 
-    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M"):
+    for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M", "POISON"):
         monkeypatch.setattr(module, name, tmp_path / f"no-{name}.json")
     assert module._w9(tmp_path) == []
+
+
+def test_the_recall_fixes_runs_print_their_spend_and_the_noise(tmp_path, monkeypatch) -> None:
+    """Each run's spend, at list price over its calls, and the plan's total
+    against the owner's budget; a run's noise file prints its flips and its
+    spend; and the page says what A1 measures. Control: a run whose result
+    holds no spend prints none."""
+    import json
+
+    module = _page_module()
+    row = {"n": 2, "kazma": 0.5, "kazma_n": 2}
+    run = {"reader": "r", "reader_reasoning": "default", "judge": "j", "conditions": ["kazma"],
+           "overall": dict(row), "types": {}, "results": [{"id": "a", "kazma": True}, {"id": "b", "kazma": False}],
+           "spend": {"usd_list_price": 1.1381, "calls": 5633, "stop_usd": 4.0}}
+    noise = {**run, "results": [{"id": "a", "kazma": False}, {"id": "b", "kazma": False}],
+             "spend": {"usd_list_price": 0.0907, "calls_priced": 1200, "stop_usd": 0.5}}
+    path = tmp_path / "answers_dev_x.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    (tmp_path / "answers_dev_x-noise.json").write_text(json.dumps(noise), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("Dev", path, "types", ""),))
+    text = "\n".join(module._recall_fixes())
+    assert "Spend: $1.14 at list price over 5,633 model calls (its hard stop $4.00)." in text
+    assert "1 of 2 answers on Kazma's recall flip" in text and "$0.09 at list price over 1,200" in text
+    assert f"${module.RECALL_FIXES_SPENT[0]:.2f} of the owner's ${module.RECALL_FIXES_SPENT[1]:.0f}" in text
+    assert "before lanes A, B and C" in text
+    del run["spend"]
+    path.write_text(json.dumps(run), encoding="utf-8")
+    (tmp_path / "answers_dev_x-noise.json").unlink()
+    assert "Spend:" not in "\n".join(module._recall_fixes())
+
+
+def test_the_after_names_its_build_only_when_a_d1_result_is_committed(tmp_path, monkeypatch) -> None:
+    """D1's sentence (the build it ran on, the report split's one look) is
+    printed when a D1 result is committed. Control: with A1's alone it is
+    not, so the page never names an after that was not run."""
+    import json
+
+    module = _page_module()
+    run = {"reader": "r", "reader_reasoning": "default", "judge": "j", "conditions": ["kazma"],
+           "overall": {"n": 2, "kazma": 0.5, "kazma_n": 2}, "types": {}}
+    before, after = tmp_path / "answers_dev_a1.json", tmp_path / "answers_dev_d1.json"
+    for path in (before, after):
+        path.write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("Dev, before the fixes (A1)", before, "types", ""),
+                                                      ("Dev, after the fixes (D1)", after, "types", "")))
+    text = "\n".join(module._recall_fixes())
+    assert module.D1_MEASURES in text and "`67f94198f`" in text
+    after.unlink()
+    text = "\n".join(module._recall_fixes())
+    assert module.A1_MEASURES in text and module.D1_MEASURES not in text
+
+
+def test_each_recall_fixes_run_says_plainly_where_kazma_trails(tmp_path, monkeypatch) -> None:
+    """The review of D1: every earlier section ends saying plainly where
+    Kazma trails, and D1's said only where it led. Each run names every
+    condition above Kazma's block, highest first, with the tokens it sent;
+    an after that did not ask the baselines again is set against its
+    before's, and says so. Controls: a condition below or level with the
+    block is not named, Kazma's own turn is never set against it, and an
+    after whose before's baselines are all below says that instead."""
+    import json
+
+    module = _page_module()
+    before = {"reader": "r", "reader_reasoning": "default", "judge": "j", "categories": {},
+              "conditions": ["kazma", "oracle", "bm25_top10", "bm25_p50", "bge_p50"],
+              "overall": {"n": 10, "kazma_original": 0.343, "kazma_n": 10, "oracle_original": 0.569,
+                          "oracle_n": 10, "bm25_top10_original": 0.394, "bm25_top10_n": 10,
+                          "bm25_p50_original": 0.402, "bm25_p50_n": 10, "bge_p50_original": 0.298,
+                          "bge_p50_n": 10},
+              "prompt_tokens_mean": {"kazma": 1269, "oracle": 1613, "bm25_top10": 968, "bm25_p50": 1318}}
+    after = {"reader": "r", "reader_reasoning": "default", "judge": "j", "categories": {},
+             "conditions": ["kazma", "kazma_turn"],
+             "overall": {"n": 10, "kazma_original": 0.398, "kazma_n": 10, "kazma_turn_original": 0.487,
+                         "kazma_turn_n": 10},
+             "prompt_tokens_mean": {"kazma": 1288}}
+    a1, d1 = tmp_path / "answers_a1.json", tmp_path / "answers_d1.json"
+    a1.write_text(json.dumps(before), encoding="utf-8")
+    d1.write_text(json.dumps(after), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (
+        ("LoCoMo (original answers), before the fixes (A1)", a1, "categories", "_original"),
+        ("LoCoMo (original answers), after the fixes (D1)", d1, "categories", "_original")))
+    said = [line for line in module._recall_fixes() if line.startswith("Said plainly:")]
+    assert said[0] == ("Said plainly: from its block Kazma scores 34.3 %, below the oracle (56.9 %, 1,613 tokens "
+                       "a question against Kazma's 1,269); BM25 at Kazma's median block budget (40.2 %, 1,318 "
+                       "tokens a question against Kazma's 1,269); and BM25's 10 best (39.4 %, 968 tokens a "
+                       "question against Kazma's 1,269).")
+    assert said[1] == ("Said plainly: from its block Kazma scores 39.8 %. The baselines were not asked again in "
+                       "this run; A1's, on the same stores, reader and judges, still lead it: the oracle (56.9 %, "
+                       "1,613 tokens a question against Kazma's 1,288); and BM25 at Kazma's median block budget "
+                       "(40.2 %, 1,318 tokens a question against Kazma's 1,288).")
+    assert "bge-m3" not in said[0] and "turn" not in said[1]
+    before["overall"].update(oracle_original=0.30, bm25_p50_original=0.398)  # one below, one level
+    a1.write_text(json.dumps(before), encoding="utf-8")
+    said = [line for line in module._recall_fixes() if line.startswith("Said plainly:")]
+    assert said[1].endswith("A1's, on the same stores, reader and judges, are all at or below it.")
+
+
+def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monkeypatch) -> None:
+    """The recall fixes plan's A0: a run's equal-size columns, Kazma's own
+    turn on its sample and the free proxies are printed from its result
+    file, each rate with the questions it is out of. Controls: a rate whose
+    count is missing refuses the page; with no such file the section is
+    absent."""
+    import json
+
+    import pytest
+
+    module = _page_module()
+    # The control: with no result file the section is absent (A1's files
+    # are committed now, so the control names one that is not there).
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("LoCoMo (original answers)", tmp_path / "none.json",
+                                                       "categories", "_original"),))
+    assert module._recall_fixes() == []
+    run = {"reader": "gemini-2.5-flash-lite", "reader_reasoning": "default", "judge": "gemini-2.5-flash-lite",
+           "judge2": "gemini-3.1-flash-lite", "judges_agree": 0.9, "judges_agree_n": 3000,
+           "conditions": ["kazma", "bm25_top10", "bm25_p50", "kazma_turn"],
+           "overall": {"n": 1540, "kazma_original": 0.5, "kazma_n": 1540, "kazma_original_judge2": 0.52,
+                       "kazma_original_judge2_n": 1538, "bm25_top10_original": 0.6,
+                       "bm25_top10_n": 1539, "bm25_p50_original": 0.4, "bm25_p50_n": 1540,
+                       "kazma_turn_original": 0.55, "kazma_turn_n": 300},
+           "categories": {"4": {"n": 841, "kazma_original": 0.6, "kazma_n": 841, "bm25_p50_original": 0.5,
+                                "bm25_p50_n": 841}},
+           "size_budgets": {"p50": 1267, "p95": 1600},
+           "turn": {"n": 300, "calls_mean": 2.1, "tool_requests_mean": 0.8, "seconds_p50": 7.5},
+           "proxies": {"kazma": {"evidence": 0.7, "evidence_n": 1500, "every_session": 0.5, "every_session_n": 1500,
+                                 "answer_text": 0.4, "answer_text_n": 900},
+                       "bm25_p50": {"evidence": 0.6, "evidence_n": 1500, "every_session": 0.4,
+                                    "every_session_n": 1500, "answer_text": 0.3, "answer_text_n": 900},
+                       "kazma_answer_in_shown": 0.55, "kazma_answer_in_shown_n": 900}}
+    path = tmp_path / "answers_a1.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "RECALL_FIXES_RUNS", (("LoCoMo (original answers)", path, "categories",
+                                                       "_original"),))
+    text = "\n".join(module._recall_fixes())
+    assert "BM25 at Kazma's median block budget" in text and "Kazma's own chat turn (its fixed sample)" in text
+    assert "**55.0 % (of 300)**" in text and "60.0 % (of 1539)" in text and "50.0 % (of 841)" in text
+    assert "1,267 tokens median" in text and "70.0 % (of 1500)" in text and "55.0 % (of 900)" in text
+    # Each judge's rate with its own count (the review of A0: the second
+    # judge's was printed with the first judge's).
+    assert "**50.0 % (of 1540) / 52.0 % (of 1538)**" in text
+    assert "agree on 90.0 % of the 3,000 answers both judged" in text
+    for key, holder in (("kazma_turn_n", "overall"), ("kazma_original_judge2_n", "overall"),
+                        ("judges_agree_n", None), ("kazma_answer_in_shown_n", "proxies")):
+        broken = json.loads(json.dumps(run))
+        del (broken[holder] if holder else broken)[key]
+        path.write_text(json.dumps(broken), encoding="utf-8")
+        with pytest.raises(SystemExit, match=key.replace("_n", "")):
+            module._recall_fixes()

@@ -532,10 +532,9 @@ def everyone_signs_in() -> bool:
     if not spaces_enforced():
         return False
     from kazma_core.spaces import identity
-    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
     try:
-        return any(account.get("id") != OWNER_ACCOUNT_ID for account in identity.list_accounts())
+        return bool(identity.accounts_besides_owner())
     except identity.IdentityUnavailable:
         logger.warning("[auth] whether others have accounts cannot be read: no auto-login", exc_info=True)
         return True

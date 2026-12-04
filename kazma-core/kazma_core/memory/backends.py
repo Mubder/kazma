@@ -87,9 +87,9 @@ _PGVECTOR_STATE_SQL = """
       EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector'),
       COALESCE(has_schema_privilege(current_schema(), 'CREATE'), false),
       (SELECT a.atttypmod FROM pg_attribute a
-        WHERE a.attrelid = to_regclass(%s) AND a.attname = 'embedding'
+        WHERE a.attrelid = pg_catalog.to_regclass(%s) AND a.attname = 'embedding'
           AND NOT a.attisdropped),
-      to_regclass(%s) IS NOT NULL
+      pg_catalog.to_regclass(%s) IS NOT NULL
 """
 
 
@@ -722,7 +722,7 @@ class PgvectorBackend:
                 self._kazmas_database = kazmas
         from kazma_core.memory.state_backend import _armed_door
 
-        held = _armed_door(kazmas)
+        held = _armed_door(kazmas, store="pgvector", dsn=self._dsn)
         if held is not None:
             return held
         if kazmas:

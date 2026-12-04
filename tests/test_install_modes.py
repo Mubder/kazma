@@ -254,6 +254,90 @@ class _BoxFont:
         return True, "installed for all users: IBMPlexSansArabic-Regular.ttf, IBMPlexSansArabic-Bold.ttf"
 
 
+class _Projects:
+    """``kazma_core.workspace.projects_folder`` as the install sees it, the
+    box's own: no projects folder chosen until the install keeps one (never
+    the settings store the suite shares)."""
+
+    def __init__(self, home: Path):
+        from kazma_core.workspace import projects_folder
+
+        self.home = home
+        self.kept = ""
+        self.EXPLANATION = projects_folder.EXPLANATION
+        self.ProjectsFolderRefused = projects_folder.ProjectsFolderRefused
+        self.problem_words = projects_folder.problem_words
+
+    def configured(self) -> str:
+        return self.kept
+
+    def default_folder(self) -> Path:
+        return self.home / "kazma-workspace"
+
+    def path_problem(self, path) -> str | None:
+        return None if str(path or "").strip() else "empty"
+
+    def save(self, folder) -> Path:
+        self.kept = str(folder)
+        return Path(folder)
+
+
+class _Profiles:
+    """``kazma_core.memory.embedding_profiles`` as the install sees it, the
+    box's own: no memory model chosen until the install keeps one (never the
+    settings store or the memory database the suite shares). Its words and
+    figures are the real module's; this PC's suggestion is :attr:`suggestion`."""
+
+    def __init__(self):
+        from kazma_core.memory import embedding_profiles as ep
+
+        self._ep = ep
+        self.kept = ""
+        self.NAMES, self.CHANGE_LATER, self.PROFILES = ep.NAMES, ep.CHANGE_LATER, ep.PROFILES
+        self.get_profile = ep.get_profile
+        #: A PC with room for Standard, unless a test says otherwise.
+        self.suggestion = {"profile": "standard", "reason": "enough", "ram_gb": 31.9, "cpu_count": 16,
+                           "gpu": False, "standard_ram_gb": ep.PROFILES["standard"].ram_gb}
+
+    #: A remote embedder this box runs (``""``: none), as an install whose
+    #: settings or variables name one sees it.
+    remote = ""
+
+    #: The settings cannot be read (``chosen_before`` raises).
+    unreadable = False
+
+    def chosen_before(self):
+        import dataclasses
+
+        if self.unreadable:
+            raise RuntimeError("settings store away")
+        if self.remote:
+            # Built as the module under test builds it: a parent without
+            # ``running`` plans the download visibly, not on a TypeError.
+            named = {f.name for f in dataclasses.fields(self._ep.ChosenBefore)}
+            extra = {k: v for k, v in (("running", self.remote), ("remote", True)) if k in named}
+            return self._ep.ChosenBefore("", "", "setting", **extra)
+        if not self.kept:
+            return None
+        return self._ep.ChosenBefore(self.kept, self._ep.get_profile(self.kept).model, "setting")
+
+    def install_model(self):
+        """The local model the box's settings name; ``""`` with a remote embedder."""
+        if self.remote:
+            return ""
+        return self._ep.get_profile(self.kept or "standard").model
+
+    def suggest_profile(self, hardware=None):
+        return dict(self.suggestion)
+
+    def explanation(self, lang="en", suggestion=None):
+        return self._ep.explanation(lang, suggestion if suggestion is not None else self.suggestion)
+
+    def keep_profile(self, name):
+        self.kept = name
+        return self._ep.get_profile(name)
+
+
 class Box:
     """A Windows machine with nothing on it; ``run`` installs as the real
     programs would."""
@@ -284,6 +368,14 @@ class Box:
             (self.root / rel).write_text("", encoding="utf-8")
         (self.root / "deploy" / "document-worker").mkdir(parents=True)
         self.home = tmp_path
+        #: The projects folder (asked once by a first install, after the port).
+        self.projects = _Projects(tmp_path)
+        #: The memory model (asked once by a first install, after the folder).
+        self.profiles = _Profiles()
+        #: The memory models the meaning-search part was checked for.
+        self.embedding_checked: list[str] = []
+        #: The last meaning-search download's command line.
+        self.downloaded_model = ""
         self.house_font = _BoxFont()
         #: Ports another program listens on (the install's port check reads
         #: these, never this computer's real ports).
@@ -397,6 +489,7 @@ class Box:
             self.models = True
             return done()
         if "download_local_model" in line:
+            self.downloaded_model = line
             if not self.vcruntime:
                 return done(1, 'OSError: [WinError 126] Error loading "torch\\lib\\c10.dll" or one of its '
                                "dependencies.\n")
@@ -460,7 +553,8 @@ def box(tmp_path, monkeypatch):
     monkeypatch.delenv("KAZMA_PORT", raising=False)
     monkeypatch.setattr(install, "_extras_present", lambda: set(b.extras))
     monkeypatch.setattr(install, "_playwright_chromium", lambda: b.chromium)
-    monkeypatch.setattr(install, "_embedding_model_downloaded", lambda: b.embedding_model)
+    monkeypatch.setattr(install, "_embedding_model_downloaded",
+                        lambda model="": (b.embedding_checked.append(model), b.embedding_model)[1])
     monkeypatch.setattr(install, "_postgres_state", lambda platform, machine: (
         (True, "PostgreSQL 16") if b.pg else (False, "not set up")))
     monkeypatch.setattr(install, "_container_state", lambda machine, root: (
@@ -501,7 +595,8 @@ def _machine(box: Box, *, answers=(), interactive=True, admin=True, online=True,
                       reachable=lambda host: online, is_admin=lambda: admin, interactive=lambda: interactive,
                       platform=WINDOWS, finders=box.finders(), root=box.root, python="py",
                       log_path=box.home / "install.log", record_path=box.home / "setup_record.json",
-                      env_path=box.home / ".env", port_problem=box.port_problem)
+                      env_path=box.home / ".env", port_problem=box.port_problem, projects=box.projects,
+                      profiles=box.profiles)
     machine.asked, machine.sleeps = asked, sleeps
     return machine
 
@@ -517,10 +612,16 @@ def test_express_installs_the_engine_searxng_and_neo4j_and_a_second_run_does_not
     Kazma is pointed at it."""
     from kazma_cli.install import install
 
-    machine = _machine(box, answers=["", "", ""])  # Express (the default), port 9090 (Enter), then yes
+    # Express (the default), port 9090 (Enter), the projects folder (Enter),
+    # the memory model (Enter: this PC's suggestion), then yes
+    machine = _machine(box, answers=["", "", "", "", ""])
     assert install(_options(), machine) == 0
     out = capsys.readouterr().out
-    assert machine.asked == ["Choose 1, 2 or 3 [1]: ", "Port for Kazma's page [9090]: ", "Install now? [Y/n] "]
+    assert machine.asked == ["Choose 1, 2 or 3 [1]: ", "Port for Kazma's page [9090]: ",
+                             f"Projects folder [{box.home / 'kazma-workspace'}]: ",
+                             "Memory model, Standard or Light [Standard]: ", "Install now? [Y/n] "]
+    assert box.projects.kept == str(box.home / "kazma-workspace")
+    assert box.profiles.kept == "standard"
     assert "KAZMA_PORT=9090" in (box.home / ".env").read_text(encoding="utf-8")
     assert box.extras == set(ic.extras_for(ic.components_for("express", os_name="windows")))
     assert "neo4j" in box.extras
@@ -567,7 +668,7 @@ def test_control_without_the_runtime_meaning_search_and_neural_ocr_fail(box, cap
                 for c in ic.COMPONENTS)
     monkeypatch.setattr(ic, "COMPONENTS", old)
     monkeypatch.setattr(ic, "_BY_ID", {c.id: c for c in old})
-    machine = _machine(box, answers=["", "", ""])
+    machine = _machine(box, answers=["", "", "", "", ""])
     install(_options(), machine)
     assert "Microsoft.VCRedist.2015+.x64" not in _installs(box)
     assert not box.embedding_model and not box.models, "the model steps failed without the runtime"
@@ -576,7 +677,7 @@ def test_control_without_the_runtime_meaning_search_and_neural_ocr_fail(box, cap
 def test_problems_are_said_before_anything_is_done(box, capsys):
     from kazma_cli.install import install
 
-    machine = _machine(box, answers=["", "", "n"], online=False, free=2 * 2**30)
+    machine = _machine(box, answers=["", "", "", "", "n"], online=False, free=2 * 2**30)
     assert install(_options(), machine) == 1
     out = capsys.readouterr().out
     assert out.index("Problems found before anything was done") < out.index("steps to run")
@@ -939,7 +1040,7 @@ def test_custom_is_a_checklist_and_a_rerun_keeps_the_choice(box, capsys):
 
     rag = 1 + ic.full_ids().index("meaning_search")
     browser = 1 + ic.full_ids().index("browser")
-    machine = _machine(box, answers=["3", f"{rag} {browser}", "", "", ""])
+    machine = _machine(box, answers=["3", f"{rag} {browser}", "", "", "", ""])
     assert install(_options(), machine) == 0
     assert "rag" not in box.extras and "web" in box.extras and box.chromium
     record = json.loads((box.home / "setup_record.json").read_text(encoding="utf-8"))["install"]
@@ -979,14 +1080,17 @@ def test_an_install_shows_a_short_summary_and_logs_every_step(box, capsys):
     from kazma_cli.install import install
     from kazma_core.version import get_version
 
-    machine = _machine(box, answers=["", "", ""])
+    machine = _machine(box, answers=["", "", "", "", ""])
     assert install(_options(), machine) == 0
     out = capsys.readouterr().out
     first = out.splitlines()[0]
     assert first == f"Kazma {get_version()}: setup on Windows, with winget", first
     before_question = out[: out.index("steps to run")]
     assert "To install (" in before_question and "Left out (6): " in before_question
-    assert "Meaning search" in before_question and "(bge-m3)" not in before_question
+    # The summary names each part without its brackets (the questions before
+    # it -- the folder's and the memory model's paragraphs -- name the models).
+    summary = before_question[before_question.index("Checking "):]
+    assert "Meaning search" in summary and "(the memory model" not in summary
     assert "winget install" not in out and "The plan:" not in out
     assert len(before_question.splitlines()) <= 20, before_question
     log = (box.home / "install.log").read_text(encoding="utf-8")
@@ -1004,7 +1108,7 @@ def test_a_part_here_though_not_chosen_is_never_called_left_out(box, capsys):
 
     box.pg = True
     box.extras |= set(ic.by_id("postgres").extras)
-    assert install(_options(), _machine(box, answers=["", "", ""])) == 0
+    assert install(_options(), _machine(box, answers=["", "", "", "", ""])) == 0
     out = capsys.readouterr().out
     assert "Here, not chosen (1): PostgreSQL as a service" in out
     assert "Left out (5): " in out
@@ -1021,14 +1125,14 @@ def test_negative_control_unchecked_parts_not_chosen_read_as_left_out(box, capsy
     real = inst._check_parts
     express = set(ic.express_ids("windows"))
 
-    def chosen_only(parts, machine, platform, docker="system"):
-        found, states = real(parts, machine, platform, docker)
+    def chosen_only(parts, machine, platform, docker="system", memory_model=""):
+        found, states = real(parts, machine, platform, docker, memory_model)
         return {k: v if k in express else inst.PartState(False, "not checked") for k, v in found.items()}, states
 
     monkeypatch.setattr(inst, "_check_parts", chosen_only)
     box.pg = True
     box.extras |= set(ic.by_id("postgres").extras)
-    assert inst.install(_options(), _machine(box, answers=["", "", ""])) == 0
+    assert inst.install(_options(), _machine(box, answers=["", "", "", "", ""])) == 0
     out = capsys.readouterr().out
     assert "Left out (6): " in out and "Here, not chosen" not in out
 
@@ -1091,7 +1195,7 @@ def test_colours_only_on_a_terminal_and_the_log_stays_plain(box, capsys, monkeyp
     painted = inst._paint("Kazma", "brand")
     assert painted == f"{ESC}[1;38;5;33mKazma{ESC}[0m"
     assert inst._paint("Kazma") == "Kazma"
-    inst.install(_options(), _machine(box, answers=["", "", ""]))
+    inst.install(_options(), _machine(box, answers=["", "", "", "", ""]))
     out = capsys.readouterr().out
     log = (box.home / "install.log").read_text(encoding="utf-8")
     assert ESC in out and ESC not in log

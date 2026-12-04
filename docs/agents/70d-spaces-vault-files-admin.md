@@ -407,18 +407,48 @@
     config gets the switch alone; every reader of the stored
     switch is declared in `tests/test_plain_copies_refused.py`), the
     owner's API token for the deploy check (N15), a key per space
-    (`space_keys.report`), and for the switch alone no account left by the
-    older multi-user mode. A check that cannot be made is missing. A new
-    precondition is a row there and a break in the gate's `BREAKS`.
+    (`space_keys.report`), for the switch alone no account left by the
+    older multi-user mode, and for a new account alone, on Postgres, Spaces'
+    second lock armed (`second_lock`, S4-01 step 6, §70 (1); "n/a" on
+    SQLite: a check may answer that it does not apply, and then holds). A
+    check that cannot be made is missing. Each row says when it is asked
+    (`ASKED_BOTH`, `ASKED_AT_SWITCH`, `ASKED_FOR_ACCOUNT`): one that can
+    hold only once Spaces is on is never asked at the switch. A new
+    precondition is a row there and a break in the gate's `BREAKS`. Every
+    answer that does not hold gives its `reason` code (gate).
+  - **The second lock's threat model.** Its rules keep a space's
+    statements in that space against Kazma's own code: a statement that
+    forgot its space, a store bound to the wrong one. They do not hold
+    against Kazma's login itself: it owns the tables and can always switch
+    row security off, so what an actor with it changes is not prevented but
+    found. The 15-minute look is drift detection: it reports any object on
+    or around Kazma's tables that Kazma did not make, and does not reason
+    about what each might run (§70 (1), "Compared with what Kazma makes,
+    by structure"): the reference is Kazma's own schema made in a scratch
+    database, so Kazma's login needs CREATEDB (the role file gives it).
+  - **What the second lock's check cannot keep from a superuser**, and so
+    is out of reach for Kazma's login: an event trigger (`check` reads
+    `pg_event_trigger`: any enabled one is a finding); a relation named like
+    a rule's table in `pg_catalog` or `information_schema` (a finding);
+    `session_replication_role` and `session_preload_libraries` /
+    `local_preload_libraries` (superuser or the server's plugins folder);
+    C-language functions (accepted only as an extension's or Postgres' own
+    compiled code, which only a superuser installs). A superuser can change
+    anything here; the lock holds against Kazma's own login and its code.
   - **Who asks**: `people.create_person` for every new account (409
-    `preconditions_missing`, each one named) and `preconditions.switch_on`,
+    `preconditions_missing`, each one named with its `reason` code when its
+    check gives one; the People page words each by id and code in English
+    and Arabic, `settings.people_pre.*`, `settings.people_pre_why.*`, §70 (1))
+    and `preconditions.switch_on`,
     the only product code that writes `identity.ENFORCED_KEY`. A new writer
     of an account or of the switch fails the source gates.
   - **A function that answers "which space"** refuses with nothing bound
     once enforced and is added to `PROBES`. `safety.hitl.get_current_tenant_id`
     asks `require_space_id` (it answered `default`).
   - **The command** is `kazma spaces migrate`: `--check` and `--dry-run`
-    run inside `read_only_diagnostic`; the move (`preconditions.apply`)
+    run inside `read_only_diagnostic` (`--check` lists what the switch asks,
+    then what only a new account asks, `preconditions.once_on`); the move
+    (`preconditions.apply`)
     copies the vault first, records each step in `system.spaces.migrate`,
     settles copies (`SecretVault.settle_copies`: the newest copy's value, no
     row deleted, each row kept under its key), keys and seals spaces, and

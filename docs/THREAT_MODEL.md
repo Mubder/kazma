@@ -114,8 +114,9 @@ tools. It cannot bypass `ALWAYS_HITL_TOOLS` (`x_post`, `x_delete_post`,
 the X API --, `github_follow` and `github_unfollow` -- follow or unfollow
 GitHub users on the linked account, one card for the whole list --,
 `request_path_access`, which
-widens what the file tools may read or write, and the vault's `vault_retrieve`,
-`vault_store` and `vault_delete`) or git write commands, which
+widens what the file tools may read or write, the vault's `vault_retrieve`,
+`vault_store` and `vault_delete`, and `memory_forget_mentions`, which forgets
+every memory holding some words, for good) or git write commands, which
 still show their card under YOLO. But for everything else, YOLO means the
 boundary above is not in place.
 

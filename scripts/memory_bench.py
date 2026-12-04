@@ -3387,20 +3387,54 @@ def _speakers_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[st
     """The speakers case set's part of the lock (Spaces S1-11), and why it is
     refused: a ratchet on the same case set (no score falls; no line shown
     as the asker's that is another member's), reset only by ``--rebaseline``
-    when the case set's version changes."""
-    from kazma_core.memory.benchmark import SpeakerReplay, load_speakers, run_speaker_benchmark, speaker_scores
+    when the case set's version changes. A rebaseline first measures the
+    old lock's version on its own cases (``benchmark.speakers_as_of``): a
+    score that falls there is refused, so new cases never hide a drop on
+    the old questions (the stage 2 review's M1). The lock keeps the
+    questions it scored and a digest of each case: a version past the first
+    with no ``added`` record, or an old case edited in place or gone, is
+    refused before anything is measured (the stage 2 re-review's Low)."""
+    from kazma_core.memory.benchmark import (
+        SpeakerReplay,
+        load_speakers,
+        run_speaker_benchmark,
+        speaker_scores,
+        speakers_as_of,
+        speakers_case_digests,
+        speakers_edited,
+        speakers_history_gaps,
+    )
 
     replay = SpeakerReplay(VECTORS, SPEAKER_VECTORS)
     a, b = _patched(replay, replay.model)
+    cases = load_speakers()
+    # The set's history is what a rebaseline measures the old questions by,
+    # and the cases a lock was measured on stay as they were (the stage 2
+    # re-review's Low): refused before anything is measured.
+    unmeasurable = speakers_history_gaps(cases) + speakers_edited(cases, old)
+    if unmeasurable:
+        return {}, unmeasurable
+    then_version = old.get("version")
     with a, b:
-        now = speaker_scores(run_speaker_benchmark())
+        now = speaker_scores(run_speaker_benchmark(cases))
+        then = (speaker_scores(run_speaker_benchmark(speakers_as_of(cases, int(then_version))))
+                if fresh and old.get("scores") and then_version is not None else None)
     was = {} if fresh else (old.get("scores") or {})
     problems = [f"speakers {k}: {now.get(k)} < {v}" for k, v in sorted(was.items())
                 if k != "overall.misattributed" and now.get(k, -1.0) < v]
+    if then is not None:
+        problems += [f"speakers v{then_version} {k}, on its own cases: {then.get(k)} < {v}"
+                     for k, v in sorted((old.get("scores") or {}).items())
+                     if k != "overall.misattributed" and then.get(k, -1.0) < v]
+        if then.get("overall.misattributed", 0.0) > float((old.get("scores") or {}).get("overall.misattributed", 0.0)):
+            problems.append(f"speakers v{then_version}: a line on its own cases shows another member's fact as "
+                            "the asker's")
     if now.get("overall.misattributed", 0.0) > was.get("overall.misattributed", now.get("overall.misattributed")):
         problems.append(f"speakers: {now['overall.misattributed']} line(s) now show another member's fact as "
                         "the asker's")
-    return {"version": load_speakers()["version"], "scores": now}, problems
+    scored = sorted(str(q["id"]) for q in cases["questions"])
+    return {"version": cases["version"], "scores": now, "questions": scored,
+            "cases": speakers_case_digests(cases)}, problems
 
 
 def _small_lock(old: dict[str, Any], *, fresh: bool = False) -> tuple[dict[str, Any], list[str]]:
@@ -3521,12 +3555,15 @@ def _cmd_writes() -> int:
     return 0
 
 
-def _cmd_extraction() -> int:
+def _cmd_extraction(recording: Path | None = None) -> int:
     from kazma_core.memory.benchmark import run_extraction_benchmark
 
     # The replies are recorded by scripts/memory_extraction_record.py, which
     # loads an install's .env to reach its model; this script stays env-free.
-    replies = json.loads(LLM_REPLIES.read_text(encoding="utf-8")) if LLM_REPLIES.is_file() else None
+    # --recording scores another recording (two writers side by side, the
+    # recall fixes plan's G0 and B1b); the lock is never touched by it.
+    source = recording or LLM_REPLIES
+    replies = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else None
     print(json.dumps(run_extraction_benchmark(llm_replies=replies, pending=_locked_pending()), ensure_ascii=True,
                      indent=1))
     return 0
@@ -3729,7 +3766,9 @@ def main(argv: list[str] | None = None) -> int:
     sealed.add_argument("--look", metavar="REASON", help="why this look (required, logged)")
     sealed.add_argument("--decided", action="store_true",
                         help="a change was decided by this look: the set is spent after it")
-    sub.add_parser("extraction")
+    ext = sub.add_parser("extraction")
+    ext.add_argument("--recording", type=Path, default=None,
+                     help="score this recording instead of the locked one (nothing is locked)")
     sub.add_parser("writes")
     sub.add_parser("fact-languages-vectors",
                    help="record the vectors of the facts-across-languages gate (the real model)")
@@ -3759,7 +3798,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "sealed":
         return _cmd_sealed(args.look, args.decided)
     if args.cmd == "extraction":
-        return _cmd_extraction()
+        return _cmd_extraction(args.recording)
     if args.cmd == "writes":
         return _cmd_writes()
     if args.cmd == "fact-languages-vectors":

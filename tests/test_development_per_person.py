@@ -177,10 +177,12 @@ def test_the_project_space_works_in_its_own_folder(spaces) -> None:
 
 def _always_ask() -> list[str]:
     """Every always-ask tool, from the product's own list (the S2-12 review,
-    finding 11: N21 over the whole set, never a sample of it)."""
+    finding 11: N21 over the whole set, never a sample of it), less the
+    ones about the asker's own memory (below)."""
+    from kazma_core.safety.call_preflight import OWN_MEMORY_ASKS
     from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
 
-    return sorted({*ALWAYS_HITL_TOOLS, "request_path_access"})
+    return sorted({*ALWAYS_HITL_TOOLS, "request_path_access"} - OWN_MEMORY_ASKS)
 
 
 def test_the_admins_cards_cover_every_always_ask_tool() -> None:
@@ -214,6 +216,53 @@ def test_a_holders_always_ask_card_goes_to_the_admin(spaces, name) -> None:
     assert approvals.answer_refusal(spaces["dev"], CODER, [name], caller=OWNER_ACCOUNT_ID) is None
     with bind_scope(spaces["dev"], OWNER_ACCOUNT_ID):
         assert answered_by_caller(spaces["dev"], CODER, (name,))
+
+
+def test_a_forget_by_text_card_stays_the_askers(spaces, monkeypatch) -> None:
+    """A forget by text asks every time (2026-12-02), and its card shows what
+    the asker's memories say: it is theirs to answer, never the admin's."""
+    from kazma_core.safety import call_preflight
+    from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
+    from kazma_core.spaces import approvals
+
+    name = "memory_forget_mentions"
+    assert name in ALWAYS_HITL_TOOLS and name in call_preflight.OWN_MEMORY_ASKS
+    found = approvals._answerers(spaces["dev"], CODER, [name])
+    assert found.accounts == {CODER}, found
+    assert approvals.answer_refusal(spaces["dev"], CODER, [name], caller=CODER) is None
+    refused = approvals.answer_refusal(spaces["dev"], CODER, [name], caller=OWNER_ACCOUNT_ID)
+    assert refused == approvals.NOT_YOURS
+    # Control: with no own-memory exception at all it goes to the admin.
+    monkeypatch.setattr(call_preflight, "ALWAYS_ASK_TOOLS",
+                        frozenset({*call_preflight.ALWAYS_ASK_TOOLS, name}))
+    monkeypatch.setattr(approvals, "_own_memory", lambda names: False)
+    assert approvals._answerers(spaces["dev"], CODER, [name]).accounts == {OWNER_ACCOUNT_ID}
+
+
+def test_a_batch_with_a_forget_by_text_stays_the_askers(spaces) -> None:
+    """A batch of an always-ask action and a forget by text from a
+    Development holder: N21 would send it to the admin, who sees none of the
+    asker's examples -- it stays the asker's (the recall fixes' recheck)."""
+    from kazma_core.spaces import approvals
+
+    found = approvals._answerers(spaces["dev"], CODER, ["github_follow", "memory_forget_mentions"])
+    assert found.accounts == {CODER}, found
+    alone = approvals._answerers(spaces["dev"], CODER, ["github_follow"])  # control
+    assert alone.accounts == {OWNER_ACCOUNT_ID}, alone
+
+
+def test_a_forget_by_text_card_is_never_an_approvers(spaces, monkeypatch) -> None:
+    """N4's approvers answer a person's cards in their place, and saw a
+    forget card's examples of the person's memories: a card about their own
+    memory stays theirs (the recall fixes' review). Control: another card
+    goes to the approvers."""
+    from kazma_core.spaces import approvals
+
+    monkeypatch.setattr(approvals, "_approvers", lambda registry, account: (WRITER,))
+    found = approvals._answerers(spaces["plain"], CODER, ["memory_forget_mentions"])
+    assert found.accounts == {CODER} and found.why == "asker", found
+    other = approvals._answerers(spaces["plain"], CODER, ["file_write"])
+    assert other.accounts == {WRITER} and other.why == "approvers", other
 
 
 @pytest.mark.parametrize("name", _always_ask())

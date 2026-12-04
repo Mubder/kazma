@@ -230,16 +230,19 @@ def test_check_finds_each_planted_difference(rs: Any, db: dict[str, str]) -> Non
         ("CREATE VIEW kazma_every_chat AS SELECT * FROM kazma_chat_sessions", "kazma_every_chat", "view",
          "DROP VIEW kazma_every_chat"),
         ("CREATE FUNCTION kazma_peek() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS "
-         "'SELECT count(*) FROM kazma_chat_sessions'", "kazma_peek()", "SECURITY DEFINER", "DROP FUNCTION kazma_peek()"),
+         "'SELECT count(*) FROM kazma_chat_sessions'", "public.kazma_peek()", "SECURITY DEFINER",
+         "DROP FUNCTION kazma_peek()"),  # named whole: the rules read the catalog with its own path pinned
         ("GRANT CREATE ON SCHEMA public TO PUBLIC", "schema public", "may create", "REVOKE CREATE ON SCHEMA public FROM PUBLIC"),
         ("GRANT TRUNCATE ON kazma_beliefs TO kazma_space", "kazma_beliefs", "TRUNCATE", ""),
     ]
     for plant, subject, words, undo in plants:
         _sql(app, plant)
-        found = [f for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking]
-        assert any(words in f.problem for f in found), (plant, found)
-        if undo:
-            _sql(app, undo)
+        try:
+            found = [f for f in rs.check(app, vector_table="") if f.subject == subject and f.blocking]
+            assert any(words in f.problem for f in found), (plant, found)
+        finally:  # a failed case leaves nothing for the tests after it
+            if undo:
+                _sql(app, undo)
     rs.apply(app, vector_table="")
     assert rs.check(app, vector_table="") == []
 
@@ -346,15 +349,21 @@ def test_the_migrate_check_and_doctor_name_the_second_lock(rs: Any, db: dict[str
     monkeypatch.setenv("KAZMA_DATABASE_URL", db["app"])
     monkeypatch.setenv("KAZMA_DB_BACKEND", "postgres")
     monkeypatch.setattr(identity, "enforcement_enabled", lambda: False)
-    note = " ".join(preconditions._second_lock_note())
-    assert "is not armed" in note and "needs the role" not in note, note
+    from kazma_core.db import second_lock
+
+    second_lock._reset_for_tests()  # no start in this process, nothing kept
+    (found,) = preconditions.once_on()
+    note = f"{found.detail} {found.fix}"
+    assert not found.ok and found.applies and "no start of Kazma has said" in note, note
+    assert "needs the role" not in note, note
     rows = doctor._second_lock_rows()
     assert len(rows) == 1, "one line while nothing is armed (step 2 review L6)"
     assert "every Kazma table holds its rule" in rows[0][1] and "Spaces is off" in rows[0][1], rows
     assert {status for status, _line in doctor._second_lock_rows()} == {doctor.INFO}, "shown, never counted"
     _sql(db["su"], "ALTER ROLE kazma_space RENAME TO kazma_space_away")
     try:
-        note = " ".join(preconditions._second_lock_note())
+        (found,) = preconditions.once_on()
+        note = f"{found.detail} {found.fix}"
         assert "needs the role kazma_space" in note and "kazma_app_role.sql" in note, note
         assert "does not exist" in " ".join(line for _status, line in doctor._second_lock_rows())
     finally:
@@ -583,9 +592,11 @@ def _drop_login(base: str, login: str) -> None:
 
 def _creator(db: dict[str, Any]) -> tuple[str, str, str]:
     """A login that may make roles (not a superuser), owning a new database
-    every store has set up: ``(login, address, database)``."""
+    every store has set up: ``(login, address, database)``. It may make
+    databases, as the role file's ``kazma_app`` may: the second lock's
+    reference schema is made in one."""
     login, password = f"kazma_c_{uuid.uuid4().hex[:8]}", secrets.token_urlsafe(16)
-    _sql(db["base"], f"CREATE ROLE {login} LOGIN CREATEROLE PASSWORD '{password}'")
+    _sql(db["base"], f"CREATE ROLE {login} LOGIN CREATEROLE CREATEDB PASSWORD '{password}'")
     name = f"kazma_rls_{uuid.uuid4().hex[:10]}"
     _sql(db["base"], f'CREATE DATABASE "{name}" OWNER {login}')
     dsn = _with(db["base"], user=login, password=password, db=name)
@@ -775,7 +786,7 @@ def test_a_tables_policy_reads_whole_through_a_dict_row_cursor(rs: Any, db: dict
     table = "kazma_chat_sessions"
     with psycopg.connect(db["app"], autocommit=True) as conn:
         plain = rs._policies(conn.cursor(), table)
-        assert plain and len(plain[0]) == 6
+        assert plain and len(plain[0]) == 7  # with the roles it is for (step 6, second review)
         assert rs._policies(conn.cursor(row_factory=dict_row), table) == plain
         with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             assert rs._apply_table(cur, table, rs.RULES[table]) == [], "in place: nothing to change"

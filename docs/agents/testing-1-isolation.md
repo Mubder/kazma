@@ -122,6 +122,20 @@ sent. Gate: `tests/test_answer_quality_monitor.py`.
   `tests/test_pg_child_switches_database.py` (any other switch of
   `KAZMA_DATABASE_URL` in the tests; planted switches and the old copies'
   behaviour as controls).
+- **A store the process keeps follows the data folder** (2026-12-02). A
+  benchmark turn run with `KAZMA_DATA_DIR` on a test's own folder made the
+  task ledger store there and `get_ledger_store` kept it: four tests of
+  `test_chat_move_old_ids.py`, later in the same fast_test process, saved a
+  chat's plan in that dead folder. `get_ledger_store` and
+  `get_artifact_store` compare their file with the folder on every call (a
+  file pinned by `reset_ledger_store(path)` stays). The root conftest puts
+  back a store of its `FOLLOWING_STORES` a test left in another folder and
+  fails the test when the getter still answers from it. A new getter that
+  makes its store once in a module that reads the data folder fails the
+  gate; the known ones are listed and the list only shrinks. Gate:
+  `tests/test_data_folder_stores.py` (a store left pinned in a test's folder,
+  in a child pytest, and the old getter's source planted; isolation off as
+  the control).
 - **A file a child process publishes is renamed into place and read with
   `tests/_published_files.read_published_text`** (2026-11-14): a child that
   wrote in place was read empty, and on Windows a file just renamed can be

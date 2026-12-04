@@ -79,6 +79,9 @@ services:
     volumes:
       # All local state belongs to the one runtime owner.
       - kazma_vectors:/home/kazma/.kazma/vector_memory
+      # The projects folder (where Kazma creates and clones projects): its
+      # own volume, never in the install (/app) or its data folder.
+      - kazma_projects:/home/kazma/kazma-workspace
       - kazma_data:/app/kazma-data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
@@ -106,4 +109,5 @@ volumes:
   kazma_pgdata:
   kazma_pgdata18:
   kazma_vectors:
+  kazma_projects:
   kazma_data:
