@@ -21,8 +21,23 @@ This module wires up a proper two-handler setup:
     older than the window, so the log always holds the last N days with no
     line lost. UTF-8. Retention is configurable via the Settings UI
     (``logging.retention_days`` in ConfigStore) or ``KAZMA_LOG_RETENTION_DAYS``.
-  - **StreamHandler** → stdout at the same level — preserves the "logs in
-    the terminal" behaviour during interactive development.
+  - **ProcessStreamHandler** → the process's own stdout at the same level —
+    preserves the "logs in the terminal" behaviour during interactive
+    development.
+
+The process's own stream
+~~~~~~~~~~~~~~~~~~~~~~~~
+The console writes to ``sys.__stdout__``, the stdout the process started
+with, read at each record -- never to ``sys.stdout``. ``sys.stdout`` is
+whatever someone put there later: a test's capture (closed when the test
+ends: every later record then printed "--- Logging error ---" into whichever
+test came next, CI 2026-12-04), or a command's own result (log lines inside
+``--json`` output, or ``kazma mcp``'s protocol, which points ``sys.stdout``
+at stderr). A closed or absent stream skips the record; the file has it.
+Every ``logging.basicConfig`` in Kazma and its scripts writes to
+``sys.__stderr__`` the same way. Only the server's entry points set logging
+up, so a command that prints a result never shares its stdout with the
+console. Gate: tests/test_console_is_the_process_stream.py.
 
 The FILE's format is the ``logging.format`` setting (``text`` or ``json``;
 ``KAZMA_LOG_FORMAT=json`` when the setting says nothing): JSON writes each
@@ -90,6 +105,7 @@ from kazma_core.security.url_credentials import mask_urls_in_text
 __all__ = [
     "StructuredJSONFormatter",
     "SafeTimedRotatingFileHandler",
+    "ProcessStreamHandler",
     "setup_logging",
     "is_debug",
     "LOG_LEVELS",
@@ -153,6 +169,44 @@ class SafeTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             # Advance the schedule past the colliding boundary, else emit()
             # would retry (and warn) on every record.
             self.rolloverAt = self.computeRollover(int(_time.time()))
+
+
+class ProcessStreamHandler(logging.StreamHandler):
+    """A console handler on the process's own stdout or stderr
+    (``sys.__stdout__`` / ``sys.__stderr__``), read at each record.
+
+    A ``StreamHandler`` keeps the stream it was given. Given ``sys.stdout``,
+    it kept a test's capture after the test closed it, or a command's
+    redirected output. This one never holds a stream; a closed or absent
+    one (a server whose terminal went away, ``pythonw``) skips the record
+    without a "--- Logging error ---" report.
+    """
+
+    def __init__(self, which: str = "stdout", level: int | str = logging.NOTSET) -> None:
+        if which not in ("stdout", "stderr"):
+            raise ValueError(f"which must be 'stdout' or 'stderr', not {which!r}")
+        logging.Handler.__init__(self, level)
+        self._which = which
+
+    @property
+    def stream(self):  # type: ignore[override]
+        return getattr(sys, f"__{self._which}__", None)
+
+    @stream.setter
+    def stream(self, _value) -> None:
+        """Ignored: the stream is always the process's own."""
+
+    def _open(self) -> bool:
+        stream = self.stream
+        return stream is not None and not getattr(stream, "closed", False)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._open():
+            super().emit(record)
+
+    def flush(self) -> None:
+        if self._open():
+            super().flush()
 
 
 class StructuredJSONFormatter(logging.Formatter):
@@ -294,7 +348,8 @@ _last_effective_level: str = "INFO"
 def _console_never_raises() -> None:
     """A console that cannot encode a character writes it escaped, never raises.
 
-    The console handler writes to stdout. When stdout is a file or a pipe on
+    The console handler writes to the process's own stdout
+    (:class:`ProcessStreamHandler`). When it is a file or a pipe on
     Windows its encoding is the locale's (cp1252), and every line holding a
     character outside it -- an arrow, Arabic text, an emoji -- raised in the
     handler: a "--- Logging error ---" traceback on stderr per line, and the
@@ -302,7 +357,7 @@ def _console_never_raises() -> None:
     2026-11: a server started with its output to a file). The file handler
     writes UTF-8 and is not affected.
     """
-    stream = sys.stdout
+    stream = sys.__stdout__
     encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "").replace("_", "")
     if encoding in ("utf8", "utf8sig"):
         return
@@ -421,8 +476,10 @@ def setup_logging(level: str | None = None) -> str:
                 "utc": False,
             },
             "console": {
-                "class": "logging.StreamHandler",
-                "stream": "ext://sys.stdout",
+                # The process's own stdout, never a capture or a command's
+                # output put in sys.stdout's place (ProcessStreamHandler).
+                "()": "kazma_core.logging_config.ProcessStreamHandler",
+                "which": "stdout",
                 "formatter": console_formatter,
                 "level": effective,
             },
@@ -444,7 +501,7 @@ def setup_logging(level: str | None = None) -> str:
     except Exception:
         # Last-resort fallback: basic config so we at least get stderr --
         # its records one line each, like the queue handler's.
-        logging.basicConfig(level=effective)
+        logging.basicConfig(level=effective, handlers=[ProcessStreamHandler("stderr")])
         for handler in logging.getLogger().handlers:
             if not any(isinstance(f, _OneLineFilter) for f in handler.filters):
                 handler.addFilter(_OneLineFilter())
