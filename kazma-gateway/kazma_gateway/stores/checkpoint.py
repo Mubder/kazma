@@ -131,13 +131,14 @@ class CheckpointManager(BaseCheckpointSaver):
         return (get_current_tenant_id() or "").strip() or None
 
     @staticmethod
-    async def _home(thread_id: str) -> str:
-        """The space a thread belongs to (``spaces.threads.thread_home``),
-        from memory when the record is known, else read in a thread."""
+    async def _home(thread_id: str) -> tuple[str, bool]:
+        """The space a thread belongs to and whether a record says so
+        (``spaces.threads.recorded_home``), from memory when the record is
+        known, else read in a thread."""
         known = _threads.known_space(thread_id)
         if known is not None:
-            return known
-        return await asyncio.to_thread(_threads.thread_home, thread_id)
+            return known, True
+        return await asyncio.to_thread(_threads.recorded_home, thread_id)
 
     async def _open(self, thread_id: str | None, *, write: bool = False) -> Any | None:
         """The saver of :meth:`_opened`, without its space."""
@@ -182,16 +183,49 @@ class CheckpointManager(BaseCheckpointSaver):
             listed = listing_space()
             return await self._saver_of(listed or OWNER_SPACE_ID), listed
         asked = self._asked_space()
-        home = await self._home(str(thread_id))
+        home, recorded = await self._home(str(thread_id))
         if asked is not None and asked != home:
             if write:
                 raise _threads.ThreadInAnotherSpace(
                     "this chat belongs to another space: its state can only be changed there"
                 )
-            logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
-                           str(thread_id)[:12])
+            if await self._read_crosses(str(thread_id), home, recorded=recorded):
+                logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
+                               str(thread_id)[:12])
             return None, None
         return await self._saver_of(home), home
+
+    async def _read_crosses(self, thread_id: str, home: str, *, recorded: bool) -> bool:
+        """Whether a refused read of *thread_id* reached another space's chat:
+        one recorded there (*recorded*: what :meth:`_home` read, never the
+        memo asked again -- a full memo is cleared, and a crossing was then
+        said at DEBUG; the S4-09 review), or one with no record (from before
+        Spaces, the owner's: N19) whose home already holds its state.
+
+        A thread with neither is a new chat of the asker's own space whose
+        first turn has not recorded it yet: the reads its request makes
+        before that turn (the card checks, the turn's messages) find nothing
+        either way, and are no crossing. Said as a WARNING on every first
+        turn of every member's chat, 556 times in a 28-minute soak (S4-09),
+        it drowned the real ones. Asked only on a refused read; a home that
+        cannot be read is said as a crossing."""
+        if recorded:
+            return True
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            saver = await self._saver_of(home)
+            with self._door(home):
+                held = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+        except store_errors():  # unknown is said, never taken for a new chat
+            logger.warning("[Checkpoint] thread %s: its home's state could not be read", thread_id[:12],
+                           exc_info=True)
+            return True
+        if held is None:
+            logger.debug("[Checkpoint] thread %s has no record and no state yet: a new chat, read as empty",
+                         thread_id[:12])
+            return False
+        return True
 
     async def _saver_of(self, tenant_id: str) -> AsyncSqliteSaver:
         """The saver of one space: the shared table on Postgres (once Spaces

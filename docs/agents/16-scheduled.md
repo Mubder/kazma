@@ -202,8 +202,13 @@ Gates: `tests/test_scheduled_api.py` (real scheduler and store),
   409 `scheduled_single_operator`, the page shows a banner, the tools give the
   reason. In production mode reads and changes keep to the caller's tenant;
   another tenant's id reads as unknown.
-- **Bounds:** 500 jobs a tenant and 50 a thread (Settings keys
-  `cron.max_jobs_per_*`); a prompt of 8,000 characters and a timing of 100; a
+- **Bounds:** 500 jobs a tenant (a space, once Spaces is enforced) and 50 a
+  thread (Settings keys `cron.max_jobs_per_*`), counted before anything is
+  written: a cap reached is `CronLimitError` with its `limit`, worded in the
+  job's language (`_JOB_LIMIT_WORDS`, EN/AR), and `schedule_task` raises it
+  as `RefusedBeforeEffect` naming the cap -- never "effects unknown" (the
+  many-spaces soak S4-09; `tests/test_limit_refusals_keep_the_turn.py`, §30
+  G); a prompt of 8,000 characters and a timing of 100; a
   `scheduled` rate bucket (30 a minute); a task turn's budget
   (`cron.task_budget_seconds`).
 - **Throughput:** a pass reads up to `max(50, max_concurrent * 10)` due

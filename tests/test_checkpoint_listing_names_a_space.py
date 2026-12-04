@@ -61,6 +61,9 @@ def stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(identity, "read_registry", lambda: registry)
     monkeypatch.setattr(threads, "thread_home",
                         lambda thread_id: SPACE if thread_id == MEMBER_THREAD else scope.OWNER_SPACE_ID)
+    monkeypatch.setattr(threads, "recorded_home",
+                        lambda thread_id: (SPACE, True) if thread_id == MEMBER_THREAD
+                        else (scope.OWNER_SPACE_ID, False))
     monkeypatch.setattr(threads, "known_space", lambda _thread_id: None)
     scope.set_enforced(True)
     try:

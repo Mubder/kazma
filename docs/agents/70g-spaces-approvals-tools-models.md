@@ -329,6 +329,22 @@
     install's 10 GiB of documents, 256 MiB of libraries, half of each of the
     install's slots: 2 crawls, 2 research runs, 5 swarm tasks). The owner's
     space has no folder of its own, so no disk limit.
+  - **How many libraries** (`libraries`, `space_limits.library_limit`; the
+    many-spaces soak S4-09, 2026-12-04: the install's 500 were counted for
+    every space together, and one space could take them all). 100 by
+    default; counted by the Knowledge store in the same write transaction as
+    the install's ceiling (`create_library`) and at admission
+    (`ensure_capacity`), archived libraries included (each keeps its
+    collection); `KnowledgeSpaceLibraryLimit` (a `KnowledgeLibraryLimit`, so
+    every surface refuses it), 409 `kb_space_library_limit` with its
+    `limit` on the Web (EN/AR). The install's ceiling is asked first and
+    still bounds every space. **The owner's space keeps the ceiling** unless
+    a limit is set for it itself (not the limits for spaces): an owner with
+    more than 100 libraries would otherwise make none once Spaces is on (the
+    S4-09 review); People shows the ceiling there. A page ingest whose
+    library loses the last place after its admission is refused too
+    (`IngestResult.capacity_refusal`, the Web's same code). Not enforced:
+    nothing read, the ceiling alone.
   - **A share of the install's slots**: asked at admission, before a slot
     is taken, so a space at its share is refused and holds no place another
     space's work could run in -- the swarm in `SwarmEngine._dispatch`
@@ -363,5 +379,8 @@
     while another runs, for swarm tasks, research and crawls; the install's
     quota alone, the shares taken out, as the control: one space fills the
     install and the other is refused; each byte limit taken out as its
-    control; the routes and refusals; nothing read without Spaces),
+    control; a space at its library limit while another makes libraries, the
+    ceiling still holding, and the space's limit taken out as the control:
+    one space takes every library; the routes and refusals; nothing read
+    without Spaces),
     `tests/e2e/test_space_limits_browser.py` (by the sidebar, EN/AR).

@@ -1664,9 +1664,10 @@ DECLARED: dict[str, str] = {
                                               "tests/test_approvals_review_fixes.py",
     "kazma-ui/kazma_ui/config_errors.py": "a settings-save error in the PAGE's language (current_language), "
                                           "English otherwise; tests/test_durable_config_outage.py",
-    M + "cron/scheduler.py": "a job's refusal when its person lacks the Scheduled feature, an (English, "
-                             "Arabic) pair chosen by the job's language; nothing is decided by Arabic "
-                             "text; tests/test_feature_grants.py",
+    M + "cron/scheduler.py": "a job's refusal when its person lacks the Scheduled feature, and a "
+                             "booking refused at a job cap, (English, Arabic) pairs chosen by the job's "
+                             "language; nothing is decided by Arabic text; tests/test_feature_grants.py, "
+                             "tests/test_limit_refusals_keep_the_turn.py",
     M + "agent/content_refusal.py": "the line an answer from another vendor begins with, two fixed "
                                     "strings that language_lock.in_their_language chooses between; "
                                     "nothing is decided by Arabic text; "

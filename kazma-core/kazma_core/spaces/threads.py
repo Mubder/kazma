@@ -66,6 +66,7 @@ __all__ = [
     "forget_thread",
     "record_new_thread",
     "record_of",
+    "recorded_home",
     "stored_record",
     "record_thread",
     "release_thread",
@@ -451,10 +452,21 @@ def thread_spaces() -> dict[str, str]:
     return {str(r[0]): str(r[1] or "") for r in rows}
 
 
+def recorded_home(thread_id: str) -> tuple[str, bool]:
+    """The space a thread belongs to, and whether a record says so: its
+    record's space and True, or the owner's and False for a thread with no
+    record (from before Spaces, N19). A caller that must tell the two apart
+    asks this, never the memo afterwards: a full memo is cleared
+    (:func:`_remember`), and a record read a moment ago is then not known
+    (the checkpoint store's crossing warning, the S4-09 review)."""
+    space = _thread_space(thread_id)
+    return (space, True) if space is not None else (_scope.OWNER_SPACE_ID, False)
+
+
 def thread_home(thread_id: str) -> str:
     """The space a thread belongs to: its record's, and the owner's for a
     thread from before Spaces (N19)."""
-    return _thread_space(thread_id) or _scope.OWNER_SPACE_ID
+    return recorded_home(thread_id)[0]
 
 
 def thread_refusal(thread_id: str, *, space_id: str | None = None) -> str | None:

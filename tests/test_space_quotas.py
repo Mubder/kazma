@@ -10,7 +10,13 @@ limits beside the install's (``kazma_core.spaces.space_limits``):
   space fills the install's slots and the other is refused;
 * the bytes of its own folder (disk), its documents and its libraries. A
   space at one is refused that write; another space writes. Each guard taken
-  out is the control: the space past its limit writes on.
+  out is the control: the space past its limit writes on;
+* how many Knowledge libraries it holds (the many-spaces soak S4-09: the
+  install's 500 were counted for every space together, so one space could
+  take them all). A space at its limit is refused a library and another space
+  makes its own; the install's ceiling still bounds them all. The control:
+  without the space's own limit, one space fills the install and the other
+  can make none.
 
 The admin sets them on People (``/api/people/spaces/{id}/limits``, the
 limits for spaces ``/api/people/space-limits``) and sees each space's usage
@@ -564,6 +570,191 @@ def test_control_without_the_space_s_own_knowledge_limit_it_goes_on(matrix, enfo
         store.close()
 
 
+# ── libraries (the soak S4-09) ───────────────────────────────────────────
+
+
+def _library_store(tmp_path: Path, monkeypatch) -> Any:
+    from kazma_core.stores import knowledge
+
+    store = knowledge.KnowledgeStore(db_path=str(tmp_path / "knowledge.db"))
+    monkeypatch.setattr(knowledge, "_knowledge_store", store)
+    return store
+
+
+def _make(store: Any, matrix: Matrix, space: str, *names: str) -> None:
+    with _as(matrix, space):
+        for name in names:
+            store.create_library(name, name)
+
+
+def test_a_space_at_its_library_limit_leaves_another_able_to_make_libraries(matrix, enforced, tmp_path,
+                                                                          monkeypatch) -> None:
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeSpaceLibraryLimit
+
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        _limits(A, libraries=2)
+        _make(store, matrix, A, "one", "two")
+        with _as(matrix, A):
+            with pytest.raises(KnowledgeSpaceLibraryLimit) as refused:
+                store.create_library("three", "three")
+            assert refused.value.ceiling == 2 and "as its limit allows (2)" in str(refused.value)
+            assert isinstance(refused.value, KnowledgeLibraryLimit)  # every surface refuses it
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.ensure_capacity("three")  # asked before anything is fetched
+            store.ensure_capacity("one")  # a library it holds keeps its work
+            assert [lib["name"] for lib in store.list_libraries()] == ["one", "two"]
+        _make(store, matrix, B, "one", "two", "three")
+        with _as(matrix, B):
+            store.ensure_capacity("four")
+        usage = space_limits.usage_of(A)
+        assert usage["libraries"] == 2 and usage["limits"]["libraries"] == 2
+        assert space_limits.usage_of(B)["libraries"] == 3
+    finally:
+        store.close()
+
+
+def test_the_install_s_ceiling_still_bounds_every_space(matrix, enforced, tmp_path, monkeypatch) -> None:
+    from kazma_core.stores import knowledge
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit
+
+    monkeypatch.setattr(knowledge, "library_ceiling", lambda: 3)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        _make(store, matrix, A, "one", "two")
+        _make(store, matrix, B, "one")
+        with _as(matrix, B):  # B holds 1 of its 100: the install's 3 refuse it
+            with pytest.raises(KnowledgeLibraryLimit) as refused:
+                store.create_library("two", "two")
+            assert type(refused.value) is KnowledgeLibraryLimit and refused.value.ceiling == 3
+            with pytest.raises(KnowledgeLibraryLimit):
+                store.ensure_capacity("two")
+    finally:
+        store.close()
+
+
+def test_control_without_the_space_s_own_limit_one_space_takes_every_library(matrix, enforced, tmp_path,
+                                                                            monkeypatch) -> None:
+    """The soak's finding: the install's ceiling alone, counted for every
+    space, lets one space take every library."""
+    from kazma_core.stores import knowledge
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeStore
+
+    monkeypatch.setattr(knowledge, "library_ceiling", lambda: 3)
+    monkeypatch.setattr(KnowledgeStore, "_space_library_limit", staticmethod(lambda space: None))
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        _limits(A, libraries=2)
+        _make(store, matrix, A, "one", "two", "three")  # past its own limit
+        with _as(matrix, B), pytest.raises(KnowledgeLibraryLimit):
+            store.create_library("one", "one")
+    finally:
+        store.close()
+
+
+def _as_owner() -> Any:
+    return scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID)
+
+
+def test_the_owner_s_space_keeps_the_install_s_ceiling(matrix, enforced, tmp_path, monkeypatch) -> None:
+    """The S4-09 review: an owner holding more than the limit for spaces
+    when Spaces is switched on made no library at all. The owner's space
+    keeps the install's ceiling, unless a limit is set for it itself."""
+    from kazma_core.stores import knowledge
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeSpaceLibraryLimit
+
+    monkeypatch.setattr(knowledge, "library_ceiling", lambda: 10)
+    people.set_default_space_limits({"libraries": 1}, by=OWNER_ACCOUNT_ID)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        with _as_owner():
+            for name in ("one", "two", "three"):  # past the limit for spaces
+                store.create_library(name, name)
+        assert space_limits.library_limit(OWNER_SPACE_ID) is None
+        assert space_limits.usage_of(OWNER_SPACE_ID)["limits"]["libraries"] == 10  # the ceiling
+        _make(store, matrix, A, "one")
+        with _as(matrix, A), pytest.raises(KnowledgeSpaceLibraryLimit):  # A takes the limits for spaces
+            store.create_library("two", "two")
+        _limits(OWNER_SPACE_ID, libraries=3)  # one set for the owner's space itself
+        assert space_limits.library_limit(OWNER_SPACE_ID) == 3
+        assert space_limits.usage_of(OWNER_SPACE_ID)["limits"]["libraries"] == 3
+        with _as_owner():
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.create_library("four", "four")
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.ensure_capacity("four")
+        _limits(OWNER_SPACE_ID)  # taken away: the ceiling again
+        with _as_owner():
+            store.create_library("four", "four")
+            monkeypatch.setattr(knowledge, "library_ceiling", lambda: 5)
+            with pytest.raises(KnowledgeLibraryLimit) as refused:  # the ceiling still holds it
+                store.create_library("five", "five")
+            assert type(refused.value) is KnowledgeLibraryLimit
+    finally:
+        store.close()
+
+
+def test_control_without_the_owner_s_exemption_the_owner_makes_none(matrix, enforced, tmp_path,
+                                                                     monkeypatch) -> None:
+    """Negative control: the owner's space read as any other's takes the
+    limit for spaces, and an owner past it is refused every new library."""
+    from kazma_core.stores.knowledge import KnowledgeSpaceLibraryLimit
+
+    monkeypatch.setattr(space_limits, "library_limit", lambda space: space_limits._limits_of(space).libraries)
+    people.set_default_space_limits({"libraries": 1}, by=OWNER_ACCOUNT_ID)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        with _as_owner():
+            store.create_library("one", "one")
+            with pytest.raises(KnowledgeSpaceLibraryLimit):
+                store.create_library("two", "two")
+    finally:
+        store.close()
+
+
+def test_not_enforced_the_install_s_ceiling_alone_bounds_libraries(tmp_path, monkeypatch) -> None:
+    """Spaces off: nothing is read, and no library limit but the install's,
+    as before."""
+    from dataclasses import replace
+
+    from kazma_core.stores.knowledge import KnowledgeLibraryLimit
+
+    monkeypatch.setattr(scope, "_enforced", False)
+
+    def no_reading() -> Any:
+        raise AssertionError("the identity store was read")
+
+    monkeypatch.setattr(identity, "read_registry", no_reading)
+    monkeypatch.setattr(space_limits, "SHIPPED", replace(space_limits.SHIPPED, libraries=1))
+    from kazma_core.stores import knowledge
+
+    monkeypatch.setattr(knowledge, "library_ceiling", lambda: 3)
+    store = _library_store(tmp_path, monkeypatch)
+    try:
+        assert space_limits.library_limit(A) is None
+        for name in ("one", "two", "three"):
+            store.create_library(name, name)
+        with pytest.raises(KnowledgeLibraryLimit) as refused:
+            store.create_library("four", "four")
+        assert type(refused.value) is KnowledgeLibraryLimit
+    finally:
+        store.close()
+
+
+def test_the_page_names_a_space_at_its_library_limit_in_both_languages() -> None:
+    import json
+
+    from kazma_core.stores.knowledge import KnowledgeSpaceLibraryLimit
+    from kazma_ui import kb_api
+    from kazma_ui.i18n.catalog.knowledge import TRANSLATIONS
+
+    answer = kb_api._capacity_refusal("docs", KnowledgeSpaceLibraryLimit(2))
+    body = json.loads(answer.body)
+    assert answer.status_code == 409 and body["code"] == "kb_space_library_limit" and body["limit"] == 2
+    words = TRANSLATIONS["knowledge.err.kb_space_library_limit"]
+    assert "{limit}" in words["en"] and "{limit}" in words["ar"] and words["en"] != words["ar"]
+
+
 # ── whose limits ─────────────────────────────────────────────────────────
 
 
@@ -618,7 +809,8 @@ def test_not_enforced_nothing_is_read_and_the_install_s_values_apply(monkeypatch
 
 @pytest.mark.parametrize("raw, code", [
     ({"swarm": 0}, "bad_limit"), ({"swarm": "lots"}, "bad_limit"), ({"swarm": True}, "bad_limit"),
-    ({"crawls": 101}, "bad_limit"), ({"speed": 3}, "unknown_limit"), ([1, 2], "bad_limits"),
+    ({"crawls": 101}, "bad_limit"), ({"libraries": 1001}, "bad_limit"), ({"speed": 3}, "unknown_limit"),
+    ([1, 2], "bad_limits"),
 ])
 def test_limits_that_are_not_limits_are_refused(raw, code) -> None:
     with pytest.raises(space_limits.LimitsRefused) as refused:

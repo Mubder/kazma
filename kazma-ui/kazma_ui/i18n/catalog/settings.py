@@ -3097,6 +3097,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_limit.disk_bytes": {"en": "Files (MiB)", "ar": "الملفات (ميبيبايت)"},
     "settings.space_limit.documents_bytes": {"en": "Documents (MiB)", "ar": "المستندات (ميبيبايت)"},
     "settings.space_limit.knowledge_bytes": {"en": "Knowledge (MiB)", "ar": "المعرفة (ميبيبايت)"},
+    "settings.space_limit.libraries": {"en": "Knowledge libraries", "ar": "مكتبات المعرفة"},
     "settings.space_limit.crawls": {"en": "Crawls at once", "ar": "عمليات الزحف في آن واحد"},
     "settings.space_limit.research": {"en": "Research at once", "ar": "الأبحاث في آن واحد"},
     "settings.space_limit.swarm": {"en": "Swarm tasks at once", "ar": "مهام السرب في آن واحد"},

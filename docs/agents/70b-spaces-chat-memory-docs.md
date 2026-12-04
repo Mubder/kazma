@@ -16,6 +16,16 @@
     table, and a listing or a clear goes thread by thread
     (`_filters_by_thread`). Not enforced: the bound tenant's saver, as
     before.
+    **A refused read warns only for a real crossing** (`_read_crosses`; the
+    many-spaces soak S4-09, 2026-12-04: a member's new chat has no record
+    until its first turn, so the reads its request makes before that turn
+    were refused as the owner's thread, N19, and logged "a read of thread
+    ... was refused: it is another space's" 556 times in 28 minutes): a
+    thread recorded in another space, or one with no record whose home holds
+    state (the owner's chat from before Spaces), warns; one with neither is a
+    new chat and is said at DEBUG; a home that cannot be read warns. The read
+    is refused either way. Gate: `tests/test_checkpoint_refusal_warns_only_across.py`
+    (the old rule, every refusal warns, as the control).
     On one shared table a listing is held to the space's threads by its own
     statement, before its limit, and a listing or a clear asks the record
     store once (`threads.space_threads`: the owner's space is every thread
