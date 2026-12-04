@@ -130,7 +130,7 @@ for (const id of Object.keys(C)) {
   ok(`${id}: a side`, s.side === "start" || s.side === "end", s.side);
   ok(`${id}: room for the rest`, s.mainMin >= 240, s.mainMin);
 }
-ok("every id is one word with a dash (not a catalog key)", Object.keys(C).every((id) => /^[a-z]+-[a-z]+$/.test(id)));
+ok("every id has a dash and no dot (not a catalog key)", Object.keys(C).every((id) => /^[a-z0-9]+(-[a-z0-9]+)+$/.test(id)));
 
 // ---- clamping --------------------------------------------------------------
 ok("below the min is the min", api.clampWidth("ide-tree", 20, 0) === C["ide-tree"].min);
@@ -256,6 +256,60 @@ for (const [dir, dx, expect] of [["ltr", 40, 300], ["rtl", 40, 220], ["rtl", -40
     storage.getItem("kazma.col.ide-tree"));
 }
 
+// ---- a stored width is fitted to the room on load ----------------------------
+{
+  // Stored on a wide monitor at the column's max; opened on a narrow layout.
+  const max = C["ide-tree"].max;
+  const storage = makeStorage({ "kazma.col.ide-tree": String(max) });
+  const page = makePage({ storage, layoutWidth: 700 });
+  boot(page);
+  const css = page.styles["kazma-column-widths"].textContent;
+  const fitted = 700 - C["ide-tree"].mainMin;
+  ok("a stored width wider than the room is applied as the room allows",
+    css.indexOf(`--col-ide-tree:${fitted}px`) >= 0, css);
+  ok("the other column keeps its mainMin", fitted + C["ide-tree"].mainMin <= 700);
+  ok("the stored width itself is kept for a wider window", storage.getItem("kazma.col.ide-tree") === String(max));
+  ok("aria-valuenow says the width shown", page.handle.attrs["aria-valuenow"] === String(fitted), page.handle.attrs);
+}
+
+// ---- only a swap that brings a handle re-binds --------------------------------
+{
+  const storage = makeStorage();
+  const page = makePage({ storage });
+  let observed = null;
+  page.window.MutationObserver = function (cb) { observed = cb; this.observe = function () {}; };
+  boot(page);
+  ok("the page is watched for swaps", typeof observed === "function");
+  page.handle.attrs["aria-valuenow"] = "stale";
+  observed([{ addedNodes: [{ nodeType: 3 }, { nodeType: 1, matches() { return false; }, querySelector() { return null; } }] }]);
+  ok("a streamed node with no handle measures nothing", page.handle.attrs["aria-valuenow"] === "stale");
+  observed([{ addedNodes: [{ nodeType: 1, matches() { return false; }, querySelector() { return page.handle; } }] }]);
+  ok("a swap that brings a handle binds it", page.handle.attrs["aria-valuenow"] === "260", page.handle.attrs["aria-valuenow"]);
+}
+
+// ---- focus re-reads a handle that was bound hidden -----------------------------
+{
+  const storage = makeStorage();
+  const page = makePage({ storage });
+  boot(page);
+  page.handle.attrs["aria-valuenow"] = "0";
+  fire(page, "focusin", {});
+  ok("focus re-reads the column's width", page.handle.attrs["aria-valuenow"] === "260", page.handle.attrs["aria-valuenow"]);
+}
+
+// ---- another pointer's release does not end the drag ---------------------------
+{
+  const storage = makeStorage();
+  const page = makePage({ storage });
+  boot(page);
+  fire(page, "pointerdown", { clientX: 500, pointerId: 1 });
+  fire(page, "pointermove", { clientX: 540, pointerId: 1 });
+  fire(page, "pointerup", { pointerId: 2 });
+  ok("a second finger lifting keeps the drag going", storage.getItem("kazma.col.ide-tree") === null);
+  fire(page, "pointerup", { pointerId: 1 });
+  ok("the dragging pointer's release keeps the width", storage.getItem("kazma.col.ide-tree") === "300", storage.getItem("kazma.col.ide-tree"));
+}
+
 // ---- negative controls -----------------------------------------------------
 {
   const noFlip = SRC.replace("var sign = dir === 'rtl' ? -1 : 1;", "var sign = 1;");
@@ -268,6 +322,16 @@ for (const [dir, dx, expect] of [["ltr", 40, 300], ["rtl", 40, 220], ["rtl", -40
   ok("control: the range check was found in the source", noRange !== SRC);
   const broken = loadApi(noRange);
   ok("control: without it an out-of-range value is kept", broken.parseStored("ide-tree", "99999") !== null);
+}
+
+{
+  const noFit = SRC.replace("var fit = clampWidth(id, stored, availableFor(panel));", "var fit = stored;");
+  ok("control: the fit was found in the source", noFit !== SRC);
+  const storage = makeStorage({ "kazma.col.ide-tree": String(C["ide-tree"].max) });
+  const page = makePage({ storage, layoutWidth: 700 });
+  boot(page, noFit);
+  ok("control: without the fit the stored max squeezes the rest",
+    page.styles["kazma-column-widths"].textContent.indexOf(`--col-ide-tree:${C["ide-tree"].max}px`) >= 0);
 }
 
 if (fail) {

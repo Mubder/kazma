@@ -21,6 +21,9 @@
  *   is dropped and the default stands.
  * - A width is clamped to the column's min and max, and to what leaves the
  *   main area at least `mainMin` pixels, so no drag can push it off screen.
+ *   A stored width is fitted to that room once the page is laid out, and
+ *   again whenever a layout's box changes size (the window, a tab shown,
+ *   the side menu folded); the stored value is kept for a wider window.
  * - In a right-to-left page the drag follows the layout: dragging the handle
  *   towards the column's own side narrows it, in either direction.
  * - Where a layout stacks (phone widths), its CSS hides the handle and does
@@ -322,8 +325,9 @@
     setWidth(drag.id, w, false);
   }
 
-  function onPointerUp() {
+  function onPointerUp(ev) {
     if (!drag) return;
+    if (ev && drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId) return;
     var d = drag;
     drag = null;
     root.document.documentElement.classList.remove('col-resizing');
@@ -353,26 +357,72 @@
     reset(h.getAttribute('data-col'));
   }
 
-  /** A narrower window: a stored width that no longer leaves the main area room is held in for now. */
-  function onWindowResize() {
-    Object.keys(applied).forEach(function (id) {
-      var panel = panelFor(id);
-      if (!panel) return;
+  /**
+   * Hold every stored width inside the room its layout has now. A width
+   * stored on a wide monitor would squeeze the other column to nothing on a
+   * laptop: it is applied as the most the room allows (the stored value is
+   * kept, and comes back when there is room again). A layout that is not
+   * shown (a hidden tab, width 0) is left until it is.
+   */
+  function fitToRoom() {
+    Object.keys(COLUMNS).forEach(function (id) {
       var stored = readStored(id);
       if (stored === null) return;
+      var panel = panelFor(id);
+      if (!panel) return;
       var fit = clampWidth(id, stored, availableFor(panel));
       if (fit !== applied[id]) apply(id, fit);
     });
+  }
+
+  function refresh() {
+    fitToRoom();
     bind();
   }
 
-  var bindQueued = false;
-  function queueBind() {
-    if (bindQueued) return;
-    bindQueued = true;
-    var run = function () { bindQueued = false; bind(); };
+  // Each layout's box: when it changes size (the window, a tab shown, the
+  // side menu folded), its columns are fitted again.
+  var watchedHosts = typeof WeakSet === 'function' ? new WeakSet() : null;
+  var sizeObserver = null;
+  function watchHosts() {
+    if (!root.ResizeObserver || !watchedHosts) return;
+    if (!sizeObserver) sizeObserver = new root.ResizeObserver(queueRefresh);
+    var panels = root.document.querySelectorAll('[data-col-panel]');
+    for (var i = 0; i < panels.length; i++) {
+      var host = panels[i].parentElement;
+      if (host && !watchedHosts.has(host)) {
+        watchedHosts.add(host);
+        sizeObserver.observe(host);
+      }
+    }
+  }
+
+  var refreshQueued = false;
+  function queueRefresh() {
+    if (refreshQueued) return;
+    refreshQueued = true;
+    var run = function () { refreshQueued = false; refresh(); watchHosts(); };
     if (root.requestAnimationFrame) root.requestAnimationFrame(run);
     else root.setTimeout(run, 0);
+  }
+
+  /** True when a mutation brought a handle in (soft navigation's swap). */
+  function bringsHandle(mutations) {
+    for (var i = 0; i < mutations.length; i++) {
+      var added = mutations[i].addedNodes || [];
+      for (var j = 0; j < added.length; j++) {
+        var n = added[j];
+        if (n.nodeType !== 1) continue;
+        if ((n.matches && n.matches('.col-resizer')) || (n.querySelector && n.querySelector('.col-resizer'))) return true;
+      }
+    }
+    return false;
+  }
+
+  /** A handle that gets focus reads its column again (it may have been hidden when bound). */
+  function onFocusIn(ev) {
+    var h = ev.target && ev.target.closest ? ev.target.closest('.col-resizer[data-col]') : null;
+    if (h && COLUMNS[h.getAttribute('data-col')]) syncAria(h);
   }
 
   function start() {
@@ -385,17 +435,18 @@
     doc.addEventListener('pointercancel', onPointerUp);
     doc.addEventListener('keydown', onKeyDown);
     doc.addEventListener('dblclick', onDblClick);
-    var resizeQueued = false;
-    root.addEventListener('resize', function () {
-      if (resizeQueued) return;
-      resizeQueued = true;
-      root.setTimeout(function () { resizeQueued = false; onWindowResize(); }, 100);
-    });
+    doc.addEventListener('focusin', onFocusIn);
+    root.addEventListener('resize', queueRefresh);
     var watch = function () {
-      bind();
-      // A page reached by the sidebar brings its handles in a swap: bind them.
+      refresh();
+      watchHosts();
+      // A page reached by the sidebar brings its handles in a swap: bind
+      // them. Only a swap that brings a handle counts: a streaming reply
+      // adds nodes every frame and must not make every frame measure.
       if (root.MutationObserver) {
-        new root.MutationObserver(queueBind).observe(doc.body, { childList: true, subtree: true });
+        new root.MutationObserver(function (mutations) {
+          if (bringsHandle(mutations)) queueRefresh();
+        }).observe(doc.body, { childList: true, subtree: true });
       }
     };
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', watch);
@@ -419,6 +470,7 @@
     setWidth: setWidth,
     reset: reset,
     bind: bind,
+    fitToRoom: fitToRoom,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

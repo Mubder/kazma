@@ -213,9 +213,11 @@ def registry() -> dict[str, dict[str, str]]:
     body = text[text.index("var COLUMNS = {"):]
     body = body[:body.index("};")]
     out = {}
-    for m in re.finditer(r"'([a-z]+-[a-z]+)':\s*\{([^}]*)\}", body):
+    for m in re.finditer(r"'([a-z0-9-]+)':\s*\{([^}]*)\}", body):
         fields = dict(re.findall(r"(\w+):\s*'?([^,']+)'?", m.group(2)))
         out[m.group(1)] = fields
+    # Every entry is read: as many as the table writes a variable for.
+    assert len(out) == body.count("cssVar:"), (sorted(out), body.count("cssVar:"))
     return out
 
 
