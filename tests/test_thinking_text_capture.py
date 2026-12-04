@@ -30,8 +30,9 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -435,6 +436,15 @@ def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning
         {"role": "assistant", "turn_id": turn, "ts": asked.isoformat(), "content": ""},
     ]
 
+    # What the graph's checkpoint holds, as a real graph keeps it: this
+    # turn's question, then the answer the model gave. The turn has two
+    # writers -- the streamer's terminal write and the detached persist
+    # (``_persist_detached_reply`` -> ``close_turn``) -- and both read the
+    # answer from here. A bare MagicMock cannot be awaited, so close_turn
+    # read none and, when the pump ended before the stream drained (Linux,
+    # 2026-12-04), wrote "finished without producing a reply" over the answer.
+    checkpoint: list[dict[str, str]] = [{"role": "user", "content": "when?"}]
+
     async def _segment(*args, **kwargs):
         from kazma_core.llm_stream import emit_tool_activity
 
@@ -443,6 +453,7 @@ def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning
                 emit_tool_activity("start", "web_search", call_id=f"c{i}", inputs={"q": "when"})
                 emit_tool_activity("end", "web_search", call_id=f"c{i}", result="Thursday")
             response = await invoke_llm_chat(client_for(call), [{"role": "user", "content": "when?"}])
+            checkpoint.append({"role": "assistant", "content": response.content})
         if crash:
             raise RuntimeError("the graph failed")
         yield {
@@ -453,6 +464,8 @@ def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning
 
     graph = MagicMock()
     graph.astream_events.side_effect = _segment
+    graph.aget_state = AsyncMock(side_effect=lambda *a, **k: SimpleNamespace(
+        values={"messages": list(checkpoint)}, next=(), tasks=()))
 
     async def _collect():
         return [f async for f in _stream_langgraph_events(
