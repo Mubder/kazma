@@ -1006,7 +1006,23 @@ KAM_COUNTS_BEFORE_A_SUBJECT = (
     ("كم دور العمارة", "How many floors does the building have?"),
     ("كم سنة أبوي اشتغل هناك", "How many years did my father work there?"),
     ("كم شهر أبوي اشتغل هناك", "How many months did my father work there?"),
+    ("كم شهر أخوي هناك", "How many months was my brother there?"),
     ("كم كتاب البارحة قريت", "How many books did I read yesterday?"),
+    # The review of f26a7b86c: a counted noun, whose it is or who did it,
+    # and a bare verb after them; a person counted; a reporting verb; the
+    # verbal nouns "تفعيل" and "استفعال".
+    ("كم كتاب أخوي قرأ", "How many books did my brother read?"),
+    ("كم كتاب أحمد اشترى", "How many books did Ahmad buy?"),
+    ("كم فلم أخوي شاف", "How many films did my brother watch?"),
+    ("كم سهم أبوي اشترى", "How many shares did my father buy?"),
+    ("كم مقال هو كتب", "How many articles did he write?"),
+    ("كم ولد أخوك", "How many sons does your brother have?"),
+    ("كم بنت أحمد", "How many daughters does Ahmad have?"),
+    ("كم كتاب قال أبوي إنه قرا", "How many books did my father say he read?"),
+    ("كم تقرير الفريق", "How many reports does the team have?"),
+    ("كم تطبيق الجوال", "How many apps are on the phone?"),
+    ("كم تمرين الولد سوى", "How many exercises did the boy do?"),
+    ("كم استثمار الشركة", "How many investments does the company have?"),
 )
 
 
@@ -1025,14 +1041,20 @@ def _bare_verbs_unread() -> list[str]:
         if qs._verb_shaped(folded):
             subjects.update(AR_DEFINITE_SUBJECTS)
         for who, english_who in subjects.items():
-            english = twin.format(who=english_who)
-            if qs.asks_how_many(english):
-                problems.append(f"{english!r} reads as a count")
-            for where, said in AR_PLACES.items():
-                question = said(f"كم {verb} {who}")
-                if qs.asks_how_many(question):
-                    problems.append(f"{where}: {question!r} reads as a count")
+            for when, english_when in AR_WHEN_AFTER_THE_SUBJECT.items():
+                english = twin.format(who=english_who).replace("?", f"{english_when}?")
+                if qs.asks_how_many(english):
+                    problems.append(f"{english!r} reads as a count")
+                for where, said in AR_PLACES.items():
+                    question = said(f"كم {verb} {who}{when}")
+                    if qs.asks_how_many(question):
+                        problems.append(f"{where}: {question!r} reads as a count")
     return problems
+
+
+#: What may follow the subject and keep the verb a verb: nothing, a time, a
+#: place (anything else is the counted noun's verb: the review of f26a7b86c).
+AR_WHEN_AFTER_THE_SUBJECT = {"": "", " أمس": " yesterday", " هالأسبوع": " this week", " هناك": " there"}
 
 
 def _counts_before_a_subject_lost() -> list[str]:
@@ -1080,17 +1102,42 @@ def test_control_the_subject_rule_switched_off_is_found(monkeypatch):
     assert _counts_before_a_subject_lost() == []
 
 
-@pytest.mark.parametrize("planted", ["any word before the article", "no unit", "no verb after the subject"])
+@pytest.mark.parametrize("planted", ["any word before the article", "no unit", "anything after the subject",
+                                     "verbal nouns as verbs", "reporting verbs as people", "people counted as verbs"])
 def test_control_a_subject_rule_that_eats_counts_is_found(monkeypatch, planted):
-    from kazma_core.memory import question_shape
+    """Each planted rule is one the review of f26a7b86c found, or one of its
+    parts taken away: the kept counts find it."""
+    from kazma_core.memory import clause_subject, question_shape
 
     if planted == "any word before the article":
         monkeypatch.setattr(question_shape, "_verb_shaped", lambda word: True)
         expected = "start: 'كم طابق الكيكة؟' reads as no count"
     elif planted == "no unit":
         monkeypatch.setattr(question_shape, "_KAM_RATE_UNITS", frozenset())
-        expected = "start: 'كم شهر أبوي اشتغل هناك؟' reads as no count"
+        expected = "start: 'كم شهر أخوي هناك؟' reads as no count"
+    elif planted == "anything after the subject":  # f26a7b86c: only a verb by its ending
+        monkeypatch.setattr(question_shape, "_a_time_or_place",
+                            lambda after: not question_shape._kam_after_is_verb(after))
+        expected = "start: 'كم كتاب أخوي قرأ؟' reads as no count"
+    elif planted == "verbal nouns as verbs":  # f26a7b86c's shape
+        monkeypatch.setattr(question_shape, "_verb_shaped", lambda word: len(word) >= 4 and (
+            (len(word) == 5 and word[0] == "ا" and word[2] == "ت") or word.startswith(("است", "ان", "ت", "ي"))))
+        expected = "start: 'كم تقرير الفريق؟' reads as no count"
+    elif planted == "reporting verbs as people":
+        monkeypatch.setattr(question_shape, "_a_time_or_place", lambda after: True)
+        monkeypatch.setattr(clause_subject, "names_a_person",
+                            lambda word: clause_subject._classify(word).person == clause_subject.OTHER)
+        expected = "start: 'كم كتاب قال أبوي إنه قرا؟' reads as no count"
     else:
-        monkeypatch.setattr(question_shape, "_kam_after_is_verb", lambda after: False)
-        expected = "start: 'كم كتاب أبوي عنده؟' reads as no count"
+        monkeypatch.setattr(question_shape, "_is_a_person_noun", lambda word: False)
+        expected = "start: 'كم ولد أخوك؟' reads as no count"
     assert expected in _counts_before_a_subject_lost()
+
+
+def test_control_reporting_verbs_are_left_out_on_their_own(monkeypatch):
+    """With the words after the subject ignored, the reporting-verb rule
+    alone keeps "كم كتاب قال أبوي إنه قرا؟" a count."""
+    from kazma_core.memory import question_shape
+
+    monkeypatch.setattr(question_shape, "_a_time_or_place", lambda after: True)
+    assert "start: 'كم كتاب قال أبوي إنه قرا؟' reads as no count" not in _counts_before_a_subject_lost()

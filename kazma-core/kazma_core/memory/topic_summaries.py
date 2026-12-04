@@ -515,11 +515,22 @@ def _words(turns: list[_Turn]) -> int:
 _TURNS_SOURCE = "memory_turns"
 
 
-def _fence_overhead() -> int:
-    """What the fence adds around a body: its tag, preamble and markers."""
+def _turns_shown(rendered: list[str]) -> list[int]:
+    """The turns shown, their data fence within :data:`_PROMPT_CHARS`.
+    The fence's own text (tag, preamble, markers) comes out of the budget,
+    and the fenced block is measured after sampling: the sanitizer writes a
+    planted role marker ("<|x|>") as "[redacted-marker]", longer than it
+    was, so a week of them is sampled again with less (the review of
+    f26a7b86c). Never fewer than :func:`_sample`'s first and last turn."""
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
-    return len(format_untrusted_block("x", source=_TURNS_SOURCE)) - 1
+    budget = _PROMPT_CHARS - (len(format_untrusted_block("x", source=_TURNS_SOURCE)) - 1)
+    while True:
+        shown = _sample(rendered, budget)
+        block = format_untrusted_block("\n\n".join(rendered[i] for i in shown), source=_TURNS_SOURCE)
+        if len(block) <= _PROMPT_CHARS or len(shown) <= 2:
+            return shown
+        budget -= len(block) - _PROMPT_CHARS
 
 
 def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[str, str]]:
@@ -531,7 +542,7 @@ def _messages(turns: list[_Turn], period_key: str, start: float) -> list[dict[st
 
     zone = memory_zone()
     rendered = [_render(t, zone) for t in turns]
-    shown = _sample(rendered, _PROMPT_CHARS - _fence_overhead())
+    shown = _turns_shown(rendered)
     # The week's Monday from its key, with no zone (an old week a server
     # wrote in its own local time is rebuilt with its own Monday; the step 5
     # final review's M); else its start read at midday.

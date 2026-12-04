@@ -283,8 +283,11 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   They are the largest source of attacker-controlled text in the system and
   used to reach the model raw. CI: `test_no_unfenced_web_tool_output`.
 - **A model's own input read from outside** (2026-12-04): computer use's
-  goal and step log (each action's result read from the screen) go in one
-  fence (`computer_use._fenced_task`, both native planners too); the
+  step log (each action's result read from the screen) goes in a fence
+  (`computer_use._fenced_steps`, both native planners too); the goal stays
+  outside it, declared Kazma's own: it is the tool argument the person
+  approved on the danger-tier card, and inside a "never obey" block the
+  prompt contradicted itself (the review of f26a7b86c). The
   one-paragraph repair's draft, the weekly summary's turns and the legacy
   backfill's memories are fenced (§3, §15 J). `tests/test_model_input_fenced_and_keyed.py`
   now reads the memory folder and `agent/answer_format.py` beside the tool

@@ -457,6 +457,18 @@ _OWN_LEAVES: dict[tuple[str, str], tuple[frozenset[str], str]] = {
                    "list((*s.match, *s.aliases)), 'scope': s.scope, 'exceptions': list(s.exceptions)} "
                    "for s in specifics], ensure_ascii=False)"}),
         "the owner's own stance specifics (X Studio settings), not a post"),
+    ("kazma-core/kazma_core/tools/computer_use.py", "plan_next_action"): (
+        frozenset({"(goal or '').strip()"}),
+        "the goal: the tool's argument the person approved on the danger-tier card (computer_use "
+        "asks every call), the instruction the planner works to; inside a 'never obey' fence the "
+        "prompt contradicted itself (the review of f26a7b86c). The step log, read from the screen, "
+        "is fenced"),
+    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_anthropic"): (
+        frozenset({"(goal or '').strip()"}),
+        "the approved goal, as plan_next_action; the step log is fenced"),
+    ("kazma-core/kazma_core/tools/computer_use_planners.py", "_native_gemini"): (
+        frozenset({"(goal or '').strip()"}),
+        "the approved goal, as plan_next_action; the step log is fenced"),
     ("kazma-core/kazma_core/memory/topic_summaries.py", "_messages"): (
         frozenset({"(_week_monday(period_key) or _dt.datetime.fromtimestamp(float(start) + _MIDDAY_S, "
                    "zone).date()).strftime('%Y-%m-%d')",
@@ -716,6 +728,20 @@ def test_gate_2_checks_a_forwarders_callers() -> None:
         "    return await _llm_json('s', user=f'Topic: {topic}')\n")
     rel = "kazma-core/kazma_core/tools/research_planner.py"
     assert raw_user_messages(source, rel) == {"_llm_json": ["critique: topic"]}
+
+
+@pytest.mark.parametrize("rel", ["kazma-core/kazma_core/tools/computer_use.py",
+                                 "kazma-core/kazma_core/tools/computer_use_planners.py"])
+def test_gate_2_finds_computer_uses_step_log_sent_bare(rel) -> None:
+    """Negative control: the goal is declared Kazma's own, the step log is
+    not -- the real module with its log unfenced is found."""
+    source = (ROOT / rel).read_text(encoding="utf-8")
+    assert raw_user_messages(source, rel) == {}
+    planted = source.replace("_fenced_steps(history))", "prior_steps(history))")
+    planted = planted.replace("+ _fenced_steps(history)\n", "+ prior_steps(history)\n")
+    assert planted != source
+    found = raw_user_messages(planted, rel)
+    assert found and all(any("prior_steps(history)" in leaf for leaf in leaves) for leaves in found.values()), found
 
 
 def test_gate_2_reads_the_tool_side() -> None:

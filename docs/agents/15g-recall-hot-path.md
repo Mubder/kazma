@@ -198,23 +198,32 @@
           yesterday?" does. Other verbs are read by their ending or prefix.
         - A verb with neither is read by its subject after it (2026-12-04,
           `_kam_verb_by_its_subject`; it read as "how many" while its twin
-          read "how long"): someone (`clause_subject.names_someone_else`: a
-          relative, a companion, a pronoun) or a name ("كم ركض أخوي؟", "كم
-          اشتغل أحمد هناك؟"), after any bare word; a noun with the article
-          only after a word shaped as a derived verb (`_verb_shaped`: است,
-          ان, ت, ي, افتعل: "كم انتظر الولد؟", "كم تأخر الباص؟"). Still
-          counts: a unit or a word in "ة" before it ("كم ساعة الرحلة؟",
-          "كم صفحة الكتاب؟"), a time after it ("كم كتاب اليوم؟"), a
-          subject with a verb or a holding after it ("كم كتاب أبوي عنده؟"),
-          and a part of a definite whole ("كم طابق الكيكة ومن وين؟", the
-          benchmark's q1004). Known limits: a short verb before the article
-          ("كم سهر الولد؟") and a verb alone ("كم ركض؟"). Measured: of the
-          330 "كم" strings in the repository's text (both benchmarks, the
+          read "how long"): someone (`clause_subject.names_a_person`: a
+          relative, a companion, a pronoun, never a reporting verb) or a
+          name ("كم ركض أخوي؟", "كم اشتغل أحمد هناك؟"), after any bare word;
+          a noun with the article only after a word shaped as a derived verb
+          (`_verb_shaped`: است, ان, ت, ي, افتعل, but not the verbal nouns
+          تفعيل and استفعال: "كم انتظر الولد؟", "كم تأخر الباص؟"; "كم تقرير
+          الفريق؟" counts). After the subject only a time, a place or an
+          adverb may follow ("كم ركض أخوي أمس؟", "هناك"); any other word is
+          the counted noun's own verb ("كم كتاب أخوي قرأ؟", "كم سهم أبوي
+          اشترى؟": the review of f26a7b86c found these read as no count).
+          Still counts: a person counted ("كم ولد أخوك؟", "كم بنت أحمد؟"),
+          a unit or a word in "ة" ("كم ساعة الرحلة؟", "كم صفحة الكتاب؟"), a
+          time after the word ("كم كتاب اليوم؟"), a reporting verb ("كم كتاب
+          قال أبوي إنه قرا؟"), and a part of a definite whole ("كم طابق
+          الكيكة ومن وين؟", the benchmark's q1004). Known limits: a short
+          verb before the article ("كم سهر الولد؟"), a verb alone ("كم
+          ركض؟"), and a verb with more than a time or a place after its
+          subject ("كم انتظر الولد في المطار؟") read as counts. Measured: of
+          the 351 "كم" strings in the repository's text (both benchmarks, the
           fixtures, the tests), none outside the rule's own examples reads
-          differently. Gate: the bare verbs, the subjects and the counts
-          kept are the test's own words, at every place, each with an
-          English twin; controls: the rule off, any word before the
-          article, no units, no verb after the subject.
+          differently. Gate: the bare verbs, the subjects (with a time or a
+          place after them) and the counts kept are the test's own words, at
+          every place, each with an English twin; controls: the rule off,
+          any word before the article, no units, anything after the subject,
+          the verbal nouns as verbs, reporting verbs as people, people
+          counted as verbs.
         - Measures added: "مرتب", "حرارة", "سرعة", "نتيجة", "معدل", "كمية",
           "فرق".
       - Gates (`tests/test_memory_gathered_line.py`), from word lists the

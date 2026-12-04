@@ -49,7 +49,7 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 from typing import NamedTuple
 
-__all__ = ["OTHER", "SPEAKER", "names_no_one_else", "names_someone_else", "subjects"]
+__all__ = ["OTHER", "SPEAKER", "is_a_person_noun", "names_a_person", "names_no_one_else", "subjects"]
 
 SPEAKER = "speaker"
 OTHER = "other"
@@ -94,10 +94,12 @@ _AR_WE_VERBS = {"نسكن", "نعيش", "نقيم", "نشتغل", "نعمل", "�
 _AR_PRONOUNS = {"هو", "هي", "هم", "هما", "هن"}
 #: Someone introduced by name: they stay named past the sentence's end.
 _AR_INTRODUCERS = {"اسمه", "اسمها", "اسمهم", "اسمهن"}
+#: Verbs reporting what someone else said: someone else, though not a
+#: person themselves (:func:`names_a_person`).
+_AR_REPORTING = {"قال", "قالت", "قالوا", "قالو", "يقول", "تقول", "يقولون", "يقولو"}
 #: Someone else wherever they stand: reporting verbs, and a grandmother
 #: ("جدة" alone is also Jeddah).
-_AR_OTHER_WORDS = {"قال", "قالت", "قالوا", "قالو", "يقول", "تقول", "يقولون", "يقولو", "جدتي", "جدته",
-                   "جدتها"}
+_AR_OTHER_WORDS = _AR_REPORTING | {"جدتي", "جدته", "جدتها"}
 #: People named in any form: bare, or with a possessive ("أختي", "أخته").
 _AR_PEOPLE = {"اخت", "اخو", "اخوان", "اخوات", "خوات", "ابن", "بنت", "زوج", "زوجه", "والد", "والده",
               "صديق", "صديقه", "صاحب", "صاحبه", "رفيق", "رفيقه", "زميل", "زميله", "مدير", "مديره",
@@ -148,6 +150,9 @@ class _Word(NamedTuple):
     introduces: bool = False
     #: English "her": an object unless a word follows it ("her house").
     her: bool = False
+    #: A verb reporting what someone else said ("قال"): someone else, not a
+    #: person named (:func:`names_a_person`).
+    reports: bool = False
 
 
 def _is_person_stem(stem: str) -> bool:
@@ -184,7 +189,7 @@ def _arabic_word(word: str, written: str = "") -> _Word:
         if form in _AR_INTRODUCERS:
             return _Word(OTHER, introduces=True)
         if form in _AR_OTHER_WORDS:
-            return _Word(OTHER)
+            return _Word(OTHER, reports=form in _AR_REPORTING)
         if form in _AR_PEOPLE:
             return _Word(OTHER, bare_noun=not prefix and not form.startswith("ال"))
         if prefix in _AR_ARTICLE_PREFIXES or form.startswith("ال"):
@@ -304,13 +309,25 @@ def _third_person_pronoun(token: str) -> bool:
     return folded.replace("’", "'").split("'", 1)[0] in _EN_PRONOUNS or bare in _AR_PRONOUNS
 
 
-def names_someone_else(word: str) -> bool:
-    """Whether *word* alone names someone other than the speaker, as
+def names_a_person(word: str) -> bool:
+    """Whether *word* alone names a person other than the speaker, as
     :func:`subjects` reads it: a relative or a companion in any form
-    ("أبوي", "صديقه", "sister"), a third-person pronoun, a reporting verb.
-    ``question_shape`` reads a verb's subject after "كم" by it ("كم انتظر
-    أبوي؟")."""
-    return _classify(word).person == OTHER
+    ("أبوي", "صديقه", "sister"), a third-person pronoun. Not a reporting
+    verb ("قال"), which :func:`subjects` reads as someone else's words
+    being reported. ``question_shape`` reads a verb's subject after "كم" by
+    it ("كم انتظر أبوي؟"; "كم كتاب قال أبوي إنه قرا؟" counts)."""
+    read = _classify(word)
+    return read.person == OTHER and not read.reports
+
+
+def is_a_person_noun(word: str) -> bool:
+    """Whether the folded Arabic *word* is a person noun, bare or with
+    whose it is ("ولد", "بنت", "صديقي"): the words :func:`subjects` reads
+    a person by."""
+    if _is_person_stem(word):
+        return True
+    return any(word.endswith(suffix) and len(word) - len(suffix) >= 2 and _is_person_stem(word[: -len(suffix)])
+               for suffix in _AR_SUFFIXES)
 
 
 def names_no_one_else(message: str | None, value: str | None) -> str | None:
