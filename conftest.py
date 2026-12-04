@@ -530,6 +530,28 @@ def _reset_database_availability(monkeypatch):
     availability.reset()
 
 
+# ── The console log ends with its test (2026-12-04) ─────────────────────────
+# A test that sets logging up leaves its console on the log writer thread,
+# which writes to the process's own stdout: a record written while pytest
+# has paused its capture went straight to the run's output (WARNING lines
+# and a planted secret's traceback between test_self_check's dots). After
+# each test the console, and any handler on a process stream the test added
+# to the root logger, come off (tests/_log_console.py). The file handler
+# stays. KAZMA_TEST_LOG_CONSOLE_GUARD=0 turns it off (the negative control in
+# tests/test_log_console_ends_with_its_test.py).
+@_pytest.fixture(autouse=True)
+def _log_console_ends_with_its_test():
+    import logging as _logging
+
+    root_before = list(_logging.getLogger().handlers)
+    yield
+    if os.environ.get("KAZMA_TEST_LOG_CONSOLE_GUARD") == "0":
+        return
+    from tests._log_console import drop_the_console
+
+    drop_the_console(root_before)
+
+
 # ── A turn's memory write ends inside its test (2026-11-16) ─────────────────
 # A finished turn hands its memory write to a daemon thread
 # ("kazma-v2-extract"). When it ran after the test, monkeypatch had already

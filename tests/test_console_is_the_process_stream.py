@@ -197,9 +197,18 @@ def _holding_a_stream(rel: str, source: str) -> list[str]:
     """Each place in *source* that gives a handler a stream other than the
     process's own: a ``StreamHandler`` without ``sys.__stdout__`` /
     ``sys.__stderr__``, an ``ext://sys.stdout`` / ``ext://sys.stderr``
-    stream, a ``basicConfig`` with ``stream=`` or without ``handlers=``."""
+    stream, a configuration entry naming ``logging.StreamHandler`` with no
+    ``stream`` (it takes ``sys.stderr`` when configured), a ``basicConfig``
+    with ``stream=`` or without ``handlers=``."""
     found = []
     for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Dict):
+            keys = {k.value: v for k, v in zip(node.keys, node.values, strict=True)
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            named = [v.value for k, v in keys.items()
+                     if k in ("class", "()") and isinstance(v, ast.Constant) and isinstance(v.value, str)]
+            if any(re.fullmatch(r"(logging\.)?StreamHandler", n) for n in named) and "stream" not in keys:
+                found.append(f"{rel}:{node.lineno} {{'class': StreamHandler}} without a stream")
         if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                 and re.fullmatch(r"ext://sys\.(stdout|stderr)", node.value)):
             found.append(f"{rel}:{node.lineno} {node.value}")
@@ -248,10 +257,14 @@ def test_control_gate_1_finds_each_shape():
         'h = logging.StreamHandler()\n'
         'logging.basicConfig(level=1, handlers=[logging.StreamHandler(sys.__stderr__)])\n'
         'h = logging.StreamHandler(stream=sys.__stdout__)\n'
+        'CONSOLE = {"class": "logging.StreamHandler", "level": "INFO"}\n'
+        'OWN = {"class": "logging.StreamHandler", "stream": "ext://sys.__stderr__"}\n'
+        'FILE = {"class": "logging.FileHandler", "filename": "k.log"}\n'
+        'MADE = {"()": "StreamHandler"}\n'
     )
     # ast.walk's order is not the file's: compare the places, sorted.
     assert sorted(line.split()[0] for line in _holding_a_stream("p.py", planted)) == [
-        "p.py:2", "p.py:3", "p.py:4", "p.py:5", "p.py:6"]
+        "p.py:12", "p.py:2", "p.py:3", "p.py:4", "p.py:5", "p.py:6", "p.py:9"]
 
 
 # ── Gate 2: only the server's entry points set logging up ─────────────────────
@@ -265,14 +278,23 @@ SERVER_ENTRIES = {
 
 
 def _setting_logging_up(rel: str, source: str) -> set[tuple[str, str]]:
-    """(file, function) for each call of ``setup_logging`` in *source*."""
+    """(file, function) for each use of ``setup_logging`` in *source*: the
+    bare name or an attribute (``logging_config.setup_logging()``), called
+    or handed on (``asyncio.to_thread(setup_logging)``); ``<module>`` for one
+    outside any function. An import binds the name and is not a use."""
     found = set()
-    for fn in ast.walk(ast.parse(source)):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Name) and node.id == "setup_logging" and isinstance(node.ctx, ast.Load):
-                found.add((rel, fn.name))
+
+    def visit(node: ast.AST, where: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            where = node.name
+        named = ((isinstance(node, ast.Name) and node.id == "setup_logging")
+                 or (isinstance(node, ast.Attribute) and node.attr == "setup_logging"))
+        if named and isinstance(node.ctx, ast.Load):
+            found.add((rel, where))
+        for child in ast.iter_child_nodes(node):
+            visit(child, where)
+
+    visit(ast.parse(source), "<module>")
     return found
 
 
@@ -294,6 +316,31 @@ def test_control_gate_2_finds_a_command_that_sets_logging_up():
     )
     assert _setting_logging_up("kazma-cli/kazma_cli/self_check.py", planted) == {
         ("kazma-cli/kazma_cli/self_check.py", "run")}
+
+
+def test_control_gate_2_finds_an_attribute_call():
+    planted = (
+        "from kazma_core import logging_config\n"
+        "def run(argv):\n"
+        "    logging_config.setup_logging('INFO')\n"
+    )
+    assert _setting_logging_up("kazma-cli/kazma_cli/receipt.py", planted) == {
+        ("kazma-cli/kazma_cli/receipt.py", "run")}
+
+
+def test_control_gate_2_finds_a_module_level_call():
+    planted = (
+        "import kazma_core.logging_config as lc\n"
+        "from kazma_core.logging_config import setup_logging\n"
+        "setup_logging()\n"
+        "lc.setup_logging()\n"
+        "def run(argv):\n"
+        "    print('{}')\n"
+    )
+    assert _setting_logging_up("kazma-cli/kazma_cli/receipt.py", planted) == {
+        ("kazma-cli/kazma_cli/receipt.py", "<module>")}
+    # An import binds the name: it is not a use.
+    assert _setting_logging_up("p.py", "from kazma_core.logging_config import setup_logging\n") == set()
 
 
 # ── Gate 3: a file copied alone into a bare stage imports the standard library only ──

@@ -81,6 +81,16 @@ sent. Gate: `tests/test_answer_quality_monitor.py`.
   test built loaded the model at boot) and the Hugging Face offline
   switches. Gate: `tests/test_egress_guard.py` (planted tests in a child
   pytest as the negative control).
+- **The console log ends with its test** (2026-12-04). The console writes
+  to the process's own stdout from the log writer thread, so a record it
+  wrote while pytest had paused its capture reached the run's output (a
+  planted secret's traceback between test_self_check's dots). The root
+  conftest's `_log_console_ends_with_its_test` takes the console, and any
+  handler on a process stream a test added to the root logger, off after
+  every test (`tests/_log_console.py`); the file handler stays.
+  `KAZMA_TEST_LOG_CONSOLE_GUARD=0` turns it off. Gate:
+  `tests/test_log_console_ends_with_its_test.py` (a child pytest run with
+  `-s` as the negative control).
 - **No test reaches the Kazma running on this machine** (2026-11-13). The
   terminal app's tests mount the real app, and its polling went to
   `127.0.0.1:9090`: the live install's log held 33-44 unauthenticated
