@@ -139,6 +139,8 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # today; with spaces each person keeps their own (plan 4.6, Settings).
     ("/api/settings/appearance$", ACCOUNT),
     ("/api/settings/shortcuts", ACCOUNT),
+    # The side menu each person arranges (kazma_ui.nav_menu): their own.
+    ("/api/nav-menu$", ACCOUNT),
     # Web Push and the "turn finished" notice are per account (plan 4.6).
     ("/api/push", ACCOUNT),
     ("/api/notifications/turn-complete$", ACCOUNT),

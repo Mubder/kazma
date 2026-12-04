@@ -557,7 +557,7 @@ button { cursor: pointer; font-family: inherit; }
 }
 /* The first heading sits against the header already — its top padding just
    opened a gap at the top of the list. */
-.nav-links > .nav-section-title:first-child {
+.nav-links > .nav-group:first-child > .nav-section-title {
   padding-top: var(--sp-1);
 }
 .nav-link {
@@ -624,6 +624,129 @@ button { cursor: pointer; font-family: inherit; }
   padding: 0;
 }
 .sidebar.collapsed .nav-link:hover { translate: none; }
+
+/* The side menu each person arranges (kazma_ui/nav_menu.py). A group and
+   its items are blocks of the column; a group with nothing shown is not
+   drawn, but Edit mode shows it, a place to drop an item. */
+.nav-group,
+.nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-links:not(.nav-editing) .nav-group-empty { display: none; }
+.nav-group-name {
+  margin: var(--sp-3) 0 var(--sp-1);
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.nav-group-name::placeholder { color: var(--text-muted); }
+.nav-links.nav-editing .nav-group-items {
+  min-height: var(--nav-item-height);
+  padding: 2px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--nav-item-radius);
+}
+/* Edit mode shows a hidden item again, faded, to show it back. */
+.nav-links.nav-editing .nav-item[hidden] {
+  display: block;
+  opacity: 0.55;
+}
+.nav-links.nav-editing .nav-item { cursor: grab; }
+.nav-links.nav-editing .nav-link:hover { translate: none; }
+.nav-item-dragging { opacity: 0.4; }
+.nav-item-tools {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2) var(--sp-2);
+}
+.nav-drag-handle {
+  color: var(--text-muted);
+  letter-spacing: -2px;
+  padding-inline-end: var(--sp-1);
+  user-select: none;
+}
+.nav-tool {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.nav-tool:hover { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-tool:focus-visible,
+.nav-tool-group:focus-visible,
+.nav-group-name:focus-visible,
+.nav-arrange-start:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* The eye is crossed out only while the item is hidden. */
+.nav-tool .nav-tool-slash { display: none; }
+.nav-tool[aria-pressed="true"] .nav-tool-slash { display: inline; }
+.nav-tool[aria-pressed="true"] { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-tool-group {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+.nav-tool-note {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-1);
+  color: var(--text-muted);
+}
+.nav-arrange {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.nav-arrange-start {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+  padding: 0 var(--sp-3);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.nav-arrange-start:hover { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-arrange-hint {
+  margin: 0 0 var(--sp-2);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+.nav-arrange-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
 
 /* Sidebar footer: the default model and the agent, at the bottom */
 .sidebar-footer {

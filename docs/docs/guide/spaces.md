@@ -233,6 +233,10 @@ knowledge, the web, research, and images and voice; the rest is off until
 you turn it on. Grants are per person, in a shared space too, and only you
 make them.
 
+Each person also keeps their own side menu: what they move, rename or
+hide with **Arrange menu** changes their menu only
+([Recent features](recent-features.md#your-own-side-menu)).
+
 ## Limits per space
 
 One space at its limit does not slow or stop another. Each space has its

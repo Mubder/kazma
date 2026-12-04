@@ -179,6 +179,14 @@ _OWN_SETTINGS = (
 )
 
 
+#: A person's own arrangement of the interface, which every signed-in role
+#: keeps for itself in every mode: it changes nothing but their own page
+#: (``kazma_ui.nav_menu``, the side menu each person arranges).
+_OWN_ARRANGEMENT = (
+    ("/api/nav-menu", "PUT"),
+)
+
+
 def _reaches_own_settings(path: str, method: str) -> bool:
     """Whether *path* is a person's own part of Settings, which any
     signed-in account reaches once Spaces is enforced (:data:`_OWN_SETTINGS`).
@@ -291,6 +299,8 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
     if _connects_a_spaces_own_account(path):
         return rank >= ROLE_RANK["operator"]
     if _reaches_own_settings(path, m):
+        return rank >= ROLE_RANK["viewer"]
+    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT:
         return rank >= ROLE_RANK["viewer"]
     # Credentials and publication policy grant continuing authority. Operators
     # can review individual drafts, but only administrators can change that grant.

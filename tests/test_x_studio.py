@@ -229,9 +229,10 @@ async def test_delete_does_not_call_api_when_disabled(
 
 def test_studio_page_and_sidebar_are_wired() -> None:
     root = Path(__file__).resolve().parents[1]
-    sidebar = (root / "kazma-ui" / "kazma_ui" / "templates" / "components" / "sidebar.html").read_text(
-        encoding="utf-8"
-    )
+    from tests._sidebar_markup import rendered_sidebar
+
+    # The sidebar is drawn from the menu's catalog (kazma_ui/nav_menu.py).
+    sidebar = rendered_sidebar()
     assert 'href="/x"' in sidebar
     assert (root / "kazma-ui" / "kazma_ui" / "templates" / "x_studio.html").is_file()
     assert (root / "kazma-ui" / "kazma_ui" / "static" / "js" / "x_studio.js").is_file()

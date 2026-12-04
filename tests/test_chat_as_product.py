@@ -126,7 +126,7 @@ def test_transcript_wider_measure_small_side_margins() -> None:
 
 
 def test_sidebar_shows_every_destination_grouped() -> None:
-    """Chat/Workspace/IDE lead; the other thirteen are visible under headings.
+    """Chat and Workspace lead; the others are visible under headings.
 
     This asserted the opposite until 2026-09-14: four links plus a
     `<details class="nav-more">` holding twelve. Two thirds of the product
@@ -138,14 +138,20 @@ def test_sidebar_shows_every_destination_grouped() -> None:
     `<details>` node beat the UA's closed-details hiding — a rule about how
     fragile display toggling in this nav is, which outlives the disclosure.
     """
+    from kazma_ui.nav_menu import GROUPS
+
+    from tests._sidebar_markup import nav_chunk, rendered_sidebar
+
     html = _SIDEBAR.read_text(encoding="utf-8")
-    assert "nav.primary" in html
-    nav_chunk = html.split("<nav")[1].split("</nav>")[0]
-    assert "<details" not in nav_chunk, "a disclosure is back in the nav"
-    assert 'style="display:' not in nav_chunk
-    # Every destination, each under a heading.
-    assert nav_chunk.count('class="nav-link ') == 17  # Activity (Spaces S2-09)
-    assert nav_chunk.count('class="nav-section-title"') >= 5
+    source = html.split("<nav")[1].split("</nav>")[0]
+    assert "<details" not in source, "a disclosure is back in the nav"
+    assert 'style="display:' not in source
+    # Every destination, each under a heading: drawn from the one catalog
+    # (kazma_ui/nav_menu.py) since 2026-12-04.
+    assert GROUPS[0].title_key == "nav.primary"
+    nav = nav_chunk(rendered_sidebar())
+    assert nav.count('class="nav-link ') == 17  # Activity (Spaces S2-09)
+    assert nav.count('class="nav-section-title"') >= 5
 
 
 def test_reduced_motion_and_tap_target() -> None:

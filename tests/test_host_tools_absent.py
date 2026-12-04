@@ -302,6 +302,13 @@ def test_a_members_page_hides_the_workspace_and_ide(matrix, enforced) -> None:
 def test_the_sidebars_entries_are_inside_the_rule() -> None:
     from pathlib import Path
 
+    from kazma_ui import nav_menu
+
+    # The sidebar draws its entries from the menu's catalog (2026-12-04):
+    # each carries the Development rule, which the page asks.
+    by_href = {item.href: item for item in nav_menu.ITEMS}
+    for href in ("/workspace", "/ide"):
+        assert by_href[href].shown_when == "development", href
     root = Path(__file__).resolve().parents[1] / "kazma-ui" / "kazma_ui" / "templates"
     for name in ("components/sidebar.html", "base.html"):
         text = (root / name).read_text(encoding="utf-8")

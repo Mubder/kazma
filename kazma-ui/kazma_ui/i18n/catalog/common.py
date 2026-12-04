@@ -642,6 +642,68 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مساحة العمل",
         "en": "Workspace",
     },
+    # The side menu each person arranges (kazma_ui/nav_menu.py, Edit mode in
+    # components/sidebar.html).
+    "nav.arrange": {
+        "ar": "ترتيب القائمة",
+        "en": "Arrange menu",
+    },
+    "nav.arrange_hint": {
+        "ar": "اسحب العناصر، أو استخدم الأزرار: للأعلى وللأسفل، والمجموعة، والإخفاء. الإعدادات تبقى ظاهرة دائمًا.",
+        "en": "Drag items, or use the buttons: up and down, the group, hide. Settings always stays shown.",
+    },
+    "nav.arrange_save": {
+        "ar": "حفظ القائمة",
+        "en": "Save menu",
+    },
+    "nav.arrange_cancel": {
+        "ar": "إلغاء",
+        "en": "Cancel",
+    },
+    "nav.arrange_reset": {
+        "ar": "استعادة القائمة الافتراضية",
+        "en": "Reset to default",
+    },
+    "nav.group_name": {
+        "ar": "اسم المجموعة «{group}»",
+        "en": "Name of the group “{group}”",
+    },
+    "nav.drag_item": {
+        "ar": "اسحب «{item}» لنقله",
+        "en": "Drag “{item}” to move it",
+    },
+    "nav.move_up": {
+        "ar": "انقل «{item}» إلى الأعلى",
+        "en": "Move “{item}” up",
+    },
+    "nav.move_down": {
+        "ar": "انقل «{item}» إلى الأسفل",
+        "en": "Move “{item}” down",
+    },
+    "nav.move_to_group": {
+        "ar": "المجموعة التي فيها «{item}»",
+        "en": "Group of “{item}”",
+    },
+    "nav.hide_item": {
+        "ar": "إخفاء «{item}»",
+        "en": "Hide “{item}”",
+    },
+    "nav.always_shown": {
+        "ar": "«{item}» ظاهر دائمًا: لا يمكن إخفاؤه",
+        "en": "“{item}” is always shown: it cannot be hidden",
+    },
+    "nav.menu_saved": {
+        "ar": "حُفظت القائمة",
+        "en": "Menu saved",
+    },
+    "nav.menu_reset": {
+        "ar": "عادت القائمة إلى ترتيبها الافتراضي",
+        "en": "The menu is back to the default",
+    },
+    "nav.menu_not_saved": {
+        "ar": "لم تُحفظ قائمتك: {error}",
+        "en": "Your menu was not saved: {error}",
+    },
     "replay.about_browse": {
         "ar": "<strong>تصفّح</strong> الخطوات المحفوظة لمحادثة، دورًا بدور.",
         "en": "<strong>Browse</strong> a conversation's saved steps, turn by turn.",

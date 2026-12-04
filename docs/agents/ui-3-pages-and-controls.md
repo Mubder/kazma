@@ -69,6 +69,29 @@
   marks the rest. Gates: `tests/test_notification_reads.py`, the store's half
   in `tests/js/test_bell_links.js` (the old count as the control), the
   browser walk in `tests/e2e/test_bell_opens_the_page.py`.
+- **The side menu is one catalog, arranged by each person** (2026-12-04, the
+  owner's request of 2026-11-19). `kazma_ui/nav_menu.py` (`ITEMS`, `GROUPS`)
+  is the only list of the menu: an item's page, words, default group and
+  rule (`shown_when`: Development, a feature, Spaces). `components/sidebar.html`
+  draws it (`nav_menu()`) and names no page of its own. A new page in the
+  menu is a new `NavItem`, with its icon in the template's `nav_icon` macro
+  and its page in `search_pages.js`. Each account's layout is the setting
+  `ui.nav_menu` (`{account: layout}`, scope `account`), checked by
+  `_normalize_layout` on every write and saved only by `PUT /api/nav-menu`
+  (every role, its own account). Read back, it is read account by account
+  and leniently (`_stored_menus`): what a later build no longer holds (a
+  group removed, an item now always shown) is dropped from that layout,
+  never the other accounts' -- one strict failure once made every menu the
+  default and the next save erased them all. The page reads a copy
+  refreshed off the loop (with no copy yet: the default, while it is
+  read); a refresh a save overtook is dropped. Settings can never be hidden. An item the layout does not
+  place goes into its default group. A hidden item is drawn with `hidden`.
+  Edit mode moves items by drag and drop, by up/down buttons and by a group
+  picker, each with its name. Gates: `tests/test_nav_menu.py` (catalog
+  words, icons, rules and palette, each with a planted item as the control;
+  the shape rule; the route; per person with Spaces enforced),
+  `tests/e2e/test_nav_menu_browser.py` (EN and AR, by the sidebar, reload,
+  reset, a phone width).
 - **A page reached by soft navigation has every script it includes**
   (`modules/nav.js`, 2026-10-03). A sidebar link swaps the page and runs its
   scripts; each is one of three kinds: the base shell's (`GLOBAL_LIB_PATHS`,

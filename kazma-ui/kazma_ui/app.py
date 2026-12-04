@@ -986,6 +986,23 @@ class KazmaAppBuilder:
 
         self.templates.env.globals["feature_here"] = _feature_here
 
+        def _nav_menu() -> list:
+            # The side menu as the viewer arranged it (kazma_ui.nav_menu): the
+            # items this page offers, read from a copy refreshed off the loop.
+            from kazma_ui.nav_menu import page_menu
+
+            return page_menu()
+
+        self.templates.env.globals["nav_menu"] = _nav_menu
+
+        def _nav_menu_state() -> dict:
+            # What the menu's Edit mode reads beside the drawn menu.
+            from kazma_ui.nav_menu import page_state
+
+            return page_state()
+
+        self.templates.env.globals["nav_menu_state"] = _nav_menu_state
+
         # NOTE: no browser WS token is injected anymore. The per-session WS
         # token was embedded as a <meta> tag + ?token= query param, which
         # leaked the bearer token into page source, proxy/access logs, browser
@@ -1475,6 +1492,7 @@ class KazmaAppBuilder:
         try:
             from kazma_ui.account_spaces_api import create_account_spaces_router
             from kazma_ui.chat_links_api import create_chat_links_router
+            from kazma_ui.nav_menu_api import create_nav_menu_router
             from kazma_ui.own_keys_api import create_own_keys_router
             from kazma_ui.people_api import create_people_router
             from kazma_ui.saas_api import create_saas_router
@@ -1483,6 +1501,7 @@ class KazmaAppBuilder:
 
             self.app.include_router(create_account_spaces_router())
             self.app.include_router(create_chat_links_router())
+            self.app.include_router(create_nav_menu_router())
             self.app.include_router(create_own_keys_router())
             self.app.include_router(create_people_router())
             self.app.include_router(create_sign_in_router())
