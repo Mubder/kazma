@@ -314,7 +314,7 @@ def test_the_unarmed_paths_never_make_the_reference(monkeypatch) -> None:
     made: list[str] = []
 
     @contextlib.contextmanager
-    def scratch(url):
+    def scratch(url, **_kw):
         made.append("scratch_database")
         raise RuntimeError("the reference was made")
         yield url  # never reached
@@ -390,3 +390,33 @@ def test_a_failure_on_a_database_that_is_not_kazmas_is_no_outage(monkeypatch) ->
         assert availability.is_away(), "a success elsewhere does not end Kazma's outage"
     finally:
         availability.reset()
+
+
+def test_the_vector_template_is_used_only_for_pgvector_and_a_login_that_cannot_make_it() -> None:
+    """pgvector is not a trusted extension: Kazma's login, no superuser,
+    cannot make it in the scratch database (CI's pgvector jobs, red from
+    286fb8a0f). With pgvector's table to compare, the scratch database is
+    made from the superuser's template when the server has it; a superuser
+    login makes the extension itself; nothing else changes. Control: no
+    pgvector asks nothing of the server and stays on template0."""
+    from kazma_core.db import reference_schema
+
+    class _Conn:
+        def __init__(self, superuser: bool, template: bool | None) -> None:
+            self.answers = {"rolsuper": (superuser,), "datistemplate": None if template is None else (template,)}
+            self.asked: list[str] = []
+
+        def execute(self, statement, *args):
+            self.asked.append(str(statement))
+            self.row = next(v for k, v in self.answers.items() if k in str(statement))
+            return self
+
+        def fetchone(self):
+            return self.row
+
+    quiet = _Conn(False, True)
+    assert reference_schema._template_for(quiet, False) == "template0" and quiet.asked == []
+    assert reference_schema._template_for(_Conn(False, True), True) == reference_schema.VECTOR_TEMPLATE
+    assert reference_schema._template_for(_Conn(True, True), True) == "template0"
+    assert reference_schema._template_for(_Conn(False, None), True) == "template0", "no template: the look says so"
+    assert reference_schema._template_for(_Conn(False, False), True) == "template0", "not a template: never copied"

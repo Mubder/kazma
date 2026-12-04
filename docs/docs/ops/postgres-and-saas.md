@@ -156,6 +156,18 @@ never held back, so nothing it reads or writes changes. Every restore now
 also makes the function the policies call (`kazma_space_id`), with Spaces on
 or off.
 
+**pgvector and Spaces' second lock.** The second lock compares each of its
+tables with the same table Kazma makes in a scratch database of its own.
+pgvector is not a trusted extension: only a superuser can make it, and
+`kazma_app` is not one. On a server whose Kazma keeps memory's vectors in
+pgvector, run
+[`deploy/postgres/kazma_vector_template.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_vector_template.sql)
+once as the superuser (again after a pgvector upgrade). It makes the
+template `kazma_vector_template`: `template0` and pgvector, no one may
+connect to it. Kazma copies it for the comparison and refuses a copy that
+holds anything else. Without it the second lock says pgvector's table
+cannot be compared, names the script, and never lets a second person in.
+
 1. Run the script as the superuser, in Kazma's database:
 
    ```bash

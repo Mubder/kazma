@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Spaces' second lock can compare pgvector's table (2026-12-04)
+
+- The second lock compares each of its tables with the same table Kazma
+  makes in a scratch database. pgvector is not a trusted extension, and
+  Kazma's login is no superuser, so on every install with memory's vectors
+  in pgvector that comparison failed and no second person could come in.
+  A superuser now runs `deploy/postgres/kazma_vector_template.sql` once:
+  Kazma copies the template it makes, and refuses a copy that holds
+  anything but pgvector. Without it the second lock names the script.
+- CI on main is green again: a test of the `agent.model` setting name, two
+  `say` names in `chat.js`, the environment variables index, and a recall
+  test that compared run times on a busy runner (it now counts the work).
+
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 
 - `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv
