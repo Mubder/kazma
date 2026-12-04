@@ -656,6 +656,21 @@ function registerAgentStore() {
           break;
         }
 
+        case 'thinking': {
+          // The model's thinking text: the same painter as the stream
+          // (chat.applyJournalFrame -> the turn's `thinking` block), never
+          // the answer. The seq makes the stream's copy and this one one.
+          const chat = this._chat();
+          if (chat && typeof chat.applyJournalFrame === 'function') {
+            const thought = Object.assign({}, data || {});
+            if (thought.seq == null && frame && frame.seq != null) thought.seq = frame.seq;
+            if (!thought.turn_id && frame && frame.turn_id) thought.turn_id = frame.turn_id;
+            if (!thought.content && frame && frame.content) thought.content = frame.content;
+            try { chat.applyJournalFrame('thinking', thought); } catch (e) { /* never break the socket */ }
+          }
+          break;
+        }
+
         case 'memory_explain': {
           // The memory the turn was shown: the same painter as the stream
           // (chat.applyJournalFrame -> the turn's `memory` row).

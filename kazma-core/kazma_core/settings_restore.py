@@ -239,6 +239,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("agent.turn_token_budget", SETTING, "how many tokens one chat turn may spend (0: no limit)"),
     KeyRule("agent.daily_cost_limit_usd", SETTING, "the most the model calls of one day may cost "
             "(0: no limit)"),
+    KeyRule("agent.show_thinking", SETTING, "whether the web chat shows the model's thinking text"),
     KeyRule("agent_skills.enabled.", SETTING, "Agent Skills switched on or off"),
     KeyRule("appearance.", SETTING, "the interface's look"),
     KeyRule("backups.", SETTING, "where and how often backups go"),

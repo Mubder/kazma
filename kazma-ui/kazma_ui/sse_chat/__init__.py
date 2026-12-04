@@ -16,6 +16,8 @@ code to one another).
   resumed            from, to, count, gap, running, session_id, thread_id
                      (first frame of a turn's stream; not journaled)
   token              content (a piece of the answer, appended)
+  thinking           content, segment (a piece of the model's thinking text,
+                     appended; only with agent.show_thinking on)
   tool_call          tool_name, tool_call_id, inputs
   tool_result        tool_name, tool_call_id, result, state
   memory_explain     query, empty, detail, beliefs, episodes,

@@ -308,7 +308,9 @@ def test_resume_leg_binds_a_delta_queue() -> None:
         ROOT / "kazma-ui" / "kazma_ui" / "sse_chat" / "_streaming.py"
     ).read_text(encoding="utf-8")
     resume = src.split("_is_resume:", 1)[1].split("            else:", 1)[0]
-    assert "_reg_q(thread_id, _resume_q)" in resume, (
+    # The queue may say whether the page shows thinking text
+    # (``thinking=``, agent/show_thinking.py); the binding is what counts.
+    assert "_reg_q(thread_id, _resume_q" in resume, (
         "the resume leg no longer binds a delta queue, so tokens and tool "
         "activity produced by approved work go nowhere"
     )

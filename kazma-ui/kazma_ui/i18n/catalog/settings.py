@@ -2862,6 +2862,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تم حفظ مستوى التفكير",
         "en": "Reasoning level saved",
     },
+    # Whether the web chat shows the model's thinking text
+    # (agent.show_thinking, kazma_core/agent/show_thinking.py).
+    "settings.show_thinking_label": {
+        "ar": "اعرض تفكير النموذج في المحادثة",
+        "en": "Show the model's thinking in the chat",
+    },
+    "settings.show_thinking_hint": {
+        "ar": "يظهر ما يفكّر به النموذج في كتلة «التفكير» فوق الرد، منفصلًا عنه، "
+              "لكل نموذج يرسل تفكيره. لا يدخل في الرد ولا في الذاكرة ولا في تطبيقات المحادثة، "
+              "ويبقى مع المحادثة فيُحذف بحذفها.",
+        "en": "Shows what the model thinks in a \"Thinking\" block above the answer, apart from it, "
+              "for every model that sends its thinking. It is never part of the answer, memory or "
+              "the chat apps, and it stays with the chat, so deleting the chat deletes it.",
+    },
+    "settings.show_thinking_saved": {
+        "ar": "حُفظ إعداد عرض التفكير",
+        "en": "Thinking display saved",
+    },
+    "settings.save_show_thinking": {
+        "ar": "حفظ عرض التفكير",
+        "en": "Save thinking display",
+    },
     "settings.chat_reasoning_title": {
         "ar": "التفكير قبل إجابة المحادثة",
         "en": "Reasoning before a chat answer",

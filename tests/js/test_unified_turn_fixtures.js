@@ -69,6 +69,8 @@ function project(message) {
         state: String(p.state || ""),
       })),
     activity: TD.activityOf(parts),
+    // The model's thinking text, drawn apart from the answer.
+    thinking: TD.thinkingOf(parts),
   };
 }
 

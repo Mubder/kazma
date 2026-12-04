@@ -557,6 +557,11 @@ def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "memory":
         # One per turn: the memory the turn was shown.
         return ("memory",)
+    if kind == "thinking":
+        # One per running stretch of the turn (a turn that pauses for
+        # approval thinks again after it): the model's thinking text
+        # (``agent/show_thinking.py``). Mirrors turn_document.js:partKey.
+        return ("thinking", str(part.get("segment") or ""))
     if kind == "hitl":
         # One slot PER GATE, keyed by interrupt id — NOT one slot per turn.
         #
@@ -666,6 +671,40 @@ def merge_tool_part(
     return out
 
 
+def _merge_thinking_part(
+    existing: dict[str, Any] | None,
+    incoming: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge two records of the SAME stretch's thinking text.
+
+    It only grows while the stretch runs, and the page may hold more of it
+    than the last checkpoint stored (or the other way round): the longer
+    record of the same text wins, and otherwise the later one. Mirrors
+    ``turn_document.js:mergeThinkingPart``; shared cases in
+    ``tests/fixtures/unified_turn/merge/thinking_merge.json``.
+    """
+    if not isinstance(incoming, dict):
+        return dict(existing) if isinstance(existing, dict) else {}
+    old = str((existing or {}).get("text") or "") if isinstance(existing, dict) else ""
+    new = str(incoming.get("text") or "")
+    text = new
+    if not new or (old.startswith(new) and len(old) > len(new)):
+        text = old
+    return {"type": "thinking", "segment": str(incoming.get("segment") or ""), "text": text}
+
+
+def _thinking_of(parts: list[dict[str, Any]] | None) -> str:
+    """The turn's thinking text: every stretch's, in order, one paragraph
+    apart; "" when the model sent none. Mirrors
+    ``turn_document.js:thinkingOf``."""
+    texts = [
+        str(p.get("text") or "").strip()
+        for p in (parts or [])
+        if isinstance(p, dict) and p.get("type") == "thinking"
+    ]
+    return "\n\n".join(t for t in texts if t)
+
+
 def merge_parts(
     existing: list[dict[str, Any]] | None,
     incoming: list[dict[str, Any]] | None,
@@ -708,6 +747,11 @@ def merge_parts(
                 for i, x in enumerate(out):
                     if _part_key(x) == key:
                         out[i] = dict(part)
+                        return
+            if replace and part.get("type") == "thinking":
+                for i, x in enumerate(out):
+                    if _part_key(x) == key:
+                        out[i] = _merge_thinking_part(x, part)
                         return
             return
         seen.add(key)

@@ -27,8 +27,8 @@ from typing import Any
 
 import httpx
 
-from kazma_core.llm_stream import GenerationClock, StreamDelta, tool_delta_size
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning, text_of_parts
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas, tool_delta_size
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, text_of_parts, thinking_of_parts
 from kazma_core.token_usage import cache_write_tokens, token_counts
 from kazma_core.url_utils import get_dummy_api_key, normalize_model_name, normalize_provider_url
 
@@ -558,6 +558,12 @@ class LLMResponse:
     #: answer (DeepSeek's ``reasoning_content``). Not shown, not part of
     #: ``content``; it counts against ``max_tokens``.
     reasoning_chars: int = 0
+    #: The thinking text itself, of a call whose answer was not streamed
+    #: (the field, the reasoning parts, a think block taken out of the
+    #: content). Never part of ``content``, never sent to a model; the web
+    #: chat shows it when the owner asks (``agent/show_thinking.py``). A
+    #: streamed call sends it as ``StreamDelta.thinking`` instead.
+    thinking: str = ""
     #: True when the call that made this answer went out on the key of the
     #: person it was for (Spaces S2-04, ``LLMProvider._person_call``). The
     #: ledger records it from here (``llm_ledger.answered_with_own_key``):
@@ -747,6 +753,16 @@ def own_key_answer(response: Any) -> Any:
         except AttributeError:  # a stand-in answer that takes no attribute
             logger.debug("[LLMProvider] an answer of type %s cannot be marked", type(response).__name__)
     return response
+
+
+def _delta_thinking(delta: Any) -> str:
+    """The thinking text an OpenAI-compatible stream delta carries: its
+    ``reasoning_content`` / ``reasoning`` field (DeepSeek, Qwen, OpenRouter)
+    and the reasoning parts of a content list (Mistral). Never answer text."""
+    if not isinstance(delta, dict):
+        return ""
+    field_text = delta.get("reasoning_content") or delta.get("reasoning") or ""
+    return str(field_text) + thinking_of_parts(delta.get("content"))
 
 
 def own_key_delta(delta: Any) -> Any:
@@ -2310,11 +2326,15 @@ class LLMProvider:
                         reasoned = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
                         generation.tick(len(text or "") + len(reasoned) + tool_delta_size(delta.get("tool_calls")),
                                         reasoning=bool(reasoned))
+                    # The thinking text (its own field, reasoning parts, a
+                    # think block) goes apart from the answer, never in it.
+                    thought, shown = _delta_thinking(delta), ""
                     if text:
                         content_parts.append(text)
                         shown = thinking.feed(text)
-                        if shown:
-                            yield StreamDelta(content=shown)
+                        thought += thinking.take_thinking()
+                    for out in answer_deltas(shown, thought):
+                        yield out
                     tcs = delta.get("tool_calls")
                     if isinstance(tcs, list) and tcs:
                         self._accumulate_tool_delta(tool_acc, tcs)
@@ -2355,8 +2375,8 @@ class LLMProvider:
                 )
             duration_ms = (time.monotonic() - start) * 1000
             shown = thinking.finish(cut=finish_reason == "length")
-            if shown:
-                yield StreamDelta(content=shown)
+            for out in answer_deltas(shown, thinking.take_thinking()):
+                yield out
             if thinking.retracted:
                 yield StreamDelta(retract=thinking.retracted)
             assembled = self._response_from_stream_acc(
@@ -2547,6 +2567,11 @@ class LLMProvider:
         # Reasoning a provider sent inside the content is not the answer.
         content, hidden = split_reasoning(text_of_parts(message.get("content")), cut=finish_reason == "length")
         hidden_chars = len(hidden) or len(str(message.get("reasoning_content") or message.get("reasoning") or ""))
+        thought = "\n\n".join(t for t in (
+            str(message.get("reasoning_content") or message.get("reasoning") or "").strip(),
+            thinking_of_parts(message.get("content")).strip(),
+            hidden.strip(),
+        ) if t)
         tool_calls: list[ToolCall] = []
 
         for tc in message.get("tool_calls") or []:
@@ -2607,6 +2632,7 @@ class LLMProvider:
             cost_known=cost_known,
             duration_ms=round(duration_ms, 1),
             reasoning_chars=hidden_chars,
+            thinking=thought,
         )
 
     async def _retry_refused_parameters(

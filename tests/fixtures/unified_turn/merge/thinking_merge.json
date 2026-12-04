@@ -1,0 +1,11 @@
+{
+  "_doc": "_merge_thinking_part / mergeThinkingPart(old, new) -> text, in BOTH languages (kazma_ui/turn_document.py and static/js/modules/turn_document.js). The thinking text of one running stretch only grows while it runs; the page may hold more of it than the server's last checkpoint stored, or the server more than a page that missed frames. The longer record of the same text wins; a different text is the later record.",
+  "cases": [
+    {"name": "a later checkpoint of the same stretch grows it", "old": "The user asks", "new": "The user asks when.", "expect": "The user asks when."},
+    {"name": "an older, shorter record never cuts it", "old": "The user asks when.", "new": "The user asks", "expect": "The user asks when."},
+    {"name": "the same record twice is the same", "old": "أفكر في الموعد.", "new": "أفكر في الموعد.", "expect": "أفكر في الموعد."},
+    {"name": "an empty record keeps what was there", "old": "The user asks when.", "new": "", "expect": "The user asks when."},
+    {"name": "nothing before takes the new", "old": "", "new": "The user asks when.", "expect": "The user asks when."},
+    {"name": "a different text is the later record", "old": "First idea.", "new": "Second idea.", "expect": "Second idea."}
+  ]
+}

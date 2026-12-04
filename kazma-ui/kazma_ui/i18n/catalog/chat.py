@@ -49,6 +49,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     # The turn's memory row (restored 2026-09-27): what memory the model was
     # shown, counted by kind, one line per hit.
+    # The model's thinking text above the answer (agent.show_thinking,
+    # kazma_core/agent/show_thinking.py): its own block, never the answer.
+    "chat.thinking_block": {
+        "ar": "التفكير",
+        "en": "Thinking",
+    },
+    "chat.thinking_block_hint": {
+        "ar": "ما فكّر به النموذج قبل الرد. ليس جزءًا من الرد.",
+        "en": "What the model thought before answering. It is not part of the answer.",
+    },
     "chat.memory_used": {
         "ar": "الذاكرة المستخدمة",
         "en": "Memory used",

@@ -182,6 +182,30 @@ Load-bearing rules:
   it replaces had drawn nothing since Phase 5 deleted its markup (2026-09-20);
   its frame was never stored either. Gates: `tests/test_turn_memory_row.py`,
   `tests/js/test_memory_row.js`.
+- **The model's thinking text is its own frame and part, never the
+  answer** (2026-12-04, the owner's request of 2026-11-25). Each provider
+  client yields it as `StreamDelta.thinking` (a blocking answer as
+  `LLMResponse.thinking`): the reasoning field, reasoning parts,
+  Anthropic's thinking blocks, Bedrock's reasoning content, and what
+  `reasoning_text.ThinkFilter` takes out of the text. `invoke_llm_chat`
+  sends it as `on_chat_model_thinking` only to a consumer that asked
+  (`register_delta_queue(..., thinking=True)`): the SSE pump, with
+  `agent.show_thinking` on (`agent/show_thinking.py`, read once per
+  segment). The pump journals it as the `thinking` frame (`content`,
+  `segment`: one per running stretch) and keeps it as the turn's
+  `thinking` part on the answer text's cadence
+  (`DurablePresentation.note_thinking`; merge: the longer record of a
+  stretch wins, shared fixture `merge/thinking_merge.json`). Both mouths
+  paint it (`applyJournalFrame('thinking')`); `turn_view.js` plans its
+  region right above the answer only when the document holds thinking
+  text and the page shows it (`data-show-thinking`). It is plain text
+  (`textContent`, `dir="auto"`), not an activity row, not memory, not a
+  chat app's reply. Gates: `tests/test_thinking_text_capture.py` (each
+  provider's recorded stream: the thinking captured, the answer byte for
+  byte the parent's; the setting off sends and keeps nothing),
+  `tests/test_thinking_part.py`, `tests/js/test_thinking_part.js`,
+  `tests/e2e/test_thinking_block_browser.py` (EN/AR, by the sidebar,
+  reloaded; the setting off as the control).
 - **A step spins only when it says `running`.** Gate rows carry `info`;
   `_activityRowsHtml` drew every status row without running/failed/done as
   running, so decided gates spun forever (`test_sequential_allow_tool_in_one_bubble`

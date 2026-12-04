@@ -1923,6 +1923,7 @@
                         takes: typeof data.takes === 'string' ? data.takes : null,
                     };
                 }
+                if (data && typeof data.show_thinking === 'boolean') this.showThinking = data.show_thinking;
             } catch (e) { /* keep defaults */ }
         },
 

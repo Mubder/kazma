@@ -334,6 +334,12 @@ class DurablePresentation:
         #: Diagnostics for the write-amplification measurement.
         self.writes = 0
         self.failures = 0
+        # The model's thinking text of this stretch, as the turn's
+        # ``thinking`` part (``agent/show_thinking.py``): kept on the answer
+        # text's cadence, the latest record replacing the last.
+        self._thinking: dict[str, Any] | None = None
+        self._thinking_at = time.monotonic()
+        self._thinking_len = 0
 
     @property
     def enabled(self) -> bool:
@@ -343,6 +349,16 @@ class DurablePresentation:
         """Queue one presentation part for the next commit."""
         if isinstance(part, dict) and part.get("type"):
             self._parts.append(part)
+
+    def note_thinking(self, segment: str, text: str, now: float) -> bool:
+        """Record this stretch's thinking text so far; True when it is due a
+        commit (the answer text's rule: :data:`DURABLE_TEXT_CHARS` new
+        characters or :data:`DURABLE_TEXT_INTERVAL_S` seconds)."""
+        if not self.enabled or not text:
+            return False
+        self._thinking = {"type": "thinking", "segment": str(segment or ""), "text": text}
+        return (len(text) - self._thinking_len >= DURABLE_TEXT_CHARS
+                or (now - self._thinking_at) >= DURABLE_TEXT_INTERVAL_S)
 
     def text_is_due(self, text: str, now: float) -> bool:
         if not self.enabled:
@@ -361,10 +377,15 @@ class DurablePresentation:
             return False
         now = time.monotonic()
         wants_text = force or self.text_is_due(text, now)
-        if not self._parts and not wants_text:
+        thinking, self._thinking = self._thinking, None
+        if not self._parts and not wants_text and thinking is None:
             return False
         parts = list(self._parts)
         self._parts = []
+        if thinking is not None:
+            parts.append(thinking)
+            self._thinking_at = now
+            self._thinking_len = len(str(thinking.get("text") or ""))
         body = str(text or "")
         if body and wants_text:
             parts.append({"type": "text", "text": body})
@@ -408,6 +429,10 @@ class DurablePresentation:
             # Put the parts back: the next checkpoint or the terminal write
             # carries them. Dropping them here would lose exactly the
             # activity this class exists to keep.
+            if thinking is not None:
+                parts = [p for p in parts if p is not thinking]
+                if self._thinking is None:
+                    self._thinking = thinking
             self._parts = parts + self._parts
             return False
 
@@ -668,6 +693,21 @@ async def _stream_langgraph_events(
     # partial answer, every tool row and every reasoning note — and tool
     # rows were never persisted at all, at any point in the turn.
     _durable = DurablePresentation(session_id, reply_turn_id, thread_id)
+    # The model's thinking text: sent to the page and kept with the turn only
+    # when the owner asked to see it (agent/show_thinking.py). Each running
+    # stretch of the turn is its own segment (a turn that pauses for
+    # approval thinks again after it).
+    from kazma_core.agent.show_thinking import show_thinking
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        _show_thinking = await asyncio.to_thread(show_thinking)
+    except store_errors() as exc:  # the turn runs on; only the display is off
+        logger.warning("[SSE] the thinking-text setting could not be read (%s); "
+                       "it is not shown this turn", type(exc).__name__)
+        _show_thinking = False
+    _thinking_acc = ""
+    _thinking_segment = _segment_started_iso
 
     # ── Turn Delivery V2: journaled emit ──────────────────────────────
     # Every client-visible frame of this turn is appended to the per-thread
@@ -810,7 +850,7 @@ async def _stream_langgraph_events(
 
                 _resume_q: asyncio.Queue = asyncio.Queue(maxsize=2048)
                 _after_tool = False  # the next narration is a new model call's
-                _reg_q(thread_id, _resume_q)
+                _reg_q(thread_id, _resume_q, thinking=_show_thinking)
                 _last_hb = time.monotonic()
                 try:
                     while True:
@@ -853,6 +893,19 @@ async def _stream_langgraph_events(
                                 # turn's words (llm_stream.emit_retraction).
                                 content_acc = content_acc.removesuffix(str(_d.get("text") or ""))
                                 await _durable.commit(content_acc)
+                            elif _k == "on_chat_model_thinking" and _show_thinking:
+                                # The model's thinking text: its own frame,
+                                # never the answer (agent/show_thinking.py).
+                                _piece = str(_d.get("text") or "")
+                                if _piece:
+                                    _thinking_acc += _piece
+                                    if _durable.note_thinking(
+                                        _thinking_segment, _thinking_acc, time.monotonic()
+                                    ):
+                                        await _durable.commit(content_acc)
+                                    yield await emit_j("thinking", {
+                                        "content": _piece, "segment": _thinking_segment,
+                                    })
                             elif _k == "on_tool_start":
                                 _after_tool = True
                                 _durable.note({
@@ -921,7 +974,7 @@ async def _stream_langgraph_events(
                 # on_chat_model_stream events (custom LLM is not a BaseChatModel).
                 from kazma_core.llm_stream import register_delta_queue, unregister_delta_queue
 
-                register_delta_queue(thread_id, _event_queue)
+                register_delta_queue(thread_id, _event_queue, thinking=_show_thinking)
                 _stream_done = False
                 # T1 watchdog: last-progress clock written by the pump on every
                 # queue put; read by _pump_watchdog to detect a stalled pump.
@@ -1147,6 +1200,20 @@ async def _stream_langgraph_events(
                         elif kind == "on_chat_model_retract":
                             content_acc = content_acc.removesuffix(str(data.get("text") or ""))
                             await _durable.commit(content_acc)
+
+                        # ── the model's thinking text: its own frame, never
+                        # the answer (agent/show_thinking.py) ──
+                        elif kind == "on_chat_model_thinking" and _show_thinking:
+                            _piece = str((data or {}).get("text") or "")
+                            if _piece:
+                                _thinking_acc += _piece
+                                if _durable.note_thinking(
+                                    _thinking_segment, _thinking_acc, time.monotonic()
+                                ):
+                                    await _durable.commit(content_acc)
+                                yield await emit_j("thinking", {
+                                    "content": _piece, "segment": _thinking_segment,
+                                })
 
                         # ── on_chat_model_start: a new LLM invocation ────────
                         elif kind == "on_chat_model_start":

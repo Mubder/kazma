@@ -29,13 +29,19 @@ Code is a fence of backticks or tildes, a code span, or an indented block.
 :func:`split_reasoning` takes a whole text, :class:`ThinkFilter` the same text
 as it streams. No I/O. Every client's text goes through here
 (``tests/test_reasoning_is_never_the_answer.py``).
+
+What is taken out is kept as the call's thinking text
+(:attr:`ThinkFilter.thinking`, :func:`thinking_of_parts`), which the web chat
+shows apart from the answer when the owner asks for it (``agent.show_thinking``,
+``kazma_core/agent/show_thinking.py``). It is never the answer, and the answer
+is the same with or without it (``tests/test_thinking_text_capture.py``).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["REASONING_PARTS", "ThinkFilter", "split_reasoning", "text_of_parts"]
+__all__ = ["REASONING_PARTS", "ThinkFilter", "split_reasoning", "text_of_parts", "thinking_of_parts"]
 
 _OPEN = ("<think>", "<thinking>")
 _CLOSE = ("</think>", "</thinking>")
@@ -63,6 +69,21 @@ def text_of_parts(content: Any) -> str:
             out.append(part)
         elif isinstance(part, dict) and str(part.get("type") or "").lower() not in REASONING_PARTS:
             out.append(str(part.get("text") or part.get("content") or ""))
+    return "".join(out)
+
+
+def thinking_of_parts(content: Any) -> str:
+    """The thinking text of a message's or delta's ``content`` list: its
+    reasoning parts (Mistral's ``thinking`` parts, whose text may itself be a
+    list of text parts). "" for a string or no reasoning part."""
+    if not isinstance(content, list):
+        return ""
+    out: list[str] = []
+    for part in content:
+        if not isinstance(part, dict) or str(part.get("type") or "").lower() not in REASONING_PARTS:
+            continue
+        body = part.get("thinking") or part.get("text") or part.get("reasoning") or part.get("content") or ""
+        out.append(text_of_parts(body) if isinstance(body, list) else str(body))
     return "".join(out)
 
 
@@ -189,7 +210,13 @@ class ThinkFilter:
     may be shown now, :meth:`finish` what was still held. The whole answer is
     the final response's (``turn_complete`` replaces what streamed). A model
     whose thinking has no opening tag streams it until its closing tag; what
-    was shown so is :attr:`retracted`, so it is not kept as the turn's words."""
+    was shown so is :attr:`retracted`, so it is not kept as the turn's words.
+
+    What it takes out is the call's thinking text: :meth:`take_thinking`
+    answers what came since it was last asked (a block that opened at the
+    start streams as it arrives; one decided only at the end comes with
+    :meth:`finish`), :attr:`thinking` all of it. Reading it changes nothing
+    the filter shows."""
 
     def __init__(self) -> None:
         self._held = ""
@@ -197,6 +224,32 @@ class ThinkFilter:
         self._shown: list[str] = []
         #: What streamed and was thinking after all; "" when nothing was.
         self.retracted = ""
+        #: Every piece of thinking text taken out so far.
+        self._thought: list[str] = []
+        self._taken = 0  # pieces of _thought already given by take_thinking
+        self._block_open = False  # the next thinking piece starts a block
+
+    @property
+    def thinking(self) -> str:
+        """All the thinking text taken out of the answer so far."""
+        return "".join(self._thought)
+
+    def take_thinking(self) -> str:
+        """The thinking text taken out since this was last called."""
+        fresh = "".join(self._thought[self._taken:])
+        self._taken = len(self._thought)
+        return fresh
+
+    def _think(self, text: str) -> None:
+        """Keep *text* as thinking; a block's leading blank lines are not."""
+        if self._block_open:
+            text = text.lstrip()
+            if text:
+                self._block_open = False
+                if self._thought:
+                    text = "\n\n" + text
+        if text:
+            self._thought.append(text)
 
     def feed(self, piece: str) -> str:
         """The part of *piece* (and of what was held) that may be shown."""
@@ -222,6 +275,7 @@ class ThinkFilter:
                 self._state = "think" if line.startswith("\n") else "inline"
                 if self._state == "think":
                     self._held = text[len(tag):]
+                    self._block_open = True
                 return "", True
             if not text or any(t.startswith(text.lower()) for t in _OPEN):
                 return "", False  # it may still become a tag
@@ -230,10 +284,14 @@ class ThinkFilter:
         if self._state == "think":
             at, close = _find(self._held.lower(), _CLOSE)
             if at == -1:
-                # The reasoning itself is not kept, only what may be the
-                # start of its closing tag.
-                self._held = self._held[-len(_CLOSE[1]):]
+                # The reasoning goes to the thinking text; only what may be
+                # the start of its closing tag is held.
+                keep = len(_CLOSE[1])
+                if len(self._held) > keep:
+                    self._think(self._held[:-keep])
+                    self._held = self._held[-keep:]
                 return "", False
+            self._think(self._held[:at].rstrip())
             self._held, self._state = self._held[at + len(close):].lstrip(), "start"
             return "", True
         if self._state == "answer":
@@ -260,10 +318,15 @@ class ThinkFilter:
         at its length limit."""
         held, self._held = self._held, ""
         if self._state == "think":
+            self._think(held.rstrip())
             return ""
         before = "".join(self._shown)
         if self._state in ("start", "inline", "doubt"):
             answer, reasoning = split_reasoning(before + held, cut=cut)
+            if reasoning and not _same_text(reasoning, answer):
+                # (The answer said twice around a stray tag is not thinking.)
+                self._block_open = True
+                self._think(reasoning)
             if reasoning or answer != before + held:
                 # The final response says what the answer is; in doubt, what
                 # streamed before the tag was thinking (or the answer twice).

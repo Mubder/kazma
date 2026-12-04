@@ -3788,6 +3788,14 @@
                 <div class="form-hint" x-show="chatReasoning.takes === 'off_only'" x-cloak data-reasoning-off-only>{{ t('settings.chat_reasoning_off_only') }}</div>
             </div>
             <button class="btn btn-primary" @click="saveChatReasoning()" :disabled="chatReasoningSaving">{{ t('settings.save_chat_reasoning') }}</button>
+            <!-- Whether the web chat shows the model's thinking text (kazma_core.agent.show_thinking) -->
+            <div class="form-group" style="margin-top:16px;" id="show-thinking-setting">
+                <label for="show-thinking" class="toggle-row" style="margin:0;max-width:520px;">
+                    <span class="toggle"><input type="checkbox" id="show-thinking" x-model="showThinking" @change="saveShowThinking()" :disabled="showThinkingSaving"><span class="toggle-slider"></span></span>
+                    <span>{{ t('settings.show_thinking_label') }}</span>
+                </label>
+                <div class="form-hint">{{ t('settings.show_thinking_hint') }}</div>
+            </div>
         </div>
 
         <!-- Proxy Provider -->

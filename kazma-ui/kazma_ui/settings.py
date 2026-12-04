@@ -577,7 +577,9 @@ class SettingsRouterBuilder:
             (``agent/chat_reasoning.py``), the levels the page offers, what
             the active provider takes of it (``takes``: every level, Off
             only, or nothing) and whether the chosen level reaches it
-            (``applies``)."""
+            (``applies``); and whether the web chat shows the model's
+            thinking text (``show_thinking``, ``agent/show_thinking.py``),
+            on the same card."""
             from kazma_core.agent.chat_reasoning import (
                 CHAT_REASONING_KEY,
                 LEVELS,
@@ -586,7 +588,10 @@ class SettingsRouterBuilder:
                 parse_level,
             )
 
+            from kazma_core.agent.show_thinking import SHOW_THINKING_KEY, parse_show
+
             level = parse_level(config_store.get(CHAT_REASONING_KEY, "default")) or "default"
+            shown = bool(parse_show(config_store.get(SHOW_THINKING_KEY, False)))
             provider, takes = "", "none"
             try:
                 from kazma_core.model_registry import get_model_registry
@@ -600,9 +605,10 @@ class SettingsRouterBuilder:
             except (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 logger.warning("[settings] chat reasoning: cannot read the active provider (%s)",
                                type(exc).__name__)
-                return {"level": level, "levels": list(LEVELS), "provider": "", "applies": None, "takes": None}
+                return {"level": level, "levels": list(LEVELS), "provider": "", "applies": None, "takes": None,
+                        "show_thinking": shown}
             return {"level": level, "levels": list(LEVELS), "provider": provider,
-                    "applies": level_applies(level, takes), "takes": takes}
+                    "applies": level_applies(level, takes), "takes": takes, "show_thinking": shown}
 
         @router.get("/api/settings/containers")
         def api_get_containers() -> dict[str, Any]:
