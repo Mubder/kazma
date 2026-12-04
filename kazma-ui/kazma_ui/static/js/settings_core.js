@@ -23,6 +23,29 @@
         // This space's tabs of a feature the person does not have (#settings-root's
         // data-tabs-off): never opened, so their routes are never asked.
         tabsOff: [],
+        // How the section list's tab groups are laid out, for their
+        // aria-orientation: a column beside the page, rows of pills above it
+        // under 1360px (kazma.css's (max-width: 1359px)). The groups said
+        // "vertical" in both (4 Dec review).
+        navOrientation: 'vertical',
+        _navLayoutOff: null,
+
+        _watchNavLayout() {
+            const self = this;
+            if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+            const mq = window.matchMedia('(max-width: 1359px)');
+            const set = function () { self.navOrientation = mq.matches ? 'horizontal' : 'vertical'; };
+            set();
+            if (typeof mq.addEventListener === 'function') {
+                mq.addEventListener('change', set);
+                self._navLayoutOff = function () { mq.removeEventListener('change', set); };
+            }
+        },
+
+        destroy() {
+            if (typeof this._navLayoutOff === 'function') this._navLayoutOff();
+            this._navLayoutOff = null;
+        },
 
         // ── Providers Tab ──
         // The providers UI lives entirely in the `hub*` state below. An older
@@ -665,6 +688,7 @@
         async init() {
             const self = this;
             self.loading = true;
+            self._watchNavLayout();
             const areasRoot = document.getElementById('settings-root');
             const areas = areasRoot && areasRoot.getAttribute('data-areas');
             if (areas) self.settingsAreas = areas.split(',').filter(Boolean);

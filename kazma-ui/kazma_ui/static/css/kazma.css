@@ -2391,7 +2391,9 @@ tbody tr:last-child td {
   font-size: 0.85rem;
   color: var(--text-secondary);
 }
-.session-meta > span + span::before {
+/* A dot only between two parts that say something: an empty date (no
+   KazmaFormat yet) is hidden (x-show) and never leaves its dot behind. */
+.session-meta > span:not(:empty) ~ span:not(:empty)::before {
   content: "\00B7";
   margin-inline-end: var(--sp-2);
   color: var(--text-tertiary);
@@ -2400,7 +2402,7 @@ tbody tr:last-child td {
 .session-more { margin-top: var(--sp-2); }
 @media (max-width: 768px) {
   .session-meta { flex-direction: column; }
-  .session-meta > span + span::before { content: none; }
+  .session-meta > span:not(:empty) ~ span:not(:empty)::before { content: none; }
 }
 
 .tab,

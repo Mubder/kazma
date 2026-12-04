@@ -3099,6 +3099,17 @@ class KazmaAppBuilder:
         except (OSError, ValueError, RuntimeError, TypeError, KeyError):  # a stop goes on
             logger.warning("[space-doors] the door report could not be kept at the stop", exc_info=True)
         self._mark_stop("the database doors' report")
+        # 8) When each signed-in session was last used: the sweep keeps it
+        # only every six hours, so without this a reload put Settings -> My
+        # account's list back by up to six hours. Off the loop, bounded.
+        try:
+            from kazma_core.security.web_sessions import keep_last_seen_at_stop
+            from kazma_core.shutdown import step_bound
+
+            await asyncio.wait_for(asyncio.to_thread(keep_last_seen_at_stop), timeout=step_bound(5.0))
+        except TimeoutError:  # a stop goes on; the sweep keeps it next time
+            logger.warning("[web_sessions] keeping when each session was last used ran past its stop bound")
+        self._mark_stop("the sessions' last use")
         # (VectorMemory close removed with the V1 stack.)
 
         from kazma_core.observability.ops_alerts import bind_server_loop

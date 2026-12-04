@@ -161,6 +161,10 @@
     }, once);
 
     document.addEventListener('keydown', function(e) {
+      // An Escape meant for what is above the dialogs (a confirmation, the
+      // search palette) closes none of them (4 Dec review).
+      var guard = window.KazmaDialogGuard;
+      if (e.key === 'Escape' && guard && guard.escapeIsTaken()) return;
       if (e.key === 'Escape') {
         var modal = $('task-detail-modal');
         if (modal && modal.style.display !== 'none') {
