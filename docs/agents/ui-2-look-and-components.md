@@ -148,9 +148,14 @@
     width>)` in its CSS.
   Unset, a column keeps the layout's own width. Where a layout stacks, its
   CSS hides the handle and ignores the variable. Never add a second
-  resizer. Gates: `tests/test_resizable_columns_gate.py` (every `<aside>`
-  and every grid of two or more panels in a template has a handle or a
-  declared reason; every handle is whole; planted layouts as controls),
+  resizer. The shell's columns use it too: the side menu (`--sidebar-width`
+  reads `--col-shell-sidebar`; the phone block puts 270px back, so a
+  stored width is the desktop's), the chat session list, Settings' section
+  list and Settings -> Providers. Gates: `tests/test_resizable_columns_gate.py`
+  (every `<aside>` and every grid of two or more panels in a template, read
+  with its includes in place, has a handle or a declared reason; every
+  handle is whole; planted layouts, an included column among them, as
+  controls),
   `tests/js/test_resizable_columns.js` (clamping, RTL, keys, a broken
   stored value; the RTL flip and the range check removed as controls),
   `tests/e2e/test_resizable_columns_browser.py` (by the sidebar, EN/AR:

@@ -9,7 +9,10 @@ source and holds each one:
 
 - **Found:** every ``<aside>`` in a template (a side column by its tag), and
   every grid whose direct children hold two or more panels (a ``.card``, an
-  ``<aside>``/``<main>``/``<section>``, or a box holding a card). A grid is an
+  ``<aside>``/``<main>``/``<section>``/``<nav>``, or a box holding a card).
+  A template is read with its ``{% include %}`` files in place, so a column
+  a component brings (Settings' section list) is a child of its layout; the
+  component's own layouts are held where it is written. A grid is an
   element whose inline style, or whose class's top-level rule in
   ``kazma.css``, ``kazma.v5.css`` or a template's ``<style>``, sets
   ``grid-template-columns`` to two or more tracks (``repeat(auto-...)`` card
@@ -51,11 +54,6 @@ DECLARED: dict[str, str] = {
         "a grid of six cards that wraps into rows, not two columns",
     "x_studio.html: div.two-col-grid":
         "the Studio tab's three cards wrap into rows (drafts, queue, published), not two columns",
-    # Waiting for the branches that change these pages (the side menu, the
-    # chat page, Settings -> Providers) to merge; their handles follow.
-    "components/sidebar.html: aside.sidebar": "PENDING: the side menu's branch rewrites this file",
-    "chat.html: aside.chat-sidebar": "PENDING: the thinking-text branch changes chat.html",
-    "settings.html: div.pc-grid": "PENDING: the add-provider branch changes Settings -> Providers",
     "settings.html: div.mc-pair":
         "two panels inside the Models area's flow (prices and details), under the provider columns",
 }
@@ -63,6 +61,30 @@ DECLARED: dict[str, str] = {
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 _HANDLE = re.compile(r"col_resizer\(\s*'([^']+)'")
 _GRID = re.compile(r"grid-template-columns\s*:\s*([^;]+)")
+_INCLUDE = re.compile(r"""\{%-?\s*include\s+(['"])([^'"]+)\1[^%]*-?%\}""")
+# An included file's text is marked, so its own layouts are not held twice.
+_INC_OPEN, _INC_CLOSE = "<!--col-gate:include-->", "<!--/col-gate:include-->"
+
+
+def _drop_comments(text: str) -> str:
+    """Jinja comments out, their lines kept: a comment's ``<id>`` is no tag."""
+    return re.sub(r"\{#.*?#\}", lambda m: "\n" * m.group().count("\n"), text, flags=re.S)
+
+
+def expand_includes(text: str, templates: dict[str, str], depth: int = 0) -> str:
+    """The template, its Jinja comments dropped, with each
+    ``{% include 'x.html' %}`` replaced by x's text."""
+    text = _drop_comments(text)
+    if depth > 4:
+        return text
+
+    def one(m: re.Match) -> str:
+        inner = templates.get(m.group(2))
+        if inner is None:
+            return m.group(0)
+        return _INC_OPEN + expand_includes(inner, templates, depth + 1) + _INC_CLOSE
+
+    return _INCLUDE.sub(one, text)
 
 
 def _tracks(value: str) -> int:
@@ -124,16 +146,23 @@ class _Layouts(HTMLParser):
         self.grids = grids
         self.stack: list[dict] = []
         self.found: list[dict] = []
+        self.included = 0
 
     def handle_starttag(self, tag, attrs):
         node = {"tag": tag, "attrs": dict(attrs), "line": self.getpos()[0],
-                "panels": 0, "has_card": False, "handles": []}
+                "panels": 0, "has_card": False, "handles": [], "included": self.included > 0}
         if tag in _VOID:
             return
         self.stack.append(node)
 
     def handle_startendtag(self, tag, attrs):
         return
+
+    def handle_comment(self, data):
+        if f"<!--{data}-->" == _INC_OPEN:
+            self.included += 1
+        elif f"<!--{data}-->" == _INC_CLOSE:
+            self.included -= 1
 
     def handle_data(self, data):
         if self.stack:
@@ -151,13 +180,18 @@ class _Layouts(HTMLParser):
         is_card = "card" in classes or node["has_card"]
         if self.stack and node["tag"] != "template":
             parent = self.stack[-1]
-            if node["tag"] in ("aside", "main", "section") or is_card:
+            is_panel = node["tag"] in ("aside", "main", "section", "nav")
+            if is_panel or is_card:
                 parent["panels"] += 1
-            if is_card:
+            # A box holding a panel is a panel to its own parent (Settings'
+            # page area holds the tabs' sections, no .card).
+            if is_card or is_panel:
                 parent["has_card"] = True
         style = node["attrs"].get("style") or ""
         m = _GRID.search(style)
         is_grid = bool(m and _tracks(m.group(1)) >= 2) or any(c in self.grids for c in classes)
+        if node["included"]:
+            return  # held in the file that writes it
         if node["tag"] == "aside" or (is_grid and node["panels"] >= 2):
             node["classes"] = classes
             self.found.append(node)
@@ -187,9 +221,10 @@ def layout_problems(templates: dict[str, str], css_texts: list[str],
     for name, text in templates.items():
         if name == MACRO:
             continue
+        whole = expand_includes(text, templates)
         parser = _Layouts(grids)
-        parser.feed(text)
-        handles = set(_HANDLE.findall(text))
+        parser.feed(whole)
+        handles = set(_HANDLE.findall(whole))
         for node in parser.found:
             sig = signature(name, node)
             if sig in declared:
@@ -281,12 +316,14 @@ def test_the_gate_finds_the_layouts_it_holds() -> None:
     found = []
     for name, text in templates.items():
         parser = _Layouts(grids)
-        parser.feed(text)
+        parser.feed(expand_includes(text, templates))
         found += [signature(name, n) for n in parser.found if n["handles"] or n["tag"] == "aside"]
     for expected in ("ide.html: div.ide-layout", "documents.html: div.col-split",
-                     "swarm.html: div.col-split", "partials/x_datasets.html: aside.card.xs-card"):
+                     "swarm.html: div.col-split", "partials/x_datasets.html: aside.card.xs-card",
+                     "components/sidebar.html: aside.sidebar", "chat.html: aside.chat-sidebar",
+                     "settings.html: div.settings-shell", "settings.html: div.pc-grid"):
         assert expected in found, (expected, found)
-    assert len(registry()) >= 12
+    assert len(registry()) >= 16
 
 
 # ── negative controls ───────────────────────────────────────────────────────
@@ -343,3 +380,18 @@ def test_control_a_handle_by_hand_fails() -> None:
     templates["planted.html"] = '<div class="col-resizer" data-col="ide-tree"></div>'
     problems = handle_problems(templates, _css_texts(templates), registry(), _translations())
     assert any("by hand" in p for p in problems), problems
+
+
+def test_control_a_column_an_include_brings_is_held() -> None:
+    """A grid whose side column comes from an included component is found;
+    without a handle it fails, and the component alone is not held twice."""
+    css = [".planted-shell { display: grid; grid-template-columns: 220px 1fr; }"]
+    templates = {
+        "planted.html": "<div class=\"planted-shell\">{% include 'parts/planted_nav.html' %}"
+                        "<section>page</section></div>",
+        "parts/planted_nav.html": "<nav class=\"planted-nav\">tabs</nav>",
+    }
+    problems = layout_problems(templates, css, {})
+    assert problems == ["planted.html:1: a 2-panel grid with no resizer (planted.html: div.planted-shell)"], problems
+    templates["parts/planted_nav.html"] += "{{ col_resizer('settings-nav') }}"
+    assert layout_problems(templates, css, {}) == []

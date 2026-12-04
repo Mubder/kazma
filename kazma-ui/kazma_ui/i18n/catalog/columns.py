@@ -26,5 +26,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "columns.swarm_templates": {"en": "Templates list width", "ar": "عرض قائمة القوالب"},
     "columns.agents_tools": {"en": "Tool history width", "ar": "عرض سجل الأدوات"},
     "columns.agents_runtime": {"en": "Runtime overview width", "ar": "عرض نظرة التشغيل"},
+    "columns.settings_nav": {"en": "Settings list width", "ar": "عرض قائمة الإعدادات"},
     "columns.settings_providers": {"en": "Provider list width", "ar": "عرض قائمة المزوّدين"},
 }

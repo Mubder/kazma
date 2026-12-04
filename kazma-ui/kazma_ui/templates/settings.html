@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = "settings" %}
 {% from 'components/x_reply_style.html' import style_controls with context %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 {% block title %}Kazma — {{ t('settings.title') }}{% endblock %}
 {% block page_title %}{{ t('settings.title') }}{% endblock %}
 
@@ -64,7 +65,7 @@
                 <div class="pc-grid">
 
                     <!-- ── master: every configured provider, one row each ── -->
-                    <section class="pc-panel" aria-label="{{ t('settings.llm_providers') }}">
+                    <section class="pc-panel" data-col-panel="settings-providers" aria-label="{{ t('settings.llm_providers') }}">
                         <div class="pc-phead">
                             <span class="pc-ptitle" x-text="'{{ t('settings.configured') }} · ' + hubProviders.length"></span>
                             <button class="btn btn-primary btn-sm" id="provider-add" @click="openProviderSetup()">+ {{ t('settings.add_provider') }}</button>
@@ -115,6 +116,7 @@
                                 @click="hubShowOffProviders = !hubShowOffProviders"
                                 x-text="foldedProvidersLabel()"></button>
                     </section>
+                    {{ col_resizer('settings-providers') }}
 
                     <!-- ── detail: the open provider ── -->
                     <section class="pc-panel" aria-live="polite">

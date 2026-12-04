@@ -12,6 +12,7 @@
 {% endblock %}
 
 {% block content %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 <script id="kazma-command-catalog" type="application/json">{{ command_catalog|tojson }}</script>
 {# data-s / data-new: what this page was asked for. A soft navigation runs the
    page script before it pushes the new address (chat.js). #}
@@ -34,7 +35,7 @@
        @click="closeMobileChatSidebar()" x-cloak></div>
 
   <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
-  <aside class="chat-sidebar" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+  <aside class="chat-sidebar" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
     <div class="chat-sidebar-header">
       <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
         <span id="session-count" class="session-count"></span>
@@ -55,6 +56,7 @@
       </span>
     </div>
   </aside>
+  {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
 
   <!-- ── Chat Main ── -->
   <main class="chat-main">
