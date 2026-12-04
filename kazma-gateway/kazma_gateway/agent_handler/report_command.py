@@ -102,7 +102,9 @@ async def try_report_command(msg: IncomingMessage, send: Any) -> bool:
                 await send("Nothing to send: write /report <what happened> first.")
             else:
                 result = await asyncio.to_thread(problem_report.send, held[1])
-                await send(("✅ " if result.sent else "⚠️ ") + problem_report.describe(result))
+                # To whom it went, in the language of the person's words.
+                lang = problem_report.language_of(str(held[1].get("note") or ""))
+                await send(("✅ " if result.sent else "⚠️ ") + problem_report.describe(result, lang))
         elif not rest:
             await send("Usage: /report <what happened>. Kazma shows what the report holds before it is sent.")
         else:

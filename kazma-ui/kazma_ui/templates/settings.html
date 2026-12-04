@@ -3720,6 +3720,7 @@
                 <input id="report-url" type="url" class="form-input" translate="no" dir="ltr" maxlength="300"
                        x-model="reportUrl.value" :placeholder="reportUrl.default">
                 <div class="form-hint">{{ t('settings.report_url_hint') }}</div>
+                <p class="form-hint" id="report-url-goes" x-show="reportUrl.goes" x-cloak x-text="reportUrlGoes()"></p>
             </div>
             <button class="btn btn-primary" id="report-url-save" @click="saveReportUrl()"
                     :disabled="reportUrlSaving || !reportUrl.loaded">{{ t('settings.save') }}</button>

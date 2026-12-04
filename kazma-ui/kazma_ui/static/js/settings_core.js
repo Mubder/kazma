@@ -154,7 +154,7 @@
         checkpointRetentionSaving: false,
         turnTimeout: { seconds: 0, source: 'default', max: 86400 },
         // Where problem reports go (support.report_url; REMAINING 3.1).
-        reportUrl: { value: '', default: '', loaded: false },
+        reportUrl: { value: '', default: '', loaded: false, goes: '', host: '' },
         reportUrlSaving: false,
         a2a: { enabled: false, card: '', endpoint: '', loaded: false },
         a2aSaving: false,

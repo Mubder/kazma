@@ -126,7 +126,7 @@ def test_the_routes_preview_and_send_and_are_an_administrators(monkeypatch) -> N
     shown = client.post("/api/support/report/preview", json={"note": "broken", "where": "/chat"}).json()
     assert '"note": "broken"' in shown["preview"] and '"where": "/chat"' in shown["preview"]
     assert client.post("/api/support/report", json={"report_id": shown["report_id"]}).json() == {
-        "sent": True, "id": "abc123defg", "saved": "", "why": ""}
+        "sent": True, "id": "abc123defg", "saved": "", "why": "", "to": "", "developers": False}
     assert pr.preview(sent[0]) == shown["preview"], "the report sent is the one shown"
     again = client.post("/api/support/report", json={"report_id": shown["report_id"]})
     assert again.status_code == 409 and again.json()["code"] == "report_expired", "sent once"
@@ -387,3 +387,142 @@ def test_the_guard_status_names_the_report_only_when_kazma_is_unwell(monkeypatch
         assert guard.REPORT_HINT in said["down"]
     finally:
         sys.modules.pop(spec.name, None)
+
+
+# -- where a report went (2026-12-04) -------------------------------------------
+# The owner sent a report from the web's "?": Kazma said "Sent" without saying
+# where, and nothing reached his email. Every surface now names where it went.
+
+DEVELOPERS = "Sent to Kazma's developers (status.kazma.ai)"
+
+
+def test_where_reports_go_is_named_for_every_setting() -> None:
+    assert pr.destination(pr.DEFAULT_REPORT_URL) == pr.Destination("developers", "status.kazma.ai")
+    assert pr.destination(pr.DEFAULT_REPORT_URL + "/").kind == "developers"
+    assert pr.destination("https://Reports.Example.org/inbox") == pr.Destination("elsewhere", "reports.example.org")
+    assert pr.destination("") == pr.Destination("none")
+    assert pr.destination("  ") == pr.Destination("none")
+    assert pr.destination("http://status.kazma.ai/v1/report").kind == "not_https"
+    # Another path on Kazma's own host is not Kazma's inbox.
+    assert pr.destination("https://status.kazma.ai/other").kind == "elsewhere"
+
+
+def test_a_sent_report_says_to_whom_in_english_and_arabic(inbox) -> None:
+    ours = pr.send(_report(), url=pr.DEFAULT_REPORT_URL, now=9000.0)
+    assert ours.sent and ours.developers and ours.host == "status.kazma.ai"
+    assert pr.describe(ours).startswith(DEVELOPERS + ". Your report's number is k7m2p9q4rt")
+    arabic = pr.describe(ours, "ar")
+    assert "مطوّري Kazma" in arabic and "status.kazma.ai" in arabic and "k7m2p9q4rt" in arabic
+    assert "\u2068status.kazma.ai\u2069" in arabic, "the host is isolated in Arabic"
+    assert "\u2068" not in pr.describe(ours), "and plain in English"
+    theirs = pr.send(_report(), url="https://reports.example.org/in", now=9001.0)
+    assert theirs.sent and not theirs.developers
+    assert pr.describe(theirs).startswith("Sent to reports.example.org. ")
+    assert "developers" not in pr.describe(theirs)
+    assert "reports.example.org" in pr.describe(theirs, "ar")
+
+
+def test_negative_control_the_old_sentence_named_no_one() -> None:
+    old = "Sent. Your report's number is {id}: mention it if you write to us.".format(id="k7m2p9q4rt")
+    assert "status.kazma.ai" not in old and "developers" not in old
+    assert "status.kazma.ai" in pr.describe(pr.SendResult(True, "k7m2p9q4rt", host="status.kazma.ai",
+                                                          developers=True))
+
+
+def test_the_language_of_an_answer_follows_the_persons_words() -> None:
+    assert pr.language_of("ملف PDF خرج فارغًا") == "ar"
+    assert pr.language_of("The PDF came out empty") == "en"
+    assert pr.language_of("") == "en"
+
+
+def test_the_web_route_and_settings_say_where(monkeypatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from kazma_core.config_store import get_config_store
+    from kazma_ui import support_api
+
+    monkeypatch.setattr(pr, "collect", lambda note, where="", **k: {**_report(), "note": note})
+    monkeypatch.setattr(pr, "send", lambda report, **k: pr.SendResult(True, "abc123defg", host="status.kazma.ai",
+                                                                      developers=True))
+    app = FastAPI()
+    app.include_router(support_api.create_support_router())
+    client = TestClient(app)
+    shown = client.post("/api/support/report/preview", json={"note": "broken"}).json()
+    answer = client.post("/api/support/report", json={"report_id": shown["report_id"]}).json()
+    assert answer["to"] == "status.kazma.ai" and answer["developers"] is True
+
+    store = get_config_store()
+    try:
+        store.delete(pr.REPORT_URL_KEY)
+        got = client.get("/api/support/settings").json()
+        assert (got["goes"], got["host"]) == ("developers", "status.kazma.ai")
+        for value, goes, host in (("", "none", ""), ("https://reports.example.org/in", "elsewhere",
+                                                     "reports.example.org"),
+                                  ("http://reports.example.org/in", "not_https", "reports.example.org")):
+            store.set(pr.REPORT_URL_KEY, value, category="support")
+            got = client.get("/api/support/settings").json()
+            assert (got["goes"], got["host"]) == (goes, host), value
+    finally:
+        store.delete(pr.REPORT_URL_KEY)
+
+
+def test_every_destination_has_its_settings_line_in_both_languages() -> None:
+    """The kinds ``destination`` can answer, read from its source, each have
+    a Settings line in English and Arabic; the page shows it."""
+    import inspect
+    import re
+
+    from kazma_ui.i18n.catalog.support import TRANSLATIONS
+
+    kinds = set(re.findall(r'Destination\("([a-z_]+)"', inspect.getsource(pr.destination)))
+    assert kinds == {"developers", "elsewhere", "none", "not_https"}
+    for kind in kinds:
+        entry = TRANSLATIONS[f"settings.report_url_goes_{kind}"]
+        assert entry["en"] and entry["ar"], kind
+        assert ("{host}" in entry["en"]) == ("{host}" in entry["ar"]), kind
+    for key in ("support.sent", "support.sent_to"):
+        assert "{host}" in TRANSLATIONS[key]["en"] and "{host}" in TRANSLATIONS[key]["ar"]
+        assert "{id}" in TRANSLATIONS[key]["en"] and "{id}" in TRANSLATIONS[key]["ar"]
+    page = (REPO / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
+    assert 'id="report-url-goes"' in page and 'x-text="reportUrlGoes()"' in page
+    ops = (REPO / "kazma-ui" / "kazma_ui" / "static" / "js" / "settings_ops.js").read_text(encoding="utf-8")
+    assert "'settings.report_url_goes_' + goes" in ops
+    # Control: a kind with no line would be caught.
+    assert "settings.report_url_goes_somewhere" not in TRANSLATIONS
+
+
+def test_kazma_report_and_chat_say_to_whom(monkeypatch) -> None:
+    from kazma_cli import report as cli
+    from kazma_gateway.agent_handler.report_command import _pending, try_report_command
+    from kazma_gateway.gateway import IncomingMessage
+
+    ours = pr.SendResult(True, "abc123defg", host="status.kazma.ai", developers=True)
+    monkeypatch.setattr(pr, "collect", lambda note, where="", **k: {**_report(), "note": note,
+                                                                    "system": {"os": "x", "python": "3"}})
+    monkeypatch.setattr(pr, "send", lambda report, **k: ours)
+    said: list[str] = []
+    assert cli.main(["-y", "it", "broke"], say=said.append) == 0
+    assert said[-1].startswith(DEVELOPERS)
+    assert cli.main(["-y", "الملف", "خرج", "فارغًا"], say=said.append) == 0
+    assert "مطوّري Kazma" in said[-1] and "status.kazma.ai" in said[-1]
+
+    _pending.clear()
+    replies: list[str] = []
+
+    async def say(text: str) -> None:
+        replies.append(text)
+
+    def msg(text: str) -> IncomingMessage:
+        return IncomingMessage(platform="discord", sender_id="discord:9", text=text, context_metadata={"chat_id": 9})
+
+    async def run() -> None:
+        await try_report_command(msg("/report the export broke"), say)
+        await try_report_command(msg("/report send"), say)
+        await try_report_command(msg("/report التصدير لا يعمل"), say)
+        await try_report_command(msg("/report send"), say)
+
+    asyncio.run(run())
+    sent_lines = [r for r in replies if r.startswith("✅ ")]
+    assert sent_lines[0] == "✅ " + pr.describe(ours, "en") and DEVELOPERS in sent_lines[0]
+    assert "مطوّري Kazma" in sent_lines[1]

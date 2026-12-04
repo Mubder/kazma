@@ -24,7 +24,10 @@ in a chat:
   :func:`take`); a chat app shows the whole text before ``/report send``;
 * **where it goes** -- the setting ``support.report_url`` (Settings ->
   System), by default Kazma's own private inbox
-  (``https://status.kazma.ai/v1/report``); empty: reports are only saved here.
+  (``https://status.kazma.ai/v1/report``, Kazma Watch: it emails and pages
+  Kazma's developer); empty: reports are only saved here. Every surface says
+  where a report went (:func:`destination`, :func:`describe`, 2026-12-04: the
+  web said "Sent" and not to whom).
   A report that cannot be sent is saved in ``<data dir>/problem_reports/`` and
   the person is told where, so it can go with a GitHub issue instead.
 
@@ -48,8 +51,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DEFAULT_REPORT_URL", "HOLD_S", "REPORT_URL_KEY", "SendResult", "collect", "describe", "hold",
-           "preview", "redacted", "send", "take"]
+__all__ = ["DEFAULT_REPORT_URL", "HOLD_S", "REPORT_URL_KEY", "Destination", "SendResult", "collect", "describe",
+           "destination", "hold", "language_of", "preview", "redacted", "send", "take"]
 
 REPORT_URL_KEY = "support.report_url"
 DEFAULT_REPORT_URL = "https://status.kazma.ai/v1/report"
@@ -251,12 +254,25 @@ def take(report_id: str, owner: str, *, now: float | None = None) -> dict[str, A
 @dataclass(frozen=True)
 class SendResult:
     """``sent`` with the inbox's ``report_id``, else ``saved`` with the file it
-    was kept in and ``why`` it was not sent."""
+    was kept in and ``why`` it was not sent. ``host`` is where it went (the
+    inbox's host name) and ``developers`` whether that is Kazma's own inbox."""
 
     sent: bool
     report_id: str = ""
     saved: str = ""
     why: str = ""
+    host: str = ""
+    developers: bool = False
+
+
+@dataclass(frozen=True)
+class Destination:
+    """Where reports go: ``kind`` is ``developers`` (Kazma's own inbox),
+    ``elsewhere`` (another https inbox), ``none`` (the setting is empty) or
+    ``not_https`` (they are saved, never sent); ``host`` its host name."""
+
+    kind: str
+    host: str = ""
 
 
 def _report_url() -> str:
@@ -264,6 +280,28 @@ def _report_url() -> str:
 
     value = get_config_store().get(REPORT_URL_KEY, DEFAULT_REPORT_URL)
     return "" if value is None else str(value).strip()
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def destination(url: str | None = None) -> Destination:
+    """Where a report goes for *url* (``None``: the saved setting; blocking)."""
+    target = _report_url() if url is None else str(url).strip()
+    if not target:
+        return Destination("none")
+    host = _host(target)
+    if not target.lower().startswith("https://") or not host:
+        return Destination("not_https", host)
+    if target.rstrip("/") == DEFAULT_REPORT_URL:
+        return Destination("developers", host)
+    return Destination("elsewhere", host)
 
 
 def _save(report: dict[str, Any], why: str) -> SendResult:
@@ -318,14 +356,46 @@ def send(report: dict[str, Any], *, url: str | None = None, now: float | None = 
     except (httpx.HTTPError, ValueError) as exc:
         return _save(report, f"the inbox did not answer ({type(exc).__name__})")
     if resp.status_code == 200 and isinstance(data, dict) and data.get("id"):
-        logger.info("[support] Problem report sent: %s", data["id"])
-        return SendResult(sent=True, report_id=str(data["id"]))
+        where = destination(target)
+        logger.info("[support] Problem report sent to %s: %s", where.host, data["id"])
+        return SendResult(sent=True, report_id=str(data["id"]), host=where.host,
+                          developers=where.kind == "developers")
     return _save(report, f"the inbox answered HTTP {resp.status_code} {str(data.get('error') or '')[:80]}".strip())
 
 
-def describe(result: SendResult) -> str:
-    """One sentence for the person, in English (surfaces word it themselves)."""
+def language_of(text: str | None) -> str:
+    """``ar`` when *text* is mostly Arabic, else ``en``: the language a
+    terminal or chat answer about a report is written in."""
+    from kazma_core.language_lock import detect_user_language
+
+    return "ar" if detect_user_language(text or "") == "ar" else "en"
+
+
+_SAID = {
+    # The catalog's words (kazma_ui/i18n/catalog/support.py); these are its
+    # English, for an install without the web package.
+    "support.sent": "Sent to Kazma's developers ({host}). Your report's number is {id}: mention it if you "
+                    "write to us.",
+    "support.sent_to": "Sent to {host}. Your report's number is {id}: mention it if you write to them.",
+    "support.saved": "Not sent ({why}). It is saved at {path}: you can attach it to a GitHub issue.",
+}
+
+
+def describe(result: SendResult, lang: str = "en") -> str:
+    """One sentence for the person, in *lang* (``en`` or ``ar``): sent, to
+    whom and its number; or not sent, why and where it is saved."""
     if result.sent:
-        return f"Sent. Your report's number is {result.report_id}: mention it if you write to us."
-    return f"Not sent ({result.why}). It is saved at {result.saved}: you can attach it to a GitHub issue."
+        key = "support.sent" if result.developers else "support.sent_to"
+        host = result.host or "?"
+        # In Arabic the host is isolated (U+2068..U+2069), as the web and
+        # Settings do, so it reads whole beside the Arabic words.
+        values = {"host": f"\u2068{host}\u2069" if lang == "ar" else host, "id": result.report_id}
+    else:
+        key = "support.saved"
+        values = {"why": result.why, "path": result.saved}
+    try:
+        from kazma_ui.i18n import t
+    except ImportError:
+        return _SAID[key].format(**values)
+    return t(key, lang, **values)
 

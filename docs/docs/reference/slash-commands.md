@@ -817,8 +817,10 @@ ledger (`llm_calls.db`).
 
 ### `/report` {#report}
 
-Reports a problem to Kazma's makers, the same report as the web app's `?`
+Reports a problem to Kazma's developers, the same report as the web app's `?`
 beside the bell and `kazma report` (`kazma_core/support/problem_report.py`).
+After `/report send` the reply says where it went and gives its number, in
+the language of your words.
 
 **Usage:**
 ```
