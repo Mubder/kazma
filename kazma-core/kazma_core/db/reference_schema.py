@@ -12,10 +12,12 @@ in place there by ``row_security.apply``, read, and dropped.
 * :func:`scratch_database` -- ``CREATE DATABASE ... TEMPLATE template0`` as
   Kazma's login (the role file gives it CREATEDB; a login without it is
   :class:`CreateDatabaseRefused`, said as that), dropped after, whatever
-  happened. Its maker holds a lock named by it (a session advisory lock)
-  from before it is made until it is dropped: one a stopped process left is
-  no one's, and the next maker drops it at once (:func:`drop_leftovers`;
-  until 2026-12-04 only once a day old). Nothing else is touched.
+  happened. Its maker holds a lock named by it (a session advisory lock,
+  on a connection with no idle timeout) from before it is made until it is
+  dropped: one a stopped process left is no one's, and the next maker, or
+  the next start that arms, drops it once no session uses it and it is
+  :data:`UNHELD_MIN_AGE_S` old (:func:`drop_leftovers`; until 2026-12-04
+  only once a day old). Nothing else is touched.
 * :func:`make` -- every maker on the scratch database's address, inside the
   install's door (the scratch database is no space's).
 * pgvector's table: pgvector is not a trusted extension, so only a
@@ -88,14 +90,32 @@ _SCRATCH_NAME = re.compile(rf"^{SCRATCH_PREFIX}(\d{{10}})_[0-9a-f]{{12}}$")
 
 #: The maker's lock on its scratch database, a session advisory lock keyed
 #: by the database's name, held on the connection that makes and drops it:
-#: a process that stops lets it go with its connection.
+#: a process that stops lets it go with its connection. That connection
+#: sits idle while the makers run, so it turns the server's idle-session
+#: timeout off for itself (:data:`_NO_IDLE_TIMEOUT`, on servers that have
+#: one): only its process stopping, or its connection broken, lets it go.
 _MAKERS_LOCK = ("SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(%s::pg_catalog.text, "
                 "0::pg_catalog.int8))")
+#: ``idle_session_timeout`` (PostgreSQL 14 on, settable by any login for its
+#: own session) off on the maker's connection; nothing on an older server.
+_NO_IDLE_TIMEOUT = ("SELECT pg_catalog.set_config('idle_session_timeout', '0', false) "
+                    "WHERE pg_catalog.current_setting('server_version_num')::pg_catalog.int4 "
+                    "OPERATOR(pg_catalog.>=) 140000")
+#: A scratch database no lock holds is still kept this long after it was
+#: made (its name's time): an older Kazma takes no lock, and between its
+#: CREATE DATABASE and its makers' first connection nothing shows it is in
+#: use. It also bounds a maker whose connection broke while its makers ran
+#: (the lock lost with it): its database is not dropped under it before
+#: this, nor while a client is connected to it; a build that outlives both
+#: may have it dropped, which fails that build as its finding (never "the
+#: same"), made again at the next look.
+UNHELD_MIN_AGE_S = 600
 #: Kazma's login's scratch databases whose maker is gone: no session holds
 #: the maker's lock (a bigint key is shown with its high half in classid,
 #: its low half in objid, objsubid 1; on any database of the server) and no
-#: client is connected to it (one an older Kazma, which took no lock, is
-#: still making).
+#: session at all is connected to it (``pid``: a login that may not read
+#: other roles' sessions still sees their pid). Their age is read from the
+#: name (:data:`UNHELD_MIN_AGE_S`).
 _LEFTOVERS_SQL = (
     "SELECT d.datname::pg_catalog.text FROM pg_catalog.pg_database d "
     "WHERE pg_catalog.pg_get_userbyid(d.datdba) OPERATOR(pg_catalog.=) CURRENT_USER "
@@ -104,7 +124,7 @@ _LEFTOVERS_SQL = (
     "AND ((l.classid::pg_catalog.int8 OPERATOR(pg_catalog.<<) 32) OPERATOR(pg_catalog.|) l.objid::pg_catalog.int8) "
     "OPERATOR(pg_catalog.=) pg_catalog.hashtextextended(d.datname::pg_catalog.text, 0::pg_catalog.int8)) "
     "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE a.datid OPERATOR(pg_catalog.=) d.oid "
-    "AND a.backend_type OPERATOR(pg_catalog.=) 'client backend') ORDER BY 1")
+    "AND a.pid IS NOT NULL) ORDER BY 1")
 
 
 #: The template a superuser makes once on a server whose Kazma uses
@@ -184,18 +204,22 @@ def _named_database(url: str) -> str:
     return str(conninfo_to_dict(url).get("dbname") or "")
 
 
-def _drop_leftovers(conn: Any, own_database: str) -> list[str]:
+def _drop_leftovers(conn: Any, own_database: str, now: float | None = None) -> list[str]:
     """Drop the scratch databases Kazma's login owns that a stopped process
-    left -- no session holds their maker's lock and no client is connected
-    (:data:`_LEFTOVERS_SQL`) -- whatever their age, and nothing else: one
-    another process is making holds its lock. *conn* is Kazma's login's own,
-    on any database of the server."""
+    left -- no session holds their maker's lock, none is connected to them
+    (:data:`_LEFTOVERS_SQL`), and they were made more than
+    :data:`UNHELD_MIN_AGE_S` ago (an older Kazma's, which takes no lock,
+    may be between its CREATE and its first connection) -- and nothing
+    else: one another process is making holds its lock. *conn* is Kazma's
+    login's own, on any database of the server."""
     import psycopg
     from psycopg import sql
 
+    at = time.time() if now is None else now
     dropped: list[str] = []
     for (name,) in conn.execute(_LEFTOVERS_SQL).fetchall():
-        if not _SCRATCH_NAME.match(str(name)):
+        found = _SCRATCH_NAME.match(str(name))
+        if not found or int(found.group(1)) > at - UNHELD_MIN_AGE_S:
             continue
         try:
             _assert_scratch(str(name), own_database)
@@ -214,7 +238,8 @@ def drop_leftovers(url: str) -> list[str]:
     """The scratch databases a stopped process left on the server of *url*,
     dropped now (:func:`_drop_leftovers`), as Kazma's login: a start that
     arms the lock asks first, so a crash's leftover lasts until the next
-    start, not a day. Raises what the driver raises. Blocking."""
+    start (and at least :data:`UNHELD_MIN_AGE_S`), not a day. Raises what
+    the driver raises. Blocking."""
     from kazma_core.db.row_security import _owner_connect
 
     with _owner_connect(url, autocommit=True) as conn:
@@ -323,7 +348,8 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     :func:`_template_for`; what it was given read first), and its address
     with the search path pinned (:data:`MAKERS_PATH`, after the address's
     own options); dropped after the block (``WITH (FORCE)``), whatever
-    happened. The connection that makes it holds its maker's lock
+    happened. The connection that makes it turns its idle-session timeout
+    off (:data:`_NO_IDLE_TIMEOUT`), holds its maker's lock
     (:data:`_MAKERS_LOCK`) until it is dropped, and first drops what a
     stopped process left (:func:`_drop_leftovers`). A login that may not
     create a database is :class:`CreateDatabaseRefused`. Raises what the
@@ -340,6 +366,7 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     refused = CreateDatabaseRefused("Kazma's login may not create a database (it has no CREATEDB): the reference "
                                     "has nowhere to be made")
     with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as maker:
+        maker.execute(_NO_IDLE_TIMEOUT)  # it sits idle, holding the lock, while the makers run
         maker.execute(_MAKERS_LOCK, (name,))
         _drop_leftovers(maker, own)
         superuser, may_create = _login(maker)

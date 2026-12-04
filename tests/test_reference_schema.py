@@ -114,12 +114,15 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
     database whatever the login's own settings say (the address's own
     options stay, the path after them, so it wins), and the database is
     dropped even when making fails, on the connection that made it. That
-    connection takes the maker's lock on the name first and holds it to the
-    end, and first drops what the server says a stopped process left -- any
-    scratch database no session holds the lock of and no client is
-    connected to, whatever its age (the merge review's Low: a crash's
-    leftover lasted a day) -- and nothing else. Controls: the address before
-    the pin, and the names that are not a scratch database's."""
+    connection turns its idle-session timeout off, takes the maker's lock on
+    the name and holds it to the end, and first drops what the server says
+    a stopped process left -- a scratch database no session holds the lock
+    of and no session at all uses (by ``pid``: a login sees every role's),
+    made over ten minutes ago (the merge review's Low: a crash's leftover
+    lasted a day; its review: an older Kazma takes no lock, and one it has
+    just made is not in use yet) -- and nothing else. Controls: the address
+    before the pin, a minute-old database no lock holds, and the names that
+    are not a scratch database's."""
     import time
 
     psycopg = pytest.importorskip("psycopg")
@@ -129,9 +132,10 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
 
     now = time.time()
     old = f"kazma_reference_{int(now - 2 * 86400):010d}_0123456789ab"
-    crashed = f"kazma_reference_{int(now - 60):010d}_0123456789ab"  # a minute ago: its process is gone
-    server = _Server([(old,), (crashed,), ("kazma",), (f"kazma_reference_{int(now - 2 * 86400):010d}",),
-                      ("kazma_restore_x",)])
+    crashed = f"kazma_reference_{int(now - 11 * 60):010d}_0123456789ab"  # its process is gone
+    just_made = f"kazma_reference_{int(now - 60):010d}_0123456789ab"  # an older Kazma's, not used yet
+    server = _Server([(old,), (crashed,), (just_made,), ("kazma",),
+                      (f"kazma_reference_{int(now - 2 * 86400):010d}",), ("kazma_restore_x",)])
     monkeypatch.setattr(psycopg, "connect", server.connect)
     url = "postgresql://kazma_app@127.0.0.1:5432/kazma?options=-c%20statement_timeout%3D5000"
     try:
@@ -151,8 +155,10 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
     assert options == "-c statement_timeout=5000 -c search_path=public,pg_temp"
     assert options.endswith(f"-c search_path={reference_schema.MAKERS_PATH}")
     assert "search_path" not in str(conninfo_to_dict(url).get("options")), "the control: the address names no path"
-    assert said[0] == reference_schema._MAKERS_LOCK, "the maker's lock before anything else"
-    assert "pg_locks" in said[1] and "pg_stat_activity" in said[1], "what no one holds, read from the server"
+    assert said[:2] == [reference_schema._NO_IDLE_TIMEOUT, reference_schema._MAKERS_LOCK], \
+        "no idle timeout, then the maker's lock, before anything else"
+    assert "pg_locks" in said[2] and "pg_stat_activity" in said[2], "what no one holds, read from the server"
+    assert "a.pid IS NOT NULL" in said[2] and "backend_type" not in said[2], "any session, of any role"
     assert f'CREATE DATABASE "{made}" TEMPLATE template0' in said
     assert said.index(drops[1]) < said.index(f'CREATE DATABASE "{made}" TEMPLATE template0')
     assert reference_schema._SCRATCH_NAME.match(made)
@@ -177,7 +183,7 @@ def test_a_login_that_may_not_create_a_database_is_said_as_that(monkeypatch) -> 
         with reference_schema.scratch_database(url):
             pass
     assert not [line for line in server.said if line.startswith("CREATE DATABASE")], server.said
-    assert server.said[0] == reference_schema._MAKERS_LOCK, "the leftovers are still dropped: no CREATEDB needed"
+    assert any("pg_locks" in line for line in server.said), "the leftovers are still dropped: no CREATEDB needed"
 
     def refused(*_a, **_k):
         raise reference_schema.CreateDatabaseRefused("no CREATEDB")

@@ -422,12 +422,19 @@ an install with one account behaves as before.
     place by `apply(mark=False)`, read, dropped -- once a process, kept for
     its looks. Its maker's connection holds a session advisory lock named by
     it (`reference_schema._MAKERS_LOCK`) from before it is made until it is
-    dropped; one no session holds the lock of and no client is connected to
-    (`_LEFTOVERS_SQL`, `pg_locks` on any database of the server) is a stopped
+    dropped, with its idle-session timeout off (`_NO_IDLE_TIMEOUT`: it sits
+    idle while the makers run); one no session holds the lock of, no session
+    is connected to (`_LEFTOVERS_SQL`: `pg_locks` on any database of the
+    server; `pg_stat_activity` by `pid`, which a login sees for every role)
+    and made over `UNHELD_MIN_AGE_S` (10 minutes) ago is a stopped
     process's, and the next maker drops it, as does a start on its way to
     arming (`second_lock._drop_leftover_references` ->
-    `reference_schema.drop_leftovers`), whatever its age -- until
-    2026-12-04 a crash's lasted a day (merge review Low). No other database
+    `reference_schema.drop_leftovers`) -- until 2026-12-04 a crash's lasted
+    a day (merge review Low). The age is for an older Kazma, which takes no
+    lock, between its CREATE and its first connection; it also bounds a
+    maker whose connection broke mid-build: kept while used and for 10
+    minutes, and a build that outlives both fails as its finding, made
+    again at the next look (review of b815b9971). No other database
     is touched. A login that may not create a database is read from the
     catalog first (`CreateDatabaseRefused`, no CREATE sent). It
     is asked for by name (`check(reference=True)`): only the arming proof,

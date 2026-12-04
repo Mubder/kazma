@@ -1420,13 +1420,17 @@ def test_a_login_without_createdb_is_said_as_that_on_the_page(rs: Any, arming: d
     _clean_again(arming)
 
 
-def _scratch_named(db: dict[str, str], *, negative: bool) -> str:
-    """A scratch database's name, made now, whose lock key is negative (or
-    not): the lock's key is read back from two 32-bit halves."""
+#: Made eleven minutes ago: past ``reference_schema.UNHELD_MIN_AGE_S``.
+_ELEVEN_MINUTES = 11 * 60
+
+
+def _scratch_named(db: dict[str, str], *, negative: bool, ago: float = 0.0) -> str:
+    """A scratch database's name, made *ago* seconds back, whose lock key is
+    negative (or not): the lock's key is read back from two 32-bit halves."""
     from kazma_core.db import reference_schema
 
     for _ in range(200):
-        name = reference_schema._scratch_name(time.time())
+        name = reference_schema._scratch_name(time.time() - ago)
         if _sql(db["base"], "SELECT pg_catalog.hashtextextended(%s, 0) < 0", (name,))[0][0] == negative:
             return name
     raise AssertionError("no name with that sign in 200 draws")
@@ -1437,18 +1441,25 @@ def test_a_scratch_database_a_crash_left_is_dropped_at_the_next_start(rs: Any, a
     """The merge review's Low: a process that stopped while it made its
     reference left the scratch database for a day (only one older than a
     day was dropped, since a newer one could be another process's). Now its
-    maker holds a lock named by it until it is dropped: one no one holds is
-    a stopped process's, dropped at the next start whatever its age; one
-    another process holds, or one a client is connected to, is kept.
-    Control: the crash's database is there before the start, and the held
-    ones are dropped once let go."""
+    maker holds a lock named by it until it is dropped: one no one holds,
+    no session uses and made over ten minutes ago is a stopped process's,
+    dropped at the next start; one another process holds, or one any
+    session is connected to (here another role's, whose details a login
+    that is not a superuser does not see), is kept, whatever its age; and
+    one no lock holds made a minute ago (an older Kazma's, which takes no
+    lock, between its CREATE and its first connection) is kept until it is
+    ten minutes old (the review of b815b9971). Controls: the crash's
+    database is there before the start, and the held and used ones are
+    dropped once let go."""
     from kazma_core.db import reference_schema
 
     lock, app = arming["lock"], arming["app"]
-    crashed = reference_schema._scratch_name(time.time())
-    held = [_scratch_named(db, negative=True), _scratch_named(db, negative=False)]
-    connected = reference_schema._scratch_name(time.time())
-    for name in [crashed, *held, connected]:
+    crashed = reference_schema._scratch_name(time.time() - _ELEVEN_MINUTES)
+    held = [_scratch_named(db, negative=True, ago=_ELEVEN_MINUTES),
+            _scratch_named(db, negative=False, ago=_ELEVEN_MINUTES)]
+    connected = reference_schema._scratch_name(time.time() - _ELEVEN_MINUTES)
+    just_made = reference_schema._scratch_name(time.time() - 60)
+    for name in [crashed, *held, connected, just_made]:
         _sql(app, f'CREATE DATABASE "{name}" TEMPLATE template0')
     makers = []
     try:
@@ -1456,12 +1467,13 @@ def test_a_scratch_database_a_crash_left_is_dropped_at_the_next_start(rs: Any, a
             maker = psycopg.connect(rs._owner_conninfo(app), autocommit=True)
             maker.execute(reference_schema._MAKERS_LOCK, (name,))
             makers.append(maker)
-        makers.append(psycopg.connect(_with(db["base"], user="kazma_app", password=db["password"], db=connected)))
+        makers.append(psycopg.connect(_with(db["base"], db=connected)))  # the superuser: another role
         assert _sql(app, "SELECT 1 FROM pg_database WHERE datname = %s", (crashed,)), "the control: left"
         assert lock.arm_at_start(app).armed
         left = {r[0] for r in _sql(app, "SELECT datname FROM pg_database WHERE datname LIKE 'kazma_reference_%%'")}
         assert crashed not in left, "a crash's leftover is dropped at the next start, not a day later"
-        assert set(held) | {connected} <= left, "another process's, held or connected, is kept"
+        assert set(held) | {connected} <= left, "another process's, held or in use, is kept"
+        assert just_made in left, "an older Kazma's, made a minute ago and not used yet, is kept"
     finally:
         pids = [maker.info.backend_pid for maker in makers]
         for maker in makers:
@@ -1471,7 +1483,40 @@ def test_a_scratch_database_a_crash_left_is_dropped_at_the_next_start(rs: Any, a
             break
         time.sleep(0.05)
     assert sorted(reference_schema.drop_leftovers(app)) == sorted([*held, connected]), "let go: dropped"
+    assert reference_schema.drop_leftovers(app) == [] and _sql(
+        app, "SELECT 1 FROM pg_database WHERE datname = %s", (just_made,)), "still under ten minutes"
+    _sql(app, f'DROP DATABASE "{just_made}"')
     _clean_again(arming)
+
+
+def test_the_makers_lock_outlives_an_idle_session_timeout(rs: Any, db: dict[str, str]) -> None:
+    """The review of b815b9971: the maker's connection sits idle, holding
+    the lock, while the makers run; a server or a login with
+    ``idle_session_timeout`` ended it, the lock went with it, and another
+    process could drop the database in use. The maker's connection turns
+    that timeout off for itself. Here the login's own timeout is 1 s and
+    the block idles 3 s: the lock is still held and the database dropped
+    on the maker's own connection. Control: a plain connection of the same
+    login is ended by the timeout."""
+    from kazma_core.db import reference_schema
+
+    app = db["app"]
+    _sql(db["su"], "ALTER ROLE kazma_app SET idle_session_timeout = '1s'")
+    try:
+        plain = psycopg.connect(rs._owner_conninfo(app), autocommit=True)
+        with reference_schema.scratch_database(app) as scratch:
+            name = psycopg.conninfo.conninfo_to_dict(scratch)["dbname"]
+            time.sleep(3)
+            held = _sql(db["base"], "SELECT count(*) FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted "
+                                    "AND l.objsubid = 1 AND ((l.classid::int8 << 32) | l.objid::int8) = "
+                                    "hashtextextended(%s, 0)", (name,))[0][0]
+            assert held == 1, "the maker's lock outlived the idle timeout"
+        with pytest.raises(psycopg.OperationalError):
+            plain.execute("SELECT 1")  # the control: the timeout is real
+        plain.close()
+        assert not _sql(db["base"], "SELECT 1 FROM pg_database WHERE datname = %s", (name,)), "dropped after"
+    finally:
+        _sql(db["su"], "ALTER ROLE kazma_app RESET idle_session_timeout")
 
 
 def test_doctor_says_the_running_kazma_armed_it(rs: Any, arming: dict[str, Any]) -> None:

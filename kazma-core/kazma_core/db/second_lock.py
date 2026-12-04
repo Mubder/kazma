@@ -547,7 +547,8 @@ def arm_at_start(url: str | None = None) -> Arming:
 def _drop_leftover_references(url: str) -> None:
     """A start that arms first drops the scratch databases a stopped Kazma
     left while making its reference (``reference_schema.drop_leftovers``):
-    a crash's leftover lasts until this start, not a day (the merge review's
+    a crash's leftover lasts until this start once ten minutes old
+    (``reference_schema.UNHELD_MIN_AGE_S``), not a day (the merge review's
     Low). Only on the way to arming -- a start that does not arm reads
     nothing -- and never raising: one that cannot be dropped is said, and
     the next reference made drops it."""

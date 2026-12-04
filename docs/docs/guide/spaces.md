@@ -427,7 +427,7 @@ While it is armed:
   no `kazma_vector_template` made by the superuser), People and the
   Dashboard say which, and what fixes it. The scratch database is dropped
   when the comparison is done; one left by a Kazma that stopped while it
-  was making it is dropped at the next start.
+  was making it is dropped at the next start, once it is ten minutes old.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
 

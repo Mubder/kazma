@@ -25,10 +25,12 @@
   pieces and takes away what opens a space's rows. Anything else stays
   until it is fixed by hand, and the page now says so. It used to say
   "Kazma puts it back by itself".
-- **A scratch database that a crash left is dropped at the next start.**
-  Before, it stayed for a day. The process that makes the database now
-  holds a lock named after it, so one that no process holds belongs to a
-  Kazma that stopped.
+- **A scratch database that a crash left is dropped at the next start**,
+  once it is ten minutes old. Before, it stayed for a day. The process that
+  makes the database now holds a lock named after it, so one that no
+  process holds and no session uses belongs to a Kazma that stopped. The
+  ten minutes cover an older Kazma, which takes no lock, while it starts
+  using a database it has just made.
 
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
 
