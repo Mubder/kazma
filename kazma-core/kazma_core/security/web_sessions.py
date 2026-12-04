@@ -323,9 +323,11 @@ def keep_last_seen_at_stop() -> int:
     idle all day. Every newer use is kept here (no step). Blocking (the
     settings store): the stop calls it off the loop, bounded. A failure is
     logged and the stop goes on: no sign-in is affected."""
+    from kazma_core.db.pg_helpers import store_errors
+
     try:
         return _keep_last_seen(step_s=0.0)
-    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError):
+    except (*store_errors(), KeyError, AttributeError):
         logger.warning("[web_sessions] could not keep when each session was last used at the stop", exc_info=True)
         return 0
 

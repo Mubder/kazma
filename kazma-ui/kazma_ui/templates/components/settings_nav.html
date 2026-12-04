@@ -63,7 +63,7 @@
   {%- for s in sections %}
   <div class="settings-area" data-area="{{ s.area }}">
     <span class="settings-area-label" id="{{ s.label_id }}">{{ t(s.label) }}</span>
-    <div class="settings-area-tabs" role="tablist" :aria-orientation="navOrientation" aria-labelledby="{{ s.label_id }}">
+    <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" :aria-orientation="navOrientation" aria-labelledby="{{ s.label_id }}">
       {%- for id in s.tabs %}
       {{ tab_button(id) }}
       {%- endfor %}
@@ -76,7 +76,7 @@
     {%- for g in install_groups %}
     <div class="settings-section" data-section="{{ g.id }}">
       <span class="settings-section-label" id="settings-section-{{ g.id }}">{{ t(g.label) }}</span>
-      <div class="settings-area-tabs" role="tablist" :aria-orientation="navOrientation" aria-labelledby="settings-section-{{ g.id }}">
+      <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" :aria-orientation="navOrientation" aria-labelledby="settings-section-{{ g.id }}">
         {%- for id in g.tabs %}
         {{ tab_button(id) }}
         {%- endfor %}

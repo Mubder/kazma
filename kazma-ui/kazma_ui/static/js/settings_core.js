@@ -25,15 +25,20 @@
         tabsOff: [],
         // How the section list's tab groups are laid out, for their
         // aria-orientation: a column beside the page, rows of pills above it
-        // under 1360px (kazma.css's (max-width: 1359px)). The groups said
-        // "vertical" in both (4 Dec review).
+        // under kazma.css's --settings-nav-rows-max (the width its media
+        // query uses; one place, tests/test_settings_nav_breakpoint.py). The
+        // groups said "vertical" in both (4 Dec review). The template says
+        // "vertical" until this runs.
         navOrientation: 'vertical',
         _navLayoutOff: null,
 
         _watchNavLayout() {
             const self = this;
             if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-            const mq = window.matchMedia('(max-width: 1359px)');
+            const rowsMax = getComputedStyle(document.documentElement)
+                .getPropertyValue('--settings-nav-rows-max').trim();
+            if (!rowsMax) return; // no stylesheet: the template's "vertical" stays
+            const mq = window.matchMedia('(max-width: ' + rowsMax + ')');
             const set = function () { self.navOrientation = mq.matches ? 'horizontal' : 'vertical'; };
             set();
             if (typeof mq.addEventListener === 'function') {

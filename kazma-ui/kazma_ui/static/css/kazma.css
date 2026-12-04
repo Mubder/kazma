@@ -2311,7 +2311,11 @@ tbody tr:last-child td {
 
 /* Narrower than the list and the page side by side with room for the
    page's own tables (the Models table turns to cards below a 760px panel):
-   the same groups as rows of pills above the content. */
+   the same groups as rows of pills above the content. The width is named
+   once more as --settings-nav-rows-max, which settings_core.js reads for the
+   lists' aria-orientation (a media query cannot read a custom property);
+   tests/test_settings_nav_breakpoint.py keeps the two equal. */
+:root { --settings-nav-rows-max: 1359px; }
 @media (max-width: 1359px) {
   .settings-shell { display: block; }
   .settings-shell > .col-resizer { display: none; }

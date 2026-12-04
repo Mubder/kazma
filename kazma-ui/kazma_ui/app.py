@@ -3091,24 +3091,39 @@ class KazmaAppBuilder:
 
         self._mark_stop("the chat sessions")
         # 7) The database doors' report (Spaces S4-01 step 1): what was
-        # counted since the last 15-minute flush is added to it.
+        # counted since the last 15-minute flush is added to it. Steps 7 and
+        # 8 catch every error a store can raise (pg_helpers.store_errors:
+        # SQLite, Postgres -- an outage or not --, files, a missing pool) and
+        # a bad value: the gateway, the bus and the alert loop's release
+        # after them must still run (4 Dec review).
+        from kazma_core.db.pg_helpers import store_errors
+
+        _save_errors = (*store_errors(), KeyError, AttributeError)
         try:
             from kazma_core.db import space_doors
 
             await asyncio.to_thread(space_doors.flush)
-        except (OSError, ValueError, RuntimeError, TypeError, KeyError):  # a stop goes on
+        except _save_errors:  # a stop goes on
             logger.warning("[space-doors] the door report could not be kept at the stop", exc_info=True)
         self._mark_stop("the database doors' report")
         # 8) When each signed-in session was last used: the sweep keeps it
         # only every six hours, so without this a reload put Settings -> My
-        # account's list back by up to six hours. Off the loop, bounded.
+        # account's list back by up to six hours. Off the loop, bounded:
+        # ``asyncio.wait`` on a task, never ``wait_for`` (the documents step says why).
         try:
             from kazma_core.security.web_sessions import keep_last_seen_at_stop
             from kazma_core.shutdown import step_bound
 
-            await asyncio.wait_for(asyncio.to_thread(keep_last_seen_at_stop), timeout=step_bound(5.0))
-        except TimeoutError:  # a stop goes on; the sweep keeps it next time
-            logger.warning("[web_sessions] keeping when each session was last used ran past its stop bound")
+            _seen_t = asyncio.ensure_future(asyncio.to_thread(keep_last_seen_at_stop))
+            _, _seen_pending = await asyncio.wait([_seen_t], timeout=step_bound(5.0))
+            if _seen_pending:
+                logger.warning("[web_sessions] keeping when each session was last used ran past its "
+                               "stop bound; the sweep keeps it next time")
+            elif _seen_t.exception() is not None:
+                raise _seen_t.exception()
+        except _save_errors:  # a stop goes on; the sweep keeps it next time
+            logger.warning("[web_sessions] could not keep when each session was last used at the stop",
+                           exc_info=True)
         self._mark_stop("the sessions' last use")
         # (VectorMemory close removed with the V1 stack.)
 
