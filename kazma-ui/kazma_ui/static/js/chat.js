@@ -4481,7 +4481,7 @@
     // Medium).
     _hitlForgetApprove(card, false);
     var iid = _hitlInterruptIdOf(data);
-    var say = function (cls, key, fallback) {
+    var addNote = function (cls, key, fallback) {
       if (card.querySelector('.' + cls)) return;
       // Under the forget's note, or with the card's notes when none was
       // drawn (the recheck's Low: a failed lookup showed no reason).
@@ -4494,12 +4494,12 @@
       host.appendChild(p);
     };
     var unread = function () {
-      say('hitl-forget-unread', 'hitl_note_forget_unread',
+      addNote('hitl-forget-unread', 'hitl_note_forget_unread',
         "The forms' examples could not be read, so this card cannot be approved here: " +
         'deny it, or open this chat again.');
     };
     var notesUnread = function () {
-      say('hitl-notes-unread', 'hitl_note_refs_unread',
+      addNote('hitl-notes-unread', 'hitl_note_refs_unread',
         "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.");
     };
     fetch('/api/pending-approvals', { credentials: 'same-origin' })
@@ -8720,14 +8720,14 @@
     // Announce the coarse phase, not every token or timer tick (plan §11).
     var live = el.querySelector('.turn-header-live');
     if (live) {
-      var say = ti(label[0], label[1]);
+      var phrase = ti(label[0], label[1]);
       if (model.awaiting) {
-        say = tiFmt('awaiting_decisions', '{n} awaiting your decision',
+        phrase = tiFmt('awaiting_decisions', '{n} awaiting your decision',
           { n: model.awaiting });
       }
-      if (live.getAttribute('data-said') !== say) {
-        live.setAttribute('data-said', say);
-        live.textContent = say;
+      if (live.getAttribute('data-said') !== phrase) {
+        live.setAttribute('data-said', phrase);
+        live.textContent = phrase;
       }
     }
   }
