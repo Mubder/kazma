@@ -120,7 +120,11 @@ has a gate that fails on the old code.
   (`kazma_gateway/outbound_flags.py`, FA-128). Logging writes on a writer
   thread behind one `QueueHandler`; the turn id is read on the caller's side
   and exceptions are rendered there (`logging_config._write_behind_a_queue`,
-  `drain_logs`, FA-135). Telegram is split and cut by its own UTF-16 count, a
+  `drain_logs`, FA-135). The console handler is `StdStreamHandler`: it
+  writes to `sys.stdout` as it is at each record, never the stream there at
+  setup (a test's capture, closed when the test ends, printed "--- Logging
+  error ---" into later tests, 2026-12-04); every `logging.basicConfig` passes
+  `handlers=[StdStreamHandler(...)]` (`tests/test_console_follows_stdout.py`). Telegram is split and cut by its own UTF-16 count, a
   "too long" answer splits again, and a reply that did not fully arrive is
   said in the chat (`telegram_send._telegram_units`, FA-140). Kazma's own share of the first
   token is benchmarked (FA-277). Gates:

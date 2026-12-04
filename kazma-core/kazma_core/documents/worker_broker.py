@@ -1233,7 +1233,8 @@ def _tcp_listen_refused(listen: str) -> OSError | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    from kazma_core.logging_config import StdStreamHandler
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=[StdStreamHandler("stderr")])
     args = _parse_args(argv)
     refused = _tcp_listen_refused(args.listen)
     if refused is not None:

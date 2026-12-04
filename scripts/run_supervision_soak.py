@@ -294,7 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plant", choices=PLANTS, default="")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.ERROR)
+    from kazma_core.logging_config import StdStreamHandler
+    logging.basicConfig(level=logging.ERROR, handlers=[StdStreamHandler("stderr")])
     with tempfile.TemporaryDirectory(prefix="kazma-run-soak-") as tmp:
         report = soak(cycles=args.cycles, runs=args.runs, seed=args.seed, plant=args.plant, workdir=Path(tmp))
     text = json.dumps(report, indent=2)

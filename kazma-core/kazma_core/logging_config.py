@@ -21,8 +21,10 @@ This module wires up a proper two-handler setup:
     older than the window, so the log always holds the last N days with no
     line lost. UTF-8. Retention is configurable via the Settings UI
     (``logging.retention_days`` in ConfigStore) or ``KAZMA_LOG_RETENTION_DAYS``.
-  - **StreamHandler** → stdout at the same level — preserves the "logs in
-    the terminal" behaviour during interactive development.
+  - **StdStreamHandler** → stdout at the same level — preserves the "logs in
+    the terminal" behaviour during interactive development. It writes to
+    ``sys.stdout`` as it is at each record, never the stream that was there
+    when logging was set up (see the class).
 
 The FILE's format is the ``logging.format`` setting (``text`` or ``json``;
 ``KAZMA_LOG_FORMAT=json`` when the setting says nothing): JSON writes each
@@ -90,6 +92,7 @@ from kazma_core.security.url_credentials import mask_urls_in_text
 __all__ = [
     "StructuredJSONFormatter",
     "SafeTimedRotatingFileHandler",
+    "StdStreamHandler",
     "setup_logging",
     "is_debug",
     "LOG_LEVELS",
@@ -153,6 +156,56 @@ class SafeTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             # Advance the schedule past the colliding boundary, else emit()
             # would retry (and warn) on every record.
             self.rolloverAt = self.computeRollover(int(_time.time()))
+
+
+class StdStreamHandler(logging.StreamHandler):
+    """A console handler that writes to the process's ``sys.stdout`` or
+    ``sys.stderr`` as it is NOW, at each record -- never the stream object
+    that was there when the handler was made (``logging.lastResort`` works
+    the same way).
+
+    A ``logging.StreamHandler`` (``ext://sys.stdout`` in a dictConfig, or a
+    ``basicConfig``) keeps the stream it was given. Under a test that stream
+    is the test's own capture, closed when that test ends: the first test in
+    a pytest process to set logging up left the console handler writing to a
+    closed file, and every later record printed "--- Logging error ---" and a
+    traceback from the log writer thread into whichever test was capturing
+    stderr (CI, 8b4da8030, 2026-12-04: test_receipt's "no Traceback"). The
+    same holds for any host that swaps or closes stdout after logging starts.
+
+    A closed console is gone: its record is skipped, not reported, because
+    the file handler beside it has the record and a report per record would
+    go to that same closed console's neighbour. Gate:
+    tests/test_console_follows_stdout.py (every console handler in Kazma's
+    code and scripts is this one).
+    """
+
+    def __init__(self, which: str = "stdout", level: int | str = logging.NOTSET) -> None:
+        if which not in ("stdout", "stderr"):
+            raise ValueError(f"which must be 'stdout' or 'stderr', not {which!r}")
+        logging.Handler.__init__(self, level)
+        self._which = which
+
+    @property
+    def stream(self):  # type: ignore[override]
+        """The process's stream of that name, read now."""
+        return getattr(sys, self._which, None)
+
+    @stream.setter
+    def stream(self, _value: Any) -> None:
+        """Ignored: the stream is always the process's own (``setStream``)."""
+
+    def _open(self) -> bool:
+        stream = self.stream
+        return stream is not None and not getattr(stream, "closed", False)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._open():
+            super().emit(record)
+
+    def flush(self) -> None:
+        if self._open():
+            super().flush()
 
 
 class StructuredJSONFormatter(logging.Formatter):
@@ -421,8 +474,10 @@ def setup_logging(level: str | None = None) -> str:
                 "utc": False,
             },
             "console": {
-                "class": "logging.StreamHandler",
-                "stream": "ext://sys.stdout",
+                # The process's stdout at each record, never the one there
+                # now (a test's capture, closed when it ends).
+                "()": "kazma_core.logging_config.StdStreamHandler",
+                "which": "stdout",
                 "formatter": console_formatter,
                 "level": effective,
             },
@@ -444,7 +499,7 @@ def setup_logging(level: str | None = None) -> str:
     except Exception:
         # Last-resort fallback: basic config so we at least get stderr --
         # its records one line each, like the queue handler's.
-        logging.basicConfig(level=effective)
+        logging.basicConfig(level=effective, handlers=[StdStreamHandler("stderr")])
         for handler in logging.getLogger().handlers:
             if not any(isinstance(f, _OneLineFilter) for f in handler.filters):
                 handler.addFilter(_OneLineFilter())

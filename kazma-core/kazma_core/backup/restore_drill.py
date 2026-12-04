@@ -1116,7 +1116,8 @@ def main(argv: list[str] | None = None) -> int:
                          "drop it")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from kazma_core.logging_config import StdStreamHandler
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[StdStreamHandler("stderr")])
     # The deep drill otherwise only runs on its weekly cadence, so switching
     # the restore rehearsal on had no way to be seen working until then.
     res = run_deep_drill() if args.deep else run_drill(args.backup)
