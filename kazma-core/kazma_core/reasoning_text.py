@@ -39,9 +39,17 @@ is the same with or without it (``tests/test_thinking_text_capture.py``).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
-__all__ = ["REASONING_PARTS", "ThinkFilter", "split_reasoning", "text_of_parts", "thinking_of_parts"]
+__all__ = [
+    "REASONING_PARTS",
+    "ThinkFilter",
+    "split_reasoning",
+    "text_of_parts",
+    "thinking_of_parts",
+    "thinking_text",
+]
 
 _OPEN = ("<think>", "<thinking>")
 _CLOSE = ("</think>", "</thinking>")
@@ -85,6 +93,27 @@ def thinking_of_parts(content: Any) -> str:
         body = part.get("thinking") or part.get("text") or part.get("reasoning") or part.get("content") or ""
         out.append(text_of_parts(body) if isinstance(body, list) else str(body))
     return "".join(out)
+
+
+def _kept_hidden(hidden: str, answer: str) -> str:
+    """What :func:`split_reasoning` took out of *answer* that is thinking:
+    "" when it is the answer said twice around a stray closing tag (Qwen,
+    2026-11-22), which is no thinking at all."""
+    hidden = hidden.strip() if isinstance(hidden, str) else ""
+    return "" if not hidden or _same_text(hidden, answer) else hidden
+
+
+def thinking_text(own: Iterable[str], hidden: str, answer: str) -> str:
+    """A whole answer's thinking text: its own thinking (a reasoning field,
+    thinking blocks or parts), then what was taken out of its text -- unless
+    that was the answer said twice. One paragraph apart. Every client's
+    ``_parse_response`` builds ``LLMResponse.thinking`` here, and the
+    streamed filter keeps the same rule (:meth:`ThinkFilter.finish`)."""
+    texts = [str(t).strip() for t in own if t and str(t).strip()]
+    kept = _kept_hidden(hidden, answer)
+    if kept:
+        texts.append(kept)
+    return "\n\n".join(texts)
 
 
 def _starts_with(text: str, tags: tuple[str, ...]) -> str:
@@ -323,10 +352,11 @@ class ThinkFilter:
         before = "".join(self._shown)
         if self._state in ("start", "inline", "doubt"):
             answer, reasoning = split_reasoning(before + held, cut=cut)
-            if reasoning and not _same_text(reasoning, answer):
+            kept = _kept_hidden(reasoning, answer)
+            if kept:
                 # (The answer said twice around a stray tag is not thinking.)
                 self._block_open = True
-                self._think(reasoning)
+                self._think(kept)
             if reasoning or answer != before + held:
                 # The final response says what the answer is; in doubt, what
                 # streamed before the tag was thinking (or the answer twice).

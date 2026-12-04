@@ -72,6 +72,9 @@ OPENAI_STREAMS: dict[str, list[dict[str, Any]]] = {
         {"content": "الاجتماع يوم الخميس"},
     ],
     "no thinking": list(WORDS),
+    # The review of 50c37272d (M1): the answer twice around a stray tag, and
+    # no reasoning field. It is no thinking at all, streamed or not.
+    "answer twice, no reasoning field": [*WORDS, {"content": "</think>"}, {"content": "\n\n"}, *WORDS],
 }
 
 #: The thinking text each stream must give.
@@ -84,6 +87,7 @@ THINKING = {
     "qwen stray closing tag": "The user asks when.",
     "arabic think block": "أبحث عن الموعد.",
     "no thinking": "",
+    "answer twice, no reasoning field": "",
 }
 
 _TRAIL = " ".join(ANSWER.split()) + " "
@@ -99,6 +103,7 @@ BEFORE: dict[str, tuple[str, str]] = {
     "qwen stray closing tag": (_TRAIL, _TRAIL),
     "arabic think block": ("الاجتماع يوم الخميس", "الاجتماع يوم الخميس"),
     "no thinking": (_TRAIL, _TRAIL),
+    "answer twice, no reasoning field": (_TRAIL, _TRAIL),
     "anthropic thinking blocks": ("The meeting is on Thursday.", "The meeting is on Thursday."),
     "bedrock reasoning content": ("The meeting is on Thursday.", "The meeting is on Thursday."),
 }
@@ -245,6 +250,8 @@ def test_every_recorded_shape_has_its_answer_recorded():
     ({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "hm"}]},
                   {"type": "text", "text": ANSWER}]}, "hm"),
     ({"content": ANSWER}, ""),
+    # The answer twice around a stray tag is no thinking (M1).
+    ({"content": ANSWER + "</think>\n\n" + ANSWER}, ""),
 ])
 async def test_a_blocking_answer_carries_its_thinking_apart(message, thought):
     from kazma_core.llm_provider import LLMConfig, LLMProvider
@@ -288,6 +295,7 @@ def test_anthropic_and_bedrock_blocking_answers_carry_their_thinking():
 async def _through_invoke(name: str, *, wants: bool) -> tuple[list[str], list[str], str]:
     from kazma_core.llm_stream import invoke_llm_chat, register_delta_queue, unregister_delta_queue
 
+    _THOUGHTS.pop("th-think", None)
     queue: asyncio.Queue = asyncio.Queue()
     register_delta_queue("th-think", queue, thinking=wants)
     try:
@@ -316,6 +324,7 @@ def _drain(queue: asyncio.Queue) -> list[dict[str, Any]]:
 def _thread():
     from kazma_core.safety.hitl import reset_current_thread_id, set_current_thread_id
 
+    _THOUGHTS.pop("th-think", None)
     token = set_current_thread_id("th-think")
     yield
     reset_current_thread_id(token)
@@ -403,9 +412,11 @@ def _frames_of(frames: list[str], event: str) -> list[dict[str, Any]]:
     return out
 
 
-def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning_content"):
+def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning_content",
+          calls: tuple[str, ...] = (), crash: bool = False):
     """One web turn through the real streamer whose model call streams the
-    recorded *name*; ``(frames, stored assistant row)``."""
+    recorded *name* (or each of *calls*, a tool run between two); *crash*:
+    the graph fails after them. ``(frames, stored assistant row)``."""
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
     monkeypatch.setattr("kazma_core.agent.show_thinking.show_thinking", lambda: shown)
     from kazma_core.llm_stream import invoke_llm_chat
@@ -425,7 +436,15 @@ def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning
     ]
 
     async def _segment(*args, **kwargs):
-        response = await invoke_llm_chat(client_for(name), [{"role": "user", "content": "when?"}])
+        from kazma_core.llm_stream import emit_tool_activity
+
+        for i, call in enumerate(calls or (name,)):
+            if i:
+                emit_tool_activity("start", "web_search", call_id=f"c{i}", inputs={"q": "when"})
+                emit_tool_activity("end", "web_search", call_id=f"c{i}", result="Thursday")
+            response = await invoke_llm_chat(client_for(call), [{"role": "user", "content": "when?"}])
+        if crash:
+            raise RuntimeError("the graph failed")
         yield {
             "event": "on_chain_end",
             "data": {"output": {"messages": [{"role": "assistant", "content": response.content}]}},
@@ -484,3 +503,190 @@ def test_a_turn_whose_model_sent_no_thinking_keeps_none(tmp_path, monkeypatch):
     frames, row = _turn(tmp_path, monkeypatch, shown=True, name="no thinking")
     assert _frames_of(frames, "thinking") == []
     assert not [p for p in row.get("parts") or [] if p.get("type") == "thinking"]
+
+
+# ── the review of 50c37272d ─────────────────────────────────────────────
+
+
+async def test_the_answer_twice_is_never_thinking_streamed_or_not(_thread, monkeypatch):
+    """M1: a Qwen-style reply with no reasoning field sending the answer, a
+    stray closing tag and the answer again sends no thinking, streamed or
+    blocking; the parsers share one rule (``reasoning_text.thinking_text``)."""
+    name = "answer twice, no reasoning field"
+    tokens, thoughts, content = await _through_invoke(name, wants=True)
+    assert thoughts == [] and content.strip() == ANSWER
+    monkeypatch.setenv("KAZMA_LLM_STREAM", "0")
+    from kazma_core.llm_stream import invoke_llm_chat, register_delta_queue, unregister_delta_queue
+
+    client = _openai_client("")
+    wired = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={
+        "choices": [{"message": {"role": "assistant", "content": ANSWER + "</think>\n\n" + ANSWER},
+                     "finish_reason": "stop"}], "usage": {}})), base_url="https://api.example.com/v1")
+
+    async def _wired():
+        return wired
+
+    client._get_client = _wired
+    queue: asyncio.Queue = asyncio.Queue()
+    register_delta_queue("th-think", queue, thinking=True)
+    try:
+        answer = await invoke_llm_chat(client, [{"role": "user", "content": "when?"}])
+    finally:
+        unregister_delta_queue("th-think")
+    assert answer.content == ANSWER and answer.thinking == ""
+    assert [e for e in _drain(queue) if e["event"] == "on_chat_model_thinking"] == []
+
+
+def test_the_answer_twice_in_anthropic_and_bedrock_parsers():
+    from kazma_core.anthropic_llm import AnthropicProvider
+    from kazma_core.bedrock_llm import BedrockProvider
+    from kazma_core.llm_provider import LLMConfig
+
+    twice = ANSWER + "</think>" + ANSWER
+    got = AnthropicProvider(LLMConfig(api_key="k", model="claude-x"))._parse_response(
+        {"content": [{"type": "text", "text": twice}], "usage": {}}, "claude-x", 0.0)
+    assert (got.content, got.thinking) == (ANSWER, "")
+    got = BedrockProvider(LLMConfig(model="m"), region="us-east-1")._parse(
+        {"output": {"message": {"content": [{"text": twice}]}}, "stopReason": "end_turn"}, "m", 0.0)
+    assert (got.content, got.thinking) == (ANSWER, "")
+
+
+def test_the_thinking_rule_keeps_real_thinking():
+    """Negative control for M1: thinking that is not the answer is kept."""
+    from kazma_core.reasoning_text import thinking_text
+
+    assert thinking_text(["The user asks when."], "", ANSWER) == "The user asks when."
+    assert thinking_text([], "First I add them.", ANSWER) == "First I add them."
+    assert thinking_text(["a", ""], ANSWER, ANSWER) == "a"
+
+
+def test_two_model_calls_think_in_two_paragraphs(tmp_path, monkeypatch):
+    """M2: a tool between two model calls: their thinking is two paragraphs,
+    on the page and in the stored turn."""
+    frames, row = _turn(tmp_path, monkeypatch, shown=True,
+                        calls=("deepseek reasoning_content", "openrouter reasoning"))
+    sent = "".join(f["content"] for f in _frames_of(frames, "thinking"))
+    want = THINKING["deepseek reasoning_content"] + "\n\n" + THINKING["openrouter reasoning"]
+    assert sent == want, sent
+    from kazma_ui.turn_document import _thinking_of as thinking_of
+
+    assert thinking_of(row.get("parts") or []) == want
+
+
+def test_a_crashed_turn_keeps_its_thinking(tmp_path, monkeypatch):
+    """L5: the graph fails after the model thought; the crash write commits
+    what was queued first, so the turn keeps its thinking."""
+    frames, row = _turn(tmp_path, monkeypatch, shown=True, crash=True)
+    assert _frames_of(frames, "error"), "the turn did not fail"
+    from kazma_ui.turn_document import _thinking_of as thinking_of
+
+    assert thinking_of(row.get("parts") or []) == THINKING["deepseek reasoning_content"]
+
+
+class _Clock:
+    def __init__(self, step: float) -> None:
+        self.now, self.step = 100.0, step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+async def test_thinking_pieces_are_sent_together(_thread, monkeypatch):
+    """M3: a provider's many small thinking chunks go out as a few frames
+    (at most every ``THINKING_FRAME_S``), all the text kept, the last of it
+    before the first answer token."""
+    from kazma_core import llm_stream
+    from kazma_core.llm_stream import StreamDelta, invoke_llm_chat, register_delta_queue, unregister_delta_queue
+
+    monkeypatch.setattr(llm_stream, "_now", _Clock(0.01))
+    pieces = [f"word{i} " for i in range(300)]
+
+    class _Thinks:
+        async def chat_stream(self, *a, **kw):
+            for p in pieces:
+                yield StreamDelta(thinking=p)
+            yield StreamDelta(content=ANSWER)
+            yield StreamDelta(response=type("R", (), {"content": ANSWER, "thinking": ""})())
+
+        async def chat(self, *a, **kw):  # pragma: no cover - not reached
+            raise AssertionError
+
+    queue: asyncio.Queue = asyncio.Queue()
+    register_delta_queue("th-think", queue, thinking=True)
+    try:
+        await invoke_llm_chat(_Thinks(), [{"role": "user", "content": "when?"}])
+    finally:
+        unregister_delta_queue("th-think")
+    events = [e["event"] for e in _drain(queue)]
+    thoughts = _THOUGHTS.pop("th-think", [])
+    assert "".join(thoughts) == "".join(pieces)
+    assert len(thoughts) <= 300 * 0.01 / llm_stream.THINKING_FRAME_S + 3, len(thoughts)
+    assert events.index("on_chat_model_stream") > max(
+        i for i, e in enumerate(events) if e == "on_chat_model_thinking")
+
+
+def test_the_kept_thinking_is_bounded():
+    """M3: what a turn keeps of one stretch's thinking is bounded: its head
+    and its newest tail, the same head as it grows."""
+    from kazma_ui.sse_chat._streaming import THINKING_KEEP_CHARS, _bounded_thinking, _ThinkingText
+
+    text = _ThinkingText("s1")
+    for i in range(5000):
+        text.add(f"step {i}. ")
+    kept = text.text
+    assert len(kept) <= THINKING_KEEP_CHARS + 16
+    assert kept.startswith("step 0. step 1. ") and kept.rstrip().endswith("step 4999.")
+    assert "[…]" in kept
+    assert _bounded_thinking("short") == "short"
+    assert _bounded_thinking(kept + "more") .startswith(kept[: THINKING_KEEP_CHARS // 2])
+
+
+def test_a_key_switch_does_not_send_the_thinking_twice(monkeypatch):
+    """L4: a key refused after the call had thought: the next key's call
+    thinks again, and its thinking is not sent a second time."""
+    from kazma_core.llm_provider import LLMConfig, LLMError, LLMProvider, LLMResponse
+    from kazma_core.llm_stream import StreamDelta
+
+    client = LLMProvider(LLMConfig(base_url="https://api.example.com/v1", api_key="k", model="m"))
+    attempts = []
+
+    async def _once(*a, **kw):
+        attempts.append(1)
+        yield StreamDelta(thinking="The user asks when.")
+        if len(attempts) == 1:
+            raise LLMError("key refused", transient=False)
+        yield StreamDelta(content=ANSWER)
+        yield StreamDelta(response=LLMResponse(content=ANSWER))
+
+    async def _switch(exc):
+        return True
+
+    client._chat_stream_once = _once
+    client._switch_key_after = _switch
+
+    async def _run():
+        return [d async for d in client.chat_stream([{"role": "user", "content": "when?"}])]
+
+    deltas = asyncio.run(_run())
+    assert len(attempts) == 2
+    assert [d.thinking for d in deltas if d.thinking] == ["The user asks when."]
+    assert "".join(d.content for d in deltas) == ANSWER
+
+
+def test_a_dropped_thinking_piece_is_said_once(caplog, _thread):
+    """L5: thinking dropped from a full queue is a WARNING, once per thread."""
+    import logging
+
+    from kazma_core.llm_stream import _emit_thinking_delta, register_delta_queue, unregister_delta_queue
+
+    queue: asyncio.Queue = asyncio.Queue(maxsize=1)
+    register_delta_queue("th-think", queue, thinking=True)
+    try:
+        with caplog.at_level(logging.WARNING, logger="kazma_core.llm_stream"):
+            results = [_emit_thinking_delta("x") for _ in range(4)]
+    finally:
+        unregister_delta_queue("th-think")
+    assert results == [True, False, False, False]
+    said = [r for r in caplog.records if r.name == "kazma_core.llm_stream" and "dropped" in r.getMessage()]
+    assert len(said) == 1 and said[0].levelno == logging.WARNING

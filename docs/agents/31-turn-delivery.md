@@ -187,13 +187,19 @@ Load-bearing rules:
   client yields it as `StreamDelta.thinking` (a blocking answer as
   `LLMResponse.thinking`): the reasoning field, reasoning parts,
   Anthropic's thinking blocks, Bedrock's reasoning content, and what
-  `reasoning_text.ThinkFilter` takes out of the text. `invoke_llm_chat`
-  sends it as `on_chat_model_thinking` only to a consumer that asked
+  `reasoning_text.ThinkFilter` takes out of the text -- never the answer
+  said twice around a stray tag (`reasoning_text.thinking_text`, the one
+  rule of every `_parse_response` and the filter). `invoke_llm_chat`
+  sends it, in pieces gathered for `THINKING_FRAME_S` (a frame per
+  provider chunk filled the 2,000-frame journal), as
+  `on_chat_model_thinking` only to a consumer that asked
   (`register_delta_queue(..., thinking=True)`): the SSE pump, with
   `agent.show_thinking` on (`agent/show_thinking.py`, read once per
   segment). The pump journals it as the `thinking` frame (`content`,
-  `segment`: one per running stretch) and keeps it as the turn's
-  `thinking` part on the answer text's cadence
+  `segment`: one per running stretch; a model call after a tool starts a
+  new paragraph, `_ThinkingText`) and keeps it as the turn's `thinking`
+  part, bounded to `THINKING_KEEP_CHARS` (head and tail), on the answer
+  text's cadence, the crash write included
   (`DurablePresentation.note_thinking`; merge: the longer record of a
   stretch wins, shared fixture `merge/thinking_merge.json`). Both mouths
   paint it (`applyJournalFrame('thinking')`); `turn_view.js` plans its

@@ -213,6 +213,15 @@ def answer_deltas(shown: str = "", thinking: str = "") -> list[StreamDelta]:
 # thread_id → asyncio.Queue that SSE/WS already consume as astream_events.
 _delta_queues: dict[str, asyncio.Queue[Any]] = {}
 
+#: Seconds between two thinking frames of one call: a provider streams its
+#: thinking in a chunk per few characters, and a frame per chunk filled the
+#: thread's 2,000-frame journal on a long think. Pieces in between are sent
+#: together; a token, and the call's end, send what is held first.
+THINKING_FRAME_S = 0.2
+
+#: Threads told once that a thinking piece was dropped (a full queue).
+_thinking_drop_said: set[str] = set()
+
 #: The threads whose consumer asked for the model's thinking text
 #: (``register_delta_queue(..., thinking=True)``: the web chat with
 #: ``agent.show_thinking`` on). Every other thread is sent none.
@@ -299,6 +308,7 @@ def unregister_delta_queue(thread_id: str) -> None:
     if tid:
         _delta_queues.pop(tid, None)
         _thinking_threads.discard(tid)
+        _thinking_drop_said.discard(tid)
 
 
 def _resolve_stream_thread(thread_id: str | None) -> str:
@@ -439,14 +449,46 @@ def _emit_thinking_delta(text: str, *, thread_id: str | None = None) -> bool:
     if not tid or tid not in _thinking_threads:
         return False
     queue = _delta_queues.get(tid)
-    if queue is None or not _token_room(queue):
+    if queue is None:
         return False
-    try:
-        queue.put_nowait({"event": "on_chat_model_thinking", "name": "llm", "data": {"text": piece}})
-        return True
-    except asyncio.QueueFull:
-        logger.debug("[llm_stream] delta queue full, thinking text dropped (thread=%s)", tid[:12])
+    if _token_room(queue):
+        try:
+            queue.put_nowait({"event": "on_chat_model_thinking", "name": "llm", "data": {"text": piece}})
+            return True
+        except asyncio.QueueFull:
+            pass
+    # Said once per thread: the page's block then lacks this piece (the
+    # answer is not affected; its tokens leave room the same way).
+    if tid not in _thinking_drop_said:
+        _thinking_drop_said.add(tid)
+        logger.warning("[llm_stream] the page reads slower than the model thinks: thinking text "
+                       "was dropped (thread=%s)", tid[:12])
     return False
+
+
+class _ThinkingBatch:
+    """A call's thinking pieces, sent at most every :data:`THINKING_FRAME_S`
+    seconds (and before a token, and at the call's end): one frame per
+    provider chunk filled the journal on a long think."""
+
+    __slots__ = ("_at", "_held", "said")
+
+    def __init__(self) -> None:
+        self._held: list[str] = []
+        self._at = 0.0  # when the last frame went
+        self.said = False  # any thinking at all
+
+    def add(self, piece: str) -> None:
+        self._held.append(piece)
+        self.said = True
+        if _now() - self._at >= THINKING_FRAME_S:
+            self.flush()
+
+    def flush(self) -> None:
+        if self._held:
+            _emit_thinking_delta("".join(self._held))
+            self._held = []
+            self._at = _now()
 
 
 def emit_retraction(text: str, *, thread_id: str | None = None) -> None:
@@ -502,13 +544,13 @@ async def invoke_llm_chat(
         # What this call streamed, and whether each token reached the queue:
         # a retraction takes back only what the consumer was given.
         pieces: list[tuple[str, bool]] = []
-        thought = False  # thinking text streamed
+        thought = _ThinkingBatch()  # thinking text streamed, sent in frames
         try:
             async for delta in client.chat_stream(*args, **kwargs):
                 if getattr(delta, "thinking", None) and emit_deltas:
-                    thought = True
-                    _emit_thinking_delta(str(delta.thinking))
+                    thought.add(str(delta.thinking))
                 if getattr(delta, "content", None) and emit_deltas:
+                    thought.flush()  # what was thought before the words
                     pieces.append((str(delta.content), emit_token_delta(delta.content)))
                 if getattr(delta, "retract", None) and emit_deltas:
                     emit_retraction(_queued_tail(pieces, len(str(delta.retract))))
@@ -518,6 +560,8 @@ async def invoke_llm_chat(
             # Subclass chat_stream signature mismatch — fall back.
             logger.debug("[llm_stream] chat_stream TypeError — falling back to chat()")
             return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
+        finally:
+            thought.flush()
         if response is None:
             from kazma_core.llm_provider import LLMError
 
@@ -525,7 +569,7 @@ async def invoke_llm_chat(
                 "LLM stream ended without a final response",
                 transient=True,
             )
-        return response if thought else _with_thinking_said(response, emit_deltas)
+        return response if thought.said else _with_thinking_said(response, emit_deltas)
     return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
 
 

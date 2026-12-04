@@ -37,7 +37,7 @@ from kazma_core.llm_provider import (
     retry_after_seconds,
 )
 from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
@@ -761,7 +761,7 @@ class AnthropicProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
-            thinking="\n\n".join(t for t in (*thought_parts, hidden.strip()) if t),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model,

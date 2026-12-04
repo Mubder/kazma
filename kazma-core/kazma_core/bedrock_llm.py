@@ -38,7 +38,7 @@ from kazma_core.llm_provider import (
     own_key_delta,
 )
 from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 
 logger = logging.getLogger(__name__)
 
@@ -384,7 +384,7 @@ class BedrockProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
-            thinking="\n\n".join(t for t in (*thought_parts, hidden.strip()) if t),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model_id,

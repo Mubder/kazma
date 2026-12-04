@@ -28,7 +28,13 @@ from typing import Any
 import httpx
 
 from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas, tool_delta_size
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning, text_of_parts, thinking_of_parts
+from kazma_core.reasoning_text import (
+    ThinkFilter,
+    split_reasoning,
+    text_of_parts,
+    thinking_of_parts,
+    thinking_text,
+)
 from kazma_core.token_usage import cache_write_tokens, token_counts
 from kazma_core.url_utils import get_dummy_api_key, normalize_model_name, normalize_provider_url
 
@@ -2202,14 +2208,21 @@ class LLMProvider:
             return
         from kazma_core.provider_keys import MAX_SWITCHES
 
+        thought = False  # thinking text was yielded by an earlier attempt
         for attempt in range(MAX_SWITCHES + 1):
-            streamed = False
+            streamed, quiet = False, thought
             try:
                 async for delta in self._chat_stream_once(
                     messages, tools, max_tokens, temperature, model, response_format, reasoning,
                 ):
                     if getattr(delta, "content", None):
                         streamed = True
+                    if getattr(delta, "thinking", None):
+                        # A key's retry thinks again: what the page was sent
+                        # before stays, the retry's thinking is not sent twice.
+                        thought = True
+                        if quiet:
+                            continue
                     yield delta
                 return
             except LLMError as exc:
@@ -2567,11 +2580,10 @@ class LLMProvider:
         # Reasoning a provider sent inside the content is not the answer.
         content, hidden = split_reasoning(text_of_parts(message.get("content")), cut=finish_reason == "length")
         hidden_chars = len(hidden) or len(str(message.get("reasoning_content") or message.get("reasoning") or ""))
-        thought = "\n\n".join(t for t in (
-            str(message.get("reasoning_content") or message.get("reasoning") or "").strip(),
-            thinking_of_parts(message.get("content")).strip(),
-            hidden.strip(),
-        ) if t)
+        thought = thinking_text(
+            (str(message.get("reasoning_content") or message.get("reasoning") or ""),
+             thinking_of_parts(message.get("content"))),
+            hidden, content)
         tool_calls: list[ToolCall] = []
 
         for tc in message.get("tool_calls") or []:
