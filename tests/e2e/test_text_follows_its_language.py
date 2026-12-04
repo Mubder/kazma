@@ -182,6 +182,20 @@ _OPEN_ACTIVITY_JS = r"""() => {
     .forEach((h) => h.click());
 }"""
 
+#: What the chat holds when a wait gives up: its turns, each reply's text,
+#: and the session the page loaded.
+_PAGE_STATE_JS = r"""() => ({
+  url: location.href,
+  session: localStorage.getItem('kazma.chatSessionId'),
+  users: document.querySelectorAll('.message-user').length,
+  replies: [...document.querySelectorAll('.message-assistant')].map((b) => ({
+    header: (b.querySelector('.turn-header') || {}).className || null,
+    blocks: b.querySelectorAll('.message-text p, .message-text li').length,
+    text: ((b.querySelector('.message-text') || {}).textContent || '').slice(0, 60),
+  })),
+  welcome: ((document.querySelector('#chat-messages .chat-welcome') || {}).textContent || '').trim().slice(0, 80),
+})"""
+
 #: The Arabic UI's rules before 2026-10-02: replies right-aligned, no content rule.
 _OLD_CSS = (
     '[dir="rtl"] .message-assistant .message-text { text-align: right; }'
@@ -219,6 +233,7 @@ def _run(
 ) -> list[dict]:
     """Both turns through the page, in a chat of their own; the measurements
     as they arrived, then after a reload."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
     host = harness.base.split("//", 1)[1].split(":", 1)[0]
@@ -240,6 +255,13 @@ def _run(
         context.add_cookies([{"name": "kazma-lang", "value": lang, "domain": host, "path": "/"}])
         try:
             pg = context.new_page()
+            # What the page said, for a wait that never ends (CI on aa4c9fb93,
+            # 2026-12-04: the English run's reload never drew its replies,
+            # 21 runs in Linux never repeated it, and the timeout said nothing).
+            said: list[str] = []
+            pg.on("pageerror", lambda e: said.append(f"pageerror: {e}"[:400]))
+            pg.on("console", lambda m: m.type == "error" and said.append(f"console: {m.text}"[:400]))
+            pg.on("requestfailed", lambda r: said.append(f"request failed: {r.url} {r.failure}"[:300]))
             pg.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
             pg.locator("#chat-input").wait_for(state="visible", timeout=20000)
             pg.wait_for_function("() => !!window.KazmaChat && !!window.KazmaStream && !!window.KazmaBidi")
@@ -257,11 +279,16 @@ def _run(
             measure(pg, reloaded=False)
             if reload:
                 pg.reload(wait_until="domcontentloaded")
-                pg.wait_for_function(
-                    "() => document.querySelectorAll('.message-assistant .message-text p,"
-                    " .message-assistant .message-text li').length >= 11",
-                    timeout=30000,
-                )
+                try:
+                    pg.wait_for_function(
+                        "() => document.querySelectorAll('.message-assistant .message-text p,"
+                        " .message-assistant .message-text li').length >= 11",
+                        timeout=30000,
+                    )
+                except PlaywrightTimeout:
+                    raise AssertionError(
+                        f"{lang}: the reloaded chat never drew both replies: "
+                        f"{pg.evaluate(_PAGE_STATE_JS)} {said}") from None
                 pg.wait_for_timeout(1500)
                 measure(pg, reloaded=True)
         finally:

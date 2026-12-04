@@ -31,6 +31,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests._source_segment import source_segment
+
 
 @pytest.fixture()
 def mem(tmp_path, monkeypatch):
@@ -423,7 +425,7 @@ def _undated_by_key(source: str, path: str, *, bare: bool) -> list[str]:
         if isinstance(node, ast.Call) and node.args:
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            arg = ast.get_source_segment(source, node.args[0]) or ""
+            arg = source_segment(source, node.args[0]) or ""
             if name in _DATING and re.search(names, arg) and "_MIDDAY_S" not in arg:
                 found.append(f"{path}:{node.lineno} {name}({arg})")
     found += [f"{path}: SQL {m.group(0)}" for m in re.finditer(r"period_start\s*[<>]=?\s*\?", source)]

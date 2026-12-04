@@ -21,6 +21,7 @@ import pytest
 from kazma_core.db import pg_helpers
 from kazma_core.spaces import scope
 from kazma_core.spaces.scope import NoSpaceBound
+from tests._source_segment import source_segment
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -297,7 +298,7 @@ def swallowing(source: str, rel: str) -> set[str]:
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 inner = [*stack, child.name]
                 if not isinstance(child, ast.ClassDef) and "sqlite" in (
-                        ast.get_source_segment(source, child) or "").lower():
+                        source_segment(source, child) or "").lower():
                     for tried in ast.walk(child):
                         if isinstance(tried, ast.Try) and any(
                                 _broad(h) and not _raises_first(h) for h in tried.handlers):

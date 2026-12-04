@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from tests._source_segment import source_segment
+
 
 def test_file_search_uses_to_thread() -> None:
     src = Path("kazma-core/kazma_core/agent/tool_builtins/filesystem.py").read_text(
@@ -15,7 +17,7 @@ def test_file_search_uses_to_thread() -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "file_search":
             found = True
-            text = ast.get_source_segment(src, node) or ast.unparse(node)
+            text = source_segment(src, node) or ast.unparse(node)
             assert "to_thread" in text, (
                 "file_search must asyncio.to_thread its rglob/stat/read_text body; "
                 "running it on the selector loop stalls SSE/WS/health."
