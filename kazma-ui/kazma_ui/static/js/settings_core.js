@@ -34,8 +34,9 @@
 
         _watchNavLayout() {
             const self = this;
-            if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-            const rowsMax = getComputedStyle(document.documentElement)
+            if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+                || typeof window.getComputedStyle !== 'function' || typeof document === 'undefined') return;
+            const rowsMax = window.getComputedStyle(document.documentElement)
                 .getPropertyValue('--settings-nav-rows-max').trim();
             if (!rowsMax) return; // no stylesheet: the template's "vertical" stays
             const mq = window.matchMedia('(max-width: ' + rowsMax + ')');
