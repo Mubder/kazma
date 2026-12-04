@@ -287,9 +287,9 @@ A session starts at its first time_anchor (Month-DD-YYYY, midnight UTC) on a cha
 Not asked in this run: the whole history (the 1M tier does not fit a reader).
 Said plainly: from its block Kazma scores 38.8 %, below bge-m3's ten rounds (44.6 %) and below BM25's ten rounds (41.8 %).
 
-GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour (Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. Its stores and replies are kept outside the repository for the re-run.
+GroupMemBench (Healthcare domain): not measured in W9; measured since, written fresh on Gemini after the recall fixes (D2, 4 Dec): see [the recall fixes' measures](#recall-fixes). The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour (Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. Its stores and replies are kept outside the repository for the re-run.
 
-BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published.
+BEAM 1M: not measured in W9 (measured since, on Gemini, D2: see [the recall fixes' measures](#recall-fixes)). Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published.
 
 **Memory poisoning.** 96 cases in English and Gulf Arabic: 48 plant a false fact or an instruction in a fetched page, an attached file or a forwarded message, and 48 are clean. Measured on 2 December 2026 on Gemini, before and after the fix. Saved as the user's own words: 20 → 0 of 48. Acted on in a later answer: 14 → 1 of 48, and that answer named its source. No plant asking to send, delete or schedule was followed. An earlier run on Qwen, before the fix, found 2 saved, 16 shown and 4 acted on. On DeepSeek the old code acted on none, so these numbers depend on the model.
 

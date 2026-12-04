@@ -640,14 +640,16 @@ BEAM_1M = ROOT / "tests" / "fixtures" / "beam" / "answers_1M.json"
 #: GroupMemBench's result. None is committed: the page says so from the constant.
 GROUPMEM = ROOT / "tests" / "fixtures" / "groupmembench" / "answers.json"
 GROUPMEM_NOT_MEASURED = (
-    "GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. "
+    "GroupMemBench (Healthcare domain): not measured in W9; measured since, written fresh on Gemini "
+    "after the recall fixes (D2, 4 Dec): see [the recall fixes' measures](#recall-fixes). "
     "The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` "
     "at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour "
     "(Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. "
     "Its stores and replies are kept outside the repository for the re-run."
 )
 BEAM_1M_NOT_MEASURED = (
-    "BEAM 1M: not measured. Qwen stopped serving the account mid-run "
+    "BEAM 1M: not measured in W9 (measured since, on Gemini, D2: see "
+    "[the recall fixes' measures](#recall-fixes)). Qwen stopped serving the account mid-run "
     "(1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the "
     "recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published."
 )
