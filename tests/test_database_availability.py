@@ -40,6 +40,7 @@ from types import SimpleNamespace
 
 import pytest
 from kazma_core.db import availability
+from tests._source_segment import source_segment
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -587,7 +588,7 @@ def _sleeping_loops(path: str, source: str) -> dict[str, str]:
                 name = f"{prefix}.{child.name}" if prefix else child.name
                 if isinstance(child, ast.AsyncFunctionDef) and any(
                         isinstance(n, ast.While) and _sleeps(n) for n in _own_nodes(child)):
-                    found[f"{path}::{name}"] = ast.get_source_segment(source, child) or ""
+                    found[f"{path}::{name}"] = source_segment(source, child) or ""
                 walk(child, name)
             else:
                 walk(child, prefix)

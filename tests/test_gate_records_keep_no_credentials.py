@@ -31,6 +31,7 @@ import pytest
 
 from kazma_core.safety import hitl_gates as hg
 from kazma_core.security.approval_args import HIDDEN, arguments_digest
+from tests._source_segment import source_segment
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -416,7 +417,7 @@ def test_every_writer_of_a_gate_row_is_driven_and_nothing_else_writes_the_table(
     writers = set()
     for fn in ast.walk(tree):
         if isinstance(fn, ast.FunctionDef):
-            body = ast.get_source_segment(registry, fn) or ""
+            body = source_segment(registry, fn) or ""
             if "INSERT INTO hitl_gates" in body or (
                 "UPDATE hitl_gates SET args_json" in body
             ):

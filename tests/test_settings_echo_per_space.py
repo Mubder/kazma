@@ -33,6 +33,7 @@ import pytest
 from kazma_core.config_store import get_config_store
 from kazma_core.spaces import identity, people, scope
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID
+from tests._source_segment import source_segment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -220,7 +221,7 @@ def _get_all_calls(source: str) -> list[tuple[str, int]]:
 def _function_source(source: str, name: str) -> str:
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return ast.get_source_segment(source, node) or ""
+            return source_segment(source, node) or ""
     return ""
 
 

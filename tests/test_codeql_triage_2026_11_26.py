@@ -44,6 +44,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests._source_segment import source_segment
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_STORE = ROOT / "kazma-core" / "kazma_core" / "config_store.py"
 
@@ -219,7 +221,7 @@ def test_control_a_secret_name_in_the_vault_is_found() -> None:
     ret = next(n for n in open_row.body if isinstance(n, ast.Return))
     lines = sources["vault"].split("\n")
     indent = " " * ret.col_offset
-    expr = ast.get_source_segment(sources["vault"], ret.value)
+    expr = source_segment(sources["vault"], ret.value)
     lines[ret.lineno - 1] = f"{indent}secret = {expr}\n{indent}return secret"
     sources["vault"] = "\n".join(lines)
     assert ("vault:SecretVault._open_row", "secret") in _names_read_as_secrets(sources)

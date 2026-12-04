@@ -103,6 +103,12 @@
 - CI on main is green again: a test of the `agent.model` setting name, two
   `say` names in `chat.js`, the environment variables index, and a recall
   test that compared run times on a busy runner (it now counts the work).
+- A source test of memory's summaries read each call's text in a way that
+  re-read the whole module every time: 49 s on Python 3.11, past CI's
+  120 s limit on a runner. Source tests now read a module's text once
+  (`tests/_source_segment.py`), and a test refuses the slow way anywhere.
+- When the text-direction browser test's reloaded chat never shows both
+  replies, the failure now says what the page held and any error it raised.
 ## Each person arranges their own side menu (2026-12-04)
 
 - **Arrange menu**, at the end of the sidebar, moves a page between groups

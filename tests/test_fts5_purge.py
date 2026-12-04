@@ -38,6 +38,7 @@ from kazma_core.db.fts5_purge import (
 )
 
 from tests._fts5_segments import held_only_by_deleted_rows, live_terms, segment_terms
+from tests._source_segment import source_segment
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -251,7 +252,7 @@ def fts5_merges_outside_the_check(sources: dict[str, str]) -> list[str]:
                 found.append(f"{rel}:{line} (outside a function)")
                 continue
             inner = max(around, key=lambda f: f.lineno)
-            if _ALLOWED.get(rel) == inner.name and "drop_deleted_rows(" in (ast.get_source_segment(text, inner) or ""):
+            if _ALLOWED.get(rel) == inner.name and "drop_deleted_rows(" in (source_segment(text, inner) or ""):
                 continue
             found.append(f"{rel}:{line} {inner.name}")
     return found

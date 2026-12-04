@@ -19,6 +19,8 @@ import sys
 import textwrap
 from typing import Any
 
+from tests._source_segment import source_segment
+
 __all__ = ["reach"]
 
 _Def = tuple[str, frozenset[str]]
@@ -49,7 +51,7 @@ def _module_defs(module_name: str) -> dict[str, list[_Def]]:
     defs: dict[str, list[_Def]] = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            segment = ast.get_source_segment(text, node) or ""
+            segment = source_segment(text, node) or ""
             defs.setdefault(node.name, []).append((segment, _called_names(node)))
     return defs
 
