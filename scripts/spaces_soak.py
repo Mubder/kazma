@@ -42,10 +42,10 @@ checked by their tests); the space is named as the page names it
   bound as ``graph_tool_worker`` binds them): ``memory_store`` (the user's
   words ask to remember), ``memory_search`` (the fact just stored must be
   recalled), ``schedule_task`` (a reminder to the person's own linked chat,
-  a month out), ``dispatch_swarm`` (a scripted worker) and a Knowledge page
-  published into a library of the space (``publish_page``, as a crawl
+  a month out), ``dispatch_swarm`` (a scripted worker) and a new Knowledge
+  page published into the space's library (``publish_page``, as a crawl
   does: nothing is fetched);
-* makes that library (``POST /api/kb/libraries``) and uploads a document
+* uploads a document
   (``POST /api/documents``; the parser workers are not started, so it
   stays received: its rows, version and stored bytes are what this checks).
 
@@ -785,8 +785,9 @@ class Slot:
 
 #: The request each kind of work rides on: the turn carries the chat, the
 #: memory it stores and recalls, the reminder it books and the page it
-#: publishes; the owner's own turn carries the swarm task.
-_REQUEST_OF = {"chat": "turn", "memory": "turn", "scheduled": "turn", "knowledge": "library",
+#: publishes into its space's library; the owner's own turn carries the
+#: swarm task.
+_REQUEST_OF = {"chat": "turn", "memory": "turn", "scheduled": "turn", "knowledge": "turn",
                "document": "document", "swarm": "swarm_turn"}
 
 
@@ -815,6 +816,11 @@ def _plan_cycle(ledger: Ledger, cycle: int, plant_wrong: set[str], last: bool) -
 def _work(world: World, ledger: Ledger, cycle: int, slots: list[Slot], *, control_no_work: bool,
           problems: list[dict[str, Any]]) -> Counter[str]:
     done: Counter[str] = Counter()
+    if not control_no_work:
+        try:
+            _libraries(world, ledger, cycle, slots, problems, done)
+        except Exception as exc:  # noqa: BLE001 -- a failed step is a finding, never the end of the run
+            problems.append({"kind": WORK_FAILED, "step": "libraries", "error": f"{type(exc).__name__}: {exc}"[:300]})
     for slot in slots:
         marks = {d: ledger.mark(slot.space, d, cycle, 1) for d in domains_of(ledger, slot.space)}
         for domain, mark in marks.items():
@@ -822,7 +828,7 @@ def _work(world: World, ledger: Ledger, cycle: int, slots: list[Slot], *, contro
             ledger.note(mark, space=slot.space, domain=domain, cycle=cycle, by=by, lang=slot.lang)
         if control_no_work:
             continue
-        for step in (_knowledge_library, _document, _turn, _swarm_turn):
+        for step in (_document, _turn, _swarm_turn):
             try:
                 step(world, ledger, slot, marks, problems, done)
             except Exception as exc:  # noqa: BLE001 -- a failed step is a finding, never the end of the run
@@ -838,16 +844,26 @@ def _failed(problems: list[dict[str, Any]], step: str, slot: Slot, answer: Any) 
                      "answer": (answer.text if hasattr(answer, "text") else str(answer))[-400:]})
 
 
-def _knowledge_library(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
-                       problems: list[dict[str, Any]], done: Counter[str]) -> None:
-    mark = marks["knowledge"]
-    made = world.call(slot.person, slot.to["library"], "POST", "/api/kb/libraries",
-                      json={"id": f"lib{mark}", "name": f"library {mark}"})
-    if made.status_code != 200 or not made.json().get("ok"):
-        _failed(problems, "knowledge_library", slot, made)
-        return
-    ledger.marks[mark]["library"] = made.json()["library"]["id"]
-    done["knowledge_library"] += 1
+def _libraries(world: World, ledger: Ledger, cycle: int, slots: list[Slot],
+               problems: list[dict[str, Any]], done: Counter[str]) -> None:
+    """Every space keeps one Knowledge library, made by one of its members
+    (``POST /api/kb/libraries``) in the first cycle that finds none, before
+    any turn: each cycle's turn publishes a new page into it. A library per
+    cycle reached the install's library limit (500) after 71 cycles of seven
+    spaces (2026-12-04). Its name carries the space's first Knowledge
+    marker, so the library row is judged like any other."""
+    for slot in slots:
+        held = ledger.spaces[slot.space]
+        if held.get("library"):
+            continue
+        mark = ledger.mark(slot.space, "knowledge", cycle, 1)
+        made = world.call(slot.person, slot.space, "POST", "/api/kb/libraries",
+                          json={"id": f"lib{mark}", "name": f"library {mark}"})
+        if made.status_code != 200 or not made.json().get("ok"):
+            _failed(problems, "knowledge_library", slot, made)
+            continue
+        held["library"] = made.json()["library"]["id"]
+        done["knowledge_library"] += 1
 
 
 def _document(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
@@ -907,8 +923,8 @@ def _turn(world: World, ledger: Ledger, slot: Slot, marks: dict[str, str],
         ("schedule_task", {"timing": "30d", "prompt": _words(slot.lang, "reminder", marks["scheduled"])}),
     ]
     expected = {"memory_store": "Stored memory", "memory_search": marks["memory"], "schedule_task": '"ok": true'}
-    library = ledger.marks[marks["knowledge"]].get("library")
-    if library and slot.to["library"] == space:
+    library = ledger.spaces[space].get("library")
+    if library:
         calls.append(("soak_publish_page", {"library_id": library, "mark": marks["knowledge"],
                                             "lang": slot.lang}))
         expected["soak_publish_page"] = "published"
@@ -1163,33 +1179,89 @@ def _scan_folders(check: Check, ledger: Ledger, data: Path) -> None:
 # ── the read paths ──────────────────────────────────────────────────────
 
 
-def _read_space(world: World, person: str, space: str) -> dict[str, str]:
-    """Everything *person* is shown in *space*, by read path."""
+#: How each read path is read in full, for the report: a route answers its
+#: whole list, or pages with a total or a short last page; the two that
+#: cannot be read whole are said, and the store scan is their proof.
+READ_PATHS: dict[str, str] = {
+    "GET /api/chat/sessions": "whole: the route lists every chat of the space",
+    "GET /api/chat/sessions/{id}/messages": (
+        "whole for each chat read (at most 200 messages a chat; a soak chat holds four), for the "
+        "newest chats the check covers (two a cycle a space); older chats' messages are proved by "
+        "the store scan, which reads every row"),
+    "GET /api/documents": "whole: the route lists every document of the space",
+    "GET /api/kb/libraries": "whole: the route lists every library of the space",
+    "GET /api/kb/libraries/{id}/chunks": "paged: limit 500 (the route's most), offset, until its total",
+    "GET /api/scheduled/tasks": "whole: the route lists every job of the space",
+    "GET /api/swarm/tasks": "paged: pageSize 100 (the route's most), page, until its total or a short page",
+    "tool:memory_list_beliefs": (
+        "cannot be paged (the newest 100, no offset): read whole up to 100 for crossings, and asked "
+        "once per marker the check covers (q=marker) for nothing lost; the store scan proves the rest"),
+}
+
+#: The route's own page limits.
+_CHUNKS_PAGE = 500
+_SWARM_PAGE = 100
+_BELIEFS_MOST = 100
+
+
+def _paged(world: World, person: str, space: str, path: str, *, key: str, size: int,
+           first: dict[str, Any], next_params: Any) -> str:
+    """Every page of a paged route, joined: until the items reach the
+    route's ``total``, or a page comes back short or empty."""
+    parts: list[str] = []
+    seen = 0
+    params = dict(first)
+    for _ in range(100_000):
+        answer = world.call(person, space, "GET", path, params=params)
+        parts.append(answer.text)
+        if answer.status_code != 200:
+            break
+        body = answer.json()
+        items = body.get(key) or []
+        seen += len(items)
+        total = body.get("total")
+        if not items or len(items) < size or (isinstance(total, int) and seen >= total):
+            break
+        params = next_params(params)
+    return "\n".join(parts)
+
+
+def _read_space(world: World, person: str, space: str, *, chats_read: int = 0,
+                memory_marks: tuple[str, ...] = ()) -> dict[str, str]:
+    """Everything *person* is shown in *space*, by read path, each read in
+    full as :data:`READ_PATHS` says. *chats_read*: how many of the newest
+    chats' messages are read (0: every chat's); *memory_marks*: the markers
+    memory is asked for by name."""
     shown: dict[str, str] = {}
     chats = world.call(person, space, "GET", "/api/chat/sessions")
     shown["GET /api/chat/sessions"] = chats.text
     if chats.status_code == 200:
-        parts = []
-        for row in chats.json():
-            sid = row.get("session_id") or row.get("id")
-            if sid:
-                parts.append(world.call(person, space, "GET", f"/api/chat/sessions/{sid}/messages").text)
-        shown["GET /api/chat/sessions/{id}/messages"] = "\n".join(parts)
+        rows = [row for row in chats.json() if row.get("session_id") or row.get("id")]
+        if chats_read:
+            rows = rows[:chats_read]  # newest first, as the route lists them
+        shown["GET /api/chat/sessions/{id}/messages"] = "\n".join(
+            world.call(person, space, "GET", f"/api/chat/sessions/{row.get('session_id') or row.get('id')}"
+                       "/messages").text for row in rows)
     shown["GET /api/documents"] = world.call(person, space, "GET", "/api/documents").text
     libraries = world.call(person, space, "GET", "/api/kb/libraries")
     shown["GET /api/kb/libraries"] = libraries.text
     if libraries.status_code == 200:
-        parts = []
-        for lib in libraries.json().get("libraries") or []:
-            parts.append(world.call(person, space, "GET", f"/api/kb/libraries/{lib['id']}/chunks").text)
-        shown["GET /api/kb/libraries/{id}/chunks"] = "\n".join(parts)
+        shown["GET /api/kb/libraries/{id}/chunks"] = "\n".join(
+            _paged(world, person, space, f"/api/kb/libraries/{lib['id']}/chunks", key="chunks",
+                   size=_CHUNKS_PAGE, first={"limit": _CHUNKS_PAGE, "offset": 0},
+                   next_params=lambda p: {**p, "offset": p["offset"] + _CHUNKS_PAGE})
+            for lib in libraries.json().get("libraries") or [])
     shown["GET /api/scheduled/tasks"] = world.call(person, space, "GET", "/api/scheduled/tasks").text
-    shown["GET /api/swarm/tasks"] = world.call(person, space, "GET", "/api/swarm/tasks",
-                                               params={"pageSize": 100}).text
+    shown["GET /api/swarm/tasks"] = _paged(
+        world, person, space, "/api/swarm/tasks", key="tasks", size=_SWARM_PAGE,
+        first={"pageSize": _SWARM_PAGE, "page": 1}, next_params=lambda p: {**p, "page": p["page"] + 1})
 
     async def beliefs() -> str:
         with world.as_(person, space):
-            return await _tool("memory_list_beliefs", q="", limit=500)
+            parts = [await _tool("memory_list_beliefs", q="", limit=_BELIEFS_MOST)]
+            for mark in memory_marks:
+                parts.append(await _tool("memory_list_beliefs", q=mark, limit=5))
+            return "\n".join(parts)
 
     shown["tool:memory_list_beliefs"] = world.on_loop(beliefs)
     return shown
@@ -1206,10 +1278,15 @@ _SHOWN_BY = {
 }
 
 
-def _check_reads(check: Check, world: World, ledger: Ledger) -> None:
+def _check_reads(check: Check, world: World, ledger: Ledger, covers: range) -> None:
     for space, held in sorted(ledger.spaces.items(), key=lambda kv: kv[1]["index"]):
+        memory = tuple(sorted(m for m, e in ledger.marks.items()
+                              if e["space"] == space and e["domain"] == "memory" and e["cycle"] in covers))
         for person in held["members"]:
-            shown = _read_space(world, person, space)
+            # Two chats a cycle a space at most (its turn, the owner's swarm
+            # turn), and the cycle in progress.
+            shown = _read_space(world, person, space, chats_read=2 * (len(covers) + 1),
+                                memory_marks=memory)
             for route, text in shown.items():
                 check.reads[route] += 1
                 for mark in set(MARK.findall(text)):
@@ -1315,7 +1392,7 @@ def _check_all(stage: str, world: World, ledger: Ledger, covers: range, database
     _scan_folders(check, ledger, data)
     if database_url:
         _scan_postgres(check, ledger, database_url, data)
-    _check_reads(check, world, ledger)
+    _check_reads(check, world, ledger, covers)
     _check_unbound(check, world, ledger)
     _check_kept(check, ledger, covers)
     return check
@@ -1452,6 +1529,8 @@ def _report_of(args: argparse.Namespace, work: Path, ledger: Ledger, cycles: lis
         "marks_by_language": dict(Counter(m["lang"] for m in ledger.marks.values())),
         "work": dict(sorted(work_done.items())),
         "checks_run": len(checks),
+        # How each read path was read in full (READ_PATHS).
+        "read_paths": READ_PATHS,
         # What the last check read: every store holding a marker, with its
         # rule and how its rows were told their space; every read path.
         "last_check": last,
