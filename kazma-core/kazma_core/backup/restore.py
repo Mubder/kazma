@@ -636,7 +636,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="restore into a directory that already has files")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
     from kazma_core.backup.restic_repo import ensure_password, password_file, repo_paths
 
     password, _ = ensure_password()

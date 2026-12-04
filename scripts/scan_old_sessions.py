@@ -45,11 +45,13 @@ import asyncio
 import json
 import logging
 import sqlite3
+import sys
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                    handlers=[logging.StreamHandler(sys.__stderr__)])
 logger = logging.getLogger(__name__)
 
 

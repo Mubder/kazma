@@ -1062,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", default=None, help="write the outcomes as JSON")
     parser.add_argument("--markdown", default=None, help="write the outcome table")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
     data_dir = Path(args.data_dir) if args.data_dir else Path(tempfile.mkdtemp(prefix="swarm-chaos-"))
     data_dir.mkdir(parents=True, exist_ok=True)
     with _env(KAZMA_DATA_DIR=str(data_dir), KAZMA_USER_HOME=str(data_dir / "home"),

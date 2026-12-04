@@ -277,7 +277,7 @@ def render(builtin: list[dict], modules: list[str], native: list[dict],
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.WARNING)
+    logging.basicConfig(level=logging.WARNING, handlers=[logging.StreamHandler(sys.__stderr__)])
     builtin = extract_builtin()
     modules = extract_modules()
     native = extract_native()

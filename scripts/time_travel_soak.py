@@ -1353,8 +1353,9 @@ class _Cycle:
 
 
 def _child(plan_path: str) -> int:
-    logging.basicConfig(level=logging.WARNING, stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(sys.__stderr__)])
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
     cycle = _Cycle(plan)
     if sys.platform == "win32":
