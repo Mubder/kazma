@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Spaces' second lock: the merge review's leftovers (2026-12-04)
+
+- **`kazma doctor` says whether the running Kazma armed the second lock**,
+  on a line of its own in English and Arabic. It reads the record the
+  running Kazma keeps (`second_lock.json`), never the database; a record
+  from a Kazma that is no longer running is "not known".
+- **When Kazma cannot make its own copy of the rules to compare with**, the
+  People page and the Dashboard now say why, in English and Arabic: its
+  database login has no CREATEDB (`kazma setup postgres` gives it), the
+  server has no `kazma_vector_template` for pgvector's table, or that
+  template is not one the superuser made. Before, they said only "its
+  proof did not hold", and the cause was in English, in
+  `scripts/row_security.py`.
+- **Only the superuser's vector template is used.** A login allowed to
+  create databases could make a database named `kazma_vector_template`
+  first. Kazma then said the server had no template, which was false. It
+  now uses only a template that a superuser owns and no one may connect to,
+  names the owner of any other, and refuses a copy without pgvector.
+  `deploy/postgres/kazma_vector_template.sql` refuses to run as anyone but a
+  superuser, and refuses such a database.
+- **What closes rules that Kazma could not put back is now said
+  truthfully.** Kazma's check every 15 minutes puts back only Kazma's own
+  pieces and takes away what opens a space's rows. Anything else stays
+  until it is fixed by hand, and the page now says so. It used to say
+  "Kazma puts it back by itself".
+- **A scratch database that a crash left is dropped at the next start.**
+  Before, it stayed for a day. The process that makes the database now
+  holds a lock named after it, so one that no process holds belongs to a
+  Kazma that stopped.
+
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
 
 - Settings → Providers → **rows to tidy** listed rows that are off and have

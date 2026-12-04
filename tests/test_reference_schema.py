@@ -72,60 +72,130 @@ def test_the_maker_gate_finds_a_planted_maker() -> None:
     assert _schema_makers(planted) == {"kazma_core.new_store", "kazma_core.other"}
 
 
+class _Server:
+    """A Postgres server as ``scratch_database`` meets it: every statement
+    recorded (one list for every connection), the leftovers' reading
+    answering *leftovers* (what the server says no one holds), the login's
+    row answering *login* (superuser, may create)."""
+
+    def __init__(self, leftovers: list[tuple[str]], login: tuple[bool, bool] = (False, True),
+                 template: tuple | None = None) -> None:
+        self.leftovers, self.login, self.template, self.said, self.closed = leftovers, login, template, [], 0
+        self._last = ""
+
+    def connect(self, *args, **kwargs):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.closed += 1
+        return False
+
+    def execute(self, statement, *args):
+        from psycopg import sql
+
+        self._last = statement.as_string(None) if isinstance(statement, sql.Composable) else str(statement)
+        self.said.append(self._last)
+        return self
+
+    def fetchall(self):
+        return self.leftovers if "pg_database" in self._last else []
+
+    def fetchone(self):
+        if "datistemplate" in self._last:
+            return self.template
+        return self.login if "pg_roles" in self._last else None
+
+
 def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -> None:
     """The makers resolve names on ``public,pg_temp`` in the scratch
     database whatever the login's own settings say (the address's own
     options stay, the path after them, so it wins), and the database is
-    dropped even when making fails. A scratch database a stopped process
-    left is dropped once a day old; a newer one (another process's) and
-    every other database are kept. Controls: the address before the pin,
-    and the databases kept."""
+    dropped even when making fails, on the connection that made it. That
+    connection takes the maker's lock on the name first and holds it to the
+    end, and first drops what the server says a stopped process left -- any
+    scratch database no session holds the lock of and no client is
+    connected to, whatever its age (the merge review's Low: a crash's
+    leftover lasted a day) -- and nothing else. Controls: the address before
+    the pin, and the names that are not a scratch database's."""
     import time
 
     psycopg = pytest.importorskip("psycopg")
-    sql = pytest.importorskip("psycopg.sql")
     conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
 
     from kazma_core.db import reference_schema
 
     now = time.time()
     old = f"kazma_reference_{int(now - 2 * 86400):010d}_0123456789ab"
-    fresh = f"kazma_reference_{int(now - 60):010d}_0123456789ab"
-    listed = [(old,), (fresh,), ("kazma",), (f"kazma_reference_{int(now - 2 * 86400):010d}",), ("kazma_restore_x",)]
-    said: list[str] = []
-
-    class _Conn:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def execute(self, statement, *args):
-            said.append(statement.as_string(None) if isinstance(statement, sql.Composable) else str(statement))
-            return self
-
-        def fetchall(self):
-            return listed
-
-    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: _Conn())
+    crashed = f"kazma_reference_{int(now - 60):010d}_0123456789ab"  # a minute ago: its process is gone
+    server = _Server([(old,), (crashed,), ("kazma",), (f"kazma_reference_{int(now - 2 * 86400):010d}",),
+                      ("kazma_restore_x",)])
+    monkeypatch.setattr(psycopg, "connect", server.connect)
     url = "postgresql://kazma_app@127.0.0.1:5432/kazma?options=-c%20statement_timeout%3D5000"
     try:
         with reference_schema.scratch_database(url) as scratch:
             options = conninfo_to_dict(scratch)["options"]
             made = conninfo_to_dict(scratch)["dbname"]
+            closed_while_making = server.closed
             raise RuntimeError("a maker failed")
     except RuntimeError:
         pass
+    said = server.said
+    drops = [line for line in said if line.startswith("DROP DATABASE")]
+    assert drops == [f'DROP DATABASE IF EXISTS "{old}" WITH (FORCE)',
+                     f'DROP DATABASE IF EXISTS "{crashed}" WITH (FORCE)',
+                     f'DROP DATABASE IF EXISTS "{made}" WITH (FORCE)'], said
+    assert closed_while_making == 0, "the maker's connection, and its lock, are held while the makers run"
     assert options == "-c statement_timeout=5000 -c search_path=public,pg_temp"
     assert options.endswith(f"-c search_path={reference_schema.MAKERS_PATH}")
     assert "search_path" not in str(conninfo_to_dict(url).get("options")), "the control: the address names no path"
-    drops = [line for line in said if line.startswith("DROP DATABASE")]
-    assert drops == [f'DROP DATABASE IF EXISTS "{old}" WITH (FORCE)',
-                     f'DROP DATABASE IF EXISTS "{made}" WITH (FORCE)'], said
+    assert said[0] == reference_schema._MAKERS_LOCK, "the maker's lock before anything else"
+    assert "pg_locks" in said[1] and "pg_stat_activity" in said[1], "what no one holds, read from the server"
     assert f'CREATE DATABASE "{made}" TEMPLATE template0' in said
-    assert said.index(drops[0]) < said.index(f'CREATE DATABASE "{made}" TEMPLATE template0')
+    assert said.index(drops[1]) < said.index(f'CREATE DATABASE "{made}" TEMPLATE template0')
     assert reference_schema._SCRATCH_NAME.match(made)
+    assert server.closed == 1, "one connection made it, held the lock and dropped it"
+
+
+def test_a_login_that_may_not_create_a_database_is_said_as_that(monkeypatch) -> None:
+    """The merge review's Low: a login without CREATEDB made the reference
+    fail, and the People page said only "the proof did not hold"; the cause
+    was in English, in ``scripts/row_security.py``. Now the catalog's row
+    is read first: no CREATE is sent, and the finding carries its code
+    (``reference_no_createdb``), worded in English and Arabic. Control: a
+    login that may, makes it."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.db import reference_schema, row_security
+
+    server = _Server([], login=(False, False))
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    # getattr: on the code before, it fails on what it checks (nothing raised).
+    with pytest.raises(getattr(reference_schema, "CreateDatabaseRefused", RuntimeError)):
+        with reference_schema.scratch_database(url):
+            pass
+    assert not [line for line in server.said if line.startswith("CREATE DATABASE")], server.said
+    assert server.said[0] == reference_schema._MAKERS_LOCK, "the leftovers are still dropped: no CREATEDB needed"
+
+    def refused(*_a, **_k):
+        raise reference_schema.CreateDatabaseRefused("no CREATEDB")
+
+    monkeypatch.setattr(row_security, "_reference_shapes", refused)
+    (found,) = row_security._reference_findings(None, url, {}, [], None)
+    assert found.blocking and found.reason == row_security.REFERENCE_NO_CREATEDB, found
+    assert "CREATEDB" in found.problem and "kazma setup postgres" in found.fix, found
+    assert row_security.reference_reason([found]) == "reference_no_createdb"
+    from kazma_ui.i18n import TRANSLATIONS
+
+    worded = TRANSLATIONS["settings.people_pre_why.reference_no_createdb"]
+    assert "CREATEDB" in worded["en"] and "CREATEDB" in worded["ar"] and "kazma setup postgres" in worded["ar"]
+    server = _Server([], login=(False, True))
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+    with reference_schema.scratch_database(url):
+        pass
+    assert [line for line in server.said if line.startswith("CREATE DATABASE")], "the control: a login that may"
 
 
 def test_a_name_that_is_not_a_scratch_databases_is_never_touched() -> None:
@@ -156,11 +226,13 @@ def test_the_address_names_the_database_the_check_keeps_out() -> None:
 def test_the_reference_fits_in_the_budgets_headroom() -> None:
     """The reference is made once a process, one maker's pool at a time:
     the largest of them fits in the sign-ins the armed budget keeps beside
-    its pools (``second_lock.HEADROOM``), with the scratch database's own."""
+    its pools (``second_lock.HEADROOM``), with the maker's own connection
+    (it holds the scratch database's lock while the makers run) and the
+    rules' reading that asked for it."""
     from kazma_core.db import reference_schema, second_lock
     from kazma_core.memory.state_backend import MIRROR_POOL_MAX
 
-    assert max(reference_schema.REFERENCE_POOL_MAX, MIRROR_POOL_MAX) + 1 < second_lock.HEADROOM
+    assert max(reference_schema.REFERENCE_POOL_MAX, MIRROR_POOL_MAX) + 2 < second_lock.HEADROOM
 
 
 # ── who may make the reference (S4-01 step 6, the merge review's High) ────
@@ -392,6 +464,21 @@ def test_a_failure_on_a_database_that_is_not_kazmas_is_no_outage(monkeypatch) ->
         availability.reset()
 
 
+class _Template:
+    """The catalog's row of ``kazma_vector_template`` (None: there is none):
+    (is a template, allows connections, its owner a superuser, its owner)."""
+
+    def __init__(self, row: tuple[bool, bool, bool, str] | None) -> None:
+        self.row, self.asked = row, []
+
+    def execute(self, statement, *args):
+        self.asked.append(str(statement))
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
 def test_the_vector_template_is_used_only_for_pgvector_and_a_login_that_cannot_make_it() -> None:
     """pgvector is not a trusted extension: Kazma's login, no superuser,
     cannot make it in the scratch database (CI's pgvector jobs, red from
@@ -401,22 +488,66 @@ def test_the_vector_template_is_used_only_for_pgvector_and_a_login_that_cannot_m
     pgvector asks nothing of the server and stays on template0."""
     from kazma_core.db import reference_schema
 
-    class _Conn:
-        def __init__(self, superuser: bool, template: bool | None) -> None:
-            self.answers = {"rolsuper": (superuser,), "datistemplate": None if template is None else (template,)}
-            self.asked: list[str] = []
+    whole = (True, False, True, "postgres")
+    quiet = _Template(whole)
+    assert reference_schema._template_for(quiet, False, False) == "template0" and quiet.asked == []
+    assert reference_schema._template_for(_Template(whole), True, False) == reference_schema.VECTOR_TEMPLATE
+    superuser = _Template(whole)
+    assert reference_schema._template_for(superuser, True, True) == "template0" and superuser.asked == []
+    assert reference_schema._template_for(_Template(None), True, False) == "template0", \
+        "no template: pgvector's refusal says the script"
 
-        def execute(self, statement, *args):
-            self.asked.append(str(statement))
-            self.row = next(v for k, v in self.answers.items() if k in str(statement))
-            return self
 
-        def fetchone(self):
-            return self.row
+def test_a_template_a_createdb_login_made_is_never_copied(monkeypatch) -> None:
+    """The red-CI fix's review, through the scratch database itself: a
+    ``kazma_vector_template`` that is a template, owned by a login with
+    CREATEDB alone and open to connections, was copied for the reference.
+    Now it is refused before anything is made from it. Control: the
+    superuser's closed template is copied."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.db import reference_schema
 
-    quiet = _Conn(False, True)
-    assert reference_schema._template_for(quiet, False) == "template0" and quiet.asked == []
-    assert reference_schema._template_for(_Conn(False, True), True) == reference_schema.VECTOR_TEMPLATE
-    assert reference_schema._template_for(_Conn(True, True), True) == "template0"
-    assert reference_schema._template_for(_Conn(False, None), True) == "template0", "no template: the look says so"
-    assert reference_schema._template_for(_Conn(False, False), True) == "template0", "not a template: never copied"
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    server = _Server([], login=(False, True), template=(True, True, False, "kazma_app"))
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+    with pytest.raises(reference_schema.VectorTemplateRefused):
+        with reference_schema.scratch_database(url, vectors=True):
+            pass
+    assert not [line for line in server.said if line.startswith("CREATE DATABASE")], server.said
+    server = _Server([], login=(False, True), template=(True, False, True, "postgres"))
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+    monkeypatch.setattr(reference_schema, "_check_template", lambda url, name: None)
+    with reference_schema.scratch_database(url, vectors=True):
+        pass
+    assert [line for line in server.said if "TEMPLATE \"kazma_vector_template\"" in line], "the control"
+
+
+@pytest.mark.parametrize("row,said", [
+    ((True, False, False, "kazma_app"), "its owner kazma_app is not a superuser"),
+    ((True, True, True, "postgres"), "anyone may connect to it"),
+    ((False, False, True, "postgres"), "it is not a template"),
+])
+def test_a_vector_template_no_superuser_made_is_refused_and_said(row, said) -> None:
+    """The red-CI fix's review (Low, fails closed): any database named
+    ``kazma_vector_template`` that was a template was used, whoever owned it.
+    A login with CREATEDB alone could make one first (its pgvector refused):
+    Kazma then said "the server has no kazma_vector_template" -- false -- and
+    held a second person back. Now only a template a superuser owns and no
+    one may connect to is used, and any other is said as what it is, with
+    the code the page words (``reference_template``). Control: the
+    superuser's closed template is used (the case above)."""
+    from kazma_core.db import reference_schema, row_security
+
+    with pytest.raises(reference_schema.VectorTemplateRefused) as refused:
+        reference_schema._template_for(_Template(row), True, False)
+    assert refused.value.strangers == [said] and refused.value.what == refused.value.NOT_A_SUPERUSERS
+
+    def raised(*_a, **_k):
+        raise refused.value
+
+    import unittest.mock
+
+    with unittest.mock.patch.object(row_security, "_reference_shapes", raised):
+        (found,) = row_security._reference_findings(None, "postgresql://kazma_app@127.0.0.1/kazma", {}, [], None)
+    assert found.reason == row_security.REFERENCE_TEMPLATE and said in found.problem, found
+    assert "no kazma_vector_template" not in found.problem and "drop it" in found.fix, found

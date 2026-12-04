@@ -374,7 +374,8 @@ waits for it: People refuses a new account until the lock is armed.
    `[spaces] the second lock is armed`; if something is missing it says
    why, sends the alert "Spaces' second lock is not armed", and the
    Dashboard's open problems show it with the reason and what closes it.
-   `kazma doctor` shows the switch, the role and the rules.
+   `kazma doctor` shows the switch, the role and the rules, and whether the
+   running Kazma armed the lock, in English and Arabic.
 
 `kazma spaces migrate --check` lists the second lock after what the switch
 asks: "Spaces' second lock on Postgres is armed" is what a second person
@@ -421,7 +422,12 @@ While it is armed:
   anything attached from another table (a foreign key, an inheriting
   table), keeps a second person waiting and is named on the Dashboard until
   it is removed. So are an event trigger and a table in Postgres' own
-  schemas named like one of Kazma's.
+  schemas named like one of Kazma's. When Kazma cannot make that copy (its
+  login has no CREATEDB; or pgvector's table is compared and the server has
+  no `kazma_vector_template` made by the superuser), People and the
+  Dashboard say which, and what fixes it. The scratch database is dropped
+  when the comparison is done; one left by a Kazma that stopped while it
+  was making it is dropped at the next start.
 - **A memory copy on another server that is down** is said as that
   server's outage; recall goes on without it.
 

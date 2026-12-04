@@ -142,7 +142,11 @@ an install with one account behaves as before.
   is the owner's rows) and count every space's table in full: on live, when
   it is idle. `scripts/row_security.py` takes another address only from an
   environment variable it is named (`--url-from`), never its command line
-  (§26 D); `kazma doctor` gives it one line while nothing is armed.
+  (§26 D); `kazma doctor` gives the catalog one line while nothing is
+  armed, and one more, in English and Arabic, on whether the running Kazma
+  armed it: read from the server's record by `second_lock.running_kazma`
+  (the same reading as the precondition's, `_kept_reading`; the file only,
+  never the database or the reference; stale or missing is "not known").
 - **Once armed, the shared pool has a space half** (S4-01 step 3,
   `db/postgres_pool.py`, `db/row_security.py`; nothing arms it yet but tests:
   `row_security.armed()`, step 6 arms at start). `PostgresPool.connection`
@@ -382,7 +386,14 @@ an install with one account behaves as before.
     reads clean. **A problem found while running never disarms**: what the
     rules no longer allow is refused, and the next start arms only once
     `apply` and the proof hold again. Only Spaces switched off disarms
-    (gate, with a planted disarm).
+    (gate, with a planted disarm). **What closes it stays true when read
+    later** (merge review Low, 2026-12-04: "Kazma puts it back by itself"
+    closed a problem the look had already failed to mend): every sentence
+    of the lock that says Kazma or its check puts something back also says
+    what stays until fixed by hand, and its Arabic says it too
+    (`_MISSING_CLOSES`, `_DIFFER_CLOSES`, `settings.people_pre_why.*`; gate
+    `test_what_closes_a_rule_not_in_place_stays_true_when_read_later`, the
+    two old sentences as its control).
   - **What `check` reads** (the second review, all on Postgres with a
     planted control each, `tests/test_pg_second_lock_arming.py`): the
     space role's rights on a table, whole or on any column
@@ -409,8 +420,16 @@ an install with one account behaves as before.
     `reference_schema.MAKERS` run by its own code on the search path
     `public,pg_temp` whatever the login's settings say, the rules put in
     place by `apply(mark=False)`, read, dropped -- once a process, kept for
-    its looks. Its name carries its time; one a stopped process left is
-    dropped by the next a day later, and no other database is touched. It
+    its looks. Its maker's connection holds a session advisory lock named by
+    it (`reference_schema._MAKERS_LOCK`) from before it is made until it is
+    dropped; one no session holds the lock of and no client is connected to
+    (`_LEFTOVERS_SQL`, `pg_locks` on any database of the server) is a stopped
+    process's, and the next maker drops it, as does a start on its way to
+    arming (`second_lock._drop_leftover_references` ->
+    `reference_schema.drop_leftovers`), whatever its age -- until
+    2026-12-04 a crash's lasted a day (merge review Low). No other database
+    is touched. A login that may not create a database is read from the
+    catalog first (`CreateDatabaseRefused`, no CREATE sent). It
     is asked for by name (`check(reference=True)`): only the arming proof,
     the armed look, the armed precondition and `scripts/row_security.py
     check` do (`tests/test_reference_schema.py` lists every caller); doctor,
@@ -430,14 +449,24 @@ an install with one account behaves as before.
     holds a second person back; one of Kazma's this database lacks (its
     store has not made it yet) is a note. A column whose collation is not
     Postgres' own is said on its own too. A reference that cannot be made
-    (no CREATEDB) is a finding: unknown is never "the same". pgvector is
+    (no CREATEDB) is a finding: unknown is never "the same". Its cause is a
+    code (`row_security.REFERENCE_REASONS`: no CREATEDB, no vector template,
+    a template refused, anything else), carried by the arming's reason, the
+    look's `Arming.cause` and the precondition, so People and the Dashboard
+    say the cause in English and Arabic, not "the proof did not hold" (merge
+    review Low; gate: every `Finding(reason=...)` names one of them, each in
+    `_CLOSES` and worded). pgvector is
     not a trusted extension, so Kazma's login (no superuser) cannot make it
     in the scratch database: with pgvector's table to compare, the scratch
     database is copied from `reference_schema.VECTOR_TEMPLATE`, which a
     superuser makes once (`deploy/postgres/kazma_vector_template.sql`:
-    `template0` and pgvector, no connections), and each copy is read before
-    a maker runs -- anything but pgvector's own objects is refused
-    (`_template_strangers`). No template: the finding names the script (from
+    `template0` and pgvector, no connections). Only a template a superuser
+    owns and no one may connect to is used (`_template_for`: a login with
+    CREATEDB alone could make one of that name first, and Kazma said "no
+    template"; now it names the owner), the script refuses to run as anyone
+    but a superuser or over a database such a login owns, and each copy is
+    read before a maker runs -- anything but pgvector's own objects, or no
+    pgvector, is refused (`_template_strangers`). No template: the finding names the script (from
     286fb8a0f to 2026-12-04 every pgvector install read "could not be
     made", and CI's pgvector jobs were red). Every call
     site of `ensure_schema` is a maker or declared outside the rules

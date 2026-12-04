@@ -61,7 +61,16 @@ process is armed, and keeps it honest while it runs:
 refused until the lock is armed (its proof held at the start) and its rules
 are in place now. The server answers from its own state; a command run
 beside it (``kazma spaces migrate --check``) reads the record the server
-keeps of it (:data:`RECORD_FILE`). On SQLite it does not apply.
+keeps of it (:data:`RECORD_FILE`). On SQLite it does not apply. ``kazma
+doctor`` says from the same record, read-only, whether the running Kazma
+armed it (:func:`running_kazma`).
+
+**When Kazma's own schema cannot be made to compare with** (the reference,
+``db.reference_schema``: no CREATEDB, no vector template, a template that
+is not a superuser's), the cause is passed on as its code
+(``row_security.REFERENCE_REASONS``) -- by the arming, the look and the
+precondition -- so the People page and the Dashboard say it in English and
+Arabic instead of "the proof does not hold".
 
 Nothing here reads a request; the scripts and commands that never prime the
 switch (``kazma ask``, ``acp``, ``mcp``, migrations, soaks) are not armed
@@ -89,6 +98,7 @@ __all__ = [
     "Arming",
     "Budget",
     "OpenProblem",
+    "Running",
     "arm_at_start",
     "check_rules",
     "look_after_restore",
@@ -96,6 +106,7 @@ __all__ = [
     "precondition",
     "read_record",
     "record_path",
+    "running_kazma",
     "space_right_refused",
     "spaces_switched_off",
     "wanted",
@@ -165,10 +176,38 @@ _CLOSES = {
     SWITCH_UNREAD: ("Kazma reads it again at its next look (every 15 minutes) once its settings database answers; "
                     "if people are in Spaces, put " + SWITCH + "=1 back in the install's .env, " + _RELOAD + "."),
 }
+#: Why Kazma's own schema could not be made beside the real one to compare
+#: with (``row_security.REFERENCE_REASONS``): the proof, the look and the
+#: precondition pass the code on, so the page says the cause, not "the proof
+#: does not hold" (the merge review's Low).
+_AGAIN = ("Then, armed, Kazma tries again at its next check (within 15 minutes); not armed, reload Kazma when it "
+          "is idle (kazma_guard.py --reload --when-idle): it arms at the start.")
+_REFERENCE_CLOSES = {
+    "reference_no_createdb": ("Give Kazma's database login CREATEDB: kazma setup postgres runs "
+                              "deploy/postgres/kazma_app_role.sql, which gives it. " + _AGAIN),
+    "reference_no_template": ("As the database superuser, run deploy/postgres/kazma_vector_template.sql once on "
+                              "this server (pgvector's table is compared, and only a superuser makes pgvector). "
+                              + _AGAIN),
+    "reference_template": ("As the database superuser, drop kazma_vector_template (ALTER DATABASE "
+                           "kazma_vector_template IS_TEMPLATE false; DROP DATABASE kazma_vector_template) and run "
+                           "deploy/postgres/kazma_vector_template.sql again. " + _AGAIN),
+    "reference_failed": "python scripts/row_security.py check says what failed (kazma.log too); fix it. " + _AGAIN,
+}
+_CLOSES.update(_REFERENCE_CLOSES)
 _DISARMED_CLOSES = "Spaces is off: switch it on (kazma spaces migrate --switch-on), " + _RELOAD + "."
-_MISSING_CLOSES = ("python scripts/row_security.py check lists what is missing; Kazma puts it back by itself "
-                   "at its next look (every 15 minutes) when it can, else python scripts/row_security.py apply "
-                   "as the tables' owner.")
+#: What closes rules a look found missing and could not put back. It must
+#: stay true when read later: the look runs again every 15 minutes, but it
+#: only puts Kazma's own pieces back and takes away, as the tables' owner,
+#: what opens a space's rows; anything else stays until someone fixes it
+#: (the merge review's Low: "Kazma puts it back by itself" was read as all).
+_MISSING_CLOSES = ("Kazma's check every 15 minutes tries again, but it only puts Kazma's own pieces back and takes "
+                   "away, as the tables' owner, what opens a space's rows; what it could not put back stays until "
+                   "it is fixed by hand. python scripts/row_security.py check lists it; as the tables' owner, drop "
+                   "what is not Kazma's, then python scripts/row_security.py apply puts Kazma's own back.")
+#: What closes rules that differ now, before a look has read them.
+_DIFFER_CLOSES = ("Kazma's next check (within 15 minutes) puts Kazma's own pieces back and takes away, as the "
+                  "tables' owner, what opens a space's rows; anything else stays until it is fixed by hand. "
+                  "python scripts/row_security.py check lists them.")
 
 
 @dataclass
@@ -197,10 +236,14 @@ class Arming:
     #: What the problem names (a table, a view, a function, a role): data the
     #: page shows beside the catalog's sentence for :attr:`reason`.
     names: list[str] = field(default_factory=list)
+    #: Armed, with :attr:`rules_missing`: why its rules could not be read
+    #: whole, as a code, when Kazma's own schema could not be made to compare
+    #: with (``row_security.REFERENCE_REASONS``); "" otherwise.
+    cause: str = ""
 
 
 #: A field a record kept by an older Kazma may lack.
-_OPTIONAL = ("writer", "names")
+_OPTIONAL = ("writer", "names", "cause")
 
 
 _last = Arming()
@@ -283,7 +326,8 @@ def read_record(path: Path | str | None = None) -> Arming | None:
     if not isinstance(named, list):
         raise ValueError(f"{target} is not the second lock's record")
     kept["names"] = [str(n) for n in named]
-    if not (isinstance(kept["armed"], bool) and isinstance(kept["wanted"], bool)
+    kept["cause"] = data.get("cause", "")
+    if not (isinstance(kept["armed"], bool) and isinstance(kept["wanted"], bool) and isinstance(kept["cause"], str)
             and isinstance(kept["detail"], list) and all(isinstance(kept[n], (int, float)) for n in ("at", "since"))
             and all(isinstance(kept[n], str) for n in ("why", "disarmed", "reason", "rules_missing"))):
         raise ValueError(f"{target} is not the second lock's record")
@@ -500,9 +544,26 @@ def arm_at_start(url: str | None = None) -> Arming:
         return _not_armed(FAILED, described_error("the second lock could not be put in place", exc))
 
 
+def _drop_leftover_references(url: str) -> None:
+    """A start that arms first drops the scratch databases a stopped Kazma
+    left while making its reference (``reference_schema.drop_leftovers``):
+    a crash's leftover lasts until this start, not a day (the merge review's
+    Low). Only on the way to arming -- a start that does not arm reads
+    nothing -- and never raising: one that cannot be dropped is said, and
+    the next reference made drops it."""
+    from kazma_core.db import reference_schema
+
+    try:
+        reference_schema.drop_leftovers(url)
+    except _failures() as exc:
+        logger.warning("[spaces] the second lock's leftover scratch databases could not be dropped at the start "
+                       "(%s): the next reference Kazma makes drops them", type(exc).__name__)
+
+
 def _arm_now(url: str) -> Arming:
     from kazma_core.db import row_security
 
+    _drop_leftover_references(url)
     done = row_security.apply(url)
     if not done.complete:
         return _not_armed(RULES, "its rules are not all in place", [
@@ -511,7 +572,9 @@ def _arm_now(url: str) -> Arming:
         return _not_armed(BACKFILL, "the checkpoints were not given their threads' spaces", [done.not_backfilled])
     proof = row_security.prove(url, _known_spaces())
     if not proof.holds:
-        return _not_armed(PROOF, "the proof does not hold", [
+        # Kazma's own schema not made to compare with is the cause to say
+        # first: without it nothing else was compared.
+        return _not_armed(row_security.reference_reason(proof.findings) or PROOF, "the proof does not hold", [
             *(f"{f.subject}: {f.problem}" for f in proof.findings if f.blocking),
             *(f"{s.table}: {s.rows} row(s) of {s.space!r} ({s.why})" for s in proof.strays),
             *proof.failed, *proof.copies],
@@ -713,7 +776,7 @@ def _put_back(reason: str, address: str) -> list[str]:
         missing = _blocking(address)
         if not missing:
             if _last_arming().rules_missing:
-                _changed(rules_missing="", names=[])  # put back by hand since the last look
+                _changed(rules_missing="", names=[], cause="")  # put back by hand since the last look
             return []
         done = row_security.apply(address)
         gone = row_security.remove_opening(address)
@@ -731,7 +794,7 @@ def _put_back(reason: str, address: str) -> list[str]:
         logger.warning("[spaces] the second lock's rules were missing or changed (%s: %d, e.g. %s; a restore of "
                        "the shared tables takes the rights, a hand edit the rest) and are put back%s", reason,
                        len(missing), missing[0], f"; removed: {'; '.join(removed)}" if removed else "")
-        _changed(rules_missing="", names=[])
+        _changed(rules_missing="", names=[], cause="")
         from kazma_core.observability.ops_alerts import alert  # never raises
 
         alert("spaces.second_lock_put_back", "Spaces' second lock's rules were put back",
@@ -742,18 +805,22 @@ def _put_back(reason: str, address: str) -> list[str]:
     _not_in_place(reason, [done.refused, done.not_backfilled, *left, *done.unresolved,
                            *(f"{t}: not taken in time" for t in done.left), *gone.left,
                            *(f"removed: {line}" for line in removed)],
-                  names=[*(f.subject for f in still), *done.left])
+                  names=[*(f.subject for f in still), *done.left], cause=row_security.reference_reason(still))
     return missing
 
 
-def _not_in_place(reason: str, detail: list[str], *, names: Iterable[str] = ()) -> None:
+def _not_in_place(reason: str, detail: list[str], *, names: Iterable[str] = (), cause: str = "") -> None:
+    """Armed, and its rules not all in place after a look: said, kept, and
+    the alert. *cause* is the code of what kept the rules from being read
+    whole (Kazma's own schema not made to compare with), passed on to the
+    page."""
     lines = [str(d) for d in detail if d]
     logger.warning("[spaces] the second lock's rules are not all in place and were not put back (%s): %s", reason,
                    "; ".join(lines))
     said = "; ".join(lines[:5]) or reason
     with _last_lock:
         since = _last.since if _last.rules_missing else time.time()
-    _changed(rules_missing=f"{reason}: {said}", since=since, names=sorted({str(n) for n in names}))
+    _changed(rules_missing=f"{reason}: {said}", since=since, names=sorted({str(n) for n in names}), cause=cause)
     from kazma_core.observability.ops_alerts import alert  # never raises
 
     alert("spaces.second_lock_not_in_place", "Spaces' second lock is not in place", said, severity="error")
@@ -787,7 +854,8 @@ def open_problem() -> OpenProblem | None:
         return None
     if state.armed:
         if state.rules_missing:
-            return OpenProblem(NOT_IN_PLACE_ALERT, state.rules_missing, state.since, _MISSING_CLOSES, RULES_MISSING,
+            return OpenProblem(NOT_IN_PLACE_ALERT, state.rules_missing, state.since,
+                               _CLOSES.get(state.cause, _MISSING_CLOSES), state.cause or RULES_MISSING,
                                list(state.names))
         return None
     if state.disarmed:
@@ -868,17 +936,50 @@ def precondition(url: str | None = None) -> tuple[bool, str, str, bool, str]:
                       "checks (the first lock) hold each space apart", "", False, NOT_POSTGRES)
     from kazma_core.db import row_security
 
+    answer, _state, said = _kept_reading(address)
+    if answer is not None:
+        return answer
+    # Armed here: the rules read as the look reads them, each table against
+    # what Kazma makes (only this branch; the unarmed ones read none).
+    found = [f for f in row_security.check(address, reference=True) if f.blocking]
+    if found:
+        now = [f"{f.subject}: {f.problem}" for f in found]
+        return (False, f"armed at {said}, and {len(now)} of its rules differ now: {'; '.join(now[:3])}",
+                _CLOSES.get(row_security.reference_reason(found), _DIFFER_CLOSES), True,
+                row_security.reference_reason(found) or DIFFER_NOW)
+    return True, f"armed at {said}, its proof held then, and its rules are in place now", "", True, ""
+
+
+def _kept_reading(address: str, *, role: bool = True) -> tuple[tuple[bool, str, str, bool, str] | None,
+                                                               Arming | None, str]:
+    """What the start decided and what happened since, as a reader beside
+    the database has it: (answer, state, said). *answer* is the
+    precondition's "no" when the state alone decides it; None when the lock
+    is armed and nothing kept says a rule is missing (the precondition then
+    reads the rules now). *state* is what was read (None when nothing is),
+    *said* whose state it is. This server's own state, else the record the
+    running server keeps, read only while that server runs (else "stale",
+    review L2). One reading for the precondition and ``kazma doctor``.
+    Reads no database, unless *role* adds what the space role lacks (its
+    catalog row, read-only) to what closes a switch that is off.
+    ``ValueError`` when the record is there and is not one."""
+    from kazma_core.db import row_security
+
+    def role_words() -> str:
+        return _role_words(address) if role else ""
+
     here = _last_arming()
     if here.at:
         state, said = here, f"this server's start at {_when(here.at)}"
         if state.armed and not row_security.armed():
-            return False, f"armed at {said}, and no longer armed in this process", ARM_STEPS, True, NOT_HERE
+            return (False, f"armed at {said}, and no longer armed in this process", ARM_STEPS, True, NOT_HERE), \
+                state, said
     else:
-        state = read_record()
-        if state is None:
+        kept = read_record()
+        if kept is None:
             return (False, "no start of Kazma has said whether it is armed (nothing is kept in "
-                           f"{RECORD_FILE} yet)", ARM_STEPS + _role_words(address), True, NOTHING_KEPT)
-        said = f"Kazma's start at {_when(state.at)}, as it kept it"
+                           f"{RECORD_FILE} yet)", ARM_STEPS + role_words(), True, NOTHING_KEPT), None, ""
+        state, said = kept, f"Kazma's start at {_when(kept.at)}, as it kept it"
         running = _kept_by_a_running_kazma(state)
         if running is not True:
             whose = f"process {state.writer.get('pid', '?')}, started at {_when(state.at)}"
@@ -886,26 +987,46 @@ def precondition(url: str | None = None) -> tuple[bool, str, str, bool, str]:
                            + ("is no longer running" if running is False else "cannot be told to be running")
                            + f" ({whose}); the Kazma running now, if one is, has not kept its own",
                     "If Kazma is running, reload it when it is idle (kazma_guard.py --reload --when-idle): its "
-                    "start keeps its own; kazma.log says why if it could not.", True, STALE)
+                    "start keeps its own; kazma.log says why if it could not.", True, STALE), state, said
     if not state.armed:
         if state.disarmed:
             return (False, f"{state.disarmed} at {_when(state.since)}: the lock is disarmed", _DISARMED_CLOSES,
-                    True, DISARMED)
+                    True, DISARMED), state, said
         if not state.wanted and state.reason not in _WITHOUT_SWITCH:
-            return (False, f"the switch is off: {SWITCH} was not set at {said}", ARM_STEPS + _role_words(address),
-                    True, OFF)
+            return (False, f"the switch is off: {SWITCH} was not set at {said}", ARM_STEPS + role_words(),
+                    True, OFF), state, said
         return (False, f"not armed at {said}: {state.why}",
-                _CLOSES.get(state.reason, ARM_STEPS) + _role_words(address), True, state.reason or OFF)
+                _CLOSES.get(state.reason, ARM_STEPS) + role_words(), True, state.reason or OFF), state, said
     if state.rules_missing:
-        return (False, f"armed, and its rules are not all in place ({state.rules_missing})", _MISSING_CLOSES, True,
-                RULES_MISSING)
-    # Armed here: the rules read as the look reads them, each table against
-    # what Kazma makes (only this branch; the unarmed ones above read none).
-    now = [f"{f.subject}: {f.problem}" for f in row_security.check(address, reference=True) if f.blocking]
-    if now:
-        return (False, f"armed at {said}, and {len(now)} of its rules differ now: {'; '.join(now[:3])}",
-                _MISSING_CLOSES, True, DIFFER_NOW)
-    return True, f"armed at {said}, its proof held then, and its rules are in place now", "", True, ""
+        return (False, f"armed, and its rules are not all in place ({state.rules_missing})",
+                _CLOSES.get(state.cause, _MISSING_CLOSES), True, state.cause or RULES_MISSING), state, said
+    return None, state, said
+
+
+class Running(NamedTuple):
+    """Whether the running Kazma armed the second lock, as ``kazma doctor``
+    says it: *armed* True, False, or None when no running Kazma's state
+    can be read; *reason* the precondition's code of why it does not hold
+    ("" when armed and whole as kept); *at* when the start decided it (0
+    when unknown)."""
+
+    armed: bool | None
+    reason: str
+    at: float
+
+
+def running_kazma(url: str | None = None) -> Running:
+    """Whether the running Kazma's start armed the lock, from the record it
+    keeps (:func:`_kept_reading`): read-only, the record and nothing else --
+    never the database, never the reference. ``ValueError`` when the record
+    is there and is not one. Blocking (a file)."""
+    address = url if url is not None else _database_url()
+    if not _is_postgres(address):
+        return Running(None, NOT_POSTGRES, 0.0)
+    answer, state, _said = _kept_reading(address, role=False)
+    if state is None or (answer is not None and answer[4] in (STALE, NOTHING_KEPT)):
+        return Running(None, answer[4] if answer else NOTHING_KEPT, 0.0)
+    return Running(state.armed, answer[4] if answer else "", state.at)
 
 
 def _reset_for_tests() -> None:

@@ -148,7 +148,9 @@ in `.env` ([how to arm and disarm it](../guide/spaces#the-second-lock-on-postgre
 With Spaces on, a second person waits for it: `kazma spaces migrate --check`
 says whether the running Kazma armed it, and why not.
 `kazma doctor` shows whether it is asked for, whether the role is there and
-whether every table holds its rule, and `python scripts/row_security.py check`
+whether every table holds its rule, and on one more line, in English and
+Arabic, whether the running Kazma armed it (read from the record that Kazma
+keeps, never from the database); `python scripts/row_security.py check`
 lists any difference. To take the lock out for good, run
 [`deploy/postgres/kazma_space_role_remove.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_space_role_remove.sql)
 as the superuser: Kazma signs in as the tables' owner, which the policies
@@ -165,8 +167,16 @@ pgvector, run
 once as the superuser (again after a pgvector upgrade). It makes the
 template `kazma_vector_template`: `template0` and pgvector, no one may
 connect to it. Kazma copies it for the comparison and refuses a copy that
-holds anything else. Without it the second lock says pgvector's table
-cannot be compared, names the script, and never lets a second person in.
+holds anything else, or lacks pgvector. It uses only a template a superuser
+owns and no one may connect to: a login that may create databases could
+make one of that name first, and Kazma names its owner instead of using it.
+The script refuses to run as anyone but a superuser, and refuses such a
+database; drop it as the superuser (`ALTER DATABASE kazma_vector_template
+IS_TEMPLATE false; DROP DATABASE kazma_vector_template;`) and run the script
+again. Without the template the second lock says pgvector's table cannot be
+compared, names the script, and never lets a second person in. The People
+page and the Dashboard say which of these it is, in English and Arabic, and
+so for a login without CREATEDB.
 
 1. Run the script as the superuser, in Kazma's database:
 

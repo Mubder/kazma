@@ -76,12 +76,14 @@ from kazma_core.db.pg_schema import SCHEMA_LOCK_KEY
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "REFERENCE_REASONS",
     "RULES",
     "SPACE_ROLE",
     "apply",
     "check",
     "in_place",
     "prove",
+    "reference_reason",
     "remove_opening",
     "rules",
     "space_rows",
@@ -372,6 +374,30 @@ class Finding:
     problem: str
     fix: str = ""
     blocking: bool = True
+    #: Why, as a code, where the page words it in English and Arabic (one of
+    #: :data:`REFERENCE_REASONS`); "" for the rest, said in the log's words.
+    reason: str = ""
+
+
+#: The subject of a finding about Kazma's own schema made beside the real
+#: one (``db.reference_schema``).
+REFERENCE_SUBJECT = "Kazma's reference schema"
+#: Why the reference could not be made, as a code: the login may not create
+#: a database; pgvector's table is compared and the server has no vector
+#: template; the template is not one a superuser made as the script does, or
+#: a copy of it holds more than pgvector (or lacks it); anything else (the
+#: log says it). The arming, the look and the precondition pass it on, and
+#: the People page and the Dashboard word it (``settings.people_pre_why.*``).
+REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_FAILED = (
+    "reference_no_createdb", "reference_no_template", "reference_template", "reference_failed")
+REFERENCE_REASONS = (REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_FAILED)
+
+
+def reference_reason(found: Iterable[Finding]) -> str:
+    """The code of a blocking finding that says the reference could not be
+    made, or "": without it nothing else could be compared, so it is the
+    first thing to close."""
+    return next((f.reason for f in found if f.blocking and f.reason in REFERENCE_REASONS), "")
 
 
 def _present(cur: Any, names: Iterable[str]) -> list[str]:
@@ -898,26 +924,32 @@ def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present:
     from kazma_core.errors import described_error
 
     vectors = vector_table if vector_table and vector_table in present else None
+    template, script = reference_schema.VECTOR_TEMPLATE, reference_schema.VECTOR_TEMPLATE_SCRIPT
     try:
         shapes = _reference_shapes(url, all_rules, vectors, _vector_dimension(cur, vectors))
+    except reference_schema.CreateDatabaseRefused:
+        return [Finding(REFERENCE_SUBJECT, "Kazma's own schema cannot be made beside this database to compare its "
+                        "tables with: Kazma's login may not create a database (it has no CREATEDB)",
+                        "give the login CREATEDB: kazma setup postgres runs deploy/postgres/kazma_app_role.sql, "
+                        "which gives it; then reload Kazma when it is idle", reason=REFERENCE_NO_CREATEDB)]
     except reference_schema.VectorExtensionRefused:
-        return [Finding("Kazma's reference schema", f"pgvector's table cannot be made beside this database to "
+        return [Finding(REFERENCE_SUBJECT, f"pgvector's table cannot be made beside this database to "
                         f"compare it with: Kazma's login may not make pgvector's extension (only a superuser "
-                        f"does), and the server has no {reference_schema.VECTOR_TEMPLATE}",
-                        f"as the superuser, run {reference_schema.VECTOR_TEMPLATE_SCRIPT} once on this server")]
+                        f"does), and the server has no {template}",
+                        f"as the superuser, run {script} once on this server", reason=REFERENCE_NO_TEMPLATE)]
     except reference_schema.VectorTemplateRefused as exc:
-        # The template's own catalog names (a superuser made them), never a
-        # row's text: said whole, so the owner sees what to take out.
-        return [Finding("Kazma's reference schema", f"{reference_schema.VECTOR_TEMPLATE} holds what is not pgvector's "
-                        f"({'; '.join(exc.strangers[:12])}): the reference is not made from it",
-                        f"as the superuser, drop it (ALTER DATABASE {reference_schema.VECTOR_TEMPLATE} IS_TEMPLATE false; "
-                        f"DROP DATABASE {reference_schema.VECTOR_TEMPLATE}) and run "
-                        f"{reference_schema.VECTOR_TEMPLATE_SCRIPT} again")]
+        # The template's own catalog names (a superuser made them), or its
+        # owner's: never a row's text, said whole, so the owner sees what
+        # to take out.
+        return [Finding(REFERENCE_SUBJECT, f"{template} {exc.what} ({'; '.join(exc.strangers[:12])}): the "
+                        "reference is not made from it",
+                        f"as the superuser, drop it (ALTER DATABASE {template} IS_TEMPLATE false; DROP DATABASE "
+                        f"{template}) and run {script} again", reason=REFERENCE_TEMPLATE)]
     except _reference_errors() as exc:
-        return [Finding("Kazma's reference schema", str(described_error(
+        return [Finding(REFERENCE_SUBJECT, str(described_error(
             "Kazma's own schema could not be made beside this database to compare its tables with", exc)),
-            "Kazma's login needs CREATEDB on the server (deploy/postgres/kazma_app_role.sql gives it); "
-            "the reason says what else failed")]
+            "kazma.log says what failed, under the ref above; the next look makes it again",
+            reason=REFERENCE_FAILED)]
     out: list[Finding] = []
     for table in present:
         real = _shape(cur, table)
