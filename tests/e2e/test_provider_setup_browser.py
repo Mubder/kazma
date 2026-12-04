@@ -494,3 +494,79 @@ def test_the_dialogs_beside_it_ask_too(kazma) -> None:  # noqa: F811
         finally:
             browser.close()
     assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_swarm_edit_worker_dialog_asks_too(kazma, lang) -> None:  # noqa: F811
+    """The swarm's edit-worker dialog (plain script, not Alpine) dropped a
+    changed role on any click outside and on Escape, until 2026-12-04. What
+    it fills in on open is not typing: untouched, it closes at once. Its
+    Escape listener is on the document, ahead of the question's own on the
+    window: the question must stay up for that same key press."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+            ctx.add_cookies([{"name": "kazma-lang", "value": lang,
+                              "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(base + "/", wait_until="domcontentloaded")
+            page.locator("a.nav-link[href='/swarm']").first.click()
+            page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
+            # A worker's card as the page draws one (the test install runs no swarm).
+            page.evaluate("""() => { const card = document.createElement('div'); card.id = 'worker-card-w1';
+                card.innerHTML = '<span data-model="model-a" data-provider=""></span>'
+                  + '<span class="badge badge-accent">backend</span>';
+                (document.querySelector('.page-body') || document.body).appendChild(card); }""")
+            dialog = page.locator("#edit-worker-modal")
+            role = page.locator("#edit-worker-role")
+            question = page.locator(".modal-overlay:has(#modal-title)")
+
+            # Opened and left as it was filled in: a click outside closes it.
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            assert role.input_value() == "backend"
+            _outside(page)
+            dialog.wait_for(state="hidden", timeout=5000)
+            assert question.count() == 0
+
+            # Changed: a click outside asks, in the page's language; going on keeps it.
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            role.select_option("reviewer")
+            _outside(page)
+            question.wait_for(state="visible", timeout=5000)
+            assert question.locator("#modal-title").inner_text().strip() == TRANSLATIONS["common.discard_title"][lang]
+            question.locator(".modal-footer .btn").first.click()
+            question.wait_for(state="detached", timeout=5000)
+            assert dialog.is_visible() and role.input_value() == "reviewer"
+
+            # Escape asks too, and the question stays up; Escape on it keeps the dialog.
+            page.keyboard.press("Escape")
+            question.wait_for(state="visible", timeout=5000)
+            page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")
+            assert question.is_visible()
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert dialog.is_visible() and role.input_value() == "reviewer"
+
+            # Discard closes it; opened again, it starts clean.
+            page.keyboard.press("Escape")
+            question.wait_for(state="visible", timeout=5000)
+            question.locator(".modal-footer .btn").last.click()
+            dialog.wait_for(state="hidden", timeout=5000)
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            assert role.input_value() == "backend"
+            page.keyboard.press("Escape")
+            dialog.wait_for(state="hidden", timeout=5000)
+            assert question.count() == 0
+        finally:
+            browser.close()
+    assert errors == [], errors

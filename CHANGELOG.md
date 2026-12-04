@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## The Swarm page's Edit Worker dialog asks before dropping a change (2026-12-04)
+
+- A changed role or model in Swarm → a worker's Edit was lost on any click
+  outside the dialog or on Escape. It now asks "Discard what you typed?"
+  («تجاهل ما كتبته؟»), as every other dialog with typed input has since the
+  guided provider setup (26 Nov). Opened and left as filled in, it still
+  closes at once.
+- The dialog guard asks once the Escape key press has gone round. A dialog
+  that hears Escape before the question does (the swarm's listens on the
+  document) no longer has its question dismissed by that same key press.
+- `tests/test_dialogs_keep_typed_input.py` now reads plain-script dialogs
+  too: the guard in the overlay's `onclick`, and its script forgetting the
+  filled-in values on open and asking on Escape, by the overlay's id. The
+  swarm dialog is no longer an exception.
+
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 
 - `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv

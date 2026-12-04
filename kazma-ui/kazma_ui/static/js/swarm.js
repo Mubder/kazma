@@ -169,8 +169,9 @@
         // The logs and edit-worker dialogs close on Escape too.
         var logs = $('logs-modal');
         if (logs && logs.style.display !== 'none') closeLogs();
+        // A changed role or model is not dropped without asking (the dialog guard).
         var edit = $('edit-worker-modal');
-        if (edit && edit.style.display !== 'none') closeEditWorker();
+        if (edit && edit.style.display !== 'none') window.KazmaDialogGuard.escape(e, $('edit-worker-modal'), closeEditWorker);
       }
     }, once);
   }
@@ -1556,7 +1557,12 @@
 
     // Show the modal
     var modal = $('edit-worker-modal');
-    if (modal) modal.style.display = 'flex';
+    if (modal) {
+      // The values filled in above are not typing: only what the person
+      // changes from here asks before a click outside or Escape drops it.
+      window.KazmaDialogGuard.opened($('edit-worker-modal'));
+      modal.style.display = 'flex';
+    }
   }
 
   function closeEditWorker() {
