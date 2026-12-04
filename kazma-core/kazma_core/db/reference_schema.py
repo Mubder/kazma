@@ -10,9 +10,14 @@ not written down by hand: it is made, by the same code the stores run
 in place there by ``row_security.apply``, read, and dropped.
 
 * :func:`scratch_database` -- ``CREATE DATABASE ... TEMPLATE template0`` as
-  Kazma's login (the role file gives it CREATEDB), dropped after, whatever
-  happened; one a stopped process left (named with its time) is dropped by
-  the next once a day old, and nothing else is.
+  Kazma's login (the role file gives it CREATEDB; a login without it is
+  :class:`CreateDatabaseRefused`, said as that), dropped after, whatever
+  happened. Its maker holds a lock named by it (a session advisory lock,
+  on a connection with no idle timeout) from before it is made until it is
+  dropped: one a stopped process left is no one's, and the next maker, or
+  the next start that arms, drops it once no session uses it and it is
+  :data:`UNHELD_MIN_AGE_S` old (:func:`drop_leftovers`; until 2026-12-04
+  only once a day old). Nothing else is touched.
 * :func:`make` -- every maker on the scratch database's address, inside the
   install's door (the scratch database is no space's).
 * pgvector's table: pgvector is not a trusted extension, so only a
@@ -20,12 +25,15 @@ in place there by ``row_security.apply``, read, and dropped.
   real database has pgvector's table and the login is no superuser, the
   scratch database is made from :data:`VECTOR_TEMPLATE` (a superuser makes
   it once, from ``template0`` with pgvector alone:
-  ``deploy/postgres/kazma_vector_template.sql``), and what it was given is
-  read before any maker runs: anything but pgvector's own objects
-  (:func:`_template_strangers`) is refused. With no template the reference
-  says the script. Until 2026-12-04 the scratch database came from
-  ``template0`` alone, and every pgvector install's look read "could not be
-  made" (CI's pgvector jobs, red from 286fb8a0f).
+  ``deploy/postgres/kazma_vector_template.sql``). Only a template a
+  superuser owns and no one may connect to is used (:func:`_template_for`;
+  a login with CREATEDB alone could make one of that name first), and what
+  a copy was given is read before any maker runs: anything but pgvector's
+  own objects, or pgvector missing (:func:`_template_strangers`), is
+  refused. With no template the reference says the script. Until
+  2026-12-04 the scratch database came from ``template0`` alone, and every
+  pgvector install's look read "could not be made" (CI's pgvector jobs,
+  red from 286fb8a0f).
 
 Every call site of ``pg_schema.ensure_schema`` in the product is a maker
 here, or declared as making no rule's table (:data:`OUTSIDE_THE_RULES`):
@@ -45,8 +53,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["MAKERS", "OUTSIDE_THE_RULES", "VECTOR_TEMPLATE", "VectorExtensionRefused", "VectorTemplateRefused", "make",
-           "scratch_database"]
+__all__ = ["MAKERS", "OUTSIDE_THE_RULES", "VECTOR_TEMPLATE", "CreateDatabaseRefused", "VectorExtensionRefused",
+           "VectorTemplateRefused", "drop_leftovers", "make", "scratch_database"]
 
 #: Every module that makes or changes a rule's table on Postgres, and what
 #: it makes. :func:`make` runs each, as the store does.
@@ -79,8 +87,44 @@ REFERENCE_POOL_MAX = 2
 #: The scratch database's name: this, its time of making, a random part.
 SCRATCH_PREFIX = "kazma_reference_"
 _SCRATCH_NAME = re.compile(rf"^{SCRATCH_PREFIX}(\d{{10}})_[0-9a-f]{{12}}$")
-#: A scratch database older than this was left by a stopped process.
-LEFTOVER_AFTER_S = 86400
+
+#: The maker's lock on its scratch database, a session advisory lock keyed
+#: by the database's name, held on the connection that makes and drops it:
+#: a process that stops lets it go with its connection. That connection
+#: sits idle while the makers run, so it turns the server's idle-session
+#: timeout off for itself (:data:`_NO_IDLE_TIMEOUT`, on servers that have
+#: one): only its process stopping, or its connection broken, lets it go.
+_MAKERS_LOCK = ("SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(%s::pg_catalog.text, "
+                "0::pg_catalog.int8))")
+#: ``idle_session_timeout`` (PostgreSQL 14 on, settable by any login for its
+#: own session) off on the maker's connection; nothing on an older server.
+_NO_IDLE_TIMEOUT = ("SELECT pg_catalog.set_config('idle_session_timeout', '0', false) "
+                    "WHERE pg_catalog.current_setting('server_version_num')::pg_catalog.int4 "
+                    "OPERATOR(pg_catalog.>=) 140000")
+#: A scratch database no lock holds is still kept this long after it was
+#: made (its name's time): an older Kazma takes no lock, and between its
+#: CREATE DATABASE and its makers' first connection nothing shows it is in
+#: use. It also bounds a maker whose connection broke while its makers ran
+#: (the lock lost with it): its database is not dropped under it before
+#: this, nor while a client is connected to it; a build that outlives both
+#: may have it dropped, which fails that build as its finding (never "the
+#: same"), made again at the next look.
+UNHELD_MIN_AGE_S = 600
+#: Kazma's login's scratch databases whose maker is gone: no session holds
+#: the maker's lock (a bigint key is shown with its high half in classid,
+#: its low half in objid, objsubid 1; on any database of the server) and no
+#: session at all is connected to it (``pid``: a login that may not read
+#: other roles' sessions still sees their pid). Their age is read from the
+#: name (:data:`UNHELD_MIN_AGE_S`).
+_LEFTOVERS_SQL = (
+    "SELECT d.datname::pg_catalog.text FROM pg_catalog.pg_database d "
+    "WHERE pg_catalog.pg_get_userbyid(d.datdba) OPERATOR(pg_catalog.=) CURRENT_USER "
+    "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype OPERATOR(pg_catalog.=) 'advisory' "
+    "AND l.granted AND l.objsubid OPERATOR(pg_catalog.=) 1 "
+    "AND ((l.classid::pg_catalog.int8 OPERATOR(pg_catalog.<<) 32) OPERATOR(pg_catalog.|) l.objid::pg_catalog.int8) "
+    "OPERATOR(pg_catalog.=) pg_catalog.hashtextextended(d.datname::pg_catalog.text, 0::pg_catalog.int8)) "
+    "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE a.datid OPERATOR(pg_catalog.=) d.oid "
+    "AND a.pid IS NOT NULL) ORDER BY 1")
 
 
 #: The template a superuser makes once on a server whose Kazma uses
@@ -111,18 +155,33 @@ class _ScratchNameError(RuntimeError):
 
 
 class VectorTemplateRefused(RuntimeError):
-    """A copy of :data:`VECTOR_TEMPLATE` holds what is not ``template0``'s
-    or pgvector's (*strangers*, :func:`_template_strangers`): never used."""
+    """:data:`VECTOR_TEMPLATE` is never used: a copy of it holds what is not
+    ``template0``'s or pgvector's, or lacks pgvector (*strangers*,
+    :func:`_template_strangers`); or it is not a template a superuser owns
+    and no one may connect to (:func:`_template_for`). *what* says which."""
 
-    def __init__(self, strangers: list[str]) -> None:
+    #: What a copy holds that is not pgvector's (the default).
+    HOLDS = "holds what is not pgvector's"
+    #: The database of that name is not one a superuser made as the script does.
+    NOT_A_SUPERUSERS = "is not a template a superuser owns and no one may connect to"
+
+    def __init__(self, strangers: list[str], what: str = HOLDS) -> None:
         self.strangers = strangers
-        super().__init__(f"{VECTOR_TEMPLATE} holds what is not pgvector's: {'; '.join(strangers[:12])}")
+        self.what = what
+        super().__init__(f"{VECTOR_TEMPLATE} {what}: {'; '.join(strangers[:12])}")
 
 
 class VectorExtensionRefused(RuntimeError):
     """pgvector's table is compared, and the scratch database cannot hold
     pgvector: Kazma's login may not make it (no superuser) and the server
     has no :data:`VECTOR_TEMPLATE`."""
+
+
+class CreateDatabaseRefused(RuntimeError):
+    """Kazma's login may not create a database (no CREATEDB, and no
+    superuser): the reference has nowhere to be made. The role file gives
+    it (``deploy/postgres/kazma_app_role.sql``, run by ``kazma setup
+    postgres``)."""
 
 
 def _scratch_name(now: float) -> str:
@@ -145,19 +204,22 @@ def _named_database(url: str) -> str:
     return str(conninfo_to_dict(url).get("dbname") or "")
 
 
-def _drop_leftovers(conn: Any, own_database: str, now: float) -> list[str]:
-    """Drop the scratch databases Kazma's login owns that a stopped
-    process left (older than :data:`LEFTOVER_AFTER_S`), and nothing else; a
-    newer one may be another process's reference being made."""
+def _drop_leftovers(conn: Any, own_database: str, now: float | None = None) -> list[str]:
+    """Drop the scratch databases Kazma's login owns that a stopped process
+    left -- no session holds their maker's lock, none is connected to them
+    (:data:`_LEFTOVERS_SQL`), and they were made more than
+    :data:`UNHELD_MIN_AGE_S` ago (an older Kazma's, which takes no lock,
+    may be between its CREATE and its first connection) -- and nothing
+    else: one another process is making holds its lock. *conn* is Kazma's
+    login's own, on any database of the server."""
     import psycopg
     from psycopg import sql
 
-    rows = conn.execute("SELECT datname FROM pg_catalog.pg_database WHERE pg_catalog.pg_get_userbyid(datdba) "
-                        "OPERATOR(pg_catalog.=) CURRENT_USER").fetchall()
+    at = time.time() if now is None else now
     dropped: list[str] = []
-    for (name,) in rows:
+    for (name,) in conn.execute(_LEFTOVERS_SQL).fetchall():
         found = _SCRATCH_NAME.match(str(name))
-        if not found or int(found.group(1)) > now - LEFTOVER_AFTER_S:
+        if not found or int(found.group(1)) > at - UNHELD_MIN_AGE_S:
             continue
         try:
             _assert_scratch(str(name), own_database)
@@ -172,26 +234,56 @@ def _drop_leftovers(conn: Any, own_database: str, now: float) -> list[str]:
     return dropped
 
 
+def drop_leftovers(url: str) -> list[str]:
+    """The scratch databases a stopped process left on the server of *url*,
+    dropped now (:func:`_drop_leftovers`), as Kazma's login: a start that
+    arms the lock asks first, so a crash's leftover lasts until the next
+    start (and at least :data:`UNHELD_MIN_AGE_S`), not a day. Raises what
+    the driver raises. Blocking."""
+    from kazma_core.db.row_security import _owner_connect
+
+    with _owner_connect(url, autocommit=True) as conn:
+        return _drop_leftovers(conn, _named_database(url))
+
+
 #: The path every maker's statement resolves names on in the scratch
 #: database, whatever the login's own settings name: the path a space's
 #: statements resolve on (``row_security.PINNED_OPTIONS``).
 MAKERS_PATH = "public,pg_temp"
 
 
-def _template_for(conn: Any, vectors: bool) -> str:
+def _login(conn: Any) -> tuple[bool, bool]:
+    """Kazma's login as the catalog has it: (superuser, may create a database)."""
+    row = conn.execute("SELECT r.rolsuper AS superuser, r.rolsuper OR r.rolcreatedb AS may_create "
+                       "FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) CURRENT_USER").fetchone()
+    return (bool(row[0]), bool(row[1])) if row else (False, False)
+
+
+def _template_for(conn: Any, vectors: bool, superuser: bool) -> str:
     """The template the scratch database is made from: ``template0``, or
     :data:`VECTOR_TEMPLATE` when pgvector's table is compared, Kazma's login
-    is no superuser and the server has the template (a template no one but
-    a superuser may change)."""
-    if not vectors:
+    is no *superuser* and the server has the template. Only a template a
+    superuser owns and no one may connect to is used: a login with CREATEDB
+    alone may make a database of that name first (its pgvector refused), and
+    Kazma said "no template" of it and held a second person back.
+    A database of that name that is not such a template is
+    :class:`VectorTemplateRefused`, saying what it is; with none, the
+    extension's refusal says the script (:class:`VectorExtensionRefused`)."""
+    if not vectors or superuser:
         return "template0"
-    superuser = conn.execute("SELECT r.rolsuper FROM pg_catalog.pg_roles r "
-                             "WHERE r.rolname OPERATOR(pg_catalog.=) CURRENT_USER").fetchone()
-    if superuser and superuser[0]:
+    found = conn.execute(
+        "SELECT d.datistemplate, d.datallowconn, r.rolsuper, pg_catalog.pg_get_userbyid(d.datdba)::pg_catalog.text "
+        "AS owner FROM pg_catalog.pg_database d LEFT JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) "
+        "d.datdba WHERE d.datname OPERATOR(pg_catalog.=) %s::pg_catalog.name", (VECTOR_TEMPLATE,)).fetchone()
+    if not found:
         return "template0"
-    template = conn.execute("SELECT d.datistemplate FROM pg_catalog.pg_database d "
-                            "WHERE d.datname OPERATOR(pg_catalog.=) %s::pg_catalog.name", (VECTOR_TEMPLATE,)).fetchone()
-    return VECTOR_TEMPLATE if template and template[0] else "template0"
+    is_template, allows_connections, owner_super, owner = found
+    wrong = ([] if is_template else ["it is not a template"]) + (
+        ["anyone may connect to it"] if allows_connections else []) + (
+        [] if owner_super else [f"its owner {owner} is not a superuser"])
+    if wrong:
+        raise VectorTemplateRefused(wrong, VectorTemplateRefused.NOT_A_SUPERUSERS)
+    return VECTOR_TEMPLATE
 
 
 def _template_strangers(conn: Any) -> list[str]:
@@ -199,9 +291,10 @@ def _template_strangers(conn: Any) -> list[str]:
     ``template0``'s or pgvector's: every object made after ``initdb`` that
     is no extension's member nor made by Postgres for one (an array type,
     an operator family's entries), every extension but plpgsql and vector,
-    and a vector a superuser does not own or that is not in ``public``.
-    Empty: the template is ``template0`` and pgvector. *conn* is on that
-    database, its catalog path pinned."""
+    a vector a superuser does not own or that is not in ``public``, and no
+    vector at all (a template whose pgvector was refused, as a login that
+    is no superuser's is). Empty: the template is ``template0`` and
+    pgvector. *conn* is on that database, its catalog path pinned."""
     objects = " UNION ALL ".join(
         f"SELECT 'pg_catalog.{catalog}'::pg_catalog.regclass AS cls, t.oid AS id FROM pg_catalog.{catalog} t "
         f"WHERE t.oid OPERATOR(pg_catalog.>=) 16384::pg_catalog.oid" for catalog in _TEMPLATE_CATALOGS)
@@ -218,14 +311,17 @@ def _template_strangers(conn: Any) -> list[str]:
         "d.refobjid WHERE d.classid OPERATOR(pg_catalog.=) o.cls AND d.objid OPERATOR(pg_catalog.=) o.id "
         "AND d.deptype OPERATOR(pg_catalog.=) ANY ('{i,a}'::pg_catalog.\"char\"[])) ORDER BY 1, 2").fetchall()
     out = [f"{kind} {identity}" for kind, identity in rows]
-    for name, owner_super, schema in conn.execute(
-            "SELECT e.extname::pg_catalog.text, r.rolsuper, n.nspname::pg_catalog.text FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) e.extowner JOIN pg_catalog.pg_namespace n "
-            "ON n.oid OPERATOR(pg_catalog.=) e.extnamespace ORDER BY 1").fetchall():
+    extensions = conn.execute(
+        "SELECT e.extname::pg_catalog.text, r.rolsuper, n.nspname::pg_catalog.text FROM pg_catalog.pg_extension e "
+        "JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) e.extowner JOIN pg_catalog.pg_namespace n "
+        "ON n.oid OPERATOR(pg_catalog.=) e.extnamespace ORDER BY 1").fetchall()
+    for name, owner_super, schema in extensions:
         if name not in _TEMPLATE_EXTENSIONS:
             out.append(f"extension {name}")
         elif name == "vector" and not (owner_super and schema == "public"):
             out.append("extension vector: not a superuser's, or not in public")
+    if "vector" not in {name for name, _owner, _schema in extensions}:
+        out.append("extension vector: missing (the template is made with it)")
     return out
 
 
@@ -252,34 +348,67 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     :func:`_template_for`; what it was given read first), and its address
     with the search path pinned (:data:`MAKERS_PATH`, after the address's
     own options); dropped after the block (``WITH (FORCE)``), whatever
-    happened. Raises what the driver raises."""
+    happened. The connection that makes it turns its idle-session timeout
+    off (:data:`_NO_IDLE_TIMEOUT`), holds its maker's lock
+    (:data:`_MAKERS_LOCK`) until it is dropped, and first drops what a
+    stopped process left (:func:`_drop_leftovers`). A login that may not
+    create a database is :class:`CreateDatabaseRefused`. Raises what the
+    driver raises."""
     import psycopg
-    from psycopg import sql
+    from psycopg import errors, sql
     from psycopg.conninfo import make_conninfo
 
     from kazma_core.db.row_security import _own_options, _owner_conninfo
 
-    now = time.time()
-    name = _scratch_name(now)
+    name = _scratch_name(time.time())
     own = _named_database(url)
     _assert_scratch(name, own)
-    with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
-        _drop_leftovers(conn, own, now)
-        template = _template_for(conn, vectors)
-        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
-            sql.Identifier(name), sql.SQL("template0") if template == "template0" else sql.Identifier(template)))
-    try:
-        if template == VECTOR_TEMPLATE:
-            _check_template(url, name)
-        yield make_conninfo(url, dbname=name,
-                            options=f"{_own_options(url)} -c search_path={MAKERS_PATH}".strip())
-    finally:
+    refused = CreateDatabaseRefused("Kazma's login may not create a database (it has no CREATEDB): the reference "
+                                    "has nowhere to be made")
+    with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as maker:
+        maker.execute(_NO_IDLE_TIMEOUT)  # it sits idle, holding the lock, while the makers run
+        maker.execute(_MAKERS_LOCK, (name,))
+        _drop_leftovers(maker, own)
+        superuser, may_create = _login(maker)
+        if not may_create:
+            raise refused
+        template = _template_for(maker, vectors, superuser)
         try:
-            with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
-                conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
-        except psycopg.Error:
-            logger.warning("[row_security] the reference's scratch database %s could not be dropped: drop it by "
-                           "hand", name, exc_info=True)
+            maker.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                sql.Identifier(name), sql.SQL("template0") if template == "template0" else sql.Identifier(template)))
+        except errors.InsufficientPrivilege as exc:  # CREATEDB taken away since the catalog was read
+            raise refused from exc
+        try:
+            if template == VECTOR_TEMPLATE:
+                _check_template(url, name)
+            yield make_conninfo(url, dbname=name,
+                                options=f"{_own_options(url)} -c search_path={MAKERS_PATH}".strip())
+        finally:
+            _drop_scratch(maker, url, name)
+
+
+def _drop_scratch(maker: Any, url: str, name: str) -> None:
+    """Drop the scratch database *name* on the maker's own connection (its
+    lock still held), else on a new one; one that cannot be dropped is no
+    one's once the maker's connection closes, and the next maker drops it."""
+    import psycopg
+    from psycopg import sql
+
+    from kazma_core.db.row_security import _owner_conninfo
+
+    drop = sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
+    try:
+        maker.execute(drop)
+        return
+    except psycopg.Error:
+        logger.debug("[row_security] the maker's connection could not drop %s; trying a new one", name,
+                     exc_info=True)
+    try:
+        with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
+            conn.execute(drop)
+    except psycopg.Error:
+        logger.warning("[row_security] the reference's scratch database %s could not be dropped: the next "
+                       "reference Kazma makes drops it", name, exc_info=True)
 
 
 def make(dsn: str, *, vector_table: str | None = None, vector_dimension: int | None = None) -> None:

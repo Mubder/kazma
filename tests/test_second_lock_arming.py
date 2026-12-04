@@ -1043,6 +1043,230 @@ def test_the_dashboard_says_why_in_the_pages_language(record: Path, monkeypatch:
     assert "KAZMA_PG_ROW_SECURITY" in op._second_lock("ar")[0].detail, "the source keeps the log's English"
 
 
+# ── the merge review's Lows (2026-12-04) ─────────────────────────────────
+
+
+def _reference_not_made(code: str) -> object:
+    """The finding ``row_security`` gives when Kazma's own schema cannot be
+    made beside the real one, with its code."""
+    from kazma_core.db import row_security
+
+    return row_security.Finding(row_security.REFERENCE_SUBJECT, "Kazma's own schema cannot be made beside this "
+                                "database to compare its tables with", "the fix", reason=code)
+
+
+def _problems_said(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict]:
+    """The second lock's open problem as ``/api/problems`` gives it, in each
+    language."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.observability import open_problems as op
+    from kazma_ui import i18n
+    from kazma_ui.problems_api import create_problems_router
+
+    monkeypatch.setattr(op, "_SOURCES", (op._second_lock,))
+    app = FastAPI()
+    app.include_router(create_problems_router())
+    client = TestClient(app)
+    said: dict[str, dict] = {}
+    for lang in ("en", "ar"):
+        monkeypatch.setattr(i18n, "current_language", lambda lang=lang: lang)
+        (said[lang],) = client.get("/api/problems").json()["problems"]
+    return said
+
+
+def test_a_reference_not_made_at_the_start_is_said_as_its_cause(record: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                caplog: pytest.LogCaptureFixture) -> None:
+    """The merge review's Low: a login without CREATEDB made the arming
+    proof fail, and the People page and the Dashboard said only "its proof
+    did not hold"; the cause was English, and only in
+    ``scripts/row_security.py``. Now the arming's reason is the reference's
+    own code, kept in the record, read by a command beside the server, and
+    worded from the catalog in English and Arabic. A start drops what a
+    crash left first (the Low "a scratch database for a day"), and a
+    failure to drop never stops it. Control: a proof that fails on a row
+    is still "proof"."""
+    from kazma_core.db import reference_schema, row_security, second_lock
+    from kazma_ui import i18n
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    done: list[str] = []
+    monkeypatch.setattr(reference_schema, "drop_leftovers", lambda url: done.append("leftovers") or [])
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: done.append("apply") or row_security.Applied())
+    monkeypatch.setattr(second_lock, "_known_spaces", lambda: {"default"})
+    proofs = {"proof": row_security.Proof(findings=[_reference_not_made("reference_no_createdb")])}
+    monkeypatch.setattr(row_security, "prove", lambda url, known, **_kw: proofs["proof"])
+    state = second_lock._arm_now(_PG)
+    assert not state.armed and state.reason == "reference_no_createdb", state
+    assert done == ["leftovers", "apply"], "a crash's leftover is dropped at the start, before anything else"
+    problem = second_lock.open_problem()
+    assert problem.reason == "reference_no_createdb" and "kazma setup postgres" in problem.closes, problem
+    said = _problems_said(monkeypatch)
+    for lang in ("en", "ar"):
+        assert said[lang]["detail"] == i18n.t("settings.people_pre_why.reference_no_createdb", lang), said
+        assert "CREATEDB" in said[lang]["detail"]
+    assert said["en"]["detail"] != i18n.t("settings.people_pre_why.proof", "en")
+    _another_process(monkeypatch)
+    holds, detail, fix, _, why = second_lock.precondition(_PG)
+    assert not holds and why == "reference_no_createdb" and "CREATEDB" in fix, (detail, fix, why)
+    # The control: the proof fails on a row; and dropping the leftovers fails.
+    second_lock._reset_for_tests()
+
+    def unreachable(url: str) -> list[str]:
+        raise OSError("the server went away")
+
+    monkeypatch.setattr(reference_schema, "drop_leftovers", unreachable)
+    proofs["proof"] = row_security.Proof(strays=[row_security.StrayRows("kazma_episodes", "telegram:42", 1, "x")])
+    caplog.set_level(logging.WARNING, logger="kazma_core.db.second_lock")
+    state = second_lock._arm_now(_PG)
+    assert state.reason == "proof" and done[-1] == "apply", "a leftover that cannot be dropped never stops a start"
+    assert "leftover scratch databases could not be dropped" in caplog.text
+
+
+def test_a_reference_not_made_at_a_look_is_said_as_its_cause(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Armed, a look whose reference cannot be made (pgvector's table made
+    after the start, and the server has no vector template) kept "rules
+    missing" and the page said only that. Now the cause is kept beside it
+    (``Arming.cause``) and the Dashboard and the precondition say it; a
+    clean look takes it away; the armed precondition's own reading says it
+    too. Controls: a rule missing otherwise stays "rules_missing", and one
+    that differs now "differ_now"."""
+    from kazma_core.db import row_security, second_lock
+    from kazma_ui import i18n
+
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    _armed_by_start(monkeypatch)
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied())
+    _removes(monkeypatch)
+    monkeypatch.setattr(row_security, "check", lambda _url, **_kw: [_reference_not_made("reference_no_template")])
+    second_lock.check_rules()
+    problem = second_lock.open_problem()
+    assert problem.key == second_lock.NOT_IN_PLACE_ALERT and problem.reason == "reference_no_template", problem
+    assert "kazma_vector_template.sql" in problem.closes
+    assert second_lock.read_record(record).cause == "reference_no_template"
+    said = _problems_said(monkeypatch)
+    assert said["ar"]["detail"] == i18n.t("settings.people_pre_why.reference_no_template", "ar"), said
+    holds, _detail, _fix, _, why = second_lock.precondition(_PG)
+    assert not holds and why == "reference_no_template"
+    # A clean look takes the cause away with the problem.
+    monkeypatch.setattr(row_security, "check", lambda _url, **_kw: [])
+    assert second_lock.check_rules() == []
+    assert second_lock.open_problem() is None and second_lock.read_record(record).cause == ""
+    # The armed precondition's own reading.
+    monkeypatch.setattr(row_security, "check", lambda _url, **_kw: [_reference_not_made("reference_template")])
+    holds, _detail, fix, _, why = second_lock.precondition(_PG)
+    assert not holds and why == "reference_template" and "DROP DATABASE kazma_vector_template" in fix
+    # The controls.
+    _catalog(monkeypatch, "kazma_episodes: row security is off")
+    assert second_lock.precondition(_PG)[4] == "differ_now"
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied(refused="no right"))
+    second_lock.check_rules()
+    assert second_lock.open_problem().reason == "rules_missing"
+
+
+def test_doctor_says_whether_the_running_kazma_armed_it(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 6, left open at the merge: ``kazma doctor`` showed the switch,
+    the role and the rules, and whether the running Kazma armed the lock was
+    its log's line. Now one line says it, in English and Arabic (the
+    catalog's words), from the record the server keeps -- the file and
+    nothing else, never the database. Controls: nothing kept, a record kept
+    by a Kazma that is gone, and one that is not a record are never said as
+    armed."""
+    import json
+    from datetime import UTC, datetime
+
+    from kazma_cli import doctor
+    from kazma_core.db import row_security, second_lock
+    from kazma_ui.i18n import t
+
+    def no_database(*_a, **_k):
+        raise AssertionError("doctor's running line read the database")
+
+    monkeypatch.setattr(row_security, "_owner_connect", no_database)
+    monkeypatch.setattr(row_security, "check", no_database)
+    monkeypatch.setattr(second_lock, "_role_words", no_database)
+    monkeypatch.delenv(second_lock.SWITCH, raising=False)
+
+    def said(key: str, **fill: str) -> tuple[str, str]:
+        return t(key, "en", **fill), t(key, "ar", **fill)
+
+    status, line = doctor._second_lock_running(_PG)
+    assert status == doctor.INFO and all(s in line for s in said("settings.second_lock_now.unknown")), line
+    assert all(s in line for s in said("settings.people_pre_why.nothing_kept")), line
+    second_lock._record(second_lock.Arming(armed=True, wanted=True), keep=True)
+    _another_process(monkeypatch)
+    status, line = doctor._second_lock_running(_PG)
+    when = f"{datetime.fromtimestamp(second_lock.read_record(record).at, UTC):%Y-%m-%d %H:%M} UTC"
+    assert status == doctor.OK and all(s in line for s in said("settings.second_lock_now.armed", when=when)), line
+    second_lock._record(second_lock.Arming(armed=True, wanted=True, rules_missing="a look: x", cause=""), keep=True)
+    _another_process(monkeypatch)
+    status, line = doctor._second_lock_running(_PG)
+    assert status == doctor.WARN and all(s in line for s in said("settings.people_pre_why.rules_missing")), line
+    assert t("settings.second_lock_now.armed_missing", "en", when=when) in line
+    second_lock._record(second_lock.Arming(armed=False, wanted=True, why="Spaces is not enforced",
+                                           reason="spaces_off"), keep=True)
+    _another_process(monkeypatch)
+    status, line = doctor._second_lock_running(_PG)
+    assert status == doctor.WARN and all(s in line for s in said("settings.second_lock_now.not_armed")), line
+    assert all(s in line for s in said("settings.people_pre_why.spaces_off")), line
+    second_lock._record(second_lock.Arming(why="KAZMA_PG_ROW_SECURITY is not set", reason="off"), keep=True)
+    _another_process(monkeypatch)
+    assert doctor._second_lock_running(_PG)[0] == doctor.INFO, "not asked for, not armed: shown only"
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    assert doctor._second_lock_running(_PG)[0] == doctor.WARN, "asked for since its start: it arms at a reload"
+    # The controls: kept by a Kazma that is gone, and not a record.
+    kept = json.loads(record.read_text(encoding="utf-8"))
+    kept.update(armed=True, started=1.0, stamp="linux:not-this-boot:1")
+    record.write_text(json.dumps(kept), encoding="utf-8")
+    status, line = doctor._second_lock_running(_PG)
+    assert status == doctor.WARN and all(s in line for s in said("settings.second_lock_now.unknown")), line
+    assert all(s in line for s in said("settings.people_pre_why.stale")), line
+    record.write_text("[]", encoding="utf-8")
+    status, line = doctor._second_lock_running(_PG)
+    assert status == doctor.WARN and all(s in line for s in said("settings.second_lock_now.unreadable")), line
+
+
+#: A sentence of the second lock's that says Kazma (or its check) puts
+#: something back: read later, it must say what stays.
+_PUTS_BACK = re.compile(r"\b(?:Kazma|[Ii]ts check|look)\b[^.;]*\bputs?\b[^.;]*\bback\b")
+
+
+def _promises_too_much(texts: dict[str, str]) -> list[str]:
+    """The names of *texts* that say Kazma puts its rules back without
+    saying what stays until fixed by hand, or say it does so by itself."""
+    return sorted(name for name, text in texts.items()
+                  if "by itself" in text or (_PUTS_BACK.search(text) and "by hand" not in text))
+
+
+def test_what_closes_a_rule_not_in_place_stays_true_when_read_later() -> None:
+    """The merge review's Low: "Kazma puts it back by itself at its next
+    look" closed a problem the look had already failed to mend, and the
+    page's "puts them back at its next check" read as all of it. The look
+    puts back only Kazma's own pieces and takes away what opens rows: every
+    sentence of the second lock that says Kazma puts something back says
+    what stays until fixed by hand, in English, and its Arabic says it too.
+    Control: the two old sentences are found."""
+    from kazma_core.db import second_lock
+    from kazma_ui.i18n.catalog.settings import TRANSLATIONS
+
+    texts = {f"_CLOSES[{k}]": v for k, v in second_lock._CLOSES.items()}
+    # getattr with a default: on the code before (no _DIFFER_CLOSES) the
+    # gate fails on what the sentences say.
+    texts.update({name: getattr(second_lock, name, "") for name in ("_MISSING_CLOSES", "_DIFFER_CLOSES",
+                                                                    "_DISARMED_CLOSES", "ARM_STEPS")})
+    worded = {k: v for k, v in TRANSLATIONS.items() if k.startswith("settings.people_pre_why.")}
+    texts.update({k: v["en"] for k, v in worded.items()})
+    assert _promises_too_much(texts) == []
+    unpaired = [k for k, v in worded.items() if ("by hand" in v["en"]) != ("يدويًا" in v["ar"])]
+    assert unpaired == [], "the Arabic says what stays as the English does"
+    old = {"_MISSING_CLOSES": "python scripts/row_security.py check lists what is missing; Kazma puts it back by "
+                              "itself at its next look (every 15 minutes) when it can, else apply as the owner.",
+           "differ_now": "It is armed, but its rules in the database differ now. Kazma puts them back at its next "
+                         "check (every 15 minutes); python scripts/row_security.py check lists them.",
+           "switch_gone": "Put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma."}
+    assert _promises_too_much(old) == ["_MISSING_CLOSES", "differ_now"]
+
+
 # ── gates ────────────────────────────────────────────────────────────────
 
 
@@ -1068,23 +1292,33 @@ def test_the_disarm_gate_finds_a_planted_disarm() -> None:
 
 
 def _reasons_given(source: str) -> set[str]:
-    """The reason codes ``_not_armed`` is given in *source*."""
-    return {c.args[0].id for c in (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call))
-            if _name(c.func) == "_not_armed" and c.args and isinstance(c.args[0], ast.Name)}
+    """The reason codes ``_not_armed`` is given in *source*: a name, or each
+    name of ``X or NAME`` (``row_security.reference_reason(...) or PROOF``,
+    the reference's codes held apart)."""
+    given: set[str] = set()
+    for call in (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)):
+        if _name(call.func) != "_not_armed" or not call.args:
+            continue
+        first = call.args[0]
+        given |= {part.id for part in (first.values if isinstance(first, ast.BoolOp) else [first])
+                  if isinstance(part, ast.Name)}
+    return given
 
 
 def test_every_reason_not_to_arm_says_what_closes_it() -> None:
-    from kazma_core.db import second_lock
+    from kazma_core.db import row_security, second_lock
 
     source = (ROOT / "kazma-core/kazma_core/db/second_lock.py").read_text(encoding="utf-8")
     given = _reasons_given(source)
-    assert len(given) >= 9, given
-    closes = {getattr(second_lock, name) for name in given}
+    assert len(given) >= 9 and "PROOF" in given, given
+    closes = {getattr(second_lock, name) for name in given} | set(row_security.REFERENCE_REASONS)
     assert closes <= set(second_lock._CLOSES), f"a reason with no way to close it: {closes - set(second_lock._CLOSES)}"
+    assert set(second_lock._REFERENCE_CLOSES) == set(row_security.REFERENCE_REASONS)
 
 
 def test_the_reason_gate_finds_a_planted_reason() -> None:
     assert _reasons_given("_not_armed(NEW_REASON, 'why')\n") == {"NEW_REASON"}
+    assert _reasons_given("_not_armed(rs.reference_reason(p) or OTHER, 'why')\n") == {"OTHER"}
 
 
 def test_every_alert_the_lock_names_is_in_the_catalog() -> None:

@@ -294,23 +294,44 @@ def test_the_page_is_told_why_the_second_lock_holds_a_person_back(on, monkeypatc
 
 def _reason_codes_named(source: str, function: str = "precondition") -> set[str]:
     """The names *function* of ``second_lock`` gives as its reason code: the
-    last item of each five-item tuple it returns (``state.reason or OFF``
-    names OFF and passes an arming reason on)."""
+    last item of each five-item tuple it returns, whole or as the first item
+    of what it returns (``_kept_reading``'s answer), and each
+    ``OpenProblem``'s reason (``state.reason or OFF`` names OFF and passes an
+    arming reason on; ``row_security.reference_reason(found) or DIFFER_NOW``
+    names DIFFER_NOW, the reference's codes held by
+    :func:`_reference_reasons_given`)."""
     tree = ast.parse(source)
     found = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == function)
     names: set[str] = set()
     for node in ast.walk(found):
-        if not isinstance(node, ast.Return):
+        if not isinstance(node, ast.Return) or node.value is None:
             continue
-        if isinstance(node.value, ast.Tuple) and len(node.value.elts) == 5:
-            code = node.value.elts[-1]
-        elif isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "OpenProblem"                 and len(node.value.args) >= 5:
-            code = node.value.args[4]  # OpenProblem(key, what, since, closes, reason, names)
+        value = node.value
+        if isinstance(value, ast.Tuple) and value.elts and isinstance(value.elts[0], ast.Tuple) \
+                and len(value.elts[0].elts) == 5:
+            value = value.elts[0]  # (answer, state, said)
+        if isinstance(value, ast.Tuple) and len(value.elts) == 5:
+            code = value.elts[-1]
+        elif isinstance(value, ast.Call) and getattr(value.func, "id", "") == "OpenProblem" and len(value.args) >= 5:
+            code = value.args[4]  # OpenProblem(key, what, since, closes, reason, names)
         else:
             continue
         names |= {part.id for part in (code.values if isinstance(code, ast.BoolOp) else [code])
                   if isinstance(part, ast.Name)}
     return names
+
+
+def _reference_reasons_given(source: str) -> set[str]:
+    """The names each ``Finding(..., reason=NAME)`` of *source* gives (the
+    reference's codes, ``row_security``), and ``"not a name"`` for a reason
+    that is not one."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Finding":
+            for keyword in node.keywords:
+                if keyword.arg == "reason":
+                    found.add(keyword.value.id if isinstance(keyword.value, ast.Name) else "not a name")
+    return found
 
 
 def _precondition_codes(source: str, checks: set[str]) -> tuple[set[str], list[str]]:
@@ -356,22 +377,30 @@ def test_every_precondition_and_second_lock_reason_is_worded_in_both_languages()
     gave none). Read from the source: every answer that does not hold names
     its code; the second lock's, with the arming reasons the record passes
     on (``second_lock._CLOSES``); a check that cannot be made, ``unchecked``."""
-    from kazma_core.db import second_lock
+    from kazma_core.db import row_security, second_lock
     from kazma_ui.i18n.catalog.settings import TRANSLATIONS
 
     lock_source = (REPO / "kazma-core/kazma_core/db/second_lock.py").read_text(encoding="utf-8")
-    names = _reason_codes_named(lock_source)
+    names = _reason_codes_named(lock_source) | _reason_codes_named(lock_source, "_kept_reading")
     assert {"NOT_POSTGRES", "NOTHING_KEPT", "STALE", "NOT_HERE", "DISARMED", "RULES_MISSING", "DIFFER_NOW",
             "OFF"} <= names, names
     problem_names = _reason_codes_named(lock_source, "open_problem")
     assert {"RULES_MISSING", "DISARMED", "OFF"} <= problem_names, problem_names
+    # Kazma's own schema not made to compare with: each finding that says so
+    # names its code, every code is one the arming, the look and the
+    # precondition pass on (the merge review's Low: the page said "the
+    # proof did not hold").
+    given = _reference_reasons_given((REPO / "kazma-core/kazma_core/db/row_security.py").read_text(encoding="utf-8"))
+    assert given and "not a name" not in given, given
+    assert {getattr(row_security, name) for name in given} == set(row_security.REFERENCE_REASONS)
+    assert set(row_security.REFERENCE_REASONS) <= set(second_lock._CLOSES), "each says what closes it"
     checks = {check.__name__ for _title, check, _asked in preconditions.PRECONDITIONS.values()}
     found, bare = _precondition_codes(
         (REPO / "kazma-core/kazma_core/spaces/preconditions.py").read_text(encoding="utf-8"), checks)
     assert not bare, f"a precondition that does not hold says why as a code: {bare}"
     assert {"plain_copy", "not_built", "unbound_answers", "no_owner_token"} <= found, found
     codes = ({getattr(second_lock, name) for name in names | problem_names} | set(second_lock._CLOSES)
-             | found | {preconditions.UNCHECKED})
+             | set(row_security.REFERENCE_REASONS) | found | {preconditions.UNCHECKED})
     keys = ([f"settings.people_pre_why.{code}" for code in sorted(codes)]
             + [f"settings.people_pre.{pid}" for pid in preconditions.PRECONDITIONS])
     unworded = [k for k in keys if not (TRANSLATIONS.get(k) or {}).get("en") or not (TRANSLATIONS.get(k) or {}).get("ar")]
@@ -383,6 +412,12 @@ def test_the_words_gate_finds_a_planted_reason() -> None:
     assert _reason_codes_named(planted) == {"NEW_REASON"}
     planted = "def open_problem():\n    return OpenProblem(KEY, 'x', 0.0, '', OTHER_REASON, [])\n"
     assert _reason_codes_named(planted, "open_problem") == {"OTHER_REASON"}
+    planted = ("def _kept_reading(address):\n    if x:\n        return (False, 'x', '', True, KEPT_REASON), None, ''\n"
+               "    return None, state, said\n")
+    assert _reason_codes_named(planted, "_kept_reading") == {"KEPT_REASON"}
+    planted = ("def f():\n    return [Finding(S, 'p', 'f', reason=NEW_CODE), Finding(S, 'p', reason='bare'),\n"
+               "            Finding(S, 'p')]\n")
+    assert _reference_reasons_given(planted) == {"NEW_CODE", "not a name"}
     planted = ("def _check():\n    if x:\n        return True, 'ok', ''\n    return _helper()\n"
                "def _helper():\n    if y:\n        return False, 'no', 'fix it', True, 'new_code'\n"
                "    return False, 'no', 'fix it'\n")

@@ -357,8 +357,11 @@ def test_the_migrate_check_and_doctor_name_the_second_lock(rs: Any, db: dict[str
     assert not found.ok and found.applies and "no start of Kazma has said" in note, note
     assert "needs the role" not in note, note
     rows = doctor._second_lock_rows()
-    assert len(rows) == 1, "one line while nothing is armed (step 2 review L6)"
+    # One line for the catalog while nothing is armed (step 2 review L6),
+    # and one for whether the running Kazma armed it (decision 6).
+    assert len(rows) == 2, rows
     assert "every Kazma table holds its rule" in rows[0][1] and "Spaces is off" in rows[0][1], rows
+    assert "Whether a running Kazma armed the second lock is not known" in rows[1][1], rows
     assert {status for status, _line in doctor._second_lock_rows()} == {doctor.INFO}, "shown, never counted"
     _sql(db["su"], "ALTER ROLE kazma_space RENAME TO kazma_space_away")
     try:

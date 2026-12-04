@@ -15,6 +15,7 @@ Needs a throwaway server and a superuser DSN, as ``test_pg_row_security``.
 from __future__ import annotations
 
 import sqlite3
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -1200,24 +1201,26 @@ def test_an_install_upgraded_from_v0_21_2_holds_the_object_list(rs: Any, db: dic
 _VECTOR_TEMPLATE_SQL = ROOT / "deploy" / "postgres" / "kazma_vector_template.sql"
 
 
-def _run_as_psql(base: str, path: Path) -> None:
-    """*path* as ``psql -d postgres`` runs it, as the superuser of *base*:
-    statements end at ``;``, ``\\gexec`` runs each value the query before it
-    returns, ``\\connect`` moves to another database."""
-    dsn, statement = _with(base, db="postgres"), ""
+def _run_as_psql(base: str, path: Path, *, user: str = "", password: str = "") -> None:
+    """*path* as ``psql -d postgres`` runs it, as the superuser of *base* (or
+    *user*): statements end at ``;`` outside a ``$$`` block, ``\\gexec`` runs
+    each value the query before it returns, ``\\connect`` moves to another
+    database."""
+    who = {"user": user, "password": password} if user else {}
+    dsn, statement = _with(base, db="postgres", **who), ""
     for line in path.read_text(encoding="utf-8").splitlines():
         text = line.strip()
-        if not text or text.startswith("--"):
+        if not statement and (not text or text.startswith("--")):
             continue
         if text == "\\gexec":
             for (made,) in _sql(dsn, statement):
                 _sql(dsn, made)
             statement = ""
         elif text.startswith("\\connect "):
-            dsn = _with(base, db=text.split()[1])
+            dsn = _with(base, db=text.split()[1], **who)
         else:
             statement += line + "\n"
-            if text.endswith(";"):
+            if text.endswith(";") and statement.count("$$") % 2 == 0:
                 _sql(dsn, statement)
                 statement = ""
     assert not statement.strip(), f"a statement with no end: {statement!r}"
@@ -1313,10 +1316,16 @@ def test_a_vector_template_holding_more_than_pgvector_is_refused(rs: Any, db: di
         _drop_vector_template(db["base"])
 
 
+_NO_VECTOR = "extension vector: missing (the template is made with it)"
+
+
 def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> None:
     """:func:`reference_schema._template_strangers` on any Postgres: a copy of
-    ``template0`` holds none; a function, a table and an extension that is
-    not pgvector are each named, the extension's own members not one by one."""
+    ``template0`` holds nothing else, and lacks pgvector (said: the
+    red-CI fix's review, a template whose pgvector was refused); a function,
+    a table and an extension that is not pgvector are each named, the
+    extension's own members not one by one. Where the server has pgvector,
+    template0 and pgvector read clean."""
     from kazma_core.db import reference_schema, row_security
 
     name = f"kazma_tpl_{uuid.uuid4().hex[:10]}"
@@ -1324,7 +1333,7 @@ def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> N
     try:
         target = _with(db["base"], db=name)
         with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
-            assert reference_schema._template_strangers(conn) == [], "the control: template0's copy"
+            assert reference_schema._template_strangers(conn) == [_NO_VECTOR], "template0's copy lacks pgvector"
         _sql(target, "CREATE FUNCTION public.kz_stranger() RETURNS int LANGUAGE sql AS 'SELECT 1'; "
                      "CREATE TABLE public.kz_kept (id int); CREATE EXTENSION hstore")
         with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
@@ -1333,8 +1342,197 @@ def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> N
         assert "table public.kz_kept" in said, said
         assert "extension hstore" in said, said
         assert not [s for s in said if "hstore" in s and s != "extension hstore"], said
+        if _sql(db["base"], "SELECT 1 FROM pg_catalog.pg_available_extensions WHERE name = 'vector'"):
+            clean = f"kazma_tpl_{uuid.uuid4().hex[:10]}"
+            _sql(db["base"], f'CREATE DATABASE "{clean}" TEMPLATE template0')
+            db["extra"].append(clean)
+            _sql(_with(db["base"], db=clean), "CREATE EXTENSION vector SCHEMA public")
+            with psycopg.connect(row_security._owner_conninfo(_with(db["base"], db=clean)), autocommit=True) as conn:
+                assert reference_schema._template_strangers(conn) == [], "the control: template0 and pgvector"
     finally:
         _sql(db["base"], f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def test_a_vector_template_a_createdb_login_made_is_refused_and_said(rs: Any, db: dict[str, str]) -> None:
+    """The red-CI fix's review (Low, fails closed): a login with CREATEDB
+    alone (Kazma's own, here) may make a database named
+    ``kazma_vector_template`` first, a template, before any superuser runs
+    the script. Kazma used any template of that name and, its pgvector
+    refused, said "the server has no kazma_vector_template" -- false. Now
+    only a template a superuser owns and no one may connect to is used; any
+    other is said as what it is. The script refuses it too, and refuses to
+    run as anyone but a superuser. Control: a superuser's closed template
+    is used. Needs no pgvector."""
+    from kazma_core.db import reference_schema
+
+    app, name = db["app"], reference_schema.VECTOR_TEMPLATE
+    _drop_vector_template(db["base"])
+    try:
+        _sql(app, f"CREATE DATABASE {name} TEMPLATE template0 IS_TEMPLATE true")
+        with psycopg.connect(rs._owner_conninfo(app), autocommit=True) as conn:
+            with pytest.raises(reference_schema.VectorTemplateRefused) as refused:
+                reference_schema._template_for(conn, True, False)
+        assert "its owner kazma_app is not a superuser" in refused.value.strangers, refused.value.strangers
+        with pytest.raises(psycopg.errors.RaiseException, match="its owner is not a superuser"):
+            _run_as_psql(db["base"], _VECTOR_TEMPLATE_SQL)
+        assert _sql(db["base"], "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = %s",
+                    (name,)) == [("kazma_app",)], "the script changed nothing"
+        with pytest.raises(psycopg.errors.RaiseException, match="must run as a superuser"):
+            _run_as_psql(db["base"], _VECTOR_TEMPLATE_SQL, user="kazma_app", password=db["password"])
+        _drop_vector_template(db["base"])
+        # The control: the superuser's template, closed to connections.
+        _sql(db["base"], f"CREATE DATABASE {name} TEMPLATE template0 IS_TEMPLATE true ALLOW_CONNECTIONS false")
+        with psycopg.connect(rs._owner_conninfo(app), autocommit=True) as conn:
+            assert reference_schema._template_for(conn, True, False) == name
+            _sql(db["base"], f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
+            with pytest.raises(reference_schema.VectorTemplateRefused, match="anyone may connect to it"):
+                reference_schema._template_for(conn, True, False)
+    finally:
+        _drop_vector_template(db["base"])
+
+
+def test_a_login_without_createdb_is_said_as_that_on_the_page(rs: Any, arming: dict[str, Any],
+                                                              db: dict[str, str]) -> None:
+    """The merge review's Low: Kazma's login without CREATEDB cannot make
+    its reference, and the People page said only "its proof did not hold".
+    Now the finding names CREATEDB with its code, the start's reason is that
+    code, and the page words it in English and Arabic. Control: CREATEDB
+    given back, the lock arms."""
+    from kazma_ui import i18n
+
+    lock, app = arming["lock"], arming["app"]
+    _sql(db["su"], "ALTER ROLE kazma_app NOCREATEDB")
+    try:
+        rs._references.clear()  # a reference is made once a process: this case makes its own
+        said = [f for f in rs.check(app, vector_table="", reference=True) if f.blocking]
+        assert [(f.subject, f.reason) for f in said] == [(rs.REFERENCE_SUBJECT, rs.REFERENCE_NO_CREATEDB)], said
+        assert "CREATEDB" in said[0].problem and "kazma setup postgres" in said[0].fix
+        state = lock.arm_at_start(app)
+        assert not state.armed and state.reason == "reference_no_createdb", (state.reason, state.why)
+        holds, _detail, fix, _, why = lock.precondition(app)
+        assert not holds and why == "reference_no_createdb" and "CREATEDB" in fix
+        for lang in ("en", "ar"):
+            assert "CREATEDB" in i18n.t(f"settings.people_pre_why.{why}", lang)
+    finally:
+        _sql(db["su"], "ALTER ROLE kazma_app CREATEDB")
+    rs._references.clear()
+    assert lock.arm_at_start(app).armed, "the control: CREATEDB given back"
+    _clean_again(arming)
+
+
+#: Made eleven minutes ago: past ``reference_schema.UNHELD_MIN_AGE_S``.
+_ELEVEN_MINUTES = 11 * 60
+
+
+def _scratch_named(db: dict[str, str], *, negative: bool, ago: float = 0.0) -> str:
+    """A scratch database's name, made *ago* seconds back, whose lock key is
+    negative (or not): the lock's key is read back from two 32-bit halves."""
+    from kazma_core.db import reference_schema
+
+    for _ in range(200):
+        name = reference_schema._scratch_name(time.time() - ago)
+        if _sql(db["base"], "SELECT pg_catalog.hashtextextended(%s, 0) < 0", (name,))[0][0] == negative:
+            return name
+    raise AssertionError("no name with that sign in 200 draws")
+
+
+def test_a_scratch_database_a_crash_left_is_dropped_at_the_next_start(rs: Any, arming: dict[str, Any],
+                                                                      db: dict[str, str]) -> None:
+    """The merge review's Low: a process that stopped while it made its
+    reference left the scratch database for a day (only one older than a
+    day was dropped, since a newer one could be another process's). Now its
+    maker holds a lock named by it until it is dropped: one no one holds,
+    no session uses and made over ten minutes ago is a stopped process's,
+    dropped at the next start; one another process holds, or one any
+    session is connected to (here another role's, whose details a login
+    that is not a superuser does not see), is kept, whatever its age; and
+    one no lock holds made a minute ago (an older Kazma's, which takes no
+    lock, between its CREATE and its first connection) is kept until it is
+    ten minutes old (the review of b815b9971). Controls: the crash's
+    database is there before the start, and the held and used ones are
+    dropped once let go."""
+    from kazma_core.db import reference_schema
+
+    lock, app = arming["lock"], arming["app"]
+    crashed = reference_schema._scratch_name(time.time() - _ELEVEN_MINUTES)
+    held = [_scratch_named(db, negative=True, ago=_ELEVEN_MINUTES),
+            _scratch_named(db, negative=False, ago=_ELEVEN_MINUTES)]
+    connected = reference_schema._scratch_name(time.time() - _ELEVEN_MINUTES)
+    just_made = reference_schema._scratch_name(time.time() - 60)
+    for name in [crashed, *held, connected, just_made]:
+        _sql(app, f'CREATE DATABASE "{name}" TEMPLATE template0')
+    makers = []
+    try:
+        for name in held:
+            maker = psycopg.connect(rs._owner_conninfo(app), autocommit=True)
+            maker.execute(reference_schema._MAKERS_LOCK, (name,))
+            makers.append(maker)
+        makers.append(psycopg.connect(_with(db["base"], db=connected)))  # the superuser: another role
+        assert _sql(app, "SELECT 1 FROM pg_database WHERE datname = %s", (crashed,)), "the control: left"
+        assert lock.arm_at_start(app).armed
+        left = {r[0] for r in _sql(app, "SELECT datname FROM pg_database WHERE datname LIKE 'kazma_reference_%%'")}
+        assert crashed not in left, "a crash's leftover is dropped at the next start, not a day later"
+        assert set(held) | {connected} <= left, "another process's, held or in use, is kept"
+        assert just_made in left, "an older Kazma's, made a minute ago and not used yet, is kept"
+    finally:
+        pids = [maker.info.backend_pid for maker in makers]
+        for maker in makers:
+            maker.close()
+    for _ in range(100):  # a closed connection's backend ends a moment later
+        if not _sql(app, "SELECT 1 FROM pg_stat_activity WHERE pid = ANY(%s)", (pids,)):
+            break
+        time.sleep(0.05)
+    assert sorted(reference_schema.drop_leftovers(app)) == sorted([*held, connected]), "let go: dropped"
+    assert reference_schema.drop_leftovers(app) == [] and _sql(
+        app, "SELECT 1 FROM pg_database WHERE datname = %s", (just_made,)), "still under ten minutes"
+    _sql(app, f'DROP DATABASE "{just_made}"')
+    _clean_again(arming)
+
+
+def test_the_makers_lock_outlives_an_idle_session_timeout(rs: Any, db: dict[str, str]) -> None:
+    """The review of b815b9971: the maker's connection sits idle, holding
+    the lock, while the makers run; a server or a login with
+    ``idle_session_timeout`` ended it, the lock went with it, and another
+    process could drop the database in use. The maker's connection turns
+    that timeout off for itself. Here the login's own timeout is 1 s and
+    the block idles 3 s: the lock is still held and the database dropped
+    on the maker's own connection. Control: a plain connection of the same
+    login is ended by the timeout."""
+    from kazma_core.db import reference_schema
+
+    app = db["app"]
+    _sql(db["su"], "ALTER ROLE kazma_app SET idle_session_timeout = '1s'")
+    try:
+        plain = psycopg.connect(rs._owner_conninfo(app), autocommit=True)
+        with reference_schema.scratch_database(app) as scratch:
+            name = psycopg.conninfo.conninfo_to_dict(scratch)["dbname"]
+            time.sleep(3)
+            held = _sql(db["base"], "SELECT count(*) FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted "
+                                    "AND l.objsubid = 1 AND ((l.classid::int8 << 32) | l.objid::int8) = "
+                                    "hashtextextended(%s, 0)", (name,))[0][0]
+            assert held == 1, "the maker's lock outlived the idle timeout"
+        with pytest.raises(psycopg.OperationalError):
+            plain.execute("SELECT 1")  # the control: the timeout is real
+        plain.close()
+        assert not _sql(db["base"], "SELECT 1 FROM pg_database WHERE datname = %s", (name,)), "dropped after"
+    finally:
+        _sql(db["su"], "ALTER ROLE kazma_app RESET idle_session_timeout")
+
+
+def test_doctor_says_the_running_kazma_armed_it(rs: Any, arming: dict[str, Any]) -> None:
+    """Decision 6: ``kazma doctor`` says whether the running Kazma armed the
+    lock, in English and Arabic. Here this process is the server: armed at
+    its start, the line is ok. Control: before the start, it is not known."""
+    from kazma_cli import doctor
+
+    lock, app = arming["lock"], arming["app"]
+    status, line = doctor._second_lock_running(app)
+    assert status == doctor.WARN and "not known" in line, line
+    assert lock.arm_at_start(app).armed
+    status, line = doctor._second_lock_running(app)
+    assert status == doctor.OK and "The running Kazma armed the second lock at its start" in line, line
+    assert "فعّل Kazma العامل القفل الثاني" in line, line
+    _clean_again(arming)
 
 
 # ── what Kazma makes, compared by structure (step 6, sixth review) ───────
@@ -1567,15 +1765,18 @@ def test_doctor_and_the_migrate_check_say_how_to_arm(rs: Any, db: dict[str, str]
     monkeypatch.setenv(second_lock.SWITCH, "1")
     (found,) = preconditions.once_on()
     assert not found.ok and "no start of Kazma has said" in found.detail, found  # the switch alone arms nothing
+    # The second line: whether the running Kazma armed it (none has said),
+    # a warning once the lock is asked for.
     rows = doctor._second_lock_rows()
-    assert [status for status, _line in rows] == [doctor.WARN] and "arms only once Spaces is on" in rows[0][1]
+    assert [status for status, _line in rows] == [doctor.WARN, doctor.WARN] and "arms only once Spaces is on" in \
+        rows[0][1] and "not known" in rows[1][1], rows
     switch[0] = True
     rows = doctor._second_lock_rows()
-    assert [status for status, _line in rows] == [doctor.INFO], rows
+    assert [status for status, _line in rows] == [doctor.INFO, doctor.WARN], rows
     assert "every Kazma table holds its rule" in rows[0][1]
     _sql(db["su"], "ALTER ROLE kazma_space RENAME TO kazma_space_away")
     try:
         rows = doctor._second_lock_rows()
-        assert [status for status, _line in rows] == [doctor.WARN] and "does not exist" in rows[0][1], rows
+        assert [status for status, _line in rows] == [doctor.WARN, doctor.WARN] and "does not exist" in rows[0][1]
     finally:
         _sql(db["su"], "ALTER ROLE kazma_space_away RENAME TO kazma_space")
