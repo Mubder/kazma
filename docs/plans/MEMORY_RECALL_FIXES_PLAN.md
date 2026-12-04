@@ -1483,7 +1483,9 @@ measured".
   because no C step changes what is written. (C3's diagnosis will say if
   its fix would.) So the writes start as soon as B1b is decided, while lane
   C is being built. The answers wait for C5.
-* **Answered** on gemini-3.8-flash, with both judges. The conditions are
+* **Answered** on gemini-2.5-flash-lite, with gemini-2.5-flash-lite and
+  gemini-3.1-flash-lite as judges: D1's reader and judges, decided 2 Dec
+  (this line first said gemini-3.8-flash). The conditions are
   Kazma's block, bge-m3's and BM25's ten rounds, and the equal-size
   baselines. BEAM 1M has no whole-history column, because it fits no reader.
 
@@ -1517,6 +1519,49 @@ Wall clock:
 * GroupMemBench is written in order within each channel, with its ten
   channels at once, so it takes as long as its slowest channel: about 14
   hours if a message takes 17 s.
+
+**Ran 3-4 Dec.** The owner raised the plan's budget to $150 for D2 on 3 Dec,
+with a call at $127.50 (85 %). The writes ran from a worktree pinned at
+`a44d07cf7` (main), on gemini-3.1-flash-lite (G0's pick), on Google Agent
+Platform (`global`), at below-normal priority: BEAM 1M eight conversations
+at once, GroupMemBench its ten channels at once. Each wrote the quick pass,
+the deep pass at B1's 300 s bound and the default level, then `written`:
+the weekly summaries and roll-ups and the nightly merge. The project's
+shared quota answered with 429s throughout (about 1,200 on BEAM, 1,400 on
+GroupMemBench, each waited out 30 s); a 429 is not billed and none was
+lost. The answers ran from a worktree pinned at `b9f43766c` (main, lane C
+landed), on the conditions above.
+
+| Run | Calls | Spend | Stop | The plan's runs so far, of the owner's $150 |
+|---|---|---|---|---|
+| Before D2 (through D1) | | | | $29.44 |
+| BEAM 1M, quick and deep pass (22:04-03:53) | 37,313 | $35.82 | $66 | $65.26 |
+| GroupMemBench, quick and deep pass (22:04-02:55) | 29,995 | $29.95 | $47 | $95.21 |
+| BEAM 1M, summaries, roll-ups and merge | 444 | $0.50 | $4 | $95.71 |
+| GroupMemBench, summaries, roll-ups and merge | 57 | $0.08 | $3 | $95.79 |
+| GroupMemBench answers (130 questions) | 2,730 | $0.37 | $19.90 | $96.16 |
+| BEAM 1M answers (700 questions) | 38,724 | $9.92 | $33.70 | $106.08 |
+| **D2** | **109,263** | **$76.64** | **$173.60** | **$106.08 of $150** |
+
+No run stopped, and none was refused or went over its reservation. Each
+benchmark stayed inside the owner's hard stop for it, writes and answers
+together: BEAM 1M $46.24 of $70, GroupMemBench $30.40 of $50. One deep pass
+failed on each.
+
+Rates at the first judge, then the second (the page has every type):
+
+| Set | Kazma | bge-m3 top 10 | BM25 top 10 | Best plain method at Kazma's block budget |
+|---|---|---|---|---|
+| GroupMemBench (130) | 0.492 / 0.462 | 0.431 / 0.377 | 0.454 / 0.454 | BM25 95th 0.462 / 0.415 |
+| BEAM 1M (700) | 0.269 / 0.261 | 0.307 / 0.324 | 0.280 / 0.285 | 0.216 / 0.211 |
+
+* **GroupMemBench:** Kazma's block leads every baseline at both judges,
+  with 932 tokens a question against the top-10's 1,227 and 1,272.
+* **BEAM 1M:** Kazma's block is above every plain method at its own block
+  budget, and below both top-10s, which send about 10,500 tokens a question
+  against its 1,536. It trails most on summarization (0.095 against
+  bge-m3's 0.204), multi-session reasoning (0.121 against 0.208) and
+  information extraction (0.293 against 0.446).
 
 ## 4. Order, lanes and spend
 

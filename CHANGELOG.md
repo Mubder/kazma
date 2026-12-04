@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## The benchmarks page shows BEAM 1M and GroupMemBench, measured on Gemini (2026-12-04)
+
+- D2 wrote the two runs W9 could not finish fresh: BEAM 1M (37,315 rounds)
+  and GroupMemBench's Healthcare domain (29,932 messages). The writer was
+  gemini-3.1-flash-lite, with the product's quick and deep pass, weekly
+  summaries, roll-ups and nightly merge, on main at `a44d07cf7`. They were
+  answered on main at `b9f43766c` with D1's reader and judges.
+- GroupMemBench: Kazma's recall scores 49.2 %. That is above every
+  baseline: bge-m3's ten nearest score 43.1 % and BM25's ten best 45.4 %.
+- BEAM 1M: Kazma's recall scores 26.9 %. That is above the plain methods
+  at its block budget (21.6 %), and below bge-m3's ten nearest (30.7 %) and
+  BM25's ten best (28.0 %), which read about seven times the tokens.
+- D2 spent $76.64 at list price. The plan's runs have spent $106.08 of the
+  owner's $150. The plan records the change from gemini-3.8-flash to D1's
+  reader and judges.
+
 ## Mail analysis uses the chat's model, and says when it could not (2026-12-03)
 
 - `email_analyze` asks the model the chat runs on, with its real key. It
