@@ -896,6 +896,10 @@
                 // A row that is off but holds a key is the owner's to tick: its
                 // key would be put back in use.
                 this.tidy.merges.forEach(g => g.merge.forEach(m => { if (m.enabled || !m.keys) picked[m.name] = true; }));
+                // A row that is off and has no key does nothing: it is ticked
+                // to go. Nothing ticked left "rows to tidy" a list whose Tidy
+                // could not be pressed (the owner's three Qwen rows, 2026-12-04).
+                this.tidy.unused.forEach(u => { picked[u.name] = true; });
                 this.tidy.picked = picked;
             },
 

@@ -127,7 +127,8 @@ by **rows to tidy** above the list: merging moves every key and model to the
 row that stays, and a chat, a backup, a saved profile or X naming a merged row
 still finds it -- with the key of the row that stays first, so another account
 may pay from then on (the dialog says so). A row that is off and holds a key
-is not ticked. A row stays, with the reason, when a person's model list names
+is not ticked; a row that is off with no key is ticked to be removed (untick
+it to keep it). A row stays, with the reason, when a person's model list names
 it, a member may hold a key of their own for it, it lives on a key from the
 environment, its saved key cannot be read, or it has its own headers or
 sign-in.

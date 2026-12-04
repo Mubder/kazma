@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
+
+- Settings → Providers → **rows to tidy** listed rows that are off and have
+  no key, but ticked none of them, so its **Tidy** button could not be
+  pressed and the dialog said nothing about why (the owner's two unused
+  Qwen rows beside the one in use). Those rows are now ticked to be removed,
+  the dialog says what removing them does, and it says when nothing is
+  ticked ("Tick a row to tidy it." / «علِّم صفًّا لترتيبه.») or nothing is left
+  to tidy. Untick a row to keep it.
+
 ## 0.22.0 — WhatsApp, Kazma's own container engine, memory that keeps everything, and a Kazma you arrange (2026-12-04)
 
 Kazma talks on WhatsApp, runs its containers on its own engine with no

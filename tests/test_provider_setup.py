@@ -241,6 +241,28 @@ def test_a_list_that_changed_meanwhile_changes_nothing(registry, monkeypatch):
     assert registry.get_provider("QwenCloud")["api_key"] == KEY_C
 
 
+def test_the_owners_two_unused_qwen_rows_are_offered_and_removed(registry):
+    """The owner's live list (2026-12-04): "Qwen 1" on with a key, "Qwen" and
+    "QwenCloud" off with none, each at an address of its own. They repeat
+    nothing (three addresses), so they are not merged: the two that do nothing
+    are offered for removal, and the row in use stays."""
+    _add(registry, "Qwen 1", "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1", KEY_A,
+         preset="dashscope", display_name="Qwen (Alibaba Cloud Model Studio)", models=["qwen-plus"])
+    registry.upsert_provider({"name": "Qwen", "enabled": False,
+                              "base_url": "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"})
+    registry.upsert_provider({"name": "QwenCloud", "base_url": QWEN, "enabled": False})
+    registry.set_active_provider("Qwen 1", model="qwen-plus")
+
+    report = tidy_report(registry)
+    assert report["merges"] == []
+    assert sorted(u["name"] for u in report["unused"]) == ["Qwen", "QwenCloud"]
+    assert tidy(registry, remove=["Qwen", "QwenCloud"]) == {"merged": 0, "removed": 2, "kept": []}
+    names = {p["name"] for p in registry.list_providers()}
+    assert "Qwen 1" in names and not names & {"Qwen", "QwenCloud"}
+    assert registry.get_provider("Qwen 1")["api_key"] == KEY_A
+    assert tidy_report(registry) == {"merges": [], "unused": []}
+
+
 def test_only_what_the_report_offers_is_tidied(registry):
     _three_qwens(registry)
     for merge, remove in ((["Qwen 1"], []), ([], ["Qwen 1"]), ([], ["openai"]), ([], [])):

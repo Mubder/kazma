@@ -290,7 +290,12 @@ is so basic ... if I clicked outside the card the card gone").
   with a key that does not open, its own headers
   or sign-in, stays with the reason. The owner's prices are copied before the
   rows are written and dropped from the old name after. A row that is off and
-  holds a key is not ticked, and the confirm says whose key is used first.
+  holds a key is not ticked, and the confirm says whose key is used first. A
+  row that is off with no key (`unused`) is ticked to go, the dialog says what
+  removing it does, and says when nothing is ticked or left to tidy: nothing
+  ticked opened the owner's three Qwen rows as a list whose Tidy could not be
+  pressed (2026-12-04; `tests/js/test_provider_setup_logic.js`, the browser
+  file's `test_the_owners_unused_qwen_rows_are_tidied`).
 - **A secret goes to the address it was saved with, and a typed key to the
   provider it was typed for** (the review, 2026-11-26): a save that moves a
   row and names no key, extra keys, headers or AWS fields drops them
