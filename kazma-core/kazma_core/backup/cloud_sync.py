@@ -145,20 +145,6 @@ def _write_vault(key: str, value: str, category: str = "backups") -> None:
         logger.debug("[cloud_sync] vault write failed for %s", key, exc_info=True)
 
 
-def _offsite_enabled() -> bool:
-    try:
-        from kazma_core.config_store import get_config_store
-
-        val = get_config_store().get("backups.offsite.enabled")
-        if isinstance(val, bool):
-            return val
-        if val is not None and str(val).strip() != "":
-            return str(val).strip().lower() not in ("0", "false", "no", "off")
-    except Exception:
-        pass
-    return bool(_read_config("backups.offsite.provider", ""))
-
-
 class CloudSyncProvider(Protocol):
     """Interface each cloud backup provider implements."""
 

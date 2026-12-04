@@ -60,6 +60,7 @@ kazma
 ├── import <export>        # bring a ChatGPT or Claude export into memory
 ├── receipt <run-id>       # a signed receipt of one run (--json, --html, --public-key)
 ├── verify-receipt <file>  # check that receipt with this install's key
+├── vault check-key        # what KAZMA_VAULT_KEY opens in the vault (--reseal: seal its check again)
 └── --help | -h | help     # print command list
 ```
 
@@ -492,6 +493,21 @@ Checks a receipt file. It does not read the run again, and it does not make a ke
 | `kazma verify-receipt <file>` | The same check with this install's key. The answer says the install's key was used. Exit 1 when this install has no vault file, no signing key, or the vault key is not set. The message says which, and it does not say a receipt cannot be signed. |
 
 A valid signature proves the holder of that key wrote this file and it is unchanged. It does not prove that an outside effect happened exactly once. Both sentences are in the file and in the check's output, in English and Arabic. Any changed byte fails the check. A file signed by another key does not pass.
+
+### 2.23 `kazma vault` {#kazma-vault}
+
+The vault's key. Kazma keeps a key check in the vault, sealed with the key
+the vault was first written with. While `KAZMA_VAULT_KEY` does not open it,
+Kazma refuses every vault write, changes nothing, and raises the alert "The
+vault's key does not open its secrets". This command says what the key opens.
+
+| Command | What it does |
+|---|---|
+| `kazma vault check-key` | Says how many of the secrets sealed with the install's key this key opens, how many space keys it unwraps, and whether the key check opens. Counts only, never a value. It only reads: the vault is copied in one step into memory and judged there. Exit 0 when the key is the vault's (or the vault holds nothing sealed yet), 1 when it is not, or when it opens some of the vault's secrets but not most (undecided: Kazma writes nothing with it). In English and Arabic. |
+| `kazma vault check-key --reseal [--yes] [--force]` | Seals the check again with this key, after showing the counts and asking: for a stale check (the key opens most of the vault's secrets but not its check). A key that opens some but not most needs `--force`, your word that it is the right key. Refused when the key opens nothing in the vault. A Kazma that is running keeps refusing until it is reloaded. |
+
+`scripts/vault_key_judge.py <vault file>` gives the same counts for any
+vault file, reading only: run it on a copy of a vault before a deploy.
 
 ---
 

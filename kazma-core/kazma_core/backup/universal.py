@@ -107,26 +107,46 @@ def _offsite_config() -> dict[str, Any]:
     (kept for backward compatibility — if only rclone_remote is set, rclone
     is used as before), and ``backups.offsite.keep`` (how many offsite copies
     to keep, :func:`offsite_keep`).
+
+    ``enabled`` is the one answer to "does the universal backup's copy leave
+    the machine": the switch on (unset: on) AND somewhere to go, a native
+    provider or an rclone remote. The switch alone is not a copy:
+    ``kazma.yaml`` ships it on with neither, and a reader of the switch alone
+    said a fresh install sent a copy away (2026-12-02). No reader of this
+    config can get the switch-alone answer.
+
+    Settings that cannot be read send nothing, said: ``unreadable`` is True,
+    a WARNING names it, and the backup's skip says so (it said "no offsite
+    provider configured" after a DEBUG line).
     """
     cfg: dict[str, Any] = {
         "enabled": False, "provider": "", "rclone_remote": "", "keep": DEFAULT_OFFSITE_KEEP,
+        "unreadable": False,
     }
     try:
         from kazma_core.config_store import get_config_store
 
         store = get_config_store()
-        cfg["provider"] = str(store.get("backups.offsite.provider") or "").strip()
-        cfg["rclone_remote"] = str(store.get("backups.offsite.rclone_remote") or "").strip()
-        enabled = store.get("backups.offsite.enabled")
-        cfg["enabled"] = (
-            bool(enabled)
-            if enabled is not None
-            else bool(cfg["provider"] or cfg["rclone_remote"])
-        )
+        cfg["provider"], cfg["rclone_remote"], cfg["enabled"] = _universal_copy_settings(store)
         cfg["keep"] = offsite_keep(store.get(OFFSITE_KEEP_KEY))
-    except Exception:
-        logger.debug("[universal-backup] offsite config read failed", exc_info=True)
+    except Exception as exc:
+        cfg.update(enabled=False, unreadable=True)
+        logger.warning("[universal-backup] the offsite settings could not be read (%s): no offsite copy "
+                       "is sent this time", type(exc).__name__)
     return cfg
+
+
+def _universal_copy_settings(store: Any) -> tuple[str, str, bool]:
+    """``(provider, rclone remote, whether the universal backup's copy
+    goes)`` as *store* holds them. The one rule (AGENTS.md section 35): the
+    switch on (unset: on) AND a native provider or an rclone remote -- the
+    switch alone is not a copy. Read by :func:`_offsite_config` and
+    :func:`plain_copy_configured`. Raises what the store raises."""
+    provider = str(store.get("backups.offsite.provider") or "").strip()
+    remote = str(store.get("backups.offsite.rclone_remote") or "").strip()
+    enabled = store.get("backups.offsite.enabled")
+    switched_on = bool(enabled) if enabled is not None else True
+    return provider, remote, switched_on and bool(provider or remote)
 
 
 #: The setting that says how many offsite copies Kazma keeps.
@@ -561,11 +581,17 @@ def plain_copy_configured() -> bool:
     """True when a plain copy of the install's data is set to leave the
     machine (restic's copy is encrypted and is not this):
 
-    * the universal backup's copy, while the offsite copy is on: a native
-      provider's zip or rclone's folder;
+    * the universal backup's copy, while the offsite copy is on and has
+      somewhere to go: a native provider's zip or rclone's folder
+      (:func:`_offsite_sync` sends nothing with neither set);
     * the Postgres WAL archive's: every segment and weekly base backup goes
       to the native provider (``wal_archive._push_offsite``) whatever
       ``backups.offsite.enabled`` says, so a provider set is a plain copy.
+
+    The switch alone is not a copy: ``kazma.yaml`` ships it on with no
+    provider and no remote, and the rule that read the switch alone said
+    every fresh install sent a plain copy away, refusing the switch-on and
+    telling the cloud profile a backup left the machine (2026-12-02).
 
     The one answer to "is a plain copy configured": asked by the Spaces
     switch-on check (S1-33, decision N10). Every path that sends a plain
@@ -573,11 +599,7 @@ def plain_copy_configured() -> bool:
     Raises when the settings cannot be read: unknown is never "no"."""
     from kazma_core.config_store import get_config_store
 
-    store = get_config_store()
-    provider = str(store.get("backups.offsite.provider") or "").strip()
-    remote = str(store.get("backups.offsite.rclone_remote") or "").strip()
-    enabled = store.get("backups.offsite.enabled")
-    universal_copy = bool(enabled) if enabled is not None else bool(provider or remote)
+    provider, _remote, universal_copy = _universal_copy_settings(get_config_store())
     return universal_copy or bool(provider)
 
 
@@ -618,12 +640,16 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
     import asyncio
 
     cfg = _offsite_config()
+    if cfg.get("unreadable"):
+        return {"skipped": "the offsite settings could not be read"}
     if not cfg["enabled"]:
-        return {"skipped": "offsite sync disabled"}
+        nowhere = not (cfg["provider"] or cfg["rclone_remote"])
+        return {"skipped": "no offsite provider configured" if nowhere else "offsite sync disabled"}
     refused = _plain_copy_refused()
     if refused:
         logger.warning("[universal-backup] %s", refused)
         return {"ok": False, "error": refused, "refused": "plain_copy"}
+    _set_progress("offsite", detail="Zipping + uploading to cloud…")
 
     async def _rclone(reason: str = "") -> dict[str, Any]:
         """Copy the backup out with rclone. The independent second path.
@@ -1619,7 +1645,9 @@ def perform_universal_backup(
     # placeholder offsite entry) so the archive contains it; the local
     # manifest is then rewritten with the real cloud result, which the UI
     # reads to badge backups as ☁ Cloud.
-    _set_progress("offsite", detail="Zipping + uploading to cloud…" if _offsite_config()["enabled"] else "Skipping offsite…")
+    # The settings are read once, by _offsite_sync, which says when it
+    # uploads: a second read here logged an unreadable store twice a run.
+    _set_progress("offsite", detail="Offsite copy…")
     elapsed = round(time.time() - started, 1)
     # Complete means every database AND every file landed (audit 2026-10-26
     # AUD-021): retention keeps the newest complete backup whatever its age.

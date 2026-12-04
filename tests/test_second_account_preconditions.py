@@ -99,9 +99,13 @@ def _old_fallback() -> str:
 
 def _plant_two_rows(vault: SecretVault, name: str = GITHUB) -> None:
     """The live shape: a global row and an older ``default`` one that
-    disagree (written before Spaces is on, as live's were)."""
-    vault.store(name, "the-july-token", tenant_id="default")
-    vault.store(name, "the-september-token")
+    disagree (written before Spaces is on, as live's were, by the vault of
+    before: a write now gives the owner's other copy its value)."""
+    from unittest import mock
+
+    with mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN):
+        vault.store(name, "the-july-token", tenant_id="default")
+        vault.store(name, "the-september-token")
     vault._conn.execute(
         "UPDATE secrets SET updated_at = '2026-07-28T00:00:00+00:00' WHERE tenant_id = 'default'")
     vault._conn.execute(
@@ -621,14 +625,34 @@ def test_settling_gives_every_copy_the_newest_value_once(vault) -> None:
     assert vault.copies_that_disagree() == [] and vault.settle_copies() == []
 
 
-def test_a_winning_copy_that_does_not_open_changes_nothing(vault) -> None:
+def test_a_newest_copy_that_does_not_open_holds_nothing(vault) -> None:
+    """Re-pointed (2026-12-02, the one rule of ``plaintext_meets_vault``): a
+    copy that does not open holds nothing, so the newest copy that opens
+    wins and the broken one takes its value. Before, the newest copy not
+    opening left both as they were with a WARNING, and the switch-on check
+    kept refusing. The vault's key is proven by its key check, so a copy
+    that does not open is a broken one, not a wrong key's view of all of
+    them (``test_a_wrong_key_settles_nothing``)."""
     _plant_two_rows(vault)
     vault._conn.execute("UPDATE secrets SET nonce = zeroblob(12) WHERE tenant_id IS NULL")
     vault._conn.commit()
-    assert vault.settle_copies() == []
-    row = vault._conn.execute("SELECT * FROM secrets WHERE tenant_id = 'default'").fetchone()
-    assert vault._open_row(row) == "the-july-token"
     assert vault.copies_that_disagree()[0]["unreadable"] == 1
+    assert vault.settle_copies() == [GITHUB]
+    assert _values(vault, GITHUB) == {None: "the-july-token", "default": "the-july-token"}
+
+
+def test_a_wrong_key_settles_nothing(vault, monkeypatch) -> None:
+    from kazma_core.security.vault import VaultKeyMismatch
+
+    _plant_two_rows(vault)
+    monkeypatch.setenv("KAZMA_VAULT_KEY", "a-different-key-than-the-vaults-own")
+    wrong = SecretVault(db_path=vault._db_path)
+    try:
+        with pytest.raises(VaultKeyMismatch):
+            wrong.settle_copies()
+    finally:
+        wrong.close()
+    assert len(vault.copies_that_disagree()) == 1
 
 
 def test_a_settle_that_fails_half_way_changes_nothing(vault, monkeypatch) -> None:

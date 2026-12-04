@@ -101,9 +101,14 @@ def test_a_caller_with_its_own_tenant_is_isolation_not_a_bug(vault, caplog):
 
 
 def test_a_hit_is_not_reported(vault, caplog):
-    vault.store(NAME, SECRET)  # global
-    with tenant_scope("default"):
-        vault.store(NAME, SECRET + "-scoped")
+    from unittest import mock
+
+    # Two copies that disagree, as the vault of before wrote them (a write
+    # now gives the owner's other copy of an account's secret its value).
+    with mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN):
+        vault.store(NAME, SECRET)  # global
+        with tenant_scope("default"):
+            vault.store(NAME, SECRET + "-scoped")
 
     caplog.set_level(logging.WARNING, logger=vault_mod.__name__)
     assert vault.retrieve(NAME) == SECRET

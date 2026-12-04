@@ -301,6 +301,59 @@
   never replaces the folder chosen before; the container keeps the folder on
   a volume of its own (`kazma_projects`).
 
+## Spaces switch-on: the owner's GitHub token is one value, and a fresh install sends no plain copy (2026-12-02)
+
+- The owner's GitHub sign-in (and X account) could sit in two vault rows,
+  one with no tenant and one under the owner's space, with different
+  tokens: live's web requests used a July token while work with no tenant
+  used a September one. The switch-on check "one value per secret" refuses
+  that. Now a save of either copy gives the other the same value at once,
+  and a disconnect removes both. Once Spaces is on, this holds for every
+  secret of the owner's space, so saving a token after the switch no longer
+  splits what `kazma spaces migrate` settled and refuses the next person.
+  Other secrets with Spaces off keep a copy per tenant, as before. Copies
+  already split are settled by `kazma spaces migrate`. Saving the same
+  token again through Settings, which used to be skipped as unchanged, now
+  also settles the two copies.
+- A secret still stored as plain text in the settings (saved while the
+  vault was off, say) now moves into the vault by one rule, on read and
+  at start. The newest value wins, judged by when each copy was really
+  saved: a copy that can't be opened holds nothing, and a value saved while
+  the vault was off beats an older vault copy. The value moves only into
+  its owner's copies, and only during the owner's own work or work for no
+  one. A member reading the setting no longer moves the owner's token into
+  the member's space, and never sees the owner's plain-text value. A save
+  that lands while an older read is still moving the old value now stands.
+  `kazma spaces migrate` and the install-key consolidation follow the same
+  rule and keep each copy's real date. A date later than now (a clock that
+  jumped) no longer wins. One secret that fails to move at start no longer
+  stops the others.
+- The vault now checks that `KAZMA_VAULT_KEY` is the key it was written
+  with. If it is not, the vault refuses every write instead of replacing
+  copies it cannot open, changes nothing, and raises the alert "The vault's
+  key does not open its secrets", which says how many secrets the key
+  opens. Before, a start with the wrong key could lose a saved token for
+  good. A vault from before the check is judged by what the key opens: a
+  clear majority of its secrets proves it, and a key that opens some but
+  not most is not trusted either way, so nothing is written until the
+  operator decides. While the key is proven only that way, a copy the key
+  can open never replaces a newer copy it cannot. A secret saved in Settings
+  while the key is wrong is refused with a message in English or Arabic
+  instead of being kept as plain text. The new `kazma vault check-key`
+  says what the key opens and, with `--reseal`, seals a stale check again
+  after asking; without a clear majority it also needs `--force`.
+- `kazma.yaml` ships the offsite backup switched on with no provider and no
+  remote, so nothing leaves the machine. The switch-on check "copies that
+  leave the machine are encrypted" read the switch alone and refused every
+  fresh install, and the cloud profile said a backup copy left the machine.
+  A plain copy now counts only when it has somewhere to go. The backup's
+  own offsite settings give the same answer, so a fresh install's backup
+  skips the upload with "no offsite provider configured". Offsite settings
+  that can't be read now log a warning, and the backup says "the offsite
+  settings could not be read" instead of treating the copy as switched off
+  without saying so (once per backup).
+
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last

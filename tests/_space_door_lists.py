@@ -87,7 +87,8 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/config_store.py": (
         "ConfigStore._collect_prefixed_pg", "ConfigStore._db_get_raw", "ConfigStore._pg_get_raw",
-        "ConfigStore._stored_raw", "ConfigStore._write_db_value", "ConfigStore.atomic_update",
+        "ConfigStore._stored_raw", "ConfigStore._stored_row", "ConfigStore._swap_db_value",
+        "ConfigStore._write_db_value", "ConfigStore.atomic_update",
         "ConfigStore.batch_set", "ConfigStore.delete", "ConfigStore.get_all", "ConfigStore.get_category",
         "ConfigStore.reconcile_from_yaml", "ConfigStore.reset_all", "ConfigStore.set", "ConfigStore.set_if_absent",
         "ConfigStore.snapshot",
