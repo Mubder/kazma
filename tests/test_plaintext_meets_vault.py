@@ -597,12 +597,13 @@ def _row_sealed_with(vault: SecretVault, name: str, key: bytes) -> None:
 
 
 @pytest.mark.real_preconditions
-def test_the_right_key_is_proven_by_any_row_it_opens(vault, monkeypatch) -> None:
-    """The review's probe: 15 rows left sealed under a past key, then 10 the
-    current key re-saved (a store deletes and re-inserts, so re-saved rows
-    take the newest rowids). Judging the oldest 25 called the current key
-    wrong and refused every write. A key that opens any of the vault's rows
-    is its key; one that opens none of them is not."""
+def test_a_key_that_opens_some_rows_but_not_most_is_undecided(vault, monkeypatch) -> None:
+    """The earlier review's probe -- 15 rows left under a past key, 10 the
+    current key re-saved (re-saved rows take the newest rowids) -- re-pointed
+    (2026-12-04): any one row that opens no longer proves a key, since one
+    row a wrong key wrote under older code proved that key and let it
+    overwrite newer copies. 10 of 25 is no clear majority: undecided, no
+    check sealed, every write refused, until the operator forces it."""
     _plant_row(vault, PROOF, None, ("saved", T1), "proof")  # this process's key is proven
     past = os.urandom(32)
     for i in range(15):
@@ -612,22 +613,221 @@ def test_the_right_key_is_proven_by_any_row_it_opens(vault, monkeypatch) -> None
     with vault._lock:  # a vault from before the check
         vault._conn.execute("DELETE FROM secrets WHERE name = ?", (PROOF,))
         vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    check = "SELECT 1 FROM vault_meta WHERE key = 'key_check'"
     right = _open_with(vault, KEY, monkeypatch)
     try:
         judged = right.key_judgement()
-        assert right.key_proven() and (judged.opened, judged.total) == (10, 25)
-        right.store("after-the-judgement", "kept")  # not refused
-        assert right._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is not None
+        assert judged.state == "undecided" and (judged.opened, judged.total) == (10, 25)
+        assert not right.key_proven() and right._conn.execute(check).fetchone() is None
+        with pytest.raises(KEY_MISMATCH):
+            right.store("after-the-judgement", "refused")
+        with pytest.raises(KEY_MISMATCH):
+            right.reseal_key_check()  # no clear majority: not without the operator's force
+        right.reseal_key_check(force=True)
+        assert right.key_proven() and right._conn.execute(check).fetchone() is not None
+        right.store("after-the-reseal", "kept")
     finally:
         right.close()
     with vault._lock:
         vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
     wrong = _open_with(vault, WRONG_KEY, monkeypatch)
     try:
-        assert not wrong.key_proven() and (wrong.key_judgement().opened, wrong.key_judgement().total) == (0, 26)
-        assert wrong._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is None
+        assert wrong.key_judgement().state == "wrong" and wrong.key_judgement().opened == 0
+        assert wrong._conn.execute(check).fetchone() is None
+        with pytest.raises(KEY_MISMATCH):
+            wrong.reseal_key_check(force=True)  # never for a key that opens nothing
     finally:
         wrong.close()
+
+
+NOVEMBER = "2026-11-20T09:00:00+00:00"
+JULY = "2026-07-28T09:00:00+00:00"
+TELEGRAM = "cfg:connectors.telegram.bot_token"
+
+
+def _vault_with_one_stray_row(vault: SecretVault, monkeypatch) -> None:
+    """The review's case: a vault from before the check, 11 rows sealed with
+    the right key -- the November Telegram token among them, global -- and
+    one sealed with a wrong key by an earlier boot under older code: the July
+    copy of that token, under ``default``."""
+    for i in range(10):
+        _plant_row(vault, f"cfg:other.{i}.api_key", None, ("saved", T2), f"value-{i}")
+    _plant_row(vault, TELEGRAM, None, ("saved", NOVEMBER), "the-november-token")
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        nonce = os.urandom(12)
+        ct = AESGCM(wrong._key).encrypt(nonce, b"the-july-token", None)
+    finally:
+        wrong.close()
+    with vault._lock:
+        vault._conn.execute(
+            "INSERT INTO secrets (id, name, encrypted_value, nonce, category, metadata, tenant_id, created_at, "
+            "updated_at, key_id) VALUES ('stray', ?, ?, ?, 'config', '{}', ?, ?, ?, NULL)",
+            (TELEGRAM, ct, nonce, OWNER_SPACE_ID, JULY, JULY))
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+
+
+@pytest.mark.real_preconditions
+def test_one_stray_row_proves_no_key(vault, monkeypatch) -> None:
+    """Booting with the wrong key on that vault judged it proven (1 of 12
+    opened), sealed the check with it for good, and consolidation let the
+    older July copy it could open overwrite the newer November token it
+    could not -- gone, with secure_delete on; the right key was then refused.
+    Now 1 of 12 is undecided: no check sealed, nothing written."""
+    _vault_with_one_stray_row(vault, monkeypatch)
+    before = _snapshot(vault, TELEGRAM)
+    check = "SELECT 1 FROM vault_meta WHERE key = 'key_check'"
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        assert wrong.key_judgement().state == "undecided" and not wrong.key_proven()
+        with pytest.raises(KEY_MISMATCH):
+            wrong.consolidate_install_scoped()
+        with pytest.raises(KEY_MISMATCH):
+            wrong.settle_copies()
+        assert wrong.migrate_plaintext(TELEGRAM, "a-plaintext", saved_at=T4).outcome == "skipped"
+    finally:
+        wrong.close()
+    assert _snapshot(vault, TELEGRAM) == before
+    assert vault._conn.execute(check).fetchone() is None
+    right = _open_with(vault, KEY, monkeypatch)  # 11 of 12: a clear majority
+    try:
+        assert right.key_judgement().state == "proven" and right._conn.execute(check).fetchone() is not None
+        assert right.consolidate_install_scoped() == [TELEGRAM]  # the July copy it cannot open is older
+    finally:
+        right.close()
+    assert set(_values(vault, TELEGRAM).values()) == {"the-november-token"}
+
+
+@pytest.mark.real_preconditions
+def test_a_key_proven_by_rows_never_lets_an_older_copy_overwrite_a_newer_one_it_cannot_open(
+        vault, monkeypatch) -> None:
+    """A clear majority proves the key, but a copy that does not open may
+    still be a real one: while the proof is the vault's rows and not a check
+    that was there, the readable copy does not overwrite a newer one it
+    cannot open -- not in consolidation, not in settling, not in the
+    plaintext move. Once the check proves the key, a copy that does not open
+    holds nothing."""
+    for i in range(10):
+        _plant_row(vault, f"cfg:other.{i}.api_key", None, ("saved", T2), f"value-{i}")
+    _plant_row(vault, TELEGRAM, None, ("saved", JULY), "the-july-token")
+    _row_sealed_with(vault, "placeholder", os.urandom(32))
+    with vault._lock:  # the newer copy, sealed under a key this process does not hold
+        vault._conn.execute("UPDATE secrets SET name = ?, tenant_id = ?, updated_at = ? WHERE name = 'placeholder'",
+                            (TELEGRAM, OWNER_SPACE_ID, NOVEMBER))
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    github = _vname(NAMES["owner"])
+    _plant_row(vault, github, None, ("saved", T1), "an-older-github-token")
+    _row_sealed_with(vault, "placeholder", os.urandom(32))
+    with vault._lock:
+        vault._conn.execute("UPDATE secrets SET name = ?, tenant_id = ?, updated_at = ? WHERE name = 'placeholder'",
+                            (github, OWNER_SPACE_ID, NOVEMBER))
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    before = {n: _snapshot(vault, n) for n in (TELEGRAM, github)}
+    right = _open_with(vault, KEY, monkeypatch)
+    try:
+        assert right.key_judgement().state == "proven" and right._proven_by_rows()
+        assert right.consolidate_install_scoped() == []
+        assert right.settle_copies() == []
+        assert right.migrate_plaintext(github, "a-plaintext", saved_at=T0).outcome == "skipped"
+    finally:
+        right.close()
+    assert {n: _snapshot(vault, n) for n in (TELEGRAM, github)} == before
+    again = _open_with(vault, KEY, monkeypatch)  # the check sealed above proves it now
+    try:
+        assert not again._proven_by_rows()
+        assert again.consolidate_install_scoped() == [TELEGRAM]
+    finally:
+        again.close()
+
+
+@pytest.mark.real_preconditions
+def test_a_vault_like_live_still_proves_and_seals(vault, monkeypatch) -> None:
+    """Live: every one of its 105 install-key rows opens with its key."""
+    for i in range(105):
+        _plant_row(vault, f"cfg:live.{i}.api_key", None, ("saved", T2), f"value-{i}")
+    with vault._lock:
+        vault._conn.execute("DELETE FROM vault_meta WHERE key = 'key_check'")
+    live = _open_with(vault, KEY, monkeypatch)
+    try:
+        judged = live.key_judgement()
+        assert (judged.state, judged.opened, judged.total) == ("proven", 105, 105)
+        assert live._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is not None
+        live.store("after-the-deploy", "kept")
+    finally:
+        live.close()
+
+
+@pytest.mark.real_preconditions
+def test_the_operator_reseals_an_undecided_key_only_with_force(vault, monkeypatch, capsys) -> None:
+    from kazma_cli import vault_key
+
+    _vault_with_one_stray_row(vault, monkeypatch)
+    monkeypatch.setattr("kazma_core.paths.vault_db_path", lambda: vault._db_path)
+    monkeypatch.setenv("KAZMA_VAULT_KEY", WRONG_KEY)
+    assert vault_key.run(["check-key"]) == 1
+    said = capsys.readouterr().out
+    assert "opens 1 of 12 secrets" in said and "--force" in said and "يفتح المفتاح بعض" in said
+    assert vault_key.run(["check-key", "--reseal", "--yes"]) == 1
+    said = capsys.readouterr().out
+    assert "not most" in said and "لا أكثرها" in said
+    assert vault._conn.execute("SELECT 1 FROM vault_meta WHERE key = 'key_check'").fetchone() is None
+    assert vault_key.run(["check-key", "--reseal", "--yes", "--force"]) == 0
+    said = capsys.readouterr().out
+    assert "sealed again" in said and "reloaded" in said and "يُعاد تحميله" in said
+
+
+# ── A save with a key that is not the vault's ──────────────────────────
+
+@pytest.mark.real_preconditions
+@pytest.mark.parametrize("key,value", [
+    ("slack.bot_token", "a-slack-token"),
+    ("connectors.x.credentials", {"username": "me", "password": "an-x-password"}),
+])
+def test_a_save_with_the_wrong_key_is_refused_and_no_plaintext_lands(vault, settings, monkeypatch, key, value) -> None:
+    """The save fell into the plaintext fallback: the token landed in the
+    settings row -- and so in its dumps, WAL and offsite copy -- while the
+    alert said nothing had changed."""
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    try:
+        monkeypatch.setattr(vault_mod, "_vault", wrong)
+        with pytest.raises(KEY_MISMATCH), tenant_scope(OWNER_SPACE_ID):
+            settings.set(key, value, category="connectors")
+    finally:
+        wrong.close()
+    row = _setting_row(settings, key)
+    assert row is None or "a-slack-token" not in row["value"] and "an-x-password" not in row["value"]
+
+
+@pytest.mark.real_preconditions
+def test_settings_says_why_a_wrong_key_save_was_refused(vault, settings, monkeypatch, tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.templating import Jinja2Templates
+    from fastapi.testclient import TestClient
+    from kazma_ui import config_errors
+    from kazma_ui.config_errors import install_config_error_handler
+    from kazma_ui.settings import create_settings_router
+
+    _plant_row(vault, PROOF, None, ("saved", T1), "proof")
+    wrong = _open_with(vault, WRONG_KEY, monkeypatch)
+    monkeypatch.setattr(vault_mod, "_vault", wrong)
+    app = FastAPI()
+    install_config_error_handler(app)
+    app.include_router(create_settings_router(SimpleNamespace(), settings, Jinja2Templates(directory=str(tmp_path))))
+    setting = {"key": "slack.bot_token", "value": "a-slack-token", "category": "connectors"}
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            said = client.put("/api/settings/single", json=setting)
+            monkeypatch.setattr(config_errors, "current_language", lambda: "ar")
+            said_ar = client.put("/api/settings/single", json=setting)
+    finally:
+        wrong.close()
+    assert said.status_code == 503 and said.json()["code"] == "vault_key_wrong"
+    assert "Not saved" in said.json()["detail"] and "لم يُحفظ" in said_ar.json()["detail"]
+    row = _setting_row(settings, "slack.bot_token")
+    assert row is None or "a-slack-token" not in row["value"]
 
 
 def test_control_judging_the_oldest_rows_refused_the_right_key(vault) -> None:

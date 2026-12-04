@@ -333,9 +333,15 @@
   copies it cannot open, changes nothing, and raises the alert "The vault's
   key does not open its secrets", which says how many secrets the key
   opens. Before, a start with the wrong key could lose a saved token for
-  good. A vault from before the check is judged by whether the key opens
-  any of its secrets. The new `kazma vault check-key` says what the key
-  opens and, with `--reseal`, seals a stale check again after asking.
+  good. A vault from before the check is judged by what the key opens: a
+  clear majority of its secrets proves it, and a key that opens some but
+  not most is not trusted either way, so nothing is written until the
+  operator decides. While the key is proven only that way, a copy the key
+  can open never replaces a newer copy it cannot. A secret saved in Settings
+  while the key is wrong is refused with a message in English or Arabic
+  instead of being kept as plain text. The new `kazma vault check-key`
+  says what the key opens and, with `--reseal`, seals a stale check again
+  after asking; without a clear majority it also needs `--force`.
 - `kazma.yaml` ships the offsite backup switched on with no provider and no
   remote, so nothing leaves the machine. The switch-on check "copies that
   leave the machine are encrypted" read the switch alone and refused every

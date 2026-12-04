@@ -7,11 +7,14 @@
     copied in one step into memory (``snapshot_into``, the file opened
     read-only) and judged there. Exit 0 when the key is the vault's (or the
     vault holds nothing sealed yet), 1 when it is not.
-``kazma vault check-key --reseal``
-    Seals the key check again with this key, after asking (``--yes`` does
-    not ask): the operator's answer when the check is stale -- the key opens
-    the vault's secrets but not its check. Refused when the key opens
-    nothing in the vault.
+``kazma vault check-key --reseal [--force]``
+    Seals the key check again with this key, after showing the counts and
+    asking (``--yes`` does not ask): the operator's answer when the check is
+    stale -- the key opens most of the vault's secrets but not its check --
+    or the key is undecided (it opens some but not most). Without a clear
+    majority it is refused unless ``--force`` says the operator is sure;
+    never for a key that opens nothing. A Kazma that is running keeps
+    refusing until it is reloaded.
 
 Kazma refuses every vault write while the key check does not open
 (``kazma_core.security.vault.VaultKeyMismatch``) and raises the alert
@@ -70,6 +73,22 @@ _WORDS: dict[str, tuple[str, str]] = {
                 "فحص المفتاح يُفتح بهذا المفتاح أصلاً: لا شيء لختمه."),
     "kept": ("Nothing was changed.",
              "لم يتغيّر شيء."),
+    "undecided": ("The key opens some of the vault's secrets but not most: Kazma cannot tell whether it is the "
+                  "vault's key, so it refuses every vault write with it. If you are sure it is the right key, "
+                  "`kazma vault check-key --reseal --force` seals its check; otherwise set the right key in the "
+                  ".env and reload.",
+                  "يفتح المفتاح بعض أسرار الخزنة لا أكثرها: لا يستطيع كاظمه أن يعرف أهو مفتاح الخزنة، فيرفض كل "
+                  "كتابة في الخزنة به. إن كنت متأكداً أنه المفتاح الصحيح فالأمر "
+                  "`kazma vault check-key --reseal --force` يختم فحصه؛ وإلا فاضبط المفتاح الصحيح في ملف .env "
+                  "وأعد التحميل."),
+    "minority": ("Not sealed: this key opens some of the vault's secrets but not most. If you are sure it is "
+                 "the right key, run it again with --force.",
+                 "لم يُختم: هذا المفتاح يفتح بعض أسرار الخزنة لا أكثرها. إن كنت متأكداً أنه المفتاح الصحيح "
+                 "فأعد الأمر مع --force."),
+    "reload": ("A Kazma that is running keeps refusing vault writes until it is reloaded "
+               "(kazma_guard.py --reload --when-idle).",
+               "يبقى كاظمه العامل يرفض الكتابة في الخزنة حتى يُعاد تحميله "
+               "(kazma_guard.py --reload --when-idle)."),
 }
 
 
@@ -101,12 +120,12 @@ def report(judged: Any) -> None:
         _say("spaces", opened=judged.space_opened, total=judged.space_total)
     _say("check_" + judged.check.replace(" ", "_"))
     if judged.state == "wrong" and judged.opens_any:
-        _say("stale")
+        _say("stale" if judged.majority else "undecided")
     else:
         _say(judged.state)
 
 
-def _reseal(path: Path, judged: Any, *, yes: bool) -> int:
+def _reseal(path: Path, judged: Any, *, yes: bool, force: bool) -> int:
     from kazma_core.security.vault import SecretVault, VaultKeyMismatch
 
     if judged.check == "opens":
@@ -115,18 +134,22 @@ def _reseal(path: Path, judged: Any, *, yes: bool) -> int:
     if not judged.opens_any and (judged.total or judged.space_total):
         _say("refused")
         return 1
+    if not judged.majority and (judged.total or judged.space_total) and not force:
+        _say("minority")
+        return 1
     if not yes and input(_WORDS["ask"][0] + "\n" + _WORDS["ask"][1]).strip().lower() not in ("y", "yes"):
         _say("kept")
         return 1
     vault = SecretVault(db_path=str(path))
     try:
-        vault.reseal_key_check()
+        vault.reseal_key_check(force=force)
     except VaultKeyMismatch:
-        _say("refused")
+        _say("refused" if not judged.opens_any else "minority")
         return 1
     finally:
         vault.close()
     _say("resealed")
+    _say("reload")
     return 0
 
 
@@ -136,6 +159,8 @@ def run(argv: list[str]) -> int:
     check = sub.add_parser("check-key", help="What KAZMA_VAULT_KEY opens in this vault; --reseal seals its check")
     check.add_argument("--reseal", action="store_true", help="Seal the key check again with this key (asks)")
     check.add_argument("--yes", action="store_true", help="Do not ask before sealing")
+    check.add_argument("--force", action="store_true",
+                       help="Seal even when the key opens some of the vault's secrets but not most")
     args = parser.parse_args(argv)
 
     raw = os.environ.get("KAZMA_VAULT_KEY", "").encode("utf-8")
@@ -151,5 +176,5 @@ def run(argv: list[str]) -> int:
     judged = judge_vault_file(path, raw)
     report(judged)
     if args.reseal:
-        return _reseal(path, judged, yes=args.yes)
-    return 1 if judged.state == "wrong" else 0
+        return _reseal(path, judged, yes=args.yes, force=args.force)
+    return 1 if judged.state in ("wrong", "undecided") else 0

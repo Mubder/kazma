@@ -115,10 +115,13 @@ class Copy:
 
 @dataclass(frozen=True)
 class Decision:
-    """The winner, and the copies (by scope) that take its value."""
+    """The winner, and the copies (by scope) that take its value. *blocked*:
+    nothing is written -- a copy that does not open is newer than the winner
+    while the vault's key is proven only by its rows (:func:`decide`)."""
 
     winner: Candidate
     writes: tuple[str | None, ...]
+    blocked: bool = False
 
     @property
     def from_plaintext(self) -> bool:
@@ -137,16 +140,26 @@ class Move:
     writes: tuple[str | None, ...]
 
 
-def decide(plaintext: Candidate, copies: list[Copy], create_at: str | None) -> Decision:
+def decide(plaintext: Candidate, copies: list[Copy], create_at: str | None, *, guard: bool = False) -> Decision:
     """Apply the rule (module docstring) to *plaintext* and the owner's
     *copies*. *create_at* is the scope of the copy made when there is none.
-    Pure: reads and writes nothing."""
+
+    *guard*: the vault's key is proven only by a majority of its rows, not
+    by a key check that was there, so a copy that does not open may still
+    be a real one sealed with the right key. Then no copy that opens
+    overwrites a newer one that does not: when one ranks above the winner,
+    the decision is *blocked* and nothing is written (the S1-33 review,
+    2026-12-04: an older copy a wrong key could open overwrote the newer
+    one it could not). Pure: reads and writes nothing."""
     if plaintext.kind != PLAINTEXT:
         raise ValueError("the plaintext candidate must be of kind PLAINTEXT")
     candidates = [plaintext, *(
         Candidate(c.value, c.date, MIGRATED_COPY if c.migrated else SAVED, c.stamp)
         for c in copies if c.value is not None)]
     winner = max(candidates, key=lambda c: rank(c.date, c.kind))
+    if guard and any(rank(c.date, MIGRATED_COPY if c.migrated else SAVED) > rank(winner.date, winner.kind)
+                     for c in copies if c.value is None):
+        return Decision(winner, (), blocked=True)
     if not copies:
         return Decision(winner, (create_at,))
     return Decision(winner, tuple(c.scope for c in copies if c.value != winner.value))

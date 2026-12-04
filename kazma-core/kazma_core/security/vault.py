@@ -250,6 +250,9 @@ class VaultScopeError(PermissionError):
 _KEY_CHECK_META = "key_check"
 _KEY_CHECK_TEXT = "kazma vault key check v1"
 
+#: The key states in which the vault seals nothing and rewrites no copy.
+_KEY_REFUSED = frozenset({"wrong", "undecided"})
+
 
 class VaultKeyMismatch(ValueError):
     """``KAZMA_VAULT_KEY`` is not the key this vault was written with: its
@@ -265,10 +268,11 @@ class VaultKeyMismatch(ValueError):
 class KeyJudgement:
     """What a ``KAZMA_VAULT_KEY`` opens in a vault: counts, never a value.
 
-    *state* ``proven``, ``wrong`` or ``unknown`` (nothing sealed yet);
-    *check* ``opens``, ``does not open`` or ``absent``; *opened* of *total*
-    rows sealed with the install's key, *space_opened* of *space_total*
-    space keys."""
+    *state* ``proven``, ``wrong``, ``undecided`` (no check, and the key
+    opens some of the vault's rows but not most) or ``unknown`` (nothing
+    sealed yet); *check* ``opens``, ``does not open`` or ``absent``;
+    *opened* of *total* rows sealed with the install's key, *space_opened*
+    of *space_total* space keys."""
 
     state: str
     check: str
@@ -280,6 +284,14 @@ class KeyJudgement:
     @property
     def opens_any(self) -> bool:
         return bool(self.opened or self.space_opened)
+
+    @property
+    def majority(self) -> bool:
+        """The key opens more than half of what decides: the install-key
+        rows, or -- a vault with none -- the space keys."""
+        if self.total:
+            return 2 * self.opened > self.total
+        return 2 * self.space_opened > self.space_total
 
 
 def derive_vault_key(raw: bytes, salt: bytes) -> bytes:
@@ -308,14 +320,16 @@ def judge_key(conn: sqlite3.Connection, key: bytes) -> KeyJudgement:
     """Judge *key* against the vault on *conn*, reading only.
 
     The key check decides when there is one. A vault without it -- from
-    before it, or never written -- is judged by what the key opens: right if
-    it opens at least one row sealed with the install's key (rows a store
-    re-saved take the newest rowids, so the oldest are the stale ones, and
-    judging the oldest refused the right key: the S1-33 review); wrong if
-    there are such rows and it opens none; with none, by the space keys it
-    unwraps; unknown when the vault holds nothing sealed. The counts are
-    taken either way, for the alert and ``kazma vault check-key``. Used by
-    the vault at open and by ``scripts/vault_key_judge.py`` on a copy."""
+    before it, or never written -- is judged by what the key opens, over
+    every row sealed with the install's key (re-saved rows take the newest
+    rowids, so judging the oldest refused the right key): right on a clear
+    majority, wrong if it opens none, and ``undecided`` between -- one row a
+    wrong key wrote under older code once proved that key, which then
+    sealed the check and let its older copy overwrite a newer one (the S1-33
+    review, 2026-12-04). With no such rows, the space keys it unwraps decide
+    the same way; unknown when the vault holds nothing sealed. The counts
+    are taken either way, for the alert and ``kazma vault check-key``. Used
+    by the vault at open and by ``scripts/vault_key_judge.py`` on a copy."""
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -343,12 +357,11 @@ def judge_key(conn: sqlite3.Connection, key: bytes) -> KeyJudgement:
             space_opened += 1
         except (InvalidTag, ValueError):
             continue
+    judged = KeyJudgement("unknown", check, opened, total, space_opened, space_total)
     if check != "absent":
         state = "proven" if check == "opens" else "wrong"
-    elif total:
-        state = "proven" if opened else "wrong"
-    elif space_total:
-        state = "proven" if space_opened else "wrong"
+    elif total or space_total:
+        state = "proven" if judged.majority else ("undecided" if judged.opens_any else "wrong")
     else:
         state = "unknown"
     return KeyJudgement(state, check, opened, total, space_opened, space_total)
@@ -707,10 +720,14 @@ class SecretVault:
         self._key = derive_vault_key(raw_key, salt)
         self._key_wrong_said = False
         self._key_alerted = False
+        #: What proved the key in this process: "check" (a key check that
+        #: opened, or the first value the vault ever sealed), "rows" (a
+        #: majority of the vault's rows; the check was sealed on it), or "".
+        self._key_proof = ""
         with self._lock:
             self._key_state = self._judge_key()
         logger.info("[Vault] Initialized at %s (AES-256-GCM, PBKDF2 %d iters)", self._db_path, _PBKDF2_ITERATIONS)
-        if self._key_state == "wrong":
+        if self._key_state in _KEY_REFUSED:
             # A WARNING only: the alert reads settings, which read the vault,
             # and this runs under get_vault()'s lock -- the alert is raised
             # by get_vault() once the vault is published (raise_key_alert).
@@ -719,14 +736,19 @@ class SecretVault:
     # ── The key check ───────────────────────────────────────────────────
 
     def _judge_key(self) -> str:
-        """``proven``, ``wrong`` or ``unknown`` (nothing sealed yet), by
-        :func:`judge_key` at open, before this process writes anything; a
-        key proven by the vault's rows seals the key check then. Caller
-        holds the lock."""
+        """``proven``, ``wrong``, ``undecided`` or ``unknown`` (nothing sealed
+        yet), by :func:`judge_key` at open, before this process writes
+        anything. A key proven by a majority of the vault's rows seals the
+        key check then; an undecided one seals nothing. Caller holds the
+        lock."""
         self._key_judgement = judge_key(self._conn, self._key)
         state = self._key_judgement.state
-        if state == "proven" and self._key_judgement.check == "absent" and not self._seal_key_check():
-            return "wrong"
+        if state == "proven" and self._key_judgement.check == "absent":
+            if not self._seal_key_check():
+                return "wrong"
+            self._key_proof = "rows"
+        elif state == "proven":
+            self._key_proof = "check"
         return state
 
     def _seal_key_check(self) -> bool:
@@ -745,8 +767,15 @@ class SecretVault:
 
     def key_proven(self) -> bool:
         """Whether this vault's key is the one it was written with (or the
-        vault has sealed nothing yet)."""
-        return self._key_state != "wrong"
+        vault has sealed nothing yet): not wrong, and not undecided."""
+        return self._key_state not in _KEY_REFUSED
+
+    def _proven_by_rows(self) -> bool:
+        """The key was proven in this process by a majority of the vault's
+        rows, not by a key check that was there: a copy that does not open
+        may still be a real one, so no copy that opens overwrites a newer
+        one that does not (:func:`plaintext_meets_vault.decide`'s guard)."""
+        return self._key_proof == "rows"
 
     def key_judgement(self) -> KeyJudgement:
         """What the key opened when the vault was opened (counts, never a value)."""
@@ -762,8 +791,10 @@ class SecretVault:
             if self._key_state == "unknown":
                 self._key_state = self._judge_key()  # another process may have sealed since
                 if self._key_state == "unknown":
-                    self._key_state = "proven" if self._seal_key_check() else "wrong"
-            wrong = self._key_state == "wrong"
+                    # Nothing sealed before: no copy for this key to misjudge.
+                    sealed = self._seal_key_check()
+                    self._key_state, self._key_proof = ("proven", "check") if sealed else ("wrong", "")
+            wrong = self._key_state in _KEY_REFUSED
         if wrong:
             self._warn_key_wrong()
             raise VaultKeyMismatch(
@@ -783,9 +814,11 @@ class SecretVault:
         if self._key_wrong_said:
             return
         self._key_wrong_said = True
-        logger.warning("[Vault] KAZMA_VAULT_KEY does not open this vault (%s): %s. Every write, migration and "
-                       "settling is refused and no row is changed; `kazma vault check-key` says more",
-                       self._db_path, self._key_counts())
+        said = ("is not clearly this vault's key -- it opens some of its secrets but not most"
+                if self._key_state == "undecided" else "does not open this vault")
+        logger.warning("[Vault] KAZMA_VAULT_KEY %s (%s): %s. Every write, migration and settling is refused and "
+                       "no row is changed; `kazma vault check-key` says more", said, self._db_path,
+                       self._key_counts())
 
     def raise_key_alert(self) -> None:
         """The alert ``security.vault_key_wrong``, once per vault, with what
@@ -794,24 +827,31 @@ class SecretVault:
         read the vault, and raised inside the build it waited on its own
         lock -- every later ``get_vault()`` with it (the S1-33 review,
         2026-12-02)."""
-        if self._key_state != "wrong" or self._key_alerted:
+        if self._key_state not in _KEY_REFUSED or self._key_alerted:
             return
         self._key_alerted = True
         from kazma_core.observability.ops_alerts import alert  # never raises
 
-        alert("security.vault_key_wrong", "The vault's key does not open its secrets",
-              f"KAZMA_VAULT_KEY is not the key this vault's check was sealed with: {self._key_counts()}. "
-              "Kazma refuses every vault write until it is; nothing has been changed. If the key opens "
-              "most secrets, the check may be stale: `kazma vault check-key --reseal`. Otherwise set the "
-              "right key in the .env and reload.",
-              severity="error")
+        if self._key_state == "undecided":
+            said = (f"KAZMA_VAULT_KEY opens some of this vault's secrets but not most: {self._key_counts()}. "
+                    "Kazma cannot tell whether it is the vault's key, so it refuses every vault write; nothing "
+                    "has been changed. If it is the right key, `kazma vault check-key --reseal --force` seals "
+                    "its check; otherwise set the right key in the .env and reload.")
+        else:
+            said = (f"KAZMA_VAULT_KEY is not the key this vault's check was sealed with: {self._key_counts()}. "
+                    "Kazma refuses every vault write until it is; nothing has been changed. If the key opens "
+                    "most secrets, the check may be stale: `kazma vault check-key --reseal`. Otherwise set the "
+                    "right key in the .env and reload.")
+        alert("security.vault_key_wrong", "The vault's key does not open its secrets", said, severity="error")
 
-    def reseal_key_check(self) -> KeyJudgement:
+    def reseal_key_check(self, *, force: bool = False) -> KeyJudgement:
         """Seal the key check again with this key -- the operator's answer
-        when the check is stale (``kazma vault check-key --reseal``, after
-        asking). Refused (:class:`VaultKeyMismatch`) while the key opens
-        none of the vault's install secrets and none of its space keys: that
-        would bless a wrong key. Returns the judgement it was made on."""
+        when the check is stale or the key undecided (``kazma vault
+        check-key --reseal``, after showing the counts and asking). Refused
+        (:class:`VaultKeyMismatch`) unless the key opens a clear majority of
+        what decides (:attr:`KeyJudgement.majority`), or *force* -- the
+        operator's explicit word -- and it opens something; never for a key
+        that opens nothing. Returns the judgement it was made on."""
         refuse_write("vault", _KEY_CHECK_META)
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -820,6 +860,9 @@ class SecretVault:
                 judged = judge_key(self._conn, self._key)
                 if not judged.opens_any and (judged.total or judged.space_total):
                     raise VaultKeyMismatch("this KAZMA_VAULT_KEY opens nothing in this vault: the check is kept")
+                if not judged.majority and (judged.total or judged.space_total) and not force:
+                    raise VaultKeyMismatch("this KAZMA_VAULT_KEY opens some of this vault's secrets but not most: "
+                                           "the check is kept unless the operator forces it")
                 self._conn.execute("DELETE FROM vault_meta WHERE key = ?", (_KEY_CHECK_META,))
                 if not self._seal_key_check():
                     raise VaultKeyMismatch("the key check did not read back after sealing")
@@ -828,7 +871,7 @@ class SecretVault:
             finally:
                 if not done:
                     self._conn.execute("ROLLBACK")
-            self._key_state = "proven"
+            self._key_state, self._key_proof = "proven", "check"
             self._key_judgement = judge_key(self._conn, self._key)
         self._key_wrong_said = self._key_alerted = False
         logger.warning("[Vault] The key check of %s was sealed again with this KAZMA_VAULT_KEY (%s)",
@@ -1409,7 +1452,7 @@ class SecretVault:
 
         refuse_write("vault", name)
         whose, scopes, create_at = self._plaintext_copies(name)
-        if self._key_state == "wrong":
+        if self._key_state in _KEY_REFUSED:
             self._warn_key_wrong()
             return Move("skipped", whose, ())
         caller = _callers_space(None)
@@ -1428,7 +1471,7 @@ class SecretVault:
                                _is_migrated(row["metadata"]),
                                (_mark_of(row) if _is_migrated(row["metadata"]) else row["updated_at"]) or "")
                           for row in self._copy_rows(name, scopes)]
-                decision = decide(plaintext, copies, create_at)
+                decision = decide(plaintext, copies, create_at, guard=self._proven_by_rows())
                 winner = decision.winner
                 # The winner's own stamp goes with it: a date that is unknown
                 # (garbled, or later than now) stays unknown in every copy.
@@ -1447,6 +1490,11 @@ class SecretVault:
                 if not done:
                     self._conn.execute("ROLLBACK")
                     self._space_keys.clear()  # a key made in the step is gone
+        if decision.blocked:
+            logger.warning("[Vault] '%s': a copy that does not open is newer than the value that would win, and "
+                           "this vault's key is proven by its rows, not its check: nothing moved, the plaintext "
+                           "stays", name)
+            return Move("skipped", whose, ())
         unreadable = sum(1 for c in copies if c.value is None)
         if unreadable:
             logger.warning("[Vault] '%s': %d copy(ies) that did not open with this vault's key now hold the "
@@ -1866,7 +1914,7 @@ class SecretVault:
         """:class:`VaultKeyMismatch` while the key is not the vault's -- for a
         step that would only rewrite copies (settling, consolidation), which
         must never take a copy that does not open for one holding nothing."""
-        if self._key_state == "wrong":
+        if self._key_state in _KEY_REFUSED:
             self._warn_key_wrong()
             raise VaultKeyMismatch("KAZMA_VAULT_KEY does not open this vault's key check: nothing is settled")
 
@@ -1915,6 +1963,13 @@ class SecretVault:
                     if _install_scope_rule(name) == "global":
                         pool = [x for x in readable if x[0]["tenant_id"] is None] or readable
                     latest, value = max(pool, key=lambda x: (_row_rank(x[0]), x[0]["rowid"]))
+                    opened_ids = {r["rowid"] for r, _v in readable}
+                    if self._proven_by_rows() and any(
+                            _row_rank(r) > _row_rank(latest) for r in group if r["rowid"] not in opened_ids):
+                        logger.warning("[Vault] '%s': a copy that does not open is newer than the newest that does, "
+                                       "and this vault's key is proven by its rows, not its check: left as it is",
+                                       name)
+                        continue
                     refuse_write("vault", name)
                     stale, _id = self._install_rows_write(name, value, latest["category"] or "config", None,
                                                           (latest["updated_at"], _mark_of(latest)))
@@ -2273,6 +2328,12 @@ class SecretVault:
                                        "are left as they are", name)
                         continue
                     winner = self._winning_copy(name, whose, rows, opens)
+                    if self._proven_by_rows() and any(
+                            _row_rank(r) > _row_rank(winner) for r, ok in zip(rows, opens, strict=True) if not ok):
+                        logger.warning("[Vault] '%s': a copy that does not open is newer than the newest that does, "
+                                       "and this vault's key is proven by its rows, not its check: its copies are "
+                                       "left as they are", name)
+                        continue
                     value = self._open_row(winner)
                     for row, ok in zip(rows, opens, strict=True):
                         if row["id"] == winner["id"]:

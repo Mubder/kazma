@@ -11,7 +11,8 @@ there: the file given is never written. Run it on a scratch copy of a live
 vault before a deploy that brings the key check.
 
 Exit 0 when the key is the vault's (or the vault holds nothing sealed yet),
-1 when it is not, 2 when it cannot judge.
+1 when it is not or is undecided (it opens some of the vault's secrets but
+not most), 2 when it cannot judge.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ def main(argv: list[str]) -> int:
     print(f"space keys:       {judged.space_opened} of {judged.space_total} unwrap")
     print(f"key check:        {judged.check}")
     print(f"verdict:          {judged.state}")
-    return 1 if judged.state == "wrong" else 0
+    return 1 if judged.state in ("wrong", "undecided") else 0
 
 
 if __name__ == "__main__":

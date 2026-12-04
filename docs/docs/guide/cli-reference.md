@@ -503,8 +503,8 @@ vault's key does not open its secrets". This command says what the key opens.
 
 | Command | What it does |
 |---|---|
-| `kazma vault check-key` | Says how many of the secrets sealed with the install's key this key opens, how many space keys it unwraps, and whether the key check opens. Counts only, never a value. It only reads: the vault is copied in one step into memory and judged there. Exit 0 when the key is the vault's (or the vault holds nothing sealed yet), 1 when it is not. In English and Arabic. |
-| `kazma vault check-key --reseal [--yes]` | When the key opens the vault's secrets but not its check (a stale check), seals the check again with this key, after asking. Refused when the key opens nothing in the vault. |
+| `kazma vault check-key` | Says how many of the secrets sealed with the install's key this key opens, how many space keys it unwraps, and whether the key check opens. Counts only, never a value. It only reads: the vault is copied in one step into memory and judged there. Exit 0 when the key is the vault's (or the vault holds nothing sealed yet), 1 when it is not, or when it opens some of the vault's secrets but not most (undecided: Kazma writes nothing with it). In English and Arabic. |
+| `kazma vault check-key --reseal [--yes] [--force]` | Seals the check again with this key, after showing the counts and asking: for a stale check (the key opens most of the vault's secrets but not its check). A key that opens some but not most needs `--force`, your word that it is the right key. Refused when the key opens nothing in the vault. A Kazma that is running keeps refusing until it is reloaded. |
 
 `scripts/vault_key_judge.py <vault file>` gives the same counts for any
 vault file, reading only: run it on a copy of a vault before a deploy.

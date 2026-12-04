@@ -349,9 +349,20 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
 
     A save. A plaintext value moved into the vault is not one:
     :func:`_migrate_config_secret`.
-    """
-    from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
+    A vault whose key is not proven -- a wrong ``KAZMA_VAULT_KEY``, or one
+    that opens some of its secrets but not most -- refuses the save before
+    anything is read (:class:`~kazma_core.security.vault.VaultKeyMismatch`):
+    the read before the write raised its ``InvalidTag`` into the plaintext
+    fallback, and the token landed in the settings row, its dumps and its
+    offsite copy while the alert said nothing had changed (the S1-33 review,
+    2026-12-04). With the key proven, a copy that does not open is replaced
+    by the value saved.
+    """
+    from kazma_core.security.vault import SecretVault, VaultKeyMismatch, is_install_scoped_secret
+
+    if isinstance(vault, SecretVault) and not vault.key_proven():
+        raise VaultKeyMismatch("KAZMA_VAULT_KEY is not this vault's key: no secret is saved with it")
     if is_install_scoped_secret(vname):
         if isinstance(vault, SecretVault):
             return vault.store_install_scoped(vname, value, category="config") > 0
@@ -368,10 +379,23 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
             return False
         vault.store(vname, value, category="config")
         return True
-    if vault.retrieve(vname) == value and vault.owners_copies_hold(vname, value):
+    if _held_value(vault, vname) == value and vault.owners_copies_hold(vname, value):
         return False
     vault.store(vname, value, category="config")
     return True
+
+
+def _held_value(vault: Any, vname: str) -> Any:
+    """What the vault holds for *vname* now; None for a copy that does not
+    open (its key proven, so it is a broken copy the save replaces)."""
+    from cryptography.exceptions import InvalidTag
+
+    from kazma_core.security.vault import SpaceKeyMissing
+
+    try:
+        return vault.retrieve(vname)
+    except (InvalidTag, SpaceKeyMissing):
+        return None
 
 
 def _parsed(text: str) -> Any:
@@ -422,11 +446,13 @@ def _move_errors() -> tuple[type[BaseException], ...]:
 
 
 def _vault_scope_refusals() -> tuple[type[BaseException], ...]:
-    """What the vault raises when a write is not the calling work's to make."""
-    from kazma_core.security.vault import VaultScopeError
+    """What the vault raises when a write is not the calling work's to make,
+    or not its key's (:class:`~kazma_core.security.vault.VaultKeyMismatch`):
+    refused, never kept as plaintext instead."""
+    from kazma_core.security.vault import VaultKeyMismatch, VaultScopeError
     from kazma_core.spaces.scope import NoSpaceBound
 
-    return (NoSpaceBound, VaultScopeError)
+    return (NoSpaceBound, VaultScopeError, VaultKeyMismatch)
 
 
 def _try_get_vault():
