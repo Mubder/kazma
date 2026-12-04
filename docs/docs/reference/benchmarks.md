@@ -299,7 +299,7 @@ Reproduce: download LongMemEval into a folder of its own, then `python scripts/l
 
 The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from third-party price lists, not the billed amount.
 
-The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 measures (its stores were written by W9 before either); lane C is not in it. The after (D1) ran on main at `67f94198f`, with lanes A, B and C landed and deployed, on A1's stores, reader and judges. The report split was looked at once there, with every baseline in that same look. LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not the turns that say their name (finding 24, C2). The plan's runs have spent $29.44 of the owner's $65 so far, each run's below.
+The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 measures (its stores were written by W9 before either); lane C is not in it. The after (D1) ran on main at `67f94198f`, with lanes A, B and C landed and deployed, on A1's stores, reader and judges. The report split was looked at once there, with every baseline in that same look. LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not the turns that say their name (finding 24, C2). D2 wrote GroupMemBench's Healthcare domain and BEAM 1M fresh, not on W9's stores: gemini-3.1-flash-lite wrote every round's quick and deep pass (lane B's bound), the weekly summaries and roll-ups, and the nightly merge, on main at `a44d07cf7`. The answers ran on main at `b9f43766c` (lane C landed), on D1's reader and judges. With no before on these stores, each D2 run is set against the baselines it asked. The plan's runs have spent $106.08 of the owner's $150 so far, each run's below.
 
 **LongMemEval-S, dev 200, before the fixes (A1)**: reader google/gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
 
@@ -539,6 +539,74 @@ The free proxies, counted on every question with no model:
 
 The answer's text in the memories Kazma's recall showed, read whole: 31.4 % (of 35); against its block above, the difference is what the block cut.
 Said plainly: from its block Kazma scores 31.3 %. The baselines were not asked again in this run; A1's, on the same stores, reader and judges, still lead it: bge-m3's 10 nearest (33.0 %, 11,113 tokens a question against Kazma's 1,500); and BM25's 10 best (32.2 %, 10,624 tokens a question against Kazma's 1,500).
+
+**GroupMemBench (Healthcare), written fresh on Gemini after the fixes (D2)**: reader gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
+
+| Question | Kazma's recall | bge-m3's 10 nearest | BM25's 10 best | bge-m3 at Kazma's median block budget | bge-m3 at Kazma's 95th-percentile block budget | BM25 at Kazma's median block budget | BM25 at Kazma's 95th-percentile block budget |
+|---|---|---|---|---|---|---|---|
+| abstention (19) | 84.2 % (of 19) / 84.2 % (of 19) | 84.2 % (of 19) / 79.0 % (of 19) | 73.7 % (of 19) / 79.0 % (of 19) | 73.7 % (of 19) / 84.2 % (of 19) | 84.2 % (of 19) / 89.5 % (of 19) | 89.5 % (of 19) / 89.5 % (of 19) | 79.0 % (of 19) / 79.0 % (of 19) |
+| knowledge update (17) | 17.6 % (of 17) / 23.5 % (of 17) | 11.8 % (of 17) / 17.6 % (of 17) | 0.0 % (of 17) / 11.8 % (of 17) | 5.9 % (of 17) / 17.6 % (of 17) | 11.8 % (of 17) / 23.5 % (of 17) | 5.9 % (of 17) / 5.9 % (of 17) | 0.0 % (of 17) / 5.9 % (of 17) |
+| multi hop (48) | 45.8 % (of 48) / 45.8 % (of 48) | 41.7 % (of 48) / 35.4 % (of 48) | 37.5 % (of 48) / 37.5 % (of 48) | 37.5 % (of 48) / 33.3 % (of 48) | 39.6 % (of 48) / 45.8 % (of 48) | 25.0 % (of 48) / 22.9 % (of 48) | 43.8 % (of 48) / 31.2 % (of 48) |
+| temporal (37) | 48.6 % (of 37) / 40.5 % (of 37) | 35.1 % (of 37) / 29.7 % (of 37) | 56.8 % (of 37) / 56.8 % (of 37) | 35.1 % (of 37) / 27.0 % (of 37) | 32.4 % (of 37) / 21.6 % (of 37) | 48.6 % (of 37) / 37.8 % (of 37) | 51.3 % (of 37) / 54.0 % (of 37) |
+| term ambiguity (7) | 42.9 % (of 7) / 14.3 % (of 7) | 42.9 % (of 7) / 14.3 % (of 7) | 57.1 % (of 7) / 14.3 % (of 7) | 42.9 % (of 7) / 14.3 % (of 7) | 28.6 % (of 7) / 14.3 % (of 7) | 42.9 % (of 7) / 14.3 % (of 7) | 42.9 % (of 7) / 14.3 % (of 7) |
+| user implicit (2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) | 100.0 % (of 2) / 100.0 % (of 2) |
+| **All (130)** | **49.2 % (of 130) / 46.2 % (of 130)** | **43.1 % (of 130) / 37.7 % (of 130)** | **45.4 % (of 130) / 45.4 % (of 130)** | **39.2 % (of 130) / 36.9 % (of 130)** | **40.8 % (of 130) / 41.5 % (of 130)** | **40.8 % (of 130) / 35.4 % (of 130)** | **46.2 % (of 130) / 41.5 % (of 130)** |
+
+Kazma's block over these questions: 738 tokens median, 1,321 at the 95th percentile. The columns at Kazma's block budget read each plain method's nearest memories whole while they fit that many tokens, so they can send fewer tokens than Kazma's block.
+Tokens sent a question: Kazma's recall 932; bge-m3's 10 nearest 1,227; BM25's 10 best 1,272; bge-m3 at Kazma's median block budget 940; bge-m3 at Kazma's 95th-percentile block budget 1,643; BM25 at Kazma's median block budget 942; BM25 at Kazma's 95th-percentile block budget 1,627.
+The two judges agree on 86.8 % of the 910 answers both judged.
+Spend: $0.37 at list price over 2,730 model calls (its hard stop $19.90).
+
+The free proxies, counted on every question with no model:
+
+| Shown by | evidence shown | every answering conversation shown | the answer's text read |
+|---|---|---|---|
+| Kazma's recall | does not apply | does not apply | 28.6 % (of 28) |
+| bge-m3's 10 nearest | does not apply | does not apply | 35.7 % (of 28) |
+| BM25's 10 best | does not apply | does not apply | 35.7 % (of 28) |
+| bge-m3 at Kazma's median block budget | does not apply | does not apply | 35.7 % (of 28) |
+| bge-m3 at Kazma's 95th-percentile block budget | does not apply | does not apply | 39.3 % (of 28) |
+| BM25 at Kazma's median block budget | does not apply | does not apply | 28.6 % (of 28) |
+| BM25 at Kazma's 95th-percentile block budget | does not apply | does not apply | 35.7 % (of 28) |
+
+The answer's text in the memories Kazma's recall showed, read whole: 28.6 % (of 28); against its block above, the difference is what the block cut.
+Said plainly: from its block Kazma scores 49.2 %, and no baseline asked in this run scores above it.
+
+**BEAM 1M, written fresh on Gemini after the fixes (D2)**: reader gemini-2.5-flash-lite (reasoning: default), judge google/gemini-2.5-flash-lite, second judge google/gemini-3.1-flash-lite.
+
+| Question | Kazma's recall | bge-m3's 10 nearest | BM25's 10 best | bge-m3 at Kazma's median block budget | bge-m3 at Kazma's 95th-percentile block budget | BM25 at Kazma's median block budget | BM25 at Kazma's 95th-percentile block budget |
+|---|---|---|---|---|---|---|---|
+| abstention (70) | 74.3 % (of 70) / 70.7 % (of 70) | 72.1 % (of 70) / 68.6 % (of 70) | 67.1 % (of 70) / 55.0 % (of 70) | 77.9 % (of 70) / 76.4 % (of 70) | 77.9 % (of 70) / 76.4 % (of 70) | 77.9 % (of 70) / 71.4 % (of 70) | 77.9 % (of 70) / 71.4 % (of 70) |
+| contradiction resolution (70) | 17.1 % (of 70) / 2.1 % (of 70) | 9.3 % (of 70) / 0.7 % (of 70) | 7.9 % (of 70) / 0.0 % (of 70) | 7.3 % (of 70) / 0.5 % (of 70) | 7.3 % (of 70) / 0.5 % (of 70) | 7.1 % (of 70) / 1.2 % (of 70) | 7.1 % (of 70) / 1.2 % (of 70) |
+| event ordering (70) | 14.3 % (of 69) / 15.3 % (of 70) | 17.4 % (of 70) / 23.8 % (of 70) | 15.6 % (of 70) / 20.9 % (of 70) | 9.8 % (of 70) / 8.6 % (of 70) | 9.8 % (of 70) / 8.5 % (of 70) | 9.7 % (of 70) / 6.6 % (of 70) | 9.7 % (of 70) / 6.3 % (of 70) |
+| information extraction (70) | 29.3 % (of 70) / 32.9 % (of 70) | 44.6 % (of 70) / 49.5 % (of 70) | 37.1 % (of 70) / 40.1 % (of 70) | 24.4 % (of 70) / 24.0 % (of 70) | 24.4 % (of 70) / 24.0 % (of 70) | 23.6 % (of 70) / 23.1 % (of 69) | 23.6 % (of 70) / 22.8 % (of 69) |
+| instruction following (70) | 24.8 % (of 70) / 24.3 % (of 70) | 28.2 % (of 70) / 31.2 % (of 70) | 19.8 % (of 70) / 24.9 % (of 70) | 18.0 % (of 70) / 24.2 % (of 70) | 18.0 % (of 70) / 24.2 % (of 70) | 9.6 % (of 70) / 9.5 % (of 70) | 9.6 % (of 70) / 9.5 % (of 70) |
+| knowledge update (70) | 41.8 % (of 70) / 40.4 % (of 70) | 35.4 % (of 70) / 33.2 % (of 70) | 38.6 % (of 70) / 36.8 % (of 70) | 22.9 % (of 70) / 22.1 % (of 70) | 22.9 % (of 70) / 22.1 % (of 70) | 34.3 % (of 70) / 31.4 % (of 70) | 34.3 % (of 70) / 32.1 % (of 70) |
+| multi session reasoning (70) | 12.1 % (of 70) / 16.7 % (of 70) | 20.8 % (of 70) / 27.5 % (of 70) | 17.9 % (of 70) / 26.3 % (of 70) | 5.8 % (of 70) / 6.0 % (of 70) | 5.8 % (of 70) / 6.1 % (of 70) | 8.9 % (of 70) / 11.4 % (of 70) | 8.9 % (of 70) / 10.9 % (of 70) |
+| preference following (70) | 36.6 % (of 70) / 41.7 % (of 69) | 50.6 % (of 70) / 55.7 % (of 69) | 47.8 % (of 69) / 52.7 % (of 68) | 37.7 % (of 69) / 36.5 % (of 70) | 37.7 % (of 69) / 36.4 % (of 70) | 32.6 % (of 69) / 27.9 % (of 70) | 32.6 % (of 69) / 27.9 % (of 70) |
+| summarization (70) | 9.5 % (of 69) / 10.4 % (of 70) | 20.4 % (of 70) / 25.7 % (of 70) | 16.9 % (of 70) / 18.8 % (of 70) | 7.0 % (of 70) / 7.4 % (of 70) | 7.0 % (of 70) / 7.3 % (of 70) | 5.5 % (of 70) / 5.9 % (of 70) | 5.5 % (of 70) / 5.9 % (of 70) |
+| temporal reasoning (70) | 8.9 % (of 70) / 6.4 % (of 70) | 8.3 % (of 70) / 8.7 % (of 70) | 11.2 % (of 70) / 10.5 % (of 70) | 5.7 % (of 70) / 5.0 % (of 70) | 5.7 % (of 70) / 5.0 % (of 70) | 6.4 % (of 70) / 6.1 % (of 70) | 6.4 % (of 70) / 6.1 % (of 70) |
+| **All (700)** | **26.9 % (of 698) / 26.1 % (of 699)** | **30.7 % (of 700) / 32.4 % (of 699)** | **28.0 % (of 699) / 28.5 % (of 698)** | **21.6 % (of 699) / 21.1 % (of 700)** | **21.6 % (of 699) / 21.1 % (of 700)** | **21.6 % (of 699) / 19.5 % (of 699)** | **21.6 % (of 699) / 19.4 % (of 699)** |
+
+Kazma's block over these questions: 1,478 tokens median, 1,498 at the 95th percentile. The columns at Kazma's block budget read each plain method's nearest memories whole while they fit that many tokens, so they can send fewer tokens than Kazma's block.
+Tokens sent a question: Kazma's recall 1,536; bge-m3's 10 nearest 10,604; BM25's 10 best 10,314; bge-m3 at Kazma's median block budget 1,202; bge-m3 at Kazma's 95th-percentile block budget 1,204; BM25 at Kazma's median block budget 1,139; BM25 at Kazma's 95th-percentile block budget 1,145.
+The two judges agree on 76.0 % of the 4,887 answers both judged.
+Spend: $9.92 at list price over 38,724 model calls (its hard stop $33.70).
+
+The free proxies, counted on every question with no model:
+
+| Shown by | evidence shown | every answering conversation shown | the answer's text read |
+|---|---|---|---|
+| Kazma's recall | 59.8 % (of 610) | 59.2 % (of 610) | 41.3 % (of 63) |
+| bge-m3's 10 nearest | 71.5 % (of 610) | 69.7 % (of 610) | 46.0 % (of 63) |
+| BM25's 10 best | 62.0 % (of 610) | 70.3 % (of 610) | 42.9 % (of 63) |
+| bge-m3 at Kazma's median block budget | 33.4 % (of 610) | 36.1 % (of 610) | 19.1 % (of 63) |
+| bge-m3 at Kazma's 95th-percentile block budget | 33.4 % (of 610) | 36.1 % (of 610) | 19.1 % (of 63) |
+| BM25 at Kazma's median block budget | 30.2 % (of 610) | 32.8 % (of 610) | 20.6 % (of 63) |
+| BM25 at Kazma's 95th-percentile block budget | 30.3 % (of 610) | 32.8 % (of 610) | 20.6 % (of 63) |
+
+The answer's text in the memories Kazma's recall showed, read whole: 39.7 % (of 63); against its block above, the difference is what the block cut.
+Said plainly: from its block Kazma scores 26.9 %, below bge-m3's 10 nearest (30.7 %, 10,604 tokens a question against Kazma's 1,536); and BM25's 10 best (28.0 %, 10,314 tokens a question against Kazma's 1,536).
 
 ## Knowledge Library: does search find the right page? {#knowledge}
 

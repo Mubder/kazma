@@ -1554,11 +1554,15 @@ RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
      ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_d1.json", "sets", ""),
     ("BEAM 100K, after the fixes (D1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_d1.json",
      "abilities", ""),
+    ("GroupMemBench (Healthcare), written fresh on Gemini after the fixes (D2)",
+     ROOT / "tests" / "fixtures" / "groupmembench" / "answers_d2.json", "categories", ""),
+    ("BEAM 1M, written fresh on Gemini after the fixes (D2)",
+     ROOT / "tests" / "fixtures" / "beam" / "answers_1M_d2.json", "abilities", ""),
 )
 #: What the recall fixes plan's runs have spent at list price so far, and
 #: the owner's budget for them (the plan's section 6). Kept with the plan:
 #: updated when a run's spend is reported.
-RECALL_FIXES_SPENT = (29.44, 65.0)
+RECALL_FIXES_SPENT = (106.08, 150.0)
 #: What A1, the before, measures.
 A1_MEASURES = (
     "The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries "
@@ -1572,6 +1576,13 @@ D1_MEASURES = (
     "LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is "
     "shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not "
     "the turns that say their name (finding 24, C2)."
+)
+#: What D2 measures: the two runs W9 could not finish, on stores of their own.
+D2_MEASURES = (
+    "D2 wrote GroupMemBench's Healthcare domain and BEAM 1M fresh, not on W9's stores: gemini-3.1-flash-lite "
+    "wrote every round's quick and deep pass (lane B's bound), the weekly summaries and roll-ups, and the "
+    "nightly merge, on main at `a44d07cf7`. The answers ran on main at `b9f43766c` (lane C landed), on D1's "
+    "reader and judges. With no before on these stores, each D2 run is set against the baselines it asked."
 )
 _FIXES_NAMES = {
     "kazma": "Kazma's recall",
@@ -1774,6 +1785,8 @@ def _recall_fixes() -> list[str]:
         return []
     # D1's build is named only when one of its results is committed.
     after = f"{D1_MEASURES} " if any(title.endswith("(D1)") for title, *_ in present) else ""
+    if any(title.endswith("(D2)") for title, *_ in present):
+        after += f"{D2_MEASURES} "
     lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
              "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
              "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
