@@ -45,6 +45,15 @@ def _scripts() -> str:
     return "\n".join((ROOT / name).read_text(encoding="utf-8") for name in listed.split() if name.endswith(".js"))
 
 
+#: A template's own script: a <script> with no src, its text (4 Dec review:
+#: a dialog whose page script is inline was not read).
+_INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script\s*>", re.S | re.I)
+
+
+def _inline_scripts(text: str) -> str:
+    return "\n".join(_INLINE_SCRIPT.findall(_COMMENT.sub("", text)))
+
+
 _ID = re.compile(r'\bid="([^"]+)"')
 
 
@@ -75,7 +84,8 @@ def _problems(name: str, text: str, scripts: str | None = None) -> list[str]:
         if any(t == name and mark in tag for t, mark in DECLARED):
             continue
         if "KazmaDialogGuard.close(this," in tag:
-            out.extend(_plain_problems(name, tag, _scripts() if scripts is None else scripts))
+            read = _scripts() + "\n" + _inline_scripts(text) if scripts is None else scripts
+            out.extend(_plain_problems(name, tag, read))
             continue
         guarded = "KazmaDialogGuard.close($el" in tag or "closeProviderSetup()" in tag
         if not guarded:
@@ -140,3 +150,33 @@ def test_the_swarm_edit_dialog_is_guarded():
 def test_the_guard_is_loaded_by_the_page_shell():
     app = (ROOT / "kazma-ui/kazma_ui/static/js/app.js").read_text(encoding="utf-8")
     assert "installDialogGuard();" in app
+
+
+_PLANTED_TAG = ('<div id="notes-modal" class="modal-overlay" data-dialog-guard style="display:none;" '
+                'onclick="if(event.target===this)KazmaDialogGuard.close(this, closeNotes)">')
+
+
+def test_a_dialog_whose_script_is_inline_is_read():
+    """A plain-script dialog whose page script is the template's own inline
+    <script> passes: the gate reads it, not only static/js."""
+    page = (_PLANTED_TAG + "</div>\n<script>\n"
+            "function openNotes() { KazmaDialogGuard.opened($('notes-modal')); }\n"
+            "document.addEventListener('keydown', function (e) {\n"
+            "  if (e.key === 'Escape') KazmaDialogGuard.escape(e, $('notes-modal'), closeNotes);\n"
+            "});\n</script>\n")
+    assert _problems("planted.html", page) == []
+    # Negative control: by static/js alone (the old reader) it was refused.
+    assert len(_problems("planted.html", page, _scripts())) == 2
+
+
+def test_negative_control_an_inline_script_without_the_guard_is_found():
+    page = (_PLANTED_TAG + "</div>\n<script>\n"
+            "function openNotes() { KazmaDialogGuard.opened($('notes-modal')); }\n"
+            "document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeNotes(); });\n"
+            "</script>\n")
+    assert any("Escape" in p for p in _problems("planted.html", page))
+    # A script loaded by src, or one only in a comment, is not the page's own text.
+    loaded = (_PLANTED_TAG + "</div>\n<script src=\"/static/js/notes.js\">"
+              "KazmaDialogGuard.opened($('notes-modal'));</script>\n"
+              "<!-- <script>KazmaDialogGuard.escape(e, $('notes-modal'), closeNotes);</script> -->\n")
+    assert len(_problems("planted.html", loaded)) == 2

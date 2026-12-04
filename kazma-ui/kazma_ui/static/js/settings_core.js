@@ -23,6 +23,34 @@
         // This space's tabs of a feature the person does not have (#settings-root's
         // data-tabs-off): never opened, so their routes are never asked.
         tabsOff: [],
+        // How the section list's tab groups are laid out, for their
+        // aria-orientation: a column beside the page, rows of pills above it
+        // under kazma.css's --settings-nav-rows-max (the width its media
+        // query uses; one place, tests/test_settings_nav_breakpoint.py). The
+        // groups said "vertical" in both (4 Dec review). The template says
+        // "vertical" until this runs.
+        navOrientation: 'vertical',
+        _navLayoutOff: null,
+
+        _watchNavLayout() {
+            const self = this;
+            if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+            const rowsMax = getComputedStyle(document.documentElement)
+                .getPropertyValue('--settings-nav-rows-max').trim();
+            if (!rowsMax) return; // no stylesheet: the template's "vertical" stays
+            const mq = window.matchMedia('(max-width: ' + rowsMax + ')');
+            const set = function () { self.navOrientation = mq.matches ? 'horizontal' : 'vertical'; };
+            set();
+            if (typeof mq.addEventListener === 'function') {
+                mq.addEventListener('change', set);
+                self._navLayoutOff = function () { mq.removeEventListener('change', set); };
+            }
+        },
+
+        destroy() {
+            if (typeof this._navLayoutOff === 'function') this._navLayoutOff();
+            this._navLayoutOff = null;
+        },
 
         // ── Providers Tab ──
         // The providers UI lives entirely in the `hub*` state below. An older
@@ -665,6 +693,7 @@
         async init() {
             const self = this;
             self.loading = true;
+            self._watchNavLayout();
             const areasRoot = document.getElementById('settings-root');
             const areas = areasRoot && areasRoot.getAttribute('data-areas');
             if (areas) self.settingsAreas = areas.split(',').filter(Boolean);

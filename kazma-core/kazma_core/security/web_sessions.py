@@ -31,6 +31,7 @@ __all__ = [
     "validate_session",
     "use_opaque_sessions",
     "purge_expired_sessions",
+    "keep_last_seen_at_stop",
 ]
 
 #: ConfigStore key prefix for session records.
@@ -68,7 +69,8 @@ _revoked: dict[str, float] = {}  # key -> until: no reader may re-seed it
 _cache_lock = threading.Lock()
 # When each session was last presented in this process (time.time()), by
 # its record's key: noted on every resolve, no I/O; kept in the store by
-# _keep_last_seen (the session sweep) and read with it by list_sessions.
+# _keep_last_seen (the session sweep, and keep_last_seen_at_stop at the
+# server's stop) and read with it by list_sessions.
 _seen: dict[str, float] = {}
 
 
@@ -274,11 +276,13 @@ def _last_seen(stored: dict[str, float]) -> dict[str, float]:
     return merged
 
 
-def _keep_last_seen() -> int:
+def _keep_last_seen(step_s: float = _SEEN_STEP_S) -> int:
     """Keep this process's noted uses in the store (:data:`LAST_SEEN_KEY`),
     so a restart still knows when each session was last used, and drop the
-    entries of sessions that are gone. Runs with the session sweep; returns
-    how many entries changed. Blocking (the settings store)."""
+    entries of sessions that are gone. Runs with the session sweep and at
+    the server's stop (:func:`keep_last_seen_at_stop`); a use is kept when
+    it moved by more than *step_s*. Returns how many entries changed.
+    Blocking (the settings store)."""
     from kazma_core.config_store import get_config_store
 
     live = {key for key, _payload in _live_records()}
@@ -299,7 +303,7 @@ def _keep_last_seen() -> int:
         out = {key: when for key, when in base.items() if key in live}
         changed += len(base) - len(out)
         for key, when in noted.items():
-            if when - out.get(key, 0.0) > _SEEN_STEP_S:
+            if when - out.get(key, 0.0) > step_s:
                 out[key] = when
                 changed += 1
         return out
@@ -309,6 +313,23 @@ def _keep_last_seen() -> int:
         return 0  # nothing new: no write
     get_config_store().atomic_update(LAST_SEEN_KEY, _update, category="auth")
     return changed
+
+
+def keep_last_seen_at_stop() -> int:
+    """Keep every use this process noted, at the server's stop.
+
+    The sweep keeps them only every six hours, so a reload put the session
+    list back up to six hours: the device used a moment before sat below one
+    idle all day. Every newer use is kept here (no step). Blocking (the
+    settings store): the stop calls it off the loop, bounded. A failure is
+    logged and the stop goes on: no sign-in is affected."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        return _keep_last_seen(step_s=0.0)
+    except (*store_errors(), KeyError, AttributeError):
+        logger.warning("[web_sessions] could not keep when each session was last used at the stop", exc_info=True)
+        return 0
 
 
 def validate_session(session_id: str | None) -> bool:

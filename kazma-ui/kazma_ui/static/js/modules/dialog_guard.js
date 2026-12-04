@@ -79,10 +79,15 @@ async function close(overlay, done) {
 /** Escape pressed over a dialog: nothing when it was meant for what is above. */
 function escape(event, overlay, done) {
     if (escapeTaken || event.defaultPrevented) return false;
-    // Asked once this key press has gone round: the question's own Escape
-    // listener (on the window) would otherwise dismiss it at once for a
-    // dialog that listens before it, as the swarm's edit-worker dialog does
-    // on the document (2026-12-04).
+    // An Alpine dialog listens on the window (@keydown.escape.window): the
+    // question it opens adds its own window listener during this dispatch,
+    // which this key press never reaches, so it is asked at once.
+    const from = event.currentTarget;
+    if (!from || from === window) return close(overlay, done);
+    // A listener before the window's (the swarm's edit-worker dialog listens
+    // on the document, 2026-12-04): asked once this key press has gone
+    // round, or the question's own Escape listener on the window would
+    // dismiss it at once.
     return new Promise((resolve) => {
         setTimeout(() => { close(overlay, done).then(resolve); }, 0);
     });

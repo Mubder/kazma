@@ -625,3 +625,82 @@ def test_the_swarm_edit_worker_dialog_asks_too(kazma, lang) -> None:  # noqa: F8
         finally:
             browser.close()
     assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_an_alpine_dialog_asks_on_the_same_key_press(kazma, lang) -> None:  # noqa: F811
+    """An Alpine dialog listens on the window: its question is asked within
+    the Escape's own dispatch, not a tick later (4 Dec review: every guarded
+    Escape waited one, for the swarm's document listener's sake)."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = _open_settings(browser, base, lang, errors)
+            question = page.locator(".modal-overlay:has(#modal-title)")
+            page.evaluate("Alpine.$data(document.querySelector('[x-data*=\"settingsApp\"]')).openHubProviderModal('openai')")
+            field = page.locator("#f-hub-editing-provider-display-name")
+            field.wait_for(state="visible", timeout=10000)
+            field.fill("My OpenAI")
+            asked_at_once = page.evaluate("""() => {
+                const field = document.querySelector('#f-hub-editing-provider-display-name');
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                return Alpine.store('modal').open; }""")
+            assert asked_at_once is True
+            question.wait_for(state="visible", timeout=5000)
+            assert question.locator("#modal-title").inner_text().strip() == TRANSLATIONS["common.discard_title"][lang]
+            # The question stays up after the key press has gone round.
+            page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")
+            assert question.is_visible()
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert field.is_visible() and field.input_value() == "My OpenAI"
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_escape_on_a_question_closes_no_swarm_dialog(kazma, lang) -> None:  # noqa: F811
+    """Escape on a confirmation closes the confirmation only: the swarm's
+    task-detail and logs dialogs under it stay (4 Dec review). With no
+    question up, Escape closes them as before."""
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+            ctx.add_cookies([{"name": "kazma-lang", "value": lang,
+                              "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(base + "/", wait_until="domcontentloaded")
+            page.locator("a.nav-link[href='/swarm']").first.click()
+            page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
+            detail = page.locator("#task-detail-modal")
+            logs = page.locator("#logs-modal")
+            question = page.locator(".modal-overlay:has(#modal-title)")
+            show_both = ("() => { document.getElementById('task-detail-modal').style.display = 'flex';"
+                         " document.getElementById('logs-modal').style.display = 'flex'; }")
+
+            page.evaluate(show_both)
+            page.evaluate("() => { window.kazmaConfirm({ message: 'x' }); }")
+            question.wait_for(state="visible", timeout=5000)
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert detail.is_visible() and logs.is_visible()
+
+            # No question: Escape closes them.
+            page.keyboard.press("Escape")
+            detail.wait_for(state="hidden", timeout=5000)
+            logs.wait_for(state="hidden", timeout=5000)
+        finally:
+            browser.close()
+    assert errors == [], errors

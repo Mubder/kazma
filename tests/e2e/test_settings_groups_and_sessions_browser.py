@@ -142,6 +142,38 @@ def test_every_tab_is_in_its_group_and_opens(lang):
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_tab_groups_say_how_they_are_laid_out(lang):
+    """A column beside the page is "vertical"; the rows of pills above it
+    under 1360px are "horizontal", and it follows a resize (4 Dec review:
+    both said "vertical")."""
+    from playwright.sync_api import sync_playwright
+
+    errors: list[str] = []
+    orientations = "() => [...document.querySelectorAll('nav.settings-nav [role=tablist]')]" \
+                   ".map((l) => l.getAttribute('aria-orientation'))"
+    with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            context = browser.new_context(viewport={"width": 1366, "height": 900})
+            context.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+            pg = context.new_page()
+            pg.on("pageerror", lambda exc: errors.append(str(exc)))
+            _open_by_sidebar(pg, h.base)
+            wide = pg.evaluate(orientations)
+            assert len(wide) == len(GROUPS) and set(wide) == {"vertical"}, wide
+            pg.set_viewport_size({"width": 1200, "height": 900})
+            pg.wait_for_function(f"() => ({orientations})().every((o) => o === 'horizontal')", timeout=5000)
+            # Laid out as rows, indeed.
+            assert pg.evaluate("() => getComputedStyle(document.querySelector("
+                               "'nav.settings-nav .settings-area-tabs')).flexDirection") == "row"
+            pg.set_viewport_size({"width": 1366, "height": 900})
+            pg.wait_for_function(f"() => ({orientations})().every((o) => o === 'vertical')", timeout=5000)
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
 def test_old_deep_links_open_the_right_tab(lang):
     from playwright.sync_api import sync_playwright
 
@@ -292,6 +324,9 @@ def test_this_device_first_then_five_then_show_more(lang):
                 "{device}", want[0])
 
             more = pg.locator("#account-sessions-more")
+            # "Show more" names the list it opens (4 Dec review).
+            controls = more.get_attribute("aria-controls")
+            assert controls and pg.locator(f"#{controls} .session-row").count() == 5
             hidden = 2
             forms = {"en": _t("settings.sessions_show_more.two", "en"),
                      "ar": _t("settings.sessions_show_more.two", "ar")}
@@ -304,6 +339,23 @@ def test_this_device_first_then_five_then_show_more(lang):
             assert more.inner_text().strip() == _t("settings.sessions_show_less", lang)
             tail = [rows.nth(i).locator(".session-device").inner_text().strip() for i in range(5, 7)]
             assert tail == [_device_words(*code.split("/"), lang) for code in expected_after_here[4:]]
+            more.click()
+            pg.wait_for_function("() => document.querySelectorAll('#account-sessions .session-row').length === 5",
+                                 timeout=10000)
+
+            # No KazmaFormat (a page whose script failed to load): the rows
+            # drawn then have no dates, and no dot is left where they were
+            # (4 Dec review).
+            pg.evaluate("() => { window.__fmt = window.KazmaFormat; window.KazmaFormat = undefined; }")
+            more.click()
+            pg.wait_for_function("() => document.querySelectorAll('#account-sessions .session-row').length === 7",
+                                 timeout=10000)
+            dots = rows.nth(6).locator(".session-meta > span").evaluate_all(
+                "(spans) => spans.filter((s) => getComputedStyle(s).display !== 'none')"
+                ".map((s) => [s.textContent, getComputedStyle(s, '::before').content])")
+            assert dots and all(text.strip() for text, _dot in dots), dots
+            assert len(dots) == 1 and dots[0][1] in ("none", "normal"), dots  # the origin alone, no dot
+            pg.evaluate("() => { window.KazmaFormat = window.__fmt; }")
             more.click()
             pg.wait_for_function("() => document.querySelectorAll('#account-sessions .session-row').length === 5",
                                  timeout=10000)

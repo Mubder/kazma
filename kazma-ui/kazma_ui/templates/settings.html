@@ -2530,7 +2530,7 @@
         <div class="settings-group mb-6" id="account-sessions">
             <h3>{{ t('settings.active_sessions') }}</h3>
             <p class="form-hint">{{ t('settings.sessions_help') }}</p>
-            <ul class="session-list" x-show="sessions.length > 0" x-cloak>
+            <ul class="session-list" id="account-sessions-list" x-show="sessions.length > 0" x-cloak>
               <template x-for="s in shownSessions()" :key="s.id || s.platform">
                 <li class="session-row" :class="{ 'is-current': !!s.current }" :data-session-row="s.id" :data-session-current="s.current ? 'true' : 'false'">
                   <span class="icon-tile session-icon" :class="s.current ? 'tone-success' : 'tone-accent'" aria-hidden="true">
@@ -2544,8 +2544,8 @@
                     </div>
                     <div class="session-meta">
                       <span class="session-origin" x-text="sessionOrigin(s.platform, s.via)"></span>
-                      <span class="session-when" :title="sessionFullTime(s.last_active_at)" x-text="sessionLastActive(s)"></span>
-                      <span class="session-when" :title="sessionFullTime(s.started_at)" x-text="sessionStarted(s)"></span>
+                      <span class="session-when" x-show="sessionLastActive(s)" x-cloak :title="sessionFullTime(s.last_active_at)" x-text="sessionLastActive(s)"></span>
+                      <span class="session-when" x-show="sessionStarted(s)" x-cloak :title="sessionFullTime(s.started_at)" x-text="sessionStarted(s)"></span>
                     </div>
                   </div>
                   <div class="session-actions">
@@ -2554,7 +2554,7 @@
                 </li>
               </template>
             </ul>
-            <button type="button" class="btn btn-ghost btn-sm session-more" id="account-sessions-more" x-show="sessions.length > sessionsShownFirst" x-cloak :aria-expanded="sessionsExpanded ? 'true' : 'false'" @click="sessionsExpanded = !sessionsExpanded" x-text="sessionsMoreLabel()"></button>
+            <button type="button" class="btn btn-ghost btn-sm session-more" id="account-sessions-more" aria-controls="account-sessions-list" x-show="sessions.length > sessionsShownFirst" x-cloak :aria-expanded="sessionsExpanded ? 'true' : 'false'" @click="sessionsExpanded = !sessionsExpanded" x-text="sessionsMoreLabel()"></button>
             <div x-show="sessionsLoaded && sessions.length === 0" class="empty-state" style="padding:16px" x-cloak>{{ t('settings.no_active_sessions') }}</div>
         </div>
 
