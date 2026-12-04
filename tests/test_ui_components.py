@@ -189,7 +189,11 @@ class TestSidebarComponent:
 
     @pytest.fixture
     def sidebar_html(self):
-        return (_COMPONENTS_DIR / "sidebar.html").read_text(encoding="utf-8")
+        # The menu is drawn from its catalog (kazma_ui/nav_menu.py): the
+        # sidebar as a page draws it, on the chat page.
+        from tests._sidebar_markup import rendered_sidebar
+
+        return rendered_sidebar(active_page="chat")
 
     def test_has_nav_links(self, sidebar_html):
         assert "nav-link" in sidebar_html
@@ -208,8 +212,8 @@ class TestSidebarComponent:
         Work. The disclosure is gone — every destination is visible now — so
         the grouping carries that distinction instead: Dashboard sits under
         Activity, after the Work section."""
-        work = sidebar_html.find("nav.primary")
-        activity = sidebar_html.find("nav.activity")
+        work = sidebar_html.find('data-nav-group="work"')
+        activity = sidebar_html.find('data-nav-group="activity"')
         dash = sidebar_html.find('href="/dashboard"')
         assert -1 not in (work, activity, dash)
         assert work < activity < dash
@@ -227,13 +231,13 @@ class TestSidebarComponent:
     def test_has_x_studio_link(self, sidebar_html):
         assert 'href="/x"' in sidebar_html
         # It is a capability, not a work surface — after the Work section.
-        assert sidebar_html.find("nav.primary") < sidebar_html.find('href="/x"')
+        assert sidebar_html.find('data-nav-group="work"') < sidebar_html.find('href="/x"')
 
     def test_has_settings_link(self, sidebar_html):
         assert 'href="/settings"' in sidebar_html
 
     def test_has_active_state(self, sidebar_html):
-        assert "active_page" in sidebar_html
+        assert 'href="/chat" class="nav-link active"' in sidebar_html
 
     def test_has_collapsible(self, sidebar_html):
         assert "sidebarCollapsed" in sidebar_html or "collapsed" in sidebar_html

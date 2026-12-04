@@ -9,6 +9,12 @@ description: Operator guide for recent Kazma features — Hands 0.11, CodeMirror
 
 > This page is published at [kazma.ai/docs/recent-features/](https://kazma.ai/docs/recent-features/) ([Arabic](https://kazma.ai/ar/docs/recent-features/)).
 
+**New in 2026-12-04 — your own side menu.** **Arrange menu**, at the end
+of the sidebar, lets you move a page to another group or up and down in
+its group, rename a group, and hide a page. Settings always stays. The IDE
+now starts under Agents & tools
+([Your own side menu](#your-own-side-menu)).
+
 **New in 2026-11-27 and 28.** `kazma self-check` is a read-only report you
 run. It creates nothing, and a check that did not run is not a pass.
 `kazma receipt` writes a signed receipt of one turn, and
@@ -407,6 +413,25 @@ resolution + git-write blast radius), transcript recall fallback
 **Architecture context:** [Web research](./web-research) · [Knowledge Library](./knowledge-library) · [Document Intelligence](./document-intelligence) · [Document phases](./document-phases) · [Memory best path](./memory-best-path).
 
 ---
+
+## Your own side menu {#your-own-side-menu}
+
+The sidebar's pages sit in five groups: Work, Knowledge & memory, Agents &
+tools, Activity and Settings. The IDE starts under Agents & tools.
+
+- **Arrange menu**, at the end of the sidebar, opens Edit mode. Drag a page
+  by its handle to another place or group. Or use the buttons beside it,
+  which a keyboard reaches: up, down, its group, and hide. Type a group's
+  own name over the one it has. **Save menu** keeps it; **Cancel** puts
+  back what you changed.
+- A hidden page leaves the menu. Edit mode shows it again, faded, to bring
+  it back. Settings can never be hidden. A hidden page still opens from
+  the search (Ctrl K) and its shortcut.
+- **Reset to default** brings back the five groups as Kazma ships them.
+- The menu is kept for your account. With [Spaces](spaces.md), each person
+  keeps their own. A page a newer Kazma adds appears in its own group.
+- It works in English and Arabic, and on a phone, where the menu is a
+  drawer.
 
 ## What's new — reliability & ecosystem (August–September 2026)
 

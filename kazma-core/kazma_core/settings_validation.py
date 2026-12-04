@@ -482,6 +482,20 @@ def _projects_folder(value: Any) -> str:
     raise SettingRejected(f"{SETTING_KEY} cannot be {text}: {problem_words(problem)}")
 
 
+def _nav_menus(value: Any) -> dict[str, Any]:
+    """Every account's side menu (``kazma_ui.nav_menu``, the owner's request
+    of 2026-11-19): ``{account id: layout}``, each layout in the menu's own
+    shape (its groups, the items it names, Settings never hidden)."""
+    try:
+        from kazma_ui.nav_menu import LayoutRejected, normalize_menus
+    except ImportError:
+        raise SettingRejected("The side menu is the web interface's: it is not installed here.") from None
+    try:
+        return normalize_menus(value)
+    except LayoutRejected as exc:
+        raise SettingRejected(str(exc)) from None
+
+
 def shipped_values() -> dict[str, Any]:
     """Every setting ``kazma.yaml`` ships, dotted key -> value (blocking: a
     parse cached by the files' version)."""
@@ -623,6 +637,8 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         A2A_ENABLED_KEY: (_strict_bool, "a2a"),
         # Kazma's projects folder (workspace.projects_folder).
         PROJECTS_FOLDER_KEY: (_projects_folder, "workspace"),
+        # Each account's side menu (kazma_ui.nav_menu.NAV_MENU_KEY).
+        "ui.nav_menu": (_nav_menus, "ui"),
     }
 
 

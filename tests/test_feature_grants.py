@@ -220,16 +220,18 @@ def test_the_command_and_loop_gates_find_planted_ones() -> None:
 
 
 def test_every_feature_page_in_the_sidebar_is_inside_its_rule() -> None:
-    text = (REPO / "kazma-ui" / "kazma_ui" / "templates" / "components" / "sidebar.html").read_text(
-        encoding="utf-8")
+    # The sidebar is drawn from the menu's catalog (kazma_ui/nav_menu.py,
+    # 2026-12-04): each feature page's entry carries the feature's rule, and
+    # the page leaves the entry out where feature_here says no.
+    from kazma_ui import nav_menu
+
+    by_href = {item.href: item for item in nav_menu.ITEMS}
     for fid, feature in features.FEATURES.items():
         for page in feature.pages:
-            href = f'href="{page}"'
-            if href not in text or fid == "development":  # the Development pages: S1-20's rule
+            item = by_href.get(page)
+            if item is None or fid == "development":  # the Development pages: S1-20's rule
                 continue
-            before = text[: text.index(href)]
-            rule = f"{{% if feature_here is not defined or feature_here('{fid}') %}}"
-            assert before.rfind(rule) > before.rfind("{% endif %}"), (fid, page)
+            assert item.shown_when == f"feature:{fid}", (fid, page)
 
 
 def test_both_command_paths_ask_the_feature_rule() -> None:

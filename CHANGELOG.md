@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Each person arranges their own side menu (2026-12-04)
+
+- **Arrange menu**, at the end of the sidebar, moves a page between groups
+  and inside one, renames a group and hides a page. It works by drag and
+  drop, and by up, down, group and hide buttons a keyboard reaches, each
+  with its name, in English and Arabic. Settings can never be hidden.
+  **Reset to default** brings the shipped menu back. The owner asked for
+  this on 19 November.
+- The IDE moved from Work to Agents & tools.
+- The menu is one catalog, `kazma_ui/nav_menu.py`, and the sidebar is
+  drawn from it. A page a new build adds goes into its default group.
+- Each account's layout is one setting, `ui.nav_menu`, saved by
+  `PUT /api/nav-menu`. It is the person's own: with Spaces off the menu is
+  the owner's, with Spaces on each person's. A backup carries it, and every
+  write checks its shape.
+
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 
 - `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv

@@ -35,6 +35,7 @@ Every line below describes that setup.
 | Install Kazma as an app on a computer or phone (its own window and icon); while Kazma restarts the app shows a page that tries again by itself | Shipped — browsers install only from https or this computer | the browser's "Install app" / "Add to Home Screen" |
 | Spoken replies (text-to-speech) and speech input; click-to-play in web chat | Shipped | Settings → Voice |
 | Live two-way voice in the browser through LiveKit | Opt-in | `LIVEKIT_URL` + keys |
+| A side menu each person arranges: move pages between groups and inside one, rename a group, hide a page (Settings always stays), by drag and drop or with buttons a keyboard reaches; kept per account, so per person with Spaces; Reset brings the default back | Shipped | the sidebar → Arrange menu |
 | English and Arabic interface, full right-to-left layout; your words, the model's replies, names and server diagnostics are shown as written, each paragraph in its own language's direction (English left to right, Arabic right to left) in either interface | Shipped | every page, the login page included |
 
 ## Models

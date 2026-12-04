@@ -285,6 +285,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("swarm.task_retention_days", SETTING, "how long finished swarm tasks are kept"),
     KeyRule("time_travel.", SETTING, "snapshot retention"),
     KeyRule("tools.", SETTING, "tools switched on or off, and their settings"),
+    KeyRule("ui.nav_menu", SETTING, "each person's side menu: groups, order, names, hidden items"),
     KeyRule("voice.", SETTING, "voice input and output"),
     KeyRule("workspace.extra_roots", SETTING, "folders granted outside the workspace"),
     KeyRule("workspace.home", SETTING, "the projects folder: where Kazma creates and clones projects"),

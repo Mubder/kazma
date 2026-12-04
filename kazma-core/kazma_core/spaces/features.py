@@ -599,10 +599,11 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         routes=("/activity$", "/api/activity$"),
     ),
     "account": AlwaysOn(
-        "My account: a person's own sign-in, sessions, appearance, notifications and alerts.",
+        "My account: a person's own sign-in, sessions, appearance, side menu, notifications "
+        "and alerts.",
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
-                "/api/settings/shortcuts", "/api/push", "/api/notifications/turn-complete$",
-                "/api/alerts", "/api/problems"),
+                "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
+                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems"),
     ),
 }
 
