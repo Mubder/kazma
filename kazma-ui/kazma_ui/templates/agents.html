@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "agents" %}
 {% block title %}Kazma — {{ t('agents.title') }}{% endblock %}
 {% block page_title %}{{ t('agents.title') }}{% endblock %}
@@ -112,10 +113,10 @@
   </div>
 
   <!-- ── Main Grid ── -->
-  <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+  <div class="col-split" style="{{ split_style('agents-tools', '24px', '1fr') }}">
 
     <!-- ── Tool Execution History ── -->
-    <section class="card" aria-labelledby="agents-tools-title">
+    <section data-col-panel="agents-tools" class="card" aria-labelledby="agents-tools-title">
       <div class="card-header">
         <h2 id="agents-tools-title" class="card-title">{{ t('agents.tool_executions') }}</h2>
         <span class="card-sub" x-text="toolHistory.length + ' ' + t('agents.calls')"></span>
@@ -148,6 +149,7 @@
         </template>
       </div>
     </section>
+    {{ col_resizer('agents-tools') }}
 
     <!-- ── Reasoning Steps ── -->
     <section class="card" aria-labelledby="agents-steps-title">
@@ -187,9 +189,9 @@
   </div>
 
   <!-- ── Runtime Overview + Tools ── -->
-  <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px;">
+  <div class="col-split" style="{{ split_style('agents-runtime', '24px', '1fr') }} margin-top:24px;">
     <!-- Runtime Overview (ops snapshot — edit LLM/agent in Settings) -->
-    <section class="card" aria-labelledby="agents-runtime-title">
+    <section data-col-panel="agents-runtime" class="card" aria-labelledby="agents-runtime-title">
       <div class="card-header">
         <h2 id="agents-runtime-title" class="card-title">
           <span x-html="KazmaIcons.zap()"></span> {{ t('agents.runtime_title') }}
@@ -227,6 +229,7 @@
         <a href="/settings?tab=agent" style="color:var(--accent);">{{ t('agents.agent_settings_link') }}</a>
       </p>
     </section>
+    {{ col_resizer('agents-runtime') }}
 
     <!-- Registered Tools -->
     <section class="card" aria-labelledby="agents-registered-title">

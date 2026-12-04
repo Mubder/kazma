@@ -19,6 +19,26 @@
 - With the switch off, nothing is sent, kept or drawn: the page is as
   before. Whether the model thinks, and how much, is still the "Reasoning
   before a chat answer" setting.
+## Columns are resizable (2026-12-04)
+
+- You can drag the divider between two columns to resize them. This works
+  on the IDE (file tree and AI chat), Documents (the list), X Studio (the
+  composer and the datasets' collections), Swarm (task builder, workflow
+  editor, playground, workers and templates) and Agents.
+- The keyboard works too. Focus the divider, then use the arrow keys (Shift
+  for a bigger step) and Home/End. Enter or a double click puts the layout's
+  own width back.
+- In Arabic the drag follows the layout. Each divider is a named separator
+  in both languages.
+- Each browser keeps its own widths (localStorage, one key per page and
+  column), and they apply before the page paints. A broken or out-of-range
+  stored value is dropped. At phone widths the columns stack and the
+  dividers are hidden.
+- One module (`static/js/modules/resizable_columns.js`) and one macro
+  (`components/col_resizer.html`) serve every page. The IDE's own
+  mouse-only resizer is gone. `tests/test_resizable_columns_gate.py` finds
+  every side-by-side layout in the templates and fails if one has no
+  divider.
 
 ## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
 

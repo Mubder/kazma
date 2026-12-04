@@ -1929,6 +1929,60 @@ button { cursor: pointer; font-family: inherit; }
   grid-template-columns: 1fr 1fr;
   gap: var(--sp-4);
 }
+/* ── Resizable columns (static/js/modules/resizable_columns.js) ──
+   A two-column split (.col-split, its tracks from components/col_resizer.html
+   split_style): the first column at the reader's width, the handle in the
+   gap's place, the rest after it. The gap is the handle's track, so the
+   split looks as it did until someone drags. */
+.col-split {
+  display: grid;
+  grid-template-columns: var(--col-w, minmax(0, 1fr)) var(--col-gap, var(--sp-4)) minmax(0, var(--col-rest, 1fr));
+  column-gap: 0;
+  row-gap: var(--col-gap, var(--sp-4));
+}
+.col-split > * { min-width: 0; }
+/* The handle: a quiet line in its track that takes the accent on hover,
+   focus and drag. Wide enough to grab; the track or the hit area is wider
+   than the line. */
+.col-resizer {
+  position: relative;
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  z-index: 5;
+}
+/* The hit area reaches 4px past either side of the handle's track. */
+.col-resizer::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -4px;
+}
+.col-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background var(--transition-fast);
+}
+.col-resizer:hover::after,
+.col-resizer.is-dragging::after { background: var(--accent); }
+.col-resizer:focus-visible::after { background: var(--accent); width: 4px; margin-inline-start: -2px; }
+.col-resizer:focus-visible { box-shadow: 0 0 0 2px var(--accent-subtle); border-radius: 2px; }
+/* An edge handle: no track of its own, only its hit area across the
+   column's edge (the chat's session list, the side menu). */
+.col-resizer.col-resizer-edge {
+  flex: 0 0 0;
+  width: 0;
+}
+/* While a column is dragged nothing else is selected and the cursor holds. */
+html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .form-error {
   font-size: 0.89rem;
   color: var(--danger);
@@ -5605,6 +5659,9 @@ details.kazma-working > summary {
   .workspace-grid { grid-template-columns: 1fr; }
   .swarm-container .workspace-grid { grid-template-columns: 1fr; }
   .two-col-grid { grid-template-columns: 1fr !important; }   /* inline-grid helper */
+  /* Stacked columns: no handle, and no stored width applies. */
+  .col-split { grid-template-columns: minmax(0, 1fr) !important; }
+  .col-resizer { display: none !important; }
 
   /* ── Padding reductions ──
      Use longhand, NOT the `padding` shorthand — Tier 2 (≤768px) sets
