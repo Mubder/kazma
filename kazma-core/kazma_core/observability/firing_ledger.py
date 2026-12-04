@@ -870,8 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--quiet", action="store_true", help="do not send an alert")
     args = ap.parse_args(argv)
 
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     report = (scan_log(args.hours, args.log) if args.log
               else run_weekly_sweep(args.hours, notify=not args.quiet))
     title, body = render(report)

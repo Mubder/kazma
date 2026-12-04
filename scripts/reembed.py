@@ -36,6 +36,11 @@ import os
 import sys
 import time
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)-7s  %(message)s",
+    datefmt="%H:%M:%S",
+)
 logger = logging.getLogger("reembed")
 
 # ---------------------------------------------------------------------------
@@ -48,13 +53,7 @@ if _root not in sys.path:
 
 
 def main() -> int:
-    from kazma_core.logging_config import StdStreamHandler
     from kazma_core.memory.reembed import rebuild_embeddings
-
-    # Set up here, not on import: a test importing this file must not get a
-    # root handler (tests/test_console_follows_stdout.py).
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)-7s  %(message)s",
-                        datefmt="%H:%M:%S", handlers=[StdStreamHandler("stderr")])
 
     started = time.monotonic()
     last = [0.0]

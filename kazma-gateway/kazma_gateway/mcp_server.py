@@ -697,8 +697,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=logging.INFO, handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
     server = MCPServer(root=args.root, max_file_size=args.max_file_size)
     logger.info("Kazma IDE MCP server starting (root=%s)", server.root)

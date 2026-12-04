@@ -1609,10 +1609,8 @@ def _child(plan_path: Path) -> int:
     import logging
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(), stream=sys.stderr,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     refused: list[str] = []
     _guard_network(refused)
 

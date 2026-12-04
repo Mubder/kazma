@@ -1353,10 +1353,8 @@ class _Cycle:
 
 
 def _child(plan_path: str) -> int:
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=logging.WARNING,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
     cycle = _Cycle(plan)
     if sys.platform == "win32":

@@ -143,11 +143,6 @@ Kazma works with Windows' file check (Smart App Control).
   (`tests/_source_segment.py`), and a test refuses the slow way anywhere.
 - When the text-direction browser test's reloaded chat never shows both
   replies, the failure now says what the page held and any error it raised.
-- Kazma's console log follows the process's own output. It used to keep the
-  output it was started with; when that output was later closed (a test's
-  capture), every log line printed a "Logging error" report instead. The
-  tools that set up their own logging (restore, the drills, the document
-  broker, the MCP server, the scripts) do the same.
 ## Each person arranges their own side menu (2026-12-04)
 
 - **Arrange menu**, at the end of the sidebar, moves a page between groups

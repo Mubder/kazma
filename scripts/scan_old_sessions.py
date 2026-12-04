@@ -49,6 +49,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -487,11 +488,6 @@ async def main_async() -> None:
 
 
 def main() -> None:
-    from kazma_core.logging_config import StdStreamHandler
-
-    # Set up here, not on import (tests/test_console_follows_stdout.py).
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[StdStreamHandler("stderr")])
     asyncio.run(main_async())
 
 

@@ -277,8 +277,7 @@ def render(builtin: list[dict], modules: list[str], native: list[dict],
 
 
 def main() -> int:
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=logging.WARNING, handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=logging.WARNING)
     builtin = extract_builtin()
     modules = extract_modules()
     native = extract_native()

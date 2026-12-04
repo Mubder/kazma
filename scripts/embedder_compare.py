@@ -1437,8 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--product", action="store_true",
                         help="as Kazma's embedder runs the model: its own name, squeezed where a <= 1")
     args = parser.parse_args(argv)
-    from kazma_core.logging_config import StdStreamHandler
-    logging.basicConfig(level=logging.WARNING, handlers=[StdStreamHandler("stderr")])
+    logging.basicConfig(level=logging.WARNING)
     if args.hf_home:
         os.environ["HF_HOME"] = args.hf_home
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
