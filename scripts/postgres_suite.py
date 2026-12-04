@@ -79,6 +79,7 @@ MUST_RUN: dict[str, tuple[str, ...]] = {
         # The second lock holds pgvector's table to Kazma's own shape (S4-01
         # step 6, the sixth review: never exercised before this job ran it).
         "tests/test_pg_second_lock_arming.py::test_pgvectors_table_holds_the_object_list",
+        "tests/test_pg_second_lock_arming.py::test_a_vector_template_holding_more_than_pgvector_is_refused",
     ),
 }
 
@@ -91,7 +92,8 @@ SETS: dict[str, tuple[str, ...]] = {
     "second_lock": ("tests/test_pg_second_lock_arming.py", "tests/test_pg_row_security.py"),
 }
 SET_MUST_RUN: dict[str, tuple[str, ...]] = {
-    "second_lock": ("tests/test_pg_second_lock_arming.py::test_pgvectors_table_holds_the_object_list",),
+    "second_lock": ("tests/test_pg_second_lock_arming.py::test_pgvectors_table_holds_the_object_list",
+                    "tests/test_pg_second_lock_arming.py::test_a_vector_template_holding_more_than_pgvector_is_refused"),
 }
 
 

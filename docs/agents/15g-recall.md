@@ -209,7 +209,9 @@ four injected were noise.
   `_QUESTION_MAX_TERMS` (32) words, each once. Gate:
   `tests/test_memory_question_bounds.py` (a photo turn through the real
   supervisor node; recall at 2,000 words within twice 20 words on a seeded
-  store; the bounds lifted as the negative control).
+  store, counted in Python calls and SQLite steps, never timed: a timed run
+  turned main red on a loaded runner; the bounds lifted as the negative
+  control).
 - **Hybrid vector search merges (R8).** `HybridVectorBackend.search`
   returned the remote index's hits alone whenever it had any, so a memory
   not yet in the remote index was invisible to meaning search. Both are

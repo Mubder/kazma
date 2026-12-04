@@ -149,7 +149,7 @@ curl -s https://your.domain/api/auth/status
 
 | Variable | Default | Prod required? | Purpose |
 |----------|---------|----------------|---------|
-| `KAZMA_VAULT_KEY` | unset | **Yes** if production | AES vault master material. |
+| `KAZMA_VAULT_KEY` | unset | **Yes** if production | AES vault master material. `kazma vault check-key` says whether it is this vault's key. |
 | `KAZMA_JWT_SECRET` | unset | If JWT paths used | JWT signing for tenant/API tokens. |
 | `KAZMA_DISCLOSURE_KEY` | unset | Optional | Vulnerability disclosure crypto helper. |
 

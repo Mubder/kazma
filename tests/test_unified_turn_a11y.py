@@ -116,7 +116,7 @@ def test_the_header_announces_phase_not_every_tick(chat_js: str) -> None:
         "the live region has no dedupe, so a 1s repaint re-announces the "
         "phase every second"
     )
-    assert "if (live.getAttribute('data-said') !== say)" in paint
+    assert "if (live.getAttribute('data-said') !== phrase)" in paint
 
 
 def test_the_approval_group_is_a_named_group(chat_js: str) -> None:

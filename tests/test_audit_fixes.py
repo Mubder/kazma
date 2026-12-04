@@ -152,22 +152,45 @@ class TestSelfImprovementErrorStatus:
 
 
 class TestConfigReadAliases:
-    """Verify config_read resolves alias keys like agent.model and agent.provider."""
+    """Verify config_read resolves alias keys like agent.model and agent.provider.
+
+    Since aa866ae58 the aliases name the model the turn runs on
+    (``runtime.running_model``), read from the model registry -- outside a
+    turn, the install's default as the registry resolves it -- never the raw
+    ``registry.active_model`` key (a chat on another model was told the
+    install's). This test wrote only that key, into a registry already made
+    on another profile, and failed on main from 7cac6143a on.
+    ``tests/test_running_model.py`` holds the turn-pinned cases.
+    """
 
     @pytest.mark.asyncio
-    async def test_config_read_agent_model_alias(self) -> None:
+    async def test_config_read_agent_model_alias(self, tmp_path, monkeypatch) -> None:
         import json
-        from kazma_core.config_store import get_config_store
+        from kazma_core.config_store import ConfigStore, set_config_store
+        from kazma_core.model_registry import ModelRegistry
         from kazma_core.agent.tool_registry import LocalToolRegistry
 
-        store = get_config_store()
-        store.set("registry.active_model", "deepseek-v4-flash", category="registry")
-
-        reg = LocalToolRegistry(include_builtins=True)
-        res_raw = await reg.execute("config_read", {"key": "agent.model"})
-        res = json.loads(res_raw["content"]) if isinstance(res_raw, dict) and "content" in res_raw else json.loads(res_raw)
-        assert res.get("status") == "set"
-        assert res.get("value") == "deepseek-v4-flash"
+        store = ConfigStore(db_path=str(tmp_path / "settings.db"))
+        set_config_store(store)
+        registry = ModelRegistry(store)
+        registry.upsert_provider({"name": "deepseek", "base_url": "https://api.deepseek.com/v1",
+                                  "models": ["deepseek-v4-flash"], "enabled": True})
+        registry.set_active_provider("deepseek", model="deepseek-v4-flash")
+        monkeypatch.setattr("kazma_core.model_registry._registry", registry)
+        try:
+            reg = LocalToolRegistry(include_builtins=True)
+            answers = {}
+            for key in ("agent.model", "agent.provider"):
+                res_raw = await reg.execute("config_read", {"key": key})
+                answers[key] = (json.loads(res_raw["content"])
+                                if isinstance(res_raw, dict) and "content" in res_raw
+                                else json.loads(res_raw))
+        finally:
+            store.close()
+        assert answers["agent.model"].get("status") == "set"
+        assert answers["agent.model"].get("value") == "deepseek-v4-flash"
+        assert answers["agent.provider"].get("value") == "deepseek"
+        assert answers["agent.model"].get("install_default") == "deepseek:deepseek-v4-flash"
 
 
 class TestReadSystemLogsFallbacks:

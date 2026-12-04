@@ -297,7 +297,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_UPDATE_REMOTE_ALLOWLIST` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_UPDATE_VERIFY_SIGNATURES` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_USER_HOME` | (none) | `kazma_core.paths`, `kazma_core.store_registry` | yes |
-| `KAZMA_VAULT_KEY` | `""` | `kazma_core.backup.restore_drill`, `kazma_core.migration.bundle`, `kazma_core.migration.exporter` +5 | yes |
+| `KAZMA_VAULT_KEY` | `""` | `kazma_cli.vault_key`, `kazma_core.backup.restore_drill`, `kazma_core.migration.bundle` +6 | yes |
 | `KAZMA_VECTOR_DB` | (none) | `kazma_core.paths` | yes |
 | `KAZMA_VECTOR_MODEL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles` | yes |
 | `KAZMA_VECTOR_PATH` | (none) | `kazma_core.paths`, `kazma_core.store_registry`, `kazma_core.stores.knowledge_index` | yes |

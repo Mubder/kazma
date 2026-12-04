@@ -430,7 +430,16 @@ an install with one account behaves as before.
     holds a second person back; one of Kazma's this database lacks (its
     store has not made it yet) is a note. A column whose collation is not
     Postgres' own is said on its own too. A reference that cannot be made
-    (no CREATEDB) is a finding: unknown is never "the same". Every call
+    (no CREATEDB) is a finding: unknown is never "the same". pgvector is
+    not a trusted extension, so Kazma's login (no superuser) cannot make it
+    in the scratch database: with pgvector's table to compare, the scratch
+    database is copied from `reference_schema.VECTOR_TEMPLATE`, which a
+    superuser makes once (`deploy/postgres/kazma_vector_template.sql`:
+    `template0` and pgvector, no connections), and each copy is read before
+    a maker runs -- anything but pgvector's own objects is refused
+    (`template_strangers`). No template: the finding names the script (from
+    286fb8a0f to 2026-12-04 every pgvector install read "could not be
+    made", and CI's pgvector jobs were red). Every call
     site of `ensure_schema` is a maker or declared outside the rules
     (`reference_schema.OUTSIDE_THE_RULES`, gate). Kazma's policy compares
     the row's space and the transaction's in the collation C by

@@ -15,6 +15,7 @@ Needs a throwaway server and a superuser DSN, as ``test_pg_row_security``.
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -23,6 +24,7 @@ from typing import Any
 import pytest
 
 import tests.test_pg_row_security as row_rules
+from tests.test_pg_app_role import _with
 from tests.test_pg_row_security import KNOWN, _sql
 
 #: The step 2 suite's private database and rules, as fixtures here too.
@@ -1195,12 +1197,61 @@ def test_an_install_upgraded_from_v0_21_2_holds_the_object_list(rs: Any, db: dic
     assert said == [], said
 
 
+_VECTOR_TEMPLATE_SQL = ROOT / "deploy" / "postgres" / "kazma_vector_template.sql"
+
+
+def _run_as_psql(base: str, path: Path) -> None:
+    """*path* as ``psql -d postgres`` runs it, as the superuser of *base*:
+    statements end at ``;``, ``\\gexec`` runs each value the query before it
+    returns, ``\\connect`` moves to another database."""
+    dsn, statement = _with(base, db="postgres"), ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text or text.startswith("--"):
+            continue
+        if text == "\\gexec":
+            for (made,) in _sql(dsn, statement):
+                _sql(dsn, made)
+            statement = ""
+        elif text.startswith("\\connect "):
+            dsn = _with(base, db=text.split()[1])
+        else:
+            statement += line + "\n"
+            if text.endswith(";"):
+                _sql(dsn, statement)
+                statement = ""
+    assert not statement.strip(), f"a statement with no end: {statement!r}"
+
+
+def _drop_vector_template(base: str) -> None:
+    from kazma_core.db import reference_schema
+
+    name = reference_schema.VECTOR_TEMPLATE
+    if _sql(base, "SELECT 1 FROM pg_database WHERE datname = %s", (name,)):
+        _sql(base, f"ALTER DATABASE {name} IS_TEMPLATE false")
+        _sql(base, f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+
+
+def _reference_said(rs: Any, app: str, table: str) -> list[str]:
+    rs._references.clear()  # a reference is made once a process: each case makes its own
+    return [f"{f.subject}: {f.problem} | {f.fix}" for f in rs.check(app, vector_table=table, reference=True)
+            if f.blocking]
+
+
 @pytest.mark.pgvector
 def test_pgvectors_table_holds_the_object_list(rs: Any, db: dict[str, str]) -> None:
     """pgvector's table as memory's backend makes it (a ``vector`` column,
     an HNSW index with ``vector_cosine_ops``), under its rule: the rules
     read clean -- the extension's own objects, a superuser's, are trusted.
-    Runs where the server has pgvector (CI's pgvector job)."""
+    Runs where the server has pgvector (CI's pgvector jobs).
+
+    pgvector is not a trusted extension: Kazma's login (no superuser) cannot
+    make it in the reference's scratch database. From 286fb8a0f every
+    pgvector install's look said "could not be made" (internal_error) and
+    CI's pgvector jobs were red. The scratch database is now made from the
+    template ``deploy/postgres/kazma_vector_template.sql`` makes, run here as
+    psql runs it. Control: with no template the look names the script."""
+    from kazma_core.db import reference_schema
     from kazma_core.memory import backends
 
     app = db["app"]
@@ -1211,12 +1262,79 @@ def test_pgvectors_table_holds_the_object_list(rs: Any, db: dict[str, str]) -> N
     store = backends.PgvectorBackend(dsn=app, collection="kazma_test_vectors", dimension=3)
     store._ensure_table()  # as memory's backend makes it: its own DDL, on Kazma's database
     table = store._table
+    _drop_vector_template(db["base"])
     try:
         assert rs.apply(app, vector_table=table).complete
-        said = [f"{f.subject}: {f.problem}" for f in rs.check(app, vector_table=table, reference=True) if f.blocking]
-        assert said == [], said
+        said = _reference_said(rs, app, table)
+        assert len(said) == 1 and "Kazma's reference schema" in said[0], said
+        assert reference_schema.VECTOR_TEMPLATE_SCRIPT in said[0], "the control: no template, and the look says how"
+        _run_as_psql(db["base"], _VECTOR_TEMPLATE_SQL)
+        _run_as_psql(db["base"], _VECTOR_TEMPLATE_SQL)  # safe to run again
+        assert _reference_said(rs, app, table) == []
     finally:
         _sql(app, f"DROP TABLE IF EXISTS {table}")
+        _drop_vector_template(db["base"])
+
+
+@pytest.mark.pgvector
+def test_a_vector_template_holding_more_than_pgvector_is_refused(rs: Any, db: dict[str, str]) -> None:
+    """The template is read in each copy before a maker runs: a function
+    planted in it (Kazma's makers would meet it on their path) is named, and
+    the reference is not made. Control: the template as the script makes it
+    reads clean (the case above)."""
+    from kazma_core.db import reference_schema
+    from kazma_core.memory import backends
+
+    app = db["app"]
+    try:
+        _sql(db["su"], "CREATE EXTENSION IF NOT EXISTS vector")
+    except psycopg.Error as exc:
+        pytest.skip(f"this server has no pgvector ({type(exc).__name__})")
+    # A name of its own: the backend makes a table once a process, and the
+    # case above drops its own.
+    store = backends.PgvectorBackend(dsn=app, collection="kazma_test_vectors_tpl", dimension=3)
+    store._ensure_table()
+    table = store._table
+    assert _sql(app, "SELECT pg_catalog.to_regclass(%s) IS NOT NULL", (table,)) == [(True,)]
+    name = reference_schema.VECTOR_TEMPLATE
+    _drop_vector_template(db["base"])
+    try:
+        assert rs.apply(app, vector_table=table).complete
+        _run_as_psql(db["base"], _VECTOR_TEMPLATE_SQL)
+        _sql(db["base"], f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
+        _sql(_with(db["base"], db=name), "CREATE FUNCTION public.kz_stranger() RETURNS int LANGUAGE sql AS 'SELECT 1'")
+        _sql(db["base"], f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
+        said = _reference_said(rs, app, table)
+        assert len(said) == 1 and "public.kz_stranger()" in said[0] and "not pgvector's" in said[0], said
+        assert not _sql(db["base"], "SELECT datname FROM pg_database WHERE datname LIKE 'kazma_reference_%%'"), \
+            "the copy is dropped"
+    finally:
+        _sql(app, f"DROP TABLE IF EXISTS {table}")
+        _drop_vector_template(db["base"])
+
+
+def test_a_templates_strangers_are_what_template0_lacks(db: dict[str, str]) -> None:
+    """:func:`reference_schema.template_strangers` on any Postgres: a copy of
+    ``template0`` holds none; a function, a table and an extension that is
+    not pgvector are each named, the extension's own members not one by one."""
+    from kazma_core.db import reference_schema, row_security
+
+    name = f"kazma_tpl_{uuid.uuid4().hex[:10]}"
+    _sql(db["base"], f'CREATE DATABASE "{name}" TEMPLATE template0')
+    try:
+        target = _with(db["base"], db=name)
+        with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
+            assert reference_schema.template_strangers(conn) == [], "the control: template0's copy"
+        _sql(target, "CREATE FUNCTION public.kz_stranger() RETURNS int LANGUAGE sql AS 'SELECT 1'; "
+                     "CREATE TABLE public.kz_kept (id int); CREATE EXTENSION hstore")
+        with psycopg.connect(row_security._owner_conninfo(target), autocommit=True) as conn:
+            said = reference_schema.template_strangers(conn)
+        assert "function public.kz_stranger()" in said, said
+        assert "table public.kz_kept" in said, said
+        assert "extension hstore" in said, said
+        assert not [s for s in said if "hstore" in s and s != "extension hstore"], said
+    finally:
+        _sql(db["base"], f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 # ── what Kazma makes, compared by structure (step 6, sixth review) ───────
@@ -1316,7 +1434,10 @@ def test_an_operator_in_public_is_said_by_its_name(rs: Any, arming: dict[str, An
     """An operator in public that is not a named extension's holds a second
     person back, and what is said names it: the catalog read takes its
     schema as a parameter, so its format reaches Postgres as written.
-    Control: the same read with no parameter, as it was, names none."""
+    Control: the same read with no parameter, as it was, names none. The
+    control reads the planted operator alone: on a server with pgvector in
+    ``public`` its ~40 operators are there too (CI's second-lock job, red
+    from 286fb8a0f on that count, not on the look)."""
     lock, app = arming["lock"], arming["app"]
     assert lock.arm_at_start(app).armed
     _sql(app, "CREATE OPERATOR public.=== (LEFTARG = text, RIGHTARG = text, FUNCTION = pg_catalog.texteq)")
@@ -1324,7 +1445,8 @@ def test_an_operator_in_public_is_said_by_its_name(rs: Any, arming: dict[str, An
         _held_back(rs, arming, "public.===(text, text)", "an operator in public that is not a named extension's")
         as_it_was = _sql(app, "SELECT pg_catalog.format('public.%%s(%%s, %%s)', o.oprname, "
                               "pg_catalog.format_type(o.oprleft, NULL), pg_catalog.format_type(o.oprright, NULL)) "
-                              "FROM pg_catalog.pg_operator o WHERE o.oprnamespace = 'public'::pg_catalog.regnamespace")
+                              "FROM pg_catalog.pg_operator o WHERE o.oprnamespace = 'public'::pg_catalog.regnamespace "
+                              "AND o.oprname = '==='")
         assert as_it_was == [("public.%s(%s, %s)",)], "the control: with no parameter the name was lost"
     finally:
         _sql(app, "DROP OPERATOR IF EXISTS public.=== (text, text)")
@@ -1393,7 +1515,7 @@ def test_a_reference_that_cannot_reach_its_scratch_database_is_said_never_an_out
     made = reference_schema.scratch_database
 
     @contextmanager
-    def unreachable(_url: str):
+    def unreachable(_url: str, **_kw: Any):
         yield gone
 
     monkeypatch.setattr(reference_schema, "scratch_database", unreachable)

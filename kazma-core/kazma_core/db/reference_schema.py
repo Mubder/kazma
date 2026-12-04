@@ -15,6 +15,17 @@ in place there by ``row_security.apply``, read, and dropped.
   the next once a day old, and nothing else is.
 * :func:`make` -- every maker on the scratch database's address, inside the
   install's door (the scratch database is no space's).
+* pgvector's table: pgvector is not a trusted extension, so only a
+  superuser makes it in a database, and Kazma's login is not one. When the
+  real database has pgvector's table and the login is no superuser, the
+  scratch database is made from :data:`VECTOR_TEMPLATE` (a superuser makes
+  it once, from ``template0`` with pgvector alone:
+  ``deploy/postgres/kazma_vector_template.sql``), and what it was given is
+  read before any maker runs: anything but pgvector's own objects
+  (:func:`template_strangers`) is refused. With no template the reference
+  says the script. Until 2026-12-04 the scratch database came from
+  ``template0`` alone, and every pgvector install's look read "could not be
+  made" (CI's pgvector jobs, red from 286fb8a0f).
 
 Every call site of ``pg_schema.ensure_schema`` in the product is a maker
 here, or declared as making no rule's table (:data:`OUTSIDE_THE_RULES`):
@@ -34,7 +45,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["MAKERS", "OUTSIDE_THE_RULES", "make", "scratch_database"]
+__all__ = ["MAKERS", "OUTSIDE_THE_RULES", "VECTOR_TEMPLATE", "VectorExtensionRefused", "VectorTemplateRefused", "make",
+           "scratch_database", "template_strangers"]
 
 #: Every module that makes or changes a rule's table on Postgres, and what
 #: it makes. :func:`make` runs each, as the store does.
@@ -71,9 +83,46 @@ _SCRATCH_NAME = re.compile(rf"^{SCRATCH_PREFIX}(\d{{10}})_[0-9a-f]{{12}}$")
 LEFTOVER_AFTER_S = 86400
 
 
+#: The template a superuser makes once on a server whose Kazma uses
+#: pgvector: ``template0`` and pgvector's extension, nothing else
+#: (``deploy/postgres/kazma_vector_template.sql``, a template no one may
+#: connect to). Kazma only reads it and makes its scratch database from it.
+VECTOR_TEMPLATE = "kazma_vector_template"
+VECTOR_TEMPLATE_SCRIPT = "deploy/postgres/kazma_vector_template.sql"
+
+#: The catalogs a template's objects are read from: every object made after
+#: ``initdb`` (an OID from 16384 on) is pgvector's own, or one Postgres made
+#: for one of them (an array type, an operator family's members), or it is
+#: a stranger (:func:`template_strangers`).
+_TEMPLATE_CATALOGS = (
+    "pg_namespace", "pg_class", "pg_proc", "pg_type", "pg_operator", "pg_opclass", "pg_opfamily", "pg_amop",
+    "pg_amproc", "pg_am", "pg_cast", "pg_collation", "pg_conversion", "pg_language", "pg_trigger",
+    "pg_event_trigger", "pg_policy", "pg_rewrite", "pg_attrdef", "pg_constraint", "pg_ts_config", "pg_ts_dict",
+    "pg_ts_parser", "pg_ts_template", "pg_foreign_data_wrapper", "pg_foreign_server", "pg_publication",
+    "pg_statistic_ext", "pg_default_acl", "pg_transform",
+)
+#: The extensions the template may hold: ``template0``'s own and pgvector.
+_TEMPLATE_EXTENSIONS = ("plpgsql", "vector")
+
+
 class _ScratchNameError(RuntimeError):
     """A name that is not a scratch database's, or the address's own
     database: never created or dropped."""
+
+
+class VectorTemplateRefused(RuntimeError):
+    """A copy of :data:`VECTOR_TEMPLATE` holds what is not ``template0``'s
+    or pgvector's (*strangers*, :func:`template_strangers`): never used."""
+
+    def __init__(self, strangers: list[str]) -> None:
+        self.strangers = strangers
+        super().__init__(f"{VECTOR_TEMPLATE} holds what is not pgvector's: {'; '.join(strangers[:12])}")
+
+
+class VectorExtensionRefused(RuntimeError):
+    """pgvector's table is compared, and the scratch database cannot hold
+    pgvector: Kazma's login may not make it (no superuser) and the server
+    has no :data:`VECTOR_TEMPLATE`."""
 
 
 def _scratch_name(now: float) -> str:
@@ -129,13 +178,81 @@ def _drop_leftovers(conn: Any, own_database: str, now: float) -> list[str]:
 MAKERS_PATH = "public,pg_temp"
 
 
+def _template_for(conn: Any, vectors: bool) -> str:
+    """The template the scratch database is made from: ``template0``, or
+    :data:`VECTOR_TEMPLATE` when pgvector's table is compared, Kazma's login
+    is no superuser and the server has the template (a template no one but
+    a superuser may change)."""
+    if not vectors:
+        return "template0"
+    superuser = conn.execute("SELECT r.rolsuper FROM pg_catalog.pg_roles r "
+                             "WHERE r.rolname OPERATOR(pg_catalog.=) CURRENT_USER").fetchone()
+    if superuser and superuser[0]:
+        return "template0"
+    template = conn.execute("SELECT d.datistemplate FROM pg_catalog.pg_database d "
+                            "WHERE d.datname OPERATOR(pg_catalog.=) %s::pg_catalog.name", (VECTOR_TEMPLATE,)).fetchone()
+    return VECTOR_TEMPLATE if template and template[0] else "template0"
+
+
+def template_strangers(conn: Any) -> list[str]:
+    """What a database made from :data:`VECTOR_TEMPLATE` holds that is not
+    ``template0``'s or pgvector's: every object made after ``initdb`` that
+    is no extension's member nor made by Postgres for one (an array type,
+    an operator family's entries), every extension but plpgsql and vector,
+    and a vector a superuser does not own or that is not in ``public``.
+    Empty: the template is ``template0`` and pgvector. *conn* is on that
+    database, its catalog path pinned."""
+    objects = " UNION ALL ".join(
+        f"SELECT 'pg_catalog.{catalog}'::pg_catalog.regclass AS cls, t.oid AS id FROM pg_catalog.{catalog} t "
+        f"WHERE t.oid OPERATOR(pg_catalog.>=) 16384::pg_catalog.oid" for catalog in _TEMPLATE_CATALOGS)
+    rows = conn.execute(
+        "WITH members AS (SELECT d.classid, d.objid FROM pg_catalog.pg_depend d WHERE d.refclassid "
+        "OPERATOR(pg_catalog.=) 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype OPERATOR(pg_catalog.=) "
+        f"'e'), objects AS ({objects}) "
+        "SELECT o.object_kind, o.identity FROM (SELECT x.cls, x.id, "
+        "(pg_catalog.pg_identify_object(x.cls, x.id, 0)).type AS object_kind, "
+        "(pg_catalog.pg_identify_object(x.cls, x.id, 0)).identity AS identity FROM objects x) o "
+        "WHERE NOT EXISTS (SELECT 1 FROM members m WHERE m.classid OPERATOR(pg_catalog.=) o.cls "
+        "AND m.objid OPERATOR(pg_catalog.=) o.id) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d "
+        "JOIN members m ON m.classid OPERATOR(pg_catalog.=) d.refclassid AND m.objid OPERATOR(pg_catalog.=) "
+        "d.refobjid WHERE d.classid OPERATOR(pg_catalog.=) o.cls AND d.objid OPERATOR(pg_catalog.=) o.id "
+        "AND d.deptype OPERATOR(pg_catalog.=) ANY ('{i,a}'::pg_catalog.\"char\"[])) ORDER BY 1, 2").fetchall()
+    out = [f"{kind} {identity}" for kind, identity in rows]
+    for name, owner_super, schema in conn.execute(
+            "SELECT e.extname::pg_catalog.text, r.rolsuper, n.nspname::pg_catalog.text FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) e.extowner JOIN pg_catalog.pg_namespace n "
+            "ON n.oid OPERATOR(pg_catalog.=) e.extnamespace ORDER BY 1").fetchall():
+        if name not in _TEMPLATE_EXTENSIONS:
+            out.append(f"extension {name}")
+        elif name == "vector" and not (owner_super and schema == "public"):
+            out.append("extension vector: not a superuser's, or not in public")
+    return out
+
+
+def _check_template(url: str, name: str) -> None:
+    """Refuse a scratch database made from :data:`VECTOR_TEMPLATE` that
+    holds anything but ``template0`` and pgvector (:func:`template_strangers`)."""
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    from kazma_core.db.row_security import _owner_conninfo
+
+    with psycopg.connect(_owner_conninfo(make_conninfo(url, dbname=name)), autocommit=True,
+                         connect_timeout=10) as conn:
+        strangers = template_strangers(conn)
+    if strangers:
+        raise VectorTemplateRefused(strangers)
+
+
 @contextmanager
-def scratch_database(url: str) -> Iterator[str]:
+def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     """A database of its own on the server of *url*, made from
-    ``template0`` as Kazma's login, and its address with the search path
-    pinned (:data:`MAKERS_PATH`, after the address's own options); dropped
-    after the block (``WITH (FORCE)``), whatever happened. Raises what the
-    driver raises."""
+    ``template0`` as Kazma's login (from :data:`VECTOR_TEMPLATE` when
+    *vectors* asks for pgvector and the login may not make it,
+    :func:`_template_for`; what it was given read first), and its address
+    with the search path pinned (:data:`MAKERS_PATH`, after the address's
+    own options); dropped after the block (``WITH (FORCE)``), whatever
+    happened. Raises what the driver raises."""
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
@@ -148,8 +265,12 @@ def scratch_database(url: str) -> Iterator[str]:
     _assert_scratch(name, own)
     with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
         _drop_leftovers(conn, own, now)
-        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+        template = _template_for(conn, vectors)
+        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+            sql.Identifier(name), sql.SQL("template0") if template == "template0" else sql.Identifier(template)))
     try:
+        if template == VECTOR_TEMPLATE:
+            _check_template(url, name)
         yield make_conninfo(url, dbname=name,
                             options=f"{_own_options(url)} -c search_path={MAKERS_PATH}".strip())
     finally:
@@ -224,6 +345,15 @@ def _make_checkpoints(dsn: str) -> None:
 
 
 def _make_vectors(dsn: str, table: str, dimension: int | None) -> None:
+    """pgvector's table as memory makes it. A login that may not make the
+    extension in a database with none raises :class:`VectorExtensionRefused`."""
+    from psycopg import errors
+
     from kazma_core.memory.backends import PgvectorBackend
 
-    PgvectorBackend(dsn=dsn, collection=table, dimension=int(dimension or 1024))._ensure_table()
+    try:
+        PgvectorBackend(dsn=dsn, collection=table, dimension=int(dimension or 1024))._ensure_table()
+    except errors.InsufficientPrivilege as exc:
+        raise VectorExtensionRefused(
+            f"Kazma's login may not make pgvector's extension (only a superuser does), and the server has no "
+            f"{VECTOR_TEMPLATE} to make the reference from") from exc

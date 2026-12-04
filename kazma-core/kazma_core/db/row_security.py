@@ -861,7 +861,7 @@ def _reference_shapes(url: str, all_rules: dict[str, Rule], vector_table: str | 
     from kazma_core.db import availability, reference_schema
 
     with availability.elsewhere("the second lock's reference schema"), \
-            reference_schema.scratch_database(url) as scratch:
+            reference_schema.scratch_database(url, vectors=bool(vector_table)) as scratch:
         reference_schema.make(scratch, vector_table=vector_table or None, vector_dimension=dimension or None)
         done = apply(scratch, vector_table=vector_table or "", mark=False)
         if not done.complete:
@@ -894,11 +894,25 @@ def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present:
     has no table to compare. A reference that cannot be made is a finding
     that holds a second person back (unknown is never "the same"); an
     outage is raised."""
+    from kazma_core.db import reference_schema
     from kazma_core.errors import described_error
 
     vectors = vector_table if vector_table and vector_table in present else None
     try:
         shapes = _reference_shapes(url, all_rules, vectors, _vector_dimension(cur, vectors))
+    except reference_schema.VectorExtensionRefused:
+        return [Finding("Kazma's reference schema", f"pgvector's table cannot be made beside this database to "
+                        f"compare it with: Kazma's login may not make pgvector's extension (only a superuser "
+                        f"does), and the server has no {reference_schema.VECTOR_TEMPLATE}",
+                        f"as the superuser, run {reference_schema.VECTOR_TEMPLATE_SCRIPT} once on this server")]
+    except reference_schema.VectorTemplateRefused as exc:
+        # The template's own catalog names (a superuser made them), never a
+        # row's text: said whole, so the owner sees what to take out.
+        return [Finding("Kazma's reference schema", f"{reference_schema.VECTOR_TEMPLATE} holds what is not pgvector's "
+                        f"({'; '.join(exc.strangers[:12])}): the reference is not made from it",
+                        f"as the superuser, drop it (ALTER DATABASE {reference_schema.VECTOR_TEMPLATE} IS_TEMPLATE false; "
+                        f"DROP DATABASE {reference_schema.VECTOR_TEMPLATE}) and run "
+                        f"{reference_schema.VECTOR_TEMPLATE_SCRIPT} again")]
     except _reference_errors() as exc:
         return [Finding("Kazma's reference schema", str(described_error(
             "Kazma's own schema could not be made beside this database to compare its tables with", exc)),
