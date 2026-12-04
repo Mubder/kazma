@@ -371,9 +371,16 @@
    * laptop: it is applied as the most the room allows (the stored value is
    * kept, and comes back when there is room again). A layout that is not
    * shown (a hidden tab, width 0) is left until it is.
+   *
+   * The column being dragged is the pointer's, not the stored value's: its
+   * drag resizes its layout's box, the box's observer asks for a fit, and a
+   * fit to the stored width would put the last drag's width back every
+   * frame (the owner, 2026-12-05: the first drag took, every later one
+   * shook in place). Its width is stored when the drag ends.
    */
   function fitToRoom() {
     Object.keys(COLUMNS).forEach(function (id) {
+      if (drag && drag.id === id) return;
       var stored = readStored(id);
       if (stored === null) return;
       var panel = panelFor(id);
@@ -441,6 +448,9 @@
     doc.addEventListener('pointermove', onPointerMove);
     doc.addEventListener('pointerup', onPointerUp);
     doc.addEventListener('pointercancel', onPointerUp);
+    // A capture lost without a pointerup (the window lost focus, the handle
+    // was swapped out) ends the drag too: no drag is left open.
+    doc.addEventListener('lostpointercapture', onPointerUp, true);
     doc.addEventListener('keydown', onKeyDown);
     doc.addEventListener('dblclick', onDblClick);
     doc.addEventListener('focusin', onFocusIn);

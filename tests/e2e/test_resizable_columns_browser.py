@@ -18,7 +18,11 @@ and, in both languages:
   handle and its icon width), the chat page's session list, Settings'
   section list and Settings -> Providers' list, each named in its language;
 - at a phone's width the menu and session drawers keep their own widths
-  with stored widths present.
+  with stored widths present;
+- drags the side menu, the chat list and Settings' list three times in a
+  row, before and after a reload, each taking and holding still (no width
+  change, no style write while held), and Settings' list fills its column
+  with its handle exactly its edge (2026-12-05).
 
 The control: the same drag with the module's RTL flip removed widens the
 wrong way in Arabic (so the Arabic check can fail).
@@ -339,5 +343,131 @@ def test_a_phone_keeps_the_drawers_own_widths(lang: str) -> None:
             assert all(abs(x - y) <= 1 for x, y in zip(stored, own)), (stored, own)
             assert own[0] < 450 and own[1] < 420, own
             assert errors == [], errors
+        finally:
+            browser.close()
+
+
+# ---- a later drag takes, and settles (the owner, 2026-12-05) -----------------
+# "resizing the main side menu and the sub menu and chat sessions all worked
+# for first time but then all stopped responding with a shaking effect". A
+# drag resizes its layout's box; the box's observer asked for a fit, and the
+# fit put the last drag's stored width back every frame. Here each column is
+# dragged three times in a row, held still mid-drag (its width must not
+# move and the width style must not be rewritten), before and after a
+# reload with stored widths.
+
+_COUNT_WRITES = """() => { window.__colWrites = 0;
+  const el = document.getElementById('kazma-column-widths');
+  new MutationObserver(() => { window.__colWrites += 1; })
+    .observe(el, {childList: true, characterData: true, subtree: true}); }"""
+
+_HELD_WIDTHS = """(s) => new Promise((done) => { const out = []; let n = 0;
+  const f = () => { out.push(Math.round(document.querySelector(s).getBoundingClientRect().width));
+    if (++n < 12) requestAnimationFrame(f); else done(out); }; f(); })"""
+
+
+def _drag_held(pg, cid: str, dx: float) -> tuple[list[int], int]:
+    """Drag by dx, hold still a dozen frames: the widths seen and the style writes then."""
+    box = pg.locator(_handle(cid)).bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + min(box["height"] / 2, 200)
+    pg.mouse.move(x, y)
+    pg.mouse.down()
+    pg.mouse.move(x + dx, y, steps=6)
+    pg.evaluate("() => { window.__colWrites = 0; }")
+    held = pg.evaluate(_HELD_WIDTHS, _panel(cid))
+    writes = pg.evaluate("() => window.__colWrites")
+    pg.mouse.up()
+    return held, writes
+
+
+def _three_drags(pg, cid: str, rtl: bool) -> None:
+    pg.locator(_handle(cid)).wait_for(state="visible", timeout=20000)
+    pg.evaluate(_COUNT_WRITES)
+    for by in (40, 50, -30):
+        start = _width(pg, _panel(cid))
+        held, writes = _drag_held(pg, cid, -by if rtl else by)
+        assert abs(held[0] - (start + by)) <= 4, (cid, by, start, held)
+        assert len(set(held)) == 1, f"{cid} shook while held: {held}"
+        assert writes == 0, f"{cid}: the width style was rewritten {writes}x while held"
+        stored = pg.evaluate("(k) => localStorage.getItem(k)", f"kazma.col.{cid}")
+        assert stored == str(held[-1]), (cid, stored, held)
+
+
+def _list_and_handle(pg) -> dict:
+    return pg.evaluate("""() => {
+      const n = document.querySelector('.settings-nav').getBoundingClientRect();
+      const h = document.querySelector('.col-resizer[data-col="settings-nav"]').getBoundingClientRect();
+      return {navTop: n.top, navBottom: n.bottom, handleTop: h.top, handleBottom: h.bottom, vh: innerHeight}; }""")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_later_drags_take_and_settle(lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    rtl = lang == "ar"
+    with unified_turn_server() as h, sync_playwright() as p:
+        browser, pg, errors = _open(p, h, lang, viewport={"width": 1700, "height": 900})
+        try:
+            _soft_nav(pg, "/documents")
+            _soft_nav(pg, "/chat")
+            for cid in ("shell-sidebar", "chat-sessions"):
+                _three_drags(pg, cid, rtl)
+            # With the widths stored, a reload, and three more each.
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
+            for cid in ("shell-sidebar", "chat-sessions"):
+                _three_drags(pg, cid, rtl)
+
+            _soft_nav(pg, "/settings")
+            _three_drags(pg, "settings-nav", rtl)
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
+            _three_drags(pg, "settings-nav", rtl)
+
+            # The list keeps its full height: it reaches the window's foot,
+            # and its handle is exactly its edge, scrolled or not.
+            box = _list_and_handle(pg)
+            assert box["navBottom"] >= box["vh"] - 4, box
+            assert abs(box["navTop"] - box["handleTop"]) <= 1 and abs(box["navBottom"] - box["handleBottom"]) <= 1, box
+            pg.mouse.move(1200, 500)
+            pg.mouse.wheel(0, 2000)
+            pg.wait_for_timeout(300)
+            box = _list_and_handle(pg)
+            assert abs(box["navTop"] - box["handleTop"]) <= 1 and abs(box["navBottom"] - box["handleBottom"]) <= 1, box
+            # A window taller than the list: the list still fills its column.
+            pg.set_viewport_size({"width": 1700, "height": 1500})
+            pg.mouse.wheel(0, -4000)
+            pg.wait_for_timeout(300)
+            box = _list_and_handle(pg)
+            assert box["navBottom"] >= box["vh"] - 4, box
+            assert abs(box["navBottom"] - box["handleBottom"]) <= 1, box
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
+def test_control_a_fit_mid_drag_undoes_a_later_drag() -> None:
+    """The module with its drag guard removed: the second drag does not take."""
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    src = (Path(__file__).resolve().parents[2] / "kazma-ui" / "kazma_ui" / "static" / "js"
+           / "modules" / "resizable_columns.js").read_text(encoding="utf-8")
+    broken = src.replace("if (drag && drag.id === id) return;", "")
+    assert broken != src
+
+    def serve(route):
+        route.fulfill(status=200, content_type="application/javascript", body=broken)
+
+    with unified_turn_server() as h, sync_playwright() as p:
+        browser, pg, _errors = _open(p, h, "en", viewport={"width": 1700, "height": 900}, route_module=serve)
+        try:
+            _soft_nav(pg, "/settings")
+            pg.locator(_handle("settings-nav")).wait_for(state="visible", timeout=20000)
+            _drag(pg, _handle("settings-nav"), 40)
+            first = _width(pg, _panel("settings-nav"))
+            held, _writes = _drag_held(pg, "settings-nav", 50)
+            assert abs(held[-1] - (first + 50)) > 4, ("control: the broken module still took the drag", first, held)
         finally:
             browser.close()
