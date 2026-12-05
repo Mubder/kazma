@@ -336,16 +336,12 @@
         // The backup models, each with the provider that would serve it,
         // and usable ones to offer (/api/settings/failover-backup).
         failoverBackup: null,
-        // Model prices (kazma_core.model_prices): the owner's, and the models
-        // used with no known price (null: the ledger could not be read).
-        modelPrices: [],
-        modelPricesUnpriced: [],
-        modelPricesLoaded: false,
-        modelPricesFailed: false,
-        modelPricesSaving: false,
-        modelPricesMax: 1000,
-        // Model details (kazma_core.model_details, providers stage 3).
+        // Model details (kazma_core.model_details, providers stage 3), a
+        // model's price among them (2026-12-05: the Model prices card is
+        // gone; the two disagreed). A save sends only the changed fields.
         modelDetails: [],
+        modelDetailsCatalogAsOf: '',
+        modelDetailsPriceMax: 1000,
         modelDetailsLoaded: false,
         modelDetailsFailed: false,
         modelDetailsSaving: false,
@@ -833,7 +829,6 @@
                         self.loadHubConnectors(),
                         self.loadHubProfiles(),
                         self.loadAdapterRouting(),
-                        self.loadModelPrices(),
                         self.loadModelDetails(),
                     ]);
                 }
@@ -1043,7 +1038,6 @@
                         this.loadProviderTidy(),
                         this.loadHubConnectors(),
                         this.loadHubProfiles(),
-                        this.loadModelPrices(),
                         this.loadModelDetails(),
                     ]);
                     break;

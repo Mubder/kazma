@@ -295,8 +295,10 @@
         </div>
 
         <!-- ═══════════════════════════════════════════════════════════
-             SUB-SECTION: Models -- the default model, each model's details,
-             prices and saved profiles: what the owner sets by hand, apart
+             SUB-SECTION: Models -- the default model, each model's details
+             (its price among them since 2026-12-05: the Model prices card
+             kept it apart, and the two disagreed) and saved profiles: what
+             the owner sets by hand, apart
              from the providers (2026-11-08, the owner: the providers page
              was too long, and these are edited, not updated by Kazma).
              ═══════════════════════════════════════════════════════════ -->
@@ -424,10 +426,11 @@
                                     <div class="mc-cell" role="cell" data-label="{{ t('settings.models_col_tools') }}">
                                         <span class="mc-flag" :class="modelDetailFlagClass(m.tools)" x-text="modelDetailFlag(m.tools)"></span>
                                     </div>
-                                    <div class="mc-cell mc-num" role="cell" data-label="{{ t('settings.models_col_price') }}">
-                                        <span :class="{ 'mc-text': m.local, 'mc-unknown': !m.local && (m.input_per_1m === null || m.input_per_1m === undefined) }"
+                                    <div class="mc-cell mc-num model-detail-price" role="cell" data-label="{{ t('settings.models_col_price') }}">
+                                        <span :class="{ 'mc-text': m.price && m.price.source === 'local', 'mc-unknown': !m.price }"
                                               x-text="modelDetailCell(m, 'price')"></span>
-                                        <span class="mc-src" x-text="modelDetailSource(m, 'input_per_1m')"></span>
+                                        <span class="mc-src" x-text="modelDetailSource(m, 'price')"></span>
+                                        <span class="mc-src model-detail-price-note" x-show="!m.price" x-cloak>{{ t('settings.model_details_price_unknown_note') }}</span>
                                     </div>
                                     <div class="mc-cell mc-num" role="cell" data-label="{{ t('settings.models_col_calls') }}">
                                         <span x-text="modelDetailCell(m, 'calls')"></span>
@@ -462,6 +465,24 @@
                                             <option value="false">{{ t('settings.model_details_no') }}</option>
                                         </select>
                                     </label>
+                                    <p class="setting-desc mc-edit-hint mc-edit-sub">{{ t('settings.model_details_price_head') }}</p>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_input') }}</span>
+                                        <input class="form-input model-detail-price-input" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.input_per_1m">
+                                    </label>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_cached') }}</span>
+                                        <input class="form-input model-detail-price-cached" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.cached_input_per_1m" placeholder="{{ t('settings.model_details_price_cached_ph') }}">
+                                    </label>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_output') }}</span>
+                                        <input class="form-input model-detail-price-output" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.output_per_1m">
+                                    </label>
+                                    <p class="setting-desc mc-edit-hint">{{ t('settings.model_details_price_where') }}</p>
+                                    <p class="setting-desc mc-edit-hint" x-show="(m.inherited || []).length" x-cloak>{{ t('settings.model_details_every_provider') }}</p>
                                     <p class="setting-desc mc-edit-hint">{{ t('settings.models_edit_hint') }}</p>
                                 </div>
                             </div>
@@ -477,86 +498,30 @@
                     </div>
                 </section>
 
-                <div class="mc-pair">
-                    <!-- Model prices (kazma_core.model_prices): the owner's price per
-                         million tokens for a model whose provider reports no cost. -->
-                    <section class="pc-panel" id="model-prices">
-                        <div class="pc-phead">
-                            <h3 class="pc-ptitle">{{ t('settings.model_prices_title') }}</h3>
-                            <button type="button" class="btn btn-secondary btn-sm" @click="addModelPrice('')">+ {{ t('settings.model_prices_add') }}</button>
+                <!-- Saved profiles: a model and its provider kept under a name. -->
+                <section class="pc-panel" id="model-profiles">
+                    <div class="pc-phead">
+                        <h3 class="pc-ptitle">{{ t('settings.saved_profiles') }}</h3>
+                        <button type="button" class="btn btn-primary btn-sm" @click="openHubProfileModal()">+ {{ t('settings.save_profile') }}</button>
+                    </div>
+                    <div class="mc-body">
+                        <div x-show="hubProfilesLoaded && hubProfiles.length === 0" class="empty-state" style="padding:12px" x-cloak>
+                            {{ t('settings.no_saved_profiles') }}
                         </div>
-                        <div class="mc-body">
-                            <p class="mc-note">{{ t('settings.model_prices_lede') }}</p>
-                            <p class="mc-note">{{ t('settings.model_prices_where') }}</p>
-                            <p class="text-error" x-show="modelPricesFailed" x-cloak>{{ t('settings.model_prices_load_failed') }}</p>
-                            <div x-show="modelPricesLoaded && modelPrices.length === 0" class="empty-state" style="padding:12px" x-cloak>
-                                {{ t('settings.model_prices_empty') }}
-                            </div>
-                            <div class="mc-price-head" x-show="modelPrices.length" x-cloak>
-                                <span>{{ t('settings.model_prices_model') }}</span>
-                                <span>{{ t('settings.model_prices_input') }}</span>
-                                <span>{{ t('settings.model_prices_cached') }}</span>
-                                <span>{{ t('settings.model_prices_output') }}</span>
-                                <span></span>
-                            </div>
-                            <template x-for="(p, i) in modelPrices" :key="i">
-                                <div class="model-price-row mc-price-row">
-                                    <input class="form-input" type="text" dir="ltr" translate="no" x-model="p.model" autocomplete="off"
-                                           aria-label="{{ t('settings.model_prices_model') }}">
-                                    <input class="form-input" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.input"
-                                           aria-label="{{ t('settings.model_prices_input') }}">
-                                    <input class="form-input model-price-cached" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.cached"
-                                           aria-label="{{ t('settings.model_prices_cached') }}" placeholder="{{ t('settings.model_prices_cached_ph') }}">
-                                    <input class="form-input" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.output"
-                                           aria-label="{{ t('settings.model_prices_output') }}">
-                                    <button type="button" class="btn btn-ghost btn-sm" @click="removeModelPrice(i)"
-                                            aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
+                        <template x-for="p in hubProfiles" :key="p.name">
+                            <div class="mc-line">
+                                <div class="mc-profile">
+                                    <span class="mc-profile-name" translate="no" x-text="p.name"></span>
+                                    <span class="mc-prov" translate="no" dir="ltr" x-text="(p.provider || 'custom') + ':' + (p.model || '?')"></span>
+                                    <span class="pc-rurl" translate="no" dir="ltr" x-text="p.base_url || ''"></span>
                                 </div>
-                            </template>
-                            <div class="mc-actions-row">
-                                <button type="button" class="btn btn-primary btn-sm" id="model-prices-save" @click="saveModelPrices()"
-                                        :disabled="modelPricesSaving || !modelPricesLoaded">{{ t('settings.model_prices_save') }}</button>
+                                <button type="button" class="btn btn-secondary btn-sm" @click="loadHubProfile(p.name)">{{ t('settings.use_profile') }}</button>
+                                <button type="button" class="btn btn-ghost btn-sm" @click="deleteHubProfile(p.name)"
+                                        aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
                             </div>
-                        </div>
-                        <div class="mc-subhead"><h4 class="pc-ptitle">{{ t('settings.model_prices_unpriced_title') }}</h4></div>
-                        <div class="mc-body">
-                            <p class="mc-note" x-show="modelPricesLoaded && modelPricesUnpriced === null" x-cloak>{{ t('settings.model_prices_unreadable') }}</p>
-                            <p class="mc-note" x-show="modelPricesLoaded && Array.isArray(modelPricesUnpriced) && modelPricesUnpriced.length === 0" x-cloak>{{ t('settings.model_prices_none') }}</p>
-                            <template x-for="u in (modelPricesUnpriced || [])" :key="u.model">
-                                <div class="mc-line">
-                                    <span class="mc-model" translate="no" dir="ltr" x-text="u.model"></span>
-                                    <span class="setting-desc" x-text="window.kazmaCount ? window.kazmaCount('settings.model_prices_calls', u.calls) : u.calls"></span>
-                                    <button type="button" class="btn btn-secondary btn-sm" @click="addModelPrice(u.model)">{{ t('settings.model_prices_set') }}</button>
-                                </div>
-                            </template>
-                        </div>
-                    </section>
-
-                    <!-- Saved profiles: a model and its provider kept under a name. -->
-                    <section class="pc-panel" id="model-profiles">
-                        <div class="pc-phead">
-                            <h3 class="pc-ptitle">{{ t('settings.saved_profiles') }}</h3>
-                            <button type="button" class="btn btn-primary btn-sm" @click="openHubProfileModal()">+ {{ t('settings.save_profile') }}</button>
-                        </div>
-                        <div class="mc-body">
-                            <div x-show="hubProfilesLoaded && hubProfiles.length === 0" class="empty-state" style="padding:12px" x-cloak>
-                                {{ t('settings.no_saved_profiles') }}
-                            </div>
-                            <template x-for="p in hubProfiles" :key="p.name">
-                                <div class="mc-line">
-                                    <div class="mc-profile">
-                                        <span class="mc-profile-name" translate="no" x-text="p.name"></span>
-                                        <span class="mc-prov" translate="no" dir="ltr" x-text="(p.provider || 'custom') + ':' + (p.model || '?')"></span>
-                                        <span class="pc-rurl" translate="no" dir="ltr" x-text="p.base_url || ''"></span>
-                                    </div>
-                                    <button type="button" class="btn btn-secondary btn-sm" @click="loadHubProfile(p.name)">{{ t('settings.use_profile') }}</button>
-                                    <button type="button" class="btn btn-ghost btn-sm" @click="deleteHubProfile(p.name)"
-                                            aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
-                                </div>
-                            </template>
-                        </div>
-                    </section>
-                </div>
+                        </template>
+                    </div>
+                </section>
             </div>
         </div>
 

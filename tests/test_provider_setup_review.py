@@ -294,7 +294,7 @@ def test_two_accounts_of_one_server_are_not_one_row(registry, one, two, same):  
 
 def test_a_tidy_cut_short_leaves_every_price_in_force(registry, monkeypatch):  # L8
     _two_qwens(registry)
-    registry.config_store.set("models.prices", {"qwencloud:qwen-max": {"input": 1.0, "output": 2.0}}, category="models")
+    registry.config_store.set("models.details", {"qwencloud:qwen-max": {"input_per_1m": 1.0, "output_per_1m": 2.0}}, category="models")
     real = registry.update_provider_rows
 
     def then_dies(updater, **kw):
@@ -304,7 +304,7 @@ def test_a_tidy_cut_short_leaves_every_price_in_force(registry, monkeypatch):  #
     monkeypatch.setattr(registry, "update_provider_rows", then_dies)
     with pytest.raises(RuntimeError):
         tidy(registry, merge=["QwenCloud"])
-    assert "qwen 1:qwen-max" in registry.config_store.get("models.prices")
+    assert "qwen 1:qwen-max" in registry.config_store.get("models.details")
 
 
 def test_usage_counts_written_as_text_are_billed():  # L12

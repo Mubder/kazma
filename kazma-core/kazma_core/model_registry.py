@@ -229,16 +229,18 @@ class ModelRegistry:
         # the generation it was built at (FA-106: resilient_chat kept a
         # provider's old key and base URL until a restart).
         self._generation = 0
-        # The owner's model prices are in every client built (model_prices):
-        # a write to them, by any path (Settings, a restore), rebuilds them.
+        # The owner's model details -- the price, the output limit -- are in
+        # every client built (model_prices, model_details): a write to them,
+        # by any path (Settings, a restore, boot's fold of the old prices),
+        # rebuilds them.
         listen = getattr(self._config_store, "add_change_listener", None)
         if callable(listen):
             listen(self._on_settings_written)
 
     def _on_settings_written(self, keys: Any) -> None:
-        from kazma_core.model_prices import OWNER_PRICES_KEY
+        from kazma_core.model_details import OVERRIDES_KEY
 
-        if keys is None or OWNER_PRICES_KEY in keys:
+        if keys is None or OVERRIDES_KEY in keys:
             self.prices_changed()
 
     @property
@@ -309,8 +311,9 @@ class ModelRegistry:
             self._config_changed()
 
     def prices_changed(self) -> None:
-        """The owner's model prices changed: every client is built again with
-        them (a cached client keeps the price it was built with)."""
+        """The owner's model details (a price among them) changed: every
+        client is built again with them (a cached client keeps the price and
+        output limit it was built with)."""
         with self._lock:
             self._clients.clear()
             self._config_changed()

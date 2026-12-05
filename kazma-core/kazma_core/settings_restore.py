@@ -276,6 +276,8 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "lists (the running server never writes kazma.yaml)"),
     KeyRule("memory.", SETTING, "memory settings"),
     KeyRule("models.", SETTING, "model profiles and per-task defaults"),
+    KeyRule("models.prices", SETTING, "the owner's model prices before 2026-12-05: a restore moves them "
+            "into models.details (kazma_core.model_details.fold_retired_prices), never back here"),
     KeyRule("notifications.", SETTING, "which messages go where"),
     KeyRule("providers.", SETTING, "LLM providers (merged by name; their keys follow the key rule)"),
     KeyRule("proxy.", SETTING, "the scraping proxy (its password follows the key rule)"),
@@ -790,7 +792,7 @@ class _Planner:
             plan.kept_retired.append(key)
             return
         kept_before = len(plan.kept_keys)
-        merged = self._merge(key, value, current)
+        merged = self._merge(key, value, _price_whole(base, value, current))
         if merged is _MISSING:
             return
         try:
@@ -840,11 +842,58 @@ def _plan_restore(
     planner = _Planner(effective, categories, vault_has or _vault_has, wanted)
     planner.plan.meta = dict(doc.meta)
     source = doc.rows.items() if doc.rows is not None else _flatten(doc.nested or {}, set(rows))
-    for key, value in source:
+    for key, value in _fold_retired_prices(dict(source), planner.plan):
         if isinstance(value, dict) and not value:
             continue
         planner.decide(key, value)
     return planner.plan
+
+
+def _price_whole(base: str, backup: Any, current: Any) -> Any:
+    """*current* (``models.details`` held now) without the price of each
+    model whose entry in *backup* has one: a price is one fact (input,
+    output, cached input), and the field-by-field merge of mappings put a
+    backup's input and output beside the install's cached price (2026-12-05
+    review). Any other setting: *current* as it is."""
+    from kazma_core.model_details import OVERRIDES_KEY, PRICE_FIELDS
+
+    if base != OVERRIDES_KEY or current is _MISSING:
+        return current
+    inner, _ = _decode(backup)
+    now, as_text = _decode(current)
+    if not isinstance(inner, dict) or not isinstance(now, dict):
+        return current
+    out = dict(now)
+    for name, entry in inner.items():
+        held = out.get(name)
+        if isinstance(entry, dict) and isinstance(held, dict) and any(
+                entry.get(f) not in (None, "") for f in PRICE_FIELDS):
+            out[name] = {f: v for f, v in held.items() if f not in PRICE_FIELDS}
+    return json.dumps(out, ensure_ascii=False) if as_text else out
+
+
+def _fold_retired_prices(source: dict[str, Any], plan: RestorePlan) -> Iterator[tuple[str, Any]]:
+    """The backup's settings, with the owner's prices of a backup made
+    before 2026-12-05 (their own setting, ``models.prices``) moved into the
+    models' details (``models.details``), where a price is read since: the
+    restore brings them back where Model details shows them and a call is
+    priced by them, and never writes the retired key. A price the backup's
+    details hold another price for keeps that one; an entry that is not a
+    price is listed as refused."""
+    from kazma_core.model_details import OVERRIDES_KEY, RETIRED_PRICES_KEY, fold_retired_prices
+
+    if RETIRED_PRICES_KEY not in source:
+        return iter(source.items())
+    prices = _decode(source.pop(RETIRED_PRICES_KEY))[0]
+    details, as_text = _decode(source.get(OVERRIDES_KEY))
+    merged, _moved, unmoved = fold_retired_prices(details, prices)
+    if unmoved:
+        plan.refused[RETIRED_PRICES_KEY] = (
+            "these old prices were not moved into Model details (not a price, or the backup's Model "
+            "details hold another price for the model): " + ", ".join(unmoved[:20]))
+    if merged:
+        source[OVERRIDES_KEY] = json.dumps(merged, ensure_ascii=False) if as_text else merged
+    return iter(source.items())
 
 
 class PlanChanged(RuntimeError):

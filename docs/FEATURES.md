@@ -52,7 +52,7 @@ Every line below describes that setup.
 | Best model per task for multi-agent workers; image questions go to a vision-capable model | Shipped | `models/selection.py`, `vision_capability.py` |
 | When a model fails over to another, you are told (page + banner) | Shipped | `observability/model_fallback.py` |
 | The model's thinking text, shown in the web chat in its own "Thinking" block above the answer, for every model that sends it (a reasoning field, Anthropic's thinking, Bedrock's reasoning, a think block in the text); never part of the answer, memory or the chat apps, and kept with its chat | Shipped — off until switched on; chat apps show none | Settings → System → "Show the model's thinking in the chat" |
-| Token and cost per answer, each cost the model's own price or shown as unknown (you can set a model's price); a cost breaker that halts runaway spending | Shipped | chat footer, dashboard, Settings → Providers & Connectors → Models → Model prices |
+| Token and cost per answer, each cost the model's own price or shown as unknown (you can set a model's price); a cost breaker that halts runaway spending | Shipped | chat footer, dashboard, Settings → Providers & Connectors → Models → Model details |
 
 ## Safety and control
 

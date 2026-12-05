@@ -568,8 +568,8 @@ def _cmd_cost(ctx: dict[str, Any]) -> str:
     )
     if unpriced:
         text += (
-            f" — {count_noun(unpriced, 'call')} had no known price; add it in "
-            "Settings → Providers & Connectors → Model prices"
+            f" — {count_noun(unpriced, 'call')} had no known price; set it in "
+            "Settings → Providers & Connectors → Models → Model details"
         )
     return text
 

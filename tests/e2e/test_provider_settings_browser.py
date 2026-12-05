@@ -1,8 +1,10 @@
 """Settings' provider controls in a browser, reached by the sidebar
 (providers stage 1, 2026-11-08).
 
-- Model prices lists a model used with no known price; "Set its price" and
-  Save keep the price.
+- Model details shows a model used with no known price as not known, with
+  the daily-limit note; its Edit row takes the price (input, cached input,
+  output) and Save keeps it where a call is priced by it, in English and in
+  Arabic (2026-12-05: the Model prices card that kept it apart is gone).
 - Add a provider (the guided setup; its own cases are in
   test_provider_setup_browser.py): Save opens only when the test answered (a
   model server on this computer, no key), and a test that fails leaves Save
@@ -149,23 +151,69 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
 
-            # Model prices, on the Models sub-tab: the model used with no
-            # known price, priced here.
+            # Model details, on the Models sub-tab: the model used with no
+            # known price says so, and why it matters; its price is set in
+            # its Edit row. The Model prices card is gone.
             pg.locator("#hub-subtab-models").click()
-            prices = pg.locator("#model-prices")
-            prices.get_by_text("mystery-model", exact=True).wait_for(state="visible", timeout=30000)
-            prices.locator("button", has_text="Set its price").first.click()
-            row = prices.locator(".model-price-row").last
-            assert row.locator("input[type=text]").input_value() == "mystery-model"
-            row.locator("input[type=number]").nth(0).fill("0.27")
-            row.locator("input.model-price-cached").fill("0.027")
-            row.locator("input[type=number]").nth(2).fill("1.1")
-            pg.locator("#model-prices-save").click()
+            details = pg.locator("#model-details")
+            pg.locator("#model-details-search").wait_for(state="visible", timeout=30000)
+            assert pg.locator("#model-prices").count() == 0
+            pg.locator("#model-details-search").fill("mystery-model")
+            row = details.locator(".model-detail-row").filter(has_text="mystery-model").first
+            row.wait_for(state="visible", timeout=15000)
+            price = row.locator(".model-detail-price")
+            assert "Not known" in price.inner_text()
+            assert "only token limits apply" in price.locator(".model-detail-price-note").inner_text()
+            row.locator("button", has_text="Edit").click()
+            edit = details.locator(".mc-edit:visible").first
+            edit.locator("input.model-detail-price-input").fill("0.27")
+            edit.locator("input.model-detail-price-cached").fill("0.027")
+            edit.locator("input.model-detail-price-output").fill("1.1")
+            pg.locator("#model-details-save").click()
             pg.wait_for_function(
-                "fetch('/api/settings/model-prices').then(r => r.json()).then(d => d.prices.length === 1)",
+                "fetch('/api/settings/model-details').then(r => r.json()).then(d => d.models.some("
+                "m => m.model === 'mystery-model' && m.price && m.price.source === 'owner'))",
                 timeout=15000)
-            saved = httpx.get(f"{base}/api/settings/model-prices", timeout=10).json()["prices"]
-            assert saved == [{"model": "mystery-model", "input": 0.27, "output": 1.1, "cached_input": 0.027}]
+            listed = httpx.get(f"{base}/api/settings/model-details", timeout=10).json()
+            mine = next(m for m in listed["models"] if m["model"] == "mystery-model")
+            assert mine["price"] == {"input": 0.27, "output": 1.1, "cached_input": 0.027, "source": "owner"}
+            assert listed["overrides"]["pricedserver:mystery-model"] == {
+                "input_per_1m": 0.27, "output_per_1m": 1.1, "cached_input_per_1m": 0.027}
+            row.locator(".model-detail-price").filter(has_text="your price").wait_for(state="visible", timeout=10000)
+            assert not price.locator(".model-detail-price-note").is_visible()
+
+            # A price kept under the bare model name (the old Model prices
+            # card's way) is shown in the row and cleared from it; an entry
+            # stored after the page loaded (another tab, a model no row
+            # shows) is kept by the save (2026-12-05 review, M2 and L2).
+            def store_details(value: dict) -> None:
+                put = httpx.put(f"{base}/api/settings/single", json={
+                    "key": "models.details", "value": value, "category": "models"}, timeout=10)
+                assert put.status_code == 200, put.text
+
+            store_details({"pricedserver:mystery-model": {"context_window": 64000},
+                           "mystery-model": {"input_per_1m": 3, "output_per_1m": 4}})
+            pg.reload(wait_until="domcontentloaded")
+            pg.locator("#hub-subtab-models").click()
+            pg.locator("#model-details-search").fill("mystery-model")
+            row.wait_for(state="visible", timeout=15000)
+            assert "your price" in price.inner_text()
+            store_details({"pricedserver:mystery-model": {"context_window": 64000},
+                           "mystery-model": {"input_per_1m": 3, "output_per_1m": 4},
+                           "unseen-model": {"tools": True}})
+            row.locator("button", has_text="Edit").click()
+            edit = details.locator(".mc-edit:visible").first
+            assert "every provider" in edit.inner_text()
+            for cls in ("input", "cached", "output"):
+                edit.locator(f"input.model-detail-price-{cls}").fill("")
+            pg.locator("#model-details-save").click()
+            pg.wait_for_function(
+                "fetch('/api/settings/model-details').then(r => r.json()).then(d => d.models.some("
+                "m => m.model === 'mystery-model' && !m.price))",
+                timeout=15000)
+            assert httpx.get(f"{base}/api/settings/model-details", timeout=10).json()["overrides"] == {
+                "pricedserver:mystery-model": {"context_window": 64000}, "unseen-model": {"tools": True}}
+            price.locator(".model-detail-price-note").wait_for(state="visible", timeout=10000)
 
             # The dialog: Save opens only when the test answered.
             pg.locator("#hub-subtab-providers").click()
@@ -197,15 +245,32 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             pg.locator("#setup-save-anyway").wait_for(state="visible", timeout=30000)
             assert pg.locator("#setup-next").is_disabled()
 
-            # Arabic: the card reads right to left.
+            # Arabic: the card reads right to left, and a price is edited in
+            # the same row, its amounts left to right.
             ctx = browser.new_context(viewport={"width": 1280, "height": 900})
             ctx.add_cookies([{"name": "kazma-lang", "value": "ar", "domain": host, "path": "/"}])
             ar = ctx.new_page()
             ar.on("pageerror", lambda exc: errors.append(str(exc)))
             ar.goto(base + "/settings?tab=models", wait_until="domcontentloaded")
-            ar.locator("#model-prices h3").wait_for(state="visible", timeout=30000)
+            ar.locator("#model-details h4").first.wait_for(state="visible", timeout=30000)
             assert ar.evaluate("document.documentElement.dir") == "rtl"
-            assert ar.locator("#model-prices h3").inner_text() == "أسعار النماذج"
+            assert ar.locator("#model-details h4").first.inner_text() == "تفاصيل النماذج"
+            ar.locator("#model-details-search").fill("mystery-model")
+            ar_row = ar.locator("#model-details .model-detail-row").filter(has_text="mystery-model").first
+            ar_row.wait_for(state="visible", timeout=15000)
+            assert "غير معروف" in ar_row.locator(".model-detail-price").inner_text()
+            ar_row.locator("button", has_text="تعديل").click()
+            ar_edit = ar.locator("#model-details .mc-edit:visible").first
+            assert "الإخراج" in ar_edit.inner_text() and "السعر بالدولار" in ar_edit.inner_text()
+            out = ar_edit.locator("input.model-detail-price-output")
+            assert out.input_value() == "" and out.get_attribute("dir") == "ltr"
+            ar_edit.locator("input.model-detail-price-input").fill("0.5")
+            out.fill("1.2")
+            ar.locator("#model-details-save").click()
+            ar.wait_for_function(
+                "fetch('/api/settings/model-details').then(r => r.json()).then(d => d.models.some("
+                "m => m.model === 'mystery-model' && m.price && m.price.output === 1.2))",
+                timeout=15000)
         finally:
             browser.close()
     assert errors == [], errors

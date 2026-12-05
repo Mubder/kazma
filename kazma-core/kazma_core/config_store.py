@@ -715,6 +715,18 @@ _HITL_NESTED_TO_FLAT: dict[str, str] = {
 #: tool_timeout_seconds``; the tool worker reads ``agent.tool_timeout_seconds``).
 #: At boot a stored old value is copied once, unless the new key holds one,
 #: and the old row is deleted.
+def _json_text_mapping(value: Any) -> Any:
+    """*value* as stored: a mapping kept as JSON text (a value written twice
+    encoded) read back, anything else as it is. Raises ValueError for text
+    that starts like a mapping and is not one."""
+    if isinstance(value, str) and value.strip()[:1] == "{":
+        decoded = json.loads(value)
+        if not isinstance(decoded, dict):
+            raise ValueError("not a mapping")
+        return decoded
+    return value
+
+
 _MOVED_KEYS: dict[str, str] = {
     "agent.nonstop.watchdog.tool_timeout_seconds": "agent.tool_timeout_seconds",
     # One voice setting (providers stage 2): kazma.yaml's ``gateway.voice``
@@ -3218,6 +3230,7 @@ class ConfigStore(_ChangeNotices):
             seeded = self.batch_set(new_items)
         self.scrub_nested_hitl_fossils()
         self.move_renamed_keys()
+        self.fold_retired_model_prices()
         return seeded
 
     def move_renamed_keys(self) -> list[str]:
@@ -3235,6 +3248,82 @@ class ConfigStore(_ChangeNotices):
                 logger.info("[ConfigStore] %s moved to %s (the key that is read)", old, new)
             self.delete(old)
         return moved
+
+    def fold_retired_model_prices(self) -> list[str]:
+        """Move the owner's prices from their retired setting
+        (``models.prices``) into the models' details (``models.details``),
+        where Model details shows them and a call is priced by them
+        (2026-12-05: the two cards disagreed), then delete the old row.
+        Idempotent: the row is gone after the first boot, and a price
+        already moved is the same. A price Model details already holds
+        another price for keeps that one, and an entry that is not a price
+        (nothing priced a call by it) stays out: each is said in a WARNING.
+        Returns the model names moved."""
+        from kazma_core.model_details import (
+            OVERRIDES_KEY,
+            RETIRED_PRICES_KEY,
+            fold_retired_prices,
+            parse_overrides,
+        )
+
+        from kazma_core.settings_validation import MAX_OWNER_PRICES
+
+        raw = self._db_get_raw(RETIRED_PRICES_KEY)
+        if raw is _MISSING:
+            return []
+        try:
+            prices = _json_text_mapping(raw)
+        except ValueError:
+            # A value that is not a mapping must not stop the start: the row
+            # stays, untouched, and says so at each start.
+            logger.warning("[ConfigStore] the retired models.prices is not readable; kept as it is, "
+                           "nothing moved (set the prices in Model details)")
+            return []
+        result: dict[str, list[str]] = {"moved": [], "unmoved": []}
+
+        def fold(current: Any) -> dict[str, Any]:
+            try:
+                held = _json_text_mapping(current)
+            except ValueError:
+                held = current  # not a mapping: fold_retired_prices starts from none
+            merged, result["moved"], result["unmoved"] = fold_retired_prices(held, prices)
+            return merged
+
+        self.atomic_update(OVERRIDES_KEY, fold, category="models")
+        try:
+            after = _json_text_mapping(self._db_get_raw(OVERRIDES_KEY))
+        except ValueError:
+            after = None
+        landed = parse_overrides(after)
+        missing = [name for name in result["moved"] if "input_per_1m" not in (landed.get(name) or {})]
+        if missing:
+            # A write refused (a read-only start) leaves the old row: the
+            # next boot tries again, and nothing is lost.
+            logger.warning(
+                "[ConfigStore] the retired models.prices is kept: %d price(s) did not reach "
+                "models.details (%s); the next start tries again",
+                len(missing), ", ".join(missing[:20]),
+            )
+            return []
+        if result["unmoved"]:
+            logger.warning(
+                "[ConfigStore] %d model price(s) in the retired models.prices were not moved into "
+                "Model details (not a price, or Model details holds another price for the model): %s",
+                len(result["unmoved"]), ", ".join(result["unmoved"][:20]),
+            )
+        if len(landed) > MAX_OWNER_PRICES:
+            # Nothing is dropped to fit: a Model details save may still change
+            # what is there, and refuses only adding a model (the route).
+            logger.warning(
+                "[ConfigStore] Model details now holds %d models, more than the %d a save may add to: "
+                "the old prices were all kept", len(landed), MAX_OWNER_PRICES,
+            )
+        self.delete(RETIRED_PRICES_KEY)
+        logger.info(
+            "[ConfigStore] %d model price(s) moved from models.prices into Model details (models.details)",
+            len(result["moved"]),
+        )
+        return result["moved"]
 
     def apply_retired_defaults(self, shipped: dict[str, Any]) -> list[str]:
         """Replace a stored copy of a retired shipped default with today's

@@ -281,6 +281,69 @@ Owner steps on the live PC after the deploy (elevated terminal):
 folder, downloads the signatures and checks them, and runs
 `KazmaFreshclam` once), then `kazma setup system --check` (ClamAV "ok" once
 that run has finished with 0).
+## A model's price is one of its details: the Model prices card is gone (2026-12-05)
+
+The owner set DeepSeek's price in Settings → Models → **Model prices**
+(`models.prices`), and **Model details** still showed no price for the
+model: the call was priced by one setting and the page read another, so the
+two cards disagreed. A Space's daily dollar limit counts only priced calls,
+so the price has to be right and visible.
+
+- **One place.** A model's price per million tokens (input and output
+  together, cached input if you like, each 0 to $1,000) is now part of its
+  details entry (`models.details`: `input_per_1m`, `output_per_1m`,
+  `cached_input_per_1m`), edited in Model details' **Edit** row beside its
+  context window, output limit, images and tools. One reading of what the
+  owner set (`model_details.owner_details`: `provider:model`, its gaps from
+  the bare model name, a price taken whole) serves the page, `details_for`
+  and `model_prices.price_for`, whose order is unchanged: yours, free on
+  your network, the provider's list, Kazma's dated catalog, else unknown; a
+  provider-reported cost still wins per call. A price is one fact: a cached
+  price is never taken from another source beside yours (`ModelDetails.fill`).
+- **The view says where a price came from**: "your price", "the provider's
+  list", "Kazma's catalog, as of 2026-11", free on your network, or **Not
+  known** with the note that daily dollar limits can't count the model's
+  cost, so only token limits apply. The route's `price` is `price_for`'s own
+  answer. English and Arabic.
+- **Nothing the owner saved is lost.** The first start folds `models.prices`
+  into `models.details` and deletes the old row
+  (`ConfigStore.fold_retired_model_prices`; idempotent; a price Model
+  details already holds another price for, or an entry that is not a price,
+  is said in a WARNING; a write that did not land keeps the old row for the
+  next start). Restoring an older settings backup folds its `models.prices`
+  into the backup's `models.details` and never writes the retired key; a
+  write to `models.prices` is refused, naming Model details. A save of
+  Model details sends every stored entry back with only the changed rows
+  replaced: an entry for a model no provider serves now stays (the old save
+  dropped every entry no row showed).
+- **Removed**: the Model prices card, `GET /api/settings/model-prices`, its
+  JS and its words, and `llm_ledger.unpriced_models`. A write to
+  `models.details` now rebuilds the cached clients (it held the output limit
+  already, and now the price). `/cost`, the chat's cost badge and the daily
+  limit's log line point to Model details.
+- **Review round.** A save sends only the changed rows' changed fields to
+  `PUT /api/settings/model-details`, merged server-side inside one
+  `atomic_update` (`model_details.apply_row_changes`): a second tab or a
+  restore since the page loaded is no longer undone, and two rows sharing a
+  bare-name entry edited in one save no longer overwrite each other. What a
+  row shows is what its save changes: an inherited bare-name price moves
+  under `provider:model` (other rows keep their copy) and can be cleared. A
+  restore keeps a price whole (a backup's input and output no longer land
+  beside the install's cached price); merging provider rows merges their
+  details field by field, a price whole (a merged row's price was lost when
+  the kept row had only a context window). The page prices with the address
+  the client is built with. An unreadable old `models.prices` no longer stops
+  the start (kept, WARNING); a fold past 500 models keeps every price, and a
+  save still changes what is there (only adding a model past 500 is
+  refused). A gate holds `models.prices` to the fold, the restore and the
+  check (`tests/test_retired_prices_key_gate.py`).
+- Tests: `tests/test_model_details_prices.py` (a price saved in Model details
+  prices the next call as the ledger records it and shows as yours;
+  removing it falls back to the catalog or to unknown; the fold runs once and
+  twice harmlessly, and says what it cannot move; an old backup, rows and
+  nested, restores the price; the control: without the fold the restore
+  refuses the old key and the price is lost), and the browser case edits a
+  price in the row in English and in Arabic.
 
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 

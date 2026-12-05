@@ -54,8 +54,6 @@ DECLARED: dict[str, str] = {
         "a grid of six cards that wraps into rows, not two columns",
     "x_studio.html: div.two-col-grid":
         "the Studio tab's three cards wrap into rows (drafts, queue, published), not two columns",
-    "settings.html: div.mc-pair":
-        "two panels inside the Models area's flow (prices and details), under the provider columns",
 }
 
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}

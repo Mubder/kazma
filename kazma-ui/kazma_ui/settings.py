@@ -47,6 +47,7 @@ from kazma_ui.models import (
     MCPServerToggleRequest,
     ModelCompareRequest,
     ModelDefaultUpdate,
+    ModelDetailsChanges,
     ModelTestRequest,
     PasswordChange,
     SettingsUpdate,
@@ -482,58 +483,6 @@ class SettingsRouterBuilder:
                 "daily_max": MAX_DAILY_COST_LIMIT_USD,
             }
 
-        @router.get("/api/settings/model-prices")
-        def api_get_model_prices() -> dict[str, Any]:
-            """The owner's model prices, and the models called in the last 30
-            days with no known price (kazma_core.model_prices): what the
-            Model prices card lists. Saved through ``PUT /api/settings/single``
-            (``models.prices``, validated there). ``unpriced`` is None when the
-            call ledger cannot be read."""
-            from kazma_core.model_prices import MAX_PRICE_PER_1M, OWNER_PRICES_KEY, parse_owner_prices
-            from kazma_core.observability.llm_ledger import unpriced_models
-
-            prices = parse_owner_prices(config_store.get(OWNER_PRICES_KEY))
-            unpriced = unpriced_models(30)
-            return {
-                "key": OWNER_PRICES_KEY,
-                "prices": [
-                    {"model": name, "input": p.input_per_1m, "output": p.output_per_1m,
-                     "cached_input": p.cached_input_per_1m}
-                    for name, p in sorted(prices.items())
-                ],
-                "unpriced": None if unpriced is None else _still_to_price(unpriced, prices),
-                "max": MAX_PRICE_PER_1M,
-            }
-
-        def _still_to_price(unpriced: list[dict[str, Any]], prices: dict[str, Any]) -> list[dict[str, Any]]:
-            """The unpriced calls' models that a working provider still offers
-            and that still have no price: one priced since (yours, or the
-            provider's own list) or served by no provider now -- the
-            2026-11-01 audit's ``fault-*`` drill models on live -- has nothing
-            to set (2026-11-08)."""
-            from kazma_core.model_details import details_for
-            from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options
-
-            registry = get_model_registry()
-            offered: dict[str, list[dict[str, Any]]] = {}
-            for o in model_options(registry, details=False)["options"]:
-                offered.setdefault(str(o["model"]).lower(), []).append(o)
-            priced = {str(k).lower() for k in prices}
-            kept = []
-            for u in unpriced:
-                model = str(u.get("model") or "")
-                serving = offered.get(model.lower()) or []
-                if not serving or model.lower() in priced or any(o["ref"].lower() in priced for o in serving):
-                    continue
-                if any(o["local"] or details_for(
-                        o["provider"], o["model"],
-                        preset=str((registry.get_provider(o["provider"]) or {}).get("preset") or ""),
-                        store=config_store).input_per_1m is not None for o in serving):
-                    continue
-                kept.append(u)
-            return kept
-
         @router.get("/api/settings/model-details")
         def api_get_model_details() -> dict[str, Any]:
             """Every chat model a person can choose, with what is known about
@@ -541,8 +490,27 @@ class SettingsRouterBuilder:
             provider's own list, Kazma's catalog (kazma_core.model_details,
             providers stage 3): what the Model details card lists. Your
             overrides are saved through ``PUT /api/settings/single``
-            (``models.details``, validated there)."""
-            from kazma_core.model_details import CATALOG_AS_OF, OVERRIDES_KEY, details_for, parse_overrides
+            (``models.details``, validated there), the whole stored value:
+            ``overrides`` is every stored entry, the ones no row shows too.
+
+            ``price`` is the price a call is charged at
+            (kazma_core.model_prices.price_for: yours, free on your network,
+            the provider's list, Kazma's catalog), or None: not known, so a
+            daily dollar limit cannot count this model's calls. The Model
+            prices card, which kept your price apart, is gone (2026-12-05:
+            the two cards disagreed). ``override`` is what you set for the
+            row (kazma_core.model_details.owner_details), and ``inherited``
+            the fields of it kept under the bare model name. A save goes
+            through ``PUT /api/settings/model-details``."""
+            from kazma_core.model_details import (
+                CATALOG_AS_OF,
+                OVERRIDES_KEY,
+                PRICE_FIELDS,
+                details_for,
+                owner_details,
+                parse_overrides,
+            )
+            from kazma_core.model_prices import MAX_PRICE_PER_1M, price_for
             from kazma_core.model_registry import get_model_registry
             from kazma_core.models.options import model_options
 
@@ -557,16 +525,77 @@ class SettingsRouterBuilder:
                 row = registry.get_provider(o["provider"]) or {}
                 known = details_for(o["provider"], o["model"], preset=str(row.get("preset") or ""),
                                     store=config_store)
+                # The address the client is built with (the registry's own
+                # resolution), never the row's stored one: they differ for a
+                # row the registry resolves (2026-12-05 review).
+                try:
+                    base_url = registry.resolve_provider_credentials(o["provider"])[0]
+                except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+                    base_url = str(row.get("base_url") or "")
+                price = price_for(o["provider"], str(base_url or ""), o["model"],
+                                  store=config_store, details=known)
+                ref, bare = o["ref"].lower(), str(o["model"]).lower()
+                own = overrides.get(ref) or {}
                 rows.append({
                     "ref": o["ref"], "provider": o["provider"], "provider_label": o["provider_label"], "model": o["model"],
                     "local": o["local"], "served": o.get("served", True), **known.as_dict(),
-                    "override": overrides.get(o["ref"].lower()) or overrides.get(o["model"].lower()) or {},
+                    "price": None if price is None else {
+                        "input": price.input_per_1m, "output": price.output_per_1m,
+                        "cached_input": price.cached_input_per_1m, "source": price.source},
+                    "override": owner_details(o["provider"], o["model"], overrides=overrides),
+                    # What the row shows of your values under the bare model
+                    # name (they apply at every provider): a save moves them
+                    # under this row's provider:model.
+                    "inherited": sorted(f for f in (overrides.get(bare) or {}) if f not in own
+                                        and (f not in PRICE_FIELDS or "input_per_1m" not in own)
+                                        ) if bare != ref else [],
                     # Calls in the last 30 days: the card lists these first,
                     # with the default and the models you changed.
                     "used": int(used.get(o["model"]) or 0),
                 })
-            return {"key": OVERRIDES_KEY, "models": rows, "catalog_as_of": CATALOG_AS_OF,
-                    "default": listed["default"]}
+            return {"key": OVERRIDES_KEY, "models": rows, "overrides": overrides, "catalog_as_of": CATALOG_AS_OF,
+                    "price_max": MAX_PRICE_PER_1M, "default": listed["default"]}
+
+        @router.put("/api/settings/model-details")
+        def api_put_model_details(req: ModelDetailsChanges) -> dict[str, Any]:
+            """Save the Model details rows the owner changed: ``{"changes":
+            [{"provider", "model", "values": {field: value, or null to
+            clear}}]}`` -- only the fields changed, merged into what is
+            stored now inside one ``atomic_update``
+            (kazma_core.model_details.apply_row_changes), so a field the
+            page did not change is never written back from it (another tab,
+            a restore since the page loaded). What a row shows is what its
+            save changes: the fields it inherited from the bare model name
+            move under ``provider:model``, each other row that inherited
+            them keeping them as its own. The result is checked like any
+            save of ``models.details``; more than ``MAX_OWNER_PRICES``
+            models is refused only when the save adds one (a fold of the old
+            prices may have passed it, and a save must still change what is
+            there)."""
+            from kazma_core.model_details import OVERRIDES_KEY, apply_row_changes
+            from kazma_core.model_registry import get_model_registry
+            from kazma_core.models.options import model_options
+            from kazma_core.settings_validation import MAX_OWNER_PRICES, model_details_entries
+
+            refused = install_writer_refusal(OVERRIDES_KEY)
+            if refused:
+                raise HTTPException(status_code=400, detail=refused)
+            changes = [c.model_dump() for c in req.changes]
+            rows = [(str(o["provider"]), str(o["model"]))
+                    for o in model_options(get_model_registry(), details=False)["options"]]
+
+            def update(current: Any) -> dict[str, Any]:
+                before = model_details_entries(current or {})
+                after = model_details_entries(apply_row_changes(before, changes, rows))
+                if len(after) > MAX_OWNER_PRICES and len(after) > len(before):
+                    raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
+                return after
+
+            try:
+                config_store.atomic_update(OVERRIDES_KEY, update, category="models")
+            except SettingRejected as exc:
+                raise HTTPException(status_code=400, detail=validation_error(exc)) from None
+            return {"status": "ok"}
 
         # The outside watch (Kazma Watch) moved to Settings -> Alerts, which
         # reads it through GET /api/settings/alerts (settings_alerts.py, the

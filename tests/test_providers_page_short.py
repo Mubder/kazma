@@ -9,8 +9,10 @@ working provider (OpenRouter's 425 among them), the provider list showed all
 - Model details marks the models called in the last 30 days (``used``): the
   page lists those, the default and the ones you changed, and searches the
   rest. Default model, details and prices are their own Models sub-tab.
-- Model prices offers only a model a working provider still serves with no
-  price known.
+- Model prices offered only a model a working provider still serves with no
+  price known. Since 2026-12-05 that card is gone: Model details lists the
+  models a person can choose, each with the price a call is charged at or
+  none (the price is edited there).
 - Each provider says whether chat could call it now (``callable``): the page
   folds away the ones that are off and cannot be.
 
@@ -67,21 +69,21 @@ def _call(model: str, *, provider: str = "deepseek", priced: bool = False) -> No
     record_llm_call(provider=provider, model=model, prompt_tokens=10, completion_tokens=2, priced=priced)
 
 
-def test_prices_offer_only_what_a_working_provider_serves_unpriced(page):
-    from kazma_core.observability.llm_ledger import unpriced_models
-
+def test_details_say_which_chosen_models_have_no_price(page):
+    """The Model prices card listed the unpriced models a provider serves;
+    Model details now says it for every model a person can choose, and the
+    model no provider serves is not listed at all."""
     client, store, tag = page
     for model in (f"chat-{tag}", f"priced-{tag}", f"fault-503-{tag}"):
         _call(model, provider="LLMProvider")
-    store.set("models.prices", {f"priced-{tag}": {"input": 0.27, "output": 1.1}}, category="models")
+    store.set("models.details", {f"priced-{tag}": {"input_per_1m": 0.27, "output_per_1m": 1.1}}, category="models")
 
-    offered = {u["model"] for u in client.get("/api/settings/model-prices").json()["unpriced"]}
-    assert f"chat-{tag}" in offered
-    assert f"fault-503-{tag}" not in offered, "a model no provider serves was offered to price"
-    assert f"priced-{tag}" not in offered, "a model with a price was offered to price again"
-    # Control: the ledger's own list, which the card showed as it was.
-    raw = {u["model"] for u in unpriced_models(30)}
-    assert {f"chat-{tag}", f"priced-{tag}", f"fault-503-{tag}"} <= raw
+    rows = {r["model"]: r for r in client.get("/api/settings/model-details").json()["models"]}
+    assert rows[f"chat-{tag}"]["price"] is None
+    assert rows[f"priced-{tag}"]["price"]["source"] == "owner"
+    assert f"fault-503-{tag}" not in rows, "a model no provider serves was listed"
+    # The card's own route is gone with it.
+    assert client.get("/api/settings/model-prices").status_code == 404
 
 
 def test_details_say_which_models_were_used(page):
@@ -119,5 +121,7 @@ def test_the_page_lists_the_short_list_and_folds_what_cannot_be_called():
     assert 'x-for="m in modelDetails" :key="m.ref"' not in html
     # The model cards are the Models sub-tab, apart from the providers.
     models = html.index("hubSubtab !== 'models'")
-    assert html.index('id="model-details"') > models and html.index('id="model-prices"') > models
+    assert html.index('id="model-details"') > models
+    # One card for a model's facts, its price among them (2026-12-05).
+    assert 'id="model-prices"' not in html and "x-model=\"m.override.input_per_1m\"" in html
     assert html.index('id="provider-add"') < models

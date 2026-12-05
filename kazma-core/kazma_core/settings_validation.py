@@ -125,14 +125,27 @@ MAX_OWNER_PRICES = 500
 
 
 def _model_details(value: Any) -> dict[str, dict[str, Any]]:
-    """``models.details``: the owner's details for a model
+    """``models.details``, whole: at most :data:`MAX_OWNER_PRICES` models,
+    each entry valid (:func:`model_details_entries`)."""
+    entries = model_details_entries(value)
+    if len(entries) > MAX_OWNER_PRICES:
+        raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
+    return entries
+
+
+def model_details_entries(value: Any) -> dict[str, dict[str, Any]]:
+    """``models.details``' entries, each checked: the owner's details for a model
     (kazma_core.model_details, providers stage 3): a context window and an
     output limit in tokens (1,024 to 100 million), whether it sees images,
-    whether it uses tools. Refused whole, never saved with an entry
-    dropped."""
+    whether it uses tools, and its price per million tokens -- input and
+    output together, each from 0 to ``MAX_PRICE_PER_1M`` US dollars, and a
+    cached-input price if you like (2026-12-05: the price's own setting,
+    ``models.prices``, is retired into this one). Refused whole, never saved
+    with an entry dropped."""
     import json
 
-    from kazma_core.model_details import parse_overrides
+    from kazma_core.model_details import PRICE_FIELDS, parse_overrides
+    from kazma_core.model_prices import MAX_PRICE_PER_1M
 
     if isinstance(value, str):
         try:
@@ -141,7 +154,7 @@ def _model_details(value: Any) -> dict[str, dict[str, Any]]:
             raise SettingRejected("Model details must be a list of models and what is known about each.") from exc
     if not isinstance(value, dict):
         raise SettingRejected("Model details must be a list of models and what is known about each.")
-    if len(value) > MAX_OWNER_PRICES:
+    if len(value) > 4 * MAX_OWNER_PRICES:
         raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
     parsed = parse_overrides(value)
     out: dict[str, dict[str, Any]] = {}
@@ -149,50 +162,32 @@ def _model_details(value: Any) -> dict[str, dict[str, Any]]:
         key = str(name or "").strip().lower()
         given = {k for k, v in (entry or {}).items() if v not in (None, "")} if isinstance(entry, dict) else {None}
         kept = set((parsed.get(key) or {}).keys())
-        unknown = given - {"context_window", "max_output", "vision", "tools"}
+        unknown = given - {"context_window", "max_output", "vision", "tools", *PRICE_FIELDS}
         too_small = any(
             isinstance((entry or {}).get(f), (int, float)) and not isinstance((entry or {}).get(f), bool)
             and 0 < float(entry[f]) < 1024 for f in ("context_window", "max_output"))
         if not key or len(key) > 200 or unknown or given != kept or too_small:
             raise SettingRejected(
                 "Each model needs a name and only these, each valid: a context window and an output limit "
-                f"(1,024 to 100,000,000 tokens), vision and tools (true or false) ({str(name)[:80]!r} has not)."
+                "(1,024 to 100,000,000 tokens), vision and tools (true or false), and a price: input and "
+                f"output together (and, if you like, cached input), each from 0 to {int(MAX_PRICE_PER_1M)} "
+                f"US dollars per million tokens ({str(name)[:80]!r} has not)."
             )
-        out[key] = parsed[key]
+        if key in parsed:
+            out[key] = parsed[key]
     return out
 
 
-def _model_prices(value: Any) -> dict[str, dict[str, float]]:
-    """``models.prices``: the owner's price per million tokens for a model
-    (kazma_core.model_prices). Every entry must be a model name and two
-    amounts in range: refused whole, never saved with an entry dropped."""
-    import json
-
-    from kazma_core.model_prices import MAX_PRICE_PER_1M, parse_owner_prices
-
-    if isinstance(value, str):
-        try:
-            value = json.loads(value) if value.strip() else {}
-        except ValueError as exc:
-            raise SettingRejected("Model prices must be a list of models and their prices.") from exc
-    if not isinstance(value, dict):
-        raise SettingRejected("Model prices must be a list of models and their prices.")
-    if len(value) > MAX_OWNER_PRICES:
-        raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can be priced.")
-    parsed = parse_owner_prices(value)
-    out: dict[str, dict[str, float]] = {}
-    for name in value:
-        key = str(name or "").strip().lower()
-        if not key or len(key) > 200 or key not in parsed:
-            raise SettingRejected(
-                f"Each model needs a name and two prices (and, if you like, a cached-input price) from 0 to "
-                f"{int(MAX_PRICE_PER_1M)} US dollars per million tokens ({str(name)[:80]!r} has not)."
-            )
-        price = parsed[key]
-        out[key] = {"input": price.input_per_1m, "output": price.output_per_1m}
-        if price.cached_input_per_1m is not None:
-            out[key]["cached_input"] = price.cached_input_per_1m
-    return out
+def _retired_model_prices(value: Any) -> Any:
+    """``models.prices``: retired on 2026-12-05. A model's price is set in
+    Model details (``models.details``), beside the rest of what is known
+    about it; the two cards disagreed. Boot and a restore move an old value
+    in (kazma_core.model_details.fold_retired_prices); a write is refused,
+    never stored where nothing reads it."""
+    raise SettingRejected(
+        "A model's price is set in Model details now (Settings -> Providers & Connectors -> Models), "
+        "with the rest of what is known about the model."
+    )
 
 
 def _lifecycle_events(value: Any) -> Any:
@@ -592,7 +587,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.memory.config import TENANT_MODE_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
-    from kazma_core.model_prices import OWNER_PRICES_KEY
+    from kazma_core.model_details import RETIRED_PRICES_KEY
     from kazma_core.observability.ops_alerts import (
         ALERTS_BOT_CHAT_KEY,
         ALERTS_BOT_KEY,
@@ -641,7 +636,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         RUNBOOKS_KEY: (validate_runbooks, None),
         "agent.language": (_agent_language, "agent"),
         "agent.max_iterations": (_max_iterations, "agent"),
-        OWNER_PRICES_KEY: (_model_prices, "models"),
+        RETIRED_PRICES_KEY: (_retired_model_prices, "models"),
         MODEL_DETAILS_KEY: (_model_details, "models"),
         OFFSITE_KEEP_KEY: (_offsite_keep, "backups"),
         # The backup folder on this computer (backup.folder_copy).

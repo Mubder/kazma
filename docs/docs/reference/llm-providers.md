@@ -194,11 +194,15 @@ what you typed.
 A call's cost is the model's own price, or it is shown as **unknown**:
 
 1. your price for the model (**Settings → Providers & Connectors → Models →
-   Model prices**, in US dollars per million tokens: input, output and, if you
-   like, cached input -- the tokens the provider served from its cache, which
-   cost a tenth of the input price when you set none). That card also lists the
-   models used in the last 30 days that a working provider serves with no
-   known price;
+   Model details**, the model's **Edit**, in US dollars per million tokens:
+   input and output together and, if you like, cached input -- the tokens the
+   provider served from its cache, which cost a tenth of the input price when
+   you set none). Model details shows every model's price and where it came
+   from, and says **Not known** for a model with none: a daily dollar limit
+   cannot count that model's calls, so only token limits apply to them. (Until
+   December 2026 prices had a card of their own, Model prices; the first start
+   after the update moves your prices into Model details, and restoring an
+   older settings backup puts its prices there too.);
 2. free, for a server on this computer or your network;
 3. the price table of the Anthropic and Bedrock clients, for the models they
    name (a dated id such as `claude-sonnet-4-20250514` matches
@@ -291,7 +295,8 @@ are in [Use your Google Cloud credits (Agent Platform)](../guide/google-cloud-cr
 ## Model details
 
 Settings → Providers & Connectors → **Models** holds what you set by hand:
-the default model, Model details, Model prices and saved profiles.
+the default model, Model details (each model's price among them) and saved
+profiles.
 The tab opens with four counts (models, used in the last 30 days, with your
 values, with no known price) and the default model with what is known about
 it. **Model details** is one table: each model's context window, output
@@ -303,7 +308,10 @@ sorts by it. **Edit** opens a row's own values, saved together. The facts
 come from:
 
 1. **your value** (Edit, on the model's row): its context window, output
-   limit, whether it sees images, whether it uses tools;
+   limit, whether it sees images, whether it uses tools, and its price per
+   million tokens (input and output, and cached input if you like). The price
+   a row shows is the one a call is charged at: yours, free on your network,
+   the provider's list, or Kazma's catalog with its date -- or not known;
 2. **the provider's own model list**: OpenRouter states each model's
    context length, output limit, input kinds, tool support and price; Groq,
    Mistral, vLLM and Gemini state context windows and limits;

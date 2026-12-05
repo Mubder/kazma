@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from kazma_core.llm_provider import LLMConfig, LLMProvider, cost_from_usage
-from kazma_core.settings_validation import SettingRejected, _model_prices
+from kazma_core.settings_validation import SettingRejected, _model_details
 from kazma_core.token_usage import cache_write_tokens, token_counts
 
 M = 1_000_000
@@ -79,8 +79,9 @@ def test_the_owners_cached_price_reaches_the_call(tmp_path):
 
     store = ConfigStore(db_path=str(tmp_path / "s.db"))
     try:
-        store.set("models.prices", _model_prices(
-            {"deepseek-chat": {"input": 0.28, "output": 0.42, "cached_input": 0.028}}), category="models")
+        store.set("models.details", _model_details(
+            {"deepseek-chat": {"input_per_1m": 0.28, "output_per_1m": 0.42, "cached_input_per_1m": 0.028}}),
+            category="models")
         registry = ModelRegistry(store)
         registry.upsert_provider({"name": "deepseek", "base_url": "https://api.deepseek.com/v1",
                                   "api_key": "demo-key", "models": ["deepseek-chat"], "enabled": True})
@@ -93,12 +94,13 @@ def test_the_owners_cached_price_reaches_the_call(tmp_path):
 
 
 def test_a_cached_price_out_of_range_is_refused_and_an_empty_one_is_none():
-    saved = _model_prices({"m": {"input": 1, "output": 2, "cached_input": ""}})
-    assert saved == {"m": {"input": 1.0, "output": 2.0}}
-    assert _model_prices({"m": {"input": 1, "output": 2, "cached_input": 0}})["m"]["cached_input"] == 0.0
+    saved = _model_details({"m": {"input_per_1m": 1, "output_per_1m": 2, "cached_input_per_1m": ""}})
+    assert saved == {"m": {"input_per_1m": 1.0, "output_per_1m": 2.0}}
+    held = _model_details({"m": {"input_per_1m": 1, "output_per_1m": 2, "cached_input_per_1m": 0}})
+    assert held["m"]["cached_input_per_1m"] == 0.0
     for bad in (-1, 5000, "x", True):
         with pytest.raises(SettingRejected):
-            _model_prices({"m": {"input": 1, "output": 2, "cached_input": bad}})
+            _model_details({"m": {"input_per_1m": 1, "output_per_1m": 2, "cached_input_per_1m": bad}})
 
 
 def test_bedrock_bills_its_cache():

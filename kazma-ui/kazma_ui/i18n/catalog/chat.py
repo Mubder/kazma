@@ -890,8 +890,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "$ —",
     },
     "chat.cost_unknown_title": {
-        "ar": "بعض طلبات هذه المحادثة إلى النموذج ليس لها سعر معروف. أضفه في الإعدادات ← المزودون والموصلات ← النماذج ← أسعار النماذج.",
-        "en": "Some of this chat’s model calls have no known price. Add it in Settings → Providers & Connectors → Models → Model prices.",
+        "ar": "بعض طلبات هذه المحادثة إلى النموذج ليس لها سعر معروف. حدّده في الإعدادات ← المزودون والموصلات ← النماذج ← تفاصيل النماذج.",
+        "en": "Some of this chat’s model calls have no known price. Set it in Settings → Providers & Connectors → Models → Model details.",
     },
     "chat.ctx_unit": {
         "ar": "سياق",

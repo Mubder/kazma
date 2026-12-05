@@ -705,27 +705,6 @@ def usage_since(since: datetime) -> dict[str, Any] | None:
     return _usage(*row)
 
 
-def unpriced_models(days: int = 30) -> list[dict[str, Any]] | None:
-    """The models called in the last *days* with no known price, most calls
-    first: what Settings -> Providers & Connectors -> Models -> Model prices offers to
-    price. ``None`` when the ledger cannot be read. Blocking."""
-    from datetime import timedelta
-
-    since = (datetime.now(UTC) - timedelta(days=max(1, int(days)))).isoformat()
-    try:
-        with _lock:
-            conn = _get_conn()
-            rows = conn.execute(
-                "SELECT model, COUNT(*), MAX(ts) FROM llm_calls "
-                "WHERE priced = 0 AND ts >= ? AND model != '' GROUP BY model ORDER BY 2 DESC LIMIT 50",
-                (since,),
-            ).fetchall()
-    except (sqlite3.Error, OSError) as exc:
-        logger.warning("[llm-ledger] models without a price are unreadable: %s", exc)
-        return None
-    return [{"model": str(m), "calls": int(n or 0), "last": str(last or "")} for m, n, last in rows]
-
-
 def used_models(days: int = 30) -> dict[str, int] | None:
     """Every model called in the last *days*, priced or not, with its number
     of calls: the models Settings' Model details lists first (2026-11-08:
