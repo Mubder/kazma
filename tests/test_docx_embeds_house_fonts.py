@@ -138,13 +138,12 @@ def test_the_embed_strip_removes_what_it_did_on_well_formed_xml():
 
 
 def test_the_embed_strip_grows_with_its_input_and_the_old_one_did_not():
-    from tests._growth import grows_faster_than_linear
+    from tests._growth import grows_faster_than_linear, stays_linear
 
     def make(n: int) -> str:
         return "<w:embedRegular" * n + "a.a"
 
-    # Large enough that the linear pattern takes milliseconds: a few microseconds
-    # read as growth on a busy runner (see the regex tests' linear floor).
+    # Counted, never timed (tests/_growth.py): no size to wait for.
     new = _embed_pattern()
-    assert not grows_faster_than_linear(lambda s: new.sub("", s), make, 40_000)
+    assert stays_linear(lambda s: new.sub("", s), make, 500)
     assert grows_faster_than_linear(lambda s: _OLD_EMBED.sub("", s), make, 3000), "control: the old pattern"
