@@ -64,6 +64,7 @@ def _read_shared_text(path: Path) -> str:
     if spec is None or spec.loader is None:
         raise OSError(f"cannot load {source}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a module run from a path is registered first
     spec.loader.exec_module(module)
     return module.read_shared_text(path)
 
