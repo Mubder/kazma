@@ -9,6 +9,22 @@ description: Operator guide for recent Kazma features — Hands 0.11, CodeMirror
 
 > This page is published at [kazma.ai/docs/recent-features/](https://kazma.ai/docs/recent-features/) ([Arabic](https://kazma.ai/ar/docs/recent-features/)).
 
+**New in 2026-12-05 — an encrypted cloud copy.** Settings → Backup →
+**Encrypted cloud copy** copies every backup to the bucket of the S3 /
+Backblaze B2 card (Cloudflare R2 too), encrypted with Kazma's backup
+passphrase before it leaves this machine, in a `kazma-restic` folder beside
+the zips. Switched on, the database's WAL archive and its weekly base backups
+go there encrypted too, instead of unencrypted. **Test the cloud copy**
+checks the bucket and its key, **Prove a restore** restores the newest copy
+into a scratch folder and checks it, and the card says the last copy's time
+and what still leaves unencrypted. The zip's switch now says what it does:
+"Send an unencrypted copy (a zip) after each backup". Keep a copy of the
+backup passphrase off this machine and say so with the section's switch,
+switch the encrypted copy on (refused until the bucket takes a write), make
+a backup, prove a restore, then turn the zip off: nothing leaves this
+machine unencrypted (see
+[Disaster recovery](../ops/disaster-recovery.md)).
+
 **New in 2026-12-04 — your own side menu.** **Arrange menu**, at the end
 of the sidebar, lets you move a page to another group or up and down in
 its group, rename a group, and hide a page. Settings always stays. The IDE

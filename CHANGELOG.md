@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## An encrypted cloud copy, and the unencrypted one says so (2026-12-05)
+
+- Settings → Backup → **Encrypted cloud copy** («نسخة سحابية مشفرة»): every
+  backup and every Postgres dump is also copied to the bucket of the S3 /
+  Backblaze B2 card (Cloudflare R2, B2, S3, MinIO), into a restic repository
+  (`<bucket>/kazma-restic`) encrypted with Kazma's backup passphrase. It
+  uses the card's key and bucket, its secret read from the vault for each
+  copy and handed to that restic run alone (never a command line, never the
+  server's environment). The first copy makes the repository; old copies go
+  by **Keep cloud copies**. **Test the cloud copy** checks restic, the
+  passphrase, the bucket and its key, writes and removes a probe there, and
+  opens the repository; **Prove a restore** restores the newest backup from
+  the bucket into a scratch folder and checks it (weekly too, in the deep
+  drill; `restore_drill --cloud`); where there is a WAL archive it also
+  lists its copy for missing segments and reads its newest base backup back.
+  Switching it on is refused, in the page's words, until it can work: a
+  bucket and its secret, restic, the passphrase, the confirmation that a copy
+  of the passphrase is kept off this machine (a new switch in the section),
+  a bucket that takes a write, and no `kazma-restic` there that the
+  passphrase does not open. The cloud keeps its count of each kind and
+  always its newest complete backup.
+- Switched on, the database's WAL archive and its weekly base backups go to
+  that repository encrypted, never to the provider unencrypted -- not when
+  the copy fails, not while it has no bucket. Before, they went to the
+  provider unencrypted whatever the zip's switch said, and the page never
+  said so; it does now.
+- The unencrypted copy says what it is: "Send an unencrypted copy (a zip)
+  after each backup", under "Offsite Backup (Cloud Sync) — not encrypted".
+  The card lists what still leaves this machine unencrypted, and the history
+  marks a backup whose encrypted copy went "☁ encrypted", not "local only".
+  A failed encrypted copy with the zip off is "Backups are LOCAL ONLY".
+- Spaces' switch-on condition "no plain copy of the backup leaves the
+  machine" can now be met without losing the cloud copy: switch the
+  encrypted copy on, Back Up Now, Prove a restore, then turn the zip off.
+  The check's fix names those controls, in English and Arabic.
+- `python -m kazma_core.backup.restore --repo cloud` restores from it; on a
+  new machine (or with the vault unreadable), the bucket's address with its
+  key set in the shell, which the restore command then uses.
+
 ## Spaces: libraries per space, a quiet first turn, and a reminder refused at a limit says which (2026-12-04)
 
 The three findings of the many-spaces soak (S4-09), fixed before a second

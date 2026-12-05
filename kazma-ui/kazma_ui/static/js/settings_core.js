@@ -502,6 +502,16 @@
         backupFolderBrowsing: false,
         backupFolderBrowseLoaded: false,
         backupFolderBrowse: { path: '', parent: '', folders: [], drives: [], more: false, problem: '' },
+        // The encrypted cloud copy in the S3 card's bucket (backup.encrypted_cloud).
+        encryptedCloud: { enabled: false, state: 'off', keep: 7, plain: {}, wal: {}, drill: null, drill_running: false },
+        encryptedCloudLoaded: false,
+        encryptedCloudLoadFailed: false,
+        encryptedCloudEnabled: false,
+        encryptedCloudPassphraseOffsite: false,
+        encryptedCloudSaving: false,
+        encryptedCloudTesting: false,
+        encryptedCloudTest: null,
+        _encryptedCloudPollId: null,
 
         // ── Offsite Backup ──
         offsiteConfig: null,
@@ -1058,7 +1068,7 @@
                 case 'space_data': await this.loadSpaceData(); break;
                 case 'tools': await this.loadTools(); break;
                 case 'system': await this.loadDiagnostics(); await this.loadLogs(); await this.loadVaultStatus(); await this.loadLogging(); await this.loadSwarmRetention(); await this.loadCheckpointRetention(); await this.loadTurnTimeout(); await this.loadReportUrl(); await this.loadA2a(); await this.loadTurnSpending(); await this.loadChatReasoning(); await this.loadContainerEngine(); await this.loadProxy(); await this.loadRestoreUndo(); break;
-                case 'backup': await Promise.all([this.loadBackupList(), this.loadOffsiteConfig(), this.loadBackupFolder(), this.syncBackupState()]); break;
+                case 'backup': await Promise.all([this.loadBackupList(), this.loadOffsiteConfig(), this.loadBackupFolder(), this.loadEncryptedCloud(), this.syncBackupState()]); break;
                 case 'packages': await this.loadPackages(); break;
                 case 'import': break;
                 case 'voice':

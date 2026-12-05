@@ -83,8 +83,8 @@
     it holds no other space's `tenant.<id>.` keys and no other space's Soul,
     and a restore of an older file writes none (`kept.other_spaces`).
   - With a second account, no plain copy of the backup leaves the machine
-    (decision N10, `universal._plain_copy_refused`): restic's encrypted copy
-    only.
+    (decision N10, `universal._plain_copy_refused`): restic's encrypted
+    copies only (the Encrypted cloud copy in the owner's bucket, §21 F).
   - Gate: `tests/test_backup_restore_spaces.py` (a real universal backup and
     a real migration of two planted spaces, judged by a child pinned to the
     restored folder; a restore without the identity store, the Settings
@@ -219,9 +219,16 @@
     before as the control).
   - **One answer to "is a plain copy configured"**
     (`universal.plain_copy_configured`): the universal backup's copy while
-    it is on, or a native provider set at all -- the Postgres WAL archive's
+    it is on, or a native provider set -- the Postgres WAL archive's
     segments and weekly base backups go to it whatever
-    `backups.offsite.enabled` says. Every path that sends a plain copy asks
+    `backups.offsite.enabled` says -- unless the encrypted cloud copy is on
+    (`encrypted_cloud.covers_wal`, the rule the push asks too: the archive
+    then goes encrypted, or stays here). The owner's path to N10: switch on
+    Settings -> Backup -> Encrypted cloud copy, Back Up Now and Prove a
+    restore, then turn off "Send an unencrypted copy (a zip) after each
+    backup"; the switch-on check's fix (`preconditions.PLAIN_COPY_FIX`, the
+    People page's `plain_copy` in both languages) names those words. Gate:
+    `tests/test_encrypted_cloud_plain_answer.py` (§21 F). Every path that sends a plain copy asks
     `universal._plain_copy_refused` before anything leaves
     (`wal_archive._push_offsite` too). Gate: `tests/test_plain_copies_refused.py`
     (every upload to a provider and every rclone copy in product code asks;

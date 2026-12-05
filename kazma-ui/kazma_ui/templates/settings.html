@@ -5759,7 +5759,8 @@
                       :class="backupResult?.ok ? 'text-success' : 'text-error'"
                       x-text="backupResult?.ok
                           ? (t('settings.backup_done') + ' ' + kazmaCount('settings.bk.done_summary', backupResult.databases_ok || 0, { mb: backupResult.total_size_mb })
-                             + (backupResult?.offsite?.ok ? ' · ' + t('settings.bk.synced_to').replace('{remote}', (backupResult.offsite.remote || t('settings.bk.cloud')).split(':')[0]) : ''))
+                             + (backupResult?.offsite?.ok ? ' · ' + t('settings.bk.synced_to').replace('{remote}', (backupResult.offsite.remote || t('settings.bk.cloud')).split(':')[0]) : '')
+                             + (backupResult?.cloud?.ok ? ' · ☁ ' + t('settings.bkc.badge') : ''))
                           : (t('settings.backup_failed') + ' ' + (backupResult?.error || ''))"></span>
             </div>
         </div>
@@ -5834,6 +5835,60 @@
                 </template>
             </div>
         </div>
+        <!-- An encrypted copy in the S3 card's bucket (backup.encrypted_cloud) -->
+        <div class="settings-group mb-6" id="backup-encrypted-cloud">
+            <h3>{{ t('settings.bkc.heading') }}</h3>
+            <p class="text-muted" style="margin-bottom:1rem">{{ t('settings.bkc.desc') }}</p>
+            <div x-show="encryptedCloudLoaded" x-cloak class="notice" style="margin-bottom:1rem" :class="encryptedCloudTone()">
+                <span id="encrypted-cloud-state" x-text="encryptedCloudStateText()"></span>
+            </div>
+            <p x-show="encryptedCloudLoadFailed" x-cloak class="text-error" style="font-size:0.85rem">{{ t('settings.bkc.load_failed') }}</p>
+            <label class="toggle-row" style="margin-bottom:6px">
+                <span class="toggle"><input type="checkbox" id="encrypted-cloud-passphrase-offsite" x-model="encryptedCloudPassphraseOffsite"><span class="toggle-slider"></span></span>
+                <span>{{ t('settings.bkc.passphrase_offsite') }}</span>
+            </label>
+            <div class="form-hint" id="encrypted-cloud-passphrase-where" style="margin-bottom:12px" x-text="encryptedCloudPassphraseText()"></div>
+            <label class="toggle-row" style="margin-bottom:12px">
+                <span class="toggle"><input type="checkbox" id="encrypted-cloud-enabled" x-model="encryptedCloudEnabled"><span class="toggle-slider"></span></span>
+                <span>{{ t('settings.bkc.enabled') }}</span>
+            </label>
+            <div class="form-hint" style="margin-bottom:12px">{{ t('settings.bkc.hint') }}</div>
+            <ul x-show="encryptedCloudLoaded" x-cloak id="encrypted-cloud-facts" style="font-size:0.85rem;margin:0 0 12px 0;padding-inline-start:1.2rem;display:flex;flex-direction:column;gap:4px">
+                <li id="encrypted-cloud-bucket" x-text="encryptedCloudBucketText()"></li>
+                <li id="encrypted-cloud-keep" x-text="encryptedCloudKeepText()"></li>
+                <li id="encrypted-cloud-last-copy" x-text="encryptedCloudLastCopyText()"></li>
+                <li id="encrypted-cloud-wal" x-text="encryptedCloudWalText()"></li>
+                <li id="encrypted-cloud-plain-none" x-show="!encryptedCloud.plain?.any" x-cloak class="text-success">{{ t('settings.bkc.plain_none') }}</li>
+                <li id="encrypted-cloud-plain-zip" x-show="encryptedCloud.plain?.zip" x-cloak class="text-warning">{{ t('settings.bkc.plain_zip') }}</li>
+                <li id="encrypted-cloud-plain-wal" x-show="encryptedCloud.plain?.wal" x-cloak class="text-warning">{{ t('settings.bkc.plain_wal') }}</li>
+                <li id="encrypted-cloud-plain-provider" x-show="encryptedCloud.plain?.provider_only" x-cloak class="text-warning">{{ t('settings.bkc.plain_provider') }}</li>
+                <li id="encrypted-cloud-drill-state" x-text="encryptedCloudDrillText()"
+                    :class="encryptedCloud.drill?.verdict === 'PASS' && !encryptedCloud.drill_running ? 'text-success' : (encryptedCloud.drill?.verdict === 'FAIL' && !encryptedCloud.drill_running ? 'text-error' : '')"></li>
+            </ul>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <button type="button" class="btn btn-primary btn-sm" id="encrypted-cloud-save" @click="saveEncryptedCloud()" :disabled="encryptedCloudSaving">{{ t('settings.save') }}</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="encrypted-cloud-test" @click="testEncryptedCloud()" :disabled="encryptedCloudTesting">
+                    <span x-cloak x-show="!encryptedCloudTesting">{{ t('settings.bkc.test') }}</span>
+                    <span x-show="encryptedCloudTesting" x-cloak>{{ t('settings.bkc.testing') }}</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="encrypted-cloud-drill" @click="drillEncryptedCloud()"
+                        :disabled="!!encryptedCloud.drill_running || !encryptedCloud.enabled">
+                    <span x-cloak x-show="!encryptedCloud.drill_running">{{ t('settings.bkc.drill') }}</span>
+                    <span x-show="encryptedCloud.drill_running" x-cloak>{{ t('settings.bkc.drilling') }}</span>
+                </button>
+            </div>
+            <div x-show="encryptedCloudTest" x-cloak id="encrypted-cloud-test-result" style="margin-top:12px">
+                <p style="font-size:0.85rem;margin:0 0 6px 0" :class="encryptedCloudTest?.ok ? 'text-success' : 'text-error'"
+                   x-text="encryptedCloudTest?.ok ? t('settings.bkc.test_ok') : t('settings.bkc.test_failed')"></p>
+                <template x-for="c in (encryptedCloudTest?.checks || [])" :key="c.check">
+                    <div style="font-size:0.85rem;display:flex;gap:6px;align-items:baseline">
+                        <span :class="c.ok ? 'text-success' : (c.check === 'last_copy' ? 'text-warning' : 'text-error')" x-text="c.ok ? '✓' : '✗'"></span>
+                        <span x-text="encryptedCloudCheckText(c)"></span>
+                    </div>
+                </template>
+            </div>
+            <div class="form-hint" style="margin-top:12px">{{ t('settings.bkc.restore_hint') }}</div>
+        </div>
         <div class="settings-group mb-6">
             <h3>{{ t('settings.backup_history') }}</h3>
             <div x-show="backupListLoaded && backupList.length === 0 && !backupRunning" class="empty-state" x-cloak>
@@ -5850,6 +5905,8 @@
                         <span x-show="b.cloud_synced" class="badge badge-info" style="margin-inline-start:4px"
                               :title="t('settings.bk.synced_to_title').replace('{remote}', b.cloud_remote || t('settings.bk.cloud'))"
                               x-text="'☁ ' + (b.cloud_remote ? b.cloud_remote.split(':')[0] : t('settings.bk.cloud_label'))" x-cloak></span>
+                        <span x-show="b.cloud_encrypted" class="badge badge-success" style="margin-inline-start:4px"
+                              title="{{ t('settings.bkc.badge_title') }}" x-cloak>☁ {{ t('settings.bkc.badge') }}</span>
                         <span x-show="!b.cloud_synced && b.cloud_skipped_reason" class="badge badge-warning" style="margin-inline-start:4px"
                               title="{{ t('settings.bk.not_synced') }}"
                               x-text="t('settings.bk.local_only')" x-cloak></span>
@@ -6005,7 +6062,7 @@
             <!-- Enable toggle + actions -->
             <div style="display:flex;gap:12px;align-items:center;margin-top:0.5rem">
                 <label class="toggle-row" style="margin:0" :aria-disabled="!offsiteProvider ? 'true' : 'false'" :style="!offsiteProvider ? { cursor: 'not-allowed', opacity: '0.5' } : {}" :title="!offsiteProvider ? t('settings.bk.pick_provider_first') : ''">
-                    <span class="toggle"><input type="checkbox" x-model="offsiteEnabled" :disabled="!offsiteProvider" @change="saveOffsite()"><span class="toggle-slider"></span></span>
+                    <span class="toggle"><input type="checkbox" id="offsite-enabled" x-model="offsiteEnabled" :disabled="!offsiteProvider" @change="saveOffsite()"><span class="toggle-slider"></span></span>
                     <span>{{ t('settings.offsite_enabled') }}</span>
                 </label>
                 <span style="flex:1"></span>
@@ -6013,10 +6070,15 @@
                     <span x-show="!offsiteTesting" x-cloak>{{ t('settings.offsite_test') }}</span>
                     <span x-show="offsiteTesting" x-cloak>…</span>
                 </button>
-                <button class="btn btn-primary" @click="saveOffsite()" :disabled="!offsiteProvider">
+                <button class="btn btn-primary" id="offsite-save" @click="saveOffsite()" :disabled="!offsiteProvider">
                     {{ t('settings.offsite_save') }}
                 </button>
             </div>
+
+            <!-- The WAL archive's copy goes to the provider unencrypted whatever the switch says -->
+            <p x-show="encryptedCloud.wal?.goes === 'plain'" x-cloak id="offsite-wal-plain" class="text-warning" style="font-size:0.85rem;margin:10px 0 0 0">
+                {{ t('settings.bkc.offsite_wal_plain') }}
+            </p>
 
             <!-- Test result -->
             <div x-show="offsiteTestResult" x-cloak class="notice" style="margin-top:10px;"

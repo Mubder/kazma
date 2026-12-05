@@ -216,6 +216,20 @@ def archive_dir_for(record: dict[str, Any] | None = None) -> Path | None:
     return _absolute_dir(record.get("wal_archive_dir"))
 
 
+def archive_set_up() -> bool:
+    """Whether this install archives its database's WAL, as the sweep does:
+    Postgres is the database and an archive folder is named. Never raises
+    (a record or a database address that cannot be read: False)."""
+    try:
+        from kazma_core.db.backend import get_database_url
+
+        dsn = get_database_url() or ""
+        return dsn.startswith(("postgres://", "postgresql://")) and archive_dir_for() is not None
+    except (OSError, ValueError, RuntimeError, TypeError):
+        logger.debug("[backup] whether a WAL archive is set up could not be read", exc_info=True)
+        return False
+
+
 def _refuse_on_the_event_loop() -> None:
     """A directory listing on the server loop stalls every chat.
 
@@ -424,19 +438,28 @@ _PUSHED_KEY = "backups.pg.wal_offsite_pushed"
 
 def _push_offsite(archive_dir: Path, *, root: Path | None = None, provider: Any = None,
                  pushed: set[str] | None = None, tag: str = "") -> dict[str, Any]:
-    """Upload the segments and base backups not yet offsite. Returns what it
+    """Send the segments and base backups not yet offsite. Returns what it
     did. *tag* (the record's ``offsite_tag``) keeps one major's names apart
     from another's.
 
-    The copy is plain (the provider stores the files as they are), so it
-    asks the one rule every plain copy asks first
+    With the encrypted cloud copy switched on (``encrypted_cloud.covers_wal``,
+    the rule ``universal.plain_copy_configured`` asks too), the archive goes
+    there, encrypted (:func:`_push_encrypted`), and nothing goes plain: not
+    when that copy fails, not while it has no bucket. A switch that cannot be
+    read raises: nothing is sent.
+
+    Otherwise the copy is plain (the provider stores the files as they are),
+    so it asks the one rule every plain copy asks first
     (``universal._plain_copy_refused``, decision N10): once the install holds
     several people's spaces nothing is sent; restic's encrypted copy is the
     way off the machine then."""
     import asyncio
 
+    from kazma_core.backup.encrypted_cloud import covers_wal
     from kazma_core.backup.universal import _plain_copy_refused
 
+    if covers_wal():
+        return _push_encrypted(archive_dir, root=root, tag=tag)
     refused = _plain_copy_refused()
     if refused:
         logger.warning("[backup] WAL archive offsite copy: %s", refused)
@@ -472,6 +495,96 @@ def _push_offsite(archive_dir: Path, *, root: Path | None = None, provider: Any 
 
     get_config_store().set(_PUSHED_KEY, sorted(pushed & live), category="backups")
     return {"ok": not failed, "sent": len(sent), "failed": failed[:1]}
+
+
+#: What a copy of the archive leaves out: a segment Kazma's archive command
+#: is still copying in (``<segment>.part``, renamed when whole). Everything
+#: else in the archive goes: the ``.history`` and ``.backup`` files a restore
+#: across a timeline needs, and Postgres's own ``<segment>.partial`` (the last
+#: segment of a timeline that ended in a promotion or a point-in-time
+#: restore). A base backup being taken (``<epoch>.partial``) is left out by
+#: copying the finished base backups' own folders (:func:`_base_backups`),
+#: never their root, not by a pattern that would match those files too.
+_ENCRYPTED_EXCLUDES = ("*.part",)
+
+
+def _wal_mark(archive_dir: Path, root: Path | None) -> dict[str, Any]:
+    """What the archive holds now: its newest finished segment and its base
+    backups' names. Segments are named in the order they are written, a new
+    timeline's higher, so the newest one says what is new."""
+    segments = sorted(p.name for p in archive_dir.iterdir() if _SEGMENT.match(p.name)) \
+        if archive_dir.is_dir() else []
+    return {"segment": segments[-1] if segments else "", "bases": sorted(b.name for b in _base_backups(root))}
+
+
+def _push_encrypted(archive_dir: Path, *, root: Path | None = None, tag: str = "") -> dict[str, Any]:
+    """Copy the archive and its base backups into the encrypted cloud copy's
+    restic repository, when anything is new since its last good copy: one
+    snapshot of the archive folder and each finished base backup's folder
+    (tags ``pgwal``), deduplicated by restic, so
+    each copy adds only what changed and the newest snapshot alone holds
+    everything a point-in-time restore needs (every segment since the older
+    base backup, both base backups). The newest ``backups.offsite.keep``
+    snapshots are kept (``encrypted_cloud.snapshots_to_forget``).
+
+    A copy into the repository Kazma is using for a backup's copy does not
+    wait for it (the maintenance sweeps run one after another): the next
+    sweep sends it. A failed copy is said (WARNING, alert
+    ``backup.restic_snapshot_failed``) and never falls back to the plain
+    copy; the archive stays here and the next sweep tries again."""
+    from kazma_core.backup import encrypted_cloud, restic_repo
+
+    out: dict[str, Any] = {"via": "encrypted", "sent": 0}
+    repo = encrypted_cloud.repo_for_backup()
+    if not repo:
+        _dest, problem = encrypted_cloud.destination()
+        # Said on the page (no_destination) and by every universal backup.
+        return {**out, "ok": False, "skipped": f"the encrypted cloud copy has no bucket ({problem or 'unread'})"}
+    if not restic_repo.restic_available():
+        return {**out, "ok": False, "error": "restic is not installed"}
+    password, _ = restic_repo.ensure_password()
+    if not password:
+        restic_repo.alert_missing_password("the WAL archive's encrypted copy")
+        return {**out, "ok": False, "error": "no restic passphrase"}
+    base_root = root or _base_root()
+    mark = _wal_mark(archive_dir, base_root)
+    if not mark["segment"] and not mark["bases"]:
+        return {**out, "ok": True}
+    before = encrypted_cloud.last_record(encrypted_cloud.WAL_COPY_KEY) or {}
+    if before.get("ok") and before.get("repo") == repo and before.get("segment") == mark["segment"] \
+            and before.get("bases") == mark["bases"]:
+        return {**out, "ok": True}
+    paths = [str(archive_dir)] + [str(base) for base in _base_backups(base_root)]
+    tags = ["kazma", "pgwal"] + ([f"pgwal-{tag.rstrip('-')}"] if tag.rstrip("-") else [])
+    res = restic_repo.backup(repo, password, paths, tags=tags, excludes=list(_ENCRYPTED_EXCLUDES), wait=False)
+    if res.skipped == restic_repo.BUSY:
+        return {**out, "ok": True, "busy": True}
+    if not res.ok or res.skipped:
+        error = res.error or res.skipped
+        encrypted_cloud.record_copy(encrypted_cloud.WAL_COPY_KEY, False, error=error,
+                                    interrupted=res.interrupted, repo=repo)
+        if res.interrupted:
+            logger.info("[backup] WAL archive's encrypted copy: %s", error[:200])
+        else:
+            logger.warning("[backup] the WAL archive's encrypted copy failed: %s", error[:200])
+            from kazma_core.observability.ops_alerts import alert
+
+            alert("backup.restic_snapshot_failed", "The cloud restic repository missed a snapshot.",
+                  f"The database's WAL archive was not copied: {error[:300]} The archive stays on "
+                  "this machine (point-in-time restore here is not affected) and the next sweep "
+                  "(15 min) tries again; nothing is sent unencrypted.",
+                  severity="warn", cooldown_s=12 * 3600)
+        return {**out, "ok": False, "error": error[:300]}
+    new_segments = 0
+    if archive_dir.is_dir():
+        new_segments = sum(1 for p in archive_dir.iterdir() if _SEGMENT.match(p.name)
+                           and (not before.get("ok") or p.name > str(before.get("segment") or "")))
+    new_bases = len(set(mark["bases"]) - set((before.get("bases") or []) if before.get("ok") else []))
+    snapshot = str(res.detail.get("snapshot_id") or "")
+    encrypted_cloud.record_copy(encrypted_cloud.WAL_COPY_KEY, True, repo=repo, snapshot_id=snapshot, **mark)
+    logger.info("[backup] WAL archive copied, encrypted, to the cloud: snapshot %s (%d new segment(s), "
+                "%d new base backup(s))", snapshot or "(no id)", new_segments, new_bases)
+    return {**out, "ok": True, "sent": new_segments + new_bases, "snapshot_id": snapshot}
 
 
 # -- the sweep -----------------------------------------------------------------------------------------

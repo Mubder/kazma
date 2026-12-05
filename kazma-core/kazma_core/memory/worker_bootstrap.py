@@ -2051,6 +2051,11 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
         # waiting for a pool connection while Postgres was away (a Docker
         # Desktop update), was one of the stalls that restarted Kazma on
         # 2026-09-28.
+        # A drill of the encrypted cloud copy that a stop cut short left a
+        # whole restored backup (vault and .env) in the temp folder.
+        from kazma_core.backup.restore_drill import sweep_drill_leftovers
+
+        await asyncio.to_thread(sweep_drill_leftovers)
         if not await asyncio.to_thread(restic_available):
             return True
         password, _ = await asyncio.to_thread(ensure_password)
@@ -2073,6 +2078,13 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
                 policy = await asyncio.to_thread(keep_policy)
                 pruned = (await asyncio.to_thread(forget_prune, repo, password, policy)
                           if policy is not None else None)
+            elif name == "cloud":
+                # The encrypted cloud copy keeps the cloud copies' count
+                # (backups.offsite.keep) of each kind, and always the newest
+                # complete backup (encrypted_cloud.snapshots_to_forget).
+                from kazma_core.backup.encrypted_cloud import apply_retention
+
+                pruned = await asyncio.to_thread(apply_retention, repo, password)
             else:
                 pruned = await asyncio.to_thread(forget_prune, repo, password)
             if pruned is not None and pruned.interrupted:
