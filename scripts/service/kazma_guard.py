@@ -504,6 +504,33 @@ def app_pages_database_outage(db: dict | None) -> bool:
     return away < page_at + APP_PAGE_GRACE_S
 
 
+#: Tries, and the wait between them, for a read that meets a rename in flight.
+_SHARED_READ_TRIES = 20
+_SHARED_READ_WAIT_S = 0.05
+
+
+def _read_shared_text(path: Path, encoding: str = "utf-8") -> str:
+    """*path*'s text, waiting out another process's rename over it.
+
+    On Windows a read that opens the file while :func:`_write_json_atomic`
+    (here or in another guard command) renames over it gets
+    ``PermissionError``. Read as "no file", that made ``kazma update`` see no
+    guard with one beating 9 s before (live, 2026-12-05), a reload request
+    look satisfied, and a pause look unreadable. Only ``PermissionError`` is
+    retried, as the writer retries its rename; anything else is raised at
+    once. ``kazma_core.atomic_files.read_shared_text`` is the same reader for
+    Kazma (the guard imports nothing of Kazma's).
+    """
+    for attempt in range(_SHARED_READ_TRIES):
+        try:
+            return path.read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == _SHARED_READ_TRIES - 1:
+                raise
+            time.sleep(_SHARED_READ_WAIT_S)
+    raise AssertionError("unreachable")  # the loop returns or raises
+
+
 def _write_json_atomic(path: Path, data: dict) -> None:
     """Write *data* so a reader sees the old file or the new one, never half.
 
@@ -562,7 +589,7 @@ def read_reload_request() -> dict | None:
     except Exception:
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
     except Exception:
         data = {}
     if not isinstance(data, dict):
@@ -849,7 +876,7 @@ def read_pause() -> dict | None:
     try:
         if not path.exists():
             return None
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
     except Exception:
         # An unreadable pause file still means "paused" -- fail safe toward
         # the operator's intent rather than restarting under them.
@@ -1909,7 +1936,7 @@ def _process_start_stamp(pid: int) -> str | None:
 
 def _read_state() -> dict:
     try:
-        data = json.loads(_state_path().read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(_state_path()) or "{}")
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
@@ -1986,7 +2013,7 @@ def reap_orphan(log: GuardLog) -> None:
     try:
         if not path.exists():
             return
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
         pid = int(data.get("child_pid") or 0)
     except Exception:
         return

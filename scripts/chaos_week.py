@@ -142,7 +142,9 @@ class Drill:
 
     def guard_state(self) -> dict:
         try:
-            return json.loads((self.install / ".kazma" / "guard.state.json").read_text(encoding="utf-8"))
+            from kazma_core.atomic_files import read_shared_text
+
+            return json.loads(read_shared_text(self.install / ".kazma" / "guard.state.json"))
         except (OSError, ValueError):
             return {}
 

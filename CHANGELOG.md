@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## A guard file is read through its rename: `kazma update` no longer misses a running guard (2026-12-05)
+
+- A deploy's package update was refused on live with "No guard is running
+  for this install" while the guard beat 9 s before. The guard writes its
+  state, pause and reload files by renaming a new copy over the old one; on
+  Windows a read at that instant fails with `PermissionError`, and every
+  reader took that as an empty file. Measured on live: 3 of 286,461 reads in
+  two minutes. Besides the update, it could clear a reload request as done,
+  read a pause as unreadable, and page "Kazma is running without its guard".
+- Every reader now waits a rename out (up to a second): the guard's
+  `_read_shared_text`, and `kazma_core.atomic_files.read_shared_text` for
+  Kazma's supervisor watch, page receipts, outside watch, test-page reader,
+  document broker, and the deploy, chaos and worker-image scripts.
+- `tests/test_guard_files_read_through_replace.py` finds every function that
+  names a guard file and reads it bare, with the old guard's "no guard" and
+  planted readers as controls.
+
 ## The docs site's build packages are past December's advisories (2026-12-05)
 
 - `docs/package-lock.json` (the Docusaurus site, built by hand, never shipped)

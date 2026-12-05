@@ -34,6 +34,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
+
 __all__ = [
     "TEST_FEATURE",
     "pager_status",
@@ -60,7 +62,7 @@ def _state_path() -> Path:
 
 def _read_state() -> dict[str, Any] | None:
     try:
-        data = json.loads(_state_path().read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(_state_path()) or "{}")
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None

@@ -8,15 +8,28 @@ that reads as something else. :func:`atomic_write_text` writes a temporary
 file beside the target, flushes it to disk and renames it over the target,
 so a reader finds the old file or the new one. ``tests/test_atomic_manifests.py``
 holds every manifest write to it.
+
+The other side (2026-12-05, §39): on Windows, a reader that opens the file
+while another process renames a new one over it gets ``PermissionError``
+(the sharing violation of a rename in flight). :func:`read_shared_text`
+waits that out, a few tries over about a second, as the guard's writer
+retries its rename. A file that stays locked, or is missing, still fails.
+``tests/test_guard_files_read_through_replace.py`` holds every reader of
+the guard's files to it.
 """
 
 from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
-__all__ = ["atomic_write_bytes", "atomic_write_text"]
+__all__ = ["atomic_write_bytes", "atomic_write_text", "read_shared_text"]
+
+#: Tries, and the wait between them, for a read that meets a rename in flight.
+_SHARED_READ_TRIES = 20
+_SHARED_READ_WAIT_S = 0.05
 
 
 def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
@@ -52,3 +65,22 @@ def atomic_write_bytes(path: Path | str, data: bytes) -> None:
             pass
         finally:
             os.close(dir_fd)
+
+
+def read_shared_text(path: Path | str, *, encoding: str = "utf-8", wait_s: float | None = None) -> str:
+    """*path*'s text, waiting out another process's rename over it.
+
+    Only ``PermissionError`` is retried (Windows' answer while a replace is in
+    flight); a missing file or any other error is raised at once, and a file
+    still locked after the last try raises its ``PermissionError``.
+    """
+    pause = _SHARED_READ_WAIT_S if wait_s is None else wait_s
+    target = Path(path)
+    for attempt in range(_SHARED_READ_TRIES):
+        try:
+            return target.read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == _SHARED_READ_TRIES - 1:
+                raise
+            time.sleep(pause)
+    raise AssertionError("unreachable")  # the loop returns or raises

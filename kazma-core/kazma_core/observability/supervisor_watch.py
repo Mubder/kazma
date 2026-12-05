@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["STALE_AFTER_S", "STATE_ENV", "check_supervisor", "request_guard_reload"]
@@ -42,7 +44,7 @@ def _supervisor_status(now: float | None = None) -> dict[str, Any] | None:
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         data = {}
     if not isinstance(data, dict):

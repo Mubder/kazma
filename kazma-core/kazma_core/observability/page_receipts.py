@@ -39,6 +39,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
 from kazma_core.observability import alert_catalog
 
 logger = logging.getLogger(__name__)
@@ -270,7 +271,7 @@ def _guard_view(now: float | None = None) -> dict[str, Any] | None:
     if not state_path:
         return None
     try:
-        data = json.loads(Path(state_path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(state_path) or "{}")
     except (OSError, ValueError):
         data = {}
     if not isinstance(data, dict):

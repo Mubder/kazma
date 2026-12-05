@@ -428,7 +428,9 @@ def reload_waits_for_windows(live: Path) -> dict | None:
     needs (``windows_check``), else None -- the code itself failed, or there
     is no record to tell, and the deploy is undone as any failed one."""
     try:
-        state = json.loads((live / ".kazma" / "guard.state.json").read_text(encoding="utf-8") or "{}")
+        from kazma_core.atomic_files import read_shared_text
+
+        state = json.loads(read_shared_text(live / ".kazma" / "guard.state.json") or "{}")
     except (OSError, ValueError):
         return None
     if not isinstance(state, dict) or state.get("reload_action") != "kept_running":

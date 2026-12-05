@@ -31,6 +31,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -68,7 +70,7 @@ def _guard_state() -> dict[str, Any] | None:
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         data = {}
     return data if isinstance(data, dict) else {}

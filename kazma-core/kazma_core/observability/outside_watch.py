@@ -46,6 +46,8 @@ from typing import Any
 
 import httpx
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -318,7 +320,7 @@ def _guard_view() -> dict[str, Any] | None:
     """The guard's record of its heartbeats (state file, ``outside_watch``)."""
     path = _guard_state_path()
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         return None
     rec = data.get("outside_watch") if isinstance(data, dict) else None
