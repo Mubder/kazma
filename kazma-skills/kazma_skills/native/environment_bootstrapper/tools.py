@@ -70,7 +70,9 @@ async def install_python_packages(packages: list[str]) -> str:
                             tool="install_python_packages")
 
     # Try uv first
-    uv_path = shutil.which("uv")
+    from kazma_core.uv_cli import find_uv
+
+    uv_path = await asyncio.to_thread(find_uv)
     if uv_path:
         cmd = [uv_path, "pip", "install", "--python", interpreter] + packages
     else:
@@ -110,7 +112,9 @@ async def install_npm_packages(packages: list[str]) -> str:
 
     await asyncio.to_thread(refuse_reached_install, "npm", cwd, door="install_npm_packages",
                             tool="install_npm_packages")
-    npm_path = shutil.which("npm")
+    from kazma_core.host_programs import find
+
+    npm_path = await asyncio.to_thread(find, "npm")
     if not npm_path:
         raise RefusedBeforeEffect("Error: npm command not found on PATH.")
 

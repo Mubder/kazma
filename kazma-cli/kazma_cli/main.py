@@ -629,10 +629,10 @@ def _find_docs_dir() -> Path:
 
 
 def _npm_executable() -> str:
-    """``npm`` resolved on PATH (``npm.cmd`` on Windows, which bare ``npm`` misses)."""
-    import shutil
+    """``npm`` by the one finder (``npm.cmd`` on Windows, which bare ``npm`` misses)."""
+    from kazma_core.host_programs import find
 
-    npm = shutil.which("npm")
+    npm = find("npm")
     if not npm:
         print("Error: npm not found on PATH. Install Node.js to build the docs site.")
         sys.exit(1)

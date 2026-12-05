@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +54,11 @@ class _Machine:
     def __init__(self, *, tesseract_langs=("ara", "eng", "osd"), clam=True, fonts=True, docker=True,
                  freshclam_scheduled=True, soffice=True, node="v22.11.0", vcruntime=(14, 44)):
         self.vcruntime = vcruntime
+        # ClamAV as a working install answers: signatures hours old, the
+        # daily refresh's last run exited 0, a configuration in its place.
+        self.signature_age_days: float | None = 0.2
+        self.refresh_result = 0
+        self.clamav_layout = sd.host_programs.ClamavLayout(None, None, None, False)
         self.house = _HouseFont()
         self.programs = {"tesseract", "fc-list"} if tesseract_langs is not None else {"fc-list"}
         if clam:
@@ -67,7 +74,8 @@ class _Machine:
         return {"soffice": lambda: "/usr/bin/soffice" if self.soffice else None,
                 "docker": lambda: "/usr/bin/docker" if self.docker else None,
                 "vcruntime": lambda: self.vcruntime,
-                "house_font": self.house}
+                "house_font": self.house,
+                "clamav": lambda: self.clamav_layout}
 
     def which(self, name):
         return f"/usr/bin/{name}" if name in self.programs else None
@@ -83,9 +91,33 @@ class _Machine:
             return subprocess.CompletedProcess(argv, 0, "Noto Naskh Arabic\n" if self.fonts else "DejaVu Sans\n", "")
         if name == "node" and "--version" in argv:
             return subprocess.CompletedProcess(argv, 0, f"{self.node}\n", "")
+        if name in ("clamscan", "clamdscan") and "--version" in argv:
+            return subprocess.CompletedProcess(argv, 0, _clam_version(self.signature_age_days), "")
+        if name == "powershell" and "Get-ScheduledTask" in argv[-1]:
+            facts = {"exists": True, "result": self.refresh_result, "ran": "12/05/2026 04:00:01"} \
+                if self.scheduled else {"exists": False}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(facts) + "\n", "")
+        if name == "launchctl" and argv[1:2] == ["list"]:
+            return subprocess.CompletedProcess(argv, 0 if self.scheduled else 1,
+                                               f'{{\n\t"LastExitStatus" = {self.refresh_result};\n}};\n', "")
+        if name == "systemctl" and "show" in argv:
+            return subprocess.CompletedProcess(argv, 0, "success\n" if self.refresh_result == 0 else "exit-code\n", "")
         if name in ("systemctl", "schtasks", "launchctl"):
             return subprocess.CompletedProcess(argv, 0 if self.scheduled else 1, "enabled" if self.scheduled else "", "")
         return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def _ctime(when: datetime) -> str:
+    days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    return f"{days[when.weekday()]} {months[when.month - 1]} {when.day:2d} {when:%H:%M:%S} {when.year}"
+
+
+def _clam_version(age_days: float | None) -> str:
+    """``clamscan --version`` as ClamAV prints it: with no database, the engine alone."""
+    if age_days is None:
+        return "ClamAV 1.5.5\n"
+    return f"ClamAV 1.5.5/27840/{_ctime(datetime.now() - timedelta(days=age_days))}\n"
 
 
 @pytest.fixture
@@ -125,7 +157,9 @@ def test_each_manager_installs_the_table(machine, manager, tmp_path, monkeypatch
     if manager == "apt":
         assert argvs[0] == "sudo apt-get update"
     if manager == "winget":
-        assert [s.action for s in steps if s.action] == ["tessdata:ara", "tessdata:eng", "fonts:house"]
+        assert [s.action for s in steps if s.action] == ["tessdata:ara", "tessdata:eng", "clamav:config",
+                                                         "clamav:refresh", "fonts:house"], \
+            "ClamAV comes with no configuration and no signatures on Windows: setup makes both"
         assert [s.admin for s in steps if s.action == "fonts:house"] == [True], "for all users: an elevated terminal"
     else:
         assert [s.action for s in steps if s.action == "fonts:house"] == ["fonts:house"], \

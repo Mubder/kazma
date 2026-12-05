@@ -29,11 +29,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from kazma_core import host_programs
 from kazma_core.postgres_service import Platform, Step
 
-__all__ = ["DEPENDENCIES", "PACKAGES", "TESSDATA", "DepState", "DockerReadiness", "check_all",
-           "docker_readiness", "fetch_tessdata", "freshclam_agent_plist", "install_plan", "installs_package",
-           "needed_here", "package_is_in", "record_system", "tessdata_folder"]
+__all__ = ["DEPENDENCIES", "PACKAGES", "TESSDATA", "DepState", "DockerReadiness", "RefreshState", "check_all",
+           "docker_readiness", "fetch_tessdata", "freshclam_agent_plist", "freshclam_refresh_state",
+           "install_plan", "installs_package", "needed_here", "package_is_in", "record_system",
+           "refresh_signatures_now", "tessdata_folder", "write_freshclam_conf"]
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -173,11 +175,7 @@ def needed_here(dep: str, platform: Platform) -> bool:
 
 
 def _tesseract(which: Callable[[str], str | None]) -> str | None:
-    found = which("tesseract")
-    if found:
-        return found
-    exe = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Tesseract-OCR" / "tesseract.exe"
-    return str(exe) if os.name == "nt" and exe.is_file() else None
+    return host_programs.find("tesseract", which=which)
 
 
 def _check_ocr(run: Runner, which: Callable[[str], str | None]) -> DepState:
@@ -203,32 +201,163 @@ def _check_office(find: Callable[[], str | None]) -> DepState:
     return DepState("office", True, f"LibreOffice at {exe}")
 
 
-def _freshclam_scheduled(os_name: str, run: Runner) -> bool | None:
-    if os_name == "windows":
-        code, _ = _out(run, ["schtasks", "/Query", "/TN", FRESHCLAM_TASK])
-        return code == 0
-    if os_name == "macos":
-        code, _ = _out(run, ["launchctl", "list", FRESHCLAM_AGENT])
-        return code == 0
+def _host_os(os_name: str) -> str:
+    """``Platform.os`` as :mod:`host_programs` names an OS."""
+    return os_name if os_name in ("windows", "macos") else "linux"
+
+
+@dataclass
+class RefreshState:
+    """The daily signature refresh as its scheduler last saw it.
+
+    ``scheduled``: True, False (nothing runs freshclam daily), None (cannot
+    tell). ``failed``: whether its last run failed (None: it has not run yet,
+    or its result cannot be read: ``ran`` says which). ``said``: the result
+    in words, for a check or an alert."""
+
+    scheduled: bool | None
+    failed: bool | None = None
+    ran: bool | None = None
+    said: str = ""
+
+
+#: Asks Task Scheduler about the daily refresh, as one JSON line (the task's
+#: own numbers: ``schtasks``'s words change with the Windows language).
+_TASK_QUERY = (
+    "try {{ $t = Get-ScheduledTask -TaskName '{task}' -ErrorAction Stop }} catch {{ "
+    "if ($_.CategoryInfo.Category -eq 'ObjectNotFound') {{ '{{\"exists\":false}}' }} "
+    "else {{ '{{\"exists\":null}}' }}; exit 0 }}; "
+    "$i = $t | Get-ScheduledTaskInfo; "
+    "[pscustomobject]@{{exists=$true; result=[int64]$i.LastTaskResult; ran=[string]$i.LastRunTime}} "
+    "| ConvertTo-Json -Compress")
+#: Task Scheduler's own results that are not the program's exit code.
+_TASK_NOT_RUN = 0x41303
+_TASK_RUNNING = 0x41301
+
+
+def _windows_refresh(run: Runner) -> RefreshState:
+    import json
+
+    code, text = _out(run, ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            _TASK_QUERY.format(task=FRESHCLAM_TASK)])
+    lines = [line for line in text.splitlines() if line.strip().startswith("{")]
+    try:
+        facts = json.loads(lines[-1]) if code == 0 and lines else None
+    except ValueError:
+        facts = None
+    if not isinstance(facts, dict) or facts.get("exists") is None:
+        return RefreshState(None, said="Task Scheduler did not say (run the check from an elevated terminal)")
+    if facts.get("exists") is False:
+        return RefreshState(False, said=f"no {FRESHCLAM_TASK} task")
+    try:
+        result = int(facts.get("result"))
+    except (TypeError, ValueError):
+        return RefreshState(True, said="its last result cannot be read")
+    if result == _TASK_NOT_RUN:
+        return RefreshState(True, None, False, "it has not run yet")
+    if result == _TASK_RUNNING:
+        return RefreshState(True, None, True, "it is running now")
+    ran = str(facts.get("ran") or "").strip()
+    if result in host_programs.FRESHCLAM_OK_CODES:
+        return RefreshState(True, False, True, f"its last run ({ran or 'time unknown'}) succeeded")
+    return RefreshState(True, True, True, f"its last run ({ran or 'time unknown'}) exited {result}")
+
+
+def _macos_refresh(run: Runner) -> RefreshState:
+    code, text = _out(run, ["launchctl", "list", FRESHCLAM_AGENT])
+    if code != 0:
+        return RefreshState(False, said=f"no {FRESHCLAM_AGENT} job")
+    found = re.search(r'"LastExitStatus"\s*=\s*(-?\d+)', text)
+    if not found:
+        return RefreshState(True, None, False, "it has not run yet")
+    result = int(found.group(1))
+    if result in host_programs.FRESHCLAM_OK_CODES:
+        return RefreshState(True, False, True, "its last run succeeded")
+    return RefreshState(True, True, True, f"its last run exited {result}")
+
+
+def _linux_refresh(run: Runner) -> RefreshState:
     service = "clamav-freshclam"
     code, text = _out(run, ["systemctl", "is-enabled", service])
     if code == 127:
-        return None  # no systemd (a container, WSL without it): cannot tell
-    return code == 0 or "enabled" in text
+        return RefreshState(None, said="no systemd here")  # a container, WSL without it: cannot tell
+    if not (code == 0 or "enabled" in text):
+        return RefreshState(False, said=f"{service} is not enabled")
+    code, text = _out(run, ["systemctl", "show", service, "--property=Result", "--value"])
+    result = text.strip().splitlines()[0].strip() if code == 0 and text.strip() else ""
+    if not result:
+        return RefreshState(True, said="its result cannot be read")
+    if result == "success":
+        return RefreshState(True, False, True, "the service runs")
+    return RefreshState(True, True, True, f"the service's result is {result}")
 
 
-def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]) -> DepState:
-    scanner = which("clamscan") or which("clamdscan")
-    if not scanner and os_name == "windows":
-        candidate = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "ClamAV" / "clamscan.exe"
-        scanner = str(candidate) if candidate.is_file() else None
+def freshclam_refresh_state(os_name: str, run: Runner = subprocess.run) -> RefreshState:
+    """Whether something refreshes the signatures daily, and how its last run
+    went: the ``KazmaFreshclam`` task's last result (Windows), the launchd
+    job's last exit status (macOS), the distribution's freshclam service
+    (Linux). A refresh that fails every day was said by nobody for 16 days
+    (the live install, 19 Nov - 5 Dec 2026). Blocking: runs a program."""
+    host = _host_os(os_name)
+    if host == "windows":
+        return _windows_refresh(run)
+    if host == "macos":
+        return _macos_refresh(run)
+    return _linux_refresh(run)
+
+
+def _elevated(os_name: str) -> str:
+    return " from an elevated terminal (Run as administrator)" if os_name == "windows" else ""
+
+
+def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None],
+                   layout: Callable[[], host_programs.ClamavLayout] | None = None) -> DepState:
+    """ClamAV, judged by what a scan needs: a scanner, a configuration
+    freshclam can run with, signatures younger than
+    ``host_programs.SIGNATURE_MAX_AGE_DAYS`` (what ``clamscan --version``
+    names), and a daily refresh whose last run did not fail. The old check
+    found the scanner and the task and said "ok" while the database did not
+    exist and the task failed every day (the live install, 5 Dec 2026)."""
+    host = _host_os(os_name)
+    scanner = (host_programs.find_clamav("clamscan", which=which, os_name=host)
+               or host_programs.find_clamav("clamdscan", which=which, os_name=host))
     if not scanner:
         return DepState("malware", False, "ClamAV is not installed", ["clamav"])
-    scheduled = _freshclam_scheduled(os_name, run)
-    if scheduled is False:
-        return DepState("malware", False, "ClamAV is installed, but nothing refreshes its signatures daily",
-                        ["freshclam schedule"])
-    return DepState("malware", True, "ClamAV" + ("" if scheduled else " (daily refresh: cannot tell here)"))
+    where = layout() if layout is not None else host_programs.clamav_layout(which=which, os_name=host)
+    code, text = _out(run, [scanner, "--version"])
+    sig = host_programs.parse_clam_version(text if code == 0 else "")
+    refresh = freshclam_refresh_state(os_name, run)
+    missing: list[str] = []
+    wrong: list[str] = []
+    config = host_programs.freshclam_config_problem(where)
+    if config:
+        missing.append("freshclam config")
+        wrong.append(f"freshclam has no configuration ({config})")
+    if sig["database"] is False:
+        missing.append("signatures")
+        wrong.append("it has no signature database" + (f" ({where.database} holds none)" if where.database else ""))
+    elif sig["stale"]:
+        missing.append("signatures")
+        wrong.append(f"its signatures are {sig['age_days']} days old (out of date past "
+                     f"{host_programs.SIGNATURE_MAX_AGE_DAYS:.0f})")
+    if refresh.scheduled is False:
+        missing.append("freshclam schedule")
+        wrong.append("nothing refreshes its signatures daily")
+    elif refresh.failed:
+        missing.append("refresh failing")
+        wrong.append(f"the daily signature refresh fails ({refresh.said})")
+    engine = f"ClamAV {sig['engine']}" if sig["engine"] else "ClamAV"
+    if missing:
+        return DepState("malware", False, f"{engine} is installed, but " + "; ".join(wrong)
+                        + f". Fix: kazma setup system{_elevated(host)}", missing)
+    if sig["database"] is None:
+        return DepState("malware", None, f"{engine} is installed; {Path(scanner).name} --version did not answer, "
+                                         "so the signatures' age is not known")
+    if refresh.scheduled is None or (refresh.failed is None and refresh.ran is not False):
+        return DepState("malware", None, f"{engine}, signatures {sig['age_days']} days old; the daily refresh: "
+                                         f"cannot tell here ({refresh.said})")
+    return DepState("malware", True, f"{engine}, signatures {sig['age_days']} days old, refreshed daily "
+                                     f"({refresh.said})")
 
 
 def _check_fonts(os_name: str, run: Runner, which: Callable[[str], str | None], house: Any) -> DepState:
@@ -240,7 +369,7 @@ def _check_fonts(os_name: str, run: Runner, which: Callable[[str], str | None], 
     own = house.state()
     if os_name in ("windows", "macos"):
         return own
-    if not which("fc-list"):
+    if not host_programs.find("fc-list", which=which):
         return DepState("fonts", False, "fontconfig (fc-list) is not installed", ["fonts", *own.missing])
     _, text = _out(run, ["fc-list", ":lang=ar", "family"])
     noto = bool(re.search(r"Noto (Naskh|Sans|Kufi) Arabic", text))
@@ -256,19 +385,16 @@ NODE_MIN_MAJOR = 18
 
 
 def _npx(which: Callable[[str], str | None]) -> str | None:
-    found = which("npx")
-    if found:
-        return found
     # Installed in this run: Windows gives a new PATH to new processes only.
-    exe = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "nodejs" / "npx.cmd"
-    return str(exe) if os.name == "nt" and exe.is_file() else None
+    return host_programs.find("npx", which=which)
 
 
 def _check_node(run: Runner, which: Callable[[str], str | None]) -> DepState:
     npx = _npx(which)
     if not npx:
         return DepState("node", False, "Node.js is not installed (no npx)", ["node"])
-    node = which("node") or str(Path(npx).with_name("node.exe" if os.name == "nt" else "node"))
+    beside = Path(npx).with_name("node" + (".exe" if os.name == "nt" else ""))
+    node = host_programs.find("node", which=which) or str(beside)
     code, text = _out(run, [node, "--version"])
     match = re.match(r"v?(\d+)\.", text.strip())
     if code != 0 or not match:
@@ -307,10 +433,13 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
               soffice: Callable[[], str | None] | None = None,
               docker: Callable[[], str | None] | None = None,
               vcruntime: Callable[[], tuple[int, int] | None] | None = None,
-              house_font: Any = None) -> list[DepState]:
+              house_font: Any = None,
+              clamav: Callable[[], host_programs.ClamavLayout] | None = None) -> list[DepState]:
     """Every dependency as found on this machine. *soffice*, *docker* and
     *vcruntime* find those (Kazma's own finders by default); *house_font*
-    checks and installs Kazma's document font (``house_font_install.HouseFont``).
+    checks and installs Kazma's document font (``house_font_install.HouseFont``);
+    *clamav* says where ClamAV keeps its configuration and signatures
+    (``host_programs.clamav_layout`` by default).
     The Visual C++ runtime is listed on Windows only, first: what loads it
     comes after."""
     if soffice is None:
@@ -324,7 +453,7 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
         *first,
         _check_ocr(run, which),
         _check_office(soffice),
-        _check_malware(platform.os, run, which),
+        _check_malware(platform.os, run, which, clamav),
         _check_fonts(platform.os, run, which, house_font),
         _check_node(run, which),
         _check_docker(run, docker, platform.os),
@@ -371,9 +500,98 @@ def _freshclam_steps(platform: Platform) -> list[Step]:
     return [replace(step, dep="malware") for step in _freshclam_commands(platform)]
 
 
+def _clamav_repair_steps(platform: Platform, missing: list[str], *, fresh_install: bool = False) -> list[Step]:
+    """What makes an installed ClamAV scan (Windows and Homebrew ship it with
+    no configuration and no signatures): its freshclam.conf made from the
+    sample, the signatures downloaded once and checked, the daily refresh.
+    Writing into ``Program Files`` needs an elevated terminal. A Linux
+    package brings its configuration, and its freshclam service downloads the
+    signatures once started; a failing service is restarted."""
+    host = _host_os(platform.os)
+    windows = host == "windows"
+    steps: list[Step] = []
+    if host != "linux":
+        if "freshclam config" in missing or "refresh failing" in missing:
+            steps.append(Step("make ClamAV's freshclam.conf from its sample", action="clamav:config",
+                              admin=windows, dep="malware",
+                              shown="copy freshclam.conf.sample to freshclam.conf without its Example line, "
+                                    "and create the signature database folder"))
+        if {"freshclam config", "signatures", "refresh failing"} & set(missing):
+            steps.append(Step("download the malware signatures now (freshclam)", action="clamav:refresh",
+                              admin=windows, dep="malware",
+                              shown="run freshclam once, then check the database folder holds signatures"))
+    elif not fresh_install and {"signatures", "refresh failing"} & set(missing):
+        steps.append(Step("restart the signature refresh (clamav-freshclam)",
+                          ("sudo", "systemctl", "restart", "clamav-freshclam"), dep="malware"))
+    if "freshclam schedule" in missing:
+        steps.extend(_freshclam_steps(platform))
+    elif "refresh failing" in missing and host != "linux":
+        # Its last result stays the failure until it runs again: run it once
+        # now, so the check after setup reads the repaired refresh, not the
+        # last night's (the live task exited 2 every day from 19 Nov).
+        argv = (("schtasks", "/Run", "/TN", FRESHCLAM_TASK) if windows
+                else ("launchctl", "start", FRESHCLAM_AGENT))
+        steps.append(Step("run the daily signature refresh once now", argv, admin=windows, dep="malware"))
+    return steps
+
+
+def write_freshclam_conf(layout: host_programs.ClamavLayout) -> tuple[bool, str]:
+    """Make ``freshclam.conf`` from ClamAV's sample, without its ``Example``
+    line, and the signature database folder (setup's ``clamav:config``). A
+    configuration that is there and has no Example line is kept as it is."""
+    if layout.config is None:
+        return False, "ClamAV was not found after its install"
+    try:
+        if host_programs.freshclam_config_problem(layout) is not None:
+            if layout.config.is_file():
+                text = layout.config.read_text(encoding="utf-8", errors="replace")
+            elif layout.sample is not None and layout.sample.is_file():
+                text = layout.sample.read_text(encoding="utf-8", errors="replace")
+            else:
+                return False, (f"ClamAV's sample {layout.sample} is not there: reinstall ClamAV "
+                               "(kazma setup system)")
+            from kazma_core.atomic_files import atomic_write_text
+
+            atomic_write_text(layout.config, host_programs.freshclam_config_text(text))
+        if layout.database is not None:
+            layout.database.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        return False, f"{layout.config.parent} may not be written by this account: run it from an elevated terminal"
+    except OSError as exc:
+        return False, f"{layout.config} could not be written ({type(exc).__name__}: {exc})"
+    return True, f"{layout.config} is ready; signatures go to {layout.database}"
+
+
+#: How long one freshclam download may take (about 110 MB of signatures).
+FRESHCLAM_TIMEOUT_S = 900.0
+
+
+def refresh_signatures_now(layout: host_programs.ClamavLayout, *, run: Runner = subprocess.run,
+                           which: Callable[[str], str | None] | None = None,
+                           os_name: str | None = None) -> tuple[bool, str]:
+    """Run freshclam once and check it put signatures in the database folder
+    (setup's ``clamav:refresh``): its exit code alone is not the proof."""
+    freshclam = host_programs.find_clamav("freshclam", which=which, os_name=os_name)
+    if freshclam is None:
+        return False, "freshclam was not found beside ClamAV's scanner"
+    problem = host_programs.freshclam_config_problem(layout)
+    if problem:
+        return False, f"freshclam has no configuration ({problem})"
+    argv = [freshclam] + ([f"--config-file={layout.config}"] if layout.writes_config and layout.config else [])
+    code, text = _out(run, argv, timeout=FRESHCLAM_TIMEOUT_S)
+    if code not in host_programs.FRESHCLAM_OK_CODES:
+        said = [line.strip() for line in text.splitlines() if line.strip()]
+        return False, f"freshclam exited {code}" + (f": {said[-1][:200]}" if said else "")
+    found = layout.signature_files()
+    if not found:
+        return False, f"freshclam answered {code}, but {layout.database} holds no signatures"
+    return True, f"{len(found)} signature files in {layout.database}"
+
+
 def _freshclam_commands(platform: Platform) -> list[Step]:
     if platform.os == "windows":
-        exe = str(Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "ClamAV" / "freshclam.exe")
+        exe = host_programs.find_clamav("freshclam", os_name="windows") or host_programs.expected_path(
+            "freshclam", "windows")
         return [Step("refresh the malware signatures daily",
                      ("schtasks", "/Create", "/TN", FRESHCLAM_TASK, "/SC", "DAILY", "/ST", "04:00",
                       "/RL", "HIGHEST", "/TR", f'"{exe}"', "/F"), admin=True)]
@@ -417,8 +635,8 @@ def install_plan(platform: Platform, states: list[DepState]) -> list[Step]:
         if state.ok is not False:
             continue
         packages = table.get(state.name)
-        if state.name == "malware" and state.missing == ["freshclam schedule"]:
-            steps.extend(_freshclam_steps(platform))
+        if state.name == "malware" and "clamav" not in state.missing:
+            steps.extend(_clamav_repair_steps(platform, state.missing))
             continue
         if state.name == "ocr" and platform.manager == "winget" and state.missing != ["tesseract"]:
             steps.extend(Step(f"download Tesseract's {lang} model", action=f"tessdata:{lang}", dep="ocr")
@@ -442,7 +660,8 @@ def install_plan(platform: Platform, states: list[DepState]) -> list[Step]:
             steps.extend(Step(f"download Tesseract's {lang} model", action=f"tessdata:{lang}", dep="ocr")
                          for lang in TESSDATA)
         if state.name == "malware":
-            steps.extend(_freshclam_steps(platform))
+            steps.extend(_clamav_repair_steps(platform, ["freshclam config", "signatures", "freshclam schedule"],
+                                              fresh_install=True))
     return steps
 
 

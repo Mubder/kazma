@@ -132,28 +132,17 @@ With `KAZMA_PRODUCTION=1`, fail-closed is on. A missing scanner, a missing virus
 
 **Linux and Docker.** The image installs `clamav`, fetches the signatures when it is built, and its entrypoint starts `freshclam`'s daemon, which refreshes them 12 times a day. On a host, install the distro ClamAV package, run `freshclam` once so `clamscan` has signatures, and keep them current with the distribution's service: `systemctl enable --now clamav-freshclam`.
 
-**Windows.**
+**Windows.** From an elevated terminal (Run as administrator):
 
 ```powershell
-winget install --id Cisco.ClamAV -e --accept-package-agreements --accept-source-agreements
+kazma setup system
 ```
 
-The installer places `clamscan.exe` and `clamdscan.exe` in `C:\Program Files\ClamAV` and does not add that folder to `PATH`. Do not add the whole folder unless `clamd` is running. Kazma prefers `clamdscan`, and a daemon client with no daemon is a failed scan. Production then rejects the upload.
+It installs ClamAV with winget if it is missing (`Cisco.ClamAV`, in `C:\Program Files\ClamAV`, a folder winget does not add to `PATH`; Kazma finds it there), makes its `freshclam.conf` from the sample without the `Example` line freshclam refuses, creates the `database` folder, downloads the signatures once and checks they are there, and schedules the daily refresh (`KazmaFreshclam`). It needs the elevated terminal because it writes into `C:\Program Files\ClamAV`. Nothing goes on `PATH`.
 
-To use `clamscan` by itself:
+Running `freshclam` once is not enough: new signatures come out several times a day, and a database more than 7 days old degrades document readiness (`malware_signatures_stale`). `kazma setup system --check` says "ok" for ClamAV only when the signatures are under 7 days old and the daily refresh's last run succeeded; otherwise it says what is wrong and what fixes it. Kazma also alerts when the refresh fails or uploads are refused because no scan can run.
 
-1. Create a `database` directory you can write, and a `freshclam.conf` next to the copy of `clamscan.exe` you will put on `PATH`. Writing those under `C:\Program Files\ClamAV` needs an elevated shell. A copy under `%LOCALAPPDATA%\ClamAV` does not.
-2. `freshclam.conf` must not contain the sample `Example` line. Set `DatabaseMirror database.clamav.net` and `DatabaseDirectory` to that database folder.
-3. Run `freshclam.exe`. It downloads `main.cvd`, `daily.cvd`, and `bytecode.cvd`.
-4. Schedule `freshclam.exe` so the signatures stay current. Running it once is not enough: new signatures come out several times a day, and a database more than 7 days old degrades document readiness (`malware_signatures_stale`). As the account Kazma runs as, with the path of the `freshclam.exe` whose `freshclam.conf` you set up:
-
-   ```powershell
-   schtasks /Create /TN "ClamAV freshclam" /SC DAILY /ST 03:30 /TR "C:\Users\<you>\AppData\Local\ClamAV\freshclam.exe" /F
-   ```
-
-5. Put `clamscan.exe` and the DLLs from the install on `PATH`, with the database beside the executable (or a junction to it). Leave `clamdscan.exe` off `PATH`.
-
-`clamscan --no-summary` on a small text file should print `OK`. Reload Kazma from a new terminal so the server process inherits the updated `PATH`. Readiness then shows `malware.available` true and `scanner` `clamscan`, and `malware.signatures` the database's build date and age in days (`stale` past 7). Kazma reads the age on every check, so a `freshclam` run shows there without a restart.
+Kazma uses `clamdscan` only when a `clamd` answers it; without one every scan runs `clamscan`. Readiness shows `malware.available` true, `scanner` `clamscan`, and `malware.signatures` with the database's build date and age in days (`stale` past 7). Kazma reads the age on every check, so a `freshclam` run shows there without a restart.
 
 ---
 

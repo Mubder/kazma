@@ -425,12 +425,22 @@ def _ask(ask, question: str) -> str:
         return ""
 
 
-def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=None) -> tuple[bool, str]:
-    """One step of a system install: a program, or the three this module
-    carries out itself (Tesseract's model download, the macOS signature job,
-    Kazma's document font). *house_font* installs the font
-    (``house_font_install.HouseFont``; tests pass a fake)."""
-    from kazma_core.system_deps import fetch_tessdata, freshclam_agent_plist, tessdata_folder
+def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=None,
+                    clamav=None) -> tuple[bool, str]:
+    """One step of a system install: a program, or the ones this module
+    carries out itself (Tesseract's model download, ClamAV's configuration
+    and first signature download, the macOS signature job, Kazma's document
+    font). *house_font* installs the font (``house_font_install.HouseFont``;
+    tests pass a fake); *clamav* says where ClamAV keeps its configuration
+    (``host_programs.clamav_layout`` by default; tests pass a folder)."""
+    from kazma_core import host_programs
+    from kazma_core.system_deps import (
+        fetch_tessdata,
+        freshclam_agent_plist,
+        refresh_signatures_now,
+        tessdata_folder,
+        write_freshclam_conf,
+    )
 
     if step.action == "fonts:house":
         if house_font is None:
@@ -447,8 +457,14 @@ def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=Non
             return True, ""
         except (OSError, ValueError) as exc:
             return False, str(exc)
+    if step.action in ("clamav:config", "clamav:refresh"):
+        layout = clamav() if clamav is not None else host_programs.clamav_layout(which=which)
+        if step.action == "clamav:config":
+            return write_freshclam_conf(layout)
+        return refresh_signatures_now(layout, run=run, which=which)
     if step.action == "freshclam_agent":
-        freshclam = which("freshclam") or "/opt/homebrew/bin/freshclam"
+        freshclam = (host_programs.find_clamav("freshclam", which=which, os_name="macos")
+                     or host_programs.expected_path("freshclam", "macos"))
         agent = Path.home() / "Library" / "LaunchAgents" / "ai.kazma.freshclam.plist"
         try:
             agent.parent.mkdir(parents=True, exist_ok=True)
@@ -527,7 +543,8 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
         return 1
 
     def do(step) -> tuple[bool, str]:
-        return run_system_step(step, which=which, run=run, house_font=(finders or {}).get("house_font"))
+        return run_system_step(step, which=which, run=run, house_font=(finders or {}).get("house_font"),
+                               clamav=(finders or {}).get("clamav"))
 
     def installed_anyway(step) -> bool:
         if not installs_package(step):

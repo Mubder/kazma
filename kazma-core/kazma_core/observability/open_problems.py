@@ -13,7 +13,11 @@ resolved leaves by itself:
 * open dependency advisories (``security.advisory_watch``);
 * the outside observer's open incident (``observability.outside_watch``);
 * Spaces' second lock on Postgres asked for and not armed, disarmed while
-  running, or armed with its rules not put back (``db.second_lock``).
+  running, or armed with its rules not put back (``db.second_lock``);
+* the document malware scanner: uploads refused because a required scan
+  cannot run, its daily signature refresh failing, its signatures out of date
+  (``documents.malware.open_problems``, 5 Dec 2026: uploads were refused for
+  16 days and nobody was told).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -167,10 +171,30 @@ def _second_lock(language: str) -> list[Problem]:
                     fix=found.closes, reason=found.reason, names=list(found.names))]
 
 
-_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock)
+def _malware_scanner(language: str) -> list[Problem]:
+    """The document malware scanner's conditions, as its last check found
+    them (the maintenance sweep, a refused upload): each the alert it is,
+    titled from the catalog in the page's language, with its fix."""
+    from kazma_core.documents.malware import open_problems as scanner_problems
+    from kazma_core.observability.alert_catalog import entry_for
+
+    out = []
+    for row in scanner_problems():
+        key, since = str(row.get("key") or ""), row.get("since")
+        entry = entry_for(key)
+        title = (entry.title_ar if language == "ar" else entry.title) if entry else str(row.get("title") or key)
+        severity = "critical" if entry is not None and entry.severity in ("error", "critical") else "warn"
+        out.append(Problem(_pid("alert", key, since), "alert", title, str(row.get("what") or ""), since,
+                           entry.page if entry else "/settings?tab=documents", severity,
+                           fix=str(row.get("fix") or "")))
+    return out
+
+
+_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
+            _malware_scanner)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

@@ -862,9 +862,10 @@ class SettingsRouterBuilder:
                     remote = rclone_policy.validate_remote(remote)
                 except ValueError as exc:
                     return {"ok": False, "error": validation_error(exc)}
-                import shutil as _shutil
                 import asyncio as _aio
-                rclone = _shutil.which("rclone")
+                from kazma_core.host_programs import find as _find_program
+
+                rclone = await _aio.to_thread(_find_program, "rclone")
                 if not rclone:
                     return {"ok": False, "error": "rclone is not installed. Use a native provider instead."}
                 import subprocess as _sp

@@ -704,6 +704,22 @@ and then dead-lettered -- an outage is never recorded as unsafe content. Under
 document is accepted unscanned. See
 [Document security](../security/document-security.md).
 
+Kazma finds ClamAV on the PATH or in its install folder (Windows:
+`C:\Program Files\ClamAV`, where winget puts it, off the PATH; macOS:
+Homebrew's folders), the same way `kazma setup system` does
+(`kazma_core.host_programs`). A scanner that answers with no signature
+database (`clamscan --version` prints `ClamAV 1.5.5` alone) cannot scan:
+readiness says `malware_signatures_missing`, and a required scan refuses
+uploads as it does with no scanner.
+
+When uploads are refused because a required scan cannot run, Kazma says so
+once when it begins -- the ops alert `documents.malware_scan_blocked`
+(error) and an open problem on the Dashboard, with the fix -- and once when
+it ends (`documents.malware_scan_ready`); never once per upload. The
+maintenance sweep finds it with no upload tried. A daily signature refresh
+whose last run failed is `documents.malware_refresh_failing`, said the same
+way.
+
 ### Keep the signatures current
 
 ClamAV is only as good as its signatures. The probe reads their build date
@@ -719,13 +735,15 @@ several times a day, and a database nobody refreshes passes the 7 days in a
 week. The live install had run it once, at setup, and was 41 days old when
 this check first read it (2026-11-02). Schedule it:
 
-- Windows: a Task Scheduler task running the `freshclam.exe` whose
-  `freshclam.conf` writes the database `clamscan` reads -- under
-  `%LOCALAPPDATA%\ClamAV` for the copy the
-  [FAQ](../guide/faq.md#how-do-i-enable-malware-scanning) sets up, under
-  `C:\Program Files\ClamAV` for the installer's own -- as the account Kazma
-  runs as, at least daily, for example
-  `schtasks /Create /TN "ClamAV freshclam" /SC DAILY /ST 03:30 /TR "<path to freshclam.exe>" /F`.
+- Windows and macOS: `kazma setup system` (on Windows from an elevated
+  terminal). It makes ClamAV's `freshclam.conf` from the sample without its
+  `Example` line, creates the database folder, downloads the signatures once
+  and checks they are there, and schedules the daily refresh (the
+  `KazmaFreshclam` task, the `ai.kazma.freshclam` launchd job).
+  `kazma setup system --check` and `kazma doctor` say "ok" only when the
+  signatures are under 7 days old and the refresh's last run succeeded. The
+  live install had the task but no configuration: freshclam exited 2 every
+  day from 19 Nov to 5 Dec 2026, and every upload was refused.
 - Linux: the distribution's `clamav-freshclam` service
   (`systemctl enable --now clamav-freshclam`).
 - Docker: nothing to do. The image fetches the signatures when it is built,

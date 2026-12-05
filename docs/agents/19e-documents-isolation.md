@@ -10,6 +10,15 @@ default. Redaction UI confirm is Web-only; API/tools can redact under ACL.
 **Malware:** `documents/malware.py` runs on quarantine via
 `scan_if_configured` (`auto`/`on`/`off` + fail-closed). Uses system
 `clamscan`/`clamdscan` only — no third-party upload of document bytes.
+They are found by the one finder (`host_programs.find_clamav`, §21b); a
+scanner with no database (`--version` names none) cannot scan and refuses a
+required intake as a missing one does. Intake refused, the daily refresh
+failing and old signatures are each said once when they begin (catalog
+alerts `documents.malware_scan_blocked` and its recovery
+`documents.malware_scan_ready`, `documents.malware_refresh_failing`,
+`documents.malware_signatures`) and are open problems with their fix
+(`malware.open_problems`), never once per upload (5 Dec 2026: 16 days of
+refused uploads, nobody told). Gate: `tests/test_malware_scanner_found_and_said.py`.
 Sandbox, `KAZMA_DOCUMENT_WORKER_ISOLATION=process` (default): scrubbed env;
 Windows Job Object memory/CPU-rate/process limits with fail-closed parser
 start -- the worker starts SUSPENDED and is resumed only once the job holds it

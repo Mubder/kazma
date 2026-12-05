@@ -671,7 +671,9 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
                 "ok": False, "error": reason,
                 "note": "no rclone remote configured to fall back to",
             }
-        if shutil.which("rclone") is None:
+        from kazma_core.host_programs import find
+
+        if await asyncio.to_thread(find, "rclone") is None:
             return {"skipped": "rclone not found on PATH (configure a native provider instead)"} if not reason else {
                 "ok": False, "error": reason, "note": "rclone not on PATH",
             }

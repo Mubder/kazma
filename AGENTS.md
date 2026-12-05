@@ -280,7 +280,7 @@ Paths are short: `core/` is `kazma-core/kazma_core/`, `gw/`
 - `19k-documents-egress-images.md` **§19 K, L** Remote parsing; pictures in documents: `core/documents/extract_salvage.py`, `core/documents/image_*.py`
 - `20-commitment.md` **§20** The commitment layer: `core/safety/commitment/`, `core/safety/side_effects.py`
 - `21-postgres-and-backups.md` **§21** Postgres dumps, schema, service setup, upgrades, WAL, data folder; universal and offsite backup: `core/db/`, `core/backup/`, `core/postgres_*.py`, `core/data_folder*.py`
-- `21b-system-dependencies.md` **§21b** What setup installs on the machine: `core/system_deps.py`, `cli/setup.py`
+- `21b-system-dependencies.md` **§21b** What setup installs on the machine; one finder per program: `core/system_deps.py`, `core/host_programs.py`, `cli/setup.py`
 - `21c-install-parts.md` **§21c** Install modes and parts, ports, container services, setup scripts, problem report, uninstall: `core/install_components.py`, `cli/install.py`, `setup.ps1`, `setup.sh`
 - `21d-setup-guide.md` **§21d** The /setup page: `ui/setup_api.py`
 - `21e-windows-installer.md` **§21e** Windows installer, release installs, signing: `scripts/windows_installer/`, `cli/release_tree.py`

@@ -918,13 +918,13 @@ class DocumentIngestionService:
         _clean(workspace_id, "workspace_id")
         # A required scanner that cannot run refuses every upload; say so
         # before the body (DOC-A9). Intake still scans and stays the authority.
-        from .malware import malware_blocks_intake
+        # The operator is told once when this begins and when it ends
+        # (malware.intake_refusal), never once per upload (5 Dec 2026).
+        from .malware import intake_refusal
 
-        blocked = malware_blocks_intake(self.config)
-        if blocked:
-            raise DocumentIngestionError(
-                blocked, "Uploads are paused: a malware scan is required and no scanner can run",
-            )
+        refused = intake_refusal(self.config)
+        if refused:
+            raise DocumentIngestionError(*refused)
         if byte_size is not None and byte_size > self.config.intake_max_bytes:
             raise DocumentIngestionError("intake_too_large", "Document exceeds the configured intake size limit")
         expected = byte_size if byte_size is not None else self.config.intake_max_bytes

@@ -800,6 +800,43 @@ def _park(obj) -> None:
         _PARKED.append(obj)
 
 
+#: This machine's Program Files, as the run started (``host_programs``).
+_MACHINE_PROGRAMFILES = os.environ.get("PROGRAMFILES")
+
+
+@_pytest.fixture(autouse=True)
+def _machine_program_folders_hidden(monkeypatch):
+    """No test finds this machine's own ClamAV, Tesseract or Node.js in their
+    install folders (testing-1): since one finder looks there besides the
+    PATH (``kazma_core.host_programs``, 5 Dec 2026), a test whose stand-in
+    scanner sits on a private PATH would otherwise run the real clamdscan in
+    ``C:\\Program Files\\ClamAV``. A test that names its own ``PROGRAMFILES``
+    gets those folders under it, as the product would; elsewhere (the
+    Homebrew and /usr folders) a test passes its own ``os_name`` and folders.
+    The PATH is the test's own business, as before."""
+    from kazma_core import host_programs as _host_programs
+
+    machine = _host_programs._folders
+
+    def _folders(name: str, os_name: str):
+        own = os.environ.get("PROGRAMFILES")
+        if os_name == "windows" and own and own != _MACHINE_PROGRAMFILES:
+            # Only what lies under the test's own folder: nvm's link and the
+            # account's npm folder are this machine's.
+            return [folder for folder in machine(name, os_name) if Path(folder).is_relative_to(own)]
+        return []
+
+    monkeypatch.setattr(_host_programs, "_folders", _folders)
+    # Nor asks this machine's scheduler about its signature refresh (the
+    # maintenance sweep's check); a test of it stands in its own answer.
+    from kazma_core.documents import malware as _malware
+    from kazma_core.system_deps import RefreshState as _RefreshState
+
+    monkeypatch.setattr(_malware, "_read_refresh_task",
+                        lambda: _RefreshState(None, said="this machine's scheduler is not read in tests"))
+    _malware._reset_said()
+
+
 @_pytest.fixture(autouse=True)
 def _isolate_outage_pages(tmp_path, monkeypatch):
     """Each test owes only the recovery notes it paged itself.

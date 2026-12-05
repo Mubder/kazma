@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import shutil
 
 from ..registry import ParserPlugin, ParserReadiness
 from .image import ImageParser
@@ -67,7 +66,7 @@ def _pdf_health() -> tuple[ParserReadiness, str | None]:
 def builtin_plugins() -> tuple[ParserPlugin, ...]:
     from kazma_core.documents.binaries import find_soffice
 
-    libreoffice = find_soffice() or shutil.which("soffice") or shutil.which("libreoffice") or "soffice"
+    libreoffice = find_soffice() or "soffice"  # the one finder looks on the PATH first
     return (
         ParserPlugin(
             "image",
