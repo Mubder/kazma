@@ -24,9 +24,11 @@ from __future__ import annotations
 import cProfile
 import re
 import sys
+import threading
 import types
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from re import _constants as C
 from re import _parser as P
 from typing import Any
@@ -432,6 +434,50 @@ def _re_spans(pattern, text, how, pos, endpos, limit):
 # -- counting a callable -------------------------------------------------------
 
 
+def largest_bound(pattern: str, flags: int) -> int:
+    """The largest finite bound of a repeat in *pattern* (60 for ``{1,60}?``), or 0.
+
+    Below twice it a bounded repeat's work at each start still grows with
+    the input: ``event_text._NO_THEN`` read 7.9-fold at 46 and 187
+    characters, linear past 250. A count reads a pattern past it."""
+    def walk(items) -> int:
+        most = 0
+        for op, av in items:
+            if op in (C.MAX_REPEAT, C.MIN_REPEAT, C.POSSESSIVE_REPEAT):
+                most = max(most, 0 if av[1] == C.MAXREPEAT else av[1], walk(av[2]))
+            elif op is C.SUBPATTERN:
+                most = max(most, walk(av[3]))
+            elif op is C.ATOMIC_GROUP:
+                most = max(most, walk(av))
+            elif op in (C.ASSERT, C.ASSERT_NOT):
+                most = max(most, walk(av[1]))
+            elif op is C.BRANCH:
+                most = max(most, *(walk(branch) for branch in av[1]))
+            elif op is C.GROUPREF_EXISTS:
+                most = max(most, walk(av[1]), walk(av[2]) if av[2] else 0)
+        return most
+
+    try:
+        return walk(P.parse(pattern, flags))
+    except (re.error, ValueError, TypeError):
+        return 0
+
+
+@dataclass
+class Work:
+    """One counted call: ``total`` is what :func:`work` returns."""
+
+    total: int
+    mode: str
+    regex: int = 0
+    calls: int = 0
+    chars: int = 0
+    #: How many pattern calls were counted, and the largest finite bound of
+    #: a repeat in the patterns they ran (:func:`largest_bound`).
+    patterns: int = 0
+    bound: int = 0
+
+
 class _Tally:
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -439,24 +485,37 @@ class _Tally:
         self.calls = 0
         self.chars = 0
         self.patterns = 0
+        self.bound = 0
+        #: The thread being measured: a pattern another thread calls while a
+        #: count runs answers as ever and is not counted.
+        self.thread = threading.get_ident()
         #: Python's own profiler, in C: a profile function written in Python
-        #: cost seconds on a scan that makes a million calls.
+        #: cost seconds on a scan that makes a million calls. It sees Python
+        #: functions only -- not slicing, not a builtin method's own work.
         self.profiler = cProfile.Profile(builtins=False)
 
 
 _TALLY: list[_Tally] = []
 
 
+def _measuring() -> _Tally | None:
+    """The tally of a count running on this thread, or None."""
+    if _TALLY and _TALLY[-1].thread == threading.get_ident():
+        return _TALLY[-1]
+    return None
+
+
 def _count(pattern: re.Pattern, text: Any, how: str, pos: int = 0, endpos: int = sys.maxsize,
            limit: int = 0) -> None:
-    if not _TALLY or not isinstance(text, str):
+    tally = _measuring()
+    if tally is None or not isinstance(text, str):
         return
-    tally = _TALLY[-1]
     profiled = tally.mode != "read"
     if profiled:
         tally.profiler.disable()  # the matcher's own calls are not the function's
     try:
         tally.patterns += 1
+        tally.bound = max(tally.bound, largest_bound(pattern.pattern, pattern.flags))
         tally.chars += max(0, min(endpos, len(text)) - pos)
         if tally.mode == "steps":
             tally.regex += steps(pattern, text, how, pos=pos, endpos=endpos, limit=limit)
@@ -466,7 +525,12 @@ def _count(pattern: re.Pattern, text: Any, how: str, pos: int = 0, endpos: int =
 
 
 class CountingPattern:
-    """A compiled pattern whose calls are counted, answering as the real one."""
+    """A compiled pattern whose calls are counted, answering as the real one.
+
+    It is not a ``re.Pattern`` (that type takes no subclass): while a count
+    runs, ``isinstance(p, re.Pattern)`` is false for a pattern held in a
+    module, a class or a default, on any thread. Its calls answer as the real
+    pattern's on every thread, and only the measured thread's are counted."""
 
     def __init__(self, real: re.Pattern) -> None:
         self._real = real
@@ -513,36 +577,76 @@ class CountingPattern:
         return self._real.split(string, maxsplit)
 
 
-def _counted(value: Any) -> Any:
+#: How deep a container is read for patterns (``((pattern, "x"),)`` is two).
+_DEPTH = 3
+
+
+def _counted(value: Any, depth: int = 0) -> Any:
     """*value* with each compiled pattern in it counted (a pattern, or a
-    list, tuple, set or dict of them); ``None`` when it holds none."""
-    if isinstance(value, re.Pattern) and isinstance(value.pattern, str):
-        return CountingPattern(value)
-    if isinstance(value, (list, tuple)) and value and all(isinstance(v, re.Pattern) for v in value):
-        return type(value)(CountingPattern(v) if isinstance(v.pattern, str) else v for v in value)
-    if isinstance(value, dict) and value and any(isinstance(v, re.Pattern) for v in value.values()):
-        return {k: _counted(v) or v for k, v in value.items()}
+    list, tuple or dict holding one, nested); ``None`` when it holds none."""
+    if isinstance(value, re.Pattern):
+        return CountingPattern(value) if isinstance(value.pattern, str) else None
+    if depth >= _DEPTH:
+        return None
+    if type(value) in (list, tuple) and value:
+        inner = [_counted(item, depth + 1) for item in value]
+        if all(item is None for item in inner):
+            return None
+        return type(value)(new if new is not None else old for new, old in zip(inner, value, strict=True))
+    if type(value) is dict and value:
+        inner = {key: _counted(item, depth + 1) for key, item in value.items()}
+        if all(item is None for item in inner.values()):
+            return None
+        return {key: inner[key] if inner[key] is not None else item for key, item in value.items()}
     return None
 
 
-_RE_FUNCS = {"search": "search", "match": "match", "fullmatch": "fullmatch", "findall": "all",
-             "finditer": "all", "sub": "all", "subn": "all", "split": "all"}
+def _counted_defaults(function: Any, undo: list[Callable[[], None]]) -> None:
+    """A function's default arguments (``def f(s, _rx=OLD)``) counted."""
+    defaults = getattr(function, "__defaults__", None)
+    if defaults:
+        counted = _counted(defaults)
+        if counted is not None:
+            function.__defaults__ = counted
+            undo.append(lambda f=function, d=defaults: setattr(f, "__defaults__", d))
+    keywords = getattr(function, "__kwdefaults__", None)
+    if keywords:
+        counted = _counted(keywords)
+        if counted is not None:
+            function.__kwdefaults__ = counted
+            undo.append(lambda f=function, d=keywords: setattr(f, "__kwdefaults__", d))
+
+
+def _count_in(space: dict, set_item: Callable[[str, Any], None], undo: list[Callable[[], None]]) -> None:
+    for attr, value in list(space.items()):
+        counted = _counted(value)
+        if counted is not None:
+            set_item(attr, counted)
+            undo.append(lambda a=attr, v=value: set_item(a, v))
 
 
 @contextmanager
 def _patterns_counted(fn: Callable[..., Any]):
-    """Every pattern *fn* can reach through a module's globals, its closure
-    or ``re``'s functions answers through a :class:`CountingPattern`."""
+    """Every pattern *fn* can reach answers through a :class:`CountingPattern`:
+    held in a module's globals (a Kazma or test module), in a class of one,
+    in a function's default arguments, in *fn*'s closure, or made by ``re``'s
+    own functions on the measured thread. A pattern held elsewhere (a module
+    outside Kazma, an instance, a cache filled before) is not counted:
+    :mod:`tests._growth` refuses a count that reached no pattern."""
     undo: list[Callable[[], None]] = []
     for name, module in list(sys.modules.items()):
         if not isinstance(module, types.ModuleType) or not name.startswith(_MODULE_PREFIXES):
             continue
         space = vars(module)
-        for attr, value in list(space.items()):
-            counted = _counted(value)
-            if counted is not None:
-                space[attr] = counted
-                undo.append(lambda s=space, a=attr, v=value: s.__setitem__(a, v))
+        _count_in(space, space.__setitem__, undo)
+        for value in list(space.values()):
+            if isinstance(value, type) and getattr(value, "__module__", None) == name:
+                _count_in(dict(vars(value)), lambda a, v, cls=value: setattr(cls, a, v), undo)
+                for member in vars(value).values():
+                    _counted_defaults(getattr(member, "__func__", member), undo)
+            elif isinstance(value, types.FunctionType) and getattr(value, "__module__", None) == name:
+                _counted_defaults(value, undo)
+    _counted_defaults(fn, undo)
     for cell in getattr(fn, "__closure__", None) or ():
         try:
             value = cell.cell_contents
@@ -552,21 +656,56 @@ def _patterns_counted(fn: Callable[..., Any]):
         if counted is not None:
             cell.cell_contents = counted
             undo.append(lambda c=cell, v=value: setattr(c, "cell_contents", v))
-    real_compile = re.compile
-    originals = {name: getattr(re, name) for name in (*_RE_FUNCS, "compile")}
+    originals = {name: getattr(re, name) for name in _RE_FUNCTIONS}
+    owner = threading.get_ident()
 
-    def compile_counted(pattern, flags=0):
-        real = real_compile(pattern, flags) if not isinstance(pattern, CountingPattern) else pattern._real
-        return CountingPattern(real) if isinstance(real.pattern, str) else real
+    def counted_compile(pattern, flags=0):
+        if isinstance(pattern, CountingPattern):
+            pattern = pattern._real
+        real = originals["compile"](pattern, flags)
+        if threading.get_ident() != owner or not isinstance(real.pattern, str):
+            return real
+        return CountingPattern(real)
 
-    def module_function(name):
-        def call(pattern, *args, **kwargs):
-            return getattr(compile_counted(pattern, kwargs.pop("flags", 0)), name)(*args, **kwargs)
+    # re's own signatures, positional arguments as re takes them; another
+    # thread gets re's own function.
+    def search(pattern, string, flags=0):
+        return counted_compile(pattern, flags).search(string)
+
+    def match(pattern, string, flags=0):
+        return counted_compile(pattern, flags).match(string)
+
+    def fullmatch(pattern, string, flags=0):
+        return counted_compile(pattern, flags).fullmatch(string)
+
+    def findall(pattern, string, flags=0):
+        return counted_compile(pattern, flags).findall(string)
+
+    def finditer(pattern, string, flags=0):
+        return counted_compile(pattern, flags).finditer(string)
+
+    def sub(pattern, repl, string, count=0, flags=0):
+        return counted_compile(pattern, flags).sub(repl, string, count)
+
+    def subn(pattern, repl, string, count=0, flags=0):
+        return counted_compile(pattern, flags).subn(repl, string, count)
+
+    def split(pattern, string, maxsplit=0, flags=0):
+        return counted_compile(pattern, flags).split(string, maxsplit)
+
+    replacements = {"compile": counted_compile, "search": search, "match": match, "fullmatch": fullmatch,
+                    "findall": findall, "finditer": finditer, "sub": sub, "subn": subn, "split": split}
+
+    def on_this_thread(name: str) -> Callable[..., Any]:
+        mine, theirs = replacements[name], originals[name]
+
+        def call(*args, **kwargs):
+            return (mine if threading.get_ident() == owner else theirs)(*args, **kwargs)
+        call.__name__ = name
         return call
 
-    re.compile = compile_counted
-    for name in _RE_FUNCS:
-        setattr(re, name, module_function(name))
+    for name in _RE_FUNCTIONS:
+        setattr(re, name, on_this_thread(name))
     try:
         yield
     finally:
@@ -574,6 +713,9 @@ def _patterns_counted(fn: Callable[..., Any]):
             setattr(re, name, value)
         for step in reversed(undo):
             step()
+
+
+_RE_FUNCTIONS = ("compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split")
 
 
 def _as_counted_callable(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -584,19 +726,8 @@ def _as_counted_callable(fn: Callable[..., Any]) -> Callable[..., Any]:
     return fn
 
 
-def work(fn: Callable[..., Any], *args: Any, mode: str = "steps") -> int:
-    """What ``fn(*args)`` costs, counted. *mode*:
-
-    * ``steps``: the regex engine's steps for every pattern call it makes,
-      plus the Python calls it makes;
-    * ``chars``: the characters handed to the engine (for inputs too large
-      to run through the matcher), plus the Python calls;
-    * ``read``: the characters handed to the engine, no more -- what a cap
-      on a scan bounds, without a profiler (a capped scanner makes 2.4
-      million Python calls on its 2,000 characters: seconds under one).
-
-    Raises when it reached no pattern and made no call: a count of nothing
-    measures nothing."""
+def work_detail(fn: Callable[..., Any], *args: Any, mode: str = "steps") -> Work:
+    """:func:`work`, with what it counted."""
     if mode not in ("steps", "chars", "read"):
         raise ValueError(f"unknown mode {mode!r}")
     tally = _Tally(mode)
@@ -618,4 +749,23 @@ def work(fn: Callable[..., Any], *args: Any, mode: str = "steps") -> int:
         tally.calls = sum(entry.callcount for entry in tally.profiler.getstats())
     if not tally.patterns and not tally.calls:
         raise AssertionError(f"{fn!r} reached no pattern and made no call: nothing was measured")
-    return (tally.regex if mode == "steps" else tally.chars) + tally.calls
+    total = (tally.regex if mode == "steps" else tally.chars) + tally.calls
+    return Work(total, mode, tally.regex, tally.calls, tally.chars, tally.patterns, tally.bound)
+
+
+def work(fn: Callable[..., Any], *args: Any, mode: str = "steps") -> int:
+    """What ``fn(*args)`` costs, counted. *mode*:
+
+    * ``steps``: the regex engine's steps for every pattern call it makes,
+      plus the Python calls it makes;
+    * ``chars``: the characters handed to the engine (for inputs too large
+      to run through the matcher), plus the Python calls;
+    * ``read``: the characters handed to the engine, no more -- what a cap
+      on a scan bounds, without a profiler (a capped scanner makes 2.4
+      million Python calls on its 2,000 characters: seconds under one).
+
+    It cannot see work done outside a pattern and a Python call: a slice, a
+    builtin method's scan (``str.find``), a pattern it cannot reach. Raises
+    when it reached no pattern and made no call: a count of nothing measures
+    nothing."""
+    return work_detail(fn, *args, mode=mode).total

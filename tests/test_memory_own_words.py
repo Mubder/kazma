@@ -15,6 +15,7 @@ pass still reads all of it, at an inference's trust.
 from __future__ import annotations
 
 import re
+import time
 from unittest.mock import patch
 
 import pytest
@@ -24,6 +25,19 @@ from kazma_core.memory.own_words import own_words
 from kazma_core.memory.provenance import USER_EXPLICIT, agent_write_source
 from kazma_core.memory.remember_request import is_remember_request
 from tests._growth import costs_no_more
+
+#: The coarse ceiling on a long message's read, beside the counted bound:
+#: the count cannot see a slice or a builtin's scan, so a quadratic copy of
+#: the text would count as nothing (the review of 21948ad01). The reads take
+#: 0.1 s or less here; a copy at each line of 1.6 MB takes many seconds.
+CEILING_S = 1.0
+
+
+def _within_the_ceiling(fn, text) -> bool:
+    """Whether ``fn(text)`` returns within :data:`CEILING_S` (a deadline, not a ratio)."""
+    started = time.perf_counter()
+    fn(text)
+    return time.perf_counter() - started < CEILING_S
 
 #: One sentence per quick-pass pattern, and the fact each gives said plainly.
 STATEMENTS = [
@@ -155,6 +169,7 @@ def test_a_long_message_is_read_in_linear_time():
     hostile = ("she said: x\n" * 20000) + ("\"I " * 20000) + ("[Attached: " * 5000) + ("> " * 20000)
     holds, small, big = costs_no_more(own_words, hostile, hostile * 4, slack=6)
     assert holds, (small, big)
+    assert _within_the_ceiling(own_words, hostile * 4)
 
 
 # ── negative control: the paths as they were ─────────────────────────────
@@ -337,6 +352,7 @@ def test_the_reviews_rules_read_a_long_message_in_linear_time(piece):
     small = piece * 4000
     holds, once, big = costs_no_more(own_words, small, small * 4, slack=6)
     assert holds, (piece, once, big)
+    assert _within_the_ceiling(own_words, small * 4), piece
 
 
 # ── the security review of F1's second half (2026-11-18) ─────────────────
@@ -500,6 +516,7 @@ def test_every_scanner_reads_a_long_message_in_bounded_time(shape):
     small = shape * (25_000 // len(shape))  # past the cap, which is 2,000 characters
     holds, once, big = costs_no_more(read, small, small * 4, slack=3, mode="read")
     assert holds, (shape, once, big)
+    assert _within_the_ceiling(read, small * 4), shape
 
 
 def test_control_without_the_cap_a_long_message_costs_its_length(monkeypatch):
@@ -692,6 +709,7 @@ def test_rule_bs_shapes_read_a_long_message_in_bounded_time(piece):
     small = piece * (100_000 // len(piece))
     holds, once, big = costs_no_more(own_words, small, small * 4, slack=3)
     assert holds, (piece, once, big)
+    assert _within_the_ceiling(own_words, small * 4), piece
 
 
 # ── rule C: a pasted text the user asks to remember is not their statement ──

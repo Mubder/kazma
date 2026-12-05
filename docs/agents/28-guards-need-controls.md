@@ -28,7 +28,14 @@ answers on every call and on every product regex literal), and the Python
 calls. A count repeats exactly; `counted()` refuses one that does not. Count
 a bounded repeat past twice its bound (below it, a linear `{1,60}?` reads
 as growing). A cap is measured by the characters handed to the engine
-(`mode="read"`). The regex sweep's clock only screens; the count names a
+(`mode="read"`). A count cannot see a slice, a builtin's own scan
+(`str.find`) or a pattern held out of its reach (a module outside Kazma),
+so every claim refuses a count that reached no pattern, and `stays_linear`
+one that did not grow, unless the caller says so; a long input's read
+keeps a coarse ceiling on its time beside the count (a deadline, not a
+ratio). Patterns in a class, a nested tuple or a default argument are
+counted; `re`'s functions keep their positional signatures, and another
+thread gets `re` itself, uncounted. The regex sweep's clock only screens; the count names a
 pattern. The old userinfo control, twice the input timed, read 2.3 times
 under a bar of 3 on a shared runner (run 47420775058).
 `tests/test_growth_measure.py` refuses two timings compared by a ratio in any

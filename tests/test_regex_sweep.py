@@ -63,6 +63,8 @@ from re import _parser as sre_parse
 
 import pytest
 
+from tests._regex_work import largest_bound
+
 REPO = Path(__file__).resolve().parents[1]
 N = 3000
 SUSPECT_S = 0.0005     # at N characters: most linear patterns take a tenth of that
@@ -470,31 +472,6 @@ def _run(compiled: re.Pattern[str], op: str, text: str) -> float:
 #: a million steps at 187 characters.
 COUNTED_SMALLEST = N // 64
 COUNTED_LARGEST = N // 4
-
-
-def largest_bound(pattern: str, flags: int) -> int:
-    """The largest finite bound of a repeat in *pattern* (60 for ``{1,60}?``), or 0."""
-    def walk(items) -> int:
-        most = 0
-        for op, av in items:
-            if op in (sre_c.MAX_REPEAT, sre_c.MIN_REPEAT, sre_c.POSSESSIVE_REPEAT):
-                most = max(most, 0 if av[1] == sre_c.MAXREPEAT else av[1], walk(av[2]))
-            elif op is sre_c.SUBPATTERN:
-                most = max(most, walk(av[3]))
-            elif op is sre_c.ATOMIC_GROUP:
-                most = max(most, walk(av))
-            elif op in (sre_c.ASSERT, sre_c.ASSERT_NOT):
-                most = max(most, walk(av[1]))
-            elif op is sre_c.BRANCH:
-                most = max(most, *(walk(branch) for branch in av[1]))
-            elif op is sre_c.GROUPREF_EXISTS:
-                most = max(most, walk(av[1]), walk(av[2]) if av[2] else 0)
-        return most
-
-    try:
-        return walk(sre_parse.parse(pattern, flags))
-    except (re.error, ValueError, TypeError):
-        return 0
 
 
 def counted_sizes(pattern: str, flags: int) -> tuple[int, int]:

@@ -26,15 +26,18 @@ import ast
 import random
 import re
 import subprocess
+import sys
+import threading
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from tests import _regex_work
-from tests._growth import counted, grows_faster_than_linear, stays_linear
-from tests._regex_work import UnsupportedPattern, _Engine, _re_spans, work
+from tests._growth import counted, growth_sizes, grows_faster_than_linear, stays_linear
+from tests._regex_work import UnsupportedPattern, _Engine, _re_spans, work, work_detail
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -249,6 +252,8 @@ def test_control_a_helper_that_times_on_its_own_is_found():
 
 
 _CLOCKS = {"perf_counter", "perf_counter_ns", "monotonic", "monotonic_ns", "process_time", "time"}
+#: The modules that read a clock, and their clock functions.
+_CLOCK_MODULES = {"time": _CLOCKS, "timeit": {"default_timer"}}
 
 #: Tests that compare two timings by a ratio, and why no count measures it.
 TIMED_RATIOS_DECLARED = {
@@ -257,9 +262,32 @@ TIMED_RATIOS_DECLARED = {
 }
 
 
-def _reads_the_clock(node: ast.AST) -> bool:
-    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CLOCKS
-            and isinstance(node.func.value, ast.Name) and node.func.value.id in ("time", "_time"))
+def _clock_names(tree: ast.AST) -> tuple[dict[str, str], set[str]]:
+    """What the file's imports bind to a clock: names of a clock module
+    (``import time as _t``: ``_t`` is ``time``), and names of a clock
+    function (``from time import perf_counter as pc``: ``pc``)."""
+    modules: dict[str, str] = {}
+    functions: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in _CLOCK_MODULES:
+                    modules[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in _CLOCK_MODULES:
+            for alias in node.names:
+                if alias.name in _CLOCK_MODULES[node.module]:
+                    functions.add(alias.asname or alias.name)
+    return modules, functions
+
+
+def _reads_the_clock(node: ast.AST, modules: dict[str, str], functions: set[str]) -> bool:
+    """A call of a clock, under whatever name the file's imports gave it."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in modules:
+        return func.attr in _CLOCK_MODULES[modules[func.value.id]]
+    return isinstance(func, ast.Name) and func.id in functions
 
 
 def timed_ratios(source: str) -> list[int]:
@@ -268,8 +296,13 @@ def timed_ratios(source: str) -> list[int]:
     a clock reading, a value made from one, or a call of a function of the
     file that reads the clock."""
     tree = ast.parse(source)
+    modules, functions = _clock_names(tree)
+
+    def clock(node: ast.AST) -> bool:
+        return _reads_the_clock(node, modules, functions)
+
     timing_helpers = {fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-                      and any(_reads_the_clock(n) for n in ast.walk(fn))} | {"timed", "_timed", "elapsed"}
+                      and any(clock(n) for n in ast.walk(fn))} | {"timed", "_timed", "elapsed"}
     found = []
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -278,7 +311,7 @@ def timed_ratios(source: str) -> list[int]:
 
         def is_timed(expr: ast.AST, timed=timed) -> bool:
             for n in ast.walk(expr):
-                if _reads_the_clock(n) or (isinstance(n, ast.Name) and n.id in timed):
+                if clock(n) or (isinstance(n, ast.Name) and n.id in timed):
                     return True
                 if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", None)) in timing_helpers:
                     return True
@@ -305,8 +338,8 @@ def test_no_test_compares_two_timings_by_a_ratio():
     for path in _test_files():
         rel = path.relative_to(REPO).as_posix()
         source = path.read_text(encoding="utf-8")
-        if not any(clock in source for clock in _CLOCKS if clock != "time") and "time.time(" not in source:
-            continue
+        if "import time" not in source and "from time import" not in source and "timeit" not in source:
+            continue  # nothing here reads a clock
         lines = timed_ratios(source)
         if lines and rel not in TIMED_RATIOS_DECLARED:
             found[rel] = lines
@@ -344,3 +377,156 @@ def test_control_each_timed_ratio_shape_is_found():
         "    assert _timed(len, 'a') < 1.0\n"
     )
     assert timed_ratios(planted) == [9, 10, 13, 16]
+
+
+@pytest.mark.parametrize(("imports", "call"), [
+    ("from time import perf_counter as pc", "pc()"),
+    ("from time import monotonic", "monotonic()"),
+    ("import time as _t", "_t.perf_counter()"),
+    ("from timeit import default_timer", "default_timer()"),
+    ("import timeit", "timeit.default_timer()"),
+])
+def test_a_clock_under_another_name_is_found(imports, call):
+    planted = (
+        f"{imports}\n"
+        "def test_old(fn):\n"
+        f"    start = {call}\n"
+        "    fn('a')\n"
+        f"    short = {call} - start\n"
+        f"    start = {call}\n"
+        "    fn('aa')\n"
+        f"    long = {call} - start\n"
+        "    assert long > short * 3\n"
+    )
+    assert timed_ratios(planted) == [9]
+
+
+def test_control_a_name_that_is_no_clock_is_not_found():
+    """``perf_counter`` defined here, ``time`` a local object: no clock is read."""
+    planted = (
+        "def perf_counter():\n"
+        "    return 1.0\n"
+        "def test_counts(time):\n"
+        "    short = perf_counter()\n"
+        "    long = time.perf_counter()\n"
+        "    assert long > short * 3\n"
+    )
+    assert timed_ratios(planted) == []
+
+
+# ── what a count cannot see, it does not vouch for (the review of 21948ad01) ──
+
+class _HeldInAClass:
+    OLD = _OLD_USERINFO
+
+
+_HELD_IN_PAIRS = ((_OLD_USERINFO, "x"),)
+
+
+def _slices(text: str) -> None:
+    for i in range(len(text)):
+        text[i:]  # noqa: B018 -- the copy is the work
+
+
+def _finds(text: str) -> None:
+    for i in range(len(text)):
+        text.find("@", i)
+
+
+def _class_attribute(text: str) -> list:
+    return _HeldInAClass.OLD.findall(text)
+
+
+def _tuple_of_tuples(text: str) -> list:
+    return [pattern.sub(repl, text) for pattern, repl in _HELD_IN_PAIRS]
+
+
+def _default_argument(text: str, _pattern=_OLD_USERINFO) -> list:
+    return _pattern.findall(text)
+
+
+@pytest.mark.parametrize("quadratic", [_slices, _finds], ids=["a slicing loop", "a str.find loop"])
+def test_a_quadratic_loop_the_count_cannot_see_is_refused(quadratic):
+    """Counted as nothing at both sizes, they read as linear; now refused."""
+    with pytest.raises(AssertionError, match="reached no pattern"):
+        stays_linear(quadratic, _letters, 200)
+    with pytest.raises(AssertionError, match="did not grow"):
+        stays_linear(quadratic, _letters, 200, patterns=False)
+
+
+@pytest.mark.parametrize("quadratic", [_class_attribute, _tuple_of_tuples, _default_argument],
+                         ids=["a class attribute", "a tuple of tuples", "a default argument"])
+def test_a_quadratic_pattern_held_out_of_the_way_is_counted(quadratic):
+    assert not stays_linear(quadratic, _letters, 200)
+    assert grows_faster_than_linear(quadratic, _letters, 200)
+
+
+def test_a_pattern_held_outside_kazma_is_refused(monkeypatch):
+    elsewhere = types.ModuleType("elsewhere_patterns")
+    elsewhere.OLD = _OLD_USERINFO
+    monkeypatch.setitem(sys.modules, "elsewhere_patterns", elsewhere)
+
+    def held_elsewhere(text: str) -> list:
+        return sys.modules["elsewhere_patterns"].OLD.findall(text)
+
+    with pytest.raises(AssertionError, match="reached no pattern"):
+        stays_linear(held_elsewhere, _letters, 200)
+
+
+def test_a_bound_raises_the_size_a_growth_is_read_at():
+    """``(?:a{1,60})`` below twice its bound read as growing; the size is lifted past it."""
+    bounded = re.compile(r"a{1,60}@")
+    small, factor = growth_sizes(bounded.findall, _letters, 200)
+    assert len(_letters(small)) >= 120 and factor == 2, (small, factor)
+    assert not grows_faster_than_linear(bounded.findall, _letters, 200)
+
+
+def test_control_below_its_bound_a_linear_pattern_reads_as_growing(monkeypatch):
+    bounded = re.compile(r"a{1,60}@")
+    monkeypatch.setattr("tests._growth.GROWTH_BOUND_CHARS", 0)
+    assert grows_faster_than_linear(bounded.findall, _letters, 200)
+
+
+# ── re's functions while a count runs ────────────────────────────────────────
+
+def _positional(text: str) -> tuple:
+    return (re.sub("a", "b", text, 1, re.IGNORECASE), re.subn("a", "b", text, 2, re.IGNORECASE),
+            re.split("a", text, 1, re.IGNORECASE), re.search("A", text, re.IGNORECASE),
+            re.findall("A", text, re.IGNORECASE))
+
+
+def test_re_functions_take_their_arguments_by_position_while_counted():
+    text = "aaaa"
+    assert work(_positional, text) > 0
+    assert repr(_positional(text)) == repr((re.sub("a", "b", text, 1, re.IGNORECASE),
+                                            re.subn("a", "b", text, 2, re.IGNORECASE),
+                                            re.split("a", text, 1, re.IGNORECASE),
+                                            re.search("A", text, re.IGNORECASE),
+                                            re.findall("A", text, re.IGNORECASE)))
+
+
+def test_another_thread_gets_re_itself_and_is_not_counted():
+    seen: dict[str, object] = {}
+    started, release = threading.Event(), threading.Event()
+
+    def other_thread() -> None:
+        started.set()
+        release.wait(5)
+        seen["compiled"] = re.compile("a+")
+        seen["held"] = _OLD_USERINFO.findall("a" * 400)  # held in this module: counted on the owner only
+
+    def measured(text: str) -> list:
+        worker = threading.Thread(target=other_thread)
+        worker.start()
+        started.wait(5)
+        release.set()
+        worker.join(5)
+        return _OLD_USERINFO.findall(text)
+
+    alone = work_detail(lambda text: _OLD_USERINFO.findall(text), "a" * 20)
+    with_thread = work_detail(measured, "a" * 20)
+    assert isinstance(seen["compiled"], re.Pattern)
+    assert seen["held"] == []
+    # The engine's steps are the measured thread's alone: the other thread's
+    # run of 400 letters (about 240,000 steps) is not in them.
+    assert (with_thread.regex, with_thread.patterns) == (alone.regex, alone.patterns), (alone, with_thread)
