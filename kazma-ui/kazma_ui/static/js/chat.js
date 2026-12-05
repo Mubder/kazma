@@ -5226,9 +5226,17 @@
   function appendMessage(role, content, attachmentName, ts, opts) {
     var wrapper = document.createElement('div');
     wrapper.className = 'message message-' + role;
-    // The account that wrote a person's message (Spaces S1-08): none for
-    // one the person looking just sent. person_colours.js reads it.
-    if (role === 'user' && opts && opts.author) wrapper.setAttribute('data-author', String(opts.author));
+    // The account that wrote a person's message (Spaces S1-08), as the
+    // history or the live frame names it; a row this tab sends itself names
+    // no author yet and is marked as the tab's own. A history row that names
+    // nobody is nobody's (person_colours.js: never guessed to be the reader's).
+    if (role === 'user') {
+      if (opts && Object.prototype.hasOwnProperty.call(opts, 'author')) {
+        if (opts.author) wrapper.setAttribute('data-author', String(opts.author));
+      } else {
+        wrapper.setAttribute('data-own', '1');
+      }
+    }
     if (role === 'assistant' && content && String(content).trim()) {
       _turnPainted = true;  // any painted assistant text counts as a reply
     }

@@ -163,7 +163,7 @@
      shades, tests/test_person_colours.py the two equal and their contrast).
      Dark shades: 3:1 as a border on the card, the near-black tag ink 4.5:1
      on them. Kazma's blue and the accent are never one of them. */
-  --person-sky: #7cc4fa;
+  --person-sky: #bae6fd;
   --person-amber: #f5b546;
   --person-rose: #f58fb5;
   --person-mint: #5fd3a8;
@@ -5357,7 +5357,7 @@ details.kazma-working > summary {
   --on-accent: var(--accent-chosen-light-on, #ffffff);
   /* Each person's colour, light shades: white tag ink 4.5:1 on them, and
      3:1 as a border on white. */
-  --person-sky: #0369a1;
+  --person-sky: #0c4a6e;
   --person-amber: #b45309;
   --person-rose: #be185d;
   --person-mint: #047857;

@@ -8,8 +8,11 @@
  * - The header chip: a dot per member, and "N people" for a shared space.
  * - A person's message row: its author's colour, own or other, the reader's
  *   own "You" tag and initial; a row of someone no longer in the space is
- *   drawn in the neutral ink; a row naming no author is the reader's own
- *   (as before Spaces).
+ *   drawn in the neutral ink; a row naming no author (written before Spaces
+ *   was enforced, or whose author was in doubt) is nobody's -- the neutral
+ *   ink, the start side, no "You" -- unless this tab sent it (data-own).
+ *   The review of 5 Dec, M1: such a row was drawn as the reader's own, so
+ *   a member saw the owner's old messages as theirs.
  * - Control: on a page that does not enforce Spaces nothing is set at all.
  */
 "use strict";
@@ -55,7 +58,8 @@ function page(opts) {
   const rows = (opts.rows || []).map((author) => {
     const row = new El("div");
     row.className = "message message-user";
-    if (author) row.setAttribute("data-author", author);
+    if (author === "<sent here>") row.setAttribute("data-own", "1");
+    else if (author) row.setAttribute("data-author", author);
     const avatar = new El("div");
     avatar.className = "message-avatar message-avatar-user";
     avatar.textContent = "You";
@@ -101,7 +105,8 @@ test("the line is one token, or equal parts in order, mirrored in RTL", () => {
 });
 
 test("a shared space: the line, the chip and each person's row", () => {
-  const p = page({ enforced: true, space: "trip", me: "owner", rows: ["owner", "psara", "pgone", ""] });
+  const p = page({ enforced: true, space: "trip", me: "owner",
+                   rows: ["owner", "psara", "pgone", "", "<sent here>"] });
   assert.strictEqual(colours.apply(p.document, SHARED), true);
   assert.strictEqual(p.ROOT.getAttribute("data-person-colours"), "on");
   assert.strictEqual(p.byId["person-line"].hidden, false);
@@ -111,7 +116,7 @@ test("a shared space: the line, the chip and each person's row", () => {
   assert.strictEqual(p.byId["space-people"].textContent, "2 people");
   assert.strictEqual(p.byId["space-people"].hidden, false);
 
-  const [mine, sara, gone, unnamed] = p.rows;
+  const [mine, sara, gone, unnamed, sent] = p.rows;
   assert.ok(mine.classList.contains("message-own") && !mine.classList.contains("message-other"));
   assert.strictEqual(mine.getAttribute("data-person-colour"), "sky");
   assert.strictEqual(mine.querySelector(".message-author").textContent, "You");
@@ -121,8 +126,15 @@ test("a shared space: the line, the chip and each person's row", () => {
   assert.strictEqual(sara.querySelector(".message-author"), null, "chat.js writes another member's name");
   assert.strictEqual(gone.getAttribute("data-person-colour"), "none");
   assert.ok(gone.classList.contains("message-other"));
-  // No author named: the reader's own, as the page drew it before Spaces.
-  assert.ok(unnamed.classList.contains("message-own"));
+  // No author named: nobody's -- never guessed to be the reader's.
+  assert.ok(unnamed.classList.contains("message-other") && !unnamed.classList.contains("message-own"));
+  assert.strictEqual(unnamed.getAttribute("data-person-colour"), "none");
+  assert.strictEqual(unnamed.querySelector(".message-author"), null, "no You tag");
+  assert.strictEqual(unnamed.querySelector(".message-avatar").textContent, "");
+  // A row this tab sent (no author recorded yet): the reader's own.
+  assert.ok(sent.classList.contains("message-own"));
+  assert.strictEqual(sent.getAttribute("data-person-colour"), "sky");
+  assert.strictEqual(sent.querySelector(".message-author").textContent, "You");
   // Marking twice adds no second tag.
   colours.mark(mine);
   assert.strictEqual(mine.querySelectorAll(".message-author").length, 1);

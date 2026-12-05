@@ -117,13 +117,33 @@ def test_the_page_script_names_the_same_palette() -> None:
     assert re.findall(r"'(\w+)'", listed) == list(colours.PALETTE_IDS)
 
 
-def test_kazma_s_blue_and_the_accents_are_never_offered() -> None:
+def _kazma_s_own_blues() -> set[str]:
+    """Kazma's blue, the theme accents, and the theme's own secondary and
+    info blues in both themes (read from the stylesheet)."""
     css = KAZMA_CSS.read_text(encoding="utf-8")
-    accents = {"#3b82f6", "#2563eb", "#60a5fa", "#1d4ed8"}
-    accents |= {m.lower() for m in re.findall(r"--accent:\s*var\(--accent-chosen-(?:dark|light),\s*(#[0-9a-fA-F]{6})", css)}
+    blues = {"#3b82f6", "#2563eb", "#60a5fa", "#1d4ed8"}
+    blues |= {m.lower() for m in re.findall(r"--accent:\s*var\(--accent-chosen-(?:dark|light),\s*(#[0-9a-fA-F]{6})", css)}
+    from tests.test_ui_color_tokens import _token_tables
+
+    dark, light, _ = _token_tables(css)
+    for table in (dark, light):
+        for token in ("--secondary", "--info"):
+            blues.add(table[token].strip().lower())
+    return blues
+
+
+def test_kazma_s_blue_and_the_accents_are_never_offered() -> None:
+    """Also the theme's --secondary and --info (the review of 5 Dec, L2: the
+    light Sky was the light theme's --secondary and --info)."""
+    blues = _kazma_s_own_blues()
+    assert {"#38bdf8", "#0369a1"} <= blues
     shades = {s for _cid, dark, light in colours.PALETTE for s in (dark, light)}
-    assert len(accents) >= 4 and not (accents & shades)
+    assert len(blues) >= 6 and not (blues & shades), blues & shades
     assert len(set(colours.PALETTE_IDS)) == len(colours.PALETTE) == 8
+
+
+def test_negative_control_the_mockup_s_sky_is_caught() -> None:
+    assert "#0369a1" in _kazma_s_own_blues()
 
 
 # ── One person, one colour ──────────────────────────────────────────────
@@ -193,22 +213,36 @@ def test_more_people_than_colours_leaves_the_newest_without_one(fresh) -> None:
     assert held["p8"] == "" and sorted(c for c in held.values() if c) == sorted(colours.PALETTE_IDS)
 
 
-def test_the_registry_refuses_two_people_with_one_colour(fresh) -> None:
+def test_a_claim_of_a_taken_or_unknown_colour_is_refused(fresh) -> None:
     _add_account("psara", "Sara", at="2026-12-01T00:00:00")
     with pytest.raises(identity.IdentityError) as caught:
         colours.set_colour("psara", "sky")
-    assert caught.value.code == "colour_taken"
-
-    def force(reg: dict[str, Any]) -> None:  # past set_colour: the store's own rule
-        reg["accounts"]["psara"]["colour"] = "sky"
-
-    with pytest.raises(identity.IdentityError) as caught:
-        identity.update_registry(force)
     assert caught.value.code == "colour_taken"
     with pytest.raises(identity.IdentityError) as caught:
         colours.set_colour("psara", "blue")
     assert caught.value.code == "bad_colour"
     assert identity.read_registry()["accounts"]["psara"]["colour"] == "amber"
+
+
+def test_a_colour_held_twice_is_repaired_not_every_write_refused(fresh, caplog) -> None:
+    """The review of 5 Dec, L3: a registry restored or edited outside Kazma
+    with two people holding one colour made every registry write refuse
+    (``colour_taken``) -- invitations, deletions, sign-in notes. The next
+    write repairs it instead, and says so: the earlier keeps it."""
+    import logging
+
+    _add_account("psara", "Sara", at="2026-12-01T00:00:00")
+    _add_account("pomar", "Omar", at="2026-12-02T00:00:00")
+    store = get_config_store()
+    raw = store.get(identity.REGISTRY_KEY, None)
+    raw["accounts"]["psara"]["colour"] = "teal"
+    raw["accounts"]["pomar"]["colour"] = "teal"
+    store.set(identity.REGISTRY_KEY, raw)  # outside Kazma's writer
+    with caplog.at_level(logging.WARNING, logger="kazma_core.spaces.colours"):
+        identity.set_called_names(OWNER_ACCOUNT_ID, ["Mona"])  # any write
+    held = {a: acc.get("colour") for a, acc in identity.read_registry()["accounts"].items()}
+    assert held["psara"] == "teal" and held["pomar"] == "amber" and held[OWNER_ACCOUNT_ID] == "sky"
+    assert any("held twice" in r.getMessage() for r in caplog.records)
 
 
 def _race(claim) -> list[str]:

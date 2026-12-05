@@ -110,11 +110,16 @@
         return [this.activeProvider, this.activeModel].filter(Boolean).join(' · ');
       },
 
-      setLang(next) {
+      // The cookie and the person's account, through the one helper the
+      // header's switch uses (modules/components.js saveLanguage).
+      async setLang(next) {
         if (next === this.lang) return;
-        try { localStorage.setItem('kazma-lang', next); } catch (e) { /* storage blocked */ }
-        var secure = window.location.protocol === 'https:' ? ';secure' : '';
-        document.cookie = 'kazma-lang=' + next + ';path=/;max-age=31536000;samesite=lax' + secure;
+        if (typeof window.kazmaSaveLanguage === 'function') {
+          await window.kazmaSaveLanguage(next);
+        } else {  // the shell's modules did not load: this browser at least
+          document.cookie = 'kazma-lang=' + next + ';path=/;max-age=31536000;samesite=lax' +
+            (window.location.protocol === 'https:' ? ';secure' : '');
+        }
         window.location.reload();
       },
 

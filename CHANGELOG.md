@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## Person colours and the language at sign-in: the review round (2026-12-06)
+
+- **A message that names no author is nobody's**, never the reader's: a
+  member saw the owner's messages from before Spaces as their own. Only a
+  row naming the reader, or one this tab sent (`data-own`), is drawn as
+  theirs; any other is the neutral ink, on the start side, with no "You".
+- **Sky moved** off the theme's own blues: #bae6fd dark (was #7cc4fa, next to
+  the dark theme's #38bdf8) and #0c4a6e light (was #0369a1, the light theme's
+  `--secondary` and `--info`); the palette test forbids both tokens now.
+- **A colour held twice** (a registry restored or edited outside Kazma) is
+  repaired at the next write, said at WARNING; it refused every registry
+  write install-wide.
+- **A language pressed on the sign-in or invitation page wins** at the
+  sign-in and is saved on the account; only a cookie from before loses to
+  the account's choice. A browser whose session ended is a visitor (its own
+  Accept-Language), not the install's language.
+- **The language step never fails a sign-in**: it runs after the session is
+  made, outside that step's error handling (it answered 503).
+- **The Setup guide's switch saves on the account too**; every script that
+  writes the language cookie goes through `kazmaSaveLanguage`
+  (`tests/test_language_writers_save.py`).
+
 ## The header's fixed buttons stand at its outer edge (2026-12-05)
 
 The owner's order: what is always there is pinned at the outer edge, from
@@ -57,8 +79,8 @@ Spaces is enforced: with it off, nothing is drawn and the chat is as before.
   `atomic_update`, so two people claiming one colour at once end with one
   winner. Every shade was measured: the dark shade is at least 7.4:1 as a
   border on the dark card, the tag ink 8.5:1 on it; white ink on the light
-  shade at least 4.99:1, and the light shade on white the same. No shade of
-  the approved palette needed changing.
+  shade at least 4.99:1, and the light shade on white the same. Sky moved off
+  the theme's own blues in the review round (above).
 - **Settings → My account → Your colour** (`GET`/`PUT /api/account/colour`,
   an account route, own sign-in only): a taken colour is disabled and names
   its holder only to someone who shares a space with them, or to the admin.

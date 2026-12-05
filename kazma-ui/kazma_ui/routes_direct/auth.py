@@ -299,24 +299,30 @@ def register_auth_routes(self: Any) -> None:
             status_code=429,
         )
     def _language_cookie(request: Request, resp: Response, session_uid: Any) -> None:
-        """Set the language cookie of a sign-in (``page_language``). Blocking."""
+        """Set the language cookie of a sign-in (``page_language``). Blocking.
+
+        A cosmetic step: nothing in it fails a sign-in. It runs after the
+        session is made, outside that step's error handling, and what it
+        can raise is said at WARNING and the page keeps the language it was
+        served in (the review of 5 Dec, L7: an error here answered a right
+        sign-in with 503 after its session was minted)."""
+        from kazma_core.db.pg_helpers import store_errors
+
         from kazma_ui import page_language, space_binding
         from kazma_ui.auth import _is_https
         from kazma_ui.i18n import current_language
 
-        from kazma_core.db.pg_helpers import store_errors
-
         try:
             account = space_binding.account_of(
                 {"source": "session", "actor": "login", "user_id": str(session_uid or "")})
-        except (RuntimeError, OSError, *store_errors()):
-            # IdentityUnavailable is a RuntimeError: the page keeps the
-            # language it was served in.
-            logger.warning("[auth] the signed-in account could not be read for its language",
-                           exc_info=True)
-            account = None
-        page_language.set_cookie(resp, page_language.sign_in_language(account, current_language()),
-                                 secure=_is_https(request))
+            chosen = page_language.sign_in_language(account, current_language(),
+                                                    page_language.pressed_language(request))
+            page_language.set_cookie(resp, chosen, secure=_is_https(request))
+            resp.delete_cookie(page_language.PRESSED_COOKIE, path="/")
+        except (RuntimeError, OSError, ValueError, TypeError, LookupError, AttributeError,
+                *store_errors()):
+            logger.warning("[auth] the sign-in's language was not set; the page keeps the one "
+                           "it was served in", exc_info=True)
 
     @self.app.post("/api/auth/login")
     async def _auth_login(request: Request) -> Response:
@@ -510,17 +516,17 @@ def register_auth_routes(self: Any) -> None:
                 max_age=60 * 60 * 24 * 14,
             )
             resp.delete_cookie(SECRET_COOKIE, path="/")
-            # The person's own language follows them (5 Dec 2026): the
-            # account's saved choice, else the one this sign-in was served
-            # in, set before the first page is drawn (page_language).
-            await _asyncio.to_thread(_language_cookie, request, resp, session_uid)
-            return resp
         except Exception:
             logger.warning("[auth] opaque session create failed — refusing raw secret cookie", exc_info=True)
             return _JSONResponse(
                 {"error": "session_create_failed", "detail": "Could not mint a login session."},
                 status_code=503,
             )
+        # The person's own language follows them (5 Dec 2026): set before
+        # the first page is drawn (page_language), after the session and
+        # outside its error handling -- it never fails a sign-in.
+        await asyncio.to_thread(_language_cookie, request, resp, session_uid)
+        return resp
     from fastapi import Depends
 
     from kazma_ui.rate_limit import rate_limit

@@ -62,8 +62,11 @@ logger = logging.getLogger(__name__)
 #: first free one: ``(id, dark-theme shade, light-theme shade)``. The owner's
 #: default is Sky (they asked for light blue). Names are the catalog's
 #: ``colours.<id>``. ``kazma.css`` holds the same shades (``--person-<id>``).
+#: Sky was #7cc4fa / #0369a1 in the approved mockup: the light shade was the
+#: light theme's own --secondary and --info, and the dark one sat next to the
+#: dark theme's (#38bdf8); it moved off both (the review of 5 Dec, L2).
 PALETTE: tuple[tuple[str, str, str], ...] = (
-    ("sky", "#7cc4fa", "#0369a1"),
+    ("sky", "#bae6fd", "#0c4a6e"),
     ("amber", "#f5b546", "#b45309"),
     ("rose", "#f58fb5", "#be185d"),
     ("mint", "#5fd3a8", "#047857"),
@@ -121,13 +124,25 @@ def colours_of(reg: dict[str, Any]) -> dict[str, str]:
 def fill_colours(reg: dict[str, Any]) -> None:
     """Give every account of *reg* that has no colour the one
     :func:`colours_of` works out for it, in place. Called by the registry's
-    one writer on every change, so a colour, once shown, is kept. A colour
-    an account holds is never changed here: two accounts that hold one are
-    refused by :func:`check_colours`, not quietly given another."""
+    one writer on every change, so a colour, once shown, is kept.
+
+    Two accounts that hold one colour (a registry restored or edited outside
+    Kazma) are repaired here, said at WARNING: the earlier one in
+    :func:`_order` keeps it and the later is given the first free colour, or
+    none. Refusing them instead failed every write of the registry -- an
+    invitation, a deletion, a sign-in's note -- install-wide (the review of
+    5 Dec, L3)."""
+    keep = _stored(reg)
     for account_id, colour in colours_of(reg).items():
         account_ = reg["accounts"].get(account_id)
-        if not isinstance(account_, dict) or account_.get(_FIELD) in PALETTE_IDS:
+        if not isinstance(account_, dict):
             continue
+        held = account_.get(_FIELD)
+        if held in PALETTE_IDS and keep.get(account_id) == held:
+            continue
+        if held in PALETTE_IDS:
+            logger.warning("[spaces] the colour %s was held twice; account %s now has %s",
+                           held, account_id, colour or "none")
         if colour:
             account_[_FIELD] = colour
         else:

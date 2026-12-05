@@ -8,7 +8,10 @@
  * cookie the in-app switch writes and loads the page again. What was typed
  * in a plain field (a name) is kept across the reload in this tab's
  * sessionStorage, once; a password never is, and the page says so when
- * one had been typed.
+ * one had been typed. The press is marked for a few minutes
+ * (kazma-lang-pressed): the sign-in that follows keeps the language pressed
+ * and saves it on the account, where a cookie from before would lose to the
+ * account's saved choice.
  *
  * window.kazmaSignInLanguage.switchTo(lang, fields, lostPassword)
  * window.kazmaSignInLanguage.restore() -> {fields, lost} (read once)
@@ -27,6 +30,7 @@
         try { window.localStorage.setItem('kazma-lang', lang); } catch (e) { /* the cookie decides */ }
         var secure = window.location.protocol === 'https:' ? ';secure' : '';
         document.cookie = 'kazma-lang=' + lang + ';path=/;max-age=31536000;samesite=lax' + secure;
+        document.cookie = 'kazma-lang-pressed=1;path=/;max-age=1800;samesite=lax' + secure;
         window.location.reload();
     }
 

@@ -98,6 +98,8 @@ def test_control_an_account_with_no_saved_choice_gets_the_install_s(app) -> None
 
 
 def test_the_sign_in_overrides_a_stale_cookie_and_the_cookie_wins_after(app) -> None:
+    """A cookie left from before (not pressed on the sign-in page) loses to
+    the account's saved choice; after the sign-in the cookie wins."""
     account = _person()
     account_language.set_language(account, "ar")
     browser = _browser(app)
@@ -109,6 +111,57 @@ def test_the_sign_in_overrides_a_stale_cookie_and_the_cookie_wins_after(app) -> 
     assert saved.status_code == 200 and saved.json() == {"ok": True, "language": "en"}
     assert account_language.language_of(account) == "en"
     assert _lang(browser.get("/chat").text) == "en"
+
+
+def test_a_language_pressed_on_the_sign_in_page_wins_and_is_saved(app) -> None:
+    """The review of 5 Dec, L5: someone who presses English on the sign-in
+    page and signs in lands in English, and the account keeps it."""
+    account = _person()
+    account_language.set_language(account, "ar")
+    browser = _browser(app)
+    # What the sign-in page's switch writes (sign_in_language.js).
+    browser.cookies.set("kazma-lang", "en")
+    browser.cookies.set("kazma-lang-pressed", "1")
+    answer = _sign_in(browser, username=NAME, password=PASSWORD)
+    assert answer.cookies.get("kazma-lang") == "en"
+    assert account_language.language_of(account) == "en"
+    assert _lang(browser.get("/chat").text) == "en"
+    spent = [h for h in answer.headers.get_list("set-cookie") if h.startswith("kazma-lang-pressed=")]
+    assert spent and "Max-Age=0" in spent[0], "the press is spent by the sign-in"
+
+
+def test_an_ended_session_is_a_visitor_served_its_browser_s_language(app) -> None:
+    """The review of 5 Dec, L4: a browser still sending a session that ended
+    was served the install's language (Arabic on the live install), and the
+    sign-in kept it as the cookie."""
+    _person()
+    visitor = _browser(app)
+    visitor.cookies.set("kazma-session", "a-session-that-ended")
+    visitor.headers["Accept-Language"] = "ar"
+    page = visitor.get("/login")
+    assert _lang(page.text) == "ar"
+    assert _sign_in(visitor, username=NAME, password=PASSWORD).cookies.get("kazma-lang") == "ar"
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, KeyError])
+def test_the_language_step_never_fails_a_sign_in(app, monkeypatch, caplog, error) -> None:
+    """The review of 5 Dec, L7: an error setting the language answered a right
+    sign-in with 503 after its session was minted. It is said, and the
+    sign-in stands."""
+    import logging
+
+    from kazma_ui import page_language
+
+    def broken(*_a, **_k):
+        raise error("the language step broke")
+
+    monkeypatch.setattr(page_language, "sign_in_language", broken)
+    browser = _browser(app)
+    with caplog.at_level(logging.WARNING, logger="kazma_ui.routes_direct.auth"):
+        answer = browser.post("/api/auth/login", json={"secret": SECRET})
+    assert answer.status_code == 200, answer.text
+    assert answer.cookies.get("kazma-session")
+    assert any("language was not set" in r.getMessage() for r in caplog.records)
 
 
 def test_a_signed_in_browser_with_no_cookie_is_served_the_saved_language(app) -> None:

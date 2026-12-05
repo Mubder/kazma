@@ -80,10 +80,22 @@
         return 'linear-gradient(' + (rtl ? 'to left' : 'to right') + ', ' + stops.join(', ') + ')';
     }
 
-    /** The account that wrote a message row: its data-author, else the reader. */
-    function authorOf(wrapper, mine) {
-        var author = wrapper && wrapper.getAttribute ? String(wrapper.getAttribute('data-author') || '') : '';
-        return author || String(mine || '');
+    /** The account that wrote a message row (its data-author), or "". */
+    function authorOf(wrapper) {
+        return wrapper && wrapper.getAttribute ? String(wrapper.getAttribute('data-author') || '') : '';
+    }
+
+    /**
+     * Whether a row is the reader's own: it names the reader as its author,
+     * or this tab sent it (chat.js marks such a row data-own="1"). A row
+     * that names nobody -- written before Spaces was enforced, or whose
+     * author was in doubt -- is nobody's: an author is recorded, never
+     * guessed, so it is never drawn as the reader's.
+     */
+    function isOwn(wrapper, mine) {
+        var author = authorOf(wrapper);
+        if (author) return author === String(mine || '');
+        return !!(wrapper && wrapper.getAttribute && wrapper.getAttribute('data-own') === '1');
     }
 
     function word(key, fallback, vars) {
@@ -105,9 +117,9 @@
      */
     function mark(wrapper) {
         if (!state.on || !wrapper || !wrapper.classList || !wrapper.classList.contains('message-user')) return;
-        var author = authorOf(wrapper, state.mine);
-        var own = author === state.mine;
-        var member = state.byAccount[author] || null;
+        var own = isOwn(wrapper, state.mine);
+        var author = own ? state.mine : authorOf(wrapper);
+        var member = author ? (state.byAccount[author] || null) : null;
         var colour = member && validColour(member.colour) ? member.colour : 'none';
         wrapper.setAttribute('data-person-colour', colour);
         wrapper.classList.toggle('message-own', own);
@@ -128,6 +140,10 @@
         if (own && avatar && member && member.name && member.name !== member.account) {
             avatar.textContent = firstLetter(member.name);
             avatar.setAttribute('translate', 'no');
+        } else if (!author && avatar && avatar.classList.contains('message-avatar-user')
+                   && !avatar.classList.contains('message-avatar-member')) {
+            // Nobody's row: no "You" in its avatar either.
+            avatar.textContent = '';
         }
     }
 
@@ -220,6 +236,7 @@
         membersOf: membersOf,
         lineBackground: lineBackground,
         authorOf: authorOf,
+        isOwn: isOwn,
         firstLetter: firstLetter,
         apply: apply,
         mark: mark,
