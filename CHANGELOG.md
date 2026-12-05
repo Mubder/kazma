@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## A feature that is off is said, never stood in for (2026-12-05)
+
+The owner turned Research off for the test member and asked, as the member,
+"Research the history of Muscat's port". The intent engine found the act
+(research, 0.9) and, with no handler, added its plan note: "Use at least 2
+web_search calls plus read_url_to_file for depth". The member still had
+Web, so Kazma researched by hand for about 800k tokens.
+
+- **The turn says so.** The intent engine's acts name their feature
+  (`features.INTENT_ACTS`: research and deep research are Research,
+  documents, swarm). When the person lacks it, the supervisor replaces the
+  plan with a note: tell them first, in their language, "Deep research is
+  off for you on this Kazma. I can do a quick web search instead, or you
+  can ask the admin to turn Research on." (Arabic for an Arabic message;
+  without Web it says the web is off too), then stop; no run of searches
+  and page reads in its place. The research tools stay unoffered.
+- **People says what each switch covers**, from the catalog in English and
+  Arabic: under the switches ("What each feature covers") and as each
+  switch's tooltip. Web's: searching and reading pages, which is also how
+  Kazma looks a thing up by hand, so Research off alone does not stop web
+  lookups.
+- Tests: `tests/test_feature_off_says_so.py` -- a real supervisor turn with
+  Spaces enforced: the person without Research gets the note (EN and AR
+  words, the web-off wording, another feature's), the person with it gets
+  none (control), and the supervisor as it was sent live's manual-research
+  plan note (control); every feature has its words in both languages.
+
 ## A member's pages ask only for what the member may have (2026-12-05)
 
 The owner's live test as a member (an operator in a personal space): the

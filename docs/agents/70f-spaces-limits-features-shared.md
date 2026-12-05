@@ -124,6 +124,18 @@
     decision whose work needs a feature the person lacks is dropped).
     Refusals name the feature as People does (`features.NAMES`, held equal
     to the catalog) in the message's language.
+  - **A request for work that is off is said, never stood in for**
+    (2026-12-05, live: Research off, Web on, "research the history of
+    Muscat's port" -- the intent engine's plan note sent the model to search
+    and read by hand, ~800k tokens). `features.INTENT_ACTS` maps the intent
+    engine's acts to features; when the person lacks one, the supervisor
+    (`_feature_off_decision`) replaces the plan with
+    `features.intent_feature_note`: say it first in the person's language,
+    offer one quick web search when Web is on, start nothing. People says
+    what each switch covers (`settings.feature_means.<id>`, EN and AR, one
+    per feature: Web's says Research off alone leaves web lookups on).
+    Gate: `tests/test_feature_off_says_so.py` (a real turn; the person with
+    the feature and the old supervisor as controls).
   - **Checked where the work is admitted** (the S2-11 review):
     `features.ADMISSIONS` names, per feature, the functions every door to
     its work passes -- research's `research_runtime._frozen`, X's

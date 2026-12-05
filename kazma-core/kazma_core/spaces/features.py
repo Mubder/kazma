@@ -71,6 +71,7 @@ __all__ = [
     "ALWAYS_ON",
     "FEATURES",
     "INSTALL",
+    "INTENT_ACTS",
     "INTENT_HANDLERS",
     "NAMES",
     "NO_ADMISSION",
@@ -90,6 +91,7 @@ __all__ = [
     "forget_page_grants",
     "grants_here",
     "grants_of",
+    "intent_feature_note",
     "intent_refusal",
     "precondition",
     "remember_page_grants",
@@ -313,6 +315,19 @@ INTENT_HANDLERS: dict[str, tuple[str, ...]] = {
     "research_deep": ("research",),
     "document_generate": ("documents",),
     "research_then_document": ("research", "documents"),
+}
+
+#: The intent engine's acts (``agent.intent.types.ActKind``) -> the feature
+#: whose work each asks for. Research covers research of any depth: a plain
+#: "research X" turn told the model to search and read page after page, and a
+#: person whose Research was off watched Kazma research for ~800k tokens
+#: (live, 2026-12-05). A person who lacks the feature is told so in that turn
+#: (:func:`intent_feature_note`), never given a manual stand-in.
+INTENT_ACTS: dict[str, str] = {
+    "research": "research",
+    "research_deep": "research",
+    "document_generate": "documents",
+    "swarm": "swarm",
 }
 
 #: Where each feature's work is admitted (``path::qualified.name``): every
@@ -864,6 +879,49 @@ def feature_refusal(feature: str, user_text: str | None = None) -> str | None:
     if grants is None or grants.has(feature):
         return None
     return _refusal(feature, _lang_of(user_text))
+
+
+def _off_words(feature: str, *, web: bool, lang: str) -> str:
+    """What the person is told when they ask for work of *feature*, which is
+    off for them, in *lang* ("en", "ar", or "both": Arabic first)."""
+    english, arabic = NAMES.get(feature, (feature, feature))
+    if feature == "research" and web:
+        en = ("Deep research is off for you on this Kazma. I can do a quick web search instead, "
+              "or you can ask the admin to turn Research on.")
+        ar = ("البحث المعمّق غير مفعّل لك على Kazma هذا. يمكنني إجراء بحث سريع في الويب بدلًا منه، "
+              "أو يمكنك أن تطلب من المسؤول تفعيل «البحث».")
+    elif feature == "research":
+        en = "Deep research is off for you on this Kazma, and so is the web. You can ask the admin to turn Research on."
+        ar = "البحث المعمّق غير مفعّل لك على Kazma هذا، ولا الويب كذلك. يمكنك أن تطلب من المسؤول تفعيل «البحث»."
+    else:
+        en = f"{english} is off for you on this Kazma. You can ask the admin to turn it on."
+        ar = f"ميزة «{arabic}» غير مفعّلة لك على Kazma هذا. يمكنك أن تطلب من المسؤول تفعيلها."
+    return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
+
+
+def intent_feature_note(acts: list[str] | tuple[str, ...], user_text: str | None) -> str:
+    """The turn's ``INTENT ENGINE`` note when the person asked for work of a
+    feature that is off for them (:data:`INTENT_ACTS`), or "": the model says
+    so plainly, first, in the person's words for it, and does not stand in
+    for the work with a long search of its own. Blocking (one identity read);
+    raises ``identity.IdentityUnavailable`` when the grants cannot be read."""
+    wanted = [INTENT_ACTS[str(act)] for act in acts if str(act) in INTENT_ACTS]
+    if not wanted:
+        return ""
+    grants = grants_here()
+    if grants is None:
+        return ""
+    lacking = next((feature for feature in wanted if not grants.has(feature)), None)
+    if lacking is None:
+        return ""
+    web = grants.has("web")
+    words = _off_words(lacking, web=web, lang=_lang_of(user_text))
+    then = ("Then stop. Run one quick web search only if they ask for it."
+            if lacking == "research" and web else "Then stop.")
+    return (f"INTENT ENGINE: The person asked for work of {_english(lacking)}, which is off for them on this "
+            "Kazma (the admin's Settings → People). Do not do that work, and do not stand in for it with a "
+            "search of your own: no run of web searches and page reads. Begin your answer by telling them, in "
+            f"their language, this: {words} {then}")
 
 
 def intent_refusal(handler: str) -> str | None:

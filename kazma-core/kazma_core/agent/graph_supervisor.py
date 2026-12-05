@@ -137,6 +137,30 @@ def _knowledge_inject_for_turn(user_text: str) -> Any:
         return None
 
 
+async def _feature_off_decision(decision: Any, user_text: str) -> Any:
+    """*decision*, or when the person asked for work of a feature that is off
+    for them (Spaces S2-11, ``features.intent_feature_note``) a constrained
+    one whose note tells the model to say so plainly and start nothing: no
+    handler, no plan for the work. Live 2026-12-05: Research off, "research
+    the history of Muscat's port", and the plan note sent the model to search
+    and read for ~800k tokens. Unreadable grants: the decision as it was (the
+    handler's own check refuses the work)."""
+    import dataclasses
+
+    from kazma_core.agent.intent.types import RouteKind
+    from kazma_core.spaces.features import intent_feature_note
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        note = await asyncio.to_thread(intent_feature_note, [a.kind for a in decision.acts], user_text)
+    except IdentityUnavailable:
+        return decision
+    if not note:
+        return decision
+    logger.info("[Supervisor] Intent Engine: the work asked for is off for this person; the turn says so")
+    return dataclasses.replace(decision, route=RouteKind.CONSTRAIN, handler=None, plan_note=note)
+
+
 def _last_tool_tests_failed(messages: list[Any]) -> bool:
     """True when the most recent tool result is a failed nearby-pytest verify."""
     for msg in reversed(messages or []):
@@ -789,6 +813,11 @@ async def supervisor_node(
             except Exception:
                 logger.debug("[Supervisor] Intent engine failed (non-fatal)", exc_info=True)
                 _decision = None
+            if _decision is not None:
+                # Work of a feature that is off for the person: the turn says
+                # so, and nothing stands in for it (2026-12-05).
+                _decision = await _feature_off_decision(_decision, last_user_content)
+                intent_patch["intent_route"] = str(_decision.route)
             if _decision is not None and _decision.handler:
                 # A decision whose work needs a feature the person has not
                 # got (Spaces S2-11) is no decision: the turn goes on as an

@@ -223,6 +223,8 @@ def test_the_intent_engine_starts_no_research_for_a_person_without_it(y_and_g, m
 def test_control_without_the_intent_check_g_s_message_starts_research(y_and_g, monkeypatch) -> None:
     _off(y_and_g, "research")
     monkeypatch.setattr(features, "intent_refusal", lambda handler: None)
+    # The turn's feature-off note (2026-12-05) takes the handler away too.
+    monkeypatch.setattr(features, "intent_feature_note", lambda acts, text: "")
     # The handler's own door (the S2-01 second review) asks the feature too.
     monkeypatch.setattr(features, "tool_door_refusal", lambda *_a, **_k: None)
     started, _calls, _said = _deep_research_turn(Matrix.SPACE_B, y_and_g.account_b, monkeypatch)
