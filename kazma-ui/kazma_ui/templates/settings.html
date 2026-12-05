@@ -5843,6 +5843,11 @@
                 <span id="encrypted-cloud-state" x-text="encryptedCloudStateText()"></span>
             </div>
             <p x-show="encryptedCloudLoadFailed" x-cloak class="text-error" style="font-size:0.85rem">{{ t('settings.bkc.load_failed') }}</p>
+            <label class="toggle-row" style="margin-bottom:6px">
+                <span class="toggle"><input type="checkbox" id="encrypted-cloud-passphrase-offsite" x-model="encryptedCloudPassphraseOffsite"><span class="toggle-slider"></span></span>
+                <span>{{ t('settings.bkc.passphrase_offsite') }}</span>
+            </label>
+            <div class="form-hint" id="encrypted-cloud-passphrase-where" style="margin-bottom:12px" x-text="encryptedCloudPassphraseText()"></div>
             <label class="toggle-row" style="margin-bottom:12px">
                 <span class="toggle"><input type="checkbox" id="encrypted-cloud-enabled" x-model="encryptedCloudEnabled"><span class="toggle-slider"></span></span>
                 <span>{{ t('settings.bkc.enabled') }}</span>
@@ -5856,6 +5861,7 @@
                 <li id="encrypted-cloud-plain-none" x-show="!encryptedCloud.plain?.any" x-cloak class="text-success">{{ t('settings.bkc.plain_none') }}</li>
                 <li id="encrypted-cloud-plain-zip" x-show="encryptedCloud.plain?.zip" x-cloak class="text-warning">{{ t('settings.bkc.plain_zip') }}</li>
                 <li id="encrypted-cloud-plain-wal" x-show="encryptedCloud.plain?.wal" x-cloak class="text-warning">{{ t('settings.bkc.plain_wal') }}</li>
+                <li id="encrypted-cloud-plain-provider" x-show="encryptedCloud.plain?.provider_only" x-cloak class="text-warning">{{ t('settings.bkc.plain_provider') }}</li>
                 <li id="encrypted-cloud-drill-state" x-text="encryptedCloudDrillText()"
                     :class="encryptedCloud.drill?.verdict === 'PASS' && !encryptedCloud.drill_running ? 'text-success' : (encryptedCloud.drill?.verdict === 'FAIL' && !encryptedCloud.drill_running ? 'text-error' : '')"></li>
             </ul>
@@ -5876,7 +5882,7 @@
                    x-text="encryptedCloudTest?.ok ? t('settings.bkc.test_ok') : t('settings.bkc.test_failed')"></p>
                 <template x-for="c in (encryptedCloudTest?.checks || [])" :key="c.check">
                     <div style="font-size:0.85rem;display:flex;gap:6px;align-items:baseline">
-                        <span :class="c.ok ? 'text-success' : (c.check === 'passphrase_offsite' || c.check === 'last_copy' ? 'text-warning' : 'text-error')" x-text="c.ok ? '✓' : '✗'"></span>
+                        <span :class="c.ok ? 'text-success' : (c.check === 'last_copy' ? 'text-warning' : 'text-error')" x-text="c.ok ? '✓' : '✗'"></span>
                         <span x-text="encryptedCloudCheckText(c)"></span>
                     </div>
                 </template>

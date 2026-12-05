@@ -37,6 +37,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -48,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["DrillResult", "verify_backup", "run_drill", "drill_scheduler",
            "DRILL_INTERVAL_HOURS", "run_deep_drill", "deep_drill_is_due",
-           "DEEP_DRILL_INTERVAL_HOURS", "run_cloud_drill"]
+           "DEEP_DRILL_INTERVAL_HOURS", "run_cloud_drill", "sweep_drill_leftovers"]
 
 # pg_restore --list on a multi-GB archive reads only the TOC, but a busy or
 # containerised host can still be slow. Generous on purpose: a false failure
@@ -872,13 +873,127 @@ def _cloud_drill(res: DrillResult, scratch: Path) -> None:
     from kazma_core.backup.wal_archive import archive_set_up
 
     if archive_set_up():
-        newest = restic_repo.newest_snapshot_time(repo, password, tag="pgwal")
-        res.add("cloud:wal_archive", bool(newest),
-                f"newest copy {newest}" if newest else "the WAL archive has not been copied there yet")
+        _check_cloud_wal(repo, password, scratch, res)
+
+
+def _wal_gaps(names: set[str], start: str, newest: str) -> int | None:
+    """How many segments are missing between *start* and *newest* on
+    *start*'s timeline (``TTTTTTTT`` + log + segment, eight hex digits each),
+    or None when it cannot be told. The segments per log are read from the
+    names (a log that ended shows its last one: 256 at Postgres's default
+    16 MB), so another segment size is no false alarm; with a single log in
+    view the numbers must simply run on."""
+    timeline = start[:8]
+    on_line = sorted(n for n in names if n[:8] == timeline and start <= n <= newest)
+    if not on_line or on_line[0] != start:
+        return None
+    pairs = [(int(n[8:16], 16), int(n[16:24], 16)) for n in on_line]
+    last_log = pairs[-1][0]
+    ended = [seg for log, seg in pairs if log < last_log]
+    per_log = max(ended) + 1 if ended else None
+    if per_log is None:
+        if len({log for log, _ in pairs}) > 1:
+            return None
+        return (pairs[-1][1] - pairs[0][1] + 1) - len(pairs)
+    first, last = pairs[0][0] * per_log + pairs[0][1], last_log * per_log + pairs[-1][1]
+    return (last - first + 1) - len(pairs)
+
+
+def _check_cloud_wal(repo: str, password: str, scratch: Path, res: DrillResult) -> None:
+    """Read the WAL archive's copy back from the bucket.
+
+    The newest ``pgwal`` snapshot is listed (its tree, not its data): it must
+    hold a finished base backup and every segment from that base backup's
+    start to the newest segment Kazma copied, with none missing. The base
+    backup itself is then read back alone (``restic dump``) and laid out by
+    ``wal_archive.restore_to`` in a scratch data folder, as a point-in-time
+    restore begins: its ``backup_label`` and the recovery settings must be
+    there. Starting Postgres on it to replay is a step done by hand
+    (disaster recovery); a snapshot that cannot be listed or read fails the
+    drill, which alerts."""
+    import re as _re
+
+    from kazma_core.backup import encrypted_cloud, restic_repo, wal_archive
+
+    snap = restic_repo.newest_snapshot(repo, password, tag="pgwal")
+    if snap is None:
+        res.add("cloud:wal_archive", False, "the WAL archive's copy is not there, or could not be listed")
+        return
+    files = restic_repo.list_files(repo, password, str(snap.get("id") or ""))
+    if files is None:
+        res.add("cloud:wal_archive", False, "the WAL archive's copy could not be listed")
+        return
+    segments = {str(f.get("name") or "") for f in files if _re.fullmatch(r"[0-9A-F]{24}", str(f.get("name") or ""))}
+    bases = {Path(str(f["path"])).parent.name: str(f["path"]) for f in files
+             if f.get("name") == "base.tar.gz" and Path(str(f["path"])).parent.name.isdigit()}
+    if not bases:
+        res.add("cloud:wal_archive", False, "no base backup in the WAL archive's copy")
+        return
+    copied = encrypted_cloud.last_record(encrypted_cloud.WAL_COPY_KEY) or {}
+    newest_copied = str(copied.get("segment") or "") if copied.get("ok") else ""
+    if newest_copied and newest_copied not in segments:
+        res.add("cloud:wal_archive", False, f"the newest segment Kazma copied ({newest_copied}) is not in it")
+        return
+    res.add("cloud:wal_archive", True, f"{len(segments)} segment(s), {len(bases)} base backup(s)")
+
+    newest_base = max(bases, key=int)
+    base_dir = scratch / "wal-base" / newest_base
+    base_dir.mkdir(parents=True)
+    got = restic_repo.dump_file(repo, password, str(snap["id"]), bases[newest_base], base_dir / "base.tar.gz")
+    if not got.ok:
+        res.add("cloud:wal_base", False, (got.error or "the base backup could not be read back")[:200])
+        return
+    start = wal_archive._start_segment(base_dir)
+    if start is None:
+        res.add("cloud:wal_base", False, f"base backup {newest_base} has no readable backup_label")
+        return
+    missing = _wal_gaps(segments, start, max(segments) if segments else start)
+    if start not in segments or missing:
+        res.add("cloud:wal_base", False, f"base backup {newest_base} needs the segments from {start}: "
+                + (f"{missing} missing" if missing else f"{start} is not in the copy"))
+        return
+    res.add("cloud:wal_base", True, f"base backup {newest_base} starts at {start}; "
+            + ("no segment missing" if missing == 0 else "the segments' numbering could not be followed"))
+    restored_pg = scratch / "wal-restore"
+    try:
+        wal_archive.restore_to(time.strftime("%Y-%m-%d %H:%M:%S"), restored_pg, scratch / "wal-archive", base=base_dir,
+                               os_name="windows" if os.name == "nt" else "posix")
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        res.add("cloud:wal_restore", False, f"the base backup could not be laid out: {type(exc).__name__}")
+        return
+    laid = (restored_pg / "backup_label").is_file() and (restored_pg / "recovery.signal").is_file()
+    res.add("cloud:wal_restore", laid, "laid out as a point-in-time restore begins (Postgres is started by hand)"
+            if laid else "the restore's layout is missing backup_label or recovery.signal")
 
 
 #: One drill of the encrypted cloud copy at a time, in this process.
 _CLOUD_DRILL_LOCK = threading.Lock()
+#: The drill's scratch folders, in the system's temp folder.
+_DRILL_PREFIX = "kazma-cloud-drill-"
+#: A scratch folder older than this is a drill a stop cut short: removed.
+_DRILL_LEFTOVER_S = 12 * 3600
+
+
+def sweep_drill_leftovers(now: float | None = None) -> int:
+    """Remove the scratch folders of drills that never finished (a reload
+    during one leaves a whole restored backup, its vault and ``.env``
+    included, in the temp folder). Run at every drill's start and by the
+    nightly restic maintenance. Returns how many went."""
+    from kazma_core.backup.restore import _force_rmtree
+
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in Path(tempfile.gettempdir()).glob(f"{_DRILL_PREFIX}*"):
+        try:
+            old = folder.is_dir() and now - folder.stat().st_mtime > _DRILL_LEFTOVER_S
+        except OSError:
+            continue
+        if old:
+            _force_rmtree(folder)
+            gone += not folder.exists()
+    if gone:
+        logger.info("[restore-drill] removed %d scratch folder(s) of drills that did not finish", gone)
+    return gone
 
 
 def cloud_drill_running() -> bool:
@@ -910,9 +1025,18 @@ def run_cloud_drill(*, record: bool = True) -> DrillResult:
     started = time.time()
     if record:
         _keep_cloud_drill({"at": started, "running": True})
-    scratch = Path(tempfile.mkdtemp(prefix="kazma-cloud-drill-"))
+    sweep_drill_leftovers(started)
+    scratch = Path(tempfile.mkdtemp(prefix=_DRILL_PREFIX))
     try:
-        _cloud_drill(res, scratch)
+        from kazma_core.security.file_access import restrict_to_owner
+
+        # Restricted before anything is in it: what is restored there (the
+        # vault, the .env) inherits this account alone (AGENTS.md section 67).
+        if restrict_to_owner(scratch):
+            _cloud_drill(res, scratch)
+        else:
+            res.add("cloud:scratch", False, "the scratch folder could not be made readable by this account "
+                                            "only; nothing was restored into it")
     except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         # The verdict is kept and said whatever stopped it: a file, a
         # database copy or a process that failed (restic's own runs answer).

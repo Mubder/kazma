@@ -579,6 +579,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
     from kazma_core.backup.encrypted_cloud import ENABLED_KEY as ENCRYPTED_CLOUD_KEY
+    from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
     from kazma_core.backup.folder_copy import KEEP_KEY as FOLDER_KEEP_KEY
     from kazma_core.backup.folder_copy import PATH_KEY as FOLDER_PATH_KEY
@@ -650,6 +651,8 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         # The encrypted cloud copy (backup.encrypted_cloud): a yes or no; the
         # route refuses switching it on without a bucket, restic or a passphrase.
         ENCRYPTED_CLOUD_KEY: (_strict_bool, "backups"),
+        # The owner's answer that the backup passphrase is kept off this machine.
+        PASSWORD_OFFSITE_ACK_KEY: (_strict_bool, "backups"),
         REPORT_URL_KEY: (_report_url, "support"),
         A2A_ENABLED_KEY: (_strict_bool, "a2a"),
         # Kazma's projects folder (workspace.projects_folder).

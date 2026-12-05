@@ -40,6 +40,10 @@ ON_THE_LOOP: dict[str, str] = {
     "kazma-ui/kazma_ui/models_route.py:ollama_pulls": (
         "reads the pull tasks' progress, which the pull coroutines update on the loop"
     ),
+    "kazma-ui/kazma_ui/settings.py:api_drill_encrypted_cloud": (
+        "starts the encrypted cloud copy's drill with spawn_background, which needs the loop; "
+        "the body only asks a lock whether one is running, and the drill itself runs in a thread"
+    ),
     "kazma-ui/kazma_ui/swarm_panel/routes_tasks.py:swarm_active_tasks": _LOOP_STATE,
     "kazma-ui/kazma_ui/swarm_panel/routes_workers.py:swarm_worker_logs": _LOOP_STATE,
     "kazma-ui/kazma_ui/swarm_panel/routes_workers.py:swarm_circuit_breakers": _LOOP_STATE,

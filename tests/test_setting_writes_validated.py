@@ -74,6 +74,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
     from kazma_core.backup.encrypted_cloud import ENABLED_KEY as ENCRYPTED_CLOUD_KEY
+    from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
     from kazma_core.backup.folder_copy import KEEP_KEY as FOLDER_KEEP_KEY
     from kazma_core.backup.folder_copy import PATH_KEY as FOLDER_PATH_KEY
@@ -142,6 +143,8 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              # The encrypted cloud copy, 2026-12-05: a switch that is not
                              # a yes or no would stop the WAL archive's plain copy or not.
                              ENCRYPTED_CLOUD_KEY,
+                             # and the answer that its passphrase is kept off this machine.
+                             PASSWORD_OFFSITE_ACK_KEY,
                              # The owner's switch for Kazma's own install, 2026-12-01: a
                              # value that is not a yes or no would open the install.
                              INSTALL_EDITS_KEY,

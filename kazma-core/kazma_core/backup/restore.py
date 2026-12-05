@@ -645,7 +645,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
+    from kazma_core.backup.encrypted_cloud import use_shell_credentials
     from kazma_core.backup.restic_repo import ensure_password, password_file, repo_paths
+
+    # Run by hand on a new machine (or one whose vault cannot be read): the
+    # encrypted cloud copy's bucket key comes from this shell when it is set.
+    if use_shell_credentials():
+        print("An encrypted cloud copy is read with the bucket key set in this shell (AWS_ACCESS_KEY_ID).")
 
     password, _ = ensure_password()
     if not password:

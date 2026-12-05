@@ -95,11 +95,16 @@ without anyone noticing.
 
 **The encrypted cloud copy is set up on the Backup page** (since
 2026-12-05): fill in the S3 / Backblaze B2 card (endpoint, bucket, key and
-secret) and save it, then under **Encrypted cloud copy** switch on "Copy
-every backup to the cloud, encrypted" and Save. **Test the cloud copy**
-checks restic, the passphrase, the bucket and its key, writes and removes a
-probe under `kazma-restic/locks/`, and opens the repository (the first
-backup makes it). **Back Up Now** makes the first copy; **Prove a restore**
+secret) and save it. Copy the backup passphrase off this machine (the
+section says where it is), then under **Encrypted cloud copy** tick "A copy
+of the backup passphrase is kept off this machine", switch on "Copy every
+backup to the cloud, encrypted" and Save. Switching on is refused until the
+copy can work: the passphrase answer, the bucket taking a write, and no
+`kazma-restic` there that the passphrase does not open. **Test the cloud
+copy** checks the same: restic, the passphrase, the bucket and its key, a
+probe written and removed under `kazma-restic/locks/`, and the repository
+(the first backup makes it). The cloud keeps **Keep cloud copies** of each
+kind and always its newest complete backup. **Back Up Now** makes the first copy; **Prove a restore**
 restores the newest backup from the bucket into a scratch folder and checks
 it (`python -m kazma_core.backup.restore_drill --cloud` runs the same). When
 both pass, turn off **Send an unencrypted copy (a zip) after each backup**
@@ -202,7 +207,7 @@ consequence:
 | the dump restored into a scratch database, checked, dropped | a dump that reads back but does not restore: a schema that will not recreate, rows that will not load, Kazma's tables missing, an empty `kazma_settings`. On by default with Postgres — see below |
 | `restic check --read-data-subset=5%` | bit rot inside the repository's packs |
 | a `HEAD` read-back of the offsite object, comparing stored size to uploaded size | a truncated upload. A short object and a complete one look identical from the sending side, which returns 200 for both |
-| the encrypted cloud copy's newest backup restored from the bucket into a scratch folder and checked as the daily pass checks one here (`cloud:` checks), its Postgres dump listed, the WAL archive's copy present, and the newest backup here in it | a cloud copy that uploads and never restores, or that stopped receiving new backups. Also on the page (**Prove a restore**) and with `restore_drill --cloud` |
+| the encrypted cloud copy's newest backup restored from the bucket into a scratch folder (readable by this account only) and checked as the daily pass checks one here (`cloud:` checks), its Postgres dump listed, and the newest backup here in it; the WAL archive's copy listed with no segment missing from its newest base backup's start, and that base backup read back and laid out as a point-in-time restore begins | a cloud copy that uploads and never restores, that stopped receiving new backups, or whose WAL copy has a hole. Starting Postgres on the laid-out base to replay stays a step by hand. Also on the page (**Prove a restore**) and with `restore_drill --cloud` |
 
 **The restore rehearsal** (`kazma_core.backup.restore_rehearsal`) is the only
 backup check that writes to the database server. It is **on by default**

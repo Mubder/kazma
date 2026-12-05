@@ -2748,6 +2748,7 @@
             this.encryptedCloudLoadFailed = false;
             this._showEncryptedCloud(data);
             this.encryptedCloudEnabled = !!data.enabled;
+            this.encryptedCloudPassphraseOffsite = !!data.passphrase_offsite;
             this.encryptedCloudLoaded = true;
             this._watchEncryptedCloudDrill();
         },
@@ -2766,7 +2767,8 @@
         },
 
         encryptedCloudProblemText(code) {
-            const known = ['no_key', 'no_bucket', 'bad_bucket', 'bad_endpoint', 'no_secret', 'no_restic', 'no_passphrase', 'nothing'];
+            const known = ['no_key', 'no_bucket', 'bad_bucket', 'bad_endpoint', 'no_secret', 'no_restic', 'no_passphrase',
+                'no_passphrase_offsite', 'not_writable', 'wrong_passphrase', 'repo_unreadable', 'nothing'];
             if (known.indexOf(code) < 0) return _t('settings.bkc.problem_other', '', { code: code });
             return _t('settings.bkc.problem_' + code);
         },
@@ -2790,6 +2792,13 @@
                 return _t('settings.bkc.state_failing', '', { error: _iso(((c.last_copy || {}).error) || '') });
             }
             return _t('settings.bkc.state_off');
+        },
+
+        encryptedCloudPassphraseText() {
+            const file = (this.encryptedCloud || {}).passphrase_file;
+            return file
+                ? _t('settings.bkc.passphrase_where', '', { path: _iso(file) })
+                : _t('settings.bkc.passphrase_from_env');
         },
 
         encryptedCloudBucketText() {
@@ -2879,7 +2888,7 @@
             const enabled = !!this.encryptedCloudEnabled;
             try {
                 const saved = await window.kazmaSave('/api/settings/backup/encrypted-cloud', {
-                    method: 'PUT', body: { enabled: enabled },
+                    method: 'PUT', body: { enabled: enabled, passphrase_offsite: !!this.encryptedCloudPassphraseOffsite },
                 });
                 this._showEncryptedCloud(saved || {});
                 showToast(_t(enabled ? 'settings.bkc.saved_on' : 'settings.bkc.saved_off'), 'success');
@@ -2890,6 +2899,7 @@
                     : (typeof detail === 'string' ? detail : (e && e.message) || '');
                 showToast(_t('settings.failed_with_reason', 'Failed: {error}', { error: message }), 'error');
                 this.encryptedCloudEnabled = !!(this.encryptedCloud || {}).enabled;
+                this.encryptedCloudPassphraseOffsite = !!(this.encryptedCloud || {}).passphrase_offsite;
             } finally {
                 this.encryptedCloudSaving = false;
             }

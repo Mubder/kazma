@@ -992,30 +992,40 @@ class SettingsRouterBuilder:
 
         @router.put("/api/settings/backup/encrypted-cloud")
         def api_set_encrypted_cloud(req: dict[str, Any]) -> dict[str, Any]:
-            """Switch the encrypted cloud copy on or off (``enabled``).
+            """Save the encrypted cloud copy's switch (``enabled``) and the
+            owner's answer that a copy of the backup passphrase is kept off
+            this machine (``passphrase_offsite``), together, each checked
+            before either is written.
 
-            On needs a bucket (the S3 / Backblaze B2 card's key, secret and
-            bucket), restic and the backup passphrase: a switch with nowhere
-            to go would copy nothing and still stop the WAL archive's plain
-            copy, so it is refused with a code the page words."""
+            On needs the passphrase kept off this machine, a bucket (the S3 /
+            Backblaze B2 card's key, secret and bucket) that takes a write,
+            restic, and a repository there that the passphrase opens (or none
+            yet): switching on stops the WAL archive's plain copy at once, so
+            a copy that cannot work is refused with a code the page words
+            (``encrypted_cloud.switch_on_problem``; it asks the bucket)."""
             from kazma_core.backup import encrypted_cloud
+            from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
             from kazma_core.config_store import get_config_store as _gcs
 
-            if "enabled" not in req:
+            fields = {"enabled": encrypted_cloud.ENABLED_KEY, "passphrase_offsite": PASSWORD_OFFSITE_ACK_KEY}
+            if not any(field in req for field in fields):
                 raise HTTPException(status_code=400, detail={
                     "code": "nothing", "message": "Say whether the encrypted cloud copy is on (enabled)."})
+            values: dict[str, Any] = {}
             try:
-                enabled, _category = validate_setting(encrypted_cloud.ENABLED_KEY, req["enabled"])
+                for field, key in fields.items():
+                    if field in req:
+                        values[key], _category = validate_setting(key, req[field])
             except SettingRejected as exc:
                 raise HTTPException(status_code=400, detail=validation_error(exc)) from None
-            if enabled:
-                problem = encrypted_cloud.switch_on_problem()
+            if values.get(encrypted_cloud.ENABLED_KEY):
+                problem = encrypted_cloud.switch_on_problem(passphrase_offsite=values.get(PASSWORD_OFFSITE_ACK_KEY))
                 if problem:
                     raise HTTPException(status_code=400, detail={
                         "code": problem,
                         "message": "The encrypted cloud copy cannot be switched on yet: Test shows why.",
                     })
-            _gcs().set(encrypted_cloud.ENABLED_KEY, enabled, category="backups")
+            _gcs().batch_set([(key, value, "backups") for key, value in values.items()])
             return {"status": "ok", **encrypted_cloud.page_state()}
 
         @router.post("/api/settings/backup/encrypted-cloud/test")

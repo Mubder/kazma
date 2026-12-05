@@ -136,19 +136,39 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                 said = pg.locator("#encrypted-cloud-test-result").inner_text()
                 assert "URLError" not in said and "WinError" not in said and "Errno" not in said, (
                     "a sentence and a reference, never the exception's own text")
+                _says(pg, "#encrypted-cloud-test-result", "Keep a copy of the backup passphrase off this machine")
 
+                # Switching on stops the WAL archive's plain copy at once, so it
+                # waits for the passphrase kept off this machine and a bucket that
+                # takes a write: this one does not answer.
+                _says(pg, "#encrypted-cloud-passphrase-where", "The passphrase comes from KAZMA_RESTIC_PASSWORD.")
                 _switch(pg, "#encrypted-cloud-enabled", True)
                 pg.locator("#encrypted-cloud-save").click()
-                _says(pg, "#encrypted-cloud-state",
-                      "On: the next backup makes Kazma's encrypted copy in kazma-backup/kazma-restic.")
+                pg.locator(".toast", has_text="you have not confirmed a copy of the backup passphrase").first.wait_for(
+                    state="visible", timeout=10000)
+                _switch(pg, "#encrypted-cloud-passphrase-offsite", True)
+                _switch(pg, "#encrypted-cloud-enabled", True)
+                pg.locator("#encrypted-cloud-save").click()
+                pg.locator(".toast", has_text="Kazma cannot write to the bucket (Test the cloud copy shows why)").first.wait_for(
+                    state="visible", timeout=60000)
+                assert _state(pg)["enabled"] is False and _state(pg)["passphrase_offsite"] is False, "nothing saved"
+
+                # A bucket that answers, stood in for R2 (no network here).
+                with mock.patch("kazma_core.backup.restic_repo.remote_writable", return_value=(True, "")), \
+                        mock.patch("kazma_core.backup.restic_repo.repo_state", return_value=("missing", "")):
+                    _switch(pg, "#encrypted-cloud-passphrase-offsite", True)
+                    _switch(pg, "#encrypted-cloud-enabled", True)
+                    pg.locator("#encrypted-cloud-save").click()
+                    _says(pg, "#encrypted-cloud-state",
+                          "On: the next backup makes Kazma's encrypted copy in kazma-backup/kazma-restic.")
                 _says(pg, "#encrypted-cloud-drill-state", "Not proven yet")
-                assert _state(pg)["enabled"] is True
+                assert _state(pg)["enabled"] is True and _state(pg)["passphrase_offsite"] is True
 
                 # The zip off: nothing leaves this machine unencrypted.
                 _switch(pg, "#offsite-enabled", False)
                 pg.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
                 assert pg.locator("#encrypted-cloud-plain-zip").is_hidden()
-                assert _state(pg)["plain"] == {"zip": False, "wal": False, "any": False}
+                assert _state(pg)["plain"] == {"zip": False, "wal": False, "any": False, "provider_only": False}
                 from kazma_core.backup.universal import plain_copy_configured
 
                 assert plain_copy_configured() is False
@@ -176,9 +196,13 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                 _says(ar, "#encrypted-cloud-plain-zip", "ما زال غير مشفر")
                 assert "أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية" in ar.locator(
                     "label.toggle-row", has=ar.locator("#offsite-enabled")).inner_text()
-                _switch(ar, "#encrypted-cloud-enabled", True)
-                ar.locator("#encrypted-cloud-save").click()
-                _says(ar, "#encrypted-cloud-state", "مشغّلة: تنشئ النسخة الاحتياطية التالية نسخة Kazma المشفرة")
+                assert ar.locator("#encrypted-cloud-passphrase-offsite").is_checked(), "the answer is kept"
+                _says(ar, "#encrypted-cloud-passphrase-where", "كلمة المرور تأتي من KAZMA_RESTIC_PASSWORD")
+                with mock.patch("kazma_core.backup.restic_repo.remote_writable", return_value=(True, "")), \
+                        mock.patch("kazma_core.backup.restic_repo.repo_state", return_value=("missing", "")):
+                    _switch(ar, "#encrypted-cloud-enabled", True)
+                    ar.locator("#encrypted-cloud-save").click()
+                    _says(ar, "#encrypted-cloud-state", "مشغّلة: تنشئ النسخة الاحتياطية التالية نسخة Kazma المشفرة")
                 _switch(ar, "#offsite-enabled", False)
                 ar.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
                 _says(ar, "#encrypted-cloud-plain-none", "لا يغادر هذا الجهاز أي شيء غير مشفر.")

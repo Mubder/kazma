@@ -1298,6 +1298,16 @@ def _zip_state(dest: Path) -> str:
     return "skipped" if offsite.get("skipped") else "failed"
 
 
+def _backup_complete(dest: Path) -> bool:
+    """Did the backup in *dest* hold everything (its manifest,
+    :func:`_manifest_complete`)? False when the manifest cannot be read."""
+    try:
+        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(manifest, dict) and _manifest_complete(manifest)
+
+
 def _alert_cloud_copy_failed(error: str, zip_state: str) -> None:
     """Say that the encrypted cloud copy failed, as bad as it is. While the
     unencrypted zip went, a missed snapshot (warn); with the zip switched off
@@ -1393,8 +1403,12 @@ def _snapshot_to_restic(dest: Path) -> dict[str, Any] | None:
                 continue
             if name == "cloud":
                 _set_progress("offsite", detail="Encrypted cloud copy…")
-            res = restic_backup(repo, password, [str(dest)],
-                                tags=["kazma", "universal"])
+            tags = ["kazma", "universal"]
+            if name == "cloud":
+                # Its retention keeps the newest complete backup whatever the
+                # count (encrypted_cloud.snapshots_to_forget): say which it is.
+                tags.append(encrypted_cloud.COMPLETE if _backup_complete(dest) else encrypted_cloud.INCOMPLETE)
+            res = restic_backup(repo, password, [str(dest)], tags=tags)
             out[name] = res.as_dict()
             if name == "cloud":
                 encrypted_cloud.record_copy(

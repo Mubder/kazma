@@ -497,11 +497,15 @@ def _push_offsite(archive_dir: Path, *, root: Path | None = None, provider: Any 
     return {"ok": not failed, "sent": len(sent), "failed": failed[:1]}
 
 
-#: What a copy of the archive leaves out: a segment the server is still
-#: copying in (``<segment>.part``, renamed when whole) and a base backup
-#: being taken (``<epoch>.partial``). Everything else goes, the ``.history``
-#: and ``.backup`` files a restore across a timeline needs too.
-_ENCRYPTED_EXCLUDES = ("*.part", "*.partial")
+#: What a copy of the archive leaves out: a segment Kazma's archive command
+#: is still copying in (``<segment>.part``, renamed when whole). Everything
+#: else in the archive goes: the ``.history`` and ``.backup`` files a restore
+#: across a timeline needs, and Postgres's own ``<segment>.partial`` (the last
+#: segment of a timeline that ended in a promotion or a point-in-time
+#: restore). A base backup being taken (``<epoch>.partial``) is left out by
+#: copying the finished base backups' own folders (:func:`_base_backups`),
+#: never their root, not by a pattern that would match those files too.
+_ENCRYPTED_EXCLUDES = ("*.part",)
 
 
 def _wal_mark(archive_dir: Path, root: Path | None) -> dict[str, Any]:
@@ -516,11 +520,12 @@ def _wal_mark(archive_dir: Path, root: Path | None) -> dict[str, Any]:
 def _push_encrypted(archive_dir: Path, *, root: Path | None = None, tag: str = "") -> dict[str, Any]:
     """Copy the archive and its base backups into the encrypted cloud copy's
     restic repository, when anything is new since its last good copy: one
-    snapshot of both folders (tags ``pgwal``), deduplicated by restic, so
+    snapshot of the archive folder and each finished base backup's folder
+    (tags ``pgwal``), deduplicated by restic, so
     each copy adds only what changed and the newest snapshot alone holds
     everything a point-in-time restore needs (every segment since the older
     base backup, both base backups). The newest ``backups.offsite.keep``
-    snapshots are kept (``encrypted_cloud.keep_policy``).
+    snapshots are kept (``encrypted_cloud.snapshots_to_forget``).
 
     A copy into the repository Kazma is using for a backup's copy does not
     wait for it (the maintenance sweeps run one after another): the next
@@ -549,7 +554,7 @@ def _push_encrypted(archive_dir: Path, *, root: Path | None = None, tag: str = "
     if before.get("ok") and before.get("repo") == repo and before.get("segment") == mark["segment"] \
             and before.get("bases") == mark["bases"]:
         return {**out, "ok": True}
-    paths = [str(archive_dir)] + ([str(base_root)] if base_root.is_dir() else [])
+    paths = [str(archive_dir)] + [str(base) for base in _base_backups(base_root)]
     tags = ["kazma", "pgwal"] + ([f"pgwal-{tag.rstrip('-')}"] if tag.rstrip("-") else [])
     res = restic_repo.backup(repo, password, paths, tags=tags, excludes=list(_ENCRYPTED_EXCLUDES), wait=False)
     if res.skipped == restic_repo.BUSY:

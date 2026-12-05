@@ -18,9 +18,11 @@ go there encrypted too, instead of unencrypted. **Test the cloud copy**
 checks the bucket and its key, **Prove a restore** restores the newest copy
 into a scratch folder and checks it, and the card says the last copy's time
 and what still leaves unencrypted. The zip's switch now says what it does:
-"Send an unencrypted copy (a zip) after each backup". Switch the encrypted
-copy on, make a backup, prove a restore, then turn the zip off: nothing
-leaves this machine unencrypted (see
+"Send an unencrypted copy (a zip) after each backup". Keep a copy of the
+backup passphrase off this machine and say so with the section's switch,
+switch the encrypted copy on (refused until the bucket takes a write), make
+a backup, prove a restore, then turn the zip off: nothing leaves this
+machine unencrypted (see
 [Disaster recovery](../ops/disaster-recovery.md)).
 
 **New in 2026-12-04 — your own side menu.** **Arrange menu**, at the end

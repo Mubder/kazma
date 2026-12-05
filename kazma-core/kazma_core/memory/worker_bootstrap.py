@@ -2051,6 +2051,11 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
         # waiting for a pool connection while Postgres was away (a Docker
         # Desktop update), was one of the stalls that restarted Kazma on
         # 2026-09-28.
+        # A drill of the encrypted cloud copy that a stop cut short left a
+        # whole restored backup (vault and .env) in the temp folder.
+        from kazma_core.backup.restore_drill import sweep_drill_leftovers
+
+        await asyncio.to_thread(sweep_drill_leftovers)
         if not await asyncio.to_thread(restic_available):
             return True
         password, _ = await asyncio.to_thread(ensure_password)
@@ -2065,17 +2070,21 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
             # fails with "repository is already locked" while the schedule
             # keeps reporting success -- silent, and worse than any disk leak.
             await asyncio.to_thread(unlock_stale, repo, password)
-            if name in ("folder", "cloud"):
+            if name == "folder":
                 # The folder the owner chose keeps its own count
-                # (backups.folder.keep), the encrypted cloud copy the cloud
-                # copies' (backups.offsite.keep): the newest N of each kind;
-                # 0 keeps all.
-                from kazma_core.backup import encrypted_cloud, folder_copy
+                # (backups.folder.keep: the newest N of each kind; 0 keeps all).
+                from kazma_core.backup.folder_copy import keep_policy
 
-                keep_policy = folder_copy.keep_policy if name == "folder" else encrypted_cloud.keep_policy
                 policy = await asyncio.to_thread(keep_policy)
                 pruned = (await asyncio.to_thread(forget_prune, repo, password, policy)
                           if policy is not None else None)
+            elif name == "cloud":
+                # The encrypted cloud copy keeps the cloud copies' count
+                # (backups.offsite.keep) of each kind, and always the newest
+                # complete backup (encrypted_cloud.snapshots_to_forget).
+                from kazma_core.backup.encrypted_cloud import apply_retention
+
+                pruned = await asyncio.to_thread(apply_retention, repo, password)
             else:
                 pruned = await asyncio.to_thread(forget_prune, repo, password)
             if pruned is not None and pruned.interrupted:

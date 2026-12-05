@@ -507,6 +507,7 @@
         encryptedCloudLoaded: false,
         encryptedCloudLoadFailed: false,
         encryptedCloudEnabled: false,
+        encryptedCloudPassphraseOffsite: false,
         encryptedCloudSaving: false,
         encryptedCloudTesting: false,
         encryptedCloudTest: null,

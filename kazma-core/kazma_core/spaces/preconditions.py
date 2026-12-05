@@ -317,9 +317,11 @@ def _feature_grants() -> tuple[Any, ...]:
 #: What closes ``encrypted_copy``, in the Backup page's own words (the People
 #: page words the code ``plain_copy`` in both languages from the catalog).
 PLAIN_COPY_FIX = (
-    "Settings -> Backup -> Encrypted cloud copy: switch on \"Copy every backup to the cloud, "
-    "encrypted\", Save, then Back Up Now and Prove a restore. When both pass, under Offsite "
-    "Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\"."
+    "Settings -> Backup -> Encrypted cloud copy: keep a copy of the backup passphrase off this "
+    "machine and tick \"A copy of the backup passphrase is kept off this machine\", switch on "
+    "\"Copy every backup to the cloud, encrypted\", Save, then Back Up Now and Prove a restore. "
+    "When both pass, under Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) "
+    "after each backup\"."
 )
 
 

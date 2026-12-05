@@ -133,8 +133,9 @@ STRUCTURAL_BASELINE = {
     # module-local name private), one fewer again.
     # 503 since 2026-12-03: merged with recall lane C (its fence reader made one more module-local
     # name private).
-    # 500 since 2026-12-05 (the encrypted cloud copy): three module-local names gained callers.
-    "module_local_public_symbols": 500,
+    # 502 since 2026-12-05 (the encrypted cloud copy, three module-local names gained callers, merged
+    # with the 5 Dec batch, whose X reply request bodies added some).
+    "module_local_public_symbols": 502,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

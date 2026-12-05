@@ -13,8 +13,14 @@
   passphrase, the bucket and its key, writes and removes a probe there, and
   opens the repository; **Prove a restore** restores the newest backup from
   the bucket into a scratch folder and checks it (weekly too, in the deep
-  drill; `restore_drill --cloud`). Switching it on is refused, in the page's
-  words, without a bucket, its secret, restic or the passphrase.
+  drill; `restore_drill --cloud`); where there is a WAL archive it also
+  lists its copy for missing segments and reads its newest base backup back.
+  Switching it on is refused, in the page's words, until it can work: a
+  bucket and its secret, restic, the passphrase, the confirmation that a copy
+  of the passphrase is kept off this machine (a new switch in the section),
+  a bucket that takes a write, and no `kazma-restic` there that the
+  passphrase does not open. The cloud keeps its count of each kind and
+  always its newest complete backup.
 - Switched on, the database's WAL archive and its weekly base backups go to
   that repository encrypted, never to the provider unencrypted -- not when
   the copy fails, not while it has no bucket. Before, they went to the
@@ -30,7 +36,8 @@
   encrypted copy on, Back Up Now, Prove a restore, then turn the zip off.
   The check's fix names those controls, in English and Arabic.
 - `python -m kazma_core.backup.restore --repo cloud` restores from it; on a
-  new machine, the bucket's address with its key in the shell.
+  new machine (or with the vault unreadable), the bucket's address with its
+  key set in the shell, which the restore command then uses.
 
 ## Spaces: libraries per space, a quiet first turn, and a reminder refused at a limit says which (2026-12-04)
 

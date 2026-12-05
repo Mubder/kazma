@@ -654,8 +654,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "On: every backup is copied, encrypted, to {where}.",
     },
     "settings.bkc.state_failing": {
-        "ar": "مشغّلة، لكن آخر نسخة فشلت: {error}. «اختبر النسخة السحابية» يبيّن السبب.",
-        "en": "On, but the last copy failed: {error}. Test the cloud copy shows what is wrong.",
+        "ar": "مشغّلة، لكن أحدث نسخة لم تكتمل: {error}. «اختبر النسخة السحابية» يبيّن السبب.",
+        "en": "On, but the newest copy did not finish: {error}. Test the cloud copy shows what is wrong.",
     },
     "settings.bkc.state_unreadable": {
         "ar": "تعذرت قراءة إعدادات النسخ الاحتياطي.",
@@ -680,6 +680,38 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.bkc.problem_no_secret": {
         "ar": "المفتاح السري غير محفوظ",
         "en": "the secret key is not saved",
+    },
+    "settings.bkc.problem_no_passphrase_offsite": {
+        "ar": "لم تؤكد أن نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز",
+        "en": "you have not confirmed a copy of the backup passphrase is kept off this machine",
+    },
+    "settings.bkc.problem_not_writable": {
+        "ar": "لا يستطيع Kazma الكتابة في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
+        "en": "Kazma cannot write to the bucket (Test the cloud copy shows why)",
+    },
+    "settings.bkc.problem_wrong_passphrase": {
+        "ar": "في الحاوية مجلد kazma-restic لا تفتحه كلمة مرور النسخ الاحتياطي",
+        "en": "the bucket holds a kazma-restic folder the backup passphrase does not open",
+    },
+    "settings.bkc.problem_repo_unreadable": {
+        "ar": "تعذرت قراءة ما في مجلد kazma-restic في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
+        "en": "what is in the bucket's kazma-restic folder could not be read (Test the cloud copy shows why)",
+    },
+    "settings.bkc.passphrase_offsite": {
+        "ar": "نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز",
+        "en": "A copy of the backup passphrase is kept off this machine",
+    },
+    "settings.bkc.passphrase_where": {
+        "ar": "كلمة المرور في {path}. انسخها إلى مكان خارج هذا الجهاز (مدير كلمات مرور أو ورقة) قبل أن تعلّم هذا: بدونها لا يمكن قراءة أي نسخة مشفرة.",
+        "en": "The passphrase is in {path}. Copy it somewhere off this machine (a password manager, paper) before you tick this: without it no encrypted copy can be read.",
+    },
+    "settings.bkc.passphrase_from_env": {
+        "ar": "كلمة المرور تأتي من KAZMA_RESTIC_PASSWORD. احفظ نسخة منها خارج هذا الجهاز قبل أن تعلّم هذا: بدونها لا يمكن قراءة أي نسخة مشفرة.",
+        "en": "The passphrase comes from KAZMA_RESTIC_PASSWORD. Keep a copy of it off this machine before you tick this: without it no encrypted copy can be read.",
+    },
+    "settings.bkc.plain_provider": {
+        "ar": "ما زال مزوّد سحابي محدداً، ويعدّه فحص تشغيل المساحات نسخة غير مشفرة (أرشيف WAL قد يذهب إليه): تشغيل هذه النسخة يحسم ذلك.",
+        "en": "A cloud provider is still set, and the Spaces switch-on check counts it as an unencrypted copy (a WAL archive could go there): switching this copy on settles it.",
     },
     "settings.bkc.problem_no_restic": {
         "ar": "برنامج restic غير مثبت",
@@ -746,8 +778,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Last copy: {time}.",
     },
     "settings.bkc.last_failed": {
-        "ar": "فشلت آخر نسخة في {time}: {error}",
-        "en": "The last copy failed at {time}: {error}",
+        "ar": "لم تكتمل أحدث نسخة ({time}): {error}",
+        "en": "The newest copy did not finish ({time}): {error}",
     },
     "settings.bkc.last_good": {
         "ar": "آخر نسخة سليمة: {time}.",
@@ -762,8 +794,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Its last copy: {time}.",
     },
     "settings.bkc.wal_failed": {
-        "ar": "فشلت آخر نسخة منه في {time}: {error}",
-        "en": "Its last copy failed at {time}: {error}",
+        "ar": "لم تكتمل أحدث نسخة منه ({time}): {error}",
+        "en": "Its newest copy did not finish ({time}): {error}",
     },
     "settings.bkc.wal_plain": {
         "ar": "يرسل أرشيف WAL لقاعدة البيانات مقاطعه ونسخه الأساسية الأسبوعية إلى مزود السحابة غير مشفرة. شغّل هذه النسخة لترسلها مشفرة بدلاً من ذلك.",
@@ -3799,7 +3831,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_pre_why.vault_disagree": {"en": "Some secrets are held in copies that disagree. kazma spaces migrate gives each one value.", "ar": "بعض الأسرار محفوظة في نسخ لا تتطابق. يعطي «kazma spaces migrate» كلًّا منها قيمة واحدة."},
     "settings.people_pre_why.not_built": {"en": "It is not built in this version of Kazma: it comes with a Kazma update.", "ar": "ليس مبنيًّا في هذا الإصدار من Kazma: يأتي مع تحديث لـ Kazma."},
     "settings.people_pre_why.not_held": {"en": "It is built but does not hold yet: see its own setting.", "ar": "هو مبنيّ لكنه لا يتحقق بعد: راجع إعداده الخاص."},
-    "settings.people_pre_why.plain_copy": {"en": "An unencrypted copy of the backup is set to leave the machine. In Settings, Backup, Encrypted cloud copy: switch on \"Copy every backup to the cloud, encrypted\", Save, then Back Up Now and Prove a restore. When both pass, under Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\".", "ar": "نسخة غير مشفّرة من النسخة الاحتياطية مضبوطة لتغادر الجهاز. في الإعدادات، النسخ الاحتياطي، «نسخة سحابية مشفرة»: شغّل «انسخ كل نسخة احتياطية إلى السحابة مشفرة» واحفظ، ثم «نسخ احتياطي الآن» و«أثبت الاستعادة». حين ينجح الاثنان، في «نسخ احتياطي خارجي (مزامنة سحابية)» أطفئ «أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية»."},
+    "settings.people_pre_why.plain_copy": {"en": "An unencrypted copy of the backup is set to leave the machine. In Settings, Backup, Encrypted cloud copy: keep a copy of the backup passphrase off this machine and tick \"A copy of the backup passphrase is kept off this machine\", switch on \"Copy every backup to the cloud, encrypted\", Save, then Back Up Now and Prove a restore. When both pass, under Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\".", "ar": "نسخة غير مشفّرة من النسخة الاحتياطية مضبوطة لتغادر الجهاز. في الإعدادات، النسخ الاحتياطي، «نسخة سحابية مشفرة»: احفظ نسخة من كلمة مرور النسخ الاحتياطي خارج هذا الجهاز وعلّم «نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز»، وشغّل «انسخ كل نسخة احتياطية إلى السحابة مشفرة» واحفظ، ثم «نسخ احتياطي الآن» و«أثبت الاستعادة». حين ينجح الاثنان، في «نسخ احتياطي خارجي (مزامنة سحابية)» أطفئ «أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية»."},
     "settings.people_pre_why.no_owner_token": {"en": "The deploy check has no owner API token: it signs in with the shared secret. kazma spaces migrate makes the token.", "ar": "ليس لفحص النشر رمز API خاص بالمالك: يسجّل الدخول بالسر المشترك. يُنشئ «kazma spaces migrate» الرمز."},
     "settings.people_pre_why.owner_token_unknown": {"en": "The deploy check's token is not one of this install's admin API tokens. kazma spaces migrate makes a new one.", "ar": "رمز فحص النشر ليس من رموز API الإدارية لهذا التثبيت. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},
     "settings.people_pre_why.owner_token_expired": {"en": "The deploy check's owner API token has expired. kazma spaces migrate makes a new one.", "ar": "انتهت صلاحية رمز API الخاص بالمالك لفحص النشر. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},

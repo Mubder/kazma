@@ -50,6 +50,7 @@ _ENDPOINT = "https://demo-account.r2.cloudflarestorage.com"
 _BUCKET = "kazma-backup"
 _REPO = f"s3:{_ENDPOINT}/{_BUCKET}/kazma-restic"
 SEGMENT = "000000010000000000000001"
+POSTGRES_PARTIAL = "000000010000000000000009.partial"
 
 needs_restic = pytest.mark.skipif(not rr.restic_available(), reason="restic is not installed")
 
@@ -57,7 +58,7 @@ _KEYS = (
     "backups.offsite.provider", "backups.offsite.enabled", "backups.offsite.rclone_remote",
     "backups.offsite.keep", "backups.offsite.s3.access_key", "backups.offsite.s3.bucket",
     "backups.offsite.s3.endpoint", "backups.offsite.s3.region", ec.ENABLED_KEY, ec.LAST_COPY_KEY,
-    ec.WAL_COPY_KEY, ec.DRILL_KEY, "backups.pg.wal_offsite_pushed",
+    ec.WAL_COPY_KEY, ec.DRILL_KEY, "backups.pg.wal_offsite_pushed", rr.PASSWORD_OFFSITE_ACK_KEY,
 )
 
 
@@ -245,6 +246,103 @@ def test_the_write_probe_signs_with_the_cards_key(card, monkeypatch):
     assert not ok and "secret key is not saved" in why and len(seen) == 2, "no request without the secret"
 
 
+_OTHER_BUCKET = "s3:https://elsewhere.example/other/kazma-restic"
+
+
+def test_a_cloud_address_that_is_not_this_installs_fails_closed(card, server_env, monkeypatch):
+    """The card edited during a run, or its settings unreadable: an address
+    shaped like the copy's never runs with the server's own AWS keys."""
+    fake = _Restic()
+    monkeypatch.setattr(rr.subprocess, "run", fake)
+    res = rr.snapshots(_OTHER_BUCKET, _PW)
+    assert not res.ok and "not this install's encrypted cloud copy" in res.error
+    assert fake.calls == []
+
+    def unreadable(*_a, **_k):
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr("kazma_core.config_store.get_config_store", unreadable)
+    assert not rr.snapshots(_REPO, _PW).ok and fake.calls == [], "settings that cannot be read: nothing runs"
+
+
+def test_control_the_match_of_before_ran_another_bucket_with_the_servers_keys(card, server_env, monkeypatch):
+    """Before, an address that did not match the card was "not the cloud
+    copy" and ran with the server's environment and its AWS key."""
+    dest, _problem = ec.destination()
+    matched = dest is not None and _OTHER_BUCKET == dest.repo
+    env = dict(os.environ) if not matched else {}
+    assert env["AWS_ACCESS_KEY_ID"] == "demo-server-env-key"
+
+
+def test_a_remote_set_by_hand_keeps_its_environment(card, server_env, store, monkeypatch):
+    """``backups.restic.remote`` spelled like the copy's address runs as it
+    always did, with the keys in the server's environment."""
+    store.set("backups.restic.remote", _OTHER_BUCKET, category="backups")
+    fake = _Restic()
+    monkeypatch.setattr(rr.subprocess, "run", fake)
+    try:
+        assert rr.snapshots(_OTHER_BUCKET, _PW).ok
+        assert fake.calls[0][1]["AWS_ACCESS_KEY_ID"] == "demo-server-env-key"
+    finally:
+        store.delete("backups.restic.remote")
+
+
+def test_the_restore_command_uses_the_shells_bucket_key(card, monkeypatch, capsys):
+    """On a new machine, or one whose vault cannot be read, the restore run
+    by hand reads the copy with the key set in its shell."""
+    from kazma_core.backup import restore as restore_mod
+
+    card.held.clear()                                   # the vault holds no secret
+    monkeypatch.setattr(ec, "_SHELL_CREDENTIALS", False)
+    monkeypatch.setenv("KAZMA_RESTIC_PASSWORD", _PW)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "demo-shell-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "demo-shell-secret")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "auto")
+    fake = _Restic(stdout="[]")
+    monkeypatch.setattr(restore_mod.subprocess, "run", fake)
+    assert restore_mod.main(["--repo", _OTHER_BUCKET, "--list"]) == 1   # read; no restore points
+    env = fake.calls[0][1]
+    assert env["AWS_ACCESS_KEY_ID"] == "demo-shell-key" and env["AWS_DEFAULT_REGION"] == "auto"
+    assert "KAZMA_RESTIC_PASSWORD" not in env and env["RESTIC_PASSWORD"] == _PW
+    assert "bucket key set in this shell" in capsys.readouterr().out
+
+
+def test_control_without_the_shells_key_the_restore_command_refuses(card, monkeypatch, capsys):
+    from kazma_core.backup import restore as restore_mod
+
+    card.held.clear()
+    monkeypatch.setattr(ec, "_SHELL_CREDENTIALS", False)
+    monkeypatch.setenv("KAZMA_RESTIC_PASSWORD", _PW)
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
+    fake = _Restic()
+    monkeypatch.setattr(restore_mod.subprocess, "run", fake)
+    assert restore_mod.main(["--repo", _REPO, "--list"]) == 2
+    assert fake.calls == [] and "secret key is not saved" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("why, alerted", [
+    ("the S3 / Backblaze B2 card's secret key is not saved, or the vault could not be read", False),
+    ("The bucket did not answer (upstream_unavailable, ref: 1a2b3c4d).", False),
+    ("the remote is READ-ONLY for this credential: the S3 key was refused on PUT", True),
+    ("writes succeed but this key cannot delete under locks/ (HTTP 403)", True),
+])
+def test_a_refused_probe_is_alerted_by_its_cause(monkeypatch, why, alerted):
+    raised: list[str] = []
+    monkeypatch.setattr(rr, "restic_available", lambda: True)
+    monkeypatch.setattr(rr, "remote_writable", lambda repo, **_k: (False, why))
+    monkeypatch.setattr(rr, "alert_read_only_remote", lambda repo, w: bool(raised.append(w)))
+    res = rr._run(["snapshots"], _REPO, _PW, action="snapshots")
+    assert not res.ok and why in res.error
+    assert bool(raised) is alerted, "read-only only when the remote refused the write; else the caller says it"
+
+
+def test_control_the_run_of_before_paged_every_refusal_as_a_read_only_remote():
+    causes = ["the S3 / Backblaze B2 card's secret key is not saved", "The bucket did not answer (x)"]
+    before = [True for _why in causes]          # alert_read_only_remote(repo, why) on every one
+    assert all(before) and not any(rr._refused_as_read_only(why) for why in causes)
+
+
 # ── A backup is copied there ──────────────────────────────────────────────
 
 
@@ -258,6 +356,8 @@ def test_a_backup_is_copied_into_the_cloud_repository_made_by_the_first_copy(tmp
     assert kept["ok"] is True and kept["generation"] == dest.name and kept["last_ok_at"]
     assert ec.page_state()["state"] == "ready"
     assert "backup.offsite_failed" not in alerts and "backup.restic_snapshot_failed" not in alerts
+    tags = rr.newest_snapshot(local_cloud, _PW, tag="universal")["tags"]
+    assert ec.COMPLETE in tags, "the retention keeps the newest complete backup by this tag"
 
 
 @needs_restic
@@ -316,10 +416,13 @@ def _archive(tmp_path: Path) -> tuple[Path, Path]:
     archive = tmp_path / "wal"
     archive.mkdir()
     (archive / SEGMENT).write_bytes(b"segment one")
-    (archive / f"{SEGMENT}.part").write_bytes(b"still being copied")
+    (archive / f"{SEGMENT}.part").write_bytes(b"still being copied")       # Kazma's copy in flight
+    (archive / f"{POSTGRES_PARTIAL}").write_bytes(b"a timeline's last")     # Postgres's own
     base_root = tmp_path / "base"
     (base_root / "1765000000").mkdir(parents=True)
     (base_root / "1765000000" / "base.tar.gz").write_bytes(b"base backup")
+    (base_root / "1765000001.partial").mkdir()                               # a base backup being taken
+    (base_root / "1765000001.partial" / "in-progress.tar").write_bytes(b"half")
     return archive, base_root
 
 
@@ -337,6 +440,8 @@ def test_the_wal_archive_goes_encrypted_and_never_plain(tmp_path, local_cloud, a
     names = {p.name for p in restored.rglob("*") if p.is_file()}
     assert SEGMENT in names and "base.tar.gz" in names
     assert f"{SEGMENT}.part" not in names, "a segment still being copied in is left out"
+    assert "in-progress.tar" not in names, "a base backup being taken is left out"
+    assert POSTGRES_PARTIAL in names, "Postgres's own .partial segment goes (a restore across a promotion needs it)"
 
     # Nothing new: no restic run at all. A new segment: one more copy.
     assert wal_archive._push_offsite(archive, root=base_root, provider=provider, pushed=set())["sent"] == 0
@@ -398,6 +503,129 @@ def test_the_wal_copy_does_not_wait_for_a_busy_repository(tmp_path, card, store,
         pushed = wal_archive._push_offsite(archive, root=base_root, provider=_Provider(), pushed=set())
     assert pushed == {"via": "encrypted", "sent": 0, "ok": True, "busy": True}
     assert fake.calls == [] and get_config_store().get(ec.WAL_COPY_KEY) is None
+
+
+# ── The drill reads the WAL archive's copy back ───────────────────────────
+
+
+def _real_base(folder: Path, start: str) -> None:
+    """A base backup as ``pg_basebackup -Ft -z`` makes one: a gzipped tar
+    whose ``backup_label`` names the first segment it needs."""
+    import io
+    import tarfile
+
+    folder.mkdir(parents=True)
+    members = {
+        "backup_label": f"START WAL LOCATION: 0/1000028 (file {start})\nCHECKPOINT LOCATION: 0/1000060\n",
+        "PG_VERSION": "18\n",
+    }
+    with tarfile.open(folder / "base.tar.gz", "w:gz") as tar:
+        for name, text in members.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+
+def _wal_world(tmp_path: Path, segments: list[int]) -> tuple[Path, Path]:
+    archive = tmp_path / "wal"
+    archive.mkdir()
+    for n in segments:
+        (archive / f"0000000100000000000000{n:02X}").write_bytes(f"segment {n}".encode())
+    base_root = tmp_path / "base"
+    _real_base(base_root / "1765000000", "000000010000000000000001")
+    return archive, base_root
+
+
+def _read_back(tmp_path: Path, repo: str):
+    from kazma_core.backup.restore_drill import DrillResult, _check_cloud_wal
+
+    res = DrillResult(backup_dir="wal")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    _check_cloud_wal(repo, _PW, scratch, res)
+    return res, scratch
+
+
+@needs_restic
+def test_the_drill_reads_the_wal_archives_copy_back(tmp_path, local_cloud, alerts):
+    archive, base_root = _wal_world(tmp_path, [1, 2, 3])
+    assert wal_archive._push_offsite(archive, root=base_root, provider=_Provider(), pushed=set())["ok"]
+    res, scratch = _read_back(tmp_path, local_cloud)
+    assert {c["check"]: c["status"] for c in res.checks} == {
+        "cloud:wal_archive": "passed", "cloud:wal_base": "passed", "cloud:wal_restore": "passed"}, res.summary()
+    assert (scratch / "wal-restore" / "backup_label").is_file(), "the base backup came back from the bucket whole"
+    assert (scratch / "wal-restore" / "recovery.signal").is_file()
+
+
+@needs_restic
+def test_control_a_gap_in_the_wal_copy_fails_the_drill(tmp_path, local_cloud, alerts):
+    """Segment 2 never reached the archive: the newest snapshot holds 1 and 3,
+    which a check of the snapshot's existence (the drill of before) passed."""
+    archive, base_root = _wal_world(tmp_path, [1, 3])
+    wal_archive._push_offsite(archive, root=base_root, provider=_Provider(), pushed=set())
+    assert rr.newest_snapshot_time(local_cloud, _PW, tag="pgwal"), "the check of before: a snapshot is there"
+    res, _scratch = _read_back(tmp_path, local_cloud)
+    base = next(c for c in res.checks if c["check"] == "cloud:wal_base")
+    assert base["status"] == "failed" and "1 missing" in base["detail"], res.summary()
+
+
+def test_a_wal_copy_that_cannot_be_listed_fails(monkeypatch, tmp_path):
+    monkeypatch.setattr(rr, "newest_snapshot", lambda *a, **k: None)
+    res, _scratch = _read_back(tmp_path, _REPO)
+    assert [(c["check"], c["status"]) for c in res.checks] == [("cloud:wal_archive", "failed")]
+
+
+@pytest.mark.parametrize("names, missing", [
+    (["01", "02", "03"], 0),
+    (["01", "03"], 1),
+    (["01", "02", "04", "05"], 1),
+])
+def test_the_gap_count_in_one_log(names, missing):
+    from kazma_core.backup.restore_drill import _wal_gaps
+
+    full = {f"0000000100000000000000{n}" for n in names}
+    assert _wal_gaps(full, "000000010000000000000001", max(full)) == missing
+
+
+def test_the_gap_count_across_logs_reads_the_segment_size():
+    from kazma_core.backup.restore_drill import _wal_gaps
+
+    def seg(log: int, n: int) -> str:
+        return f"00000001{log:08X}{n:08X}"
+
+    whole = {seg(0, 0xFE), seg(0, 0xFF), seg(1, 0), seg(1, 1)}       # 16 MB: 256 a log
+    assert _wal_gaps(whole, seg(0, 0xFE), seg(1, 1)) == 0
+    assert _wal_gaps(whole - {seg(1, 0)}, seg(0, 0xFE), seg(1, 1)) == 1
+    big = {seg(0, 0x3E), seg(0, 0x3F), seg(1, 0)}                     # 64 MB: 64 a log
+    assert _wal_gaps(big, seg(0, 0x3E), seg(1, 0)) == 0
+    assert _wal_gaps(whole, seg(0, 0x10), seg(1, 1)) is None, "the start itself is not there"
+
+
+# ── The cloud keeps its newest complete backup ────────────────────────────
+
+
+def _snap(sid: str, minute: int, *tags: str) -> dict:
+    return {"id": sid, "time": f"2026-12-05T10:{minute:02d}:00+03:00", "hostname": "pc", "tags": ["kazma", *tags]}
+
+
+def test_the_retention_keeps_the_newest_complete_backup():
+    snaps = [_snap("c1", 0, "universal", ec.COMPLETE), _snap("c2", 1, "universal", ec.COMPLETE)]
+    snaps += [_snap(f"i{n}", 10 + n, "universal", ec.INCOMPLETE) for n in range(7)]
+    snaps += [_snap(f"w{n}", 30 + n, "pgwal") for n in range(3)]
+    assert sorted(ec.snapshots_to_forget(snaps, 7)) == ["c1"], "seven incomplete runs, and c2 stays"
+    assert sorted(ec.snapshots_to_forget(snaps, 1)) == ["c1", "i0", "i1", "i2", "i3", "i4", "i5", "w0", "w1"]
+    assert ec.snapshots_to_forget(snaps, 0) == []
+    assert ec.snapshots_to_forget([{"id": "x", "tags": ["universal"]}], 1) == [], "no time: kept"
+
+
+def test_control_a_keep_last_count_forgets_every_complete_backup():
+    """``--keep-last 7`` per kind (the rule of before): seven incomplete runs
+    and the cloud has no complete backup left."""
+    snaps = [_snap("c1", 0, "universal", ec.COMPLETE)] + [
+        _snap(f"i{n}", 10 + n, "universal", ec.INCOMPLETE) for n in range(7)]
+    kept = sorted(snaps, key=lambda s: s["time"], reverse=True)[:7]
+    assert not any(ec.COMPLETE in s["tags"] for s in kept)
 
 
 # ── The one answer, and the owner's path to the switch-on ─────────────────
@@ -485,31 +713,62 @@ def client(tmp_path):
 def test_the_routes_refuse_show_and_switch(client, store, card, monkeypatch, tmp_path):
     state = client.get("/api/settings/backup/encrypted-cloud").json()
     assert state["state"] == "off" and state["where"] == f"{_BUCKET}/kazma-restic"
-    assert state["plain"] == {"zip": True, "wal": True, "any": True}
-    assert state["drill_running"] is False
+    assert state["plain"] == {"zip": True, "wal": False, "any": True, "provider_only": False}
+    assert state["drill_running"] is False and state["passphrase_offsite"] is False
 
-    assert client.put("/api/settings/backup/encrypted-cloud", json={}).json()["detail"]["code"] == "nothing"
-    assert client.put("/api/settings/backup/encrypted-cloud", json={"enabled": "sometimes"}).status_code == 400
+    def put(**body):
+        return client.put("/api/settings/backup/encrypted-cloud", json=body)
+
+    assert put().json()["detail"]["code"] == "nothing"
+    assert put(enabled="sometimes").status_code == 400
     card.held.clear()
-    refused = client.put("/api/settings/backup/encrypted-cloud", json={"enabled": True})
-    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "no_secret"
+    assert put(enabled=True).json()["detail"]["code"] == "no_secret"
     card.held["backups.offsite.s3.secret_key"] = _SECRET
     monkeypatch.setattr(rr, "restic_available", lambda: False)
-    assert client.put("/api/settings/backup/encrypted-cloud",
-                      json={"enabled": True}).json()["detail"]["code"] == "no_restic"
+    assert put(enabled=True).json()["detail"]["code"] == "no_restic"
     monkeypatch.setattr(rr, "restic_available", lambda: True)
     monkeypatch.delenv("KAZMA_RESTIC_PASSWORD", raising=False)
     monkeypatch.setattr(rr, "password_file", lambda: tmp_path / "no-passphrase-here")
-    assert client.put("/api/settings/backup/encrypted-cloud",
-                      json={"enabled": True}).json()["detail"]["code"] == "no_passphrase"
-    assert store.get(ec.ENABLED_KEY) is None, "a refused switch writes nothing"
-
+    assert put(enabled=True).json()["detail"]["code"] == "no_passphrase"
     monkeypatch.setenv("KAZMA_RESTIC_PASSWORD", _PW)
-    saved = client.put("/api/settings/backup/encrypted-cloud", json={"enabled": True})
+    assert put(enabled=True).json()["detail"]["code"] == "no_passphrase_offsite"
+
+    # The bucket is asked before the WAL archive's plain copy stops.
+    monkeypatch.setattr(rr, "remote_writable", lambda repo, force=False: (False, "HTTP 403: AccessDenied"))
+    assert put(enabled=True, passphrase_offsite=True).json()["detail"]["code"] == "not_writable"
+    monkeypatch.setattr(rr, "remote_writable", lambda repo, force=False: (True, ""))
+    monkeypatch.setattr(rr, "repo_state", lambda repo, pw: ("wrong_passphrase", ""))
+    assert put(enabled=True, passphrase_offsite=True).json()["detail"]["code"] == "wrong_passphrase"
+    monkeypatch.setattr(rr, "repo_state", lambda repo, pw: ("error", "unexpected EOF"))
+    assert put(enabled=True, passphrase_offsite=True).json()["detail"]["code"] == "repo_unreadable"
+    assert store.get(ec.ENABLED_KEY) is None and store.get(rr.PASSWORD_OFFSITE_ACK_KEY) is None, (
+        "a refused save writes neither")
+
+    monkeypatch.setattr(rr, "repo_state", lambda repo, pw: ("missing", ""))
+    saved = put(enabled=True, passphrase_offsite=True)
     assert saved.status_code == 200, saved.text
-    assert saved.json()["state"] == "new" and saved.json()["plain"] == {"zip": True, "wal": False, "any": True}
-    assert store.get(ec.ENABLED_KEY) is True
-    assert client.put("/api/settings/backup/encrypted-cloud", json={"enabled": False}).json()["enabled"] is False
+    assert saved.json()["state"] == "new" and saved.json()["passphrase_offsite"] is True
+    assert saved.json()["plain"] == {"zip": True, "wal": False, "any": True, "provider_only": False}
+    assert store.get(ec.ENABLED_KEY) is True and store.get(rr.PASSWORD_OFFSITE_ACK_KEY) is True
+    assert put(enabled=False).json()["enabled"] is False
+
+
+def test_the_confirmation_alone_asks_no_bucket(client, store, card, monkeypatch):
+    def no_network(*_a, **_k):
+        raise AssertionError("saving the confirmation alone asks the bucket nothing")
+
+    monkeypatch.setattr(rr, "remote_writable", no_network)
+    saved = client.put("/api/settings/backup/encrypted-cloud", json={"passphrase_offsite": True})
+    assert saved.status_code == 200 and saved.json()["passphrase_offsite"] is True
+    assert store.get(ec.ENABLED_KEY) is None
+
+
+def test_control_the_switch_of_before_stopped_the_plain_wal_copy_unproven(card, store):
+    """The switch of before asked only for a bucket, restic and the
+    passphrase: a key that cannot write stopped the WAL archive's plain copy
+    with nothing to take its place."""
+    store.set(ec.ENABLED_KEY, True, category="backups")      # what the old route stored for it
+    assert ec.covers_wal() is True, "the plain WAL copy stopped at once"
 
 
 def test_the_test_route_says_what_it_found(client, store, card, monkeypatch):
@@ -517,6 +776,11 @@ def test_the_test_route_says_what_it_found(client, store, card, monkeypatch):
     monkeypatch.setattr(rr, "restic_available", lambda: True)
     monkeypatch.setattr(rr, "remote_writable", lambda repo, force=False: (True, ""))
     monkeypatch.setattr(rr, "repo_state", lambda repo, pw: ("missing", ""))
+    tested = client.post("/api/settings/backup/encrypted-cloud/test", json={}).json()
+    checks = {c["check"]: c for c in tested["checks"]}
+    assert tested["ok"] is False and checks["passphrase_offsite"]["ok"] is False, (
+        "without the passphrase kept off this machine the copy is not ready")
+    store.set(rr.PASSWORD_OFFSITE_ACK_KEY, True, category="backups")
     tested = client.post("/api/settings/backup/encrypted-cloud/test", json={}).json()
     checks = {c["check"]: c for c in tested["checks"]}
     assert tested["ok"] is True and tested["repo"] == f"{_BUCKET}/kazma-restic"
@@ -528,6 +792,37 @@ def test_the_test_route_says_what_it_found(client, store, card, monkeypatch):
     assert tested["ok"] is False
     assert {c["check"]: c for c in tested["checks"]}["writable"]["detail"] == "HTTP 403: AccessDenied"
     assert all(_SECRET not in json.dumps(c) for c in tested["checks"])
+
+
+def test_the_page_says_the_wal_line_only_where_a_wal_archive_is(card, store, monkeypatch):
+    """An install with no WAL archive was told its WAL archive went to the
+    provider unencrypted (``plain.wal`` was the provider alone)."""
+    store.set("backups.offsite.enabled", False, category="backups")
+    monkeypatch.setattr(wal_archive, "archive_set_up", lambda: False)
+    shown = ec.page_state()
+    assert shown["wal"]["goes"] == "none"
+    assert shown["plain"] == {"zip": False, "wal": False, "any": True, "provider_only": True}
+    monkeypatch.setattr(wal_archive, "archive_set_up", lambda: True)
+    assert ec.page_state()["plain"] == {"zip": False, "wal": True, "any": True, "provider_only": False}
+    provider, _remote, _zip = universal._universal_copy_settings(store)
+    assert (bool(provider) and not ec.switched_on()) is True, "the line of before: 'unencrypted' with no archive"
+
+
+def test_a_copys_outcome_is_one_read_modify_write(store, monkeypatch):
+    """``last_ok_at`` survives a failed copy, written in one ``atomic_update``
+    (section 8), never a get then a set."""
+    real = get_config_store()
+
+    class OnlyAtomic:
+        def atomic_update(self, key, updater, category="general"):
+            return real.atomic_update(key, updater, category=category)
+
+    ec.record_copy(ec.LAST_COPY_KEY, True, generation="1")
+    first = real.get(ec.LAST_COPY_KEY)["last_ok_at"]
+    monkeypatch.setattr(ec, "_store", lambda: OnlyAtomic())
+    ec.record_copy(ec.LAST_COPY_KEY, False, error="the bucket refused")
+    kept = real.get(ec.LAST_COPY_KEY)
+    assert kept["ok"] is False and kept["last_ok_at"] == first and kept["error"] == "the bucket refused"
 
 
 def test_the_drill_route_starts_one_in_the_background(client, monkeypatch):
@@ -648,16 +943,66 @@ def test_the_maintenance_keeps_the_cloud_keep_count(tmp_path, local_cloud, store
 
 
 @needs_restic
-def test_control_with_the_default_policy_the_cloud_count_is_ignored(tmp_path, local_cloud, store, alerts,
-                                                                    monkeypatch):
+def test_the_maintenance_keeps_the_newest_complete_backup(tmp_path, local_cloud, store, alerts, monkeypatch):
+    """One complete backup, then two incomplete ones, and a count of 1: the
+    newest and the complete one stay."""
     from kazma_core.memory.worker_bootstrap import _handle_restic_maintenance
 
     store.set("backups.offsite.keep", 1, category="backups")
-    _three_snapshots(local_cloud, tmp_path)
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for i, done in enumerate((ec.COMPLETE, ec.INCOMPLETE, ec.INCOMPLETE)):
+        (payload / "dump.txt").write_text(f"backup {i}", encoding="utf-8")
+        assert rr.backup(local_cloud, _PW, [str(payload)], tags=["kazma", "universal", done]).ok
     monkeypatch.setattr(rr, "repo_paths", lambda: {"cloud": local_cloud})
-    monkeypatch.setattr(ec, "keep_policy", lambda: rr.KEEP_POLICY)
     asyncio.run(_handle_restic_maintenance({}))
-    assert _snapshot_count(local_cloud) > 1
+    assert _snapshot_count(local_cloud) == 2
+    assert _snapshot_count(local_cloud, ec.COMPLETE) == 1
+
+
+@needs_restic
+def test_control_a_keep_last_policy_forgets_the_complete_backup(tmp_path, local_cloud, store, alerts, monkeypatch):
+    """The maintenance of before (``--keep-last 1`` per kind, the kinds
+    split by the completeness tag or not) keeps only the newest: incomplete."""
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for i, done in enumerate((ec.COMPLETE, ec.INCOMPLETE, ec.INCOMPLETE)):
+        (payload / "dump.txt").write_text(f"backup {i}", encoding="utf-8")
+        assert rr.backup(local_cloud, _PW, [str(payload)], tags=["kazma", "universal"]).ok
+    assert rr.forget_prune(local_cloud, _PW, ("--keep-last", "1")).ok
+    assert _snapshot_count(local_cloud) == 1
+
+
+# ── The drill's scratch folder ────────────────────────────────────────────
+
+
+def test_a_drill_cut_short_leaves_nothing_behind(tmp_path, store, monkeypatch):
+    """A reload during a drill left a whole restored backup (vault and .env)
+    in the temp folder: the next drill, and the nightly maintenance, remove
+    a scratch folder older than half a day."""
+    import tempfile
+
+    from kazma_core.backup import restore_drill
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old = tmp_path / "kazma-cloud-drill-old"
+    (old / "C" / "kazma-data").mkdir(parents=True)
+    (old / "C" / "kazma-data" / "vault.db").write_bytes(b"secrets")
+    os.utime(old, (1, 1))
+    fresh = tmp_path / "kazma-cloud-drill-fresh"
+    fresh.mkdir()
+    restore_drill.run_cloud_drill(record=False)          # off: it proves nothing, and still sweeps
+    assert not old.exists() and fresh.exists()
+
+
+def test_the_drill_restores_nothing_into_a_scratch_folder_others_can_read(local_cloud, monkeypatch):
+    from kazma_core.backup import restore_drill
+
+    ran: list[bool] = []
+    monkeypatch.setattr("kazma_core.security.file_access.restrict_to_owner", lambda path: False)
+    monkeypatch.setattr(restore_drill, "_cloud_drill", lambda res, scratch: ran.append(True))
+    res = restore_drill.run_cloud_drill(record=False)
+    assert ran == [] and [(c["check"], c["status"]) for c in res.checks] == [("cloud:scratch", "failed")]
 
 
 # ── The restore command names it ──────────────────────────────────────────

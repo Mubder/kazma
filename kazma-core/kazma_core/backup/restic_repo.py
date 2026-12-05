@@ -290,12 +290,18 @@ def ensure_password(*, create: bool = False) -> tuple[str, bool]:
     return secret, True
 
 
+#: The owner's answer that a copy of the passphrase is kept off this machine
+#: (Settings -> Backup -> Encrypted cloud copy): the encrypted cloud copy is
+#: switched on only with it (``encrypted_cloud.switch_on_problem``).
+PASSWORD_OFFSITE_ACK_KEY = "backups.restic.password_offsite_ack"
+
+
 def password_is_offsite_ack() -> bool:
     """Has the operator confirmed the passphrase is stored off this machine?"""
     try:
         from kazma_core.config_store import get_config_store
 
-        return bool(get_config_store().get("backups.restic.password_offsite_ack"))
+        return bool(get_config_store().get(PASSWORD_OFFSITE_ACK_KEY))
     except Exception:  # noqa: BLE001
         return False
 
@@ -599,6 +605,17 @@ def alert_missing_password(source: str) -> bool:
         return False
 
 
+#: What the write probe says when the remote refused a write or a lock's
+#: delete (``_s3_writable``; rclone's quota refusal): a read-only remote.
+_READ_ONLY_WORDS = ("READ-ONLY", "cannot delete under locks/")
+
+
+def _refused_as_read_only(why: str) -> bool:
+    """Did the write probe find a read-only remote (not a missing credential
+    or a remote that did not answer)?"""
+    return any(words in why for words in _READ_ONLY_WORDS)
+
+
 def alert_read_only_remote(repo: str, why: str) -> bool:
     """Shout when the offsite repository accepts reads but refuses writes."""
     try:
@@ -657,13 +674,15 @@ BUSY = "another copy into this repository is running"
 
 def _run(args: list[str], repo: str, password: str, *,
          action: str, timeout: int = _TIMEOUT_S,
-         stdin: str | None = None, wait: bool = True) -> ResticResult:
+         stdin: str | None = None, wait: bool = True,
+         stdout_to: Path | None = None) -> ResticResult:
     """Invoke restic. Never raises; the caller is usually a backup path.
 
     ``wait=False``: when Kazma's own run on *repo* holds it, return at once
     with ``skipped`` = :data:`BUSY` instead of waiting (the WAL archive's
     copy, in the maintenance sweeps, must not hold them for a backup's
-    upload)."""
+    upload). *stdout_to*: restic's output goes to that file as bytes (a file
+    ``dump`` streams), not into the result."""
     from kazma_core.backup.encrypted_cloud import CloudCredentialsMissing
 
     res = ResticResult(action=action, repo=repo)
@@ -681,7 +700,12 @@ def _run(args: list[str], repo: str, password: str, *,
     writable, why = remote_writable(repo)
     if not writable:
         res.error = f"{action} skipped -- {why}"
-        alert_read_only_remote(repo, why)
+        # Alerted by its cause, once: "read-only" only when the remote refused
+        # the probe's write or its lock delete. A missing secret or a bucket
+        # that does not answer is the caller's failed copy, said by the caller
+        # (it was paged as a read-only remote too, two alerts for one cause).
+        if _refused_as_read_only(why):
+            alert_read_only_remote(repo, why)
         return res
 
     try:
@@ -694,11 +718,21 @@ def _run(args: list[str], repo: str, password: str, *,
         res.skipped = BUSY
         return res
     try:
-        proc = subprocess.run(
-            ["restic", "--retry-lock", _RETRY_LOCK, *args], env=env, capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, check=False, input=stdin, **_own_process_group(),
-        )
+        if stdout_to is None:
+            proc = subprocess.run(
+                ["restic", "--retry-lock", _RETRY_LOCK, *args], env=env, capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=timeout, check=False, input=stdin, **_own_process_group(),
+            )
+        else:
+            with open(stdout_to, "wb") as sink:
+                proc = subprocess.run(
+                    ["restic", "--retry-lock", _RETRY_LOCK, *args], env=env, stdout=sink,
+                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=timeout, check=False,
+                    **_own_process_group(),
+                )
+            proc.stdout = ""
+            proc.stderr = (proc.stderr or b"").decode("utf-8", "replace")
     except Exception as exc:  # noqa: BLE001
         res.error = f"{action} would not run: {exc}"
         return res
@@ -1008,6 +1042,15 @@ def forget_prune(repo: str, password: str,
                 repo, password, action="forget")
 
 
+def forget_ids(repo: str, password: str, ids: list[str]) -> ResticResult:
+    """Forget the snapshots named by *ids* and prune what only they held: a
+    retention Kazma decided itself (``encrypted_cloud.snapshots_to_forget``,
+    which a restic policy cannot say). An empty list does nothing."""
+    if not ids:
+        return ResticResult(ok=True, action="forget", repo=repo, skipped="nothing to forget")
+    return _run(["forget", "--prune", *ids], repo, password, action="forget")
+
+
 def check(
     repo: str,
     password: str,
@@ -1047,31 +1090,73 @@ def repo_state(repo: str, password: str) -> tuple[str, str]:
     return "error", res.error or res.skipped or "restic did not answer"
 
 
-def newest_snapshot_time(repo: str, password: str, *, tag: str = "") -> str:
-    """The newest snapshot's time in *repo* (with *tag*, when given), as
-    restic writes it (RFC 3339), or "" when there is none or the listing
-    failed."""
+def _snapshot_when(snap: dict[str, Any]) -> Any:
+    """A snapshot's time as a moment (restic writes nanoseconds and an
+    offset), or None when it cannot be read."""
+    import datetime
+
+    try:
+        return datetime.datetime.fromisoformat(str(snap.get("time") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def newest_snapshot(repo: str, password: str, *, tag: str = "") -> dict[str, Any] | None:
+    """The newest snapshot in *repo* (with *tag*, when given): restic's own
+    fields (``id``, ``time``, ``paths``...), or None when there is none or
+    the listing failed."""
     import json as _json
 
     args = ["snapshots", "--json"] + (["--tag", tag] if tag else [])
     res = _run(args, repo, password, action="snapshots", timeout=300)
     if not res.ok or res.skipped:
-        return ""
+        return None
     try:
         snaps = _json.loads(res.stdout or "[]")
     except ValueError:
-        return ""
-    import datetime
+        return None
+    dated = [(when, i, s) for i, s in enumerate(snaps if isinstance(snaps, list) else [])
+             if isinstance(s, dict) and (when := _snapshot_when(s)) is not None]
+    return max(dated, key=lambda item: (item[0], item[1]))[2] if dated else None
 
-    def _when(text: str) -> datetime.datetime | None:
+
+def newest_snapshot_time(repo: str, password: str, *, tag: str = "") -> str:
+    """The newest snapshot's time in *repo* (with *tag*, when given), as
+    restic writes it (RFC 3339), or "" when there is none or the listing
+    failed."""
+    newest = newest_snapshot(repo, password, tag=tag)
+    return str(newest.get("time") or "") if newest else ""
+
+
+def list_files(repo: str, password: str, snapshot: str) -> list[dict[str, Any]] | None:
+    """Every file of *snapshot* (``restic ls --json``: ``name``, ``path`` as
+    restic writes it, ``size``), or None when it could not be listed. Reads
+    the snapshot's tree only, never its data."""
+    import json as _json
+
+    res = _run(["ls", "--json", snapshot], repo, password, action="ls", timeout=900)
+    if not res.ok or res.skipped:
+        return None
+    files: list[dict[str, Any]] = []
+    for line in res.stdout.splitlines():
         try:
-            return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+            node = _json.loads(line)
         except ValueError:
-            return None
+            continue
+        if isinstance(node, dict) and node.get("type") == "file" and node.get("path"):
+            files.append(node)
+    return files
 
-    times = [(when, text) for text in (str(s.get("time") or "") for s in snaps if isinstance(s, dict))
-             if (when := _when(text)) is not None]
-    return max(times)[1] if times else ""
+
+def dump_file(repo: str, password: str, snapshot: str, path: str, target: Path) -> ResticResult:
+    """Write one file of *snapshot* (*path* as :func:`list_files` names it)
+    to *target* (``restic dump``): a file read back alone, with none of the
+    folders a ``restore`` rebuilds around it. *target* is removed when the
+    dump fails."""
+    res = _run(["dump", snapshot, path], repo, password, action="dump", stdout_to=target)
+    if not res.ok:
+        target.unlink(missing_ok=True)
+    return res
 
 
 def snapshots(repo: str, password: str) -> ResticResult:
