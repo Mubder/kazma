@@ -10,8 +10,21 @@ provider list as data with per-type forms, per-model details with
 
 - **A price is the model's own, or unknown** (`kazma_core/model_prices.py`).
   In order:
-  1. the owner's price (`models.prices`, Settings → Providers & Connectors →
-     Model prices, under `provider:model` or the model name);
+  1. the owner's price, kept in the model's details entry (`models.details`'
+     `input_per_1m`, `output_per_1m`, `cached_input_per_1m`, Settings →
+     Providers & Connectors → Models → Model details' Edit row, under
+     `provider:model`, its gaps from the bare model name). **One reading**,
+     `model_details.owner_details`, serves the page, `details_for` and
+     `price_for`; the route's `price` is `price_for`'s answer, so the page
+     shows the price a call is charged at. Until 2026-12-05 the price had its
+     own setting and card (`models.prices`, "Model prices") and Model details
+     never read it: the owner priced DeepSeek in one card and the other said
+     none. `models.prices` is retired: boot folds it in once
+     (`ConfigStore.fold_retired_model_prices` → `fold_retired_prices`; a
+     price Model details already holds another price for, or an entry that
+     is not a price, is said in a WARNING), a restore of an older backup folds
+     it into the backup's `models.details` (`settings_restore._fold_retired_prices`),
+     and a write to it is refused. Gate: `tests/test_model_details_prices.py`;
   2. free for a server on this network (`url_is_local`);
   3. the Anthropic and Bedrock tables, matched by `table_price`: a dated id
      or variant only, never a newer version (`claude-opus-4-5` is not
@@ -32,7 +45,7 @@ provider list as data with per-type forms, per-model details with
   limit, and the research and replay pages say "unknown" (or "at least") and
   never `$0.0000`. A reply row keeps `cost_known`; a row saved before has
   none, and its made-up cost is not shown (`chat.js` `_savedCost`). A write
-  to `models.prices`, by any path, rebuilds the cached clients
+  to `models.details`, by any path, rebuilds the cached clients
   (`ModelRegistry._on_settings_written`). Gate: `tests/test_model_prices.py`.
   The Dashboard's Total cost card reads the in-memory trace store, which now
   counts the calls of unknown price (`TraceEntry.priced`,
@@ -109,7 +122,8 @@ provider list as data with per-type forms, per-model details with
   answer; a failure offers Save anyway behind a confirm, and an edit of the
   key or address needs a new test. Gates: `tests/test_provider_check.py`,
   `tests/test_provider_conformance.py`, and in a browser (by the sidebar,
-  EN/AR, Model prices too) `tests/e2e/test_provider_settings_browser.py`.
+  EN/AR, a price edited in Model details too)
+  `tests/e2e/test_provider_settings_browser.py`.
 - **The backup model can answer** (`kazma_core/failover_backup.py`):
   - `backup_status` gives each chain entry, the provider the runtime would
     send it to, and whether that provider can be called.

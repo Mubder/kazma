@@ -478,10 +478,9 @@ def _copy_settings(registry: Any, names: list[str], keep: str, *, drop: bool) ->
     old name. Copied before the rows are written and dropped after, each any
     number of times: a tidy cut between the two leaves every price in force."""
     from kazma_core.model_details import OVERRIDES_KEY
-    from kazma_core.model_prices import OWNER_PRICES_KEY
 
     prefixes = [n.lower() + ":" for n in names]
-    for key in (OWNER_PRICES_KEY, OVERRIDES_KEY):
+    for key in (OVERRIDES_KEY,):
         stored = registry.config_store.get(key)
         if not isinstance(stored, dict) or not any(str(k).lower().startswith(tuple(prefixes)) for k in stored):
             continue

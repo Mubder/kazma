@@ -171,7 +171,8 @@ The rest of the plan in §60, done the same day.
   Same gate (no record as the control).
 - **The providers page stays short** (2026-11-08, the owner: "why the
   providers page is too long"; live's ran to ~2,000 lines). The default
-  model, Model details, Model prices and saved profiles are the Models
+  model, Model details (a model's price among its details since
+  2026-12-05) and saved profiles are the Models
   sub-tab (`hubSubtab` `models`, deep link `?tab=models`), styled as the
   provider control plane (`.mc-*` in kazma.css, 21c): four counts, the
   default model's panel, and Model details as one table that scrolls under
@@ -183,11 +184,14 @@ The rest of the plan in §60, done the same day.
   said and Save opens only then (`modelDetailsDirty`).
   A provider that is off and cannot be called (`callable`, from
   `provider_check.credentials_problem`) folds away (`providerFoldedAway`)
-  unless it is the one open. Model prices offers a model only when a working
-  provider serves it with no price known (the route's `_still_to_price`:
-  live listed the 1 November audit's `fault-*` drill models). Gates:
-  `tests/test_providers_page_short.py` (the ledger's raw list as the
-  control), the browser case in `tests/e2e/test_provider_settings_browser.py`.
+  unless it is the one open. Model details lists only the models a person
+  can choose, each with its price or none (the Model prices card, gone since
+  2026-12-05, offered the ledger's unpriced models and listed the 1 November
+  audit's `fault-*` drill models until it was narrowed). A save sends the
+  whole stored `models.details` back with only the changed rows replaced
+  (`saveModelDetails`, the route's `overrides`): an entry no row shows is
+  kept. Gates: `tests/test_providers_page_short.py`, the browser case in
+  `tests/e2e/test_provider_settings_browser.py`.
 - **Voice is one setting, `voice.*`.** `gateway.voice.*` is moved by
   `config_store._MOVED_KEYS`. `reconcile_from_yaml` now moves keys BEFORE it
   seeds: kazma.yaml's `voice.enabled: false` would otherwise win over an
@@ -203,7 +207,9 @@ controls.
   `get_client`, `get_model` and `set_active_model` take one. A bare name
   that two providers list goes to the provider in use.
 - **Details** (`kazma_core/model_details.py`), the first that says wins:
-  1. the owner's (`models.details`, validated whole);
+  1. the owner's (`models.details`, validated whole; its price is one fact,
+     input and output together, never mixed with another source's cached
+     price: `ModelDetails.fill`);
   2. what the provider's model list stated: OpenRouter, Groq, Mistral, vLLM
      and Gemini fields, `from_listing`, kept by discovery in
      `registry.model_details.<name>` (runtime);

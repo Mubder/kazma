@@ -2826,106 +2826,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تم الحفظ",
         "en": "Saved",
     },
-    "settings.model_prices_title": {
-        "ar": "أسعار النماذج",
-        "en": "Model prices",
-    },
-    "settings.model_prices_lede": {
-        "ar": "سعر النموذج لكل مليون رمز، للنماذج التي لا يذكر مزوّدها تكلفة الطلب. بلا سعر تُعرض تكلفة الطلب على أنها غير معروفة، لا صفرًا ولا سعر نموذج آخر.",
-        "en": "What a model costs per million tokens, for the models whose provider does not report a call's cost. Without a price, a call's cost is shown as unknown: never zero, never another model's price.",
-    },
-    "settings.model_prices_model": {
-        "ar": "النموذج",
-        "en": "Model",
-    },
-    "settings.model_prices_input": {
-        "ar": "الإدخال: دولار لكل مليون رمز",
-        "en": "Input: US$ per million tokens",
-    },
-    "settings.model_prices_cached": {
-        "ar": "الإدخال المخزَّن مؤقتًا: دولار لكل مليون رمز",
-        "en": "Cached input: US$ per million tokens",
-    },
-    "settings.model_prices_cached_ph": {
-        "ar": "اختياري",
-        "en": "Optional",
-    },
-    "settings.model_prices_output": {
-        "ar": "الإخراج: دولار لكل مليون رمز",
-        "en": "Output: US$ per million tokens",
-    },
-    "settings.model_prices_add": {
-        "ar": "أضف نموذجًا",
-        "en": "Add a model",
-    },
-    "settings.model_prices_save": {
-        "ar": "احفظ الأسعار",
-        "en": "Save prices",
-    },
-    "settings.model_prices_saved": {
-        "ar": "حُفظت الأسعار",
-        "en": "Prices saved",
-    },
-    "settings.model_prices_failed": {
-        "ar": "لم تُحفظ الأسعار: ",
-        "en": "Prices not saved: ",
-    },
-    "settings.model_prices_incomplete": {
-        "ar": "لكل نموذج اسم وسعر إدخال وسعر إخراج.",
-        "en": "Each model needs a name, an input price and an output price.",
-    },
-    "settings.model_prices_empty": {
-        "ar": "لم تُحدَّد أسعار.",
-        "en": "No prices set.",
-    },
-    "settings.model_prices_unpriced_title": {
-        "ar": "نماذج استُخدمت في آخر 30 يومًا بلا سعر معروف",
-        "en": "Used in the last 30 days with no known price",
-    },
-    "settings.model_prices_set": {
-        "ar": "حدّد سعره",
-        "en": "Set its price",
-    },
-    "settings.model_prices_none": {
-        "ar": "كل نموذج استُخدم في آخر 30 يومًا له سعر معروف.",
-        "en": "Every model used in the last 30 days has a known price.",
-    },
-    "settings.model_prices_unreadable": {
-        "ar": "تعذّرت قراءة سجل الطلبات.",
-        "en": "The call ledger could not be read.",
-    },
-    "settings.model_prices_load_failed": {
-        "ar": "تعذّر تحميل أسعار النماذج.",
-        "en": "Model prices could not be loaded.",
-    },
-    "settings.model_prices_where": {
-        "ar": "الأسعار في صفحة المزوّد. تسري على الطلبات القادمة، لا على ما سُجّل من قبل.",
-        "en": "Prices are on the provider's own pricing page. They apply to calls from now on, not to calls already recorded.",
-    },
-    "settings.model_prices_calls.zero": {
-        "ar": "لا طلبات",
-        "en": "no calls",
-    },
-    "settings.model_prices_calls.one": {
-        "ar": "طلب واحد",
-        "en": "1 call",
-    },
-    "settings.model_prices_calls.two": {
-        "ar": "طلبان",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.few": {
-        "ar": "{n} طلبات",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.many": {
-        "ar": "{n} طلبًا",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.other": {
-        "ar": "{n} طلب",
-        "en": "{n} calls",
-    },
     "settings.provider_check.api_key_required": {
         "ar": "هذا المزوّد يحتاج إلى مفتاح API.",
         "en": "This provider needs an API key.",
@@ -8541,6 +8441,54 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.model_details_not_saved": {
         "ar": "لم تُحفظ تفاصيل النماذج: ",
         "en": "Model details not saved: ",
+    },
+    "settings.model_details_price_head": {
+        "ar": "السعر بالدولار الأمريكي لكل مليون رمز",
+        "en": "Price in US dollars per million tokens",
+    },
+    "settings.model_details_price_input": {
+        "ar": "الإدخال: دولار لكل مليون رمز",
+        "en": "Input: US$ per million tokens",
+    },
+    "settings.model_details_price_cached": {
+        "ar": "الإدخال المخزَّن مؤقتًا: دولار لكل مليون رمز",
+        "en": "Cached input: US$ per million tokens",
+    },
+    "settings.model_details_price_cached_ph": {
+        "ar": "اختياري",
+        "en": "Optional",
+    },
+    "settings.model_details_price_output": {
+        "ar": "الإخراج: دولار لكل مليون رمز",
+        "en": "Output: US$ per million tokens",
+    },
+    "settings.model_details_price_where": {
+        "ar": "الأسعار في صفحة المزوّد. تسري على الطلبات القادمة، لا على ما سُجّل من قبل.",
+        "en": "Prices are on the provider's own pricing page. They apply to calls from now on, not to calls already recorded.",
+    },
+    "settings.model_details_price_source_owner": {
+        "ar": "سعرك",
+        "en": "your price",
+    },
+    "settings.model_details_price_source_provider": {
+        "ar": "قائمة المزوّد",
+        "en": "the provider's list",
+    },
+    "settings.model_details_price_source_catalog": {
+        "ar": "كتالوج كاظمه، بتاريخ {date}",
+        "en": "Kazma's catalog, as of {date}",
+    },
+    "settings.model_details_price_unknown_note": {
+        "ar": "لا تستطيع حدود الإنفاق اليومية بالدولار حساب تكلفة هذا النموذج، فلا تسري عليه إلا حدود الرموز.",
+        "en": "Daily dollar limits can't count this model's cost, so only token limits apply to it.",
+    },
+    "settings.model_details_price_incomplete": {
+        "ar": "السعر يحتاج إلى سعر إدخال وسعر إخراج معًا، كلٌّ منهما بالدولار الأمريكي لكل مليون رمز، من 0 حتى {max}.",
+        "en": "A price needs an input and an output price, each in US dollars per million tokens, from 0 up to {max}.",
+    },
+    "settings.model_details_every_provider": {
+        "ar": "قيمك لهذا النموذج محفوظة باسمه وحده، فتسري عليه عند كل مزوّد يقدّمه.",
+        "en": "Your values for this model are kept under its name alone, so they apply at every provider that serves it.",
     },
     "settings.speech_services": {
         "ar": "خدمات الكلام",

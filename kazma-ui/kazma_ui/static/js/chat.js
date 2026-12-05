@@ -8108,7 +8108,7 @@
     var known = _sessionTotals.costKnown !== false;
     costBadge.textContent = known ? KS.formatCost(_sessionTotals.cost) : ti('cost_badge_unknown', '$ \u2014');
     costBadge.title = known ? '' : ti('cost_unknown_title',
-      'Some of this chat\u2019s model calls have no known price. Add it in Settings \u2192 Providers & Connectors \u2192 Model prices.');
+      'Some of this chat\u2019s model calls have no known price. Set it in Settings \u2192 Providers & Connectors \u2192 Models \u2192 Model details.');
   }
 
   /** Zero the badges + running totals (new session / /reset / session load). */

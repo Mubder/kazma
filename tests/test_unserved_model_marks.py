@@ -635,7 +635,6 @@ _PASSES_ON = {
     "kazma-ui/kazma_ui/providers.py::model_choice_options": "the /api/models/options route: the pages mark it",
     "kazma-core/kazma_core/spaces/own_keys.py::providers_of": "the providers a person may bring a key for",
     "kazma-core/kazma_core/spaces/person_models.py::listed_options": "reads the list for the default's rule",
-    "kazma-ui/kazma_ui/settings.py::_still_to_price": "the models still to price",
 }
 _OPTIONS_MODULE = "kazma_core.models.options"
 

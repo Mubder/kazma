@@ -190,7 +190,7 @@ def test_duplicates_become_one_row_and_nothing_is_lost(registry):
     from kazma_core.provider_keys import keys_of
 
     _three_qwens(registry)
-    registry.config_store.set("models.prices", {"qwencloud:qwen-max": {"input": 1.0, "output": 2.0}}, category="models")
+    registry.config_store.set("models.details", {"qwencloud:qwen-max": {"input_per_1m": 1.0, "output_per_1m": 2.0}}, category="models")
     report = tidy_report(registry)
     [group] = report["merges"]
     assert (group["keep"], [m["name"] for m in group["merge"]]) == ("Qwen 1", ["QwenCloud"])
@@ -208,7 +208,7 @@ def test_duplicates_become_one_row_and_nothing_is_lost(registry):
     assert registry.get_provider("QwenCloud")["name"] == "Qwen 1"
     assert registry.split_model_ref("QwenCloud:qwen-max") == ("Qwen 1", "qwen-max")
     assert registry.find_provider_for_model("qwencloud:qwen-max")["name"] == "Qwen 1"
-    assert registry.config_store.get("models.prices") == {"qwen 1:qwen-max": {"input": 1.0, "output": 2.0}}
+    assert registry.config_store.get("models.details") == {"qwen 1:qwen-max": {"input_per_1m": 1.0, "output_per_1m": 2.0}}
     assert tidy_report(registry)["merges"] == []
 
 
@@ -357,6 +357,6 @@ def test_on_postgres_too(registry):
         pytest.skip("a Postgres run")
     from kazma_core.model_registry_store import REMOVED_PRESETS_KEY
 
-    for key in ("providers.list", REMOVED_PRESETS_KEY, "models.prices"):
+    for key in ("providers.list", REMOVED_PRESETS_KEY, "models.details"):
         registry.config_store.delete(key)
     _merged(registry)

@@ -3218,6 +3218,7 @@ class ConfigStore(_ChangeNotices):
             seeded = self.batch_set(new_items)
         self.scrub_nested_hitl_fossils()
         self.move_renamed_keys()
+        self.fold_retired_model_prices()
         return seeded
 
     def move_renamed_keys(self) -> list[str]:
@@ -3235,6 +3236,61 @@ class ConfigStore(_ChangeNotices):
                 logger.info("[ConfigStore] %s moved to %s (the key that is read)", old, new)
             self.delete(old)
         return moved
+
+    def fold_retired_model_prices(self) -> list[str]:
+        """Move the owner's prices from their retired setting
+        (``models.prices``) into the models' details (``models.details``),
+        where Model details shows them and a call is priced by them
+        (2026-12-05: the two cards disagreed), then delete the old row.
+        Idempotent: the row is gone after the first boot, and a price
+        already moved is the same. A price Model details already holds
+        another price for keeps that one, and an entry that is not a price
+        (nothing priced a call by it) stays out: each is said in a WARNING.
+        Returns the model names moved."""
+        from kazma_core.model_details import (
+            OVERRIDES_KEY,
+            RETIRED_PRICES_KEY,
+            fold_retired_prices,
+            parse_overrides,
+        )
+
+        raw = self._db_get_raw(RETIRED_PRICES_KEY)
+        if raw is _MISSING:
+            return []
+        prices = json.loads(raw) if isinstance(raw, str) and raw.strip()[:1] == "{" else raw
+        result: dict[str, list[str]] = {"moved": [], "unmoved": []}
+
+        def fold(current: Any) -> dict[str, Any]:
+            held = json.loads(current) if isinstance(current, str) and current.strip()[:1] == "{" else current
+            merged, result["moved"], result["unmoved"] = fold_retired_prices(held, prices)
+            return merged
+
+        self.atomic_update(OVERRIDES_KEY, fold, category="models")
+        after = self._db_get_raw(OVERRIDES_KEY)
+        after = json.loads(after) if isinstance(after, str) and after.strip()[:1] == "{" else after
+        landed = parse_overrides(after)
+        missing = [name for name in result["moved"] if "input_per_1m" not in (landed.get(name) or {})]
+        if missing:
+            # A write refused (a read-only start) leaves the old row: the
+            # next boot tries again, and nothing is lost.
+            logger.warning(
+                "[ConfigStore] the retired models.prices is kept: %d price(s) did not reach "
+                "models.details (%s); the next start tries again",
+                len(missing), ", ".join(missing[:20]),
+            )
+            return []
+        if result["unmoved"]:
+            logger.warning(
+                "[ConfigStore] %d model price(s) in the retired models.prices were not moved into "
+                "Model details (not a price, or Model details holds another price for the model): %s",
+                len(result["unmoved"]), ", ".join(result["unmoved"][:20]),
+            )
+        self.delete(RETIRED_PRICES_KEY)
+        logger.info(
+            "[ConfigStore] %d model price(s) moved from models.prices into Model details (models.details)",
+            len(result["moved"]),
+        )
+        return result["moved"]
 
     def apply_retired_defaults(self, shipped: dict[str, Any]) -> list[str]:
         """Replace a stored copy of a retired shipped default with today's

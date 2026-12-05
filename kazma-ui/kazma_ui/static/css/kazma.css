@@ -5033,8 +5033,7 @@ details.kazma-working > summary {
 /* A panel's title is the control plane's small label, whether it is an
    h3 or an h4: the settings page's own h3 rule (1rem, underlined) made
    two panels shout beside the others. */
-.mc-scope .pc-phead > .pc-ptitle,
-.mc-scope .mc-subhead > .pc-ptitle {
+.mc-scope .pc-phead > .pc-ptitle {
   margin: 0;
   padding: 0;
   border: 0;
@@ -5120,8 +5119,7 @@ details.kazma-working > summary {
 .mc-seg button + button { border-inline-start: 1px solid var(--border); }
 .mc-seg button[aria-pressed="true"] { background: var(--tint-strong); color: var(--text); font-weight: 600; }
 .mc-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mc-lede,
-.mc-note {
+.mc-lede {
   margin: 0;
   font-size: 0.78rem;
   color: var(--text-secondary);
@@ -5216,6 +5214,8 @@ details.kazma-working > summary {
 .mc-edit label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mc-edit .setting-desc { font-size: 0.72rem; margin: 0; }
 .mc-edit-hint { grid-column: 1 / -1; margin: 0; }
+/* The price's fields, a row of their own under their heading. */
+.mc-edit-sub { font-weight: 600; margin-top: 4px; }
 .mc-none { padding: 18px 15px; color: var(--text-muted); font-size: 0.8rem; }
 .mc-foot {
   display: flex;
@@ -5228,30 +5228,8 @@ details.kazma-working > summary {
 .mc-foot .btn-primary { margin-inline-start: auto; }
 .mc-dirty { font-size: 0.7rem; font-weight: 600; color: var(--warning); }
 
-/* Prices and profiles, side by side */
-.mc-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--sp-3);
-  align-items: start;
-}
+/* Saved profiles */
 .mc-body { padding: 12px 15px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.mc-subhead { padding: 10px 15px 0; border-top: 1px solid var(--border); }
-.mc-price-head,
-.mc-price-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) 36px;
-  gap: 8px;
-  align-items: center;
-}
-.mc-price-head {
-  font-size: 0.64rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.mc-actions-row { display: flex; justify-content: flex-end; }
 .mc-line {
   display: flex;
   align-items: center;
@@ -5266,9 +5244,6 @@ details.kazma-working > summary {
 .mc-profile-name { font-size: 0.84rem; font-weight: 600; }
 
 /* A narrow panel: a row is a card naming its values */
-@container (max-width: 980px) {
-  .mc-pair { grid-template-columns: 1fr; }
-}
 @container (max-width: 760px) {
   .mc-default-body { grid-template-columns: 1fr; }
   .mc-thead { display: none; }
@@ -5292,9 +5267,6 @@ details.kazma-working > summary {
     color: var(--text-muted);
   }
   .mc-edit { grid-template-columns: 1fr 1fr; }
-  .mc-price-head { display: none; }
-  .mc-price-row { grid-template-columns: 1fr 1fr 1fr 36px; }
-  .mc-price-row > input[type="text"] { grid-column: 1 / -1; }
 }
 
 /* ── 22. Theme Toggle: a round header button (§5) ───────────────── */
