@@ -93,7 +93,10 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
         "not_a_place", None, "a provider name while its sign-in window is open"),
     ("static/js/settings_provider_setup.js", "DRAFT_KEY"): (
         "not_a_place", None, "the provider form's draft fields (DRAFT_FIELDS)"),
-    ("static/js/setup_guide.js", "'kazma-lang'"): ("not_a_place", None, "a preference"),
+    ("static/js/sign_in_language.js", "'kazma-lang'"): ("not_a_place", None, "a preference"),
+    ("static/js/sign_in_language.js", "KEPT"): (
+        "not_a_place", None,
+        "the sign-in form's typed fields across one language reload, read once and removed; never the password"),
     ("static/js/voice.js", "'kazma_tts_unavailable'"): ("not_a_place", None, "the server has no speech"),
     ("static/js/voice.js", "STT_PROVIDER_KEY"): ("not_a_place", None, "a preference"),
     ("static/js/voice.js", "TTS_ENABLED_KEY"): ("not_a_place", None, "a preference"),

@@ -1946,8 +1946,11 @@ async def tool_worker_node(
 
         # Soft research-depth gate + R4 pipeline prefer (nudge once each)
         try:
+            # Imported under another name: a bare `_last_user_text` here would
+            # make the module's own helper of that name local to this whole
+            # function, and every earlier use of it would fail (ruff F823).
             from kazma_core.agent.research_policy import (
-                _last_user_text,
+                _last_user_text as _asked_text,
                 is_research_intent,
                 research_on_here,
                 should_nudge_more_sources,
@@ -1960,7 +1963,7 @@ async def tool_worker_node(
             # Neither nudge for a person whose Research is off: "more sources"
             # by hand is the stand-in the feature-off note forbids (M3). One
             # identity read, off the loop, only for a research request.
-            research_on = bool(is_research_intent(_last_user_text(messages))) and await asyncio.to_thread(
+            research_on = bool(is_research_intent(_asked_text(messages))) and await asyncio.to_thread(
                 research_on_here)
             # Prefer pipeline first when deep intent + manual tools
             pipe_nudge = should_prefer_pipeline(

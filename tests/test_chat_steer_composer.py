@@ -1526,19 +1526,33 @@ def test_ops_alert_channel_routing_and_adapter_page() -> None:
     assert "output-routing-card" in swarm_html  # pointer card remains
 
 
-def test_mcp_npx_probe_covers_nvm_windows() -> None:
-    """2026-09-03: this machine runs nvm-windows (NVM_SYMLINK=C:\nvm4w\nodejs)
-    — the canonical Program Files/npm probes missed it, so a server started
-    from a stale-PATH shell still lost the filesystem MCP server."""
+def _mcp_windows_npx_fallback() -> str:
+    """The MCP manager's Windows shim resolution, from the npx fallback to
+    the launch (the probe itself moved to ``host_programs`` on 6 Dec)."""
     src = (
         Path(__file__).resolve().parent.parent
         / "kazma-core" / "kazma_core" / "mcp" / "manager.py"
     ).read_text(encoding="utf-8")
-    probe = src.split("Probe the canonical Windows locations", 1)[1].split(
-        "if resolved:", 1
+    return src.split('if not resolved and command[0].lower() in ("npx", "npx.cmd"):', 1)[1].split(
+        "start_process_async(", 1
     )[0]
-    assert "NVM_SYMLINK" in probe
-    assert "nvm4w" in probe
+
+
+def test_mcp_npx_probe_covers_nvm_windows(monkeypatch) -> None:
+    """2026-09-03: this machine runs nvm-windows (NVM_SYMLINK=C:\nvm4w\nodejs)
+    — the canonical Program Files/npm probes missed it, so a server started
+    from a stale-PATH shell still lost the filesystem MCP server.
+
+    Since 6 Dec the MCP manager asks the one finder for npx
+    (``host_programs.find``), and the finder looks where ``NVM_SYMLINK``
+    names (C:\nvm4w only then: a drive-root folder any account can create,
+    the ClamAV review's L6)."""
+    from kazma_core import host_programs
+
+    assert 'asyncio.to_thread(_find_program, "npx")' in _mcp_windows_npx_fallback()
+    rule = host_programs._folders.__wrapped__  # the conftest hides this machine's folders
+    monkeypatch.setenv("NVM_SYMLINK", r"C:\nvm4w\nodejs")
+    assert Path(r"C:\nvm4w\nodejs") in rule("npx", "windows")
 
 
 def test_mcp_resolved_shim_prepends_its_dir_to_child_path() -> None:
@@ -1547,13 +1561,7 @@ def test_mcp_resolved_shim_prepends_its_dir_to_child_path() -> None:
     the stale-PATH server's environment, so the child couldn't resolve its
     own sibling. Resolving a shim must prepend its directory to the child
     PATH."""
-    src = (
-        Path(__file__).resolve().parent.parent
-        / "kazma-core" / "kazma_core" / "mcp" / "manager.py"
-    ).read_text(encoding="utf-8")
-    probe = src.split("Probe the canonical Windows locations", 1)[1].split(
-        "asyncio.create_subprocess_exec", 1
-    )[0]
+    probe = _mcp_windows_npx_fallback()
     assert 'env["PATH"] = (' in probe
     assert "_os.path.dirname(resolved)" in probe
 

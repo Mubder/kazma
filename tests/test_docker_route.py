@@ -141,6 +141,9 @@ DECLARED: dict[str, str] = {
         "creates the Windows CLI's own kazma-engine context and resets its current context on removal: "
         "configuration of that CLI, not a docker call",
     "kazma-core/kazma_core/windows_trust.py": "reports which Windows CLI Windows allows (kazma doctor)",
+    "kazma-core/kazma_core/host_programs.py":
+        "locate() names the program a name means (a document engine's --version probe, the environment "
+        "report); for docker it asks docker_cli's own finder and builds no docker call",
     "scripts/service/kazma_guard.py":
         "its Docker watch takes the route first (_docker_route_argv) and keeps the Windows CLI for "
         "Docker Desktop and another engine, with the refused-CLI handling (§71 F12)",
