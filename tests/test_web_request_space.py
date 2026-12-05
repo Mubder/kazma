@@ -30,6 +30,8 @@ from kazma_core.spaces import identity, scope
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID
 from kazma_ui import auth, route_scopes, space_binding
 
+from tests._refusal import refused_code
+
 HEADER = space_binding.SPACE_HEADER
 
 
@@ -235,7 +237,7 @@ def test_control_on_the_real_app_the_reloaded_page_was_refused(monkeypatch) -> N
                         lambda method, path, route_scope: route_scope == "space")
     client = _owner_in_two_spaces_on_the_real_app(monkeypatch)
     page = client.get("/chat", headers={"x-kazma-secret": SECRET})
-    assert page.status_code == 400 and page.json()["code"] == "space_required"
+    assert page.status_code == 400 and refused_code(page) == "space_required"
 
 
 def test_control_a_page_that_names_no_space_was_refused(monkeypatch, people) -> None:
@@ -246,7 +248,7 @@ def test_control_a_page_that_names_no_space_was_refused(monkeypatch, people) -> 
     monkeypatch.setattr(scope, "_enforced", True)
     with _app(monkeypatch, lambda request: people["layla"]) as client:
         page = client.get("/chat")
-    assert page.status_code == 400 and page.json()["code"] == "space_required"
+    assert page.status_code == 400 and refused_code(page) == "space_required"
 
 
 def test_control_a_request_with_no_sign_in_was_answered_from_the_owners_space(
@@ -467,7 +469,7 @@ def test_every_space_route_refuses_a_member_of_another_space(monkeypatch, people
             if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 continue
             answer = client.request(method, path, headers={HEADER: "family"})
-            if answer.status_code == 403 and answer.json().get("code") == "not_a_member":
+            if answer.status_code == 403 and refused_code(answer) == "not_a_member":
                 refused.append(path)
             else:
                 wrongly_reached.append(f"{method} {path} -> {answer.status_code}")

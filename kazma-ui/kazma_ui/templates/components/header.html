@@ -170,7 +170,10 @@
                     {{ t('header.health_status') }}
                 </button>
                 <div class="dropdown-divider"></div>
+                {# Signing out forgets the tab's space (space_scope.js): the
+                   next person to sign in here starts in their own. #}
                 <button class="dropdown-item danger" type="button" @click="
+                  window.kazmaSpace && window.kazmaSpace.forget();
                   fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
                     .finally(() => { window.location.href = '/login'; })
                 ">

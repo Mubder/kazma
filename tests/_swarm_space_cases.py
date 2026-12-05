@@ -36,6 +36,7 @@ from kazma_ui import auth, space_binding
 
 from tests._as_request import own
 from tests._no_models import keep_models_out
+from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
 ITEM = "S1-15"
@@ -455,7 +456,7 @@ def swarm_page(w: World) -> None:
     assert marks.a in page.text and marks.b not in page.text
     refused = w.client.request("GET", "/swarm", headers={"x-matrix-person": "a",
                                                           space_binding.SPACE_HEADER: Matrix.SPACE_B})
-    assert refused.status_code == 403 and refused.json()["code"] == "not_a_member"
+    assert refused.status_code == 403 and refused_code(refused) == "not_a_member"
 
 
 # ── tools ────────────────────────────────────────────────────────────────

@@ -112,8 +112,17 @@
       .catch(function() { _activeWorkspaceId = ''; });
   }
 
-  // Active chat session (persisted so a page refresh resumes the same session)
+  // Active chat session (persisted so a page refresh resumes the same session).
+  // The browser keeps it per account and space once Spaces is enforced
+  // (kazmaSpace.storageKey): one browser-wide value opened the owner's last
+  // chat for the member who signed in next, and one space's chat in another
+  // space's tab (2026-12-05, tests/test_browser_storage_keys.py).
   var SESSION_LS_KEY = 'kazma.chatSessionId';
+
+  function _sessionLsKey() {
+    return (window.kazmaSpace && typeof window.kazmaSpace.storageKey === 'function')
+      ? window.kazmaSpace.storageKey(SESSION_LS_KEY) : SESSION_LS_KEY;
+  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -224,8 +233,8 @@
 
   function persistSessionId() {
     try {
-      if (chatSessionId) localStorage.setItem(SESSION_LS_KEY, chatSessionId);
-      else localStorage.removeItem(SESSION_LS_KEY);
+      if (chatSessionId) localStorage.setItem(_sessionLsKey(), chatSessionId);
+      else localStorage.removeItem(_sessionLsKey());
     } catch (e) {}
   }
 
@@ -380,7 +389,7 @@
 
     // Load the current session's messages if we have a session ID
     // (e.g., after page refresh or via the global search overlay ?s=)
-    var initialSessionId = localStorage.getItem(SESSION_LS_KEY);
+    var initialSessionId = localStorage.getItem(_sessionLsKey());
     try {
       // Soft navigation runs page scripts BEFORE it pushes the new address:
       // the incoming page carries its own ?s= (data-s), 2026-11-08.
@@ -2791,7 +2800,7 @@
         }
         newSession();
       } else {
-        var savedSid = localStorage.getItem(SESSION_LS_KEY);
+        var savedSid = localStorage.getItem(_sessionLsKey());
         if (savedSid) {
           loadSession(savedSid);
         } else {
@@ -7345,14 +7354,16 @@
   }
 
   // What this browser kept by the chat's old id goes to its new one: the
-  // open chat and the model chosen for it. A message waiting to be sent, and
-  // how far the old chat's frames were read, end with it.
+  // model chosen for it. The chat left this space, so this space's open chat
+  // is no longer it (the tab that follows it there keeps it under that
+  // space's key). A message waiting to be sent, and how far the old chat's
+  // frames were read, end with it.
   function _moveBrowserState(oldId, newId) {
     try {
       var model = localStorage.getItem(_chatModelKey(oldId));
       if (model) localStorage.setItem(_chatModelKey(newId), model);
       localStorage.removeItem(_chatModelKey(oldId));
-      if (localStorage.getItem(SESSION_LS_KEY) === oldId) localStorage.setItem(SESSION_LS_KEY, newId);
+      if (localStorage.getItem(_sessionLsKey()) === oldId) localStorage.removeItem(_sessionLsKey());
       localStorage.removeItem('kazma_outbox_' + oldId);
     } catch (e) { /* private mode: nothing was kept */ }
     if (window.KazmaDeliveryCursor) window.KazmaDeliveryCursor.forget(oldId);

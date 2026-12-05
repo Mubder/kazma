@@ -24,6 +24,41 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A new chat in your own space: only you see it.",
         "ar": "محادثة جديدة في مساحتك الخاصة: لا يراها غيرك.",
     },
+    # A page navigation the tenant middleware refuses is a page in the
+    # reader's language, never the API's JSON (refusal_page.py, 2026-12-05).
+    "spaces.refused.not_member_title": {"en": "Not your space", "ar": "ليست مساحتك"},
+    "spaces.refused.not_member_body": {
+        "en": "You are not a member of that space. Your own space is one click away.",
+        "ar": "لست عضوًا في تلك المساحة. مساحتك الخاصة على بُعد نقرة.",
+    },
+    "spaces.refused.space_required_body": {
+        "en": "This page must say which of your spaces it is for. Open it from your own space.",
+        "ar": "يجب أن تحدد هذه الصفحة أيّ مساحاتك تخصّ. افتحها من مساحتك الخاصة.",
+    },
+    "spaces.refused.no_account_title": {"en": "No account here", "ar": "لا حساب هنا"},
+    "spaces.refused.no_account_body": {
+        "en": "This sign-in is not an account of this Kazma. Ask its admin for one, then sign in with it.",
+        "ar": "تسجيل الدخول هذا ليس حسابًا في Kazma هذا. اطلب حسابًا من مسؤوله، ثم سجّل الدخول به.",
+    },
+    "spaces.refused.no_space_title": {"en": "No space yet", "ar": "لا مساحة بعد"},
+    "spaces.refused.no_space_body": {
+        "en": "This account is in no space yet. Ask the admin to add you to one.",
+        "ar": "هذا الحساب ليس في أي مساحة بعد. اطلب من المسؤول إضافتك إلى مساحة.",
+    },
+    "spaces.refused.unavailable_title": {"en": "Accounts cannot be read", "ar": "تتعذّر قراءة الحسابات"},
+    "spaces.refused.unavailable_body": {
+        "en": "Accounts cannot be read right now, so this page cannot be opened. Try again in a moment.",
+        "ar": "تتعذّر قراءة الحسابات الآن، لذا لا يمكن فتح هذه الصفحة. حاول مرة أخرى بعد قليل.",
+    },
+    "spaces.refused.host_only_title": {"en": "Not available in this space", "ar": "غير متاح في هذه المساحة"},
+    "spaces.refused.host_only_body": {
+        "en": "This page needs Development, which you do not have in this space.",
+        "ar": "تحتاج هذه الصفحة إلى التطوير، وهو غير متاح لك في هذه المساحة.",
+    },
+    "spaces.refused.go_own_space": {"en": "Go to my space", "ar": "الذهاب إلى مساحتي"},
+    "spaces.refused.sign_in_again": {"en": "Sign in with another account", "ar": "تسجيل الدخول بحساب آخر"},
+    "spaces.refused.try_again": {"en": "Try again", "ar": "حاول مرة أخرى"},
+    "spaces.refused.back_to_chat": {"en": "Back to chat", "ar": "العودة إلى المحادثة"},
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
     "oauth.sign_in_from": {

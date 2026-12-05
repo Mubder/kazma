@@ -42,6 +42,7 @@ from kazma_core.spaces import scope
 from tests._as_request import in_space
 from tests._as_request import own as tests_own_of
 from tests._documents_seed import Seeded, seed_document, seeded_service
+from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
 ITEM = "S1-12"
@@ -270,7 +271,7 @@ def documents_list(matrix: Matrix) -> None:
         assert w.b.document_id not in listed.text
         # Naming B's space is refused at the request boundary.
         named = client.get("/api/documents", headers=matrix.headers_b)
-        assert named.status_code == 403 and named.json()["code"] == "not_a_member"
+        assert named.status_code == 403 and refused_code(named) == "not_a_member"
         w.nothing_of_b(named)
 
 
@@ -459,7 +460,7 @@ def _counts(path: str):
             w.nothing_of_b(own)
             assert w.b.document_id not in own.text
             named = client.get(path, headers=matrix.headers_b)
-            assert named.status_code == 403 and named.json()["code"] == "not_a_member"
+            assert named.status_code == 403 and refused_code(named) == "not_a_member"
 
     return run
 
@@ -489,10 +490,10 @@ def documents_audit(matrix: Matrix) -> None:
             w.nothing_of_b(own)
             assert w.b.document_id not in own.text and matrix.account_b not in own.text
             named = client.get("/api/documents/ops/audit", headers=matrix.headers_b)
-            assert named.status_code == 403 and named.json()["code"] == "not_a_member"
+            assert named.status_code == 403 and refused_code(named) == "not_a_member"
         with w.client(OWNER_PRINCIPAL) as client:
             admin = client.get("/api/documents/ops/audit", headers=matrix.headers_b)
-            assert admin.status_code == 403 and admin.json()["code"] == "not_a_member"
+            assert admin.status_code == 403 and refused_code(admin) == "not_a_member"
             w.nothing_of_b(admin)
 
 
@@ -514,7 +515,7 @@ def documents_page(matrix: Matrix) -> None:
         own = client.get("/documents", headers=matrix.headers_a)
         other = client.get("/documents", headers=matrix.headers_b)
     assert own.status_code == 200 and own.json()["space"] == Matrix.SPACE_A
-    assert other.status_code == 403 and other.json()["code"] == "not_a_member"
+    assert other.status_code == 403 and refused_code(other) == "not_a_member"
 
 
 # ── the agent's document tools ──────────────────────────────────────────────

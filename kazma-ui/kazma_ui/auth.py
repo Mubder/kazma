@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import os
 import socket
@@ -1419,6 +1420,15 @@ def websocket_principal(websocket: Any) -> dict[str, Any] | None:
 _PAGE_VIEWER: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "kazma_page_viewer", default=None)
 
+#: The spaces the person viewing the page being drawn is a member of, set by
+#: the tenant middleware for a page once Spaces is enforced (the same thread
+#: as its rules), read by the page shell with no I/O: ``<meta
+#: name="kazma-member-spaces">``, which ``space_scope.js`` checks before it
+#: sends a tab back to a space it remembers (live, 2026-12-05: a tab that
+#: remembered the owner's space sent a member into it).
+_PAGE_MEMBER_SPACES: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "kazma_page_member_spaces", default=())
+
 #: The install's settings a page shell reads on every page -- the
 #: appearance, the active model, the providers, the voice settings -- are
 #: judged by this route: the admin's.
@@ -1430,6 +1440,12 @@ def _viewer_of(principal: dict[str, Any] | None) -> dict[str, str] | None:
     if principal is None:
         return None
     return {"role": str(principal.get("role") or "viewer"), "source": str(principal.get("source") or "")}
+
+
+def member_spaces_here() -> tuple[str, ...]:
+    """The spaces the person viewing the page being drawn is a member of
+    (empty unless Spaces is enforced and the page is an account's). No I/O."""
+    return _PAGE_MEMBER_SPACES.get()
 
 
 def install_settings_here() -> bool:
@@ -1996,14 +2012,18 @@ def extract_tenant_from_jwt(token: str) -> str | None:
     return None
 
 
-def _rules_here() -> tuple[Any, Any]:
+def _rules_here(member_of: str | None = None, *, page: bool = False) -> tuple[Any, Any, tuple[str, ...]]:
     """The host groups and the features of the work bound now (Spaces S1-20,
-    S2-11): one thread for both reads. Raises ``IdentityUnavailable`` when
-    the features cannot be read."""
+    S2-11), and for a *page* drawn for the account *member_of* the spaces it
+    is a member of (:func:`member_spaces_here`): one thread for the reads.
+    Raises ``IdentityUnavailable`` when they cannot be read."""
     from kazma_core.spaces.features import grants_here
     from kazma_core.spaces.tools import host_allowance
 
-    return host_allowance(), grants_here()
+    from kazma_ui import space_binding
+
+    spaces = tuple(space_binding.member_space_ids(member_of)) if page and member_of else ()
+    return host_allowance(), grants_here(), spaces
 
 
 def _lacking_feature(needed: tuple[str, ...], grants: Any) -> str | None:
@@ -2024,13 +2044,19 @@ def _switched_off_tool(tools: tuple[str, ...], grants: Any) -> str | None:
 
 def _tool_off_response(request: Request, tool: str) -> Response:
     """The answer to a route door of a tool switched off for the person
-    (Spaces S2-01), in the page's language."""
+    (Spaces S2-01), in the page's language: a page says so as a page."""
     from kazma_core.spaces.features import tool_off_text
 
-    from kazma_ui.i18n import current_language
+    from kazma_ui.i18n import current_language, t
+    from kazma_ui.refusal_page import page_request, refusal_page
 
     lang = "ar" if current_language() == "ar" else "en"
-    return JSONResponse({"ok": False, "code": "tool_off", "tool": tool, "error": tool_off_text(tool, lang)},
+    text = tool_off_text(tool, lang)
+    if page_request(request.method, judged_path(request)):
+        return refusal_page(title=t("settings.feature_off_title", lang), text=text, link_href="/chat",
+                            link_label=t("settings.feature_off_back", lang), status_code=403,
+                            element_id="tool-off", lang=lang, code="tool_off")
+    return JSONResponse({"ok": False, "code": "tool_off", "tool": tool, "error": text},
                         status_code=403)
 
 
@@ -2038,8 +2064,6 @@ def _feature_off_response(request: Request, feature: str, *, page: bool) -> Resp
     """The answer to a request for a feature the person has not got (Spaces
     S2-11), in the page's language: a page says so, an API call answers
     ``feature_off`` with the same words."""
-    from html import escape
-
     from kazma_ui.i18n import current_language, t
 
     lang = current_language()
@@ -2048,20 +2072,45 @@ def _feature_off_response(request: Request, feature: str, *, page: bool) -> Resp
     if not page:
         return JSONResponse({"ok": False, "code": "feature_off", "feature": feature, "error": text},
                             status_code=403)
-    from fastapi.responses import HTMLResponse
+    from kazma_ui.refusal_page import refusal_page
 
-    title = t("settings.feature_off_title", lang)
-    page_dir = "rtl" if lang == "ar" else "ltr"
-    return HTMLResponse(
-        f'<!doctype html><html lang="{lang}" dir="{page_dir}"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{escape(title)}</title><link rel="stylesheet" href="/static/css/kazma.css"></head>'
-        '<body><main class="card" id="feature-off" style="max-width:36rem;margin:15vh auto;padding:1.5rem">'
-        f'<h1 class="card-title">{escape(title)}</h1><p>{escape(text)}</p>'
-        f'<p><a class="btn btn-primary" href="/chat">{escape(t("settings.feature_off_back", lang))}</a></p>'
-        '</main></body></html>',
-        status_code=403,
-    )
+    return refusal_page(title=t("settings.feature_off_title", lang), text=text, link_href="/chat",
+                        link_label=t("settings.feature_off_back", lang), status_code=403,
+                        element_id="feature-off", lang=lang, code="feature_off")
+
+
+def _own_space_for_page(request: Request, principal: dict[str, Any] | None) -> str | None:
+    """The person's own space, for the way out of a refused page; None for an
+    API call (it gets JSON, no link). Blocking (the identity store)."""
+    from kazma_ui import space_binding
+    from kazma_ui.refusal_page import page_request
+
+    if not page_request(request.method, judged_path(request)):
+        return None
+    return space_binding.own_space_of(principal)
+
+
+def _space_refusal(
+    request: Request,
+    code: str,
+    status_code: int,
+    error: str,
+    *,
+    own_space: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> Response:
+    """The tenant middleware's refusal *code*: the JSON an API call reads
+    (``{"ok": false, "error", "code"}``, as always), or for a page navigation
+    a page in the reader's language with a way out (``refusal_page``): on
+    live a member's browser showed the JSON (2026-12-05)."""
+    from kazma_ui.refusal_page import page_request, space_refusal_page
+
+    path = judged_path(request)
+    if page_request(request.method, path):
+        here = f"{path}?{request.url.query}" if request.url.query else path
+        return space_refusal_page(code, status_code, own_space=own_space, here=here, headers=headers)
+    return JSONResponse({"ok": False, "error": error, "code": code},
+                        status_code=status_code, headers=headers)
 
 
 def _connecting_here(request: Request) -> contextlib.AbstractContextManager[None]:
@@ -2091,6 +2140,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
     )
 
     from kazma_ui import space_binding
+    from kazma_ui.refusal_page import page_request
     from kazma_ui.route_scopes import scope_of
 
     async def tenant_middleware(
@@ -2189,17 +2239,14 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                 )
                 tenant_id, asker = binding.space_id, binding.asker
             except space_binding.SpaceRefused as refused:
-                return JSONResponse(
-                    {"ok": False, "error": refused.message, "code": refused.code},
-                    status_code=refused.status,
-                )
+                own = await asyncio.to_thread(_own_space_for_page, request, principal)
+                return _space_refusal(request, refused.code, refused.status, refused.message, own_space=own)
             except IdentityUnavailable:
                 if spaces_enforced() or (named is not None and named != tenant_id):
                     # Membership cannot be checked: never guessed.
-                    return JSONResponse(
-                        {"ok": False, "error": "Accounts cannot be read right now. Try again.",
-                         "code": "identity_unavailable"},
-                        status_code=503,
+                    return _space_refusal(
+                        request, "identity_unavailable", 503,
+                        "Accounts cannot be read right now. Try again.",
                         headers={"Retry-After": "5"},
                     )
                 logger.warning(
@@ -2224,6 +2271,8 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
             token = set_current_tenant_id(tenant_id)
         allowance_token = None
         grants_token = None
+        # Reset whatever a page's rules set below (Spaces, 2026-12-05).
+        member_token = _PAGE_MEMBER_SPACES.set(())
         try:
             if spaces_enforced():
                 # Host pages and routes exist only where the space may have
@@ -2239,24 +2288,23 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                 host_route = is_development_route(path, request.method)
                 needed = features_of_route(path, request.method)
                 door_of = tools_of_route(path, request.method)
-                page = request.method in ("GET", "HEAD") and not path.startswith(
-                    ("/api/", "/static/", "/ws/", "/health"))
+                page = page_request(request.method, path)
                 if host_route or page or needed or door_of:
                     try:
-                        allowance, grants = await asyncio.to_thread(_rules_here)
+                        allowance, grants, member_spaces = await asyncio.to_thread(
+                            functools.partial(_rules_here, asker, page=page))
                     except IdentityUnavailable:
-                        return JSONResponse(
-                            {"ok": False, "error": "Accounts cannot be read right now. Try again.",
-                             "code": "identity_unavailable"},
-                            status_code=503,
+                        return _space_refusal(
+                            request, "identity_unavailable", 503,
+                            "Accounts cannot be read right now. Try again.",
                             headers={"Retry-After": "5"},
                         )
                     if host_route and not allowance.development:
-                        return JSONResponse(
-                            {"ok": False, "code": "host_only",
-                             "error": f"Not available in this space: {allowance.why_not}."},
-                            status_code=403,
+                        return _space_refusal(
+                            request, "host_only", 403,
+                            f"Not available in this space: {allowance.why_not}.",
                         )
+                    _PAGE_MEMBER_SPACES.set(member_spaces)
                     lacking = _lacking_feature(needed, grants)
                     if lacking:
                         return _feature_off_response(request, lacking, page=page)
@@ -2281,6 +2329,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     )
             return response
         finally:
+            _PAGE_MEMBER_SPACES.reset(member_token)
             if allowance_token is not None:
                 from kazma_core.spaces.tools import forget_allowance
 

@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from kazma_core.spaces import scope
 from kazma_ui import auth, space_binding
 
+from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
 ITEM = "S1-20"
@@ -140,7 +141,7 @@ def _route_case(target: str) -> None:
         with requests_through_the_middleware(matrix, "a") as (client, reached):
             got = client.request(method, _concrete(path),
                                  headers={space_binding.SPACE_HEADER: Matrix.SPACE_A})
-        assert got.status_code == 403 and got.json().get("code") == "host_only", (target, got.text[:200])
+        assert got.status_code == 403 and refused_code(got) == "host_only", (target, got.text[:200])
         assert reached == [], f"{target}: the handler ran in a sandboxed space"
 
     run.__name__ = f"host_route_{method}_{path}"

@@ -656,6 +656,21 @@ an install with one account behaves as before.
   (S4-03 refuses sign-in off at boot once a second account exists). Gates:
   `tests/test_web_request_space.py` (the middleware, and `create_app()`'s
   `/chat`; the old rules as controls).
+- **What a tab remembers is the account's** (2026-12-05, live: a member
+  who signed in in a tab that had been in the owner's space was sent there
+  and refused). `space_scope.js` stores the tab's space with the account
+  (`<meta name="kazma-account">`), drops another account's entry, and goes
+  back to a remembered space only when the page lists it among the person's
+  spaces (`<meta name="kazma-member-spaces">`, `auth.member_spaces_here`,
+  read with the page's rules). Signing out forgets it. Anything else a page
+  keeps in the browser that names a place is keyed by account and space
+  (`kazmaSpace.storageKey`) or by the chat's own id; a new key is declared
+  in `tests/test_browser_storage_keys.py`. **A refused page navigation is a
+  page**: every refusal of the tenant middleware goes through a helper that
+  asks `refusal_page.page_request` and answers a page in the reader's
+  language with a way out; an API call keeps its JSON
+  (`tests/test_refused_page_navigation.py`, both with controls;
+  `tests/e2e/test_remembered_space_browser.py`).
 - **A turn runs in its thread's space** (`spaces/threads.py`,
   `thread_scopes.db`): a thread is recorded once with its space and opener,
   and `turn_segment_budget` binds the turn's scope from the record. Every

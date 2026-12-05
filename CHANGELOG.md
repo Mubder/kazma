@@ -1,5 +1,56 @@
 # CHANGELOG
 
+## A member who signs in where the owner was lands in their own space; a refused page is a page (2026-12-05)
+
+On live, Spaces enforced, the owner opened an invitation in another browser
+and signed in as the new member. The access log: `GET /chat 200`, then
+`GET /chat?space=default 403`, and the page showed the API's JSON
+(`{"ok":false,...,"code":"not_a_member"}`). Separation held; the page lied.
+
+- **The cause.** `space_scope.js` remembers a tab's space in
+  `sessionStorage`, and when a page is drawn for another space with no
+  `space` in its address it reloads it for the remembered one. The entry
+  named no account, and only an install that did not enforce Spaces ignored
+  it: the tab had been in the owner's space, so the member's own `/chat`
+  was sent to `?space=default`, which the server rightly refused.
+- **The tab's space is the account's.** The entry now names the signed-in
+  account (`<meta name="kazma-account">`); another account's entry, and one
+  in the old form, is dropped. The tab goes back to a remembered space only
+  when it is one of the person's spaces: the page says them
+  (`<meta name="kazma-member-spaces">`, read by the tenant middleware in
+  the same thread as the page's rules, a space being erased left out).
+  Signing out forgets it (`kazmaSpace.forget`, the header's Sign out).
+- **A refused page navigation is a page.** Every refusal the tenant
+  middleware answers before a route -- not a member, no account, in no
+  space, accounts unreadable, Development not here, a feature or a tool
+  off -- answers a page (a GET outside the API, static files, sockets and
+  probes: `refusal_page.page_request`) with a page in the reader's
+  language (catalog words in English and Arabic, the language's
+  direction) and one way out: their own space (`/chat?space=<own>`), the
+  sign-in page, or the same page again. API calls keep their JSON exactly.
+  `refusal_page.py` holds the page; the feature-off page uses it too.
+- **The class.** The chat page kept the open chat in one browser-wide
+  `localStorage` value (`kazma.chatSessionId`): the owner's last chat was
+  opened for the member, and one space's chat in another space's tab. It is
+  now keyed by account and space (`kazmaSpace.storageKey`; unchanged where
+  Spaces is not enforced); a chat moved out of a space leaves that space's
+  key. Every other key was read and ruled out: the chat's model, parked
+  message, delivery cursor and folded turns are keyed by the chat's own id;
+  the IDE's retry key is recorded with its sender on the server; the rest
+  are preferences.
+- **Gates.** `tests/test_browser_storage_keys.py` lists every browser
+  storage key both ways and refuses one that names a place unless it is
+  keyed by account and space or by the chat's own id (controls: a planted
+  key, the chat page's old key, a bound key without its proof).
+  `tests/test_refused_page_navigation.py`: each refusal as a page (EN/AR)
+  and as an API call, the middleware answering no refusal itself (control:
+  a planted `JSONResponse`; the page read as an API call).
+  `tests/js/test_space_scope.js`: the member's page stays, the owner's same
+  tab still goes back (the control), old-form, left-space and no-account
+  entries. `tests/e2e/test_remembered_space_browser.py` (EN/AR, the live
+  flow in one tab; on the old code the member's tab ended on the refused
+  page).
+
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 
 The review of the second lock's start fix (1146b4148):
