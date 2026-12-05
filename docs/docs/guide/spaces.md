@@ -54,6 +54,37 @@ Which space a page is in is shown on the page, and a request always names
 its space: the server checks on every request, and every socket, that the
 person is a member of it. Being an admin does not make anyone a member.
 
+## Each person's colour
+
+Once Spaces is on, every person has a colour of their own, so it is plain
+who wrote what in a shared space, and whether you are in your own space:
+
+- **A thin line at the very top of the page.** In your own space it is your
+  colour. In a shared space it is every member's colour, in equal parts, in
+  the order they joined (right to left in Arabic).
+- **The header's space chip** has a dot of each member's colour beside the
+  space's name and kind: *Personal*, or *Shared · 2 people*.
+- **In the chat**, each person's message has an outline in their colour and
+  a name tag filled with it, and their avatar has a ring in it with their
+  initial. Your own messages stand on the right (on the left in Arabic),
+  other people's and Kazma's on the other side. Kazma's replies, buttons,
+  the side menu and the accent colour are as before; Kazma's own tag is
+  its blue.
+- **Your colour** is set in **Settings → My account → Your colour**. There
+  are eight: Sky, Amber, Rose, Mint, Violet, Coral, Lime and Teal, each
+  with a shade for the dark theme and one for the light theme. A colour
+  belongs to one person on the install: one someone else has is shown as
+  taken, with their name only if you share a space with them (the admin
+  sees every name). If two people choose the same colour at the same
+  moment, one gets it and the other is told to choose again. The owner
+  starts with Sky, and each new person is given the first free colour. An
+  install with more than eight people leaves the newest without one; their
+  messages are drawn in a neutral grey.
+
+Kazma's own blue and the accent colour are never offered: they stay
+Kazma's. With Spaces off, none of this is shown, and the chat looks as it
+always has.
+
 ## What a space keeps apart
 
 Once Spaces is on, each of these belongs to one space, and a person sees

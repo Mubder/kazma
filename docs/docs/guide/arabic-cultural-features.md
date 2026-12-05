@@ -77,7 +77,7 @@ API:
 
 **Jinja2 patching:** `_patch_jinja2_templates()` monkey-patches `Jinja2Templates.__init__` to always inject default i18n globals (`t`, `lang="en"`, `dir="ltr"`) so templates never raise `UndefinedError`. Called at module load.
 
-**Server-side wiring** (`app.py`): the builder injects `t`, `lang`, `dir`, and `translations_json` (full dict as JSON for client-side Alpine.js) into Jinja2 globals. A `language_middleware` reads the `kazma-lang` cookie and sets `lang`/`dir` per request. With no cookie the page is in the install's language (`agent.language`). Python code that needs the request's language calls `i18n.current_language()`; only the middleware reads the cookie. Four routes used to read it themselves with English as the default, so an Arabic install showed parts of the Dashboard in English.
+**Server-side wiring** (`app.py`): the builder injects `t`, `lang`, `dir`, and `translations_json` (full dict as JSON for client-side Alpine.js) into Jinja2 globals. A `language_middleware` sets `lang`/`dir` per request, decided on the server before the page is drawn (`kazma_ui/page_language.py`), so a page never changes language after it appears: the `kazma-lang` cookie when the browser has one; a signed-in browser with none gets the language saved on the person's account (and the cookie); a visitor before sign-in gets the browser's `Accept-Language` when it is Arabic or English; otherwise the install's language (`agent.language`). Python code that needs the request's language calls `i18n.current_language()`; only `page_language.cookie_value` reads the cookie. Four routes used to read it themselves with English as the default, so an Arabic install showed parts of the Dashboard in English.
 
 ### 3.2 Coverage
 
@@ -254,7 +254,8 @@ The TUI has its own RTL/localization (`kazma_tui/app.py`):
 ## 7. Bilingual usage notes
 
 - **The shipped default is English** (`agent.language: en`, `agent.rtl: false`). Set `ar` and `true` for an Arabic-first install.
-- The `kazma-lang` cookie switches the Web UI language per-browser without a restart.
+- **Your language follows you.** The language switch (the header's **ع** / **EN**, or Ctrl+L) sets this browser's `kazma-lang` cookie and saves the choice on your account, with Spaces on or off. Signing in from another browser, a private window or after clearing cookies sets the cookie from your account before the first page is drawn: right after sign-in a language you pressed on the sign-in page wins (and is saved on your account), else your account's choice -- a cookie left in this browser from before loses to it -- then this browser's cookie, then the install's language. An account with no saved choice keeps the language the sign-in page was in.
+- **The sign-in and invitation pages have a switch too** (**عربي** / **EN**). It reloads the page in the other language and keeps the name you typed; a password is never kept, and the page says so. Before you sign in, a browser with no choice of its own gets its own language (Arabic or English), else the install's. An invitation keeps the language you read it in as your account's choice.
 - The `system_prompt` in `kazma.yaml` has the model answer in the language of the user's latest message (a mix gets a mix) and call itself كاظمه in Arabic; a per-turn language lock overrides it.
 - For bilingual deployments, consider providing both EN and AR examples in skills/tools where the output language matters.
 

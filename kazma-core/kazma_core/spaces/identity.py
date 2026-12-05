@@ -313,6 +313,11 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         recorded = copy.deepcopy(reg["events"])
         try:
             change(reg)
+            # Every account keeps a colour of its own (``spaces.colours``):
+            # one that has none is given the first free one, in this step.
+            from kazma_core.spaces.colours import fill_colours
+
+            fill_colours(reg)
             if reg.get("events", [])[: len(recorded)] != recorded:
                 # The record is append-only: no change edits or drops an
                 # earlier event (S1-25).
@@ -434,6 +439,11 @@ def _check(reg: dict[str, Any]) -> None:
                 f"the personal space {space_id!r} has one member: {personal_of!r}",
             )
     _check_links(reg)
+    from kazma_core.spaces.account_language import check_languages
+    from kazma_core.spaces.colours import check_colours
+
+    check_colours(reg)
+    check_languages(reg)
 
 
 #: The chat apps a link names (``spaces.chat_links.PLATFORMS``).

@@ -158,6 +158,22 @@
   --gradient-header: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 50%, color-mix(in srgb, var(--accent) 60%, var(--secondary)) 100%);
   --gradient-primary: var(--gradient-header);
   --brand: var(--accent);
+
+  /* Each person's colour (Spaces; spaces/colours.py PALETTE holds the same
+     shades, tests/test_person_colours.py the two equal and their contrast).
+     Dark shades: 3:1 as a border on the card, the near-black tag ink 4.5:1
+     on them. Kazma's blue and the accent are never one of them. */
+  --person-sky: #bae6fd;
+  --person-amber: #f5b546;
+  --person-rose: #f58fb5;
+  --person-mint: #5fd3a8;
+  --person-violet: #b39bfa;
+  --person-coral: #ff8f73;
+  --person-lime: #b6e05a;
+  --person-teal: #52d4dc;
+  /* The ink on a person's name tag, and the bubble's own ground. */
+  --person-ink: #040815;
+  --person-bubble: transparent;
   --text-link: var(--accent);
 
   /* Secondary — sky blue */
@@ -5311,6 +5327,18 @@ details.kazma-working > summary {
   --accent: var(--accent-chosen-light, #2563eb);
   --accent-rgb: var(--accent-chosen-light-rgb, 37, 99, 235);
   --on-accent: var(--accent-chosen-light-on, #ffffff);
+  /* Each person's colour, light shades: white tag ink 4.5:1 on them, and
+     3:1 as a border on white. */
+  --person-sky: #0c4a6e;
+  --person-amber: #b45309;
+  --person-rose: #be185d;
+  --person-mint: #047857;
+  --person-violet: #6d28d9;
+  --person-coral: #c2410c;
+  --person-lime: #4d7c0f;
+  --person-teal: #0e7490;
+  --person-ink: #ffffff;
+  --person-bubble: #ffffff;
   --accent-hover: color-mix(in srgb, var(--accent) 82%, #0c1526);
   /* Accent as text (links, active items, accent-tinted badges): the
      darker shade, 4.5:1 on white and on the accent's own 12% tint. */
@@ -8078,4 +8106,240 @@ html.kazma-soft-nav #main-content {
 }
 .turn-thinking.is-collapsed .turn-thinking-body {
   display: none;
+}
+
+/* ── Each person's colour (Spaces, the owner's design of 5 Dec 2026) ──
+   person_colours.js sets html[data-person-colours="on"] only once Spaces is
+   enforced; every rule here is under it, so an install that does not
+   enforce Spaces looks exactly as before. A person's colour is a palette
+   name (data-person-colour) read through the --person-<id> tokens; Kazma's
+   replies, buttons, the side menu and the accent stay as they are. */
+[data-person-colour="sky"] { --person: var(--person-sky); }
+[data-person-colour="amber"] { --person: var(--person-amber); }
+[data-person-colour="rose"] { --person: var(--person-rose); }
+[data-person-colour="mint"] { --person: var(--person-mint); }
+[data-person-colour="violet"] { --person: var(--person-violet); }
+[data-person-colour="coral"] { --person: var(--person-coral); }
+[data-person-colour="lime"] { --person: var(--person-lime); }
+[data-person-colour="teal"] { --person: var(--person-teal); }
+/* A person with no colour (more people than colours, or one who left the
+   space): a neutral ink. */
+[data-person-colour="none"] { --person: var(--text-tertiary); }
+
+/* (a) The thin line at the very top of the app: the person's colour in
+   their own space, every member's in a shared one (its background is set
+   by the script from the tokens). */
+.person-line {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 3px;
+  z-index: 99998;
+  pointer-events: none;
+}
+.person-line[hidden] { display: none; }
+
+/* (b) The header's space chip: a dot per member, and how many people a
+   shared space has, joined to its kind ("Shared · 2 people"). */
+.header-space-dots {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 2px;
+}
+.header-space-dots[hidden],
+.header-space-people[hidden] { display: none; }
+.person-dot {
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--person);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.person-dot + .person-dot { margin-inline-start: -4px; }
+.header-space-kind:has(+ .header-space-people:not([hidden])) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  padding-inline-end: 2px;
+}
+.header-space-people {
+  margin-inline-start: -6px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline-start: 2px;
+}
+.header-space-people::before { content: "\00B7\00A0"; }
+/* The chip and "New private chat" fill the header: where it is narrow the
+   search field is its round icon button, as on a phone, and the page's
+   title keeps its width (the shortcut ran over the title at 1280px). */
+html[data-person-colours="on"] .page-header { container: kazma-header / inline-size; }
+@container kazma-header (max-width: 1240px) {
+  html[data-person-colours="on"] .header-search {
+    flex: none;
+    inline-size: 40px;
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+  }
+  html[data-person-colours="on"] .header-search-text,
+  html[data-person-colours="on"] .header-search-kbd { display: none; }
+  html[data-person-colours="on"] .header-left > .header-title { flex-shrink: 0; }
+}
+/* Narrower still: New Chat is its round icon too (its title names it). */
+@container kazma-header (max-width: 1100px) {
+  html[data-person-colours="on"] .header-btn.header-new-chat {
+    inline-size: 40px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  html[data-person-colours="on"] .header-btn.header-new-chat > span { display: none; }
+}
+
+/* (e) Who stands where: the reader's own messages on the end side, other
+   people's and Kazma's on the start side; mirrored in Arabic by the flow
+   itself (no [dir="rtl"] rule). */
+html[data-person-colours="on"] .message { flex-direction: row; }
+html[data-person-colours="on"] .message.message-own { flex-direction: row-reverse; }
+/* The column aligns the bubble, so a bubble whose own text runs the other
+   way still stands on its side; its tag line comes first. */
+html[data-person-colours="on"] .message-user .message-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+html[data-person-colours="on"] .message-user.message-own .message-content { align-items: flex-end; }
+html[data-person-colours="on"] .message-user .message-meta { order: -1; margin-block-start: 0; }
+html[data-person-colours="on"] .message-user .message-text { max-inline-size: 85%; }
+
+/* (c) A person's message: an outline in their colour on the page's own
+   ground, in the normal ink; the avatar is ringed in it, with its initial. */
+html[data-person-colours="on"] .app-layout .message-user .message-text,
+html[data-person-colours="on"] .message-user .message-text {
+  background: var(--person-bubble);
+  color: var(--text-primary);
+  border: 1.5px solid var(--person);
+  box-shadow: none;
+  font-weight: 500;
+}
+html[data-person-colours="on"] .app-layout .message-user .message-avatar,
+html[data-person-colours="on"] .message-user .message-avatar {
+  background: var(--surface-card);
+  color: var(--person);
+  border: 0;
+  box-shadow: 0 0 0 2px var(--person);
+  font-weight: 700;
+}
+
+/* (d) The name tag: a pill filled with the person's colour, in its ink;
+   Kazma's own is its blue, subtle, with the accent's text. */
+html[data-person-colours="on"] .message-user .message-author {
+  display: inline-block;
+  background: var(--person);
+  color: var(--person-ink);
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-inline-end: 6px;
+  line-height: 1.6;
+}
+html[data-person-colours="on"] .message-user .message-author-sep { display: none; }
+html[data-person-colours="on"] .message-assistant > .message-content > .message-meta::before {
+  content: "Kazma";
+  display: inline-block;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-light);
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-inline-end: 6px;
+  line-height: 1.6;
+  unicode-bidi: isolate;
+}
+
+/* Settings -> My account -> Your colour: the palette and a preview. */
+.person-colour-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin-block-start: var(--sp-3);
+}
+.person-colour-grid {
+  flex: 2 1 420px;
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+.person-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 112px;
+  padding: 14px 8px;
+  border-radius: var(--card-radius);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+.person-swatch.is-picked {
+  background: var(--bg-hover);
+  border: 2px solid var(--person);
+}
+.person-swatch:disabled { cursor: not-allowed; }
+.person-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.person-swatch-dot {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: var(--person);
+}
+.person-swatch:disabled .person-swatch-dot { opacity: 0.45; }
+.person-swatch-name { font-weight: 600; }
+.person-swatch-note { font-size: 0.75rem; color: var(--text-tertiary); text-align: center; }
+.person-colour-side {
+  flex: 1 1 300px;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.person-preview {
+  align-self: stretch;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  overflow: hidden;
+}
+.person-preview-line { block-size: 3px; background: var(--person); }
+.person-preview-body {
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.person-preview-tag {
+  display: inline-block;
+  background: var(--person);
+  color: var(--person-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 9px;
+  line-height: 1.6;
+}
+.person-preview-bubble {
+  background: var(--person-bubble);
+  color: var(--text-primary);
+  border: 1.5px solid var(--person);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 500;
+}
+@media (max-width: 768px) {
+  .person-colour-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

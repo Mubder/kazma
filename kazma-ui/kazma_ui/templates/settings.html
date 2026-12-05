@@ -2365,6 +2365,43 @@
         </div>
 
         {% if spaces_enforced is defined and spaces_enforced() %}
+        <!-- Your colour (Spaces, person colours): it marks this person's
+             messages and the line at the top. person_colour_settings.js. -->
+        <div class="settings-group mb-6" id="person-colour" x-data="personColourPanel()">
+            <h3>{{ t('colours.title') }}</h3>
+            <p class="form-hint">{{ t('colours.intro') }}</p>
+            <div x-show="failed" x-cloak class="notice tone-danger">{{ t('colours.load_failed') }}</div>
+            <div class="person-colour-layout" x-show="loaded" x-cloak>
+                <div class="person-colour-grid" role="group" aria-label="{{ t('colours.group') }}">
+                    <template x-for="s in palette" :key="s.id">
+                        <button type="button" class="person-swatch" :data-person-colour="s.id" :data-swatch="s.id"
+                                :class="{ 'is-picked': picked === s.id }"
+                                :disabled="s.state === 'taken'"
+                                :aria-pressed="picked === s.id ? 'true' : 'false'"
+                                :aria-label="label(s)" @click="pick(s)">
+                            <span class="person-swatch-dot" aria-hidden="true"></span>
+                            <span class="person-swatch-name" x-text="nameOf(s.id)"></span>
+                            <span class="person-swatch-note"><span x-text="note(s)"></span>
+                                <bdi translate="no" x-show="s.state === 'taken' && !!s.by" x-cloak x-text="s.by"></bdi></span>
+                        </button>
+                    </template>
+                </div>
+                <div class="person-colour-side">
+                    <span class="form-hint">{{ t('colours.preview') }}</span>
+                    <div class="person-preview" :data-person-colour="picked || 'none'" data-person-preview>
+                        <div class="person-preview-line" aria-hidden="true"></div>
+                        <div class="person-preview-body">
+                            <span class="person-preview-tag">{{ t('colours.you') }}</span>
+                            <div class="person-preview-bubble">{{ t('colours.preview_dark') }}</div>
+                        </div>
+                    </div>
+                    <p class="form-hint">{{ t('colours.kazma_blue') }}</p>
+                    <button type="button" class="btn btn-primary" id="person-colour-save"
+                            :disabled="busy || !picked || picked === colour" @click="save()">{{ t('colours.save') }}</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Chat apps (Spaces stage 3): this person's own Telegram, Discord,
              Slack and WhatsApp accounts. chat_links.js. -->
         <div class="settings-group mb-6" id="chat-links" x-data="chatLinksPanel()">
@@ -6091,6 +6128,7 @@
 <script src="/static/js/settings_ops.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_alerts.js?v={{ js_version() }}"></script>
 <script src="/static/js/chat_links.js?v={{ js_version() }}"></script>
+<script src="/static/js/person_colour_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/sign_in_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings.js?v={{ js_version() }}"></script>
 {% endblock %}

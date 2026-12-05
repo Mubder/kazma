@@ -73,6 +73,10 @@
     {% block head_extra %}{% endblock %}
 </head>
 <body>
+    {# The thin line in the colour of the people of this space (Spaces,
+       person colours): person_colours.js draws it once Spaces is enforced;
+       an install that does not enforce it never shows it. #}
+    <div id="person-line" class="person-line" hidden aria-hidden="true"></div>
     <div class="app-layout{% if active_page == 'chat' %} is-chat{% endif %}">
         {# Mobile nav backdrop — fades in when drawer is open (≤768px) #}
         <div class="sidebar-backdrop" x-show="mobileNavOpen" x-transition.opacity
@@ -313,6 +317,7 @@
     {# The page names its space on every call (Spaces S1-06). Before the
        auth guard and every other script that makes a request. #}
     <script src="/static/js/space_scope.js?v={{ js_version() }}"></script>
+    <script src="/static/js/person_colours.js?v={{ js_version() }}"></script>
     <script src="/static/js/auth-guard.js?v={{ js_version() }}"></script>
     {# Dates, times and numbers in the page's language (window.KazmaFormat). #}
     <script src="/static/js/locale_format.js?v={{ js_version() }}"></script>

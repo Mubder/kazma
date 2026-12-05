@@ -67,6 +67,7 @@
     .login-error.info { background: var(--warning-subtle); color: var(--warning); }
     .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
     .login-brand img { height: 32px; width: 32px; border-radius: 6px; object-fit: contain; }
+    .login-brand .login-lang { margin-inline-start: auto; }
     /* The sign-in modes are the shared segmented control. */
     .login-tabs { display: flex; width: 100%; box-sizing: border-box; margin-bottom: 16px; }
     .login-tabs > button { flex: 1 1 0; }
@@ -83,6 +84,11 @@
     <div class="login-brand">
       <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="brand-on-light">
       <div><h1>{{ t('invite.title') }}</h1></div>
+      {# The page's language (5 Dec 2026): the other language's own name;
+         sign_in_language.js writes the cookie and loads the page again. #}
+      {% set _other = 'en' if lang() == 'ar' else 'ar' %}
+      <button type="button" class="btn btn-ghost btn-sm login-lang" id="sign-in-language" data-lang="{{ _other }}"
+              aria-label="{{ t('language.switch_other') }}" title="{{ t('language.switch_other') }}"><span lang="{{ _other }}">{{ t('language.other_name') }}</span></button>
     </div>
     <div id="err" class="login-error" role="alert"></div>
     <p id="invite-checking">{{ t('invite.checking') }}</p>
@@ -107,6 +113,7 @@
       <a class="btn btn-outline login-submit" href="/login">{{ t('invite.sign_in') }}</a>
     </div>
   </div>
+  <script src="/static/js/sign_in_language.js?v={{ js_version() }}"></script>
   <script>
     (function () {
       // The token rides after the link's '#': a browser never sends it, so
@@ -126,6 +133,16 @@
         failed: {{ t('invite.err_failed') | tojson }}
       };
       function say(text) { err.textContent = text; err.classList.add('show'); }
+      // The language switch: the link's token goes back after the '#' for
+      // the page loaded again (never to the server), with the name typed;
+      // a password is not kept, and the page says so.
+      var kept = window.kazmaSignInLanguage.restore();
+      document.getElementById('sign-in-language').addEventListener('click', function (e) {
+        try { window.history.replaceState(null, '', '/invite#' + encodeURIComponent(token)); } catch (_) {}
+        window.kazmaSignInLanguage.switchTo(e.currentTarget.getAttribute('data-lang'),
+          { name: document.getElementById('name').value },
+          !!(document.getElementById('password').value || document.getElementById('confirm').value));
+      });
       function show(id) {
         ['invite-checking', 'invite-open', 'invite-done', 'invite-closed-block'].forEach(function (one) {
           document.getElementById(one).hidden = one !== id;
@@ -151,8 +168,12 @@
             show('invite-closed-block');
             return;
           }
-          document.getElementById('name').value = got.data.name || '';
+          document.getElementById('name').value = String(kept.fields.name || got.data.name || '');
           show('invite-open');
+          if (kept.lost) {
+            err.textContent = {{ t('language.password_not_kept') | tojson }};
+            err.classList.add('show', 'info');
+          }
         } catch (ex) {
           say(words.failed);
           show('invite-closed-block');

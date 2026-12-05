@@ -9,6 +9,17 @@ description: Operator guide for recent Kazma features — Hands 0.11, CodeMirror
 
 > This page is published at [kazma.ai/docs/recent-features/](https://kazma.ai/docs/recent-features/) ([Arabic](https://kazma.ai/ar/docs/recent-features/)).
 
+**New in 2026-12-05 — each person's colour.** Once Spaces is on, every
+person has a colour of their own: the thin line at the top of the page is
+yours in your own space and every member's in a shared one, the header's
+space chip has a dot per member ("Shared · 2 people"), and in the chat each
+person's message has an outline and a name tag in its author's colour. Your
+messages stand on the right (on the left in Arabic), other people's and
+Kazma's on the other side. Choose yours in **Settings → My account → Your
+colour**: a colour someone else has is taken (named only if you share a
+space with them). With Spaces off nothing changes (see
+[Spaces](spaces.md#each-persons-colour)).
+
 **New in 2026-12-05 — an encrypted cloud copy.** Settings → Backup →
 **Encrypted cloud copy** copies every backup to the bucket of the S3 /
 Backblaze B2 card (Cloudflare R2 too), encrypted with Kazma's backup

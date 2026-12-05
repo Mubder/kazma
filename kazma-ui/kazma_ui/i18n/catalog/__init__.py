@@ -7,11 +7,13 @@ from kazma_ui.i18n.catalog import agents as _agents
 from kazma_ui.i18n.catalog import alerts as _alerts
 from kazma_ui.i18n.catalog import chat as _chat
 from kazma_ui.i18n.catalog import chat_links as _chat_links
+from kazma_ui.i18n.catalog import colours as _colours
 from kazma_ui.i18n.catalog import columns as _columns
 from kazma_ui.i18n.catalog import common as _common
 from kazma_ui.i18n.catalog import dashboard as _dashboard
 from kazma_ui.i18n.catalog import documents as _documents
 from kazma_ui.i18n.catalog import knowledge as _knowledge
+from kazma_ui.i18n.catalog import language as _language
 from kazma_ui.i18n.catalog import memory as _memory
 from kazma_ui.i18n.catalog import memory_page as _memory_page
 from kazma_ui.i18n.catalog import packages as _packages
@@ -40,12 +42,14 @@ CATALOG_MODULES = (
     _alerts,
     _chat,
     _chat_links,
+    _colours,
     _columns,
     _sign_in,
     _common,
     _dashboard,
     _documents,
     _knowledge,
+    _language,
     _memory,
     _memory_page,
     _packages,

@@ -344,6 +344,113 @@ so the price has to be right and visible.
   nested, restores the price; the control: without the fold the restore
   refuses the old key and the price is lost), and the browser case edits a
   price in the row in English and in Arabic.
+## Person colours and the language at sign-in: the review round (2026-12-06)
+
+- **A message that names no author is nobody's**, never the reader's: a
+  member saw the owner's messages from before Spaces as their own. Only a
+  row naming the reader, or one this tab sent (`data-own`), is drawn as
+  theirs; any other is the neutral ink, on the start side, with no "You".
+- **Sky moved** off the theme's own blues: #bae6fd dark (was #7cc4fa, next to
+  the dark theme's #38bdf8) and #0c4a6e light (was #0369a1, the light theme's
+  `--secondary` and `--info`); the palette test forbids both tokens now.
+- **A colour held twice** (a registry restored or edited outside Kazma) is
+  repaired at the next write, said at WARNING; it refused every registry
+  write install-wide.
+- **A language pressed on the sign-in or invitation page wins** at the
+  sign-in and is saved on the account; only a cookie from before loses to
+  the account's choice. A browser whose session ended is a visitor (its own
+  Accept-Language), not the install's language.
+- **The language step never fails a sign-in**: it runs after the session is
+  made, outside that step's error handling (it answered 503).
+- **The Setup guide's switch saves on the account too**; every script that
+  writes the language cookie goes through `kazmaSaveLanguage`
+  (`tests/test_language_writers_save.py`).
+
+## The header's fixed buttons stand at its outer edge (2026-12-05)
+
+The owner's order: what is always there is pinned at the outer edge, from
+the edge in -- the language, the theme, the bell, Report -- then the
+account, then what changes with the page and the space (the space chip,
+New private chat, New chat). The outer edge is the right in English and the
+left in Arabic: the row follows the page's direction, and the DOM order is
+the order seen, so the keyboard follows it. The bell's list still opens
+inside the window, and on a phone the four stay inside it and uncovered.
+Test: `tests/e2e/test_header_order_browser.py` (desktop and phone, English
+and Arabic; the old order fails it).
+
+## Your interface language follows you (2026-12-05)
+
+The live install speaks Arabic and the owner reads it in English; the switch
+wrote only the browser's cookie, so every sign-in in another browser, a
+private window or after clearing cookies landed in Arabic, and the sign-in
+and invitation pages had no switch.
+
+- **Kept on the account** (`kazma_core/spaces/account_language.py`, the
+  account's `language` field; Spaces on or off). The switch saves it
+  (`PUT /api/account/language`) besides the cookie; an accepted invitation
+  keeps the language it was read in.
+- **Decided before a page is drawn** (`kazma_ui/page_language.py`): the
+  sign-in response sets the `kazma-lang` cookie from the account's choice
+  (none saved: the language the sign-in was served in); then the cookie; a
+  signed-in browser with no cookie is served the account's choice and given
+  the cookie; a visitor before sign-in gets the browser's `Accept-Language`
+  when it is Arabic or English, else the install's. A page never changes
+  language after it appears. API-token clients are served the install's
+  language as before.
+- **A switch on the sign-in and invitation pages** (`sign_in_language.js`):
+  a named button, the other language's own name; it keeps the name typed,
+  says a password was not kept, and keeps an invitation's token.
+- The one read of the cookie moved from `app.py` to
+  `page_language.cookie_value`; the gate that holds it to one place
+  (`tests/test_text_follows_its_language.py`) names the new place.
+- Tests: `tests/test_account_language.py`,
+  `tests/e2e/test_account_language_browser.py`.
+
+## Each person's colour (2026-12-05)
+
+The owner's design of 5 Dec (outline bubbles, coloured name tags, a top line
+in your colour or split among a shared space's members, and a picker), so
+it is plain who wrote what and whether you are in your own space. Only once
+Spaces is enforced: with it off, nothing is drawn and the chat is as before.
+
+- **One colour per person** (`kazma_core/spaces/colours.py`): a palette of
+  eight (Sky, Amber, Rose, Mint, Violet, Coral, Lime, Teal), each with a
+  dark- and a light-theme shade, held as the `--person-<id>` tokens in
+  `kazma.css`. Kazma's blue and the accent are not among them. The colour is
+  a field of the account in the identity registry: the registry's one
+  writer gives every account without one the first free colour (the owner
+  Sky) and refuses two accounts with one colour; a claim is one
+  `atomic_update`, so two people claiming one colour at once end with one
+  winner. Every shade was measured: the dark shade is at least 7.4:1 as a
+  border on the dark card, the tag ink 8.5:1 on it; white ink on the light
+  shade at least 4.99:1, and the light shade on white the same. Sky moved off
+  the theme's own blues in the review round (above).
+- **Settings → My account → Your colour** (`GET`/`PUT /api/account/colour`,
+  an account route, own sign-in only): a taken colour is disabled and names
+  its holder only to someone who shares a space with them, or to the admin.
+- **`/api/account/spaces`** lists, once Spaces is enforced, each of the
+  caller's spaces with its members and their colours (only people the
+  caller shares that space with), and the caller's own colour.
+- **The page** (`static/js/person_colours.js`): the 3px line at the top
+  (your colour, or equal parts of every member's in the order they joined,
+  right to left in Arabic); the header chip's dots and "Shared · N people"
+  (`spaces.people_count`, six Arabic forms); each person's message an
+  outline in its author's colour on the page's own ground, a filled name
+  tag, a ringed avatar with the initial; your own on the end side, others'
+  and Kazma's on the start side, mirrored in Arabic; Kazma's tag in its
+  blue. Where the chip and "New private chat" crowd the header, the search
+  field and New Chat become their round icons, as on a phone.
+- **Authorship** already reached the page: each user row names its author
+  (`reply_sink.authored`, in both session stores and the spool), and the
+  live `user_message` frame carries it; chat.js now passes it to the row.
+- Tests: `tests/test_person_colours.py` (contrast for every entry and
+  theme, the stylesheet's tokens, concurrent claims with a read-then-write
+  control, the privacy rule with a control, the routes, Spaces off),
+  `tests/test_message_authors_reach_the_page.py` (after a restart, from the
+  spool, the live frame), `tests/js/test_person_colours.js`,
+  `tests/e2e/test_person_colours_browser.py` (EN dark and AR light: a shared
+  space live and after a reload, the own-space line, the picker, and Spaces
+  off as the control).
 
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 
