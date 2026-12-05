@@ -1501,6 +1501,7 @@ class KazmaAppBuilder:
             from kazma_ui.nav_menu_api import create_nav_menu_router
             from kazma_ui.own_keys_api import create_own_keys_router
             from kazma_ui.people_api import create_people_router
+            from kazma_ui.person_colours_api import create_person_colours_router
             from kazma_ui.saas_api import create_saas_router
             from kazma_ui.sign_in_api import create_sign_in_router
             from kazma_ui.spaces_api import create_spaces_router
@@ -1510,6 +1511,7 @@ class KazmaAppBuilder:
             self.app.include_router(create_nav_menu_router())
             self.app.include_router(create_own_keys_router())
             self.app.include_router(create_people_router())
+            self.app.include_router(create_person_colours_router())
             self.app.include_router(create_sign_in_router())
             self.app.include_router(create_spaces_router())
 

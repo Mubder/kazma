@@ -5217,12 +5217,18 @@
       escapeHtml(name) + '">' + escapeHtml(String(name).trim().charAt(0).toUpperCase()) + '</div>';
   }
   function _authorMetaHtml(name) {
-    return name ? '<bdi class="message-author" translate="no">' + escapeHtml(name) + '</bdi> \u00B7 ' : '';
+    // The separator is its own node: where each person has a colour the
+    // name is a tag and needs none (person_colours.js, kazma.css).
+    return name ? '<bdi class="message-author" translate="no">' + escapeHtml(name) + '</bdi>' +
+      '<span class="message-author-sep"> \u00B7 </span>' : '';
   }
 
   function appendMessage(role, content, attachmentName, ts, opts) {
     var wrapper = document.createElement('div');
     wrapper.className = 'message message-' + role;
+    // The account that wrote a person's message (Spaces S1-08): none for
+    // one the person looking just sent. person_colours.js reads it.
+    if (role === 'user' && opts && opts.author) wrapper.setAttribute('data-author', String(opts.author));
     if (role === 'assistant' && content && String(content).trim()) {
       _turnPainted = true;  // any painted assistant text counts as a reply
     }
@@ -5274,6 +5280,8 @@
       rate: (role === 'assistant' && usage) ? _rateText(usage.tokens_per_second) : '',
       model: (opts && opts.model) ? String(opts.model) : '',
     });
+    // Each person's colour, where Spaces is enforced (person_colours.js).
+    if (role === 'user' && window.KazmaPersonColours) window.KazmaPersonColours.mark(wrapper);
 
     // Bidi for user + assistant bubbles: English UI must still render Arabic
     // RTL (dir=auto alone is not enough for mixed/dominant Arabic blocks).
@@ -7853,6 +7861,7 @@
               parts: msg.parts,
               model: msg.model || '',
               author_name: msg.author_name || '',
+              author: msg.author || '',
               turn_id: msg.turn_id || '',
               usage: { tokens: msg.tokens, cost: _savedCost(msg).cost, cost_known: _savedCost(msg).known,
                        duration_ms: msg.duration_ms, tokens_per_second: msg.tokens_per_second },
@@ -9690,7 +9699,8 @@
       mine = accountMeta ? String(accountMeta.getAttribute('content') || '') : '';
     } catch (e) { mine = ''; }
     var theirName = _otherAuthorName(data, mine);
-    appendMessage('user', text, null, null, theirName ? { author_name: theirName } : null);
+    appendMessage('user', text, null, null,
+      { author_name: theirName, author: data.author ? String(data.author) : '' });
     scrollToBottom();
     currentMsgEl = null;
     _liveRenderEl = null;

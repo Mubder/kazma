@@ -65,6 +65,9 @@
             <span class="lang-toggle-mark" x-text="lang === 'ar' ? 'EN' : 'ع'"></span>
         </button>
 
+        {# A dot of each member's colour (Spaces, person colours): drawn by
+           person_colours.js once Spaces is enforced, never read aloud. #}
+        <span id="space-dots" class="header-space-dots" hidden aria-hidden="true"></span>
         {# The space this tab is in (Spaces S1-06). space_scope.js fills and
            shows it only when the person is in more than one space. #}
         <select id="space-switcher" class="form-select header-space-switcher" hidden
@@ -77,6 +80,9 @@
         <span id="space-kind" class="badge badge-secondary header-space-kind" hidden
               data-personal="{{ t('spaces.kind_personal') }}" data-shared="{{ t('spaces.kind_shared') }}"
               data-project="{{ t('spaces.kind_project') }}"></span>
+        {# How many people a shared space has ("Shared · 2 people"):
+           person_colours.js, once Spaces is enforced. #}
+        <span id="space-people" class="badge badge-secondary header-space-people" hidden></span>
         <button id="new-private-chat" class="btn btn-sm btn-secondary header-private-chat" type="button" hidden
                 title="{{ t('spaces.new_private_chat_title') }}"
                 @click="window.kazmaSpace && window.kazmaSpace.newPrivateChat()">{{ t('spaces.new_private_chat') }}</button>

@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## Each person's colour (2026-12-05)
+
+The owner's design of 5 Dec (outline bubbles, coloured name tags, a top line
+in your colour or split among a shared space's members, and a picker), so
+it is plain who wrote what and whether you are in your own space. Only once
+Spaces is enforced: with it off, nothing is drawn and the chat is as before.
+
+- **One colour per person** (`kazma_core/spaces/colours.py`): a palette of
+  eight (Sky, Amber, Rose, Mint, Violet, Coral, Lime, Teal), each with a
+  dark- and a light-theme shade, held as the `--person-<id>` tokens in
+  `kazma.css`. Kazma's blue and the accent are not among them. The colour is
+  a field of the account in the identity registry: the registry's one
+  writer gives every account without one the first free colour (the owner
+  Sky) and refuses two accounts with one colour; a claim is one
+  `atomic_update`, so two people claiming one colour at once end with one
+  winner. Every shade was measured: the dark shade is at least 7.4:1 as a
+  border on the dark card, the tag ink 8.5:1 on it; white ink on the light
+  shade at least 4.99:1, and the light shade on white the same. No shade of
+  the approved palette needed changing.
+- **Settings → My account → Your colour** (`GET`/`PUT /api/account/colour`,
+  an account route, own sign-in only): a taken colour is disabled and names
+  its holder only to someone who shares a space with them, or to the admin.
+- **`/api/account/spaces`** lists, once Spaces is enforced, each of the
+  caller's spaces with its members and their colours (only people the
+  caller shares that space with), and the caller's own colour.
+- **The page** (`static/js/person_colours.js`): the 3px line at the top
+  (your colour, or equal parts of every member's in the order they joined,
+  right to left in Arabic); the header chip's dots and "Shared · N people"
+  (`spaces.people_count`, six Arabic forms); each person's message an
+  outline in its author's colour on the page's own ground, a filled name
+  tag, a ringed avatar with the initial; your own on the end side, others'
+  and Kazma's on the start side, mirrored in Arabic; Kazma's tag in its
+  blue. Where the chip and "New private chat" crowd the header, the search
+  field and New Chat become their round icons, as on a phone.
+- **Authorship** already reached the page: each user row names its author
+  (`reply_sink.authored`, in both session stores and the spool), and the
+  live `user_message` frame carries it; chat.js now passes it to the row.
+- Tests: `tests/test_person_colours.py` (contrast for every entry and
+  theme, the stylesheet's tokens, concurrent claims with a read-then-write
+  control, the privacy rule with a control, the routes, Spaces off),
+  `tests/test_message_authors_reach_the_page.py` (after a restart, from the
+  spool, the live frame), `tests/js/test_person_colours.js`,
+  `tests/e2e/test_person_colours_browser.py` (EN dark and AR light: a shared
+  space live and after a reload, the own-space line, the picker, and Spaces
+  off as the control).
+
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 
 The review of the second lock's start fix (1146b4148):
