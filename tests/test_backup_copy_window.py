@@ -103,7 +103,7 @@ def cloud(monkeypatch, tmp_path, no_dumps, idle):
     point = restore_mod.RestorePoint(generation=generation, snapshot_id="abc12345", taken_at="t", repo=_REPO)
     monkeypatch.setattr(ec, "repo_for_backup", lambda: _REPO)
     monkeypatch.setattr(rr, "restic_available", lambda: True)
-    monkeypatch.setattr(rr, "ensure_password", lambda: ("demo-pass", False))
+    monkeypatch.setattr(rr, "ensure_password", lambda **_: ("demo-pass", False))
     monkeypatch.setattr(restore_mod, "list_restore_points", lambda repo, pw: [point])
     monkeypatch.setattr(rr, "restore", lambda *a, **k: rr.ResticResult(ok=True))
     monkeypatch.setattr(restore_mod, "_find_backup_root", lambda tree: tmp_path)
@@ -512,7 +512,7 @@ def test_a_good_wal_copy_from_before_the_switch_on_is_made_again(store, tmp_path
     (archive / "000000010000000000000001").write_bytes(b"x")
     monkeypatch.setattr(ec, "repo_for_backup", lambda: _REPO)
     monkeypatch.setattr(rr, "restic_available", lambda: True)
-    monkeypatch.setattr(rr, "ensure_password", lambda: ("demo-pass", False))
+    monkeypatch.setattr(rr, "ensure_password", lambda **_: ("demo-pass", False))
     sent: list[list[str]] = []
 
     def backup(repo, pw, paths, **_k):

@@ -362,7 +362,7 @@ def test_the_script_reads_its_address_from_a_named_variable(monkeypatch: pytest.
 
 
 def test_a_reference_failure_on_the_command_line_shows_its_ref(monkeypatch: pytest.MonkeyPatch,
-                                                               capsys: pytest.CaptureFixture[str]) -> None:
+                                                               capfd: pytest.CaptureFixture[str]) -> None:
     """The owner's ``check``, 5 Dec 2026: the finding said "kazma.log says
     what failed, under the ref above", but this command writes no kazma.log
     and set no log up -- the ref's line reached stderr only through Python's
@@ -392,7 +392,9 @@ def test_a_reference_failure_on_the_command_line_shows_its_ref(monkeypatch: pyte
     monkeypatch.setattr(row_security, "check",
                         lambda url, **_kw: row_security._reference_findings(None, url, {}, [], None))
     assert script.main(["check", "--url-from", "KAZMA_SCRATCH_URL"]) == 1
-    said = capsys.readouterr()
+    # The command's console is the process's own stderr (fd 2), never a
+    # held sys.stderr: capfd reads it, capsys would not.
+    said = capfd.readouterr()
     ref = re.search(r"ref: ([0-9a-f]{8})\)", said.out)
     assert ref, said.out
     logged = [line for line in said.err.splitlines() if line.startswith("  [log] ERROR")]

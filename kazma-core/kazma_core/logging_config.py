@@ -631,8 +631,9 @@ def command_console(level: int = logging.WARNING) -> logging.Handler | None:
     root = logging.getLogger()
     if _logging_configured or root.handlers:
         return None
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setLevel(level)
+    # The process's own stderr, read at each record: never a held stream
+    # (test_console_is_the_process_stream).
+    handler = _ProcessStreamHandler("stderr", level)
     handler.addFilter(_OneLineFilter())
     handler.setFormatter(logging.Formatter(_COMMAND_FORMAT))
     root.addHandler(handler)

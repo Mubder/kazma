@@ -184,6 +184,8 @@ _NOT_A_COUNT = frozenset({
     "rate",
     "name", "names", "number", "origin", "path", "platform", "protocol", "provider", "root", "s",
     "scanner", "shown", "size", "source", "start", "target", "tool", "user", "v", "when", "x", "y",
+    # The copies still on their way, named ("the Postgres dump and the WAL archive"): never a count.
+    "what",
 })
 
 

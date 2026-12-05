@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "input_sha256": "a4ef60d2fb8b9ebd3bfe30ab04f71379f48afa1d70f6659781bd158986fafc0b",
+  "input_sha256": "ed56f11da4f31872d8aed7154171e5353f7f157550ed6bd3c1b0dc05aff53b6b",
   "collected_tests": 38321,
-  "source_commit": "b315e04da61378e1f194e73511f26e345293963e",
-  "measured_at": "2026-12-05T16:09:33.164263+00:00",
+  "source_commit": "291abde4b8155df2b8ac165300e8c6b88f9cf3a9",
+  "measured_at": "2026-12-05T16:43:54.426473+00:00",
   "python": "3.12.16",
   "platform": "Windows",
   "command": "pytest --collect-only -q -p no:cacheprovider --ignore=tests/e2e",
