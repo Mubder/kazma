@@ -813,7 +813,7 @@ def _score(o: dict, condition: str) -> float | None:
 def _short_runs(folder: Path) -> list[tuple[str, Path, str]]:
     """The outside benchmarks the opening note reads, in page order: name,
     result file, and what to say after the question count."""
-    return [("LongMemEval, the report split", folder / LME_REPORT_WRITTEN, ", never used to choose a setting"),
+    return [("LongMemEval, the report split", folder / LME_REPORT_WRITTEN, ""),
             ("LoCoMo", LOCOMO, ""), ("BEAM 100K", BEAM_100K, ""), ("BEAM 1M", BEAM_1M, ""),
             ("MemoryAgentBench", MAB, "")]
 
@@ -879,7 +879,8 @@ def _weakest_now(folder: Path) -> list[str]:
         short = short or any(b is not None and b - kazma >= 0.005 for b in (plain, oracle))
         before_fixes = before_fixes and _before_the_fixes(path, kazma)
         readers.add(str(run.get("reader") or ""))
-        line = f"- **{name}** ({o.get('n', 0):,} questions{extra}): {_pct(kazma)}{_of(o, 'kazma')}"
+        # Not bold: a section further down is found by its bold name.
+        line = f"- {name} ({o.get('n', 0):,} questions{extra}): {_pct(kazma)}{_of(o, 'kazma')}"
         line += (", " + " and ".join(against) if against else "") + "."
         rows = [(row["kazma"], key) for key, row in (run.get("types") or {}).items()
                 if key in _WEAK_PHRASES and isinstance(row.get("kazma"), (int, float))]

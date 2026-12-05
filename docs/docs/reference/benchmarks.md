@@ -14,10 +14,10 @@ The datasets are Kazma's own, built for these questions in English, Arabic and b
 
 How often Kazma answers right from what its memory recalls, on the outside benchmarks further down (measured before the recall fixes landed, all read by qwen3.7-plus), beside plain retrieval (the better of bge-m3's and BM25's ten best) and, where it was asked, a reader given only the conversations that hold the answer (the oracle):
 
-- **LongMemEval, the report split** (300 questions, never used to choose a setting): 77.0 %, below plain retrieval (84.3 %) and below the oracle (93.3 %). Its weakest questions: across several conversations (62.5 %) and when something happened (73.8 %).
-- **LoCoMo** (1,540 questions): 36.4 %, below plain retrieval (43.8 %) and far below the oracle (76.2 %, of 1,537).
-- **BEAM 100K** (400 questions): 38.8 % (of 399), below plain retrieval (44.6 %).
-- **MemoryAgentBench** (1,400 questions): 48.3 % (of 1,398), below plain retrieval (51.8 %, of 1,393).
+- LongMemEval, the report split (300 questions): 77.0 %, below plain retrieval (84.3 %) and below the oracle (93.3 %). Its weakest questions: across several conversations (62.5 %) and when something happened (73.8 %).
+- LoCoMo (1,540 questions): 36.4 %, below plain retrieval (43.8 %) and far below the oracle (76.2 %, of 1,537).
+- BEAM 100K (400 questions): 38.8 % (of 399), below plain retrieval (44.6 %).
+- MemoryAgentBench (1,400 questions): 48.3 % (of 1,398), below plain retrieval (51.8 %, of 1,393).
 
 Making these better is the memory work in progress now; the fixes made so far, measured before and after, are under [the recall fixes](#recall-fixes). This page is rebuilt from the test results with every change, so each step shows up here when it lands. The full tables are under [the outside benchmarks](#outside).
 

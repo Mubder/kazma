@@ -160,7 +160,8 @@ def test_the_opening_note_says_where_memory_falls_short_from_each_file(tmp_path,
     seen_of = False
     for name, path in runs:
         o = json.loads(path.read_text(encoding="utf-8"))["overall"]
-        line = next(x for x in note.splitlines() if x.startswith(f"- **{name}**"))
+        line = next(x for x in note.splitlines() if x.startswith(f"- {name} ("))
+        assert f"**{name}**" not in note, "a bold name would shadow its section further down"
         assert f"({o['n']:,} questions" in line
         assert f": {pct(module._score(o, 'kazma'))}{of(o, 'kazma')}" in line
         plains = [(module._score(o, c), c) for c in ("bge_top10", "bm25_top10") if module._score(o, c) is not None]
