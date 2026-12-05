@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## The docs site's build packages are past December's advisories (2026-12-05)
+
+- `docs/package-lock.json` (the Docusaurus site, built by hand, never shipped)
+  had two critical, eight high and one moderate Dependabot alert from 2 to
+  5 December. `npm audit fix` (never `--force`) moved cross-spawn to 7.1.2,
+  DOMPurify to 3.5.1, http-proxy-middleware to 2.0.12 and terser to 5.51.4.
+  `websocket-driver` 0.8.3 comes through `overrides`: the dev server's
+  `sockjs` asks for `^0.7.4`, and 0.8 fixes its denial-of-service and memory
+  advisories with the same API. `npm audit` now finds nothing, and the
+  site builds from a clean `npm ci`.
+- `tests/test_docs_site_packages.py` holds each at its fixed release, with
+  the lock of the morning as a negative control.
+
 ## filelock is at its fixed release: thirty advisories of 2026-12-05 (2026-12-05)
 
 - `filelock` has a floor of 4.3.0 in the base list and the two extras that
