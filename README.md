@@ -42,7 +42,7 @@
 <!-- Metrics auto-verified from METRICS.md -->
 | Codebase | Test suite | History | Talk to it from |
 |---|---|---|---|
-| **~1226K LOC** (967K Python code + 57K JS) | **38,359 tests** (2,256 test files) | **6,604+ commits** across 6 packages | Web · TUI · CLI · WhatsApp · Telegram · Discord · Slack |
+| **~1226K LOC** (967K Python code + 57K JS) | **38,359 tests** (2,257 test files) | **6,605+ commits** across 6 packages | Web · TUI · CLI · WhatsApp · Telegram · Discord · Slack |
 
 ---
 

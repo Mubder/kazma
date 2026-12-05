@@ -36,6 +36,12 @@
     </div>
 
     <div class="header-right">
+        {# Two groups, in the page's direction (the flex row mirrors in
+           Arabic): first what changes with the page and the space, then
+           the account, then what is always there, pinned at the outer
+           edge -- Report, the bell, the theme, and the language last
+           (the owner, 5 Dec 2026). DOM order is the visual order, so
+           the keyboard follows it. #}
         {# New Chat button: a soft accent pill (a round icon on a phone) #}
         <button class="header-btn header-new-chat" @click="window.kazmaNewChat ? window.kazmaNewChat() : (window.location.href = '/chat?new=1')" title="{{ t('header.new_chat') }} (Ctrl+N)">
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
@@ -44,26 +50,9 @@
             <span class="sidebar-collapsed-hide">{{ t('header.new_chat') }}</span>
         </button>
 
-        {# Theme Toggle #}
-        <button class="theme-toggle" @click="toggleTheme()" :title="theme === 'dark' ? t('common.switch_to_light') : t('common.switch_to_dark')">
-            {# x-show spans, NOT <template x-if> — Alpine can't clone template
-               content inside <button> (cloneNode/_x_dataStack errors). #}
-            <span x-show="theme === 'dark'" x-cloak>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
-                </svg>
-            </span>
-            <span x-show="theme === 'light'" x-cloak>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-                    <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
-                </svg>
-            </span>
-        </button>
-
-        {# Language Toggle #}
-        <button class="theme-toggle lang-toggle" translate="no" @click="toggleLanguage()" :title="lang === 'ar' ? 'English' : 'العربية'">
-            <span class="lang-toggle-mark" x-text="lang === 'ar' ? 'EN' : 'ع'"></span>
-        </button>
+        <button id="new-private-chat" class="btn btn-sm btn-secondary header-private-chat" type="button" hidden
+                title="{{ t('spaces.new_private_chat_title') }}"
+                @click="window.kazmaSpace && window.kazmaSpace.newPrivateChat()">{{ t('spaces.new_private_chat') }}</button>
 
         {# A dot of each member's colour (Spaces, person colours): drawn by
            person_colours.js once Spaces is enforced, never read aloud. #}
@@ -83,9 +72,50 @@
         {# How many people a shared space has ("Shared · 2 people"):
            person_colours.js, once Spaces is enforced. #}
         <span id="space-people" class="badge badge-secondary header-space-people" hidden></span>
-        <button id="new-private-chat" class="btn btn-sm btn-secondary header-private-chat" type="button" hidden
-                title="{{ t('spaces.new_private_chat_title') }}"
-                @click="window.kazmaSpace && window.kazmaSpace.newPrivateChat()">{{ t('spaces.new_private_chat') }}</button>
+
+        {# User Menu — shows principal from /api/auth/me; the account is a
+           filled accent circle. #}
+        <div class="user-menu" x-data="{ open: false, me: null }" x-init="
+            fetch('/api/auth/me', { credentials: 'same-origin' })
+              .then(r => r.ok ? r.json() : null)
+              .then(d => { me = d; })
+              .catch(() => {})
+          " @click.outside="open = false">
+            <button class="user-menu-btn" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" :title="(me && me.username) ? (me.username + ' · ' + (me.role ? tOr('common.role_' + me.role, me.role) : '')) : t('common.account')">
+                <div translate="no" class="user-avatar"
+                     x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : 'K'"></div>
+                <span class="user-menu-name sidebar-collapsed-hide"
+                      translate="no" x-text="me && me.username ? me.username : ''"></span>
+                <span class="badge badge-accent sidebar-collapsed-hide"
+                      x-show="me && me.role" x-text="me && me.role ? tOr('common.role_' + me.role, me.role) : ''" x-cloak></span>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M3 5l3 3 3-3"/>
+                </svg>
+            </button>
+            <div class="user-menu-dropdown" x-show="open" x-transition x-cloak @keydown.escape.window="open = false">
+                <button class="dropdown-item" @click="window.location.href='/settings'">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2"/></svg>
+                    {{ t('header.settings') }}
+                </button>
+                <button class="dropdown-item" @click="window.location.href='/dashboard'">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                    {{ t('header.dashboard') }}
+                </button>
+                <div class="dropdown-divider"></div>
+                <button class="dropdown-item" @click="window.open('/health', '_blank')">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                    {{ t('header.health_status') }}
+                </button>
+                <div class="dropdown-divider"></div>
+                <button class="dropdown-item danger" type="button" @click="
+                  fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+                    .finally(() => { window.location.href = '/login'; })
+                ">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                    {{ t('header.logout') }}
+                </button>
+            </div>
+        </div>
 
         {# Report a problem (REMAINING 3.1): the report is shown whole before it is sent. #}
         <button class="header-btn" id="report-problem" type="button" @click="window.kazmaReportProblem({})"
@@ -142,48 +172,25 @@
             </div>
         </div>
 
-        {# User Menu — shows principal from /api/auth/me; the account is a
-           filled accent circle. #}
-        <div class="user-menu" x-data="{ open: false, me: null }" x-init="
-            fetch('/api/auth/me', { credentials: 'same-origin' })
-              .then(r => r.ok ? r.json() : null)
-              .then(d => { me = d; })
-              .catch(() => {})
-          " @click.outside="open = false">
-            <button class="user-menu-btn" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" :title="(me && me.username) ? (me.username + ' · ' + (me.role ? tOr('common.role_' + me.role, me.role) : '')) : t('common.account')">
-                <div translate="no" class="user-avatar"
-                     x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : 'K'"></div>
-                <span class="user-menu-name sidebar-collapsed-hide"
-                      translate="no" x-text="me && me.username ? me.username : ''"></span>
-                <span class="badge badge-accent sidebar-collapsed-hide"
-                      x-show="me && me.role" x-text="me && me.role ? tOr('common.role_' + me.role, me.role) : ''" x-cloak></span>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                    <path d="M3 5l3 3 3-3"/>
+        {# Theme Toggle #}
+        <button class="theme-toggle" @click="toggleTheme()" :title="theme === 'dark' ? t('common.switch_to_light') : t('common.switch_to_dark')">
+            {# x-show spans, NOT <template x-if> — Alpine can't clone template
+               content inside <button> (cloneNode/_x_dataStack errors). #}
+            <span x-show="theme === 'dark'" x-cloak>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
                 </svg>
-            </button>
-            <div class="user-menu-dropdown" x-show="open" x-transition x-cloak @keydown.escape.window="open = false">
-                <button class="dropdown-item" @click="window.location.href='/settings'">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2"/></svg>
-                    {{ t('header.settings') }}
-                </button>
-                <button class="dropdown-item" @click="window.location.href='/dashboard'">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                    {{ t('header.dashboard') }}
-                </button>
-                <div class="dropdown-divider"></div>
-                <button class="dropdown-item" @click="window.open('/health', '_blank')">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                    {{ t('header.health_status') }}
-                </button>
-                <div class="dropdown-divider"></div>
-                <button class="dropdown-item danger" type="button" @click="
-                  fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
-                    .finally(() => { window.location.href = '/login'; })
-                ">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
-                    {{ t('header.logout') }}
-                </button>
-            </div>
-        </div>
+            </span>
+            <span x-show="theme === 'light'" x-cloak>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+                </svg>
+            </span>
+        </button>
+
+        {# Language Toggle #}
+        <button class="theme-toggle lang-toggle" translate="no" @click="toggleLanguage()" :title="lang === 'ar' ? 'English' : 'العربية'">
+            <span class="lang-toggle-mark" x-text="lang === 'ar' ? 'EN' : 'ع'"></span>
+        </button>
     </div>
 </header>

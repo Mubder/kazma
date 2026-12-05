@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## The header's fixed buttons stand at its outer edge (2026-12-05)
+
+The owner's order: what is always there is pinned at the outer edge, from
+the edge in -- the language, the theme, the bell, Report -- then the
+account, then what changes with the page and the space (the space chip,
+New private chat, New chat). The outer edge is the right in English and the
+left in Arabic: the row follows the page's direction, and the DOM order is
+the order seen, so the keyboard follows it. The bell's list still opens
+inside the window, and on a phone the four stay inside it and uncovered.
+Test: `tests/e2e/test_header_order_browser.py` (desktop and phone, English
+and Arabic; the old order fails it).
+
 ## Your interface language follows you (2026-12-05)
 
 The live install speaks Arabic and the owner reads it in English; the switch
