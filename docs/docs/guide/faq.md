@@ -18,7 +18,7 @@ The core agent, swarm orchestration, HITL gates, gateways, and chat memory (V2 c
 
 ### What language is the UI in by default?
 
-Arabic, RTL (`agent.language: ar`, `agent.rtl: true`). Set to `en` for English. The `kazma-lang` cookie switches per-browser without a restart.
+Arabic, RTL (`agent.language: ar`, `agent.rtl: true`). Set to `en` for English. The language switch sets it per browser without a restart, and saves it on your account, so another browser or a private window signs you in to your own language.
 
 ### What's "Kazma" mean?
 

@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## Your interface language follows you (2026-12-05)
+
+The live install speaks Arabic and the owner reads it in English; the switch
+wrote only the browser's cookie, so every sign-in in another browser, a
+private window or after clearing cookies landed in Arabic, and the sign-in
+and invitation pages had no switch.
+
+- **Kept on the account** (`kazma_core/spaces/account_language.py`, the
+  account's `language` field; Spaces on or off). The switch saves it
+  (`PUT /api/account/language`) besides the cookie; an accepted invitation
+  keeps the language it was read in.
+- **Decided before a page is drawn** (`kazma_ui/page_language.py`): the
+  sign-in response sets the `kazma-lang` cookie from the account's choice
+  (none saved: the language the sign-in was served in); then the cookie; a
+  signed-in browser with no cookie is served the account's choice and given
+  the cookie; a visitor before sign-in gets the browser's `Accept-Language`
+  when it is Arabic or English, else the install's. A page never changes
+  language after it appears. API-token clients are served the install's
+  language as before.
+- **A switch on the sign-in and invitation pages** (`sign_in_language.js`):
+  a named button, the other language's own name; it keeps the name typed,
+  says a password was not kept, and keeps an invitation's token.
+- The one read of the cookie moved from `app.py` to
+  `page_language.cookie_value`; the gate that holds it to one place
+  (`tests/test_text_follows_its_language.py`) names the new place.
+- Tests: `tests/test_account_language.py`,
+  `tests/e2e/test_account_language_browser.py`.
+
 ## Each person's colour (2026-12-05)
 
 The owner's design of 5 Dec (outline bubbles, coloured name tags, a top line

@@ -336,7 +336,7 @@ export function kazmaApp() {
             }
         },
 
-        _doLanguageSwitch() {
+        async _doLanguageSwitch() {
             const newLang = this.lang === 'ar' ? 'en' : 'ar';
             this.lang = newLang;
             // Store in localStorage
@@ -344,6 +344,27 @@ export function kazmaApp() {
             // Store in cookie so server-side middleware reads it on next request
             var secureFlag = window.location.protocol === 'https:' ? ';secure' : '';
             document.cookie = 'kazma-lang=' + newLang + ';path=/;max-age=31536000;samesite=lax' + secureFlag;
+            // And on the person's account, so another browser, a private
+            // window or a cleared cookie finds it at the next sign-in
+            // (page_language). A sign-in with no account keeps the cookie
+            // alone; any other failure is said before the reload.
+            let saved = true;
+            try {
+                const resp = await fetch('/api/account/language', {
+                    method: 'PUT',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ language: newLang }),
+                });
+                saved = resp.ok || resp.status === 401 || resp.status === 403;
+            } catch (e) {
+                saved = false;
+            }
+            if (!saved && typeof window.showToast === 'function' && typeof window.kazmaT === 'function') {
+                window.showToast(window.kazmaT('common.language_not_saved',
+                    'The language is set in this browser only: it could not be saved to your account.'), 'warning', 2500);
+                await new Promise(function (done) { setTimeout(done, 2500); });
+            }
             // Reload so server-side rendering picks up the new language
             window.location.reload();
         },

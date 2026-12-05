@@ -55,10 +55,12 @@ _STATIC_DIR = _PACKAGE_DIR / "static"
 
 def cookie_language(request: Request, fallback: str) -> str:
     """The reader's choice of language (the ``kazma-lang`` cookie), else
-    *fallback*: the one read of the cookie, for this app's language
-    middleware and the read-only server's (``read_only_mode``)."""
-    lang = request.cookies.get("kazma-lang")
-    return lang if lang in ("ar", "en") else fallback
+    *fallback*: for the read-only server (``read_only_mode``). The cookie is
+    read in one place, ``page_language.cookie_value``, which this app's
+    language middleware asks too."""
+    from kazma_ui.page_language import cookie_value
+
+    return cookie_value(request) or fallback
 
 
 def json_for_script(obj: object) -> str:
@@ -1030,12 +1032,28 @@ class KazmaAppBuilder:
 
         @self.app.middleware("http")
         async def language_middleware(request: Request, call_next):
-            req_lang = cookie_language(request, _startup_lang)
+            # The reader's cookie; with none, the signed-in person's saved
+            # language, or a visitor's browser language before sign-in
+            # (``page_language``: decided before the page is drawn, so it
+            # never changes under the reader). Only a request with no cookie
+            # asks, off the loop.
+            from kazma_ui import page_language
+
+            set_to = ""
+            req_lang = page_language.cookie_value(request)
+            if not req_lang:
+                req_lang, set_to = await asyncio.to_thread(
+                    page_language.language_for, request, _startup_lang)
             self._current_lang.set(req_lang)
             # The one answer routes ask (``i18n.current_language``); they used
             # to read the cookie themselves with an English fallback.
             set_request_language(req_lang)
-            return await call_next(request)
+            response = await call_next(request)
+            if set_to:
+                from kazma_ui.auth import _is_https
+
+                page_language.set_cookie(response, set_to, secure=_is_https(request))
+            return response
 
         @self.app.middleware("http")
         async def html_no_cache_middleware(request: Request, call_next):
@@ -1496,6 +1514,7 @@ class KazmaAppBuilder:
 
         self.app.include_router(create_activity_router(self.templates))
         try:
+            from kazma_ui.account_language_api import create_account_language_router
             from kazma_ui.account_spaces_api import create_account_spaces_router
             from kazma_ui.chat_links_api import create_chat_links_router
             from kazma_ui.nav_menu_api import create_nav_menu_router
@@ -1506,6 +1525,7 @@ class KazmaAppBuilder:
             from kazma_ui.sign_in_api import create_sign_in_router
             from kazma_ui.spaces_api import create_spaces_router
 
+            self.app.include_router(create_account_language_router())
             self.app.include_router(create_account_spaces_router())
             self.app.include_router(create_chat_links_router())
             self.app.include_router(create_nav_menu_router())

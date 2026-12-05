@@ -439,9 +439,11 @@ def _check(reg: dict[str, Any]) -> None:
                 f"the personal space {space_id!r} has one member: {personal_of!r}",
             )
     _check_links(reg)
+    from kazma_core.spaces.account_language import check_languages
     from kazma_core.spaces.colours import check_colours
 
     check_colours(reg)
+    check_languages(reg)
 
 
 #: The chat apps a link names (``spaces.chat_links.PLATFORMS``).

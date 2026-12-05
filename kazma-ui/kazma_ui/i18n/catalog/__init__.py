@@ -13,6 +13,7 @@ from kazma_ui.i18n.catalog import common as _common
 from kazma_ui.i18n.catalog import dashboard as _dashboard
 from kazma_ui.i18n.catalog import documents as _documents
 from kazma_ui.i18n.catalog import knowledge as _knowledge
+from kazma_ui.i18n.catalog import language as _language
 from kazma_ui.i18n.catalog import memory as _memory
 from kazma_ui.i18n.catalog import memory_page as _memory_page
 from kazma_ui.i18n.catalog import packages as _packages
@@ -48,6 +49,7 @@ CATALOG_MODULES = (
     _dashboard,
     _documents,
     _knowledge,
+    _language,
     _memory,
     _memory_page,
     _packages,

@@ -298,6 +298,26 @@ def register_auth_routes(self: Any) -> None:
             {"detail": "Too many failed login attempts — try again later"},
             status_code=429,
         )
+    def _language_cookie(request: Request, resp: Response, session_uid: Any) -> None:
+        """Set the language cookie of a sign-in (``page_language``). Blocking."""
+        from kazma_ui import page_language, space_binding
+        from kazma_ui.auth import _is_https
+        from kazma_ui.i18n import current_language
+
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            account = space_binding.account_of(
+                {"source": "session", "actor": "login", "user_id": str(session_uid or "")})
+        except (RuntimeError, OSError, *store_errors()):
+            # IdentityUnavailable is a RuntimeError: the page keeps the
+            # language it was served in.
+            logger.warning("[auth] the signed-in account could not be read for its language",
+                           exc_info=True)
+            account = None
+        page_language.set_cookie(resp, page_language.sign_in_language(account, current_language()),
+                                 secure=_is_https(request))
+
     @self.app.post("/api/auth/login")
     async def _auth_login(request: Request) -> Response:
         """Exchange KAZMA_SECRET for an HttpOnly session cookie."""
@@ -490,6 +510,10 @@ def register_auth_routes(self: Any) -> None:
                 max_age=60 * 60 * 24 * 14,
             )
             resp.delete_cookie(SECRET_COOKIE, path="/")
+            # The person's own language follows them (5 Dec 2026): the
+            # account's saved choice, else the one this sign-in was served
+            # in, set before the first page is drawn (page_language).
+            await _asyncio.to_thread(_language_cookie, request, resp, session_uid)
             return resp
         except Exception:
             logger.warning("[auth] opaque session create failed — refusing raw secret cookie", exc_info=True)
