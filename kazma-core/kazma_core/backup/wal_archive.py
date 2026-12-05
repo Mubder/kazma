@@ -605,8 +605,10 @@ def push_encrypted_now() -> dict[str, Any]:
     thread, in the background, after its answer. Asks the switch again
     first: switched off meanwhile, nothing goes (and never plain). A copy
     that fails is said by :func:`_push_encrypted` (WARNING, alert
-    ``backup.restic_snapshot_failed``); anything else that stops it is said
-    here, the same way. Never raises."""
+    ``backup.restic_snapshot_failed``); a store, file or process failure that
+    stops it is said here, the same way, and answered, not raised. Anything
+    else (a programming error) raises, and ``spawn_background`` logs it with
+    the task's name."""
     from kazma_core.backup.encrypted_cloud import covers_wal
     from kazma_core.db.pg_helpers import store_errors
 

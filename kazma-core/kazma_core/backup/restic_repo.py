@@ -1101,10 +1101,11 @@ def _snapshot_when(snap: dict[str, Any]) -> Any:
         return None
 
 
-def newest_snapshot(repo: str, password: str, *, tag: str = "") -> dict[str, Any] | None:
-    """The newest snapshot in *repo* (with *tag*, when given): restic's own
-    fields (``id``, ``time``, ``paths``...), or None when there is none or
-    the listing failed."""
+def snapshots_listed(repo: str, password: str, *, tag: str = "") -> list[dict[str, Any]] | None:
+    """The snapshots in *repo* (with *tag*, when given), restic's own fields,
+    or None when the listing failed: an empty list is a repository that
+    answered and holds none, never a listing that did not work (the restore
+    drill tells "not there yet" from "could not be read" by it)."""
     import json as _json
 
     args = ["snapshots", "--json"] + (["--tag", tag] if tag else [])
@@ -1115,7 +1116,13 @@ def newest_snapshot(repo: str, password: str, *, tag: str = "") -> dict[str, Any
         snaps = _json.loads(res.stdout or "[]")
     except ValueError:
         return None
-    dated = [(when, i, s) for i, s in enumerate(snaps if isinstance(snaps, list) else [])
+    return [s for s in snaps if isinstance(s, dict)] if isinstance(snaps, list) else None
+
+
+def newest_of(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest of *snapshots* by restic's time (the later listed on a
+    tie), or None when none has a time that can be read."""
+    dated = [(when, i, s) for i, s in enumerate(snapshots)
              if isinstance(s, dict) and (when := _snapshot_when(s)) is not None]
     return max(dated, key=lambda item: (item[0], item[1]))[2] if dated else None
 
@@ -1124,7 +1131,7 @@ def newest_snapshot_time(repo: str, password: str, *, tag: str = "") -> str:
     """The newest snapshot's time in *repo* (with *tag*, when given), as
     restic writes it (RFC 3339), or "" when there is none or the listing
     failed."""
-    newest = newest_snapshot(repo, password, tag=tag)
+    newest = newest_of(snapshots_listed(repo, password, tag=tag) or [])
     return str(newest.get("time") or "") if newest else ""
 
 

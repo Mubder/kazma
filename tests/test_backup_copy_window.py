@@ -169,8 +169,11 @@ def test_control_with_no_dump_on_its_way_the_missing_dump_fails(cloud, tmp_path)
 # ── The WAL archive's first encrypted copy ────────────────────────────────
 
 
-def _wal_drill(tmp_path: Path, monkeypatch) -> DrillResult:
-    monkeypatch.setattr(rr, "newest_snapshot", lambda *a, **k: None)
+def _wal_drill(tmp_path: Path, monkeypatch, listed: list | None = None) -> DrillResult:
+    """The WAL archive's copy read back from a repository that answers with
+    *listed* (``[]``: it holds no ``pgwal`` snapshot; None: it could not be
+    listed)."""
+    monkeypatch.setattr(rr, "snapshots_listed", lambda *a, **k: listed)
     res = DrillResult(backup_dir="x")
     restore_drill._check_cloud_wal(_REPO, "demo-pass", tmp_path, res)
     return res
@@ -178,29 +181,48 @@ def _wal_drill(tmp_path: Path, monkeypatch) -> DrillResult:
 
 def test_the_wal_copy_just_after_the_switch_on_is_still_being_copied(store, tmp_path, monkeypatch):
     store.set(ec.SWITCHED_ON_KEY, time.time() - 60, category="system")
-    row = _status(_wal_drill(tmp_path, monkeypatch), "cloud:wal_archive")
+    row = _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive")
     assert row["status"] == "unverified" and row.get("copying") and "switched on" in row["detail"]
+
+
+def test_control_a_listing_that_failed_inside_the_window_is_a_failure(store, tmp_path, monkeypatch):
+    store.set(ec.SWITCHED_ON_KEY, time.time() - 60, category="system")
+    row = _status(_wal_drill(tmp_path, monkeypatch, listed=None), "cloud:wal_archive")
+    assert row["status"] == "failed" and "could not be listed" in row["detail"], (
+        "a copy that could not be read is not one on its way")
+
+
+def test_control_a_wal_copy_that_failed_since_the_switch_on_is_a_failure(store, tmp_path, monkeypatch):
+    store.set(ec.SWITCHED_ON_KEY, time.time() - 120, category="system")
+    store.set(ec.WAL_COPY_KEY, {"at": time.time() - 30, "ok": False, "error": "HTTP 403"}, category="system")
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive")["status"] == "failed"
+
+
+def test_a_wal_copy_kazmas_own_stop_cut_short_is_still_on_its_way(store, tmp_path, monkeypatch):
+    store.set(ec.SWITCHED_ON_KEY, time.time() - 120, category="system")
+    store.set(ec.WAL_COPY_KEY, {"at": time.time() - 30, "ok": False, "interrupted": True}, category="system")
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive").get("copying")
 
 
 def test_a_wal_copy_from_before_the_switch_on_is_not_this_switch_ons(store, tmp_path, monkeypatch):
     store.set(ec.WAL_COPY_KEY, {"at": time.time() - 3 * 86400, "ok": True, "segment": "x"}, category="system")
     store.set(ec.SWITCHED_ON_KEY, time.time() - 60, category="system")
-    assert _status(_wal_drill(tmp_path, monkeypatch), "cloud:wal_archive").get("copying")
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive").get("copying")
 
 
 def test_control_the_wal_copy_past_the_grace_is_a_failure(store, tmp_path, monkeypatch):
     store.set(ec.SWITCHED_ON_KEY, time.time() - _GRACE - 60, category="system")
-    assert _status(_wal_drill(tmp_path, monkeypatch), "cloud:wal_archive")["status"] == "failed"
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive")["status"] == "failed"
 
 
 def test_control_a_good_wal_copy_since_the_switch_on_and_none_there_fails(store, tmp_path, monkeypatch):
     store.set(ec.SWITCHED_ON_KEY, time.time() - 120, category="system")
     store.set(ec.WAL_COPY_KEY, {"at": time.time() - 30, "ok": True, "segment": "x"}, category="system")
-    assert _status(_wal_drill(tmp_path, monkeypatch), "cloud:wal_archive")["status"] == "failed"
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive")["status"] == "failed"
 
 
 def test_control_a_switch_on_of_unknown_time_opens_no_window(store, tmp_path, monkeypatch):
-    assert _status(_wal_drill(tmp_path, monkeypatch), "cloud:wal_archive")["status"] == "failed"
+    assert _status(_wal_drill(tmp_path, monkeypatch, listed=[]), "cloud:wal_archive")["status"] == "failed"
 
 
 # ── The newest backup, still copying at its end ───────────────────────────
@@ -253,8 +275,12 @@ def test_the_scheduled_backup_task_still_running_covers_its_folder(cloud, tmp_pa
     from kazma_core.paths import memory_ops_db
 
     tid = enqueue_task("universal_backup", {})
-    with sqlite3.connect(memory_ops_db()) as conn:
-        conn.execute("UPDATE memory_task_queue SET status = 'processing' WHERE id = ?", (tid,))
+    conn = sqlite3.connect(memory_ops_db())
+    try:
+        with conn:                                      # commits; closed below
+            conn.execute("UPDATE memory_task_queue SET status = 'processing' WHERE id = ?", (tid,))
+    finally:
+        conn.close()
     newer = int(time.time())
     monkeypatch.setattr(restore_drill, "_newest_local_generation", lambda: newer)
     assert _status(_drill(tmp_path), "cloud:current").get("copying")
@@ -453,10 +479,24 @@ def test_a_failed_first_wal_copy_never_fails_the_switch_on(client, store, monkey
     monkeypatch.setattr(wal_archive, "archive_set_up", lambda: True)
     monkeypatch.setattr(wal_archive, "archive_dir_for", lambda record=None: Path("archive"))
     monkeypatch.setattr(wal_archive, "_push_encrypted", refused)
+    real = wal_archive.push_encrypted_now
+    answers: list[dict] = []
+    done = threading.Event()
+
+    def watched() -> dict:
+        try:
+            answers.append(real())
+        finally:
+            done.set()
+        return answers[-1]
+
+    monkeypatch.setattr(wal_archive, "push_encrypted_now", watched)
     saved = client.put("/api/settings/backup/encrypted-cloud", json={"enabled": True, "passphrase_offsite": True})
     assert saved.status_code == 200
-    out = wal_archive.push_encrypted_now()          # what the background ran: said, never raised
-    assert out == {"ok": False, "error": "OSError"} and "backup.restic_snapshot_failed" in alerted
+    # The push the switch-on started, waited for before this test's patches go.
+    assert done.wait(10), "the switch-on sent no WAL copy"
+    assert answers == [{"ok": False, "error": "OSError"}], "said and answered, never raised"
+    assert "backup.restic_snapshot_failed" in alerted
 
 
 def test_the_first_copy_asks_the_switch_and_never_goes_plain(store, monkeypatch):

@@ -230,6 +230,8 @@ def wal_copying(now: float | None = None) -> str:
     :data:`COPY_GRACE_S` ago (``encrypted_cloud.switched_on_at``) and no good
     copy of the archive has been made since (``encrypted_cloud.WAL_COPY_KEY``):
     switching on sends it at once, and the sweep every 15 minutes after.
+    A copy since the switch-on that failed (not one Kazma's own stop cut
+    short) has not "not finished": it failed, and closes the window too.
     A switch-on whose time is not known opens no window."""
     from kazma_core.backup import encrypted_cloud
 
@@ -239,10 +241,10 @@ def wal_copying(now: float | None = None) -> str:
         return ""
     record = encrypted_cloud.last_record(encrypted_cloud.WAL_COPY_KEY) or {}
     try:
-        copied_at = float(record.get("at") or 0) if record.get("ok") else 0.0
+        recorded_at = float(record.get("at") or 0)
     except (TypeError, ValueError):
-        copied_at = 0.0
-    if copied_at >= switched:
+        recorded_at = 0.0
+    if recorded_at >= switched and (record.get("ok") or not record.get("interrupted")):
         return ""
     return (f"the encrypted copy was switched on {_minutes(now - switched)} min ago and the WAL archive's "
             "first copy has not finished yet")

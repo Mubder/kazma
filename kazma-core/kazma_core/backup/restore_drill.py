@@ -960,9 +960,14 @@ def _check_cloud_wal(repo: str, password: str, scratch: Path, res: DrillResult) 
 
     from kazma_core.backup import copy_window, encrypted_cloud, restic_repo, wal_archive
 
-    snap = restic_repo.newest_snapshot(repo, password, tag="pgwal")
+    listed = restic_repo.snapshots_listed(repo, password, tag="pgwal")
+    if listed is None:
+        # Not read is not "on its way": a failure inside the window too.
+        res.add("cloud:wal_archive", False, "the WAL archive's copy could not be listed")
+        return
+    snap = restic_repo.newest_of(listed)
     if snap is None:
-        _missing_copy(res, "cloud:wal_archive", "the WAL archive's copy is not there, or could not be listed",
+        _missing_copy(res, "cloud:wal_archive", "the WAL archive's copy is not there",
                       copy_window.wal_copying())
         return
     files = restic_repo.list_files(repo, password, str(snap.get("id") or ""))
