@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## The benchmarks page opens with where Kazma's memory falls short, and what comes next (2026-12-05)
+
+- `docs/docs/reference/benchmarks.md` (published at kazma.ai/docs/benchmarks)
+  now starts with "Where Kazma's memory falls short, and what's next": one
+  line per outside benchmark (LongMemEval's report split, LoCoMo, BEAM,
+  MemoryAgentBench), each with how often Kazma answers right from what its
+  memory recalls beside plain retrieval and, where asked, the oracle, and
+  LongMemEval's two weakest question types; when the runs were made (before
+  the recall fixes landed, whose before-and-after measures it links); then
+  that improving them is the memory work in progress. The page's "Said
+  plainly" lines used to be spread through it, the first two-thirds down.
+- Written by `scripts/benchmarks_page.py` (`_weakest_now`) from each run's
+  result file, like every other number on the page: the weakest types are
+  chosen from the file, a rate out of fewer questions than the run's says
+  "of N", "before the recall fixes" is said only of the runs it names by file
+  and score (a run made again drops it), the note makes no claim about the
+  rest of the page, promises no target number, and is left out when Kazma
+  trails no baseline. `tests/test_benchmarks_page.py` holds each line against
+  its file, with those cases as controls.
+
 ## A guard file is read through its rename: `kazma update` no longer misses a running guard (2026-12-05)
 
 - A deploy's package update was refused on live with "No guard is running

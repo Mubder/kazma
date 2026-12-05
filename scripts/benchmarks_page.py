@@ -792,6 +792,124 @@ def _w9(folder: Path) -> list[str]:
     return lines
 
 
+#: The question types as the opening note names a run's weakest two.
+_WEAK_PHRASES = {
+    "single-session-user": "something the user said",
+    "single-session-assistant": "something Kazma itself said",
+    "single-session-preference": "a preference to apply",
+    "knowledge-update": "a fact that changed",
+    "temporal-reasoning": "when something happened",
+    "multi-session": "across several conversations",
+}
+
+
+def _score(o: dict, condition: str) -> float | None:
+    """A condition's overall score; LoCoMo's run keeps the original answers'
+    score under ``<condition>_original`` (its "Said plainly" line's)."""
+    value = o.get(f"{condition}_original", o.get(condition))
+    return value if isinstance(value, (int, float)) else None
+
+
+def _short_runs(folder: Path) -> list[tuple[str, Path, str]]:
+    """The outside benchmarks the opening note reads, in page order: name,
+    result file, and what to say after the question count."""
+    return [("LongMemEval, the report split", folder / LME_REPORT_WRITTEN, ", never used to choose a setting"),
+            ("LoCoMo", LOCOMO, ""), ("BEAM 100K", BEAM_100K, ""), ("BEAM 1M", BEAM_1M, ""),
+            ("MemoryAgentBench", MAB, "")]
+
+
+#: W9's runs as committed, made before the recall fixes (lanes A-C) landed:
+#: each file (its folder and name) with Kazma's score in it. The note says
+#: "measured before the recall fixes landed" only while every run it prints
+#: is one of these; a run made again changes its score and the words go.
+_MEASURED_BEFORE_THE_FIXES = {
+    "longmemeval/answers_report_w9.json": 0.77,
+    "locomo/answers.json": 0.3636,
+    "beam/answers_100K.json": 0.3875,
+    "memoryagentbench/answers.json": 0.4828,
+}
+
+
+def _before_the_fixes(path: Path, kazma: float) -> bool:
+    known = _MEASURED_BEFORE_THE_FIXES.get(f"{path.parent.name}/{path.name}")
+    return known is not None and abs(known - kazma) < 0.00005
+
+
+def _of(o: dict, condition: str, *, inside: bool = False) -> str:
+    """" (of N)", or ", of N" inside brackets, when a rate is out of fewer
+    questions than the run's count (M1: a rate is never out of a smaller
+    number unsaid)."""
+    n = o.get(f"{condition}_n")
+    if not isinstance(n, int) or n == o.get("n"):
+        return ""
+    return f", of {n:,}" if inside else f" (of {n:,})"
+
+
+def _weakest_now(folder: Path) -> list[str]:
+    """The page's opening note: where Kazma's memory falls short and what
+    comes next (owner, 2026-12-05: say it plainly, with no target number).
+    One line per outside benchmark with a result file, every number its
+    file's: Kazma's score from its block, the better of plain retrieval's two
+    (bge-m3's and BM25's ten best), the oracle's where it was asked, each
+    with the questions it is out of when fewer than the run's, and for
+    LongMemEval the two question types Kazma scores lowest, chosen from the
+    file. It says when the runs were made (``_MEASURED_BEFORE_THE_FIXES``),
+    makes no claim about the rest of the page, and with no run where Kazma
+    trails a baseline there is nothing to name, and no note."""
+    lines: list[str] = []
+    readers: set[str] = set()
+    short = False
+    before_fixes = True
+    for name, path, extra in _short_runs(folder):
+        if not path.is_file():
+            continue
+        run = _result(path)
+        o = run.get("overall") or {}
+        kazma = _score(o, "kazma")
+        if kazma is None:
+            continue
+        plains = [(v, c) for c in ("bge_top10", "bm25_top10") if (v := _score(o, c)) is not None]
+        plain, plain_c = max(plains) if plains else (None, "")
+        oracle = _score(o, "oracle")
+        against = []
+        if plain is not None:
+            against.append(f"{_than(kazma, plain)} plain retrieval ({_pct(plain)}{_of(o, plain_c, inside=True)})")
+        if oracle is not None:
+            against.append(f"{_than(kazma, oracle)} the oracle ({_pct(oracle)}{_of(o, 'oracle', inside=True)})")
+        short = short or any(b is not None and b - kazma >= 0.005 for b in (plain, oracle))
+        before_fixes = before_fixes and _before_the_fixes(path, kazma)
+        readers.add(str(run.get("reader") or ""))
+        line = f"- **{name}** ({o.get('n', 0):,} questions{extra}): {_pct(kazma)}{_of(o, 'kazma')}"
+        line += (", " + " and ".join(against) if against else "") + "."
+        rows = [(row["kazma"], key) for key, row in (run.get("types") or {}).items()
+                if key in _WEAK_PHRASES and isinstance(row.get("kazma"), (int, float))]
+        if rows:
+            weakest = sorted(rows)[:2]
+            line += " Its weakest questions: " + " and ".join(
+                f"{_WEAK_PHRASES[key]} ({_pct(score)})" for score, key in weakest) + "."
+        lines.append(line)
+    if not short:
+        return []
+    reader = next(iter(readers)) if len(readers) == 1 and "" not in readers else ""
+    return [
+        "## Where Kazma's memory falls short, and what's next {#weakest}",
+        "",
+        "How often Kazma answers right from what its memory recalls, on the outside benchmarks further down"
+        + (" (measured before the recall fixes landed" + (f", all read by {reader})" if reader else ")")
+           if before_fixes else (f" (all read by {reader})" if reader else ""))
+        + ", beside plain retrieval (the better of bge-m3's and BM25's ten best) and, where it was asked, "
+        "a reader given only the conversations that hold the answer (the oracle):",
+        "",
+        *lines,
+        "",
+        "Making these better is the memory work in progress now; the fixes made so far, measured before and "
+        "after, are under [the recall fixes](#recall-fixes). This page is rebuilt from the test results with "
+        "every change, so each step shows up here when it lands. The full tables are under "
+        "[the outside benchmarks](#outside).",
+        "",
+    ]
+
+
 def _than(a: float, b: float) -> str:
     """How one score stands to another, said from the two numbers."""
     gap = a - b
@@ -1841,6 +1959,7 @@ def render() -> str:
         "public benchmark here, LongMemEval, carries its own baselines on the same reader.",
         "",
     ]
+    lines += _weakest_now(LONGMEMEVAL)
     lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL) + _recall_fixes()
               + _knowledge(knowledge) + _fidelity(fidelity))
     return "\n".join(lines).rstrip() + "\n"

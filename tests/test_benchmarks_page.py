@@ -116,6 +116,89 @@ def test_the_page_says_why_the_first_judge_judges_first() -> None:
     assert "That is why" not in "\n".join(module._judges_read_beside(weaker, {"judge": "flash"}))
 
 
+def test_the_opening_note_says_where_memory_falls_short_from_each_file(tmp_path, monkeypatch) -> None:
+    """The page opens with where Kazma's memory falls short and what comes
+    next: one line per outside benchmark, every number on that run's own line
+    from its result file (Kazma's score, the better plain retrieval, the
+    oracle where asked, each "(of N)" when out of fewer questions than the
+    run's), LongMemEval's two weakest question types chosen from the file,
+    when the runs were made, no claim about the rest of the page and no
+    target number. Controls: a run made again drops "before the recall
+    fixes", a changed file changes its line and the types named, a run Kazma
+    leads says so, and with no run where Kazma trails a baseline there is no
+    note."""
+    import json
+    import shutil
+
+    def of(o: dict, c: str, inside: bool = False) -> str:
+        n = o.get(f"{c}_n")
+        if not isinstance(n, int) or n == o["n"]:
+            return ""
+        return f", of {n:,}" if inside else f" (of {n:,})"
+
+    def pct(v: float) -> str:
+        return f"{v * 100:.1f} %"
+
+    module = _page_module()
+    folder = tmp_path / "lme" / module.LONGMEMEVAL.name
+    shutil.copytree(module.LONGMEMEVAL, folder)
+    for name in ("LOCOMO", "MAB", "BEAM_100K", "BEAM_1M"):
+        source = getattr(module, name)
+        copy = tmp_path / name / source.parent.name / source.name
+        if source.is_file():
+            copy.parent.mkdir(parents=True)
+            shutil.copy(source, copy)
+        monkeypatch.setattr(module, name, copy)
+    runs = [(name, path) for name, path, _extra in module._short_runs(folder) if path.is_file()]
+    assert len(runs) >= 2, "the note reads more than LongMemEval"
+
+    note = "\n".join(module._weakest_now(folder))
+    assert note.startswith("## Where Kazma's memory falls short, and what's next {#weakest}")
+    assert "(measured before the recall fixes landed" in note
+    assert "on this page" not in note and "today" not in note and "target" not in note.lower()
+    assert "](#outside)" in note and "](#recall-fixes)" in note
+    seen_of = False
+    for name, path in runs:
+        o = json.loads(path.read_text(encoding="utf-8"))["overall"]
+        line = next(x for x in note.splitlines() if x.startswith(f"- **{name}**"))
+        assert f"({o['n']:,} questions" in line
+        assert f": {pct(module._score(o, 'kazma'))}{of(o, 'kazma')}" in line
+        plains = [(module._score(o, c), c) for c in ("bge_top10", "bm25_top10") if module._score(o, c) is not None]
+        if plains:
+            plain, c = max(plains)
+            assert f"plain retrieval ({pct(plain)}{of(o, c, True)})" in line
+        if module._score(o, "oracle") is not None:
+            assert f"the oracle ({pct(module._score(o, 'oracle'))}{of(o, 'oracle', True)})" in line
+        seen_of = seen_of or "of 1" in line or "(of " in line
+    assert seen_of, "a run out of fewer questions says so"
+    report_path = folder / module.LME_REPORT_WRITTEN
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    ranked = sorted((row["kazma"], key) for key, row in report["types"].items() if key in module._WEAK_PHRASES)
+    for score, key in ranked[:2]:
+        assert f"{module._WEAK_PHRASES[key]} ({pct(score)})" in note
+    assert all(module._WEAK_PHRASES[key] not in note for _score, key in ranked[2:])
+
+    # Control: a run made again (another score) drops "before the recall fixes";
+    # a type made the weakest is named, and a run Kazma leads says so.
+    strongest = ranked[-1][1]
+    report["types"][strongest]["kazma"] = 0.011
+    report["overall"].update(kazma=0.99, oracle=0.5, bge_top10=0.4, bm25_top10=0.3)
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    note = "\n".join(module._weakest_now(folder))
+    assert "before the recall fixes" not in note
+    assert f"{module._WEAK_PHRASES[strongest]} (1.1 %)" in note
+    assert "99.0 %, far above plain retrieval (40.0 %) and far above the oracle (50.0 %)" in note
+
+    # Control: Kazma ahead of every baseline everywhere, no note.
+    for _name, path in runs[1:]:
+        run = json.loads(path.read_text(encoding="utf-8"))
+        for key in list(run["overall"]):
+            if not key.startswith("kazma") and isinstance(run["overall"][key], float):
+                run["overall"][key] = 0.0
+        path.write_text(json.dumps(run), encoding="utf-8")
+    assert module._weakest_now(folder) == []
+
+
 def test_every_number_comes_from_a_result_file() -> None:
     text = (ROOT / "docs" / "docs" / "reference" / "benchmarks.md").read_text(encoding="utf-8")
     for source in ("scripts/memory_bench.py", "scripts/knowledge_bench.py", "scripts/document_fidelity.py"):
