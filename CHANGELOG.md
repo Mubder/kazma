@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## filelock is at its fixed release: thirty advisories of 2026-12-05 (2026-12-05)
+
+- `filelock` has a floor of 4.3.0 in the base list and the two extras that
+  name it, and `uv.lock` pins 4.3.3. GitHub published thirty advisories
+  against 4.2.x on 2026-12-05 (ten medium, the rest low: lock files that two
+  holders could share, recovery that could touch a file it does not own,
+  timeouts that ran over), fixed in 4.3.0 (two of them in 4.2.12). Kazma
+  runs it through huggingface_hub's model cache, torch, transformers,
+  virtualenv and python-bidi. The floor makes `kazma update` raise an install
+  that still has 4.2.10.
+- The document worker's OCR build stage (`deploy/document-worker/ocr-models.in`)
+  asks for 4.3.0 too, and `ocr-models.txt` holds 4.3.3 with PyPI's hashes.
+- OSV did not list them yet, so the floor gate's record
+  (`tests/fixtures/osv_advisories.json`) carries them from the GitHub
+  advisories; `tests/test_dependency_floors.py` failed on the 4.2.10 floor
+  before the raise.
+
 ## An encrypted cloud copy, and the unencrypted one says so (2026-12-05)
 
 - Settings → Backup → **Encrypted cloud copy** («نسخة سحابية مشفرة»): every

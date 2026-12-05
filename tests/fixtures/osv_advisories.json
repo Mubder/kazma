@@ -1,6 +1,6 @@
 {
- "recorded": "2026-11-21",
- "source": "OSV, for the versions installed in C:\\Users\\bAlfaris\\kazma\\.venv\\Scripts\\python.exe, G:\\GitHubRepos\\kazma\\.venv\\Scripts\\python.exe (added to the earlier recordings)",
+ "recorded": "2026-12-05",
+ "source": "OSV, for the versions installed in C:\\Users\\bAlfaris\\kazma\\.venv\\Scripts\\python.exe, G:\\GitHubRepos\\kazma\\.venv\\Scripts\\python.exe (added to the earlier recordings); 2026-12-05: filelock 4.2.10's GitHub advisories (Dependabot, before OSV had them)",
  "advisories": [
   {
    "package": "accelerate",
@@ -52,15 +52,75 @@
   },
   {
    "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-22wc-j8c9-7gxg",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-386w-3w6q-9c53",
+   "fixed_version": "4.2.12"
+  },
+  {
+   "package": "filelock",
    "version": "3.29.4",
    "vuln_id": "GHSA-567q-5qvw-pf92",
    "fixed_version": "4.2.1"
   },
   {
    "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-57mc-wxv7-332q",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-5qxg-3g64-7g62",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
    "version": "3.29.4",
    "vuln_id": "GHSA-69hj-f68j-2879",
    "fixed_version": "4.2.1"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-69rv-9gxw-r2jh",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-6hxh-7x44-pwfg",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-6w8w-m5rc-xhvp",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-7mx6-8qvh-pvc4",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-8f2v-28m2-26xx",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-8gxc-gmm5-cjc4",
+   "fixed_version": "4.3.0"
   },
   {
    "package": "filelock",
@@ -76,9 +136,45 @@
   },
   {
    "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-c7vg-7rqj-fjhq",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
    "version": "3.29.4",
    "vuln_id": "GHSA-cwqr-hh33-gh44",
    "fixed_version": "4.2.1"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-cx2x-xp53-fq3w",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-f37p-fqrx-f498",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-f65c-c2qh-wf3m",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-fff3-xpx8-wvvv",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-fmp2-7mgr-gp5h",
+   "fixed_version": "4.3.0"
   },
   {
    "package": "filelock",
@@ -88,9 +184,75 @@
   },
   {
    "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-gqj6-5294-r46r",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-gvhc-qmqx-22pq",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-h4mc-mqxc-5vrm",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-hjx8-83j4-9x3q",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-j77v-qg7h-37qr",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
    "version": "3.29.4",
    "vuln_id": "GHSA-j8f7-rjxc-mr56",
    "fixed_version": "4.0.9"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-jcf5-mpj4-xfg8",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-jcqr-c9r9-vgjh",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-jw9g-h6rh-jp8v",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-q5j8-xrw5-8mhf",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-qg3h-xpfc-449f",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-qhq2-c99f-cqjv",
+   "fixed_version": "4.3.0"
   },
   {
    "package": "filelock",
@@ -103,6 +265,24 @@
    "version": "3.29.4",
    "vuln_id": "GHSA-v4x8-3wr5-3wq8",
    "fixed_version": "4.2.1"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-v72p-9mx4-gh3c",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-vggp-mrgc-7g8j",
+   "fixed_version": "4.3.0"
+  },
+  {
+   "package": "filelock",
+   "version": "4.2.10",
+   "vuln_id": "GHSA-x3f4-g3q6-f985",
+   "fixed_version": "4.3.0"
   },
   {
    "package": "msgpack",
