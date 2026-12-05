@@ -247,9 +247,10 @@ def test_control_no_copy_and_no_backup_running_fails(cloud, tmp_path, monkeypatc
 
 
 def test_the_scheduled_backup_task_still_running_covers_its_folder(cloud, tmp_path, monkeypatch):
+    import sqlite3
+
     from kazma_core.memory.task_queue import enqueue_task
     from kazma_core.paths import memory_ops_db
-    import sqlite3
 
     tid = enqueue_task("universal_backup", {})
     with sqlite3.connect(memory_ops_db()) as conn:
