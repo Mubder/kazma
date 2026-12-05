@@ -39,6 +39,7 @@ reload lifted the update's hold, and the server crash-looped for 18 minutes.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -51,6 +52,20 @@ from pathlib import Path
 
 DEV = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 9090  # kazma_core.server_port.DEFAULT_PORT; this script runs before the live install's code
+
+
+def _read_shared_text(path: Path) -> str:
+    """``kazma_core.atomic_files.read_shared_text``: a guard file read through
+    its rename (section 39). Loaded by its file path, a module of the standard
+    library only: this script imports nothing of Kazma's package, whose
+    ``__init__`` sets git and libpq variables a later ``git push`` would inherit."""
+    source = DEV / "kazma-core" / "kazma_core" / "atomic_files.py"
+    spec = importlib.util.spec_from_file_location("_kazma_atomic_files", source)
+    if spec is None or spec.loader is None:
+        raise OSError(f"cannot load {source}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.read_shared_text(path)
 
 
 def live_base(live: Path) -> str:
@@ -428,9 +443,7 @@ def reload_waits_for_windows(live: Path) -> dict | None:
     needs (``windows_check``), else None -- the code itself failed, or there
     is no record to tell, and the deploy is undone as any failed one."""
     try:
-        from kazma_core.atomic_files import read_shared_text
-
-        state = json.loads(read_shared_text(live / ".kazma" / "guard.state.json") or "{}")
+        state = json.loads(_read_shared_text(live / ".kazma" / "guard.state.json") or "{}")
     except (OSError, ValueError):
         return None
     if not isinstance(state, dict) or state.get("reload_action") != "kept_running":

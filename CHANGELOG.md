@@ -10,12 +10,19 @@
   two minutes. Besides the update, it could clear a reload request as done,
   read a pause as unreadable, and page "Kazma is running without its guard".
 - Every reader now waits a rename out (up to a second): the guard's
-  `_read_shared_text`, and `kazma_core.atomic_files.read_shared_text` for
-  Kazma's supervisor watch, page receipts, outside watch, test-page reader,
-  document broker, and the deploy, chaos and worker-image scripts.
+  `_read_shared_text` for every JSON file it reads (also the boot status,
+  Kazma's page receipts, the document broker's request, the dependencies
+  record and the test page, which a failed read could turn into a stopped
+  broker, a broker restarted on a false engine change, or a lost test), and
+  `kazma_core.atomic_files.read_shared_text` for Kazma's supervisor watch,
+  page receipts, outside watch, test-page reader and document broker, and the
+  deploy, chaos and worker-image scripts. The pause file is now renamed into
+  place too, so a reader never meets half of one.
 - `tests/test_guard_files_read_through_replace.py` finds every function that
-  names a guard file and reads it bare, with the old guard's "no guard" and
-  planted readers as controls.
+  names one of those files (directly, through an imported constant or its
+  class's attribute) and opens or reads it bare, and every JSON read in the
+  guard, with the guard on a bare reader ("no_guard") and planted readers as
+  controls.
 
 ## The docs site's build packages are past December's advisories (2026-12-05)
 

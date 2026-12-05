@@ -184,7 +184,7 @@ def _publish_broker_request() -> bool:
     path = Path(path_text)
     with _publish_lock:
         try:
-            current = json.loads(path.read_text(encoding="utf-8") or "{}")
+            current = json.loads(read_shared_text(path) or "{}")
         except (OSError, ValueError):
             current = {}
         if isinstance(current, dict) and all(current.get(k) == v for k, v in request.items()):

@@ -33,12 +33,20 @@ GUARD = REPO / "scripts" / "service" / "kazma_guard.py"
 
 #: What names one of the guard's files: their names and the variables that hand them over.
 MARKERS = (
-    "guard.state.json", "guard.reload", "guard.paused",
-    "KAZMA_GUARD_STATE_FILE", "KAZMA_GUARD_RELOAD_FILE", "KAZMA_GUARD_PAUSE_FILE",
-    "_guard_state_path", "_state_path", "_reload_path", "_pause_path",
+    # what the guard writes and Kazma reads
+    "guard.state.json", "guard.reload", "guard.paused", "guard.test_page",
+    "KAZMA_GUARD_STATE", "KAZMA_GUARD_RELOAD_FILE", "KAZMA_GUARD_PAUSE_FILE",
+    "_guard_state_path", "_state_path", "_reload_path", "_pause_path", "_pager_test_path",
+    # what Kazma writes and the guard reads (2026-12-05 review)
+    "boot_status.json", "kazma_pages.json", "document_broker.request.json", "guard_dependencies.json",
+    "KAZMA_GUARD_BOOT_FILE", "KAZMA_GUARD_BOOT_STATUS", "KAZMA_GUARD_PAGES_FILE",
+    "KAZMA_GUARD_BROKER_REQUEST_FILE",
+    "_boot_status_path", "_pages_path", "_deps_record_path",
 )
-#: The readers themselves, which may call read_text.
+#: The readers themselves, which may open the file.
 READERS = {"read_shared_text", "_read_shared_text"}
+#: A call that reads a file: ``x.read_text()``, ``x.read_bytes()``, ``x.open()``, ``open(x)``, ``json.load(fh)``.
+_READ_ATTRS = {"read_text", "read_bytes", "open"}
 
 
 def _load_guard():
@@ -96,21 +104,21 @@ def test_the_guard_is_alive_through_a_replace(tmp_path, monkeypatch):
     state.write_text(json.dumps({"heartbeat": time.time(), "guard_pid": 1}), encoding="utf-8")
     _flaky_read(monkeypatch, state, 2)
     assert guard._guard_alive() is True
+    _flaky_read(monkeypatch, state, 2)  # kazma update's own path, through a replace too
     assert guard.maintenance_preview("kazma update") == "guard"
 
 
-def test_control_the_old_read_said_no_guard(tmp_path, monkeypatch):
-    """The read before the fix: one PermissionError and the guard is gone."""
+def test_control_a_bare_read_in_the_guard_says_no_guard(tmp_path, monkeypatch):
+    """The guard's own path with the reader as it was (a bare read): "no_guard"."""
     import json
     import time
+    guard = _load_guard()
     state = tmp_path / "guard.state.json"
-    state.write_text(json.dumps({"heartbeat": time.time()}), encoding="utf-8")
+    monkeypatch.setenv("KAZMA_GUARD_STATE", str(state))
+    monkeypatch.setattr(guard, "_read_shared_text", lambda path, encoding="utf-8": path.read_text(encoding=encoding))
+    state.write_text(json.dumps({"heartbeat": time.time(), "guard_pid": 1}), encoding="utf-8")
     _flaky_read(monkeypatch, state, 1)
-    try:
-        data = json.loads(state.read_text(encoding="utf-8") or "{}")
-    except Exception:
-        data = {}
-    assert data == {}
+    assert guard.maintenance_preview("kazma update") == "no_guard"
 
 
 def test_a_reload_request_read_through_a_replace_is_kept(tmp_path, monkeypatch):
@@ -155,45 +163,114 @@ def _listed_sources() -> list[str]:
                   if n and not n.startswith(("tests/", "fuzz/", "docs/")) and "/tests/" not in n)
 
 
-def _module_markers(tree: ast.Module) -> set[str]:
-    """MARKERS, and this module's names bound to one (``STATE_ENV = "KAZMA_GUARD_STATE_FILE"``)."""
-    names = set(MARKERS)
+def _names_a_marker(node: ast.AST, markers: set[str]) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and n.id in markers:
+            return True
+        if isinstance(n, ast.Attribute) and n.attr in markers:
+            return True
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and any(m in n.value for m in MARKERS):
+            return True
+    return False
+
+
+def bound_names(tree: ast.Module) -> set[str]:
+    """This module's names bound to a marker (``STATE_ENV = "KAZMA_GUARD_STATE_FILE"``)."""
+    names = set()
     for node in tree.body:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
-            if isinstance(node.value.value, str) and any(m in node.value.value for m in MARKERS):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            if _names_a_marker(node.value, set(MARKERS)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 names.update(t.id for t in targets if isinstance(t, ast.Name))
     return names
 
 
-def unshared_reads(source: str, name: str = "<planted>") -> list[str]:
-    """Functions that read one of the guard's files with a bare ``read_text``."""
+def _module_markers(tree: ast.Module, imported: set[str]) -> set[str]:
+    """MARKERS, and names bound to one here or imported from where they are."""
+    markers = set(MARKERS) | bound_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            markers.update(a.asname or a.name for a in node.names if a.name in imported)
+    return markers
+
+
+def _class_markers(cls: ast.ClassDef, markers: set[str]) -> set[str]:
+    """Attributes a class sets from a guard file (``self.path = _pager_test_path()``),
+    for its own methods only: another class's ``self.path`` is another file."""
+    own = set()
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Assign) and _names_a_marker(node.value, markers):
+            own.update(t.attr for t in node.targets if isinstance(t, ast.Attribute))
+    return own
+
+
+def _opens_to_write(call: ast.Call, mode_at: int) -> bool:
+    mode = call.args[mode_at] if len(call.args) > mode_at else next(
+        (k.value for k in call.keywords if k.arg == "mode"), None)
+    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+")
+
+
+def _reads_a_file(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        if func.attr == "open":
+            return not _opens_to_write(call, 0)
+        if func.attr in _READ_ATTRS:
+            return True
+        return func.attr == "load" and isinstance(func.value, ast.Name) and func.value.id == "json"
+    return isinstance(func, ast.Name) and func.id == "open" and not _opens_to_write(call, 1)
+
+
+def unshared_reads(source: str, name: str = "<planted>", imported: frozenset[str] = frozenset()) -> list[str]:
+    """Functions that name one of the guard's files and read a file bare."""
     tree = ast.parse(source)
-    markers = _module_markers(tree)
+    markers = _module_markers(tree, set(imported))
+    scopes = [(func, markers) for func in tree.body if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+        own = markers | _class_markers(cls, markers)
+        scopes += [(f, own) for f in cls.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
     found = []
-    for func in ast.walk(tree):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or func.name in READERS:
-            continue
-        names = {n.id for n in ast.walk(func) if isinstance(n, ast.Name)}
-        names |= {n.attr for n in ast.walk(func) if isinstance(n, ast.Attribute)}
-        texts = {n.value for n in ast.walk(func) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-        if not (names & markers or any(m in t for t in texts for m in MARKERS)):
+    for func, func_markers in scopes:
+        if func.name in READERS or not _names_a_marker(func, func_markers):
             continue
         for call in ast.walk(func):
-            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                    and call.func.attr in ("read_text", "read_bytes")):
+            if isinstance(call, ast.Call) and _reads_a_file(call):
                 found.append(f"{name}:{call.lineno} {func.name}")
     return found
 
 
-def test_every_reader_of_a_guard_file_waits_out_a_replace():
+def bare_json_reads(source: str, name: str = "<planted>") -> list[str]:
+    """In the guard: a JSON read of any file that does not go through ``_read_shared_text``."""
     found = []
-    for name in _listed_sources():
-        text = (REPO / name).read_text(encoding="utf-8", errors="replace")
-        if not any(m in text for m in MARKERS):
+    for func in ast.walk(ast.parse(source)):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or func.name in READERS:
             continue
-        found += unshared_reads(text, name)
+        for call in ast.walk(func):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and call.func.attr in ("loads", "load") and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id == "json"):
+                if call.func.attr == "load" or any(isinstance(c, ast.Call) and _reads_a_file(c)
+                                                   for a in call.args for c in ast.walk(a)):
+                    found.append(f"{name}:{call.lineno} {func.name}")
+    return found
+
+
+def test_every_reader_of_a_guard_file_waits_out_a_replace():
+    texts = {name: (REPO / name).read_text(encoding="utf-8", errors="replace") for name in _listed_sources()}
+    trees = {name: ast.parse(text) for name, text in texts.items()
+             if any(m in text for m in MARKERS) or "import" in text}
+    imported = frozenset().union(*(bound_names(tree) for tree in trees.values()))
+    found = []
+    for name, text in texts.items():
+        if not (any(m in text for m in MARKERS) or any(n in text for n in imported)):
+            continue
+        found += unshared_reads(text, name, imported)
     assert not found, "read a guard file through read_shared_text / _read_shared_text:\n" + "\n".join(found)
+
+
+def test_every_json_read_in_the_guard_waits_out_a_replace():
+    found = bare_json_reads(GUARD.read_text(encoding="utf-8"), "scripts/service/kazma_guard.py")
+    assert not found, "the guard reads JSON through _read_shared_text:\n" + "\n".join(found)
 
 
 def test_the_gate_reads_the_guard_and_kazmas_watchers():
@@ -207,9 +284,30 @@ def test_the_gate_reads_the_guard_and_kazmas_watchers():
     "def status():\n    return json.loads(Path(os.environ[STATE_ENV]).read_text())\n",
     "def alive():\n    return json.loads(_state_path().read_text(encoding='utf-8') or '{}')\n",
     "def held(home):\n    return (home / 'guard.paused').read_text()\n",
+    "def alive():\n    with open(_state_path()) as fh:\n        return json.load(fh)\n",
+    "def alive():\n    return _state_path().open().read()\n",
+    "class T:\n    def __init__(self):\n        self.path = _pager_test_path()\n"
+    "    def tick(self):\n        return self.path.read_text()\n",
+    "def deps():\n    return json.loads(_deps_record_path().read_text())\n",
 ])
 def test_negative_control_a_bare_read_of_a_guard_file_is_found(source):
     assert unshared_reads(source) != []
+
+
+def test_negative_control_an_imported_name_is_followed():
+    source = "from kazma_core.observability.supervisor_watch import STATE_ENV\n" \
+             "def status():\n    return Path(os.environ[STATE_ENV]).read_text()\n"
+    assert unshared_reads(source, imported=frozenset({"STATE_ENV"})) != []
+    assert unshared_reads(source) == []  # without the name it is another file
+
+
+@pytest.mark.parametrize("source", [
+    "def any_file(p):\n    return json.loads(p.read_text())\n",
+    "def any_file(p):\n    with open(p) as fh:\n        return json.load(fh)\n",
+])
+def test_negative_control_a_bare_json_read_in_the_guard_is_found(source):
+    assert bare_json_reads(source) != []
+    assert bare_json_reads("def ok(p):\n    return json.loads(_read_shared_text(p))\n") == []
 
 
 @pytest.mark.parametrize("source", [

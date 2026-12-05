@@ -43,17 +43,25 @@ code) and Kazma ran with nobody supervising it.
   in; `--status` and `--reload` read it, because an operator shell cannot
   open the elevated processes to ask. The guard hands the server that file's
   path in `KAZMA_GUARD_STATE_FILE`.
-- **A guard file is read through its replace.** The state, pause and reload
-  files are renamed into place (`_write_json_atomic`); on Windows a reader
-  that opens one at that instant gets `PermissionError`. Every reader waits
-  that out: `_read_shared_text` in the guard, `kazma_core.atomic_files.read_shared_text`
-  in Kazma and the scripts. Read as "no file", it made `kazma update` see no
-  guard and refuse a deploy's package update (live, 2026-12-05: 3 of 286,461
-  reads in two minutes), a reload request look satisfied, a pause look
-  unreadable, and the supervisor watch page "running without its guard".
-  Gate: `tests/test_guard_files_read_through_replace.py` (every function in
-  the guard, the packages and the scripts that names a guard file and reads
-  it bare; the old guard's answer and planted readers as controls).
+- **A guard file is read through its replace.** The guard renames its state,
+  pause, reload and test-page files into place (`_write_json_atomic`), and
+  Kazma renames the boot status, page receipts, broker request and
+  dependencies record the guard reads. On Windows a reader that opens one at
+  that instant gets `PermissionError`. Every reader waits that out:
+  `_read_shared_text` in the guard (every JSON read there),
+  `kazma_core.atomic_files.read_shared_text` in Kazma, loaded by its path in
+  `deploy_live.py` and `chaos_week.py` (they import nothing of Kazma's
+  package). Read as "no file", it made `kazma update` see no guard and refuse
+  a deploy's package update (live, 2026-12-05: 3 of 286,461 reads in two
+  minutes); it could also clear a reload request as done, read a pause as
+  unreadable, page "running without its guard", stop the document broker,
+  or restart it on a false engine change. Gate:
+  `tests/test_guard_files_read_through_replace.py` (every function in the
+  guard, the packages and the scripts that names one of those files, through
+  a constant, an import or its class's attribute, and opens or reads a file
+  bare; every JSON read in the guard; the guard with a bare reader and
+  planted readers as controls). Kazma's own writers of these files do not
+  retry their rename yet (REMAINING).
 - **Never silent.** The whole body of the supervision loop sits in a try
   whose handler logs `guard.internal_error` with the traceback, pages once
   per kind, and keeps supervising the SAME child (a second server next to it
