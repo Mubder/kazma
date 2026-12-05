@@ -338,10 +338,8 @@
         failoverBackup: null,
         // Model details (kazma_core.model_details, providers stage 3), a
         // model's price among them (2026-12-05: the Model prices card is
-        // gone; the two disagreed). All stored overrides, the ones no row
-        // shows too: a save keeps them.
+        // gone; the two disagreed). A save sends only the changed fields.
         modelDetails: [],
-        modelDetailsStored: {},
         modelDetailsCatalogAsOf: '',
         modelDetailsPriceMax: 1000,
         modelDetailsLoaded: false,

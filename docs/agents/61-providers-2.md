@@ -187,10 +187,15 @@ The rest of the plan in §60, done the same day.
   unless it is the one open. Model details lists only the models a person
   can choose, each with its price or none (the Model prices card, gone since
   2026-12-05, offered the ledger's unpriced models and listed the 1 November
-  audit's `fault-*` drill models until it was narrowed). A save sends the
-  whole stored `models.details` back with only the changed rows replaced
-  (`saveModelDetails`, the route's `overrides`): an entry no row shows is
-  kept. Gates: `tests/test_providers_page_short.py`, the browser case in
+  audit's `fault-*` drill models until it was narrowed). A save sends only
+  the changed rows' changed fields (`PUT /api/settings/model-details`), and
+  the server merges them into what is stored inside one `atomic_update`
+  (`model_details.apply_row_changes`): another tab's save, a restore since
+  the page loaded and an entry no row shows are never undone by it. What a
+  row shows is what its save changes: the fields it inherited from the bare
+  model name move under `provider:model`, each other row that inherited them
+  keeping them as its own, so an inherited price can be cleared; a price is
+  one unit. More than 500 models is refused only when a save adds one. Gates: `tests/test_providers_page_short.py`, the browser case in
   `tests/e2e/test_provider_settings_browser.py`.
 - **Voice is one setting, `voice.*`.** `gateway.voice.*` is moved by
   `config_store._MOVED_KEYS`. `reconcile_from_yaml` now moves keys BEFORE it

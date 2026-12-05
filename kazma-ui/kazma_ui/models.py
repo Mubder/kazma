@@ -83,6 +83,21 @@ class SettingsUpdate(BaseModel):
     category: str = "general"
 
 
+class _ModelDetailsChange(BaseModel):
+    """One Model details row's changed fields: each a value, or None to
+    clear it (kazma_core.model_details.apply_row_changes)."""
+
+    provider: str = Field(min_length=1, max_length=200)
+    model: str = Field(min_length=1, max_length=400)
+    values: dict[str, Any]
+
+
+class ModelDetailsChanges(BaseModel):
+    """The rows a Model details save changed (PUT /api/settings/model-details)."""
+
+    changes: list[_ModelDetailsChange] = Field(min_length=1, max_length=500)
+
+
 class ModelTestRequest(BaseModel):
     """Request to test a model connection."""
 

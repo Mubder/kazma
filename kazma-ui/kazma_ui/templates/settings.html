@@ -482,7 +482,7 @@
                                                x-model="m.override.output_per_1m">
                                     </label>
                                     <p class="setting-desc mc-edit-hint">{{ t('settings.model_details_price_where') }}</p>
-                                    <p class="setting-desc mc-edit-hint" x-show="m.override_key && m.override_key !== String(m.ref).toLowerCase()" x-cloak>{{ t('settings.model_details_every_provider') }}</p>
+                                    <p class="setting-desc mc-edit-hint" x-show="(m.inherited || []).length" x-cloak>{{ t('settings.model_details_every_provider') }}</p>
                                     <p class="setting-desc mc-edit-hint">{{ t('settings.models_edit_hint') }}</p>
                                 </div>
                             </div>

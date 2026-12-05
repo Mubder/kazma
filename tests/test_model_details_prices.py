@@ -27,7 +27,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from kazma_core.model_details import OVERRIDES_KEY, RETIRED_PRICES_KEY, fold_retired_prices
+from kazma_core.model_details import OVERRIDES_KEY, RETIRED_PRICES_KEY, fold_retired_prices, parse_overrides
 from kazma_core.model_prices import Price, price_for
 
 M = 1_000_000
@@ -57,8 +57,9 @@ def ledger(tmp_path, monkeypatch):
 
 @pytest.fixture
 def page(store, tmp_path, monkeypatch, ledger):
-    """The settings router over a store with two cloud providers: DeepSeek
-    (no price in Kazma's catalog) and OpenAI (gpt-5-mini is in it)."""
+    """The settings router over a store with cloud providers: DeepSeek (no
+    price in Kazma's catalog), OpenAI (gpt-5-mini is in it), and two that
+    serve one model, llama-3.3-70b (a bare-name entry applies at both)."""
     from fastapi import FastAPI
     from fastapi.templating import Jinja2Templates
     from fastapi.testclient import TestClient
@@ -70,6 +71,10 @@ def page(store, tmp_path, monkeypatch, ledger):
          "api_key": "sk-demo-deepseek-key", "models": ["deepseek-chat"], "enabled": True},
         {"name": "openai", "preset": "openai", "base_url": "https://api.openai.com/v1",
          "api_key": "sk-demo-openai-key", "models": ["gpt-5-mini"], "enabled": True},
+        {"name": "hosta", "base_url": "https://api.host-a.example/v1",
+         "api_key": "sk-demo-host-a-key", "models": ["llama-3.3-70b"], "enabled": True},
+        {"name": "hostb", "base_url": "https://api.host-b.example/v1",
+         "api_key": "sk-demo-host-b-key", "models": ["llama-3.3-70b"], "enabled": True},
     ], category="providers")
     store.batch_set([("registry.active_provider", "deepseek", "registry"),
                      ("registry.active_model", "deepseek-chat", "registry")])
@@ -79,7 +84,12 @@ def page(store, tmp_path, monkeypatch, ledger):
     (tmp_path / "templates" / "settings.html").write_text("ok")
     app = FastAPI()
     app.include_router(create_settings_router(MagicMock(), store, Jinja2Templates(directory=str(tmp_path / "templates"))))
+    app.state.model_details_store = store
     return TestClient(app), registry
+
+
+def _store_of(client) -> Any:
+    return client.app.state.model_details_store
 
 
 def _rows(client) -> dict[str, dict[str, Any]]:
@@ -87,8 +97,19 @@ def _rows(client) -> dict[str, dict[str, Any]]:
 
 
 def _save(client, value: dict[str, Any]) -> None:
+    """The whole stored value, as a restore or the generic settings route
+    writes it."""
     answer = client.put("/api/settings/single", json={"key": OVERRIDES_KEY, "value": value, "category": "models"})
     assert answer.status_code == 200, answer.text
+
+
+def _edit(client, *rows: tuple[str, str, dict[str, Any]], status: int = 200) -> Any:
+    """A Model details save: the rows changed, each with only its changed
+    fields (``None`` clears one), as the page sends it."""
+    answer = client.put("/api/settings/model-details", json={"changes": [
+        {"provider": p, "model": m, "values": v} for p, m, v in rows]})
+    assert answer.status_code == status, answer.text
+    return answer
 
 
 def _charged(registry, model: str, ledger) -> dict[str, Any]:
@@ -112,14 +133,14 @@ def test_a_price_saved_in_model_details_prices_the_next_call_and_shows(page, led
     assert before["price"] is None, "DeepSeek's price is not in Kazma's catalog"
     assert _charged(registry, "deepseek-chat", ledger)["unpriced"] == 1
 
-    _save(client, {"deepseek:deepseek-chat": {"input_per_1m": 0.28, "output_per_1m": 0.42,
-                                              "cached_input_per_1m": 0.028, "context_window": 128000}})
+    _edit(client, ("deepseek", "deepseek-chat", {"input_per_1m": 0.28, "output_per_1m": 0.42,
+                                                 "cached_input_per_1m": 0.028, "context_window": 128000}))
 
     row = _rows(client)["deepseek:deepseek-chat"]
     assert row["price"] == {"input": 0.28, "output": 0.42, "cached_input": 0.028, "source": "owner"}
     assert row["override"] == {"input_per_1m": 0.28, "output_per_1m": 0.42, "cached_input_per_1m": 0.028,
                                "context_window": 128000}
-    assert row["sources"]["input_per_1m"] == "owner" and row["override_key"] == "deepseek:deepseek-chat"
+    assert row["sources"]["input_per_1m"] == "owner" and row["inherited"] == []
     spent = _charged(registry, "deepseek-chat", ledger)
     assert spent["unpriced"] == 0 and spent["cost"] == pytest.approx(0.28 + 0.42)
 
@@ -166,14 +187,86 @@ def test_the_view_and_the_charge_read_one_price(store):
                      details=known) == Price(5.0, 5.0, "provider", 0.5)
 
 
-def test_a_save_keeps_the_entries_no_row_shows(page):
-    """The page sends the whole stored value back: an entry for a model no
-    provider serves now (a price kept under its bare name) stays."""
+def test_a_save_changes_only_its_rows_fields_and_keeps_what_was_stored_since(page):
+    """2026-12-05 review (L2): the page sent the whole map it had loaded, so
+    an entry stored since -- another tab, a restore, a model no row shows --
+    was undone. A save now sends the changed fields, merged into what is
+    stored when it lands."""
     client, _registry = page
-    _save(client, {"retired-model": {"input_per_1m": 2, "output_per_1m": 3}})
-    listed = client.get("/api/settings/model-details").json()
-    assert "retired-model" in listed["overrides"]
-    assert all(r["model"] != "retired-model" for r in listed["models"])
+    _rows(client)  # the page loads
+    _save(client, {"retired-model": {"input_per_1m": 2, "output_per_1m": 3},
+                   "deepseek:deepseek-chat": {"tools": True, "input_per_1m": 1, "output_per_1m": 1}})
+    _edit(client, ("deepseek", "deepseek-chat", {"context_window": 64000}))
+    assert parse_overrides(_store_of(client).get(OVERRIDES_KEY)) == {
+        "retired-model": {"input_per_1m": 2.0, "output_per_1m": 3.0},
+        "deepseek:deepseek-chat": {"tools": True, "input_per_1m": 1.0, "output_per_1m": 1.0, "context_window": 64000},
+    }
+
+
+def test_an_inherited_price_can_be_cleared_from_its_row(page, ledger):
+    """2026-12-05 review (M2): after the fold the common shape is the old
+    details card's ``provider:model`` entry beside the old prices card's
+    bare-name price. The row showed the price, but clearing it wrote only
+    the ``provider:model`` entry: the bare price stayed, still charged."""
+    client, registry = page
+    _save(client, {"deepseek:deepseek-chat": {"context_window": 64000},
+                   "deepseek-chat": {"input_per_1m": 0.27, "output_per_1m": 1.1}})
+    row = _rows(client)["deepseek:deepseek-chat"]
+    assert row["price"]["source"] == "owner" and row["inherited"] == sorted(["input_per_1m", "output_per_1m"])
+    _edit(client, ("deepseek", "deepseek-chat",
+                   {"input_per_1m": None, "output_per_1m": None, "cached_input_per_1m": None}))
+    row = _rows(client)["deepseek:deepseek-chat"]
+    assert row["price"] is None and row["override"] == {"context_window": 64000}
+    assert parse_overrides(_store_of(client).get(OVERRIDES_KEY)) == {"deepseek:deepseek-chat": {"context_window": 64000}}
+    assert _charged(registry, "deepseek-chat", ledger)["unpriced"] == 1
+    # Clearing every field leaves nothing behind either.
+    _edit(client, ("deepseek", "deepseek-chat", {"context_window": None}))
+    assert parse_overrides(_store_of(client).get(OVERRIDES_KEY)) == {}
+
+
+def test_two_rows_sharing_a_bare_entry_edited_in_one_save(page):
+    """2026-12-05 review (M3): two providers' rows of one model both showed
+    the bare entry; edited in one save, the second row's stale copy wrote
+    the first one's new price back. Each row now changes only its own."""
+    client, _registry = page
+    _save(client, {"llama-3.3-70b": {"input_per_1m": 1, "output_per_1m": 1, "tools": True}})
+    _edit(client, ("hosta", "llama-3.3-70b", {"input_per_1m": 2, "output_per_1m": 2, "cached_input_per_1m": None}),
+          ("hostb", "llama-3.3-70b", {"context_window": 8192}))
+    rows = _rows(client)
+    assert rows["hosta:llama-3.3-70b"]["price"]["input"] == 2.0
+    assert rows["hostb:llama-3.3-70b"]["price"]["input"] == 1.0
+    assert rows["hostb:llama-3.3-70b"]["override"] == {"input_per_1m": 1.0, "output_per_1m": 1.0, "tools": True,
+                                                         "context_window": 8192}
+    assert rows["hosta:llama-3.3-70b"]["override"]["tools"] is True, "the other values stay the row's"
+
+
+def test_more_models_than_a_save_may_add_still_saves_a_change(page):
+    """A fold of the old prices may pass the 500 models a save may hold
+    (2026-12-05 review, L4): every save was then refused, with no way to
+    remove an entry the page does not show. A change saves; adding a model
+    past the cap is refused."""
+    client, _registry = page
+    from kazma_core.settings_validation import MAX_OWNER_PRICES
+
+    many = {f"old-{i}": {"input_per_1m": 1, "output_per_1m": 1} for i in range(MAX_OWNER_PRICES)}
+    _store_of(client).set(OVERRIDES_KEY, {**many, "deepseek:deepseek-chat": {"tools": True}}, category="models")
+    _edit(client, ("deepseek", "deepseek-chat", {"context_window": 64000}))
+    _edit(client, ("openai", "gpt-5-mini", {"tools": True}), status=400)
+
+
+def test_the_page_prices_with_the_address_the_client_is_built_with(page, monkeypatch):
+    """2026-12-05 review (L3): the page priced with the row's stored address,
+    the registry with the address it resolves. They now agree."""
+    client, registry = page
+    real = registry.resolve_provider_credentials
+
+    def resolved(name: str) -> tuple[str, str]:
+        url, key = real(name)
+        return ("http://127.0.0.1:11434/v1", key) if name == "deepseek" else (url, key)
+
+    monkeypatch.setattr(registry, "resolve_provider_credentials", resolved)
+    assert _rows(client)["deepseek:deepseek-chat"]["price"]["source"] == "local"
+    assert _rows(client)["openai:gpt-5-mini"]["price"]["source"] == "catalog"
 
 
 def test_a_half_price_is_refused_whole(page):
@@ -301,3 +394,74 @@ def test_the_control_without_the_fold_the_backup_price_would_be_refused(store):
     planner = _Planner(effective, categories, lambda _name: False, None)
     planner.decide(RETIRED_PRICES_KEY, {"m": {"input": 1, "output": 2}})
     assert RETIRED_PRICES_KEY in planner.plan.refused and not planner.plan.writes
+
+
+def test_a_restore_keeps_a_price_whole(store):
+    """2026-12-05 review (M1): the restore merged ``models.details`` field
+    by field, so a backup's input and output landed beside the install's
+    cached price -- a price made of two. A backup entry with a price now
+    replaces the install's whole price; its other fields merge as before."""
+    from kazma_core.settings_restore import restore
+
+    store.set(OVERRIDES_KEY, {"deepseek-chat": {"input_per_1m": 0.28, "output_per_1m": 0.42,
+                                                "cached_input_per_1m": 0.028, "tools": True}}, category="models")
+    restore(_old_backup(**{RETIRED_PRICES_KEY: {"deepseek-chat": {"input": 5, "output": 6}}}), store)
+    assert store.get(OVERRIDES_KEY) == {"deepseek-chat": {"input_per_1m": 5.0, "output_per_1m": 6.0, "tools": True}}
+    assert price_for("deepseek", "https://api.deepseek.com/v1", "deepseek-chat", store=store) == Price(
+        5.0, 6.0, "owner", None)
+    # A backup of today's shape, the same.
+    store.set(OVERRIDES_KEY, {"m": {"input_per_1m": 1, "output_per_1m": 2, "cached_input_per_1m": 0.1}},
+              category="models")
+    restore(_old_backup(**{OVERRIDES_KEY: {"m": {"input_per_1m": 5, "output_per_1m": 6}}}), store)
+    assert store.get(OVERRIDES_KEY) == {"m": {"input_per_1m": 5.0, "output_per_1m": 6.0}}
+    # The control: a backup entry with no price leaves the install's price.
+    store.set(OVERRIDES_KEY, {"m": {"input_per_1m": 1, "output_per_1m": 2, "cached_input_per_1m": 0.1}},
+              category="models")
+    restore(_old_backup(**{OVERRIDES_KEY: {"m": {"tools": False}}}), store)
+    assert store.get(OVERRIDES_KEY) == {"m": {"input_per_1m": 1.0, "output_per_1m": 2.0,
+                                              "cached_input_per_1m": 0.1, "tools": False}}
+
+
+def test_merging_provider_rows_keeps_the_merged_rows_price(store):
+    """2026-12-05 review (L1): merging deepseek-2 (a price) into deepseek (a
+    context window only) copied an entry only when the kept row had none,
+    so the price was lost with the merged row. Field by field now; the kept
+    row's own values, and its own price, win."""
+    from types import SimpleNamespace
+
+    from kazma_core.provider_setup import _copy_settings
+
+    registry = SimpleNamespace(config_store=store)
+    store.set(OVERRIDES_KEY, {"deepseek:deepseek-chat": {"context_window": 64000},
+                              "deepseek-2:deepseek-chat": {"input_per_1m": 0.28, "output_per_1m": 0.42,
+                                                           "context_window": 32000},
+                              "deepseek:deepseek-reasoner": {"input_per_1m": 1, "output_per_1m": 2},
+                              "deepseek-2:deepseek-reasoner": {"input_per_1m": 9, "output_per_1m": 9,
+                                                               "cached_input_per_1m": 0.9}}, category="models")
+    _copy_settings(registry, ["deepseek-2"], "deepseek", drop=True)
+    assert store.get(OVERRIDES_KEY) == {
+        "deepseek:deepseek-chat": {"context_window": 64000, "input_per_1m": 0.28, "output_per_1m": 0.42},
+        "deepseek:deepseek-reasoner": {"input_per_1m": 1, "output_per_1m": 2},
+    }
+
+
+def test_an_unreadable_old_row_does_not_stop_the_start(store, caplog):
+    """2026-12-05 review (L4): a double-encoded ``models.prices`` that starts
+    like a mapping and is not one raised out of ``reconcile_from_yaml`` and
+    stopped the start. It stays, said in a WARNING."""
+    store.set(RETIRED_PRICES_KEY, "{not a mapping", category="models")
+    with caplog.at_level(logging.WARNING, logger="kazma_core.config_store"):
+        store.reconcile_from_yaml()
+    assert store.get(RETIRED_PRICES_KEY) == "{not a mapping"
+    assert any("not readable" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+
+def test_a_fold_past_the_cap_keeps_every_price_and_says_so(store, caplog):
+    from kazma_core.settings_validation import MAX_OWNER_PRICES
+
+    store.set(OVERRIDES_KEY, {f"d-{i}": {"tools": True} for i in range(MAX_OWNER_PRICES)}, category="models")
+    store.set(RETIRED_PRICES_KEY, {"extra": {"input": 1, "output": 2}}, category="models")
+    with caplog.at_level(logging.WARNING, logger="kazma_core.config_store"):
+        assert store.fold_retired_model_prices() == ["extra"]
+    assert len(store.get(OVERRIDES_KEY)) == MAX_OWNER_PRICES + 1
+    assert any("more than the" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)

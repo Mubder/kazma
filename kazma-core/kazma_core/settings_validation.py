@@ -125,7 +125,16 @@ MAX_OWNER_PRICES = 500
 
 
 def _model_details(value: Any) -> dict[str, dict[str, Any]]:
-    """``models.details``: the owner's details for a model
+    """``models.details``, whole: at most :data:`MAX_OWNER_PRICES` models,
+    each entry valid (:func:`model_details_entries`)."""
+    entries = model_details_entries(value)
+    if len(entries) > MAX_OWNER_PRICES:
+        raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
+    return entries
+
+
+def model_details_entries(value: Any) -> dict[str, dict[str, Any]]:
+    """``models.details``' entries, each checked: the owner's details for a model
     (kazma_core.model_details, providers stage 3): a context window and an
     output limit in tokens (1,024 to 100 million), whether it sees images,
     whether it uses tools, and its price per million tokens -- input and
@@ -145,7 +154,7 @@ def _model_details(value: Any) -> dict[str, dict[str, Any]]:
             raise SettingRejected("Model details must be a list of models and what is known about each.") from exc
     if not isinstance(value, dict):
         raise SettingRejected("Model details must be a list of models and what is known about each.")
-    if len(value) > MAX_OWNER_PRICES:
+    if len(value) > 4 * MAX_OWNER_PRICES:
         raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
     parsed = parse_overrides(value)
     out: dict[str, dict[str, Any]] = {}

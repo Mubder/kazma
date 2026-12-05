@@ -43,7 +43,9 @@ __all__ = [
     "PRICE_FIELDS",
     "RETIRED_PRICES_KEY",
     "ModelDetails",
+    "apply_row_changes",
     "details_for",
+    "merge_entry",
     "fold_retired_prices",
     "from_listing",
     "owner_details",
@@ -303,13 +305,79 @@ def owner_details(provider: str, model: str, *, store: Any = None,
     out: dict[str, Any] = {}
     for key in (f"{prov}:{name}" if prov else "", name):
         entry = overrides.get(key) if key else None
-        if not entry:
+        if entry:
+            out = merge_entry(out, entry)
+    return out
+
+
+def merge_entry(kept: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    """*kept* with the gaps filled from *other*: each field *kept* lacks, and
+    *other*'s price only when *kept* has none -- a price is one fact, never
+    one entry's input beside another's cached price."""
+    out = dict(kept)
+    for f, value in other.items():
+        if f not in PRICE_FIELDS:
+            out.setdefault(f, value)
+    if PRICE_FIELDS[0] not in out and PRICE_FIELDS[0] in other:
+        out.update({f: other[f] for f in PRICE_FIELDS if f in other})
+    return out
+
+
+def apply_row_changes(stored: Any, changes: list[dict[str, Any]],
+                      rows: list[tuple[str, str]]) -> dict[str, Any]:
+    """*stored* (``models.details``) with the Model details rows' *changes*
+    applied: each ``{"provider", "model", "values": {field: value, or None
+    to clear}}`` names only the fields the owner changed in that row. Pure:
+    the Settings route runs it inside ``atomic_update``, so a field nobody
+    changed is read as stored now (another tab, a restore since the page
+    loaded), never written back from the page.
+
+    What a row shows is what its save changes (2026-12-05 review): a row
+    shows its ``provider:model`` entry with the gaps filled from the bare
+    model name's (:func:`owner_details`), so a save writes the row's whole
+    result under ``provider:model`` and takes the fields the row inherited
+    off the bare entry -- after copying them into each other row of *rows*
+    (``(provider, model)``, every model a person can choose) that inherits
+    them too, so no other row changes. A price is one unit: changing any of
+    its fields replaces the whole price."""
+    out = {str(k).strip().lower(): dict(v) for k, v in parse_overrides(stored).items()}
+    for change in changes:
+        prov = str(change.get("provider") or "").strip().lower()
+        name = str(change.get("model") or "").strip().lower()
+        values = change.get("values") if isinstance(change.get("values"), dict) else {}
+        if not prov or not name:
             continue
-        for f, value in entry.items():
-            if f not in PRICE_FIELDS:
-                out.setdefault(f, value)
-        if PRICE_FIELDS[0] not in out and PRICE_FIELDS[0] in entry:
-            out.update({f: entry[f] for f in PRICE_FIELDS if f in entry})
+        ref = f"{prov}:{name}"
+        own = dict(out.get(ref) or {})
+        shared = dict(out.get(name) or {}) if name != ref else {}
+        current = merge_entry(own, shared)
+        result = {f: v for f, v in current.items() if f not in PRICE_FIELDS or not
+                  any(p in values for p in PRICE_FIELDS)}
+        for f, value in values.items():
+            if value is None or value == "":
+                result.pop(f, None)
+            else:
+                result[f] = value
+        inherited = {f for f in current if f not in own}
+        if inherited and shared:
+            for other_prov, other_model in rows:
+                op = str(other_prov or "").strip().lower()
+                if op == prov or str(other_model or "").strip().lower() != name:
+                    continue
+                other_ref = f"{op}:{name}"
+                taken = merge_entry(dict(out.get(other_ref) or {}),
+                                    {f: v for f, v in shared.items() if f in inherited})
+                if taken:
+                    out[other_ref] = taken
+            left = {f: v for f, v in shared.items() if f not in inherited}
+            if left:
+                out[name] = left
+            else:
+                out.pop(name, None)
+        if result:
+            out[ref] = result
+        else:
+            out.pop(ref, None)
     return out
 
 

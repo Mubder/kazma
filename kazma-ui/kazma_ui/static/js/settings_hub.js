@@ -651,7 +651,6 @@
                 // What was saved, to tell an unsaved change from it.
                 return { ...m, _editing: false, override: override, _saved: JSON.stringify(override) };
             });
-            this.modelDetailsStored = (data.overrides && typeof data.overrides === 'object') ? data.overrides : {};
             this.modelDetailsCatalogAsOf = String(data.catalog_as_of || '');
             this.modelDetailsPriceMax = Number(data.price_max) || 1000;
             this.defaultModelRef = String(data.default || '');
@@ -889,54 +888,59 @@
                 { input: p.input, output: p.output }) + (from ? ' (' + from + ')' : '');
         },
 
-        /** The entry a row's values are saved under, or null when they are
-         *  not a whole entry: a price needs input and output together, each
-         *  from 0 to the most a price may be (the old Model prices card's
-         *  check; the server checks again). */
-        modelDetailEntry(m) {
+        /** A row's changed fields, typed: ``{field: value, or null to clear
+         *  it}``, or null when its price is not a whole one -- input and
+         *  output together, each from 0 to the most a price may be (the old
+         *  Model prices card's check; the server checks again). A price is
+         *  one unit: any of its fields changed sends all three. */
+        modelDetailChanges(m) {
             const o = m.override || {};
+            const was = JSON.parse(m._saved || '{}');
             const filled = (v) => String(v === undefined || v === null ? '' : v).trim() !== '';
-            const entry = {};
-            if (filled(o.context_window)) entry.context_window = Number(o.context_window);
-            if (filled(o.max_output)) entry.max_output = Number(o.max_output);
-            if (o.vision === 'true' || o.vision === 'false') entry.vision = o.vision === 'true';
-            if (o.tools === 'true' || o.tools === 'false') entry.tools = o.tools === 'true';
-            const prices = ['input_per_1m', 'output_per_1m', 'cached_input_per_1m'].filter(k => filled(o[k]));
-            if (!prices.length) return entry;
-            if (!filled(o.input_per_1m) || !filled(o.output_per_1m)) return null;
+            const prices = ['input_per_1m', 'output_per_1m', 'cached_input_per_1m'];
+            const values = {};
+            for (const k of this.modelDetailFields()) {
+                if (String(o[k] ?? '') === String(was[k] ?? '') || prices.includes(k)) continue;
+                if (!filled(o[k])) values[k] = null;
+                else if (k === 'vision' || k === 'tools') values[k] = o[k] === 'true';
+                else values[k] = Number(o[k]);
+            }
+            if (!prices.some(k => String(o[k] ?? '') !== String(was[k] ?? ''))) return values;
+            const given = prices.filter(k => filled(o[k]));
+            if (given.length && (!filled(o.input_per_1m) || !filled(o.output_per_1m))) return null;
             for (const k of prices) {
+                if (!filled(o[k])) { values[k] = null; continue; }
                 const n = Number(o[k]);
                 if (!Number.isFinite(n) || n < 0 || n > this.modelDetailsPriceMax) return null;
-                entry[k] = n;
+                values[k] = n;
             }
-            return entry;
+            return values;
         },
 
-        /** Save: every stored entry stays as it is, but the rows you
-         *  changed -- an entry no row shows (a model no provider serves
-         *  now) is kept, never dropped by a save. */
+        /** Save: only the rows you changed, and in each only the fields you
+         *  changed; the server merges them into what is stored now
+         *  (PUT /api/settings/model-details), so another tab's save or a
+         *  restore since this page loaded is never undone by it. */
         async saveModelDetails() {
-            const value = {};
-            for (const [k, v] of Object.entries(this.modelDetailsStored || {})) value[k] = v;
+            const changes = [];
             for (const m of this.modelDetails) {
                 if (JSON.stringify(m.override) === m._saved) continue;
-                const entry = this.modelDetailEntry(m);
-                if (entry === null) {
+                const values = this.modelDetailChanges(m);
+                if (values === null) {
                     m._editing = true;
                     showToast(_k('settings.model_details_price_incomplete',
                         'A price needs an input and an output price, each in US dollars per million tokens, from 0 up to {max}.',
                         { max: this.modelDetailsPriceMax }) + ' (' + m.model + ')', 'error');
                     return;
                 }
-                const key = String(m.override_key || m.ref).toLowerCase();
-                if (Object.keys(entry).length) value[key] = entry;
-                else delete value[key];
+                if (Object.keys(values).length) changes.push({ provider: m.provider, model: m.model, values: values });
             }
+            if (!changes.length) return;
             this.modelDetailsSaving = true;
             try {
-                await window.kazmaSave('/api/settings/single', {
+                await window.kazmaSave('/api/settings/model-details', {
                     method: 'PUT',
-                    body: { key: 'models.details', value: value, category: 'models' },
+                    body: { changes: changes },
                 });
                 showToast(_k('settings.model_details_saved', 'Model details saved'), 'success');
                 await this.loadModelDetails();

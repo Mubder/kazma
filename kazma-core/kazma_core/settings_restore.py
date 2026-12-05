@@ -792,7 +792,7 @@ class _Planner:
             plan.kept_retired.append(key)
             return
         kept_before = len(plan.kept_keys)
-        merged = self._merge(key, value, current)
+        merged = self._merge(key, value, _price_whole(base, value, current))
         if merged is _MISSING:
             return
         try:
@@ -847,6 +847,29 @@ def _plan_restore(
             continue
         planner.decide(key, value)
     return planner.plan
+
+
+def _price_whole(base: str, backup: Any, current: Any) -> Any:
+    """*current* (``models.details`` held now) without the price of each
+    model whose entry in *backup* has one: a price is one fact (input,
+    output, cached input), and the field-by-field merge of mappings put a
+    backup's input and output beside the install's cached price (2026-12-05
+    review). Any other setting: *current* as it is."""
+    from kazma_core.model_details import OVERRIDES_KEY, PRICE_FIELDS
+
+    if base != OVERRIDES_KEY or current is _MISSING:
+        return current
+    inner, _ = _decode(backup)
+    now, as_text = _decode(current)
+    if not isinstance(inner, dict) or not isinstance(now, dict):
+        return current
+    out = dict(now)
+    for name, entry in inner.items():
+        held = out.get(name)
+        if isinstance(entry, dict) and isinstance(held, dict) and any(
+                entry.get(f) not in (None, "") for f in PRICE_FIELDS):
+            out[name] = {f: v for f, v in held.items() if f not in PRICE_FIELDS}
+    return json.dumps(out, ensure_ascii=False) if as_text else out
 
 
 def _fold_retired_prices(source: dict[str, Any], plan: RestorePlan) -> Iterator[tuple[str, Any]]:

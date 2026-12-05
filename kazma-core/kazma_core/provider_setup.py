@@ -474,28 +474,35 @@ def tidy_report(registry: Any) -> dict[str, Any]:
 
 def _copy_settings(registry: Any, names: list[str], keep: str, *, drop: bool) -> None:
     """The owner's prices and details kept under a merged row's name, put
-    under the kept row's too (its own entry wins); *drop*: and taken from the
+    under the kept row's too (its own values win, field by field; a price is
+    taken whole when it has none); *drop*: and taken from the
     old name. Copied before the rows are written and dropped after, each any
     number of times: a tidy cut between the two leaves every price in force."""
-    from kazma_core.model_details import OVERRIDES_KEY
+    from kazma_core.model_details import OVERRIDES_KEY, merge_entry
 
     prefixes = [n.lower() + ":" for n in names]
-    for key in (OVERRIDES_KEY,):
-        stored = registry.config_store.get(key)
-        if not isinstance(stored, dict) or not any(str(k).lower().startswith(tuple(prefixes)) for k in stored):
-            continue
+    stored = registry.config_store.get(OVERRIDES_KEY)
+    if not isinstance(stored, dict) or not any(str(k).lower().startswith(tuple(prefixes)) for k in stored):
+        return
 
-        def move(current: Any) -> dict[str, Any]:
-            held = dict(current) if isinstance(current, dict) else {}
-            for ref in list(held):
-                for prefix in prefixes:
-                    if str(ref).lower().startswith(prefix):
-                        held.setdefault(f"{keep.lower()}:{str(ref)[len(prefix):]}", held[ref])
-                        if drop:
-                            held.pop(ref, None)
-            return held
+    def move(current: Any) -> dict[str, Any]:
+        # Field by field, the kept row's own values first and a price taken
+        # whole only when the kept row has none (merge_entry): an entry was
+        # copied only when the kept row had none at all, so a merged row's
+        # price beside the kept row's context window was lost (2026-12-05
+        # review).
+        held = dict(current) if isinstance(current, dict) else {}
+        for ref in list(held):
+            for prefix in prefixes:
+                if str(ref).lower().startswith(prefix) and isinstance(held.get(ref), dict):
+                    target = f"{keep.lower()}:{str(ref)[len(prefix):]}"
+                    kept = held.get(target) if isinstance(held.get(target), dict) else {}
+                    held[target] = merge_entry(kept, held[ref])
+                    if drop:
+                        held.pop(ref, None)
+        return held
 
-        registry.config_store.atomic_update(key, move, category="models")
+    registry.config_store.atomic_update(OVERRIDES_KEY, move, category="models")
 
 
 def tidy(registry: Any, *, merge: list[str] | None = None, remove: list[str] | None = None) -> dict[str, Any]:

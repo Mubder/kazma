@@ -24,7 +24,12 @@ provider list as data with per-type forms, per-model details with
      price Model details already holds another price for, or an entry that
      is not a price, is said in a WARNING), a restore of an older backup folds
      it into the backup's `models.details` (`settings_restore._fold_retired_prices`),
-     and a write to it is refused. Gate: `tests/test_model_details_prices.py`;
+     and a write to it is refused. A price stays whole everywhere it is
+     merged: a restore (`_price_whole`), a provider merge
+     (`provider_setup._copy_settings`, `merge_entry`), a row save. Gates:
+     `tests/test_model_details_prices.py`, and
+     `tests/test_retired_prices_key_gate.py` (only the fold, the restore and
+     the check name `models.prices`);
   2. free for a server on this network (`url_is_local`);
   3. the Anthropic and Bedrock tables, matched by `table_price`: a dated id
      or variant only, never a newer version (`claude-opus-4-5` is not

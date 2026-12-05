@@ -40,6 +40,22 @@ so the price has to be right and visible.
   `models.details` now rebuilds the cached clients (it held the output limit
   already, and now the price). `/cost`, the chat's cost badge and the daily
   limit's log line point to Model details.
+- **Review round.** A save sends only the changed rows' changed fields to
+  `PUT /api/settings/model-details`, merged server-side inside one
+  `atomic_update` (`model_details.apply_row_changes`): a second tab or a
+  restore since the page loaded is no longer undone, and two rows sharing a
+  bare-name entry edited in one save no longer overwrite each other. What a
+  row shows is what its save changes: an inherited bare-name price moves
+  under `provider:model` (other rows keep their copy) and can be cleared. A
+  restore keeps a price whole (a backup's input and output no longer land
+  beside the install's cached price); merging provider rows merges their
+  details field by field, a price whole (a merged row's price was lost when
+  the kept row had only a context window). The page prices with the address
+  the client is built with. An unreadable old `models.prices` no longer stops
+  the start (kept, WARNING); a fold past 500 models keeps every price, and a
+  save still changes what is there (only adding a model past 500 is
+  refused). A gate holds `models.prices` to the fold, the restore and the
+  check (`tests/test_retired_prices_key_gate.py`).
 - Tests: `tests/test_model_details_prices.py` (a price saved in Model details
   prices the next call as the ledger records it and shows as yours;
   removing it falls back to the catalog or to unknown; the fold runs once and

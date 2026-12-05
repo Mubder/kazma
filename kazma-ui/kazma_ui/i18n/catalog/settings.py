@@ -8487,8 +8487,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A price needs an input and an output price, each in US dollars per million tokens, from 0 up to {max}.",
     },
     "settings.model_details_every_provider": {
-        "ar": "قيمك لهذا النموذج محفوظة باسمه وحده، فتسري عليه عند كل مزوّد يقدّمه.",
-        "en": "Your values for this model are kept under its name alone, so they apply at every provider that serves it.",
+        "ar": "بعض قيمك لهذا النموذج محفوظة باسمه وحده، فتسري عند كل مزوّد يقدّمه. حفظ هذا الصف يجعلها لهذا المزوّد وحده، ويُبقي لكل مزوّد آخر ما كان له.",
+        "en": "Some of your values for this model are kept under its name alone, so they apply at every provider that serves it. Saving this row makes them this provider's own; every other provider keeps what it had.",
     },
     "settings.speech_services": {
         "ar": "خدمات الكلام",
