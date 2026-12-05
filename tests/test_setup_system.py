@@ -58,7 +58,7 @@ class _Machine:
         # daily refresh's last run exited 0, a configuration in its place.
         self.signature_age_days: float | None = 0.2
         self.refresh_result = 0
-        self.clamav_layout = sd.host_programs.ClamavLayout(None, None, None, False)
+        self.package_config = True  # a Linux package's own configuration (no setup step writes it)
         self.house = _HouseFont()
         self.programs = {"tesseract", "fc-list"} if tesseract_langs is not None else {"fc-list"}
         if clam:
@@ -75,7 +75,12 @@ class _Machine:
                 "docker": lambda: "/usr/bin/docker" if self.docker else None,
                 "vcruntime": lambda: self.vcruntime,
                 "house_font": self.house,
-                "clamav": lambda: self.clamav_layout}
+                "clamav": self.layout}
+
+    def layout(self):
+        """ClamAV where this machine has it: the programs ``which`` finds."""
+        return sd.host_programs.ClamavLayout(None, None, None, not self.package_config,
+                                             self.which("clamscan"), self.which("freshclam"))
 
     def which(self, name):
         return f"/usr/bin/{name}" if name in self.programs else None

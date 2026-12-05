@@ -10,8 +10,13 @@ The gate reads the product's source (git-listed files): every program a
 ``host_programs.FINDERS`` names is looked up only in its finder. A Windows
 file name of a program ``host_programs`` finds (``clamscan.exe``,
 ``npx.cmd``...) is written nowhere else: a second copy of where it lives.
-Each check runs first on a planted violation -- the two modules as they were
-on main before the fix -- and must find it (§28).
+A ``which(<a name in a variable>)`` is a lookup the first two checks cannot
+read (the review of 5ed20a3bc: the bootstrapper's environment report asked
+``shutil.which(bin_name)`` for uv, node and npm, a second answer): each is
+declared in :data:`VARIABLE_LOOKUPS` with why, or goes through
+``host_programs.locate``, which routes a name to its finder.
+Each check runs first on a planted violation -- the modules as they were on
+main before the fix -- and must find it (§28).
 """
 
 from __future__ import annotations
@@ -70,6 +75,45 @@ _BEFORE = {
         "npx = shutil.which('npx')\n"
     ),
 }
+
+
+#: (module, function) -> why a ``which`` of a name in a variable is not a
+#: second rule for a program Kazma has a finder for.
+VARIABLE_LOOKUPS = {
+    ("kazma-core/kazma_core/documents/binaries.py", "find_soffice"):
+        "LibreOffice's own finder, trying its names in turn",
+    ("kazma-core/kazma_core/mcp/manager.py", "_connect_stdio"):
+        "an MCP server's configured command: any program; npx then goes through the finder",
+    ("kazma-core/kazma_core/mcp_client.py", "_connect_stdio"):
+        "an MCP server's configured command, on the child's own PATH",
+    ("kazma-core/kazma_core/security/process_budget.py", "_start_process"):
+        "the program a caller asked to start, on the child's own PATH",
+    ("kazma-core/kazma_core/safety/post_hitl.py", "system_path_dirs"):
+        "the folders a child's PATH holds for its allowlisted tools: where the PATH has them; async "
+        "callers reach it inline, so no finder's file checks here (the loop-stall gate)",
+    ("kazma-core/kazma_core/migration/pg_bridge.py", "_resolve_tool"):
+        "Postgres's client tools (pg_dump, psql), looked up in this module only",
+}
+
+
+def _variable_lookups(sources: dict[str, str]) -> list[tuple[str, str, int]]:
+    """``(module, function, line)`` of every ``which(<not a literal>)`` call."""
+    out = []
+    for rel, text in sources.items():
+        tree = ast.parse(text)
+        owner: dict[int, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for inner in ast.walk(node):
+                    owner.setdefault(id(inner), node.name)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if name == "which" and not isinstance(node.args[0], ast.Constant):
+                out.append((rel, owner.get(id(node), "<module>"), node.lineno))
+    return out
 
 
 def _product_files() -> list[str]:
@@ -136,6 +180,10 @@ def violations(sources: dict[str, str]) -> list[str]:
         elif finder is None and len(modules) > 1:
             out.append(f"{program}: looked up in {sorted(modules)}; one module finds it (add it to "
                        "host_programs.FINDERS and ask host_programs.find)")
+    for rel, function, line in _variable_lookups(sources):
+        if (rel, function) not in VARIABLE_LOOKUPS:
+            out.append(f"{rel}:{line} ({function}): which() of a name in a variable -- ask "
+                       "host_programs.locate(name), or declare it in VARIABLE_LOOKUPS with why")
     finder_module = host_programs.FINDERS["clamscan"]
     for file_name, modules in sorted(_file_names(sources).items()):
         if modules - {finder_module}:
@@ -180,3 +228,21 @@ def test_control_a_new_second_lookup_is_found():
     }
     assert [line.split(":")[0] for line in violations(planted)] == ["pdftoppm"]
     assert violations({"kazma-core/kazma_core/one.py": planted["kazma-core/kazma_core/one.py"]}) == []
+
+
+def test_control_a_lookup_by_a_name_in_a_variable_is_found():
+    """The bootstrapper's report as it was at 5ed20a3bc."""
+    planted = {"kazma-skills/kazma_skills/native/environment_bootstrapper/tools.py": (
+        "import shutil\n"
+        "async def check_environment():\n"
+        "    for bin_name in ['uv', 'node', 'npm']:\n"
+        "        found = shutil.which(bin_name)\n")}
+    found = violations(planted)
+    assert len(found) == 1 and "check_environment" in found[0], found
+
+
+def test_every_declared_variable_lookup_is_still_there():
+    """A declaration whose lookup is gone would let a new one hide behind it."""
+    sources = {rel: _read(rel) for rel in {rel for rel, _f in VARIABLE_LOOKUPS}}
+    present = {(rel, function) for rel, function, _line in _variable_lookups(sources)}
+    assert set(VARIABLE_LOOKUPS) <= present, set(VARIABLE_LOOKUPS) - present

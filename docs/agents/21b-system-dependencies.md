@@ -120,5 +120,15 @@ the Windows language --, launchd's `LastExitStatus`, the service's
 (`clamav:config`), downloads once and checks the database folder holds
 signatures (`clamav:refresh`: an exit code is not the proof), and runs a
 failing task once; writing into Program Files is `admin=True`. No clamd is
-set up, so no clamd.conf. Gates: `tests/test_malware_scanner_found_and_said.py`,
-`tests/test_setup_system.py`.
+set up, so no clamd.conf. **What runs elevated comes from Program Files
+only** (the review of 5ed20a3bc): the `/RL HIGHEST` task, the elevated
+freshclam and `--version`, the folder setup writes into
+(`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);
+`find` never answers a relative or current-folder PATH hit. The check
+scans a small clean file (`host_programs.clean_scan`, exit 0); a version
+line is not the proof. Homebrew's prefix is read from where the program was
+found, never through its link (`_brew_prefix`); launchd's `LastExitStatus` is
+a wait status (`system_deps._launchd_exit`). A program named in a variable goes through
+`host_programs.locate`; the gate flags any other `which(<variable>)` not in
+its `VARIABLE_LOOKUPS`. Gates: `tests/test_malware_scanner_found_and_said.py`,
+`tests/test_malware_scanner_review_fixes.py`, `tests/test_setup_system.py`.

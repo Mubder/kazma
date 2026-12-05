@@ -826,6 +826,7 @@ def _machine_program_folders_hidden(monkeypatch):
             return [folder for folder in machine(name, os_name) if Path(folder).is_relative_to(own)]
         return []
 
+    _folders.__wrapped__ = machine  # the rule itself, for a test of the folders it names
     monkeypatch.setattr(_host_programs, "_folders", _folders)
     # Nor asks this machine's scheduler about its signature refresh (the
     # maintenance sweep's check); a test of it stands in its own answer.

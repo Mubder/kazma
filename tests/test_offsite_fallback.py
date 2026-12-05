@@ -24,7 +24,7 @@ def cfg(monkeypatch):
     conf = {"enabled": True, "provider": "google_drive",
             "rclone_remote": "kazma-backup:kazma-backups"}
     monkeypatch.setattr(uni, "_offsite_config", lambda: dict(conf))
-    monkeypatch.setattr(uni.shutil, "which", lambda name: "/usr/bin/rclone")
+    monkeypatch.setattr(uni, "_rclone_exe", lambda: "rclone")
     monkeypatch.setattr(uni, "_zip_backup_dir", lambda dest: dest / "archive.zip")
     return conf
 
@@ -128,7 +128,7 @@ def test_no_rclone_remote_still_reports_the_primary_failure(tmp_path, cfg, monke
 def test_rclone_missing_from_path_still_reports_the_primary_failure(
         tmp_path, cfg, monkeypatch):
     _install_provider(monkeypatch, result={"ok": False, "error": "invalid_grant"})
-    monkeypatch.setattr(uni.shutil, "which", lambda name: None)
+    monkeypatch.setattr(uni, "_rclone_exe", lambda: None)  # rclone is not installed
 
     res = _sync(tmp_path)
     assert not res["ok"]

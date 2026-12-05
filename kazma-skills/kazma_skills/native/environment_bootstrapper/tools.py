@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shutil
 import sys
 from pathlib import Path
 from kazma_core.tools.file_write import _get_workspace
@@ -142,10 +141,15 @@ async def check_environment() -> str:
     os_name = os.name
     platform_system = sys.platform
 
+    from kazma_core.host_programs import locate
+
     binaries = ["git", "uv", "node", "npm", "python", "pytest", "ruff", "mypy", "gcc"]
     binary_paths = {}
     for bin_name in binaries:
-        binary_paths[bin_name] = shutil.which(bin_name) or "Not Found"
+        # Each as Kazma's finder for it finds it: the report and the tools
+        # that run the program give one answer (uv off the PATH, npm in
+        # Node's install folder).
+        binary_paths[bin_name] = await asyncio.to_thread(locate, bin_name) or "Not Found"
 
     cwd = await asyncio.to_thread(_get_workspace)
 

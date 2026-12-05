@@ -718,7 +718,12 @@ once when it begins -- the ops alert `documents.malware_scan_blocked`
 it ends (`documents.malware_scan_ready`); never once per upload. The
 maintenance sweep finds it with no upload tried. A daily signature refresh
 whose last run failed is `documents.malware_refresh_failing`, said the same
-way.
+way. A scanner that is found but whose scans fail (a database it cannot
+load, a scan past 120 s) is `documents.malware_scan_failing`, cleared by the
+next scan that passes; while a scan is required the sweep scans a small
+clean file every hour to find it, and `kazma setup system --check` does the
+same once. On Windows Kazma uses the ClamAV in `C:\Program Files\ClamAV`
+before one on the PATH, and setup runs and schedules only that one.
 
 ### Keep the signatures current
 

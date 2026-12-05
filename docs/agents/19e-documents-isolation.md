@@ -15,7 +15,9 @@ scanner with no database (`--version` names none) cannot scan and refuses a
 required intake as a missing one does. Intake refused, the daily refresh
 failing and old signatures are each said once when they begin (catalog
 alerts `documents.malware_scan_blocked` and its recovery
-`documents.malware_scan_ready`, `documents.malware_refresh_failing`,
+`documents.malware_scan_ready`, `documents.malware_scan_failing` (a found
+scanner whose scans fail; the sweep scans a clean file hourly),
+`documents.malware_refresh_failing`,
 `documents.malware_signatures`) and are open problems with their fix
 (`malware.open_problems`), never once per upload (5 Dec 2026: 16 days of
 refused uploads, nobody told). Gate: `tests/test_malware_scanner_found_and_said.py`.

@@ -458,7 +458,8 @@ def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=Non
         except (OSError, ValueError) as exc:
             return False, str(exc)
     if step.action in ("clamav:config", "clamav:refresh"):
-        layout = clamav() if clamav is not None else host_programs.clamav_layout(which=which)
+        # Written and run as an administrator: the Program Files install only.
+        layout = clamav() if clamav is not None else host_programs.clamav_layout(which=which, elevated=True)
         if step.action == "clamav:config":
             return write_freshclam_conf(layout)
         return refresh_signatures_now(layout, run=run, which=which)
@@ -526,8 +527,12 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
         return 1 if problems else 0
     steps = install_plan(platform, states)
     if not steps:
-        _say("Nothing to install." if not problems else
-             "Kazma knows no package manager here (winget, Homebrew, apt, dnf): install the missing ones by hand.")
+        if not problems:
+            _say("Nothing to install.")
+        elif platform.manager is None:
+            _say("Kazma knows no package manager here (winget, Homebrew, apt, dnf): install the missing ones by hand.")
+        else:
+            _say("Nothing setup can install fixes what is left: each line above says what is wrong.")
         record_system(states)
         return 0 if not problems else 2
     _say("The plan:")

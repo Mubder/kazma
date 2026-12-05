@@ -403,7 +403,7 @@ class Box:
 
         home = self.clamav_home
         return ClamavLayout(home / "freshclam.conf", home / "conf_examples" / "freshclam.conf.sample",
-                            home / "database", True)
+                            home / "database", True, self.which("clamscan"), self.which("freshclam"))
 
     def engine_check(self):
         from kazma_core.container_engine_setup import EngineCheck

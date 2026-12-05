@@ -42,8 +42,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = ["CLAMAV_PROGRAMS", "FINDERS", "FRESHCLAM_OK_CODES", "SIGNATURE_MAX_AGE_DAYS", "ClamavLayout",
-           "clamav_layout", "expected_path", "find", "find_clamav", "freshclam_config_problem", "freshclam_config_text",
-           "parse_clam_version", "this_os"]
+           "clamav_layout", "expected_path", "find", "find_clamav", "freshclam_config_problem",
+           "freshclam_config_text", "clean_scan", "locate", "parse_clam_version", "scan_argv", "this_os"]
 
 Which = Callable[[str], str | None]
 
@@ -98,9 +98,12 @@ def _folders(name: str, os_name: str) -> list[Path]:
             # Node updates can leave the PATH naming a removed folder
             # (2026-09-03: npx vanished machine-wide mid-update); nvm-windows
             # links the active version at NVM_SYMLINK.
+            # nvm-windows' link only where NVM_SYMLINK names it: a folder at a
+            # drive's root (C:\nvm4w) is one any local account can create.
             appdata = os.environ.get("APPDATA") or ""
+            nvm = os.environ.get("NVM_SYMLINK") or ""
             return [*(root / "nodejs" for root in _program_files()),
-                    Path(os.environ.get("NVM_SYMLINK") or r"C:\nvm4w\nodejs"),
+                    *([Path(nvm)] if nvm else []),
                     *([Path(appdata) / "npm"] if appdata else [])]
         return []
     if name in (*CLAMAV_PROGRAMS, "tesseract", "npx", "npm", "node", "rclone"):
@@ -125,13 +128,60 @@ def expected_path(name: str, os_name: str | None = None) -> str:
     return str(folders[0] / _file_names(name, os_name)[0]) if folders else name
 
 
+def _usable_hit(found: str | None) -> bool:
+    """A PATH answer Kazma may run: an absolute path, not in the current
+    folder. ``shutil.which`` on Windows looks in the current folder first
+    (unless ``NoDefaultCurrentDirectoryInExePath`` is set) and can answer
+    ``.\\freshclam.EXE``: a program whoever wrote that folder chose."""
+    if not found:
+        return False
+    path = Path(found)
+    if not path.root:  # ".\freshclam.EXE", "freshclam": relative to wherever this runs
+        return False
+    try:
+        return path.parent.resolve() != Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _path_search(name: str, os_name: str) -> str | None:
+    """*name* in the PATH's own folders, never the current one (what
+    ``shutil.which`` answers once a current-folder hit is set aside)."""
+    try:
+        here = Path.cwd().resolve()
+    except OSError:
+        here = None
+    exts = [""] if os_name != "windows" else [e for e in (os.environ.get("PATHEXT") or ".EXE;.CMD;.BAT").split(";")
+                                              if e]
+    for entry in (os.environ.get("PATH") or "").split(os.pathsep):
+        if not entry or entry == os.curdir or not Path(entry).is_absolute():
+            continue
+        try:
+            if here is not None and Path(entry).resolve() == here:
+                continue
+        except OSError:
+            continue
+        for ext in exts:
+            candidate = Path(entry) / (name if name.lower().endswith(ext.lower()) else name + ext)
+            try:
+                if candidate.is_file() and (os_name == "windows" or os.access(candidate, os.X_OK)):
+                    return str(candidate)
+            except OSError:
+                continue
+    return None
+
+
 def find(name: str, *, which: Which | None = None, os_name: str | None = None) -> str | None:
     """*name* on the PATH (*which*, ``shutil.which`` by default), else in the
-    folder its installer puts it in on this OS; None when it is in neither."""
+    folder its installer puts it in on this OS; None when it is in neither.
+    Only an absolute path outside the current folder is an answer
+    (:func:`_usable_hit`)."""
+    os_name = os_name or this_os()
     found = (which or shutil.which)(name)
+    if found and not _usable_hit(found):
+        found = _path_search(name, os_name) if which is None else None
     if found:
         return found
-    os_name = os_name or this_os()
     for folder in _folders(name, os_name):
         for file_name in _file_names(name, os_name):
             candidate = folder / file_name
@@ -143,15 +193,64 @@ def find(name: str, *, which: Which | None = None, os_name: str | None = None) -
     return None
 
 
-def find_clamav(program: str, *, which: Which | None = None, os_name: str | None = None) -> str | None:
-    """``clamscan``, ``clamdscan`` or ``freshclam``: :func:`find`, then beside
-    the other ClamAV programs found (ClamAV installs them together)."""
+def locate(name: str) -> str | None:
+    """*name* by its declared finder (:data:`FINDERS`): Docker's, uv's,
+    LibreOffice's, ClamAV's, else :func:`find`. For code handed a program's
+    name at run time (a document engine's manifest, a report of the
+    environment): a name in a variable must give the same answer as the
+    code that runs that program (the review of 5ed20a3bc)."""
+    finder = FINDERS.get(name)
+    if finder == FINDERS["docker"]:
+        from kazma_core.docker_cli import find_docker_cli
+
+        return find_docker_cli()
+    if finder == FINDERS["uv"]:
+        from kazma_core.uv_cli import find_uv
+
+        return find_uv()
+    if finder == FINDERS["soffice"]:
+        from kazma_core.documents.binaries import find_soffice
+
+        return find_soffice()
+    if name in CLAMAV_PROGRAMS:
+        return find_clamav(name)
+    return find(name)
+
+
+def _installed_clamav(program: str) -> str | None:
+    """*program* in ClamAV's Windows install folders (Program Files, only an
+    administrator may write there), else None."""
+    for folder in _folders(program, "windows"):
+        candidate = folder / _file_names(program, "windows")[0]
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
+def find_clamav(program: str, *, which: Which | None = None, os_name: str | None = None,
+                elevated: bool = False) -> str | None:
+    """``clamscan``, ``clamdscan`` or ``freshclam``.
+
+    On Windows the install folders come first (Program Files: only an
+    administrator writes there), then the PATH. *elevated*: the program runs
+    with an administrator's rights or goes into the daily task setup makes
+    (``/RL HIGHEST``) -- then ONLY the install folders: a ``freshclam.exe``
+    in a folder of the PATH this account can write must never become what
+    an elevated task runs (the review of 5ed20a3bc). Elsewhere
+    :func:`find`, then beside the other ClamAV programs found."""
     if program not in CLAMAV_PROGRAMS:
         raise ValueError(f"not a ClamAV program: {program}")
+    os_name = os_name or this_os()
+    if os_name == "windows":
+        installed = _installed_clamav(program)
+        if installed or elevated:
+            return installed
     found = find(program, which=which, os_name=os_name)
     if found:
         return found
-    os_name = os_name or this_os()
     for other in CLAMAV_PROGRAMS:
         if other == program:
             continue
@@ -168,12 +267,16 @@ class ClamavLayout:
     """Where ClamAV keeps what it needs: ``config`` (freshclam.conf), the
     ``sample`` setup makes it from, and the signature ``database`` folder.
     ``writes_config``: whether setup makes the configuration here (Windows
-    and Homebrew ship only the samples; a Linux package ships its own)."""
+    and Homebrew ship only the samples; a Linux package ships its own).
+    ``scanner`` and ``freshclam``: the programs setup runs (None: not
+    installed where setup looks)."""
 
     config: Path | None
     sample: Path | None
     database: Path | None
     writes_config: bool
+    scanner: str | None = None
+    freshclam: str | None = None
 
     def signature_files(self) -> list[Path]:
         """The signature files in the database folder (``*.cvd``, ``*.cld``)."""
@@ -200,35 +303,64 @@ def _configured_database(config: Path | None) -> Path | None:
     return None
 
 
-def clamav_layout(*, which: Which | None = None, os_name: str | None = None) -> ClamavLayout:
-    """ClamAV's configuration, sample and database on this machine.
+def _brew_prefix(program: str | None) -> Path:
+    """The Homebrew prefix a ClamAV program belongs to, read from where it
+    was FOUND, never where its link leads: ``/opt/homebrew/bin/freshclam``
+    is a link into ``Cellar/clamav/<version>/bin``, and the old resolved
+    path put the configuration in the Cellar (the review of 5ed20a3bc: on
+    every Mac the check said the configuration was missing). A path inside
+    the Cellar is read up to it. With no program: the first prefix there is
+    (Apple silicon's ``/opt/homebrew``, Intel's ``/usr/local``)."""
+    if program:
+        path = Path(program)
+        parts = path.parts
+        if "Cellar" in parts:
+            return Path(*parts[:parts.index("Cellar")])
+        return path.parent.parent
+    for folder in _BREW_BINS:
+        if Path(folder).is_dir():
+            return Path(folder).parent
+    return Path(_BREW_BINS[0]).parent
+
+
+def clamav_layout(*, which: Which | None = None, os_name: str | None = None,
+                  elevated: bool = False) -> ClamavLayout:
+    """ClamAV's configuration, sample, database and programs on this machine.
 
     Windows (1.x): all in the install folder -- ``freshclam.conf``,
-    ``conf_examples\\freshclam.conf.sample``, ``database``. Homebrew:
-    ``<prefix>/etc/clamav/freshclam.conf(.sample)``, ``<prefix>/var/lib/clamav``.
-    Linux packages: ``/etc/clamav/freshclam.conf`` (the package's own) and
+    ``conf_examples\\freshclam.conf.sample``, ``database``; *elevated*
+    (setup writes or runs there): the Program Files install only.
+    Homebrew: ``<prefix>/etc/clamav/freshclam.conf(.sample)``,
+    ``<prefix>/var/lib/clamav`` (:func:`_brew_prefix`). Linux packages:
+    ``/etc/clamav/freshclam.conf`` (the package's own) and
     ``/var/lib/clamav``. A freshclam.conf that names a ``DatabaseDirectory``
     is believed."""
     os_name = os_name or this_os()
-    program = find_clamav("freshclam", which=which, os_name=os_name) or find_clamav(
-        "clamscan", which=which, os_name=os_name)
+
+    def program(name: str) -> str | None:
+        return find_clamav(name, which=which, os_name=os_name, elevated=elevated)
+
+    scanner = program("clamscan") or program("clamdscan")
+    freshclam = program("freshclam")
+    anchor = freshclam or scanner
     if os_name == "windows":
-        home = Path(program).parent if program else None
+        home = Path(anchor).parent if anchor else None
         if home is None:
             return ClamavLayout(None, None, None, True)
         config = home / "freshclam.conf"
         database = _configured_database(config if config.is_file() else None) or home / "database"
-        return ClamavLayout(config, home / "conf_examples" / "freshclam.conf.sample", database, True)
+        return ClamavLayout(config, home / "conf_examples" / "freshclam.conf.sample", database, True,
+                            scanner, freshclam)
     if os_name == "macos":
-        prefix = Path(program).resolve().parent.parent if program else Path(_BREW_BINS[0]).parent
+        prefix = _brew_prefix(anchor)
         config = prefix / "etc" / "clamav" / "freshclam.conf"
         database = _configured_database(config if config.is_file() else None) or prefix / "var" / "lib" / "clamav"
-        return ClamavLayout(config, config.with_name("freshclam.conf.sample"), database, True)
+        return ClamavLayout(config, config.with_name("freshclam.conf.sample"), database, True, scanner, freshclam)
     config = Path("/etc/clamav/freshclam.conf")  # Debian's; Fedora's is /etc/freshclam.conf
     if not config.is_file() and Path("/etc/freshclam.conf").is_file():
         config = Path("/etc/freshclam.conf")
-    database =_configured_database(config if config.is_file() else None) or Path("/var/lib/clamav")
-    return ClamavLayout(config, None, database, False)
+    database = _configured_database(config if config.is_file() else None) or Path("/var/lib/clamav")
+    return ClamavLayout(config, None, database, False, scanner, freshclam)
 
 
 # -- what ClamAV says about its signatures ---------------------------------------------
@@ -308,3 +440,54 @@ def freshclam_config_text(sample_text: str) -> str:
     line (the line that marks an unedited sample, which freshclam refuses)."""
     kept = [line for line in sample_text.splitlines() if line.strip() != "Example"]
     return "\n".join(kept) + "\n"
+
+
+# -- a scan that proves the scanner scans ------------------------------------------------
+
+#: What a clean-scan check scans: plain text no signature matches.
+CLEAN_SAMPLE = b"Kazma's malware scanner check: a plain text file with nothing in it.\n"
+#: How long one scan may take (the scanner loads its whole database first:
+#: 6.5-7 s on the live install).
+SCAN_TIMEOUT_S = 120.0
+
+
+def scan_argv(binary: str, path: str) -> list[str]:
+    """How Kazma runs a ClamAV scan of *path*: exit 0 clean, 1 infected,
+    anything else an error. ``clamdscan`` passes the open file to its
+    daemon."""
+    if Path(binary).stem.lower() == "clamdscan":
+        return [binary, "--fdpass", "--no-summary", "--stdout", path]
+    return [binary, "--no-summary", "--stdout", path]
+
+
+def clean_scan(binary: str, run: Callable[..., Any]) -> tuple[bool, str]:
+    """Scan a small clean file with *binary* (through *run*, ``subprocess.run``'s
+    shape) and expect exit 0: ``--version`` and a database folder holding
+    files do not prove a scan works (a scanner Windows does not let start, a
+    database it cannot load, a scan past its time). ``(ok, what happened)``."""
+    import subprocess
+    import tempfile
+
+    fd, name = tempfile.mkstemp(prefix="kazma-clean-scan-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(CLEAN_SAMPLE)
+        try:
+            done = run(scan_argv(binary, name), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=SCAN_TIMEOUT_S, check=False, encoding="utf-8", errors="replace")
+        except subprocess.TimeoutExpired:
+            return False, f"a scan of a small clean file took longer than {SCAN_TIMEOUT_S:.0f} s"
+        except OSError as exc:
+            return False, f"{Path(binary).name} could not start ({type(exc).__name__}: {exc})"
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+    if done.returncode == 0:
+        return True, "a scan of a small clean file passed"
+    said = [line.strip() for line in ((done.stdout or "") + (done.stderr or "")).splitlines() if line.strip()]
+    if done.returncode == 1:
+        return False, "it named a threat in a small clean file" + (f": {said[-1][:200]}" if said else "")
+    return False, f"a scan of a small clean file failed (exit {done.returncode})" + (
+        f": {said[-1][:200]}" if said else "")

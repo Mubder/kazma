@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## The review of the ClamAV fix: Homebrew's prefix, scans that fail said, elevated programs from Program Files only (2026-12-05)
+
+The fresh review of 5ed20a3bc found no High; each Medium and Low is fixed
+with a test that fails on 5ed20a3bc (`tests/test_malware_scanner_review_fixes.py`):
+
+- **Homebrew (M1).** `/opt/homebrew/bin/freshclam` is a link into the
+  Cellar; the layout resolved it and looked for the configuration in the
+  Cellar, so every Mac's check said it was missing, `clamav:config` failed
+  and Kazma's own refresh refused to run. `host_programs._brew_prefix` reads
+  the prefix from where the program was found (a Cellar path up to the
+  Cellar). Verified with simulated prefixes (a Cellar path, a symlinked
+  keg); there is no Mac here.
+- **A scanner whose scans fail (M2, L7).** A found scanner with a database
+  whose scans fail (a database it cannot load, a scan past 120 s) refused
+  each upload unsaid. A required scan that fails is now
+  `documents.malware_scan_failing` (error), said once and an open problem,
+  cleared by the next scan that passes (`documents.malware_scan_ready`).
+  `kazma setup system --check` and the maintenance sweep (hourly, while a
+  scan is required) scan a small clean file and expect exit 0
+  (`host_programs.clean_scan`); a version line or a folder of files is not
+  the proof. A scanner the OS will not start (`--version` raising: Windows'
+  application control, a missing DLL) refuses a required intake like a
+  missing one ("could not start"); one that did not answer in time is not
+  known either way, and is never reported "accepted again". No EICAR test:
+  Windows Defender would raise a visible threat alert on every check.
+- **Elevated programs (M3).** The `/RL HIGHEST` KazmaFreshclam task, the
+  elevated freshclam run, the elevated `--version` and the folder setup
+  writes `freshclam.conf` into come from the Program Files install only
+  (`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);
+  a ClamAV found only elsewhere is reported, and setup installs the Program
+  Files one. On Windows the install folders come before the PATH for the
+  scanner too. `host_programs.find` drops a PATH answer that is relative or
+  in the current folder (Windows' `shutil.which` looks there first) and
+  searches the PATH's own folders instead.
+- **Low.** rclone runs as found, not as a bare name (L1); a lookup of a name
+  in a variable goes through `host_programs.locate` (the environment
+  report, the document engines' version probes, post-HITL's tool folders),
+  and the gate flags any other `which(<variable>)` not declared in
+  `VARIABLE_LOOKUPS` (L2); the refusal has no cooldown, so it is said at
+  every change (L3); turning scanning off says so, not "the scan runs", and
+  the recovery's titles are "Uploads are accepted again" in both languages
+  (L4); launchd's `LastExitStatus` is decoded as the wait status it is (256
+  is freshclam's exit 1, "already current") (L5); nvm-windows' folder is
+  trusted only where `NVM_SYMLINK` names it (L6). Also: `clamdscan.exe` on
+  Windows now gets `--fdpass` (`host_programs.scan_argv`; the old check
+  compared the name with its extension).
+
 ## Uploads were refused for 16 days and nobody was told: one finder per program, a check that proves ClamAV scans, and the refusal said (2026-12-05)
 
 On the live install every document upload answered "Uploads are paused: a

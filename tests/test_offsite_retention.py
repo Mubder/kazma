@@ -299,7 +299,7 @@ class _Rclone:
 def _rclone(monkeypatch, run, remote="r2:kazma-backups", keep=2):
     monkeypatch.setattr(uni, "_offsite_config", lambda: {
         "enabled": True, "provider": "", "rclone_remote": remote, "keep": keep})
-    monkeypatch.setattr(uni.shutil, "which", lambda name: "rclone")
+    monkeypatch.setattr(uni, "_rclone_exe", lambda: "rclone")
     monkeypatch.setattr(subprocess, "run", run)
 
 

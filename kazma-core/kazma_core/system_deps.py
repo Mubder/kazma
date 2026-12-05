@@ -270,10 +270,26 @@ def _macos_refresh(run: Runner) -> RefreshState:
     found = re.search(r'"LastExitStatus"\s*=\s*(-?\d+)', text)
     if not found:
         return RefreshState(True, None, False, "it has not run yet")
-    result = int(found.group(1))
-    if result in host_programs.FRESHCLAM_OK_CODES:
+    code, signal = _launchd_exit(int(found.group(1)))
+    if signal is not None:
+        return RefreshState(True, True, True, f"its last run was ended by signal {signal}")
+    if code in host_programs.FRESHCLAM_OK_CODES:
         return RefreshState(True, False, True, "its last run succeeded")
-    return RefreshState(True, True, True, f"its last run exited {result}")
+    return RefreshState(True, True, True, f"its last run exited {code}")
+
+
+def _launchd_exit(status: int) -> tuple[int | None, int | None]:
+    """``(exit code, signal)`` from launchd's ``LastExitStatus``: a wait(2)
+    status, not an exit code -- freshclam's exit 1 ("already current") is
+    256, exit 2 is 512, a command not found 32512 (127 << 8); a signal is in
+    the low seven bits (``SIGKILL``: 9), and launchctl shows some as their
+    negative number. The old reading called 256 a failure (the review of
+    5ed20a3bc)."""
+    if status < 0:
+        return None, -status
+    if status & 0x7F:
+        return None, status & 0x7F
+    return status >> 8, None
 
 
 def _linux_refresh(run: Runner) -> RefreshState:
@@ -319,11 +335,17 @@ def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]
     found the scanner and the task and said "ok" while the database did not
     exist and the task failed every day (the live install, 5 Dec 2026)."""
     host = _host_os(os_name)
-    scanner = (host_programs.find_clamav("clamscan", which=which, os_name=host)
-               or host_programs.find_clamav("clamdscan", which=which, os_name=host))
+    # The programs setup runs, as an administrator on Windows: the Program
+    # Files install only (host_programs.find_clamav, elevated).
+    where = layout() if layout is not None else host_programs.clamav_layout(which=which, os_name=host,
+                                                                            elevated=True)
+    scanner = where.scanner
     if not scanner:
+        elsewhere = host_programs.find_clamav("clamscan", which=which, os_name=host)
+        if elsewhere:
+            return DepState("malware", False, f"ClamAV was found only at {elsewhere}, outside Program Files: setup "
+                            "runs and schedules only the Program Files install, which it installs", ["clamav"])
         return DepState("malware", False, "ClamAV is not installed", ["clamav"])
-    where = layout() if layout is not None else host_programs.clamav_layout(which=which, os_name=host)
     code, text = _out(run, [scanner, "--version"])
     sig = host_programs.parse_clam_version(text if code == 0 else "")
     refresh = freshclam_refresh_state(os_name, run)
@@ -340,6 +362,14 @@ def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]
         missing.append("signatures")
         wrong.append(f"its signatures are {sig['age_days']} days old (out of date past "
                      f"{host_programs.SIGNATURE_MAX_AGE_DAYS:.0f})")
+    if sig["database"] is True:
+        # A scan, not its version line, proves the scanner scans (the review
+        # of 5ed20a3bc: a scanner Windows will not start, a database it
+        # cannot load).
+        scanned, said = host_programs.clean_scan(scanner, run)
+        if not scanned:
+            missing.append("scan fails")
+            wrong.append(said)
     if refresh.scheduled is False:
         missing.append("freshclam schedule")
         wrong.append("nothing refreshes its signatures daily")
@@ -571,7 +601,7 @@ def refresh_signatures_now(layout: host_programs.ClamavLayout, *, run: Runner = 
                            os_name: str | None = None) -> tuple[bool, str]:
     """Run freshclam once and check it put signatures in the database folder
     (setup's ``clamav:refresh``): its exit code alone is not the proof."""
-    freshclam = host_programs.find_clamav("freshclam", which=which, os_name=os_name)
+    freshclam = layout.freshclam
     if freshclam is None:
         return False, "freshclam was not found beside ClamAV's scanner"
     problem = host_programs.freshclam_config_problem(layout)
@@ -590,8 +620,11 @@ def refresh_signatures_now(layout: host_programs.ClamavLayout, *, run: Runner = 
 
 def _freshclam_commands(platform: Platform) -> list[Step]:
     if platform.os == "windows":
-        exe = host_programs.find_clamav("freshclam", os_name="windows") or host_programs.expected_path(
-            "freshclam", "windows")
+        # The task runs with the highest rights: its program is the Program
+        # Files install only, never one found on the PATH (the review of
+        # 5ed20a3bc).
+        exe = host_programs.find_clamav("freshclam", os_name="windows", elevated=True) or \
+            host_programs.expected_path("freshclam", "windows")
         return [Step("refresh the malware signatures daily",
                      ("schtasks", "/Create", "/TN", FRESHCLAM_TASK, "/SC", "DAILY", "/ST", "04:00",
                       "/RL", "HIGHEST", "/TR", f'"{exe}"', "/F"), admin=True)]

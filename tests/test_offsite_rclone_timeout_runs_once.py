@@ -23,7 +23,7 @@ from kazma_core.backup import universal as uni
 def cfg(monkeypatch):
     conf = {"enabled": True, "provider": "google_drive", "rclone_remote": "kazma-backup:kazma-backups"}
     monkeypatch.setattr(uni, "_offsite_config", lambda: dict(conf))
-    monkeypatch.setattr(uni.shutil, "which", lambda name: "/usr/bin/rclone")
+    monkeypatch.setattr(uni, "_rclone_exe", lambda: "rclone")
     monkeypatch.setattr(uni, "_zip_backup_dir", lambda dest: dest / "archive.zip")
     import kazma_core.backup.cloud_sync as cs
 

@@ -291,15 +291,27 @@ async def _cannot_delete(name: str) -> dict[str, Any]:
     return {"ok": False, "error": "this provider cannot delete a copy"}
 
 
+def _rclone_exe() -> str | None:
+    """rclone by the one finder (``host_programs``): the path every call runs.
+    Checking it and then running a bare "rclone" failed under a short PATH
+    (launchd) with "[Errno 2]" instead of "skipped" (the review of 5ed20a3bc)."""
+    from kazma_core.host_programs import find
+
+    return find("rclone")
+
+
 async def _rclone_list_copies(base_remote: str) -> dict[str, Any]:
     """The folders in the rclone remote, as ``lsf --dirs-only`` names them."""
     import asyncio
     import subprocess
 
+    rclone = await asyncio.to_thread(_rclone_exe)
+    if rclone is None:
+        return {"ok": False, "error": "rclone is not installed"}
     try:
         proc = await asyncio.to_thread(
             subprocess.run,
-            ["rclone", "lsf", "--dirs-only", "--", base_remote],
+            [rclone, "lsf", "--dirs-only", "--", base_remote],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=_RCLONE_PRUNE_CALL_S,
         )
@@ -319,10 +331,13 @@ async def _rclone_delete_copy(base_remote: str, name: str) -> dict[str, Any]:
     if not match:
         return {"ok": False, "error": f"not a Kazma backup copy: {name!r}"}
     target = f"{base_remote.rstrip('/')}/{match.group(1)}"
+    rclone = await asyncio.to_thread(_rclone_exe)
+    if rclone is None:
+        return {"ok": False, "error": "rclone is not installed"}
     try:
         proc = await asyncio.to_thread(
             subprocess.run,
-            ["rclone", "purge", "--drive-use-trash=false", "--", target],
+            [rclone, "purge", "--drive-use-trash=false", "--", target],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=_RCLONE_PRUNE_CALL_S,
         )
@@ -671,9 +686,8 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
                 "ok": False, "error": reason,
                 "note": "no rclone remote configured to fall back to",
             }
-        from kazma_core.host_programs import find
-
-        if await asyncio.to_thread(find, "rclone") is None:
+        rclone = await asyncio.to_thread(_rclone_exe)
+        if rclone is None:
             return {"skipped": "rclone not found on PATH (configure a native provider instead)"} if not reason else {
                 "ok": False, "error": reason, "note": "rclone not on PATH",
             }
@@ -689,7 +703,7 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
         try:
             proc = await asyncio.to_thread(
                 subprocess.run,
-                ["rclone", "copy", "--transfers", "4",
+                [rclone, "copy", "--transfers", "4",
                  *_offsite_rclone_excludes(dest),
                  "--", str(dest), remote],
                 capture_output=True,
