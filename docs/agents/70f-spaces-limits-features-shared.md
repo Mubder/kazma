@@ -124,6 +124,27 @@
     decision whose work needs a feature the person lacks is dropped).
     Refusals name the feature as People does (`features.NAMES`, held equal
     to the catalog) in the message's language.
+  - **A request for work that is off is said, never stood in for**
+    (2026-12-05, live: Research off, Web on, "research the history of
+    Muscat's port" -- the intent engine's plan note sent the model to search
+    and read by hand, ~800k tokens). `features.INTENT_ACTS` maps the intent
+    engine's acts to features; when the person lacks one, the supervisor
+    (`_feature_off_decision`) reads the primary act with
+    `features.intent_feature_plan`: only work that would really start (deep
+    research, an act at or above `EXECUTE_MIN`, the feature's command) is
+    said to be off -- first, in the person's language, one quick web search
+    offered when Web is on, nothing started; plain research with Web on gets
+    "one quick search is fine"; a loose word ("multi-agent", "the bee
+    swarm") only loses the plan (review of b8814f3ce, H1: new members were
+    told "Swarm is off ... Then stop"). Arabic research asks are found as
+    English ones are (`research_policy`, paired, M2). The hints that push
+    research -- the R4 route hint, the pipeline and more-sources nudges --
+    take a required `research_on` and say nothing without Research (M3;
+    every caller is held by `tests/test_feature_off_says_so.py`). People says
+    what each switch covers (`settings.feature_means.<id>`, EN and AR, one
+    per feature: Web's says Research off alone leaves web lookups on).
+    Gate: `tests/test_feature_off_says_so.py` (a real turn; the person with
+    the feature and the old supervisor as controls).
   - **Checked where the work is admitted** (the S2-11 review):
     `features.ADMISSIONS` names, per feature, the functions every door to
     its work passes -- research's `research_runtime._frozen`, X's

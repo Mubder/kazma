@@ -100,7 +100,9 @@ def test_the_card_is_answered_only_by_the_person_it_asks(lang):
                 "() => !!document.querySelector('.hitl-approval-card button:not([disabled]):not([hidden])')",
                 timeout=120000)
             assert owner.locator(".hitl-approval-card[data-hitl-waiting]").count() == 0
-            session_id = owner.evaluate("() => localStorage.getItem('kazma.chatSessionId')")
+            # The open chat is kept per account and space (kazmaSpace.storageKey).
+            session_id = owner.evaluate(
+                "() => localStorage.getItem(window.kazmaSpace.storageKey('kazma.chatSessionId'))")
             assert session_id
 
             omar_ctx = browser.new_context()
@@ -108,7 +110,8 @@ def test_the_card_is_answered_only_by_the_person_it_asks(lang):
                                   {"name": "kazma-session", "value": omar_session, "url": h.base}])
             omar = omar_ctx.new_page()
             omar.goto(f"{h.base}/memory?space={TEAM}", wait_until="domcontentloaded")
-            omar.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", session_id)
+            omar.evaluate("(sid) => localStorage.setItem(window.kazmaSpace.storageKey('kazma.chatSessionId'), sid)",
+                          session_id)
             _open_chat_by_sidebar(omar, h.base)
             omar.wait_for_function(
                 "() => !!document.querySelector('.hitl-approval-card[data-hitl-waiting]')", timeout=60000)

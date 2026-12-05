@@ -497,6 +497,7 @@ function xStudioPage() {
         const accepted = await window.kazmaConfirm({ title: this.t('x_studio.resume_publishing'),
           message: this.t('x_studio.restore_pause'), confirmText: this.t('common.confirm') });
         if (!accepted) return;
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const response = await this._mutating('POST', '/api/x/resume', {});
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));

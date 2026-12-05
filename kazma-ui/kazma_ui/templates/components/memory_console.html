@@ -436,7 +436,10 @@
   </style>
 
   {# ── Status: is memory on, and does anything need attention ── #}
-  <div class="card mem-status" id="memory-status" role="status">
+  {# The install's memory status (/api/system/status) is the admin's: a
+     member's page does not draw it, and memory_console.js asks nothing
+     (2026-12-05). The elements stay, hidden, for the script. #}
+  <div class="card mem-status" id="memory-status" role="status" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
     <span id="memory-status-badge" class="badge badge-neutral">{{ t('memory.page.status_checking') }}</span>
     <span class="mem-status-text" id="memory-status-desc">{{ t('memory.page.status_checking_desc') }}</span>
     <span class="mem-actions-row">
@@ -705,7 +708,11 @@
       <div id="v2-probe-results" style="margin-top:10px;font-size:0.82rem;color:var(--text-secondary);max-height:320px;overflow-y:auto;"></div>
     </div>
 
+    {# Bringing chat history in is the admin's (/api/import): not on a
+       member's page (2026-12-05). #}
+    {% if (install_settings_here is not defined or install_settings_here()) %}
     <div style="margin-top:16px;">
       {% include "components/history_import.html" %}
     </div>
+    {% endif %}
   </section>

@@ -3537,6 +3537,67 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature.images_voice": {"en": "Images and voice", "ar": "الصور والصوت"},
     "settings.feature.chat_apps": {"en": "Chat apps", "ar": "تطبيقات المحادثة"},
     "settings.feature.development": {"en": "Development", "ar": "التطوير"},
+    # What each feature switch covers (People, 2026-12-05): Research off with
+    # Web on left Kazma searching and reading by hand, which the owner read
+    # as Research still on. Held to features.FEATURES by
+    # tests/test_feature_off_says_so.py.
+    "settings.people_feature_means_title": {"en": "What each feature covers", "ar": "ما تشمله كل ميزة"},
+    "settings.feature_means.x_studio": {
+        "en": "Drafting, scheduling and posting on X.",
+        "ar": "صياغة المنشورات على X وجدولتها ونشرها.",
+    },
+    "settings.feature_means.email_calendar": {
+        "en": "Reading and sending mail and changing calendar events, with the accounts they connect.",
+        "ar": "قراءة البريد وإرساله وتعديل مواعيد التقويم، بالحسابات التي يربطها.",
+    },
+    "settings.feature_means.documents": {
+        "en": "The Documents page: reading, converting and making documents (PDF, Word, slides, sheets).",
+        "ar": "صفحة المستندات: قراءة المستندات وتحويلها وإنشاؤها (PDF وWord والعروض والجداول).",
+    },
+    "settings.feature_means.knowledge": {
+        "en": "Knowledge libraries: saving pages and sites to search later.",
+        "ar": "مكتبات المعرفة: حفظ الصفحات والمواقع للبحث فيها لاحقًا.",
+    },
+    "settings.feature_means.research": {
+        "en": "Deep research: research reports from many sources (the Research page and its tools). Off, Kazma "
+              "does no research for them; with Web on it can still look a thing up quickly.",
+        "ar": "البحث المعمّق: تقارير بحثية من مصادر عديدة (صفحة البحث وأدواتها). عند تعطيله لا يجري Kazma بحثًا "
+              "له؛ ومع تفعيل الويب يظل بإمكانه البحث السريع عن معلومة.",
+    },
+    "settings.feature_means.swarm": {
+        "en": "The swarm: sending work to several worker agents at once.",
+        "ar": "السرب: توزيع العمل على عدة وكلاء في وقت واحد.",
+    },
+    "settings.feature_means.scheduled": {
+        "en": "Reminders and scheduled tasks.",
+        "ar": "التذكيرات والمهام المجدولة.",
+    },
+    "settings.feature_means.code": {
+        "en": "Running Python code in a sandbox.",
+        "ar": "تشغيل كود بايثون في بيئة معزولة.",
+    },
+    "settings.feature_means.web": {
+        "en": "Searching the web and reading pages. It is also how Kazma looks a thing up by hand: turning "
+              "Research off alone does not stop web lookups.",
+        "ar": "البحث في الويب وقراءة الصفحات. وبه أيضًا يبحث Kazma عن المعلومات بنفسه: تعطيل البحث وحده لا "
+              "يوقف البحث في الويب.",
+    },
+    "settings.feature_means.browser": {
+        "en": "Driving a real browser: opening pages, clicking and filling in forms.",
+        "ar": "تشغيل متصفح فعلي: فتح الصفحات والنقر وملء النماذج.",
+    },
+    "settings.feature_means.images_voice": {
+        "en": "Making and reading images, and talking by voice.",
+        "ar": "إنشاء الصور وقراءتها، والتحدث بالصوت.",
+    },
+    "settings.feature_means.chat_apps": {
+        "en": "Talking to Kazma from chat apps (Telegram, WhatsApp, Slack, Discord).",
+        "ar": "التحدث مع Kazma من تطبيقات المحادثة (تيليجرام وواتساب وسلاك وديسكورد).",
+    },
+    "settings.feature_means.development": {
+        "en": "The Workspace and the IDE, and the host's tools: files, git, running programs.",
+        "ar": "مساحة العمل وبيئة التطوير، وأدوات الجهاز: الملفات وgit وتشغيل البرامج.",
+    },
     "settings.people_feature_of": {"en": "{feature} for {name}", "ar": "{feature} لـ {name}"},
     "settings.feature_off_title": {"en": "Not available to you", "ar": "غير متاح لك"},
     "settings.feature_off_body": {

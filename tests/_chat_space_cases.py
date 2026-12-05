@@ -29,6 +29,7 @@ from kazma_core.spaces import scope, threads
 from kazma_ui import auth, space_binding
 from starlette.websockets import WebSocketDisconnect
 
+from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
 ITEM = "S1-08"
@@ -740,7 +741,7 @@ def _boundary(method: str, path: str, **kwargs: Any) -> Callable[[Matrix], None]
             patch.setattr(scope, "_enforced", True)
             with matrix.requests_as("a") as client:
                 refused = client.request(method, path, headers=matrix.headers_b, **kwargs)
-                assert refused.status_code == 403 and refused.json()["code"] == "not_a_member"
+                assert refused.status_code == 403 and refused_code(refused) == "not_a_member"
                 assert client.reached == []  # type: ignore[attr-defined]
                 unnamed = client.request(method, path, **kwargs)
                 assert unnamed.status_code == 200 and unnamed.json()["space"] == Matrix.SPACE_A

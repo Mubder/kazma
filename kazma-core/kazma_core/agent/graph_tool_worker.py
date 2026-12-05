@@ -1947,6 +1947,9 @@ async def tool_worker_node(
         # Soft research-depth gate + R4 pipeline prefer (nudge once each)
         try:
             from kazma_core.agent.research_policy import (
+                _last_user_text,
+                is_research_intent,
+                research_on_here,
                 should_nudge_more_sources,
                 should_prefer_pipeline,
             )
@@ -1954,16 +1957,21 @@ async def tool_worker_node(
             already = bool(state.get("_research_depth_nudged"))
             already_pipe = bool(state.get("_research_pipeline_nudged"))
             turn_tools = [str(tc.get("name") or "") for tc in (safe_tools + danger_tools)]
+            # Neither nudge for a person whose Research is off: "more sources"
+            # by hand is the stand-in the feature-off note forbids (M3). One
+            # identity read, off the loop, only for a research request.
+            research_on = bool(is_research_intent(_last_user_text(messages))) and await asyncio.to_thread(
+                research_on_here)
             # Prefer pipeline first when deep intent + manual tools
             pipe_nudge = should_prefer_pipeline(
-                messages, turn_tools, already_nudged=already_pipe
+                messages, turn_tools, research_on=research_on, already_nudged=already_pipe
             )
             if pipe_nudge:
                 tool_messages.append({"role": "system", "content": pipe_nudge})
                 state = {**state, "_research_pipeline_nudged": True}
             else:
                 nudge = should_nudge_more_sources(
-                    messages, turn_tools, already_nudged=already
+                    messages, turn_tools, research_on=research_on, already_nudged=already
                 )
                 if nudge:
                     tool_messages.append({"role": "system", "content": nudge})

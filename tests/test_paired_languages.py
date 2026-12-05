@@ -99,6 +99,15 @@ def _fixed_reply(text: str) -> bool:
     return detect_user_language(reply) == detect_user_language(text)
 
 
+def _research_ask(text: str) -> tuple[bool, bool, str]:
+    """Whether *text* asks for research, for deep research, and its subject
+    (``agent.research_policy``, review of b8814f3ce M2: Arabic asks were
+    general chat, so a member's Research switch never met them)."""
+    from kazma_core.agent.research_policy import extract_topic_hint, is_deep_research_intent, is_research_intent
+
+    return is_research_intent(text), is_deep_research_intent(text), bool(extract_topic_hint(text))
+
+
 def _remember(text: str) -> bool:
     from kazma_core.memory.remember_request import is_remember_request
 
@@ -995,6 +1004,15 @@ PAIRS: list[Pair] = [
          "remind me next month", "ذكرني الشهر القادم", _remind),
     Pair("remind_in_hours", (M + "safety/commitment/relative_time.py",),
          "remind me in 2 hours", "ذكرني بعد ساعتين", _remind),
+    Pair("research_ask", (M + "agent/research_policy.py",),
+         "Research the history of Muscat's port", "ابحث في تاريخ ميناء مسقط", _research_ask, (True, False, True)),
+    Pair("research_ask_gulf", (M + "agent/research_policy.py",),
+         "Look up gold prices", "دوّر لي على أسعار الذهب", _research_ask, (True, False, True)),
+    Pair("research_deep_ask", (M + "agent/research_policy.py",),
+         "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
+         _research_ask, (True, True, True)),
+    Pair("not_a_research_ask", (M + "agent/research_policy.py",),
+         "What is the capital of Oman?", "ما هي عاصمة عمان؟", _research_ask, (False, False, True)),
     Pair("document_pdf", (M + "agent/intent/heuristics.py",),
          "Make a PDF report about the history of Kuwait", "سو لي تقرير PDF عن تاريخ الكويت",
          _document_request, [("document_generate", "pdf")]),

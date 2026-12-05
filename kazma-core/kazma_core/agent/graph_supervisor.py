@@ -137,6 +137,41 @@ def _knowledge_inject_for_turn(user_text: str) -> Any:
         return None
 
 
+async def _feature_off_decision(decision: Any, user_text: str) -> Any:
+    """*decision*, changed when its primary act asks for work of a feature
+    that is off for the person (Spaces S2-11, ``features.intent_feature_plan``):
+
+    * the work would really start -- a constrained decision whose note tells
+      the model to say so plainly and start nothing (live 2026-12-05:
+      Research off, "research the history of Muscat's port", and the plan
+      note sent the model to search and read for ~800k tokens);
+    * plain research with Web on -- the plan becomes "one quick search is
+      fine", and nobody is told anything is off;
+    * anything else (a loose "multi-agent", "fan out") -- the plan is dropped
+      and the turn goes on as an ordinary one (review of b8814f3ce, H1).
+
+    No handler in any case. Unreadable grants: the decision as it was (the
+    handler's own check refuses the work)."""
+    import dataclasses
+
+    from kazma_core.agent.intent.types import RouteKind
+    from kazma_core.spaces.features import DROP_PLAN, intent_feature_plan
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    acts = [(a.kind, a.confidence, a.source) for a in decision.acts]
+    try:
+        plan = await asyncio.to_thread(intent_feature_plan, acts, user_text)
+    except IdentityUnavailable:
+        return decision
+    if plan is None:
+        return decision
+    kind, note = plan
+    logger.info("[Supervisor] Intent Engine: the work asked for is off for this person (%s)", kind)
+    if kind == DROP_PLAN:
+        return dataclasses.replace(decision, route=RouteKind.LOOP, handler=None, plan_note="")
+    return dataclasses.replace(decision, route=RouteKind.CONSTRAIN, handler=None, plan_note=note)
+
+
 def _last_tool_tests_failed(messages: list[Any]) -> bool:
     """True when the most recent tool result is a failed nearby-pytest verify."""
     for msg in reversed(messages or []):
@@ -789,6 +824,11 @@ async def supervisor_node(
             except Exception:
                 logger.debug("[Supervisor] Intent engine failed (non-fatal)", exc_info=True)
                 _decision = None
+            if _decision is not None:
+                # Work of a feature that is off for the person: the turn says
+                # so, and nothing stands in for it (2026-12-05).
+                _decision = await _feature_off_decision(_decision, last_user_content)
+                intent_patch["intent_route"] = str(_decision.route)
             if _decision is not None and _decision.handler:
                 # A decision whose work needs a feature the person has not
                 # got (Spaces S2-11) is no decision: the turn goes on as an
@@ -1729,7 +1769,14 @@ async def supervisor_node(
             try:
                 from kazma_core.agent.research_policy import deep_research_route_hint
 
-                route = deep_research_route_hint(last_user_content)
+                # Only where the pipeline is offered this turn: with Research
+                # off its "fall back to manual multi-hop" is the stand-in the
+                # feature-off note forbids (review of b8814f3ce, M3).
+                _pipeline_offered = any(
+                    ((d or {}).get("function") or {}).get("name") == "run_research_pipeline"
+                    for d in effective_tool_definitions
+                )
+                route = deep_research_route_hint(last_user_content, research_on=_pipeline_offered)
                 if route and not any(opens_with(m, "DEEP RESEARCH ROUTE") for m in messages):
                     messages.append({"role": "system", "content": route})
             except Exception:

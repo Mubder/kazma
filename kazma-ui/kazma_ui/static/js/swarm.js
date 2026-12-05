@@ -501,6 +501,7 @@
     var busy = workers.filter(function(w) { return w.status === 'busy'; }).length;
     setText('metric-busy', String(busy));
     // Fetch aggregated metrics for tasks-today and total-cost
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/metrics/all')
       .then(function(r) { return r.ok ? r.json() : {}; })
       .then(function(metricsData) {
@@ -543,6 +544,7 @@
      without waiting out the cool-down. */
   function resetBreaker(name) {
     if (!name) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/circuit-breaker/reset', { method: 'POST' })
       .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
       .then(function(res) {
@@ -1476,6 +1478,7 @@
       },
     };
 
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1506,6 +1509,7 @@
       confirmText: t('swarm.ui.remove'),
       danger: true,
     }))) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name), { method: 'DELETE' })
       .then(function(r) {
         if (!r.ok) return r.json().then(function(d) { throw new Error(d.message || t('common.error')); });
@@ -1521,6 +1525,7 @@
   }
 
   function startWorker(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/start', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(d) {
@@ -1531,6 +1536,7 @@
   }
 
   function stopWorker(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/stop', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(d) {
@@ -1586,6 +1592,7 @@
     var payload = { model: picked.model, provider: picked.provider };
     if (role) payload.role = role;
 
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -1605,6 +1612,7 @@
 
   function loadWorkerMetrics() {
     // VAL-UI-010: Per-worker metrics
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/metrics/all')
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -2066,6 +2074,7 @@
   // ══════════════════════════════════════════════════════
 
   function loadOutputTarget() {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target')
       .then(function(r) { return r.ok ? r.json() : null; })
       .then(function(data) {
@@ -2115,6 +2124,7 @@
       payload = { platform: 'telegram', chat_id: chatId, enabled: enabled };
       if (botToken) payload.bot_token = botToken;
     }
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -2137,6 +2147,7 @@
     var id = $('output-routing-chat-id');
     var bt = $('output-routing-bot-token');
     var st = $('output-routing-status');
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -3398,6 +3409,7 @@
   }
 
   function reapIdle() {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/autoscaler/reap', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(data) {

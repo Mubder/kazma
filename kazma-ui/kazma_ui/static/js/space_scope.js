@@ -10,7 +10,17 @@
  * The space is the tab's, never the session's: two tabs in two spaces send
  * two different names and cannot mix. A tab remembers its space in
  * sessionStorage (per tab), so a reload or a link with no `space` value
- * stays where it was.
+ * stays where it was. What it remembers is the account's: the entry names
+ * the signed-in account (<meta name="kazma-account">), and a page drawn for
+ * another account drops it. The tab goes back to it only when it is one of
+ * the person's spaces (<meta name="kazma-member-spaces">, the server's
+ * list): a tab that remembered the owner's space sent the member who signed
+ * in next into it, and the server refused the page (live, 2026-12-05).
+ * Signing out forgets it (`kazmaSpace.forget`).
+ *
+ * Anything else a page keeps in the browser about where the person is (the
+ * chat it had open) is keyed the same way: `kazmaSpace.storageKey(base)`
+ * names the account and the space (tests/test_browser_storage_keys.py).
  *
  * All of this happens only on an install that enforces Spaces (the page
  * says so in <meta name="kazma-spaces-enforced">). On any other install the
@@ -38,19 +48,69 @@
         return validId(value) ? value : '';
     }
 
-    function remembered(storage) {
+    function metaContent(doc, name) {
+        var meta = doc && doc.querySelector ? doc.querySelector('meta[name="' + name + '"]') : null;
+        return meta ? (meta.getAttribute('content') || '').trim() : '';
+    }
+
+    /** The signed-in account this page was drawn for, or ''. */
+    function metaAccount(doc) {
+        var value = metaContent(doc, 'kazma-account');
+        return validId(value) ? value : '';
+    }
+
+    /** The spaces the server says the person is a member of (an empty list
+     * when the page does not say: then no remembered space is trusted). */
+    function memberSpaces(doc) {
+        return metaContent(doc, 'kazma-member-spaces').split(/\s+/).filter(validId);
+    }
+
+    /** Forget the tab's space: signing out, or an entry not this account's. */
+    function forget(storage) {
         try {
-            var value = storage ? storage.getItem(STORAGE_KEY) : '';
-            return validId(value) ? value : '';
+            if (storage) storage.removeItem(STORAGE_KEY);
+        } catch (e) { /* nothing was kept */ }
+    }
+
+    /** The space this tab remembers for *account*, or ''. An entry of another
+     * account, of no account, or in the old form (a bare id, which named no
+     * account) is dropped: it never sends this account's page anywhere. */
+    function remembered(storage, account) {
+        var raw = '';
+        try {
+            raw = storage ? storage.getItem(STORAGE_KEY) : '';
         } catch (e) {
             return '';
         }
+        if (!raw) return '';
+        var entry = null;
+        try { entry = JSON.parse(raw); } catch (e) { entry = null; }
+        if (validId(account) && entry && typeof entry === 'object'
+                && entry.account === account && validId(entry.space)) {
+            return entry.space;
+        }
+        forget(storage);
+        return '';
     }
 
-    function remember(storage, id) {
+    /** Remember *id* as this tab's space for *account*; with no account,
+     * nothing is kept for the tab. */
+    function remember(storage, account, id) {
+        if (!validId(account)) { forget(storage); return; }
         try {
-            if (storage && validId(id)) storage.setItem(STORAGE_KEY, id);
+            if (storage && validId(id)) storage.setItem(STORAGE_KEY, JSON.stringify({ account: account, space: id }));
         } catch (e) { /* a tab with storage off still names its space from the page */ }
+    }
+
+    /**
+     * The browser-storage key for something a page keeps about where the
+     * person is (the chat it had open): *base*, with the account and the
+     * space once Spaces is enforced, so one person's choice never opens in
+     * another's sign-in or another space's tab. Unchanged elsewhere.
+     */
+    function storageKey(base, account, space, enforced) {
+        if (!enforced) return base;
+        return base + ':' + (validId(account) ? account : '-') + ':' + (validId(space) ? space : '-');
     }
 
     /** True for a URL of this page's own server. */
@@ -212,11 +272,18 @@
         var origin = win.location.origin;
         var pageSpace = metaSpace(doc);
         var enforced = pageEnforces(doc);
+        var account = enforced ? metaAccount(doc) : '';
         var storage = null;
         try { storage = win.sessionStorage; } catch (e) { storage = null; }
         // Not enforced: the tab has no space of its own. A space remembered
-        // from another sign-in in this tab must not send the page anywhere.
-        var tabSpace = enforced ? remembered(storage) : '';
+        // from another sign-in in this tab must not send the page anywhere:
+        // neither may one remembered for another account, nor one the person
+        // is not a member of (any more), once it is.
+        var tabSpace = enforced ? remembered(storage, account) : '';
+        if (tabSpace && memberSpaces(doc).indexOf(tabSpace) < 0) {
+            forget(storage);
+            tabSpace = '';
+        }
 
         // The tab was in another space than the one this page was rendered
         // for (a reload, or a link with no space): load the page for the
@@ -227,7 +294,7 @@
             win.location.replace(current.toString());
             return;
         }
-        if (enforced && pageSpace) remember(storage, pageSpace);
+        if (enforced && pageSpace) remember(storage, account, pageSpace);
 
         var state = { id: pageSpace };
         // The space to name on a request: none unless Spaces is enforced.
@@ -269,12 +336,17 @@
             get spaces() { return Array.isArray(state.spaces) ? state.spaces.slice() : []; },
             /** `url` with this tab's space, for a link or a download. */
             url: function (url) { return withSpace(url, getId(), origin); },
+            /** The browser-storage key for *base* in this account and space
+             * (see `storageKey`): what a page keeps about where the person is. */
+            storageKey: function (base) { return storageKey(base, account, state.id, enforced); },
+            /** Forget the tab's space: signing out. */
+            forget: function () { forget(storage); },
             /** A new chat in the person's own space, from a shared one
              * (S2-12): the tab moves to that space with an empty chat. */
             newPrivateChat: function () {
                 var own = state.personal;
                 if (!enforced || !own || !validId(own.id)) return;
-                remember(storage, own.id);
+                remember(storage, account, own.id);
                 var next = new URL('/chat', origin + '/');
                 next.searchParams.set('new', '1');
                 next.searchParams.set(QUERY, own.id);
@@ -284,7 +356,7 @@
              * moved there, S2-12): the tab moves to that space with it. */
             openChat: function (id, sessionId) {
                 if (!enforced || !validId(id) || !sessionId) return;
-                remember(storage, id);
+                remember(storage, account, id);
                 var next = new URL('/chat', origin + '/');
                 next.searchParams.set('s', String(sessionId));
                 next.searchParams.set(QUERY, id);
@@ -293,7 +365,7 @@
             /** Switch this tab to another space: the page loads again for it. */
             switchTo: function (id) {
                 if (!enforced || !validId(id) || id === state.id) return;
-                remember(storage, id);
+                remember(storage, account, id);
                 var next = new URL(win.location.href);
                 next.searchParams.set(QUERY, id);
                 win.location.assign(next.toString());
@@ -305,6 +377,10 @@
         HEADER: HEADER,
         QUERY: QUERY,
         validId: validId,
+        STORAGE_KEY: STORAGE_KEY,
+        remembered: remembered,
+        remember: remember,
+        storageKey: storageKey,
         sameOrigin: sameOrigin,
         withSpace: withSpace,
         wrapFetch: wrapFetch,

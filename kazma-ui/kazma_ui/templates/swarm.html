@@ -647,7 +647,9 @@
         <!-- Phase 5: Output Routing — MOVED to Settings → Providers & Connectors →
      Platform Connectors (Delivery & Routing card, 2026-09-03). Kept as a
      pointer so existing muscle-memory finds it. -->
-        <div class="card" id="output-routing-card">
+        {# Where swarm results go is the install's (the admin's route): hidden on
+           a member's page, whose script asks nothing (2026-12-05). #}
+        <div class="card" id="output-routing-card" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
           <h3 class="card-title swarm-card-title"><span class="ki" data-icon="upload" aria-hidden="true"></span> {{ t('swarm.output_routing') }}</h3>
           <p style="font-size:0.8rem;color:var(--text-muted);">
             {{ t('swarm.output_routing_moved') | safe }}
@@ -670,7 +672,9 @@
       <div data-col-panel="swarm-templates">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <h3 class="card-title swarm-card-title swarm-flush"><span class="ki" data-icon="layers" aria-hidden="true"></span> {{ t('swarm.templates_title') }}</h3>
+          {% if (install_settings_here is not defined or install_settings_here()) %}{# the admin's (its handler asks) #}
           <button class="btn btn-sm btn-secondary" onclick="KazmaSwarm.reapIdle()">{{ t('swarm.reap_idle') }}</button>
+          {% endif %}
         </div>
         <div id="template-cards-container" class="worker-list-body">
           <div style="text-align:center;padding:32px;color:var(--text-muted);">{{ t('swarm.loading') }}</div>

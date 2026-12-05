@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,6 +72,7 @@ __all__ = [
     "ALWAYS_ON",
     "FEATURES",
     "INSTALL",
+    "INTENT_ACTS",
     "INTENT_HANDLERS",
     "NAMES",
     "NO_ADMISSION",
@@ -90,6 +92,7 @@ __all__ = [
     "forget_page_grants",
     "grants_here",
     "grants_of",
+    "intent_feature_plan",
     "intent_refusal",
     "precondition",
     "remember_page_grants",
@@ -313,6 +316,19 @@ INTENT_HANDLERS: dict[str, tuple[str, ...]] = {
     "research_deep": ("research",),
     "document_generate": ("documents",),
     "research_then_document": ("research", "documents"),
+}
+
+#: The intent engine's acts (``agent.intent.types.ActKind``) -> the feature
+#: whose work each asks for. Research covers research of any depth: a plain
+#: "research X" turn told the model to search and read page after page, and a
+#: person whose Research was off watched Kazma research for ~800k tokens
+#: (live, 2026-12-05). A person who lacks the feature is told so in that turn
+#: (:func:`intent_feature_plan`), never given a manual stand-in.
+INTENT_ACTS: dict[str, str] = {
+    "research": "research",
+    "research_deep": "research",
+    "document_generate": "documents",
+    "swarm": "swarm",
 }
 
 #: Where each feature's work is admitted (``path::qualified.name``): every
@@ -864,6 +880,90 @@ def feature_refusal(feature: str, user_text: str | None = None) -> str | None:
     if grants is None or grants.has(feature):
         return None
     return _refusal(feature, _lang_of(user_text))
+
+
+def _off_words(feature: str, *, web: bool, lang: str) -> str:
+    """What the person is told when they ask for work of *feature*, which is
+    off for them, in *lang* ("en", "ar", or "both": Arabic first)."""
+    english, arabic = NAMES.get(feature, (feature, feature))
+    if feature == "research" and web:
+        en = ("Deep research is off for you on this Kazma. I can do a quick web search instead, "
+              "or you can ask the admin to turn Research on.")
+        ar = ("البحث المعمّق غير مفعّل لك على Kazma هذا. يمكنني إجراء بحث سريع في الويب بدلًا منه، "
+              "أو يمكنك أن تطلب من المسؤول تفعيل «البحث».")
+    elif feature == "research":
+        en = "Deep research is off for you on this Kazma, and so is the web. You can ask the admin to turn Research on."
+        ar = "البحث المعمّق غير مفعّل لك على Kazma هذا، ولا الويب كذلك. يمكنك أن تطلب من المسؤول تفعيل «البحث»."
+    else:
+        en = f"{english} is off for you on this Kazma. You can ask the admin to turn it on."
+        ar = f"ميزة «{arabic}» غير مفعّلة لك على Kazma هذا. يمكنك أن تطلب من المسؤول تفعيلها."
+    return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
+
+
+#: What the turn does when the person asked for work of a feature that is off
+#: for them (:func:`intent_feature_plan`): say it is off and start nothing;
+#: allow one quick web search in place of research; or drop the plan.
+SAY_OFF, QUICK_SEARCH, DROP_PLAN = "say_off", "quick_search", "drop_plan"
+
+_COMMAND_RE = re.compile(r"\s*/([a-z_]+)", re.IGNORECASE)
+
+
+def _would_start(kind: str, confidence: float, source: str, feature: str, user_text: str | None) -> bool:
+    """Whether the work of *kind* would really start for this request: deep
+    research, an act the intent engine is sure of (at or above its execute
+    threshold, ``agent.intent.types.EXECUTE_MIN``), or the feature's own
+    command. A loose word ("multi-agent", "look up", "survey") is not a
+    request for the feature's work (review of b8814f3ce, H1)."""
+    from kazma_core.agent.intent.types import EXECUTE_MIN
+
+    if kind == "research_deep" or source == "command" or confidence >= EXECUTE_MIN:
+        return True
+    command = _COMMAND_RE.match(user_text or "")
+    return bool(command) and command.group(1).lower() in FEATURES[feature].commands
+
+
+def intent_feature_plan(acts: list[tuple[str, float, str]] | tuple[tuple[str, float, str], ...],
+                        user_text: str | None) -> tuple[str, str] | None:
+    """What the turn does when its primary act (``(kind, confidence,
+    source)``, the most confident one) asks for work of a feature that is off
+    for the person (:data:`INTENT_ACTS`); None when no rule applies.
+
+    * The work would really start (:func:`_would_start`): ``(SAY_OFF,
+      note)`` -- the model says so first, in the person's language, and does
+      not stand in for it.
+    * Plain research with Web on: ``(QUICK_SEARCH, note)`` -- one quick web
+      search is fine, no multi-source research. The person asked a question;
+      they are not told Research is off (People: Research off leaves web
+      lookups on).
+    * Anything else (swarm, documents, research with no web): ``(DROP_PLAN,
+      "")`` -- the plan for the work goes, nothing is refused.
+
+    Blocking (one identity read); raises ``identity.IdentityUnavailable``
+    when the grants cannot be read."""
+    known = [(str(kind), float(conf), str(source)) for kind, conf, source in acts if str(kind) in INTENT_ACTS]
+    if not known:
+        return None
+    kind, confidence, source = max(known, key=lambda act: act[1])
+    feature = INTENT_ACTS[kind]
+    grants = grants_here()
+    if grants is None or grants.has(feature):
+        return None
+    web = grants.has("web")
+    if _would_start(kind, confidence, source, feature, user_text):
+        words = _off_words(feature, web=web, lang=_lang_of(user_text))
+        then = ("Then stop. Run one quick web search only if they ask for it."
+                if feature == "research" and web else "Then stop.")
+        return SAY_OFF, (
+            f"INTENT ENGINE: The person asked for work of {_english(feature)}, which is off for them on this "
+            "Kazma (the admin's Settings → People). Do not do that work, and do not stand in for it with a "
+            "search of your own: no run of web searches and page reads. Begin your answer by telling them, in "
+            f"their language, this: {words} {then}")
+    if feature == "research" and web:
+        return QUICK_SEARCH, (
+            "INTENT ENGINE: Research (multi-source research reports) is off for this person. Answer the "
+            "question; one quick web search is fine if it needs one. No multi-source research: no run of "
+            "searches and page reads.")
+    return DROP_PLAN, ""
 
 
 def intent_refusal(handler: str) -> str | None:

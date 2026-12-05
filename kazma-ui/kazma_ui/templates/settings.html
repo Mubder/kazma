@@ -2969,13 +2969,26 @@
             <h3>{{ t('settings.people_features_title') }}</h3>
             <p class="form-hint">{{ t('settings.people_features_help') }}</p>
             <p class="form-hint" id="people-development-means">{{ t('settings.people_development_means') }}</p>
+            {# What each switch covers, from the catalog (2026-12-05): Research
+               off alone left web lookups on, and nothing here said so. #}
+            <details class="form-hint" id="people-feature-means">
+              <summary>{{ t('settings.people_feature_means_title') }}</summary>
+              <dl>
+                <template x-for="f in ((people[0] && people[0].features) || [])" :key="'means-' + f.id">
+                  <div :data-feature-means="f.id">
+                    <dt x-text="window.t('settings.feature.' + f.id)"></dt>
+                    <dd x-text="window.t('settings.feature_means.' + f.id)"></dd>
+                  </div>
+                </template>
+              </dl>
+            </details>
             <div class="account-list-table">
               <template x-for="p in people" :key="'features-' + p.id">
                 <div class="people-features-row" :data-person-features="p.id">
                   <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi></span>
                   <span class="people-features-list">
                     <template x-for="f in (p.features || [])" :key="p.id + '-' + f.id">
-                      <span class="people-feature">
+                      <span class="people-feature" :title="window.t('settings.feature_means.' + f.id)">
                         <input type="checkbox" :checked="f.on" :disabled="!!f.fixed" :data-feature="f.id"
                                :aria-label="window.t('settings.people_feature_of', {feature: window.t('settings.feature.' + f.id), name: p.name || window.t('settings.people_owner')})"
                                @change="toggleFeature(p, f, $event.target.checked)">

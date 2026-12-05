@@ -953,6 +953,17 @@ class KazmaAppBuilder:
 
         self.templates.env.globals["kazma_account"] = _kazma_account
 
+        def _kazma_member_spaces() -> str:
+            # The spaces the person viewing the page is a member of
+            # (<meta name="kazma-member-spaces">): space_scope.js sends a tab
+            # back to a space it remembers only when it is one of them. The
+            # tenant middleware read them with the page's rules: no I/O.
+            from kazma_ui.auth import member_spaces_here
+
+            return " ".join(member_spaces_here())
+
+        self.templates.env.globals["kazma_member_spaces"] = _kazma_member_spaces
+
         def _spaces_enforced() -> bool:
             # Read from memory (scope.spaces_enforced): the page asks for the
             # person's spaces, to offer the switcher, only when this is on.

@@ -4,6 +4,12 @@ from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "support.report_title": {"en": "Report a problem", "ar": "الإبلاغ عن مشكلة"},
+    # /report on a member's chat (2026-12-05): a report carries the install's
+    # diagnostics, so only the admin sends one.
+    "support.report_admin_only": {
+        "en": "Problem reports are sent by the admin of this Kazma. Tell them what happened.",
+        "ar": "يرسل مسؤول Kazma هذا تقارير المشكلات. أخبره بما حدث.",
+    },
     "support.report_intro": {
         "en": "Tell us what happened. Kazma adds what helps us understand it and nothing private: no "
               "memories, documents, settings or keys, no chat unless you tick it, and home folders, emails and "

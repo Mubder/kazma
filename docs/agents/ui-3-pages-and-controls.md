@@ -1,4 +1,22 @@
 <!-- AGENTS.md, piece ui-3-pages-and-controls. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
+- **A member's page asks only for what the member may have** (2026-12-05,
+  live: a member's Memory, Documents and Agents pages called admin-only
+  routes, each refused with a WARNING). An admin-only call in a page
+  script comes after `window.kazmaInstallSettings()` (the page's
+  `<meta name="kazma-install-settings">`, `auth.install_settings_here`),
+  and the template does not show the panel to a member (the same test,
+  `install_settings_here()`). Admin-only is the role table
+  (`platform_rbac.role_allows`), a handler that asks for the admin, or
+  the swarm's role table. A page the person's role may not open is a
+  refusal page in their language, not JSON (`auth._role_refusal`), and
+  the menu does not offer it (`nav_menu` `shown_when="admin"`), nor do the
+  shortcuts and the command palette (`search_pages` `admin: true`); its
+  words follow the role the page needs (`refused.role_body` or
+  `refused.role_body_operator`). The problem report is the admin's: no
+  header or bell entry for a member, and `/report` says why. Gate:
+  `tests/test_member_pages_ask_only_what_they_may.py` (scripts for admin
+  pages and Settings > Install declared; swarm actions held as
+  `KNOWN_OPEN`); tour: `tests/e2e/test_member_pages_browser.py`.
 - **Every page loads clean — four did not (2026-09-26).** Touring the live
   install page by page found the IDE, workspace, knowledge and settings pages
   throwing on every load; no test had opened them. The rules that broke:

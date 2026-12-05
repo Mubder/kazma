@@ -1,5 +1,164 @@
 # CHANGELOG
 
+## The review of the member fixes (2026-12-05)
+
+The review of 067956a42, ca4d2cec8 and b8814f3ce: isolation held; one High,
+three Medium, five Low, each fixed here with a test that fails on b8814f3ce.
+
+- **H1. An ordinary question is never refused.** The feature-off note fired
+  on any act the intent engine found: "What is a multi-agent system?", "How
+  do I fan out requests in Go?" and "Tell me about the bee swarm" (Swarm,
+  0.80, off for every new member) were told "Swarm is off for you ... Then
+  stop", and "Look up the weather" with Research off and Web on was told
+  deep research is off. Now only the primary act counts
+  (`features.intent_feature_plan`): work that would really start -- deep
+  research, an act at or above the execute threshold, the feature's
+  command -- is said to be off; plain research with Web on gets "one quick
+  search is fine"; any other loose word only loses the plan. Real turns in
+  English and Arabic, with live's 0.9 refinement played by the model stub.
+- **M1. A sign-in with no account or no space can sign out.** It was
+  refused everywhere: /login (its refusal page's link), sign-out, the
+  status and static files (the page had no stylesheet). The `open` routes
+  now let it through with no asker bound. A test follows every refusal
+  page's link.
+- **M2. Arabic research asks are found** ("ابحث في ...", "ابحث بعمق في
+  ...", "دوّر لي على ...", with Gulf and MSA openings), paired with English.
+- **M3. Nothing pushes manual research without Research.** The R4 route
+  hint ("fall back to manual multi-hop"), the pipeline nudge and the
+  more-sources nudge take a required `research_on`: the pipeline offered
+  this turn, or the person's Research. A gate holds every caller.
+- **L1.** No "Report a problem" in a member's header or bell (the route is
+  the admin's); `/report` says why, in English and Arabic.
+- **L2.** The "Try again" link is a path of this server: `/\evil.example`
+  and `/<TAB>/evil.example` lead to `/`.
+- **L3.** Page or API is the request's to say (a browser's navigation), and
+  `/v1/`, `/metrics`, `/openapi.json`, `/docs`, `/.well-known/` are never
+  pages: an operator token on `GET /v1/models` gets JSON again.
+- **L4.** A viewer refused an operator's page is not told it is the admin's.
+- **L5.** The shortcuts and the command palette offer /mcp and /setup only
+  to the admin.
+
+## A feature that is off is said, never stood in for (2026-12-05)
+
+The owner turned Research off for the test member and asked, as the member,
+"Research the history of Muscat's port". The intent engine found the act
+(research, 0.9) and, with no handler, added its plan note: "Use at least 2
+web_search calls plus read_url_to_file for depth". The member still had
+Web, so Kazma researched by hand for about 800k tokens.
+
+- **The turn says so.** The intent engine's acts name their feature
+  (`features.INTENT_ACTS`: research and deep research are Research,
+  documents, swarm). When the person lacks it, the supervisor replaces the
+  plan with a note: tell them first, in their language, "Deep research is
+  off for you on this Kazma. I can do a quick web search instead, or you
+  can ask the admin to turn Research on." (Arabic for an Arabic message;
+  without Web it says the web is off too), then stop; no run of searches
+  and page reads in its place. The research tools stay unoffered.
+- **People says what each switch covers**, from the catalog in English and
+  Arabic: under the switches ("What each feature covers") and as each
+  switch's tooltip. Web's: searching and reading pages, which is also how
+  Kazma looks a thing up by hand, so Research off alone does not stop web
+  lookups.
+- Tests: `tests/test_feature_off_says_so.py` -- a real supervisor turn with
+  Spaces enforced: the person without Research gets the note (EN and AR
+  words, the web-off wording, another feature's), the person with it gets
+  none (control), and the supervisor as it was sent live's manual-research
+  plan note (control); every feature has its words in both languages.
+
+## A member's pages ask only for what the member may have (2026-12-05)
+
+The owner's live test as a member (an operator in a personal space): the
+Memory, Documents and Agents pages called admin-only routes --
+`/api/system/status` every five seconds, `/api/memory/v2/queue`,
+`/api/import/history/status`, `/api/documents/ops/audit`,
+`/api/settings/agent` and its personalities -- each refused with a
+WARNING (`[RBAC] denied role=operator`). Nothing leaked; the warnings
+drowned real ones and the panels said "failed".
+
+- **Each admin-only call asks first**, with what the page already knows
+  (`window.kazmaInstallSettings()`, from `<meta
+  name="kazma-install-settings">`), and the member's page does not draw
+  the panel: Memory's install status, health parts, task queue, backups
+  and history import; the documents audit and clean-up; the agent's
+  personality; the Dashboard's spend, charts, answer quality and chats;
+  skills' install, switch and remove; the Swarm page's worker metrics,
+  worker management, output routing and reap; the cron timezone note,
+  X's resume, the problem report (`/api/support`) and the model picker's
+  writes.
+- **The MCP page is the admin's** (`/mcp` joins `_ADMIN_PREFIXES`; every
+  call it made was already the admin's) and the menu offers it only to
+  the admin (`shown_when="admin"`). A page the person's role may not open
+  is a refusal page in their language, never `{"detail":"Forbidden for
+  your role"}` (`auth._role_refusal`).
+- **The gate** `tests/test_member_pages_ask_only_what_they_may.py` reads
+  every page script's API paths (and the paths built from them) against
+  the role table, the handlers that ask for the admin (a declared list,
+  held both ways against the built app) and the swarm's role table;
+  scripts of admin pages and Settings > Install are declared. Controls: a
+  planted call, the Memory page without its guard, an undeclared admin
+  script, the handler scan finding the documents audit.
+  `tests/e2e/test_member_pages_browser.py` tours every page a member can
+  reach and every Settings tab they see: no refused call (the owner's
+  tour reaches the admin's panels, the control), /mcp a page in English
+  and Arabic. On the old code the tour met live's exact refusals.
+- **Left for the owner:** a member granted the swarm feature still sees
+  Dispatch, a checkpoint's Approve/Reject/Cancel/Retry and a bus
+  approval's buttons, which the swarm's role table keeps the admin's
+  "until feature grants give the swarm to others" (`KNOWN_OPEN` in the
+  gate). Bringing one's own chat history in is the admin's
+  (`/api/import`) though Spaces' feature notes call it the person's own.
+
+## A member who signs in where the owner was lands in their own space; a refused page is a page (2026-12-05)
+
+On live, Spaces enforced, the owner opened an invitation in another browser
+and signed in as the new member. The access log: `GET /chat 200`, then
+`GET /chat?space=default 403`, and the page showed the API's JSON
+(`{"ok":false,...,"code":"not_a_member"}`). Separation held; the page lied.
+
+- **The cause.** `space_scope.js` remembers a tab's space in
+  `sessionStorage`, and when a page is drawn for another space with no
+  `space` in its address it reloads it for the remembered one. The entry
+  named no account, and only an install that did not enforce Spaces ignored
+  it: the tab had been in the owner's space, so the member's own `/chat`
+  was sent to `?space=default`, which the server rightly refused.
+- **The tab's space is the account's.** The entry now names the signed-in
+  account (`<meta name="kazma-account">`); another account's entry, and one
+  in the old form, is dropped. The tab goes back to a remembered space only
+  when it is one of the person's spaces: the page says them
+  (`<meta name="kazma-member-spaces">`, read by the tenant middleware in
+  the same thread as the page's rules, a space being erased left out).
+  Signing out forgets it (`kazmaSpace.forget`, the header's Sign out).
+- **A refused page navigation is a page.** Every refusal the tenant
+  middleware answers before a route -- not a member, no account, in no
+  space, accounts unreadable, Development not here, a feature or a tool
+  off -- answers a page (a GET outside the API, static files, sockets and
+  probes: `refusal_page.page_request`) with a page in the reader's
+  language (catalog words in English and Arabic, the language's
+  direction) and one way out: their own space (`/chat?space=<own>`), the
+  sign-in page, or the same page again. API calls keep their JSON exactly.
+  `refusal_page.py` holds the page; the feature-off page uses it too.
+- **The class.** The chat page kept the open chat in one browser-wide
+  `localStorage` value (`kazma.chatSessionId`): the owner's last chat was
+  opened for the member, and one space's chat in another space's tab. It is
+  now keyed by account and space (`kazmaSpace.storageKey`; unchanged where
+  Spaces is not enforced); a chat moved out of a space leaves that space's
+  key. Every other key was read and ruled out: the chat's model, parked
+  message, delivery cursor and folded turns are keyed by the chat's own id;
+  the IDE's retry key is recorded with its sender on the server; the rest
+  are preferences.
+- **Gates.** `tests/test_browser_storage_keys.py` lists every browser
+  storage key both ways and refuses one that names a place unless it is
+  keyed by account and space or by the chat's own id (controls: a planted
+  key, the chat page's old key, a bound key without its proof).
+  `tests/test_refused_page_navigation.py`: each refusal as a page (EN/AR)
+  and as an API call, the middleware answering no refusal itself (control:
+  a planted `JSONResponse`; the page read as an API call).
+  `tests/js/test_space_scope.js`: the member's page stays, the owner's same
+  tab still goes back (the control), old-form, left-space and no-account
+  entries. `tests/e2e/test_remembered_space_browser.py` (EN/AR, the live
+  flow in one tab; on the old code the member's tab ended on the refused
+  page).
+
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 
 The review of the second lock's start fix (1146b4148):

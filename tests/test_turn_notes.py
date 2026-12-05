@@ -86,7 +86,7 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         "intent_plan": _plan_note_for(ActKind.RESEARCH_DEEP, {}, EntitySet()),
         "outbound_drafts": proposal_nudge("Draft five tweets about the release and post them") or "",
         "deep_research_route": deep_research_route_hint(
-            "Do deep research on vector databases and write a comprehensive report"
+            "Do deep research on vector databases and write a comprehensive report", research_on=True
         ) or "",
         # Registered by audit 2026-10-26 AUD-122.
         "recovery": _reflection_text(IncidentClass.TRANSIENT_LLM, 1, 2),

@@ -223,6 +223,8 @@ def test_the_intent_engine_starts_no_research_for_a_person_without_it(y_and_g, m
 def test_control_without_the_intent_check_g_s_message_starts_research(y_and_g, monkeypatch) -> None:
     _off(y_and_g, "research")
     monkeypatch.setattr(features, "intent_refusal", lambda handler: None)
+    # The turn's feature-off note (2026-12-05) takes the handler away too.
+    monkeypatch.setattr(features, "intent_feature_plan", lambda acts, text: None)
     # The handler's own door (the S2-01 second review) asks the feature too.
     monkeypatch.setattr(features, "tool_door_refusal", lambda *_a, **_k: None)
     started, _calls, _said = _deep_research_turn(Matrix.SPACE_B, y_and_g.account_b, monkeypatch)
@@ -779,7 +781,10 @@ def _page(matrix: Matrix, lang: str, path: str) -> tuple[int, str, str]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(auth, "get_request_principal", lambda request: matrix.principal("b"))
         with TestClient(app, cookies={"kazma-lang": lang}) as client:
-            answer = client.get(path, headers={space_binding.SPACE_HEADER: Matrix.SPACE_B})
+            # As a browser asks (Accept: text/html): page or API is the
+            # request's to say, not the path's alone (review of b8814f3ce, L3).
+            answer = client.get(path, headers={space_binding.SPACE_HEADER: Matrix.SPACE_B,
+                                               "accept": "text/html,application/xhtml+xml"})
     return answer.status_code, answer.headers.get("content-type", ""), answer.text
 
 

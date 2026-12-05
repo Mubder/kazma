@@ -12,7 +12,10 @@
   <div class="mem-fold-body">
 
     <!-- Overall status, its parts, and what needs attention -->
-    <div id="memory-governance-section" class="card-nested" style="margin-bottom:16px;">
+    {# The install's parts, its task queue and its backups are the admin's
+       (/api/system, /api/memory/v2/queue): hidden on a member's page, whose
+       script asks none of them (2026-12-05). #}
+    <div id="memory-governance-section" class="card-nested" style="margin-bottom:16px;{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
       <div class="mem-card-head">
         <div>
           <h3 class="mem-card-title">{{ t('memory.page.health_parts') }}</h3>
@@ -96,7 +99,7 @@
       </div>
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;">
-        <div class="card-nested" style="padding:12px;">
+        <div class="card-nested" style="padding:12px;{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
           <div class="mem-card-head" style="margin-bottom:6px;">
             <span class="mem-section-label">{{ t('memory.page.queue_title') }}</span>
             <span class="mem-actions-row">
@@ -131,7 +134,7 @@
     </div>
 
     <!-- Backups and database upkeep -->
-    <div class="card-nested">
+    <div class="card-nested" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
       <div class="mem-card-head">
         <div>
           <h3 class="mem-card-title">{{ t('memory.page.backups_title') }}</h3>
