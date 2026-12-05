@@ -85,9 +85,31 @@ def test_the_nearest_come_first_and_the_budget_says_what_it_left():
     assert prepush.cut_to_budget(near[:1], {near[0]: 999.0}, 35) == (near[:1], [])  # never nothing
 
 
+@pytest.mark.parametrize("text", [
+    'spec_from_file_location("g", REPO / "scripts" / "generate_x.py")',
+    'GEN = "scripts/generate_x.py"',
+    'runpy.run_path(str(ROOT / "scripts"  /  "generate_x.py"))',
+])
+def test_a_test_whose_named_script_reads_the_source_is_a_gate(text):
+    scripts = {"scripts/generate_x.py": 'names = subprocess.run(["git", "ls-files"])', "scripts/quiet.py": "x = 1"}
+    assert prepush.source_gates({"tests/test_a.py": text}, scripts) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize("text", [
+    'spec_from_file_location("q", REPO / "scripts" / "quiet.py")',  # a script that reads no source
+    '"generate_x.py"',  # a name alone, not a path to the script
+    'GEN = "tools/generate_x.py"',
+])
+def test_control_a_test_whose_script_reads_nothing_is_not(text):
+    scripts = {"scripts/generate_x.py": 'names = subprocess.run(["git", "ls-files"])', "scripts/quiet.py": "x = 1"}
+    assert prepush.source_gates({"tests/test_a.py": text}, scripts) == []
+
+
 def test_every_gate_that_lists_the_source_is_found_and_the_plan_holds_them():
     plan = prepush.plan_files("HEAD", 40)
     assert {"tests/test_ci_shards.py", "tests/test_static_gates.py", "tests/test_debt_ratchet.py"} <= set(plan["gates"])
+    # It hands the scan to scripts/generate_env_reference.py (main red, 2026-12-05).
+    assert "tests/test_env_reference.py" in plan["gates"]
     assert len(plan["gates"]) > 100
     assert set(plan["browser"]) == {p.relative_to(REPO).as_posix() for p in (REPO / "tests" / "e2e").glob("test_*.py")}
     assert not any("e2e" in n for n in plan["gates"] + plan["near"])

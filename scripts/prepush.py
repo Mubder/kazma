@@ -14,7 +14,7 @@ fails (the whole output of each is in ``.pytest-tmp/prepush/``):
   changed file, or are one; from git, against ``origin/main``), here, in
   ``scripts/fast_test.py``;
 * ``linux``   the same near files and every gate that reads the source
-  (``GATE_PATTERN``) on Linux, Python 3.11 and no psycopg, as CI's Tests job
+  (``source_gates``: itself, or through a script it names) on Linux, Python 3.11 and no psycopg, as CI's Tests job
   has them, in a container (``deploy/prepush/Dockerfile``) built once per
   ``uv.lock``; the source is copied in, not mounted. The gates read files,
   and a file read is what Windows is slow at: 327 files took 25 minutes here
@@ -82,6 +82,27 @@ LOG_DIR = REPO / ".pytest-tmp" / "prepush"
 
 #: A test file holding one of these reads the repository's own source.
 GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_')
+
+#: A test that names a script by its path (``scripts/x.py`` or
+#: ``"scripts" / "x.py"``). When that script reads the source, the test is a
+#: gate as well: tests/test_env_reference.py hands the scan to
+#: scripts/generate_env_reference.py, was never in the plan, and main went
+#: red on 2026-12-05 after a merge that added one reader of a variable.
+_SCRIPT_REF = re.compile(r'scripts/([A-Za-z0-9_]+\.py)|"scripts"\s*/\s*"([A-Za-z0-9_]+\.py)"')
+
+
+def source_gates(tests: dict[str, str], scripts: dict[str, str]) -> list[str]:
+    """The tests that read the repository's own source, themselves or through a script they name.
+
+    ``tests`` and ``scripts`` map a file name to its text; ``scripts`` holds
+    the files under ``scripts/``, keyed by their path from the repository.
+    """
+    scanning = {Path(n).name for n, t in scripts.items() if GATE_PATTERN.search(t)}
+    gates = []
+    for name, text in tests.items():
+        if GATE_PATTERN.search(text) or any((a or b) in scanning for a, b in _SCRIPT_REF.findall(text)):
+            gates.append(name)
+    return sorted(gates)
 
 #: How many at a time, measured on this machine (32 logical cores, 31 GB):
 #: docs/agents/testing-2-full-suite.md has the numbers. ``sized`` takes them
@@ -890,8 +911,10 @@ def plan_files(base: str, near_minutes: float) -> dict[str, list[str]]:
     if any(n.endswith(".js") for n in changed) and "tests/test_js_suites.py" in unit and "tests/test_js_suites.py" not in near:
         near.append("tests/test_js_suites.py")
     near, left = cut_to_budget(near, ci_shards.load_table("unit"), near_minutes * 60)
+    script_names = [n for n in git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts").split("\0")
+                    if n.endswith(".py") and (REPO / n).is_file()]
     return {"changed": changed, "near": near, "left": left,
-            "gates": sorted(n for n, t in unit.items() if GATE_PATTERN.search(t)),
+            "gates": source_gates(unit, read_texts(script_names)),
             "browser": sorted(e2e), "browser near": near_tests(changed, e2e)}
 
 

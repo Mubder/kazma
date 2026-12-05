@@ -7,7 +7,9 @@
   - the tests **near** the change, from git against `origin/main`: changed test
     files, and those that import, name or read a changed file (Windows);
   - **Linux**, Python 3.11, no psycopg, CI's locked set: the same near files
-    and every gate that reads the source (`GATE_PATTERN`), in a container of
+    and every gate that reads the source (`source_gates`: the test itself,
+    or a `scripts/` file it names by path, such as the env index's
+    generator; main went red on 2026-12-05 when that one was missed), in a container of
     Docker Desktop's (`deploy/prepush/Dockerfile`, built once per `uv.lock`;
     the working tree copied in with its history; tmpfs for source and temp);
   - **every browser file**, 8 at a time (`--near`: only the near ones). A file
