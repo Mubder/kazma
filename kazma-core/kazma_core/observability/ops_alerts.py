@@ -832,47 +832,78 @@ async def _deliver_from_the_loop(text: str, notice: tuple[str, str, str, str] | 
     return await _deliver(text)
 
 
+def _deliver_on_this_loop(text: str, on_delivery: Any = None,
+                          notice: tuple[str, str, str, str] | None = None) -> None:
+    """The delivery task, on the loop running this call: fire and forget.
+    Never await here -- the caller is usually inside an exception handler on
+    a hot path. spawn_background keeps a strong ref (audit 2026-09-17: a
+    local Task + add_done_callback is not enough; the loop's ref is weak).
+    Whether anything can receive it is a settings read (with a vault
+    pointer): the task asks it from a thread, so alert() never blocks the
+    loop it is called on (audit 2026-10-26 AUD-111)."""
+    from kazma_core.background import spawn_background
+
+    task = spawn_background(_deliver_from_the_loop(text, notice), name="ops-alert")
+
+    def _report(t: asyncio.Task) -> None:
+        if t.cancelled():
+            _delivery_receipt(on_delivery, None)
+            return
+        if t.exception() is not None:
+            _delivery_receipt(on_delivery, None)
+            return  # spawn_background already logs the exception
+        if t.result() is _KEPT:
+            _kept(on_delivery)
+            return
+        if t.result() is _NO_SINK:
+            _delivery_receipt(on_delivery, False)
+            return
+        if t.result() is False:
+            logger.warning("[ops_alerts] alert was NOT delivered anywhere")
+        _delivery_receipt(on_delivery, t.result() is True)
+
+    task.add_done_callback(_report)
+
+
+def _handed_to_the_calling_loop(text: str, on_delivery: Any,
+                                notice: tuple[str, str, str, str] | None) -> bool:
+    """Hand the delivery task to the loop whose thread handed this work to
+    ``eventloop.run_where_no_loop`` (the server's, while ``create_app()``
+    arms the second lock), as if the alert had been raised on it; False when
+    there is none, or it closed. It runs once that loop has control again,
+    after the start has connected the chat apps; nothing here waits for it.
+    Until the review of 1146b4148 such an alert went to a delivery thread on
+    a loop of its own at once, before the bus was connected: an install that
+    sends alerts only to Slack or Discord lost the start's "second lock is
+    not armed" (and a ``database.away`` page met while arming)."""
+    from kazma_core.eventloop import calling_loop
+
+    caller = calling_loop()
+    if caller is None:
+        return False
+    try:
+        caller.call_soon_threadsafe(_deliver_on_this_loop, text, on_delivery, notice)
+    except RuntimeError:  # closed between the look and the call
+        return False
+    return True
+
+
 def _dispatch(text: str, on_delivery: Any = None, *,
               notice: tuple[str, str, str, str] | None = None) -> None:
     """Deliver without blocking or raising, from sync OR async callers.
 
     *notice* (key, title, detail, severity) marks an info or success card:
     with Settings -> Alerts' "Notices" off it goes to the bell only."""
+    if _handed_to_the_calling_loop(text, on_delivery, notice):
+        return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
 
     if loop is not None:
-        # Already on an event loop: fire and forget. Never await here — the
-        # caller is usually inside an exception handler on a hot path.
-        # spawn_background keeps a strong ref (audit 2026-09-17: a local
-        # Task + add_done_callback is not enough; the loop's ref is weak).
-        # Whether anything can receive it is a settings read (with a vault
-        # pointer): the task asks it from a thread, so alert() never blocks
-        # the loop it is called on (audit 2026-10-26 AUD-111).
-        from kazma_core.background import spawn_background
-
-        task = spawn_background(_deliver_from_the_loop(text, notice), name="ops-alert")
-
-        def _report(t: asyncio.Task) -> None:
-            if t.cancelled():
-                _delivery_receipt(on_delivery, None)
-                return
-            if t.exception() is not None:
-                _delivery_receipt(on_delivery, None)
-                return  # spawn_background already logs the exception
-            if t.result() is _KEPT:
-                _kept(on_delivery)
-                return
-            if t.result() is _NO_SINK:
-                _delivery_receipt(on_delivery, False)
-                return
-            if t.result() is False:
-                logger.warning("[ops_alerts] alert was NOT delivered anywhere")
-            _delivery_receipt(on_delivery, t.result() is True)
-
-        task.add_done_callback(_report)
+        # Already on an event loop: fire and forget (_deliver_on_this_loop).
+        _deliver_on_this_loop(text, on_delivery, notice)
         return
 
     if notice is not None and not notices_to_chats():

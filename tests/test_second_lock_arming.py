@@ -1509,3 +1509,73 @@ def test_create_app_on_a_running_loop_arms_where_no_loop_runs(monkeypatch: pytes
     assert calls[0][1] != threading.current_thread().name
     secured_app(monkeypatch)  # the control: no loop runs here
     assert calls[1] == (False, threading.current_thread().name), calls
+
+
+def test_a_start_on_the_servers_loop_says_not_armed_from_that_loop(record: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of 1146b4148 (Medium): inline on the server's loop, the
+    arming's alert became a delivery task on that loop, run once
+    ``create_app()`` returned, with the chat apps connected. On a thread of
+    its own it went to a delivery thread on a loop of its own at once,
+    before the bus was connected: alerts sent only to Slack or Discord lost
+    "the second lock is not armed", and a bus client made there would break
+    the server's later sends. Now the task is handed to the server's loop
+    (``eventloop.calling_loop``). The real ``create_app()``, the arming
+    failing for real (the switch set, Kazma's database not Postgres).
+    Control: built with no loop running, the delivery thread, as before."""
+    import asyncio
+    import threading
+    from collections import OrderedDict
+
+    from kazma_core.db import second_lock
+    from kazma_core.observability import ops_alerts
+    from tests._secured_app import secured_app
+
+    delivered: list[tuple[str, object, str]] = []
+
+    def said(how: str, text: str) -> None:
+        if "second lock is not armed" in text:
+            delivered.append((how, asyncio.get_running_loop(), threading.current_thread().name))
+
+    async def from_the_loop(text: str, notice: object = None) -> bool:
+        said("task", text)
+        return True
+
+    async def by_thread(text: str, outcome: object = None) -> bool:
+        said("thread", text)
+        return True
+
+    monkeypatch.setenv("KAZMA_OPS_ALERTS", "1")
+    monkeypatch.setattr(ops_alerts, "_state", OrderedDict())  # no cooldown carried in
+    monkeypatch.setattr(ops_alerts, "_held_by", lambda key: "")
+    monkeypatch.setattr(ops_alerts, "_record_page", lambda key: None)
+    monkeypatch.setattr(ops_alerts, "_has_any_sink", lambda: True)
+    monkeypatch.setattr(ops_alerts, "_server_loop", None)  # bound later, at the lifespan's start
+    monkeypatch.setattr(ops_alerts, "_deliver_from_the_loop", from_the_loop)
+    monkeypatch.setattr(ops_alerts, "_deliver", by_thread)
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    monkeypatch.setattr(second_lock, "_database_url", lambda: "sqlite:///kazma.db")
+
+    async def factory() -> asyncio.AbstractEventLoop:
+        secured_app(monkeypatch)
+        assert delivered == [], "nothing delivered while create_app() runs: the loop is busy building it"
+        for _ in range(50):  # the handed task runs once the loop has control
+            await asyncio.sleep(0)
+            if delivered:
+                break
+        return asyncio.get_running_loop()
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        server = runner.run(factory())
+    ops_alerts.drain_alerts(10)
+    assert [how for how, _loop, _thread in delivered] == ["task"], delivered
+    assert delivered[0][1] is server and delivered[0][2] == threading.current_thread().name
+    assert second_lock._last_arming().reason == second_lock.NOT_POSTGRES
+    # The control: no loop runs here, so the delivery thread, as before.
+    delivered.clear()
+    monkeypatch.setattr(ops_alerts, "_state", OrderedDict())
+    second_lock._reset_for_tests()
+    secured_app(monkeypatch)
+    assert ops_alerts.drain_alerts(10) == 0
+    assert [how for how, _loop, _thread in delivered] == ["thread"], delivered
+    assert delivered[0][2] != threading.current_thread().name

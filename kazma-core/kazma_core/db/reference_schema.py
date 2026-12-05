@@ -83,6 +83,18 @@ OUTSIDE_THE_RULES: dict[str, str] = {
 #: time, so the reference fits in ``second_lock.HEADROOM``.
 REFERENCE_POOL_MAX = 2
 
+#: Every statement on the reference's connections is bounded: the maker's
+#: (CREATE and DROP DATABASE, the leftovers, the template's reading) and
+#: every maker's and ``apply``'s on the scratch database. All of it is DDL
+#: or a catalog read on an empty database, so one that runs this long is a
+#: server that is stuck, and a start that arms waits for it (the review of
+#: 1146b4148: connections, checkouts and ``apply``'s locks were bounded, a
+#: statement was not, and LangGraph's setup is reached at start since).
+#: Put before the address's own options (:func:`_bounded`): an install that
+#: sets its own ``statement_timeout`` keeps it.
+STATEMENT_TIMEOUT_MS = 120_000
+_STATEMENT_BOUND = f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"
+
 #: The scratch database's name: this, its time of making, a random part.
 SCRATCH_PREFIX = "kazma_reference_"
 _SCRATCH_NAME = re.compile(rf"^{SCRATCH_PREFIX}(\d{{10}})_[0-9a-f]{{12}}$")
@@ -196,6 +208,16 @@ def _assert_scratch(name: str, own_database: str) -> None:
         raise _ScratchNameError(f"refusing to touch {name!r}: it is the address's own database")
 
 
+def _bounded(url: str, **params: Any) -> str:
+    """*url* (with *params*, a ``dbname``) and its statements bounded:
+    :data:`_STATEMENT_BOUND`, then the address's own options, which win."""
+    from psycopg.conninfo import make_conninfo
+
+    from kazma_core.db.row_security import _own_options
+
+    return make_conninfo(url, **params, options=f"{_STATEMENT_BOUND} {_own_options(url)}".strip())
+
+
 def _named_database(url: str) -> str:
     """The database the address *url* names ("" when it names none)."""
     from psycopg.conninfo import conninfo_to_dict
@@ -241,7 +263,7 @@ def drop_leftovers(url: str) -> list[str]:
     the driver raises. Blocking."""
     from kazma_core.db.row_security import _owner_connect
 
-    with _owner_connect(url, autocommit=True) as conn:
+    with _owner_connect(_bounded(url), autocommit=True) as conn:
         return _drop_leftovers(conn, _named_database(url))
 
 
@@ -328,11 +350,10 @@ def _check_template(url: str, name: str) -> None:
     """Refuse a scratch database made from :data:`VECTOR_TEMPLATE` that
     holds anything but ``template0`` and pgvector (:func:`_template_strangers`)."""
     import psycopg
-    from psycopg.conninfo import make_conninfo
 
     from kazma_core.db.row_security import _owner_conninfo
 
-    with psycopg.connect(_owner_conninfo(make_conninfo(url, dbname=name)), autocommit=True,
+    with psycopg.connect(_owner_conninfo(_bounded(url, dbname=name)), autocommit=True,
                          connect_timeout=10) as conn:
         strangers = _template_strangers(conn)
     if strangers:
@@ -347,7 +368,9 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     :func:`_template_for`; what it was given read first), and its address
     with the search path pinned (:data:`MAKERS_PATH`, after the address's
     own options); dropped after the block (``WITH (FORCE)``), whatever
-    happened. The connection that makes it turns its idle-session timeout
+    happened. Every statement on it, and on the maker's connection, is
+    bounded (:data:`STATEMENT_TIMEOUT_MS`, unless the address sets its
+    own). The connection that makes it turns its idle-session timeout
     off (:data:`_NO_IDLE_TIMEOUT`), holds its maker's lock
     (:data:`_MAKERS_LOCK`) until it is dropped, and first drops what a
     stopped process left (:func:`_drop_leftovers`). A login that may not
@@ -364,7 +387,7 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
     _assert_scratch(name, own)
     refused = CreateDatabaseRefused("Kazma's login may not create a database (it has no CREATEDB): the reference "
                                     "has nowhere to be made")
-    with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as maker:
+    with psycopg.connect(_owner_conninfo(_bounded(url)), autocommit=True, connect_timeout=10) as maker:
         maker.execute(_NO_IDLE_TIMEOUT)  # it sits idle, holding the lock, while the makers run
         maker.execute(_MAKERS_LOCK, (name,))
         _drop_leftovers(maker, own)
@@ -380,8 +403,8 @@ def scratch_database(url: str, *, vectors: bool = False) -> Iterator[str]:
         try:
             if template == VECTOR_TEMPLATE:
                 _check_template(url, name)
-            yield make_conninfo(url, dbname=name,
-                                options=f"{_own_options(url)} -c search_path={MAKERS_PATH}".strip())
+            options = (_STATEMENT_BOUND, _own_options(url), f"-c search_path={MAKERS_PATH}")
+            yield make_conninfo(url, dbname=name, options=" ".join(part for part in options if part))
         finally:
             _drop_scratch(maker, url, name)
 
@@ -403,7 +426,7 @@ def _drop_scratch(maker: Any, url: str, name: str) -> None:
         logger.debug("[row_security] the maker's connection could not drop %s; trying a new one", name,
                      exc_info=True)
     try:
-        with psycopg.connect(_owner_conninfo(url), autocommit=True, connect_timeout=10) as conn:
+        with psycopg.connect(_owner_conninfo(_bounded(url)), autocommit=True, connect_timeout=10) as conn:
             conn.execute(drop)
     except psycopg.Error:
         logger.warning("[row_security] the reference's scratch database %s could not be dropped: the next "

@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
+
+The review of the second lock's start fix (1146b4148):
+
+- **The start's alerts.** Inline on the server's loop, the arming's
+  "Spaces' second lock is not armed" (and a `database.away` page met while
+  arming) became a delivery task on that loop, run once `create_app()` had
+  returned and the chat apps were connected. On the arming's own thread it
+  went at once to a delivery thread on a loop of its own, before the bus was
+  connected: an install that sends alerts only to Slack or Discord lost it,
+  and a bus client made there would break the server's later sends.
+  `eventloop.run_where_no_loop` now records the caller's running loop
+  (`eventloop.calling_loop()`), and `ops_alerts._dispatch` hands its
+  delivery task to that loop with `call_soon_threadsafe`; nothing waits for
+  it. Test: `test_a_start_on_the_servers_loop_says_not_armed_from_that_loop`
+  (the real `create_app()` on a running loop, the arming failing for real;
+  on 1146b4148 the alert left by the `ops-alert` thread while the app was
+  still being built).
+- **Bounded statements.** Every connection the second lock's reference
+  opens -- the maker's, the leftovers', the template's, the scratch
+  database's address every maker and `apply` use -- carries
+  `statement_timeout` (120 s, before the address's own options, which win):
+  a connected server that stopped answering held the start.
+- **The gate** also finds `asyncio.runners.run`, `from asyncio.runners
+  import run`, `from asyncio import events` and the like.
+- `scripts/row_security.py` writes stderr as UTF-8 too, and says what it
+  prints: never a password; Kazma's `[log]` lines may name the server and
+  the login, as kazma.log does.
+
 ## Spaces' second lock arms at a real start; no sync code runs a loop where one already runs (2026-12-05)
 
 - **The cause.** serve.py starts the server through uvicorn's app factory:

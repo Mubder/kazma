@@ -85,6 +85,20 @@ LOOP_THREADS: dict[str, str] = {
 #: What runs or makes a loop: functions of ``asyncio``, and a loop's methods.
 _ASYNCIO_RUNNERS = frozenset({"run", "Runner", "new_event_loop"})
 _LOOP_METHODS = frozenset({"run_until_complete", "run_forever"})
+#: asyncio's own modules those functions live in, reached by their names too
+#: (``asyncio.runners.run``, ``from asyncio import events``; the review of
+#: 1146b4148: the gate knew ``asyncio`` alone).
+_ASYNCIO_SUBMODULES = frozenset({"runners", "events"})
+_ASYNCIO_MODULES = frozenset({"asyncio", *(f"asyncio.{sub}" for sub in _ASYNCIO_SUBMODULES)})
+
+
+def _chain(func: ast.expr) -> list[str]:
+    """``a.b.c`` as ``["a", "b", "c"]``; [] for anything not a dotted name."""
+    parts: list[str] = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
+    return [func.id, *reversed(parts)] if isinstance(func, ast.Name) else []
 
 
 def _listed() -> dict[str, str]:
@@ -116,29 +130,35 @@ def _is_main_guard(node: ast.AST) -> bool:
 def loop_calls(rel: str, source: str) -> list[tuple[str, str, int]]:
     """Each call in *source* that runs or makes an event loop: (where, what,
     line), *where* ``rel::Qual.name``, ``rel::<module>`` or ``rel::<main
-    block>``. ``asyncio``'s functions by any name they are imported under
-    (any such import names ``asyncio``, any loop method names itself)."""
+    block>``. ``asyncio``'s functions by any name they are imported under,
+    through ``asyncio`` or its ``runners`` and ``events`` (any such import
+    names ``asyncio``, any loop method names itself)."""
     if "asyncio" not in source and not any(m in source for m in _LOOP_METHODS):
         return []
     tree = _parsed(source)
-    modules: set[str] = set()
-    bare: dict[str, str] = {}
+    modules: set[str] = set()  # names bound to asyncio or one of its modules
+    bare: dict[str, str] = {}  # names bound to a runner itself
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules |= {a.asname or a.name for a in node.names if a.name == "asyncio"}
+            # ``import asyncio.runners`` binds ``asyncio``; ``as x`` binds x.
+            modules |= {a.asname or a.name.split(".")[0] for a in node.names if a.name in _ASYNCIO_MODULES}
         elif isinstance(node, ast.ImportFrom) and node.module == "asyncio":
+            modules |= {a.asname or a.name for a in node.names if a.name in _ASYNCIO_SUBMODULES}
+            bare |= {a.asname or a.name: a.name for a in node.names if a.name in _ASYNCIO_RUNNERS}
+        elif isinstance(node, ast.ImportFrom) and node.module in _ASYNCIO_MODULES:
             bare |= {a.asname or a.name: a.name for a in node.names if a.name in _ASYNCIO_RUNNERS}
     found: list[tuple[str, str, int]] = []
 
     def what(call: ast.Call) -> str:
         func = call.func
-        if isinstance(func, ast.Attribute):
-            if func.attr in _LOOP_METHODS:
-                return func.attr
-            if func.attr in _ASYNCIO_RUNNERS and isinstance(func.value, ast.Name) and func.value.id in modules:
-                return f"asyncio.{func.attr}"
-        if isinstance(func, ast.Name) and func.id in bare:
-            return f"asyncio.{bare[func.id]}"
+        if isinstance(func, ast.Attribute) and func.attr in _LOOP_METHODS:
+            return func.attr
+        chain = _chain(func)
+        if len(chain) == 1 and chain[0] in bare:
+            return f"asyncio.{bare[chain[0]]}"
+        if (len(chain) >= 2 and chain[0] in modules and chain[-1] in _ASYNCIO_RUNNERS
+                and all(part in _ASYNCIO_SUBMODULES for part in chain[1:-1])):
+            return f"asyncio.{chain[-1]}"
         return ""
 
     def visit(node: ast.AST, qual: str) -> None:
@@ -386,6 +406,40 @@ def test_the_gate_finds_every_alias_and_place() -> None:
         f"{HELPER}::other line 3: asyncio.run"], "only the helper's own runner"
 
 
+def test_the_gate_finds_asyncios_own_modules() -> None:
+    """The review of 1146b4148: ``asyncio.runners`` and ``asyncio.events``
+    reach the same runners, by every import shape; a name that is not
+    asyncio's, and asyncio's other functions, are not taken for one."""
+    planted = (
+        "import asyncio.runners\n"
+        "import asyncio.events as ev\n"
+        "from asyncio import events, runners as rn\n"
+        "from asyncio.runners import run as run_it, Runner\n"
+        "from asyncio.events import new_event_loop as fresh\n"
+        "def chained(c):\n"
+        "    return asyncio.runners.run(c)\n"
+        "def renamed(c):\n"
+        "    return run_it(c)\n"
+        "def runner(c):\n"
+        "    with Runner() as r:\n"
+        "        return r.run(c)\n"
+        "def made():\n"
+        "    return events.new_event_loop(), ev.new_event_loop(), fresh(), rn.run(c())\n"
+        "def not_asyncios(tool, c):\n"
+        "    return tool.runners.run(c), asyncio.events.get_event_loop(), asyncio.sleep(0)\n"
+    )
+    rel = "kazma-core/kazma_core/planted.py"
+    assert [(w, k) for w, k, _ in loop_calls(rel, planted)] == [
+        (f"{rel}::chained", "asyncio.run"),
+        (f"{rel}::renamed", "asyncio.run"),
+        (f"{rel}::runner", "asyncio.Runner"),
+        (f"{rel}::made", "asyncio.new_event_loop"),
+        (f"{rel}::made", "asyncio.new_event_loop"),
+        (f"{rel}::made", "asyncio.new_event_loop"),
+        (f"{rel}::made", "asyncio.run"),
+    ]
+
+
 def test_a_main_a_server_module_calls_is_found() -> None:
     entry = "kazma_core.observability.failover_drill"
     sources = {
@@ -456,6 +510,36 @@ def test_from_a_running_loop_it_runs_on_a_thread_of_its_own() -> None:
     assert loop is not server_loop and thread.startswith("kazma-test-runner") and thread != server_thread
     assert isinstance(loop, asyncio.SelectorEventLoop) and loop.is_closed()
     assert len(refused) == 2 and all("loop" in r for r in refused), refused
+
+
+def test_the_work_knows_the_loop_that_handed_it_over() -> None:
+    """``calling_loop`` names the loop whose thread handed the work over --
+    in the work, and in a loop it runs of its own -- and nothing anywhere
+    else: not with no loop, not in the caller's own context after, not once
+    that loop is closed."""
+    from kazma_core import eventloop
+    from kazma_core.eventloop import calling_loop, run_coroutine_sync, run_where_no_loop
+
+    assert calling_loop() is None
+    assert run_where_no_loop(calling_loop) is None, "no loop here: no one handed it over"
+    seen: dict[str, object] = {}
+
+    async def nested() -> object:
+        return calling_loop()
+
+    async def server() -> asyncio.AbstractEventLoop:
+        seen["work"] = run_where_no_loop(calling_loop)
+        seen["its own loop"] = run_where_no_loop(lambda: run_coroutine_sync(nested()))
+        seen["the caller after"] = calling_loop()
+        return asyncio.get_running_loop()
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        loop = runner.run(server())
+    assert seen["work"] is loop and seen["its own loop"] is loop, seen
+    assert seen["the caller after"] is None
+    closed = contextvars.copy_context()
+    closed.run(eventloop._CALLED_FROM.set, loop)
+    assert loop.is_closed() and closed.run(calling_loop) is None
 
 
 def test_what_the_work_raised_is_raised_to_the_caller() -> None:

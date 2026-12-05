@@ -201,7 +201,11 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   in; `selector=True` for psycopg); a sync function that must run where no
   loop runs goes through `run_where_no_loop` (the start's arming). Both
   still block the caller: an async body awaits the coroutine, or
-  `to_thread`. Never `nest_asyncio`, and never `run_coroutine_threadsafe`
+  `to_thread`. What the work would have left running on the caller's loop
+  goes there: `eventloop.calling_loop()` names it, and `ops_alerts._dispatch`
+  hands its delivery task to it with `call_soon_threadsafe` (the arming's
+  alert went to a delivery thread before the chat bus was connected; the
+  review of 1146b4148). Never `nest_asyncio`, and never `run_coroutine_threadsafe`
   onto the loop of the thread that then waits for it (the offsite copy
   waited 2100 s for itself). Gate: `tests/test_loops_from_sync_code.py`
   finds every `asyncio.run`, `asyncio.Runner`, `new_event_loop`,

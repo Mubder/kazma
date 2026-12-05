@@ -82,8 +82,10 @@ class _Server:
                  template: tuple | None = None) -> None:
         self.leftovers, self.login, self.template, self.said, self.closed = leftovers, login, template, [], 0
         self._last = ""
+        self.opened: list[str] = []  # the address of each connection
 
     def connect(self, *args, **kwargs):
+        self.opened.append(str(args[0] if args else kwargs.get("conninfo", "")))
         return self
 
     def __enter__(self):
@@ -152,7 +154,9 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
                      f'DROP DATABASE IF EXISTS "{crashed}" WITH (FORCE)',
                      f'DROP DATABASE IF EXISTS "{made}" WITH (FORCE)'], said
     assert closed_while_making == 0, "the maker's connection, and its lock, are held while the makers run"
-    assert options == "-c statement_timeout=5000 -c search_path=public,pg_temp"
+    # The reference's own bound first, the address's own timeout after it
+    # (it wins), the path last (it wins over both).
+    assert options == "-c statement_timeout=120000 -c statement_timeout=5000 -c search_path=public,pg_temp"
     assert options.endswith(f"-c search_path={reference_schema.MAKERS_PATH}")
     assert "search_path" not in str(conninfo_to_dict(url).get("options")), "the control: the address names no path"
     assert said[:2] == [reference_schema._NO_IDLE_TIMEOUT, reference_schema._MAKERS_LOCK], \
@@ -163,6 +167,51 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
     assert said.index(drops[1]) < said.index(f'CREATE DATABASE "{made}" TEMPLATE template0')
     assert reference_schema._SCRATCH_NAME.match(made)
     assert server.closed == 1, "one connection made it, held the lock and dropped it"
+
+
+def test_every_statement_of_the_reference_is_bounded(monkeypatch) -> None:
+    """The review of 1146b4148 (Low): the start that arms waits for the
+    reference, whose connections, checkouts and locks were bounded but whose
+    statements were not; a connected server that stopped answering held the
+    start. Now every connection it opens -- the maker's, the leftovers', the
+    template's, a second one to drop it, and the scratch database's address
+    every maker and ``apply`` use -- carries ``statement_timeout``. Control:
+    the address of the real database itself carries none."""
+    import contextlib
+
+    psycopg = pytest.importorskip("psycopg")
+    conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
+    from kazma_core.db import reference_schema, row_security
+
+    bound = f"-c statement_timeout={getattr(reference_schema, 'STATEMENT_TIMEOUT_MS', '')}"
+    assert bound != "-c statement_timeout=" and int(bound.rpartition("=")[2]) > 0, bound
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    server = _Server([])
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+
+    def no_drop(*_a, **_k):
+        raise psycopg.OperationalError("the maker's connection broke")
+
+    with contextlib.ExitStack() as stack:
+        scratch = stack.enter_context(reference_schema.scratch_database(url))
+        monkeypatch.setattr(server, "execute", no_drop)  # the drop goes to a second connection
+    opened = [str(conninfo_to_dict(address).get("options") or "") for address in server.opened]
+    assert len(opened) == 2, "the maker's, and the second one that drops it"
+    assert all(options.startswith(bound) for options in opened), opened
+    assert conninfo_to_dict(scratch)["options"].startswith(bound)
+    # The template's reading, on a copy of it.
+    template = _Server([])
+    monkeypatch.setattr(psycopg, "connect", template.connect)
+    monkeypatch.setattr(reference_schema, "_template_strangers", lambda _conn: [])
+    reference_schema._check_template(url, "kazma_reference_1765000000_0123456789ab")
+    [copy] = [conninfo_to_dict(address) for address in template.opened]
+    assert copy["dbname"] == "kazma_reference_1765000000_0123456789ab" and copy["options"].startswith(bound)
+    leftovers: list[str] = []
+    monkeypatch.setattr(row_security, "_owner_connect",
+                        lambda address, **_kw: leftovers.append(address) or _Server([]))
+    reference_schema.drop_leftovers(url)
+    assert str(conninfo_to_dict(leftovers[0]).get("options") or "").startswith(bound)
+    assert "options" not in conninfo_to_dict(url), "the control: the database's own address is not changed"
 
 
 def test_a_login_that_may_not_create_a_database_is_said_as_that(monkeypatch) -> None:

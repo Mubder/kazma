@@ -41,7 +41,10 @@ command line's ``prove`` runs with no loop and held). So:
   - :func:`run_where_no_loop` -- call a function where no event loop runs:
     here when none runs on this thread, else on a thread of its own, joined,
     the caller's context copied in, its result returned and what it raised
-    raised here. The server's start arms the lock through it.
+    raised here. The server's start arms the lock through it. Work it would
+    have left running on the caller's loop goes there
+    (:func:`calling_loop`): the arming's alerts are delivered by the
+    server's loop, as before.
 
   - :func:`run_coroutine_sync` -- run a coroutine to completion from sync
     code, on a loop of its own, wherever it is called (through
@@ -72,6 +75,7 @@ from typing import Any, Callable, TypeVar
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "calling_loop",
     "is_proactor_loop",
     "log_running_loop",
     "run_coroutine_sync",
@@ -81,6 +85,11 @@ __all__ = [
 ]
 
 _T = TypeVar("_T")
+
+#: The running loop of the thread that handed the work in this context to
+#: :func:`run_where_no_loop` (:func:`calling_loop`).
+_CALLED_FROM: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = contextvars.ContextVar(
+    "kazma_called_from_loop", default=None)
 
 #: How long the caller's thread waits on the worker between looks: a stop
 #: signal (Ctrl+C, the guard's stop) reaches a waiting main thread between
@@ -111,17 +120,36 @@ def run_where_no_loop(fn: Callable[..., _T], *args: Any, name: str = "kazma-no-l
     For sync code that a loop's thread may reach and that runs a loop of its
     own, or calls code that does -- the server's start inside uvicorn's
     factory. *fn* must not wait for the calling thread's loop: that loop
-    waits for *fn*."""
+    waits for *fn*. What *fn* would have started on that loop and left
+    running -- an alert's delivery task -- it hands to it
+    (:func:`calling_loop`)."""
     if not _loop_runs_here():
         return fn(*args, **kwargs)
+    context = contextvars.copy_context()
+    context.run(_CALLED_FROM.set, asyncio.get_running_loop())
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
     try:
-        done = worker.submit(contextvars.copy_context().run, fn, *args, **kwargs)
+        done = worker.submit(context.run, fn, *args, **kwargs)
         while not done.done():
             wait_for_futures((done,), timeout=_WAIT_STEP_S)
         return done.result()
     finally:
         worker.shutdown(wait=False)
+
+
+def calling_loop() -> asyncio.AbstractEventLoop | None:
+    """The event loop whose thread handed this work to
+    :func:`run_where_no_loop` -- the server's, when ``create_app()`` arms the
+    second lock -- while it is open; None anywhere else. Work the caller
+    would have started on its loop and left running goes there with
+    ``loop.call_soon_threadsafe``, and runs once that loop has control again:
+    an alert's delivery task (``ops_alerts._dispatch``) is delivered by the
+    server's chat apps, as an alert raised on the loop is, never by a
+    delivery thread on a loop of its own before they are connected (the
+    review of 1146b4148). Never waited for from here: that loop is waiting
+    for this work."""
+    loop = _CALLED_FROM.get()
+    return loop if loop is not None and not loop.is_closed() else None
 
 
 def run_coroutine_sync(coroutine: Coroutine[Any, Any, _T], *, selector: bool = False,
