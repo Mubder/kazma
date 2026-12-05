@@ -320,3 +320,37 @@ def test_control_a_planted_json_refusal_is_found() -> None:
     ''')
     assert _direct_answers(planted) == ["line 4: JSONResponse"]
     assert _helpers_returned("def f():\n    return _json_refusal(1)\n") - REFUSAL_HELPERS == {"_json_refusal"}
+
+
+# ── A page the person's role may not open (2026-12-05) ───────────────────
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_role_refused_page_is_a_page_and_the_api_keeps_its_json(lang) -> None:
+    """``/setup`` and ``/mcp`` are the admin's: an operator's navigation gets
+    a page in their language (the auth middleware's refusal); an API call
+    gets the JSON it always did."""
+    from kazma_ui.i18n import set_request_language
+
+    operator = {"username": "layla", "role": "operator", "user_id": "u1", "actor": "login",
+                "source": "session"}
+    set_request_language(lang)
+    try:
+        page = auth._role_refusal(operator, "/mcp", "GET", page=True)
+        api = auth._role_refusal(operator, "/api/mcp/servers", "GET")
+    finally:
+        set_request_language("en")
+    body = page.body.decode()
+    assert page.status_code == 403 and page.media_type == "text/html"
+    want_dir = "rtl" if lang == "ar" else "ltr"
+    assert f'<html lang="{lang}" dir="{want_dir}">' in body and 'data-code="forbidden_role"' in body
+    assert t("refused.role_title", lang) in body
+    assert api.status_code == 403 and api.body == b'{"detail":"Forbidden for your role"}'
+
+
+def test_the_mcp_page_is_the_admins() -> None:
+    from kazma_core.security.platform_rbac import role_allows
+
+    assert not role_allows("operator", "/mcp", "GET")
+    assert role_allows("admin", "/mcp", "GET")
+    assert role_allows("operator", "/memory", "GET"), "control: a member's page"

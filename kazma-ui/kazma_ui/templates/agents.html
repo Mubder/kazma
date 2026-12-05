@@ -45,6 +45,9 @@
     <p x-show="statusLoaded" style="color:var(--text-muted);font-size:.8rem;"><span x-text="t('agents.last_updated')"></span>: <span x-text="statusUpdatedAt"></span></p>
   </div>
   <!-- ── Personality Templates ── -->
+  {# The install's personality is the admin's to choose (/api/settings): not
+     on a member's page (2026-12-05). #}
+  {% if (install_settings_here is not defined or install_settings_here()) %}
   <section class="card agents-block" aria-labelledby="agents-personality-title" x-cloak>
     <h2 id="agents-personality-title" class="card-title agents-card-title">
       <span class="icon-tile icon-tile-sm" x-html="KazmaIcons.sparkles({width:18,height:18})"></span>
@@ -67,6 +70,7 @@
       </template>
     </div>
   </section>
+  {% endif %}
 
   <!-- ── Stat tiles ── -->
   <div class="metrics-grid agents-tiles agents-block">

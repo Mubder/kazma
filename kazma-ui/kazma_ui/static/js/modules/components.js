@@ -796,6 +796,7 @@ export function sidebarComponent() {
             // Notify other components immediately (optimistic)
             document.dispatchEvent(new CustomEvent('model-changed', { detail: model }));
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const res = await fetch('/api/settings/active_model', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -859,6 +860,7 @@ export function sidebarModel() {
         async saveModel() {
             if (!this.selectedModel) return;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 await window.kazmaSave('/api/settings/active_model', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -981,6 +983,7 @@ export function systemAlertsBanner() {
             if (this.installing) return;
             this.installing = true;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const res = await fetch('/api/system/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

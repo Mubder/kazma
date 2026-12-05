@@ -1068,6 +1068,7 @@ jobs:
             tests/e2e/test_livekit_client_and_policy.py \
             tests/e2e/test_two_tabs_two_spaces.py \
             tests/e2e/test_remembered_space_browser.py \
+            tests/e2e/test_member_pages_browser.py \
             tests/e2e/test_shared_spaces_browser.py \
             tests/e2e/test_space_membership_browser.py \
             tests/e2e/test_document_moves_browser.py \

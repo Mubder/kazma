@@ -91,7 +91,7 @@ def _unknown_rules(items: list[NavItem]) -> list[str]:
     bad = []
     for item in items:
         rule = item.shown_when
-        if rule in ("", "development", "spaces"):
+        if rule in ("", "development", "spaces", "admin"):
             continue
         if rule.startswith("feature:") and rule.split(":", 1)[1] in FEATURES:
             continue
@@ -101,6 +101,19 @@ def _unknown_rules(items: list[NavItem]) -> list[str]:
 
 def test_every_rule_is_one_the_page_can_ask() -> None:
     assert not _unknown_rules(list(ITEMS))
+
+
+def test_the_admin_rule_follows_the_viewer(monkeypatch) -> None:
+    """``shown_when="admin"`` (MCP, 2026-12-05): the admin's pages are offered
+    to whoever may use the admin's routes (``auth.install_settings_here``)."""
+    from kazma_ui import auth, nav_menu
+
+    mcp = next(item for item in ITEMS if item.id == "mcp")
+    assert mcp.shown_when == "admin"
+    monkeypatch.setattr(auth, "install_settings_here", lambda: True)
+    assert nav_menu._shown_here(mcp)
+    monkeypatch.setattr(auth, "install_settings_here", lambda: False)
+    assert not nav_menu._shown_here(mcp)
 
 
 def test_control_a_rule_the_page_cannot_ask_is_reported() -> None:

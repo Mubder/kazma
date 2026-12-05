@@ -142,7 +142,9 @@ ITEMS: tuple[NavItem, ...] = (
     # files the agents and tools work on, beside the skills and MCP servers.
     NavItem("agents", "/agents", "nav.agents", "agents", "agents"),
     NavItem("skills", "/skills", "nav.skills", "agents", "skills"),
-    NavItem("mcp", "/mcp", "nav.mcp", "agents", "mcp"),
+    # MCP servers are the install's: the admin's page and routes (2026-12-05:
+    # a member's sidebar offered a page whose every call was refused).
+    NavItem("mcp", "/mcp", "nav.mcp", "agents", "mcp", shown_when="admin"),
     NavItem("ide", "/ide", "nav.ide", "agents", "ide", shown_when="development"),
     # Activity
     NavItem("dashboard", "/dashboard", "nav.dashboard", "activity", "dashboard"),
@@ -376,6 +378,11 @@ def _shown_here(item: NavItem) -> bool:
         from kazma_core.spaces.scope import spaces_enforced
 
         return spaces_enforced()
+    if rule == "admin":
+        # The admin's pages (no I/O: the tenant middleware recorded the viewer).
+        from kazma_ui.auth import install_settings_here
+
+        return install_settings_here()
     if rule.startswith("feature:"):
         from kazma_core.spaces.features import feature_here
 

@@ -59,6 +59,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "spaces.refused.sign_in_again": {"en": "Sign in with another account", "ar": "تسجيل الدخول بحساب آخر"},
     "spaces.refused.try_again": {"en": "Try again", "ar": "حاول مرة أخرى"},
     "spaces.refused.back_to_chat": {"en": "Back to chat", "ar": "العودة إلى المحادثة"},
+    # A page the person's role may not open (auth._role_refusal, 2026-12-05).
+    "refused.role_title": {"en": "Not available to you", "ar": "غير متاح لك"},
+    "refused.role_body": {
+        "en": "This page is for the admin of this Kazma. Ask them if you need something here.",
+        "ar": "هذه الصفحة لمسؤول Kazma هذا. اسأله إن احتجت شيئًا منها.",
+    },
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
     "oauth.sign_in_from": {

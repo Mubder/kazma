@@ -1527,7 +1527,15 @@ def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
     return role_allows(str(principal.get("role") or "viewer"), path, method)
 
 
-def _role_refusal(principal: dict[str, Any] | None, path: str, method: str) -> Response | None:
+def _is_page_request(method: str, path: str) -> bool:
+    """``refusal_page.page_request``: whether ``method path`` is a page."""
+    from kazma_ui.refusal_page import page_request
+
+    return page_request(method, path)
+
+
+def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
+                  page: bool = False) -> Response | None:
     """The HTTP middleware's role check: a 403 when *principal* may not do
     ``method path`` (:func:`principal_allows`; no principal is a viewer),
     else None. One function, so the Spaces matrix's cases test a member as
@@ -1547,6 +1555,16 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str) -> R
             media_type="application/json",
         )
     logger.warning("[RBAC] denied role=%s %s %s", who.get("role") or "viewer", method, path)
+    if page:
+        # A page navigation is answered with a page in the reader's language,
+        # never the API's JSON (refusal_page, 2026-12-05).
+        from kazma_ui.i18n import current_language, t
+        from kazma_ui.refusal_page import refusal_page
+
+        lang = current_language()
+        return refusal_page(title=t("refused.role_title", lang), text=t("refused.role_body", lang),
+                            link_href="/chat", link_label=t("spaces.refused.back_to_chat", lang),
+                            status_code=403, element_id="role-refused", lang=lang, code="forbidden_role")
     return Response(
         content='{"detail":"Forbidden for your role"}',
         status_code=403,
@@ -1964,7 +1982,8 @@ def create_auth_middleware(
                 principal = await asyncio.to_thread(get_request_principal, request)
                 # Shared-secret and admin still full access: principal_allows,
                 # the one role rule (the Spaces matrix's cases apply it too).
-                refused = _role_refusal(principal, path, request.method)
+                refused = _role_refusal(principal, path, request.method,
+                                        page=_is_page_request(request.method, path))
                 if refused is not None:
                     return refused
             except Exception as exc:

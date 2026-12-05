@@ -108,7 +108,10 @@
   <div class="notice tone-warning xs-warn" x-show="status.restore_paused" role="alert" x-cloak>
     <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
     {{ t('x_studio.restore_pause') }}
+    {# Resuming is the admin's (POST /api/x/resume). #}
+    {% if (install_settings_here is not defined or install_settings_here()) %}
     <button class="btn btn-secondary btn-sm" @click="resumePublishing()" :disabled="busy">{{ t('x_studio.resume_publishing') }}</button>
+    {% endif %}
   </div>
 
   <div class="notice tone-warning xs-warn" x-show="!status.can_post" x-cloak>

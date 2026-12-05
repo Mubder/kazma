@@ -1,5 +1,48 @@
 # CHANGELOG
 
+## A member's pages ask only for what the member may have (2026-12-05)
+
+The owner's live test as a member (an operator in a personal space): the
+Memory, Documents and Agents pages called admin-only routes --
+`/api/system/status` every five seconds, `/api/memory/v2/queue`,
+`/api/import/history/status`, `/api/documents/ops/audit`,
+`/api/settings/agent` and its personalities -- each refused with a
+WARNING (`[RBAC] denied role=operator`). Nothing leaked; the warnings
+drowned real ones and the panels said "failed".
+
+- **Each admin-only call asks first**, with what the page already knows
+  (`window.kazmaInstallSettings()`, from `<meta
+  name="kazma-install-settings">`), and the member's page does not draw
+  the panel: Memory's install status, health parts, task queue, backups
+  and history import; the documents audit and clean-up; the agent's
+  personality; the Dashboard's spend, charts, answer quality and chats;
+  skills' install, switch and remove; the Swarm page's worker metrics,
+  worker management, output routing and reap; the cron timezone note,
+  X's resume, the problem report (`/api/support`) and the model picker's
+  writes.
+- **The MCP page is the admin's** (`/mcp` joins `_ADMIN_PREFIXES`; every
+  call it made was already the admin's) and the menu offers it only to
+  the admin (`shown_when="admin"`). A page the person's role may not open
+  is a refusal page in their language, never `{"detail":"Forbidden for
+  your role"}` (`auth._role_refusal`).
+- **The gate** `tests/test_member_pages_ask_only_what_they_may.py` reads
+  every page script's API paths (and the paths built from them) against
+  the role table, the handlers that ask for the admin (a declared list,
+  held both ways against the built app) and the swarm's role table;
+  scripts of admin pages and Settings > Install are declared. Controls: a
+  planted call, the Memory page without its guard, an undeclared admin
+  script, the handler scan finding the documents audit.
+  `tests/e2e/test_member_pages_browser.py` tours every page a member can
+  reach and every Settings tab they see: no refused call (the owner's
+  tour reaches the admin's panels, the control), /mcp a page in English
+  and Arabic. On the old code the tour met live's exact refusals.
+- **Left for the owner:** a member granted the swarm feature still sees
+  Dispatch, a checkpoint's Approve/Reject/Cancel/Retry and a bus
+  approval's buttons, which the swarm's role table keeps the admin's
+  "until feature grants give the swarm to others" (`KNOWN_OPEN` in the
+  gate). Bringing one's own chat history in is the admin's
+  (`/api/import`) though Spaces' feature notes call it the person's own.
+
 ## A member who signs in where the owner was lands in their own space; a refused page is a page (2026-12-05)
 
 On live, Spaces enforced, the owner opened an invitation in another browser

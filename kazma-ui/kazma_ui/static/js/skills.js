@@ -30,6 +30,7 @@ function skillsApp() {
             }
             this.installing = true;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -52,6 +53,7 @@ function skillsApp() {
 
         async toggleSkill(skillId, enabled) {
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 await window.kazmaSave('/api/skills/toggle', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -73,6 +75,7 @@ function skillsApp() {
                 danger: true,
             }))) return;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const body = await window.kazmaSave('/api/skills/uninstall', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -93,6 +96,7 @@ function skillsApp() {
 
         async installSkill(skillId) {
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -150,6 +154,7 @@ function skillsApp() {
             if (!source) return;
             this.installing = source;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

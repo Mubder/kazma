@@ -59,6 +59,9 @@ _ADMIN_PREFIXES = (
     "/api/import",
     "/api/system",
     "/api/mcp",
+    # The MCP servers' page: every call it makes is under /api/mcp. A member
+    # opened it from the sidebar and was refused each call (2026-12-05).
+    "/mcp",
     "/api/connectors",
     "/api/providers",
     "/api/provider",

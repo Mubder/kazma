@@ -444,8 +444,9 @@
           </div>
         </div>
 
-        {# Garbage collection — dry-run then confirm #}
-        <div style="margin-top:.6rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;">
+        {# Garbage collection — dry-run then confirm. The admin's (its
+           handler asks): not on a member's page (2026-12-05). #}
+        <div style="margin-top:.6rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
           <button class="btn btn-secondary btn-sm" @click="runGc()" :disabled="maintenanceRunning">
             <span x-show="!maintenanceRunning" x-cloak>{{ t('documents.run_gc') }}</span>
             <span x-show="maintenanceRunning" x-cloak>{{ t('documents.working') }}</span>
@@ -456,7 +457,9 @@
           </span>
         </div>
 
-        {# Operational audit history #}
+        {# Operational audit history: the admin's (its route asks), not on a
+           member's page (2026-12-05). #}
+        {% if (install_settings_here is not defined or install_settings_here()) %}
         <details style="margin-top:.5rem;">
           <summary style="cursor:pointer;font-size:.8rem;">{{ t('documents.audit_history') }} (<span x-text="auditEvents.length"></span>)</summary>
           <div x-show="auditFailed" x-cloak role="alert" style="color:var(--text-muted);font-size:.74rem;padding:.3rem 0;">{{ t('documents.audit_load_failed') }}</div>
@@ -471,6 +474,7 @@
             </div>
           </template>
         </details>
+        {% endif %}
       </div>
     </div>
   </div>
