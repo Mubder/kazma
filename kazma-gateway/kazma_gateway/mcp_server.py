@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
+from kazma_core.eventloop import run_coroutine_sync
 from kazma_core.security.secret_compare import same_secret
 
 logger = logging.getLogger("kazma.mcp.ide_server")
@@ -204,13 +205,11 @@ MCP_TOOL_TO_SAFETY = {
 
 
 def _run_sync(coro):
-    """Run a coroutine synchronously, creating a fresh loop when needed.
-
-    asyncio.get_event_loop() fails with RuntimeError when no current loop
-    exists (e.g. after pytest async tests tear down their loops). Use
-    asyncio.run() which always creates a fresh loop.
+    """Run a coroutine synchronously, on a fresh loop of its own wherever
+    it is called (``eventloop.run_coroutine_sync``): ``asyncio.run`` raised
+    where a loop already ran on the calling thread.
     """
-    return asyncio.run(coro)
+    return run_coroutine_sync(coro, name="kazma-mcp-tool")
 
 
 def _resolve(root: Path, p: str, *, write: bool = False) -> Path:

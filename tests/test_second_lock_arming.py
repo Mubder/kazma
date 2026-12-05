@@ -1329,3 +1329,183 @@ def test_every_alert_the_lock_names_is_in_the_catalog() -> None:
     assert len(names) == 4, names
     assert all(entry_for(getattr(second_lock, n)) is not None for n in names)
     assert entry_for("spaces.second_lock_planted") is None, "the control: an unknown key is found"
+
+
+# ── armed at a real start: create_app() runs on uvicorn's loop (2026-12-05) ──
+#
+# serve.py starts the server through uvicorn's app factory: uvicorn's
+# ``Server._serve`` (async) calls ``config.load()``, which calls
+# ``create_app()`` on the event loop's own thread while that loop runs. The
+# arming ran there inline, and its proof's reference made LangGraph's
+# checkpoint tables with ``asyncio.Runner`` -- "Cannot run the event loop
+# while another loop is running": on the live install (5 Dec 2026) the proof
+# said ``reference_failed`` (internal_error) and the lock never armed. The
+# command line's ``prove`` runs with no loop, and every test built the app
+# with none, so nothing caught it.
+
+_SCRATCH = "postgresql://kazma@127.0.0.1:1/kazma_reference_1765000000_0123456789ab"
+
+
+class _OwnersCatalog:
+    """The owner's connection to a database, as the reference reads it: a
+    cursor whose every read the test's ``_shape`` stand-in answers."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self, *args, **kwargs):
+        return self
+
+
+def _reference_on_stand_ins(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
+    """The second lock's reference with Postgres stood in for, below the
+    makers: a scratch database that is an address, the shared tables' and
+    the memory mirror's makers recorded, LangGraph's checkpointer opened and
+    closed by async stand-ins that note the loop and thread they ran on,
+    ``apply`` whole, every table's shape the same. ``_make_checkpoints`` and
+    ``make`` are the real ones."""
+    import contextlib
+    import threading
+
+    from kazma_core import checkpoints_pg
+    from kazma_core.db import reference_schema, row_security
+
+    seen: dict[str, list] = {"made": [], "loops": [], "threads": []}
+
+    @contextlib.contextmanager
+    def scratch(url: str, **_kw):
+        seen["made"].append("scratch database")
+        yield _SCRATCH
+
+    async def open_saver(dsn: str, **_kw):
+        import asyncio
+
+        seen["loops"].append(asyncio.get_running_loop())
+        seen["threads"].append(threading.current_thread().name)
+        seen["made"].append("checkpoints")
+        return object()
+
+    async def close_saver(saver) -> bool:
+        return True
+
+    monkeypatch.setattr(reference_schema, "scratch_database", scratch)
+    monkeypatch.setattr(reference_schema, "_make_shared", lambda dsn: seen["made"].append("shared tables"))
+    monkeypatch.setattr(reference_schema, "_make_mirror", lambda dsn: seen["made"].append("memory mirror"))
+    monkeypatch.setattr(checkpoints_pg, "open_postgres_checkpointer", open_saver)
+    monkeypatch.setattr(checkpoints_pg, "close_postgres_checkpointer", close_saver)
+    monkeypatch.setattr(row_security, "apply", lambda url, **_kw: row_security.Applied())
+    monkeypatch.setattr(row_security, "_owner_connect", lambda url, **_kw: _OwnersCatalog())
+    monkeypatch.setattr(row_security, "_shape", lambda cur, table: {"table": table})
+    monkeypatch.setattr(row_security, "_references", {})
+    return seen
+
+
+def _on_a_running_loop(call):
+    """*call*() on a thread whose event loop runs, as uvicorn's factory
+    calls ``create_app()``: inside a coroutine, on a selector loop (the
+    loop serve.py gives uvicorn on Windows)."""
+    import asyncio
+
+    async def factory():
+        return call(), asyncio.get_running_loop()
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        return runner.run(factory())
+
+
+def test_the_reference_is_made_from_the_servers_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Called on a thread whose loop runs, the reference's makers run --
+    LangGraph's checkpoint tables on a loop of their own, never the
+    server's -- and the reference is compared, not "could not be made". On
+    fa88f9afd: one finding, ``reference_failed`` with internal_error and
+    "Cannot run the event loop while another loop is running", as on the
+    live install. Control: with no loop running, the same call makes it on
+    this thread."""
+    import threading
+
+    from kazma_core.db import row_security
+
+    seen = _reference_on_stand_ins(monkeypatch)
+    rules = row_security.rules("")
+    found, server_loop = _on_a_running_loop(
+        lambda: row_security._reference_findings(_OwnersCatalog(), _PG, rules, [], None))
+    assert found == [], [(f.reason, f.problem) for f in found]
+    assert seen["made"] == ["scratch database", "shared tables", "memory mirror", "checkpoints"], seen["made"]
+    assert seen["loops"][0] is not server_loop, "LangGraph's tables were made on a loop of their own"
+    assert seen["threads"][0] != threading.current_thread().name, "on a thread where no loop runs"
+    # The control: no loop runs here, so the maker runs on this thread.
+    monkeypatch.setattr(row_security, "_references", {})
+    assert row_security._reference_findings(_OwnersCatalog(), _PG, rules, [], None) == []
+    assert seen["threads"][1] == threading.current_thread().name
+
+
+def test_a_start_on_the_servers_loop_arms_the_lock(record: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``arm_at_start`` called on a thread whose loop runs, the proof
+    making its reference for real (Postgres stood in for below the makers):
+    the lock arms. On fa88f9afd it was not armed, ``reference_failed``.
+    Control: the same arming with no loop running."""
+    from kazma_core.db import reference_schema, row_security, second_lock
+    from kazma_core.spaces import scope
+
+    not_armed(monkeypatch)
+    _reference_on_stand_ins(monkeypatch)
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda *_a, **_k: True)
+    monkeypatch.setenv(second_lock.SWITCH, "1")
+    monkeypatch.setattr(scope, "_enforced", True)
+    monkeypatch.setattr(reference_schema, "drop_leftovers", lambda url: [])
+    monkeypatch.setattr(second_lock, "_known_spaces", lambda: {"default"})
+    monkeypatch.setattr(second_lock, "_connection_budget",
+                        lambda url: second_lock.Budget(pools=[("agent", 4)], headroom=10, max_connections=100,
+                                                       reserved=3, others=0))
+    rules = row_security.rules("")
+
+    def prove(url: str, known, **_kw) -> object:
+        """The proof's reference, made as ``check(reference=True)`` makes it;
+        the rest of the catalog's reading is the other tests' (it holds)."""
+        return row_security.Proof(findings=row_security._reference_findings(_OwnersCatalog(), url, rules, [], None))
+
+    monkeypatch.setattr(row_security, "prove", prove)
+    pytest.importorskip("psycopg")  # arm_at_start asks for the driver first
+    state, _loop = _on_a_running_loop(lambda: second_lock.arm_at_start(_PG))
+    assert state.armed and state.reason == "", (state.reason, state.why, state.detail)
+    assert row_security.armed()
+    # The control: a start with no loop running arms the same way.
+    second_lock._reset_for_tests()
+    not_armed(monkeypatch)
+    monkeypatch.setattr(row_security, "_references", {})
+    assert second_lock.arm_at_start(_PG).armed and row_security.armed()
+
+
+def test_create_app_on_a_running_loop_arms_where_no_loop_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real ``create_app()`` built the way uvicorn's factory builds it,
+    on a thread whose loop runs: the arming runs where no loop runs, and the
+    start waits for its verdict before it goes on. On fa88f9afd it ran on
+    the server's loop. Control: built with no loop running, the arming runs
+    on this thread, as before."""
+    import asyncio
+    import threading
+
+    from kazma_core.db import second_lock
+    from tests._secured_app import secured_app
+
+    calls: list[tuple[bool, str]] = []
+
+    def arm(url: str | None = None) -> object:
+        try:
+            asyncio.get_running_loop()
+            loop_here = True
+        except RuntimeError:
+            loop_here = False
+        calls.append((loop_here, threading.current_thread().name))
+        return second_lock.Arming()
+
+    monkeypatch.setattr(second_lock, "arm_at_start", arm)
+    _on_a_running_loop(lambda: secured_app(monkeypatch))
+    assert len(calls) == 1, calls
+    assert calls[0][0] is False, "the arming ran on the server's loop"
+    assert calls[0][1] != threading.current_thread().name
+    secured_app(monkeypatch)  # the control: no loop runs here
+    assert calls[1] == (False, threading.current_thread().name), calls

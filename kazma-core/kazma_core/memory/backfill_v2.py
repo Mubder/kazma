@@ -194,7 +194,7 @@ def _llm_extract_beliefs_from_memories(
     Far more accurate than regex — the LLM understands context and
     rejects conversational noise. Returns the count of beliefs stored.
     """
-    import asyncio
+    from kazma_core.eventloop import run_coroutine_sync
 
     try:
         from kazma_core.memory.belief_mutation import mutate_belief
@@ -276,7 +276,6 @@ def _llm_extract_beliefs_from_memories(
             + format_untrusted_block(batch_text, source="legacy_memories")
         )
         try:
-            import asyncio
             import inspect
             import re as _re
 
@@ -287,16 +286,11 @@ def _llm_extract_beliefs_from_memories(
                 {"role": "user", "content": prompt},
             ], work="backfill")
             if inspect.isawaitable(res):
-                try:
-                    loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    loop = None
-                if loop and loop.is_running():
-                    import nest_asyncio
-                    nest_asyncio.apply()
-                    res = loop.run_until_complete(res)
-                else:
-                    res = asyncio.run(res)
+                # On a loop of its own, on a thread of its own when a loop
+                # runs here. Until 2026-12-05 that case patched the running
+                # loop with nest_asyncio (for good: every later await on it
+                # re-entered) and ran the call inside it.
+                res = run_coroutine_sync(res, name="kazma-backfill-extract")
 
             raw = res.content if hasattr(res, "content") else res
             if not isinstance(raw, str):

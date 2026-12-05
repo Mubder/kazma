@@ -42,7 +42,6 @@ here, or declared as making no rule's table (:data:`OUTSIDE_THE_RULES`):
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import secrets
@@ -460,17 +459,22 @@ def _make_mirror(dsn: str) -> None:
 
 
 def _make_checkpoints(dsn: str) -> None:
+    """LangGraph's checkpoint tables, made by the saver's own ``setup()`` on
+    a loop of its own (``eventloop.run_coroutine_sync``; a selector loop:
+    psycopg's async connections refuse Windows' Proactor loop). Wherever it
+    is called: the look's thread and a command have no loop, but a start
+    reaches it from ``create_app()``, which uvicorn's factory calls on the
+    server's loop -- there ``asyncio.Runner`` raised "Cannot run the event
+    loop while another loop is running", and the lock never armed at a real
+    start (2026-12-05)."""
     from kazma_core.checkpoints_pg import close_postgres_checkpointer, open_postgres_checkpointer
+    from kazma_core.eventloop import run_coroutine_sync
 
     async def _setup() -> None:
         saver = await open_postgres_checkpointer(dsn, max_size=REFERENCE_POOL_MAX)
         await close_postgres_checkpointer(saver)
 
-    # psycopg's async connections need a selector loop on Windows; this runs
-    # in a thread of its own (the look's, or a command's), never on the
-    # server's loop.
-    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-        runner.run(_setup())
+    run_coroutine_sync(_setup(), selector=True, name="kazma-reference-checkpoints")
 
 
 def _make_vectors(dsn: str, table: str, dimension: int | None) -> None:

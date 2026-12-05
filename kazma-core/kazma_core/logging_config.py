@@ -105,6 +105,7 @@ from kazma_core.security.url_credentials import mask_urls_in_text
 __all__ = [
     "StructuredJSONFormatter",
     "SafeTimedRotatingFileHandler",
+    "command_console",
     "setup_logging",
     "is_debug",
     "LOG_LEVELS",
@@ -608,6 +609,36 @@ class _OneLineFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         _one_record(record)
         return True
+
+
+#: How a command's console shows a record of Kazma's log.
+_COMMAND_FORMAT = "  [log] %(levelname)s %(name)s: %(message)s"
+
+
+def command_console(level: int = logging.WARNING) -> logging.Handler | None:
+    """A command's own console for Kazma's log, when nothing has set the log
+    up (:func:`setup_logging` not run, no handler on the root logger):
+    records at *level* and above on stderr, secrets masked and each one line
+    (its traceback indented), as the install's log has them -- and nothing
+    written to the install's log file, which a command run beside the
+    server never shares. Returns the handler, or None when the log is set
+    up already (``kazma`` itself, a test run).
+
+    A command that tells its reader "the log says why, under ref X" calls it
+    first: without it the ref went to Python's last-resort stderr, unmasked
+    and many lines, and the message named kazma.log (scripts/row_security.py,
+    2026-12-05)."""
+    root = logging.getLogger()
+    if _logging_configured or root.handlers:
+        return None
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(level)
+    handler.addFilter(_OneLineFilter())
+    handler.setFormatter(logging.Formatter(_COMMAND_FORMAT))
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > level:
+        root.setLevel(level)
+    return handler
 
 
 class _LogQueueHandler(logging.handlers.QueueHandler):

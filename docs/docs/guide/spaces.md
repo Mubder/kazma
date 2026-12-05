@@ -370,7 +370,11 @@ waits for it: People refuses a new account until the lock is armed.
    is refused, and memory's copies on this database name each memory's own
    space. It must end with "The lock holds." If not, it lists each row or
    table to fix first (move or forget memories kept under an older tenant
-   such as `telegram:42`).
+   such as `telegram:42`). A `[note]` line names something Kazma makes that
+   this database does not have yet -- for example the documents audit's
+   guard `document_audit_guard`, which Kazma makes on Postgres only while
+   documents keep their catalog there (not with
+   `KAZMA_DOCUMENTS_METADATA_BACKEND=sqlite`). A note never stops the lock.
 4. **The switch.** Add `KAZMA_PG_ROW_SECURITY=1` to the install's `.env`
    and reload Kazma when it is idle. At the start Kazma runs `apply` and
    the proof again, checks that its connections fit the server's
@@ -428,9 +432,12 @@ While it is armed:
   table), keeps a second person waiting and is named on the Dashboard until
   it is removed. So are an event trigger and a table in Postgres' own
   schemas named like one of Kazma's. When Kazma cannot make that copy (its
-  login has no CREATEDB; or pgvector's table is compared and the server has
-  no `kazma_vector_template` made by the superuser), People and the
-  Dashboard say which, and what fixes it. The scratch database is dropped
+  login has no CREATEDB; the role `kazma_space` does not exist on the
+  server yet; or pgvector's table is compared and the server has no
+  `kazma_vector_template` made by the superuser), People and the Dashboard
+  say which, and what fixes it. `python scripts/row_security.py check`
+  prints Kazma's own errors on its console as `[log]` lines, so the
+  reference a finding names is right there. The scratch database is dropped
   when the comparison is done; one left by a Kazma that stopped while it
   was making it is dropped at the next start, once it is ten minutes old.
 - **A memory copy on another server that is down** is said as that

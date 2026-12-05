@@ -17,16 +17,18 @@ holds the list to the registry both ways.
 
 Blocking (every store is SQLite here): call it off the event loop. Some
 makers are asynchronous stores; they are run to completion on a loop of
-their own, so never call this on a running loop's thread.
+their own (``eventloop.run_coroutine_sync``: on a thread of its own when
+called on a running loop's thread).
 """
 
 from __future__ import annotations
 
-import asyncio
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+
+from kazma_core.eventloop import run_coroutine_sync
 
 __all__ = ["NOT_MADE_HERE", "make_row_stores"]
 
@@ -53,7 +55,7 @@ def _close_after(store: Any, *, init: bool = False) -> None:
             await store._ensure_db()
         await store.close()
 
-    asyncio.run(_run())
+    run_coroutine_sync(_run(), name="kazma-row-store-make")
 
 
 def make_row_stores() -> list[str]:

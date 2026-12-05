@@ -27,22 +27,137 @@ This module provides two helpers:
     0.36+.
 
 Both are no-ops on non-Windows platforms.
+
+**Running a coroutine from synchronous code** (2026-12-05). The server starts
+through uvicorn's app factory: uvicorn's ``Server._serve`` (a coroutine) calls
+``create_app()`` on the event loop's own thread, while that loop runs. Sync
+code reached from there -- or from anything else on a loop's thread -- cannot
+run a loop of its own: ``asyncio.run`` and ``asyncio.Runner`` raise ("Cannot
+run the event loop while another loop is running"). The second lock's arming
+met it at every real start: its proof's reference made LangGraph's checkpoint
+tables with ``asyncio.Runner`` and failed, and the lock never armed (the
+command line's ``prove`` runs with no loop and held). So:
+
+  - :func:`run_where_no_loop` -- call a function where no event loop runs:
+    here when none runs on this thread, else on a thread of its own, joined,
+    the caller's context copied in, its result returned and what it raised
+    raised here. The server's start arms the lock through it.
+
+  - :func:`run_coroutine_sync` -- run a coroutine to completion from sync
+    code, on a loop of its own, wherever it is called (through
+    :func:`run_where_no_loop`). The one way product code runs a coroutine
+    from sync code; ``tests/test_loops_from_sync_code.py`` finds every other
+    ``asyncio.run``, ``asyncio.Runner``, ``run_until_complete`` and
+    ``new_event_loop`` in the packages and holds each to an entry point or a
+    loop thread of its own, declared with its reason.
+
+Both block their caller until the work is done, on a loop's thread too: they
+make such a call work, they do not take it off the loop. Async code awaits
+the coroutine, or ``asyncio.to_thread`` (AGENTS.md section 26 E): the same
+test refuses an ``async def`` body that calls either.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import inspect
 import logging
 import sys
-from typing import Any, Callable
+from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_for_futures
+from typing import Any, Callable, TypeVar
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "is_proactor_loop",
     "log_running_loop",
+    "run_coroutine_sync",
+    "run_where_no_loop",
     "set_windows_selector_policy",
     "uvicorn_loop_factory",
 ]
+
+_T = TypeVar("_T")
+
+#: How long the caller's thread waits on the worker between looks: a stop
+#: signal (Ctrl+C, the guard's stop) reaches a waiting main thread between
+#: them, where one unbounded wait held it on Windows.
+_WAIT_STEP_S = 0.5
+
+
+def _loop_runs_here() -> bool:
+    """True when an event loop runs on this thread: the server's loop (and
+    ``create_app()``, which uvicorn's factory calls on it), an async route's
+    body, a loop thread of Kazma's own."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def run_where_no_loop(fn: Callable[..., _T], *args: Any, name: str = "kazma-no-loop", **kwargs: Any) -> _T:
+    """``fn(*args, **kwargs)`` where no event loop runs, blocking until it
+    returns: here when none runs on this thread; else on a worker thread of
+    its own (named after *name*), with a copy of the caller's context (its
+    ContextVars: the space, tenant and approval bindings, as
+    ``asyncio.to_thread`` carries them). Its result is returned and what it
+    raised is raised here, its traceback kept (the executor's future
+    carries it, as ``to_thread``'s does).
+
+    For sync code that a loop's thread may reach and that runs a loop of its
+    own, or calls code that does -- the server's start inside uvicorn's
+    factory. *fn* must not wait for the calling thread's loop: that loop
+    waits for *fn*."""
+    if not _loop_runs_here():
+        return fn(*args, **kwargs)
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
+    try:
+        done = worker.submit(contextvars.copy_context().run, fn, *args, **kwargs)
+        while not done.done():
+            wait_for_futures((done,), timeout=_WAIT_STEP_S)
+        return done.result()
+    finally:
+        worker.shutdown(wait=False)
+
+
+def run_coroutine_sync(coroutine: Coroutine[Any, Any, _T], *, selector: bool = False,
+                       name: str = "kazma-sync-loop") -> _T:
+    """Run *coroutine* to completion from synchronous code, on an event loop
+    of its own, wherever it is called: on this thread when no loop runs
+    here, else on a thread of its own (:func:`run_where_no_loop`, *name*).
+    What ``asyncio.run`` does -- its tasks cancelled at the end, async
+    generators and the default executor shut down, the loop closed, a
+    coroutine and nothing else taken -- also where ``asyncio.run`` raises.
+
+    *selector*: a ``SelectorEventLoop`` (psycopg's async connections refuse
+    Windows' Proactor loop); otherwise the loop the event-loop policy makes,
+    as ``asyncio.run`` does. A coroutine that never started (no worker
+    thread, no loop could be made) is closed, so no "never awaited" warning
+    hides the cause."""
+    factory = asyncio.SelectorEventLoop if selector else None
+
+    def _run() -> _T:
+        with asyncio.Runner(loop_factory=factory) as runner:
+            return runner.run(coroutine)
+
+    try:
+        return run_where_no_loop(_run, name=name)
+    finally:
+        if _never_started(coroutine):
+            coroutine.close()
+
+
+def _never_started(coroutine: Any) -> bool:
+    """True for a coroutine no loop has begun (a native one; anything else
+    is left as it is)."""
+    try:
+        return inspect.getcoroutinestate(coroutine) == inspect.CORO_CREATED
+    except AttributeError:
+        return False
 
 
 def set_windows_selector_policy() -> None:

@@ -889,8 +889,10 @@ def _dispatch(text: str, on_delivery: Any = None, *,
         return
 
     def _run() -> None:
+        from kazma_core.eventloop import run_coroutine_sync
+
         try:
-            delivered = asyncio.run(_deliver(text)) is True
+            delivered = run_coroutine_sync(_deliver(text), name="kazma-ops-alert-delivery") is True
             if not delivered:
                 logger.warning("[ops_alerts] alert was NOT delivered anywhere")
             _delivery_receipt(on_delivery, delivered)
@@ -960,6 +962,8 @@ def send_test_alert(*, timeout_s: float = 45.0) -> dict[str, Any]:
     Blocks until delivery finishes: call it from a worker thread (the route is
     a plain ``def``), never from the loop.
     """
+    from kazma_core.eventloop import run_coroutine_sync
+
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -982,7 +986,7 @@ def send_test_alert(*, timeout_s: float = 45.0) -> dict[str, Any]:
             except concurrent.futures.CancelledError:
                 error = "the server stopped before it was sent"
         else:
-            asyncio.run(_deliver(text, outcome))
+            run_coroutine_sync(_deliver(text, outcome), name="kazma-test-alert")
     except RuntimeError as exc:  # the loop closed between the check and the send
         logger.warning("[ops_alerts] test alert could not be sent: %s", exc)
         error = "the server stopped before it was sent"

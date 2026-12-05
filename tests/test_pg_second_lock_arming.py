@@ -191,6 +191,30 @@ def test_the_lock_arms_at_start_only_with_its_switch_and_spaces_on(rs: Any, armi
     assert "armed, Kazma may open 66 connections" in state.detail[0], state.detail
 
 
+def test_the_lock_arms_on_the_servers_loop_thread(rs: Any, arming: dict[str, Any],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """uvicorn's factory calls ``create_app()`` on the server's loop thread
+    while the loop runs. Called there, the proof makes its reference for
+    real -- a scratch database, every maker, LangGraph's tables on a loop of
+    their own -- and the lock arms. On fa88f9afd the reference failed
+    ("Cannot run the event loop while another loop is running") and the
+    live install was not armed, ``reference_failed`` (5 Dec 2026). The start
+    itself calls it through ``eventloop.run_where_no_loop``
+    (tests/test_second_lock_arming.py); this holds the maker on the loop's
+    thread as well."""
+    import asyncio
+
+    lock, app = arming["lock"], arming["app"]
+    monkeypatch.setattr(rs, "_references", {})  # made now, not read from an earlier test
+
+    async def factory() -> Any:
+        return lock.arm_at_start(app)
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        state = runner.run(factory())
+    assert state.armed and rs.armed(), (state.reason, state.why, state.detail)
+
+
 def test_switching_spaces_off_disarms_and_unbound_work_runs_as_before(rs: Any, arming: dict[str, Any],
                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     """Step 3 review M3: arming is at start only, so a switch-off left the

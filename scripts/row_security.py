@@ -33,6 +33,11 @@ address is never printed.
 ``rows`` and ``prove`` count and group every space's table in full, the
 checkpoints' included: on a live install, run them when it is idle.
 
+Kazma's warnings and errors print on this console as ``[log]`` lines, masked
+(``logging_config.command_console``): a finding "logged under the ref above"
+is there, never in the install's kazma.log, which this command does not
+write.
+
 Usage (repo root, the dev checkout's Python)::
 
     python scripts/row_security.py check
@@ -128,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # Kazma's warnings and errors on this console, masked, one line each: a
+    # finding that says "logged under the ref above" means here (2026-12-05;
+    # it named kazma.log, which this command never writes).
+    from kazma_core.logging_config import command_console
+
+    command_console()
     url = _url(args.url_from)
     if args.url_from and not url:
         print(f"The environment variable {args.url_from} is not set, or empty: no address to read.",

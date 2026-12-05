@@ -453,10 +453,9 @@ def _push_offsite(archive_dir: Path, *, root: Path | None = None, provider: Any 
     (``universal._plain_copy_refused``, decision N10): once the install holds
     several people's spaces nothing is sent; restic's encrypted copy is the
     way off the machine then."""
-    import asyncio
-
     from kazma_core.backup.encrypted_cloud import covers_wal
     from kazma_core.backup.universal import _plain_copy_refused
+    from kazma_core.eventloop import run_coroutine_sync
 
     if covers_wal():
         return _push_encrypted(archive_dir, root=root, tag=tag)
@@ -484,7 +483,7 @@ def _push_offsite(archive_dir: Path, *, root: Path | None = None, provider: Any 
             todo.append((base / "base.tar.gz", name))
     sent, failed = [], []
     for local, remote in todo:
-        result = asyncio.run(provider.upload_file(local, remote))
+        result = run_coroutine_sync(provider.upload_file(local, remote), name="kazma-wal-offsite")
         (sent if result.get("ok") else failed).append(remote)
         if not result.get("ok"):
             break                         # keep the order: the next pass starts here

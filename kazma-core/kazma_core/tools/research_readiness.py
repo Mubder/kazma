@@ -230,6 +230,7 @@ def _research_readiness(*, probe_search, job_id):
         try:
             import asyncio
 
+            from kazma_core.eventloop import run_coroutine_sync
             from kazma_core.web_acquire import search as web_search
 
             async def _probe() -> Any:
@@ -243,7 +244,7 @@ def _research_readiness(*, probe_search, job_id):
                 # Sync caller inside async — skip to avoid deadlock
                 search_note = "live probe skipped (async loop running)"
             else:
-                sr = asyncio.run(_probe())
+                sr = run_coroutine_sync(_probe(), name="kazma-research-probe")
                 search_live_ok = bool(sr.ok and (sr.urls or sr.markdown))
                 search_note = (
                     f"live search ok ({len(sr.urls or [])} urls)"

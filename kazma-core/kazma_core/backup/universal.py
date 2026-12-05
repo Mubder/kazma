@@ -772,16 +772,15 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
 
         return await _rclone()
 
+    # The upload or copy (1800 s), then the prune: one listing, and deletes
+    # for at most _PRUNE_BUDGET_S plus the one in flight. On a loop of its
+    # own wherever it is called. Until 2026-12-05, called on a loop's own
+    # thread it scheduled _run() on that very loop and blocked the loop
+    # waiting for it: nothing ran until its 2100 s timeout.
+    from kazma_core.eventloop import run_coroutine_sync
+
     try:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop is not None:
-            # The upload or copy (1800 s), then the prune: one listing, and
-            # deletes for at most _PRUNE_BUDGET_S plus the one in flight.
-            return asyncio.run_coroutine_threadsafe(_run(), loop).result(timeout=2100)
-        return asyncio.run(_run())
+        return run_coroutine_sync(_run(), name="kazma-offsite-sync")
     except Exception as exc:
         logger.warning("[universal-backup] offsite sync error: %s", exc)
         return {"ok": False, "error": str(exc)}

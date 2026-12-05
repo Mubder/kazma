@@ -188,6 +188,30 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   `loop.create_task` in product code (including `ops_alerts._dispatch`)
   is the same class of bug — prefer `spawn_background`.
 - CI: `test_no_blocking_db_driver_in_async`, `test_no_bare_create_task`.
+- **A coroutine run from sync code runs where no loop runs** (2026-12-05).
+  uvicorn's factory calls `create_app()` on the server's loop thread while
+  that loop runs, so sync code reached from the start (or from anything on
+  a loop's thread) cannot run a loop of its own: `asyncio.run` and
+  `asyncio.Runner` raise "Cannot run the event loop while another loop is
+  running". The second lock's proof made LangGraph's tables that way and
+  never armed at a real start (the command line's `prove`, with no loop,
+  held). Product code runs a coroutine from sync code through
+  `kazma_core.eventloop.run_coroutine_sync` (on this thread with no loop
+  here, else on a thread of its own, joined, the caller's context copied
+  in; `selector=True` for psycopg); a sync function that must run where no
+  loop runs goes through `run_where_no_loop` (the start's arming). Both
+  still block the caller: an async body awaits the coroutine, or
+  `to_thread`. Never `nest_asyncio`, and never `run_coroutine_threadsafe`
+  onto the loop of the thread that then waits for it (the offsite copy
+  waited 2100 s for itself). Gate: `tests/test_loops_from_sync_code.py`
+  finds every `asyncio.run`, `asyncio.Runner`, `new_event_loop`,
+  `run_until_complete` and `run_forever` in the packages, by any import
+  name, and holds each to the helper, the `kazma` command's package (no
+  other package imports it), a declared entry point (`main()` no package
+  calls, or a `__main__` block) or a declared loop thread, each with its
+  reason; it also refuses an async body that calls either helper. Controls:
+  the reference's old maker, every alias shape, a `main` a server module
+  imports.
 - **A cancelled task is waited for with a bound** (`kazma_core/bounded_cancel.py`,
   2026-10-23). A cancel that lands while anyio reads an httpx socket is
   sometimes absorbed (3.11 + selector loop, 3 in 4,000), and a loop that

@@ -85,6 +85,8 @@ def reset_division_runtime() -> None:
     """
     import asyncio
 
+    from kazma_core.eventloop import run_coroutine_sync
+
     global _rbac, _sandbox, _flow, _yaml_cache
     old = [_rbac, _sandbox, _flow]
     _rbac = None
@@ -106,7 +108,7 @@ def reset_division_runtime() -> None:
         task.add_done_callback(_RESET_TASKS.discard)
     else:
         try:
-            asyncio.run(_close_all())
+            run_coroutine_sync(_close_all(), name="kazma-division-close")
         except Exception:
             logger.debug("[division] offline close failed", exc_info=True)
 
