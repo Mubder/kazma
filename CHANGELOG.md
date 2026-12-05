@@ -1,5 +1,91 @@
 # CHANGELOG
 
+## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
+
+The review of the second lock's start fix (1146b4148):
+
+- **The start's alerts.** Inline on the server's loop, the arming's
+  "Spaces' second lock is not armed" (and a `database.away` page met while
+  arming) became a delivery task on that loop, run once `create_app()` had
+  returned and the chat apps were connected. On the arming's own thread it
+  went at once to a delivery thread on a loop of its own, before the bus was
+  connected: an install that sends alerts only to Slack or Discord lost it,
+  and a bus client made there would break the server's later sends.
+  `eventloop.run_where_no_loop` now records the caller's running loop
+  (`eventloop.calling_loop()`), and `ops_alerts._dispatch` hands its
+  delivery task to that loop with `call_soon_threadsafe`; nothing waits for
+  it. Test: `test_a_start_on_the_servers_loop_says_not_armed_from_that_loop`
+  (the real `create_app()` on a running loop, the arming failing for real;
+  on 1146b4148 the alert left by the `ops-alert` thread while the app was
+  still being built).
+- **Bounded statements.** Every connection the second lock's reference
+  opens -- the maker's, the leftovers', the template's, the scratch
+  database's address every maker and `apply` use -- carries
+  `statement_timeout` (120 s, before the address's own options, which win):
+  a connected server that stopped answering held the start.
+- **The gate** also finds `asyncio.runners.run`, `from asyncio.runners
+  import run`, `from asyncio import events` and the like.
+- `scripts/row_security.py` writes stderr as UTF-8 too, and says what it
+  prints: never a password; Kazma's `[log]` lines may name the server and
+  the login, as kazma.log does.
+
+## Spaces' second lock arms at a real start; no sync code runs a loop where one already runs (2026-12-05)
+
+- **The cause.** serve.py starts the server through uvicorn's app factory:
+  uvicorn's `Server._serve` (a coroutine) calls `create_app()` on the event
+  loop's own thread while that loop runs. The second lock's arming ran
+  there inline, and its proof's reference made LangGraph's checkpoint
+  tables with `asyncio.Runner`: "Cannot run the event loop while another
+  loop is running". On the live install (5 Dec 2026) every manual step
+  held -- the command line's `prove` runs with no loop -- and the reload
+  said `the second lock is NOT armed: the proof does not hold`
+  (`reference_failed`, internal_error). Every test built the app with no
+  loop running, so none caught it.
+- **The fix.** `kazma_core.eventloop.run_coroutine_sync` runs a coroutine
+  from sync code on a loop of its own wherever it is called: on this thread
+  when no loop runs here, else on a thread of its own, joined, with the
+  caller's context (`selector=True` for psycopg). `run_where_no_loop` does
+  the same for a sync function: the start arms the lock through it and
+  waits for its verdict, as before. The reference's maker uses the first.
+- **The class.** Every other product call that ran a loop from sync code
+  now goes through the helper: the restore drill's offsite read-back (said
+  "not verifiable" when a loop ran), the offsite copy (on a loop's thread it
+  scheduled its upload on that same loop and blocked it for up to 2100 s),
+  the WAL archive's offsite push, the provider and advisory sweeps, the
+  ops alerts' delivery thread and test alert, the LLM client's close, the
+  division runtime's reset, the row stores, the swarm's routing (its
+  executor thread carried none of the caller's context), research
+  readiness, the endpoint transport's DNS pin, the interactive browser, chat
+  attachments, the gateway's MCP tools, the hardening and skill-advisory
+  routes, the document certification, the memory benchmark, and the skill
+  wizard, the hub command and the memory backfill (all three patched a
+  running loop with `nest_asyncio`, which was never a dependency). What
+  still runs a loop itself is the `kazma` command (no other package imports
+  it), three entry points (`agent_runner`'s `__main__`, `mcp.server.main`,
+  `failover_drill.main`) and the browser's own loop thread, each declared
+  with its reason. Gate: `tests/test_loops_from_sync_code.py`, from the
+  source by any import name, with controls (the old maker, every alias, a
+  `main` a server module imports); it also refuses an async body that calls
+  either helper.
+- **A missing space role is named.** `row_security.check` with the
+  reference on a server where `kazma_space` does not exist made a scratch
+  database, had `apply` refused there (roles are the server's), and said
+  "could not be made" (internal_error). Now nothing is made and the finding
+  is `reference_no_role`, with what closes it, worded on People and the
+  Dashboard in English and Arabic.
+- **The command shows its ref.** `scripts/row_security.py` prints Kazma's
+  warnings and errors on its console as one masked `[log]` line each
+  (`logging_config.command_console`); a reference failure's finding says the
+  ref is there (it named kazma.log, which the command never writes, and the
+  line reached stderr only through Python's last resort, unmasked).
+- Tests: `test_the_reference_is_made_from_the_servers_loop`,
+  `test_a_start_on_the_servers_loop_arms_the_lock`,
+  `test_create_app_on_a_running_loop_arms_where_no_loop_runs` (all three
+  fail on fa88f9afd, the first two with `reference_failed`),
+  `test_a_server_with_no_space_role_is_said_as_that`,
+  `test_a_reference_failure_on_the_command_line_shows_its_ref`, and the
+  helper's own in the gate's file. Rules: AGENTS.md §26 E, §70 (1).
+
 ## The benchmarks page opens with where Kazma's memory falls short, and what comes next (2026-12-05)
 
 - `docs/docs/reference/benchmarks.md` (published at kazma.ai/docs/benchmarks)

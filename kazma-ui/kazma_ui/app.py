@@ -442,9 +442,15 @@ class KazmaAppBuilder:
         # Spaces' second lock (S4-01 step 6): armed here, at start only, once
         # the switch above is read -- only when KAZMA_PG_ROW_SECURITY asks for
         # it and Spaces is enforced. Never raises: it says why when it cannot.
+        # Where no event loop runs: uvicorn's factory calls create_app() on
+        # the server's loop thread while that loop runs, and the arming's
+        # proof makes LangGraph's tables on a loop of its own -- inline it
+        # failed there, and the lock never armed at a real start
+        # (2026-12-05). The start waits for its verdict, as before.
         from kazma_core.db import second_lock
+        from kazma_core.eventloop import run_where_no_loop
 
-        second_lock.arm_at_start()
+        run_where_no_loop(second_lock.arm_at_start, name="kazma-second-lock-arming")
 
         # Before the first client too: a substitution an earlier process
         # announced is still owed its "resolved" note (outage_pages).

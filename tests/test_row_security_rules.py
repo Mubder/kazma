@@ -361,6 +361,47 @@ def test_the_script_reads_its_address_from_a_named_variable(monkeypatch: pytest.
         script.main(["check", "--url", "postgresql://kazma:secret@db/kazma"])
 
 
+def test_a_reference_failure_on_the_command_line_shows_its_ref(monkeypatch: pytest.MonkeyPatch,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    """The owner's ``check``, 5 Dec 2026: the finding said "kazma.log says
+    what failed, under the ref above", but this command writes no kazma.log
+    and set no log up -- the ref's line reached stderr only through Python's
+    last resort, unmasked and over many lines. Now Kazma's errors are one
+    masked ``[log]`` line on the command's console, with the finding's own
+    ref, and the finding says where to look. Control: where the log is set
+    up already (``kazma`` itself, a test run), no second console is added."""
+    import logging
+
+    pytest.importorskip("psycopg")  # the script reads Postgres
+    from kazma_core import logging_config
+
+    script = _script()
+    root = logging.getLogger()
+    before = list(root.handlers)
+    assert logging_config.command_console() is None and root.handlers == before, "the control: set up already"
+    # A fresh command: nothing has set the log up.
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(logging_config, "_logging_configured", False)
+    monkeypatch.setenv("KAZMA_SCRATCH_URL", "postgresql://kazma@db.example/kazma")
+
+    def not_made(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("could not reach postgresql://kazma_app:s3cret-pw@db.example/kazma_reference_x")
+
+    monkeypatch.setattr(row_security, "_reference_shapes", not_made)
+    monkeypatch.setattr(row_security, "check",
+                        lambda url, **_kw: row_security._reference_findings(None, url, {}, [], None))
+    assert script.main(["check", "--url-from", "KAZMA_SCRATCH_URL"]) == 1
+    said = capsys.readouterr()
+    ref = re.search(r"ref: ([0-9a-f]{8})\)", said.out)
+    assert ref, said.out
+    logged = [line for line in said.err.splitlines() if line.startswith("  [log] ERROR")]
+    assert len(logged) == 1 and f"ref={ref.group(1)}" in logged[0], said.err
+    assert "s3cret-pw" not in said.err and "s3cret-pw" not in said.out, "masked, as the install's log is"
+    assert "on the console when scripts/row_security.py did" in said.out, said.out
+    assert "kazma.log says what failed" not in said.out
+
+
 def test_a_named_address_still_knows_this_installs_own_database(monkeypatch: pytest.MonkeyPatch) -> None:
     """Step 4 delta review N3: with ``--url-from``, this install's files were
     not read, so ``is_kazma_database`` took its own database for another and

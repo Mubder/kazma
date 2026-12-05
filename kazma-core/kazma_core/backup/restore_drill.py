@@ -754,15 +754,13 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
         )
         return
 
-    import asyncio
+    from kazma_core.eventloop import run_coroutine_sync
 
+    # On a loop of its own wherever the drill runs (its scheduler's thread, a
+    # command): called where a loop ran, asyncio.run raised and the object
+    # was said "not verifiable" (2026-12-05).
     try:
-        stat = asyncio.run(provider.stat_file(remote_name))
-    except RuntimeError:
-        # Already inside a loop (the scheduler runs this in a thread, so this
-        # is the unusual path). Nothing to verify from here.
-        res.add("offsite:object", None, "not verifiable from a running loop; run the drill in a worker thread")
-        return
+        stat = run_coroutine_sync(provider.stat_file(remote_name), name="kazma-drill-offsite-stat")
     except Exception as exc:  # noqa: BLE001
         res.add("offsite:object", False, f"could not read it back: {exc}")
         return

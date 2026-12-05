@@ -2803,6 +2803,8 @@ class LLMProvider:
                 try:
                     import asyncio
 
+                    from kazma_core.eventloop import run_coroutine_sync
+
                     try:
                         loop = asyncio.get_running_loop()
                         task = loop.create_task(old.aclose())
@@ -2814,7 +2816,7 @@ class LLMProvider:
                     except RuntimeError:
                         # No running loop (sync context / tests) — best-effort.
                         try:
-                            asyncio.run(old.aclose())
+                            run_coroutine_sync(old.aclose(), name="kazma-llm-client-close")
                         except Exception:
                             pass
                 except Exception as exc:

@@ -385,12 +385,17 @@ REFERENCE_SUBJECT = "Kazma's reference schema"
 #: Why the reference could not be made, as a code: the login may not create
 #: a database; pgvector's table is compared and the server has no vector
 #: template; the template is not one a superuser made as the script does, or
-#: a copy of it holds more than pgvector (or lacks it); anything else (the
-#: log says it). The arming, the look and the precondition pass it on, and
-#: the People page and the Dashboard word it (``settings.people_pre_why.*``).
-REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_FAILED = (
-    "reference_no_createdb", "reference_no_template", "reference_template", "reference_failed")
-REFERENCE_REASONS = (REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_FAILED)
+#: a copy of it holds more than pgvector (or lacks it); the space role does
+#: not exist on the server (roles are the server's, so the rules cannot be
+#: put in place in the scratch database either: said as that, not as
+#: "could not be made", 2026-12-05); anything else (the log says it). The
+#: arming, the look and the precondition pass it on, and the People page and
+#: the Dashboard word it (``settings.people_pre_why.*``).
+REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_NO_ROLE, REFERENCE_FAILED = (
+    "reference_no_createdb", "reference_no_template", "reference_template", "reference_no_role",
+    "reference_failed")
+REFERENCE_REASONS = (REFERENCE_NO_CREATEDB, REFERENCE_NO_TEMPLATE, REFERENCE_TEMPLATE, REFERENCE_NO_ROLE,
+                     REFERENCE_FAILED)
 
 
 def reference_reason(found: Iterable[Finding]) -> str:
@@ -913,18 +918,28 @@ def _reference_errors() -> tuple[type[BaseException], ...]:
 
 
 def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present: list[str],
-                        vector_table: str | None) -> list[Finding]:
+                        vector_table: str | None, *, role: bool = True) -> list[Finding]:
     """Each present rule's table against Kazma's own (:func:`_shape_differences`).
     pgvector's table is made in the reference only when this database has
     it: memory may name one on a server without pgvector, and its rule then
     has no table to compare. A reference that cannot be made is a finding
     that holds a second person back (unknown is never "the same"); an
-    outage is raised."""
+    outage is raised. With no space *role* on the server (as the catalog's
+    reading found) nothing is made: :data:`REFERENCE_NO_ROLE`."""
     from kazma_core.db import reference_schema
     from kazma_core.errors import described_error
 
     vectors = vector_table if vector_table and vector_table in present else None
     template, script = reference_schema.VECTOR_TEMPLATE, reference_schema.VECTOR_TEMPLATE_SCRIPT
+    if not role:
+        # The role is the server's, not a database's: the reference's apply
+        # could not put the rules in place beside it either (and a check
+        # makes no role). Until 2026-12-05 that was "could not be made",
+        # internal_error, under a ref the command line showed nowhere.
+        return [Finding(REFERENCE_SUBJECT, "Kazma's own schema cannot be made beside this database to compare its "
+                        f"tables with: the role {SPACE_ROLE} does not exist on this server, and Kazma's rules are "
+                        "put in place there with it", "run deploy/postgres/kazma_app_role.sql as the superuser "
+                        "(kazma setup postgres does); then reload Kazma when it is idle", reason=REFERENCE_NO_ROLE)]
     try:
         shapes = _reference_shapes(url, all_rules, vectors, _vector_dimension(cur, vectors))
     except reference_schema.CreateDatabaseRefused:
@@ -948,7 +963,8 @@ def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present:
     except _reference_errors() as exc:
         return [Finding(REFERENCE_SUBJECT, str(described_error(
             "Kazma's own schema could not be made beside this database to compare its tables with", exc)),
-            "kazma.log says what failed, under the ref above; the next look makes it again",
+            "what failed is logged under the ref above: in kazma.log when Kazma made it, on the console "
+            "when scripts/row_security.py did; the next look makes it again",
             reason=REFERENCE_FAILED)]
     out: list[Finding] = []
     for table in present:
@@ -1213,7 +1229,7 @@ def _findings(cur: Any, all_rules: dict[str, Rule], url: str = "", vector_table:
     for table in present:
         out += _table_findings(cur, table, all_rules[table], role)
     if reference and url:
-        out += _reference_findings(cur, url, all_rules, present, vector_table)
+        out += _reference_findings(cur, url, all_rules, present, vector_table, role=role)
     return out + _schema_findings(cur, all_rules, role)
 
 

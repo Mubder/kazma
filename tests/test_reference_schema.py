@@ -82,8 +82,10 @@ class _Server:
                  template: tuple | None = None) -> None:
         self.leftovers, self.login, self.template, self.said, self.closed = leftovers, login, template, [], 0
         self._last = ""
+        self.opened: list[str] = []  # the address of each connection
 
     def connect(self, *args, **kwargs):
+        self.opened.append(str(args[0] if args else kwargs.get("conninfo", "")))
         return self
 
     def __enter__(self):
@@ -152,7 +154,9 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
                      f'DROP DATABASE IF EXISTS "{crashed}" WITH (FORCE)',
                      f'DROP DATABASE IF EXISTS "{made}" WITH (FORCE)'], said
     assert closed_while_making == 0, "the maker's connection, and its lock, are held while the makers run"
-    assert options == "-c statement_timeout=5000 -c search_path=public,pg_temp"
+    # The reference's own bound first, the address's own timeout after it
+    # (it wins), the path last (it wins over both).
+    assert options == "-c statement_timeout=120000 -c statement_timeout=5000 -c search_path=public,pg_temp"
     assert options.endswith(f"-c search_path={reference_schema.MAKERS_PATH}")
     assert "search_path" not in str(conninfo_to_dict(url).get("options")), "the control: the address names no path"
     assert said[:2] == [reference_schema._NO_IDLE_TIMEOUT, reference_schema._MAKERS_LOCK], \
@@ -163,6 +167,51 @@ def test_the_scratch_database_pins_the_makers_path_and_is_dropped(monkeypatch) -
     assert said.index(drops[1]) < said.index(f'CREATE DATABASE "{made}" TEMPLATE template0')
     assert reference_schema._SCRATCH_NAME.match(made)
     assert server.closed == 1, "one connection made it, held the lock and dropped it"
+
+
+def test_every_statement_of_the_reference_is_bounded(monkeypatch) -> None:
+    """The review of 1146b4148 (Low): the start that arms waits for the
+    reference, whose connections, checkouts and locks were bounded but whose
+    statements were not; a connected server that stopped answering held the
+    start. Now every connection it opens -- the maker's, the leftovers', the
+    template's, a second one to drop it, and the scratch database's address
+    every maker and ``apply`` use -- carries ``statement_timeout``. Control:
+    the address of the real database itself carries none."""
+    import contextlib
+
+    psycopg = pytest.importorskip("psycopg")
+    conninfo_to_dict = pytest.importorskip("psycopg.conninfo").conninfo_to_dict
+    from kazma_core.db import reference_schema, row_security
+
+    bound = f"-c statement_timeout={getattr(reference_schema, 'STATEMENT_TIMEOUT_MS', '')}"
+    assert bound != "-c statement_timeout=" and int(bound.rpartition("=")[2]) > 0, bound
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    server = _Server([])
+    monkeypatch.setattr(psycopg, "connect", server.connect)
+
+    def no_drop(*_a, **_k):
+        raise psycopg.OperationalError("the maker's connection broke")
+
+    with contextlib.ExitStack() as stack:
+        scratch = stack.enter_context(reference_schema.scratch_database(url))
+        monkeypatch.setattr(server, "execute", no_drop)  # the drop goes to a second connection
+    opened = [str(conninfo_to_dict(address).get("options") or "") for address in server.opened]
+    assert len(opened) == 2, "the maker's, and the second one that drops it"
+    assert all(options.startswith(bound) for options in opened), opened
+    assert conninfo_to_dict(scratch)["options"].startswith(bound)
+    # The template's reading, on a copy of it.
+    template = _Server([])
+    monkeypatch.setattr(psycopg, "connect", template.connect)
+    monkeypatch.setattr(reference_schema, "_template_strangers", lambda _conn: [])
+    reference_schema._check_template(url, "kazma_reference_1765000000_0123456789ab")
+    [copy] = [conninfo_to_dict(address) for address in template.opened]
+    assert copy["dbname"] == "kazma_reference_1765000000_0123456789ab" and copy["options"].startswith(bound)
+    leftovers: list[str] = []
+    monkeypatch.setattr(row_security, "_owner_connect",
+                        lambda address, **_kw: leftovers.append(address) or _Server([]))
+    reference_schema.drop_leftovers(url)
+    assert str(conninfo_to_dict(leftovers[0]).get("options") or "").startswith(bound)
+    assert "options" not in conninfo_to_dict(url), "the control: the database's own address is not changed"
 
 
 def test_a_login_that_may_not_create_a_database_is_said_as_that(monkeypatch) -> None:
@@ -202,6 +251,55 @@ def test_a_login_that_may_not_create_a_database_is_said_as_that(monkeypatch) -> 
     with reference_schema.scratch_database(url):
         pass
     assert [line for line in server.said if line.startswith("CREATE DATABASE")], "the control: a login that may"
+
+
+def test_a_server_with_no_space_role_is_said_as_that(monkeypatch) -> None:
+    """``scripts/row_security.py check`` before the role was made (the
+    owner's first run, 5 Dec 2026): a scratch database was made, the rules'
+    ``apply`` there was refused -- the role is the server's -- and the
+    finding said "could not be made" (internal_error, ``reference_failed``)
+    under a ref the command showed nowhere. Now nothing is made and the
+    finding names the cause, ``reference_no_role``, worded in English and
+    Arabic, with what closes it. Control: with the role, the reference is
+    made."""
+    import contextlib
+
+    from kazma_core.db import reference_schema, row_security, second_lock
+
+    if importlib.util.find_spec("psycopg") is None:
+        monkeypatch.setitem(sys.modules, "psycopg", _stand_in_driver())
+    made: list[str] = []
+
+    @contextlib.contextmanager
+    def scratch(url, **_kw):
+        made.append("scratch database")
+        yield "postgresql://kazma_app@127.0.0.1:5432/kazma_reference_1765000000_0123456789ab"
+
+    def apply_without_the_role(url, **_kw):
+        return row_security.Applied(refused="the role kazma_space does not exist and kazma_app may not make it")
+
+    monkeypatch.setattr(reference_schema, "scratch_database", scratch)
+    monkeypatch.setattr(reference_schema, "make", lambda dsn, **_kw: made.append("makers"))
+    monkeypatch.setattr(row_security, "apply", apply_without_the_role)
+    monkeypatch.setattr(row_security, "_owner_connect", lambda _url, **_kw: _EmptyCatalog())
+    monkeypatch.setattr(row_security, "_references", {})
+    url = "postgresql://kazma_app@127.0.0.1:5432/kazma"
+    said = row_security.check(url, vector_table="", reference=True)
+    [found] = [f for f in said if f.subject == row_security.REFERENCE_SUBJECT]
+    assert found.reason == "reference_no_role" and found.blocking, (found.reason, found.problem)
+    assert "kazma_space" in found.problem and "kazma_app_role.sql" in found.fix, found
+    assert "internal_error" not in found.problem and made == [], made
+    assert row_security.reference_reason(said) == "reference_no_role"
+    assert "kazma_app_role.sql" in second_lock._CLOSES["reference_no_role"]
+    from kazma_ui.i18n import TRANSLATIONS
+
+    worded = TRANSLATIONS["settings.people_pre_why.reference_no_role"]
+    assert all("kazma_space" in worded[lang] and "kazma_app_role.sql" in worded[lang] for lang in ("en", "ar"))
+    # The control: the role is there, so the reference is made.
+    monkeypatch.setattr(row_security, "_role_row", lambda _cur: (16384,) + (False,) * 7)
+    monkeypatch.setattr(row_security, "_role_findings", lambda _cur: [])
+    row_security.check(url, vector_table="", reference=True)
+    assert made == ["scratch database", "makers"], made
 
 
 def test_a_name_that_is_not_a_scratch_databases_is_never_touched() -> None:
@@ -436,6 +534,17 @@ def test_the_unarmed_paths_never_make_the_reference(monkeypatch) -> None:
         people.create_person("Sam", "a-long-enough-pass-phrase-1", by="owner")
     assert made == [], f"an unarmed path made the reference: {made}"
 
+    # Asked for by name on a server with no space role: nothing is made
+    # either, and the cause is named (2026-12-05; it was "could not be
+    # made", internal_error, a scratch database made for nothing).
+    said = row_security.check(url, vector_table="", reference=True)
+    assert made == [], f"no role: the reference was made anyway: {made}"
+    assert [f.reason for f in said if f.subject == "Kazma's reference schema"] == [row_security.REFERENCE_NO_ROLE]
+    # The control: asked for by name on a server that has the role, it is
+    # made (the role's own reading is the role tests').
+    monkeypatch.setattr(row_security, "_role_row", lambda _cur: (16384, False, False, False, False, False, False,
+                                                                  False))
+    monkeypatch.setattr(row_security, "_role_findings", lambda _cur: [])
     said = row_security.check(url, vector_table="", reference=True)
     assert made == ["scratch_database"], "the control: asked for by name, it is made"
     assert any(f.subject == "Kazma's reference schema" and f.blocking for f in said)

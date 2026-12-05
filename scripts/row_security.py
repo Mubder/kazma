@@ -27,11 +27,18 @@ preparing the arming) looks at a database and puts the rules in place:
 The address is this install's (``KAZMA_DATABASE_URL``, read from its
 ``.env`` as the server reads it), or the one held by the environment variable
 ``--url-from`` names -- never an address on the command line, where its
-password would be in the process list and the shell's history (§26 D). The
-address is never printed.
+password would be in the process list and the shell's history (§26 D). Its
+password is never printed. This command's own lines never print the address;
+Kazma's ``[log]`` lines (below) may name the server and the login, as
+kazma.log does, with any password masked.
 
 ``rows`` and ``prove`` count and group every space's table in full, the
 checkpoints' included: on a live install, run them when it is idle.
+
+Kazma's warnings and errors print on this console as ``[log]`` lines, masked
+(``logging_config.command_console``): a finding "logged under the ref above"
+is there, never in the install's kazma.log, which this command does not
+write.
 
 Usage (repo root, the dev checkout's Python)::
 
@@ -126,8 +133,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--known", help="the spaces there are, comma-separated (default: the registry's)")
     parser.add_argument("--yes", action="store_true", help="apply without asking")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # stderr too: Kazma's [log] lines go there, a finding's words with them.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    # Kazma's warnings and errors on this console, masked, one line each: a
+    # finding that says "logged under the ref above" means here (2026-12-05;
+    # it named kazma.log, which this command never writes).
+    from kazma_core.logging_config import command_console
+
+    command_console()
     url = _url(args.url_from)
     if args.url_from and not url:
         print(f"The environment variable {args.url_from} is not set, or empty: no address to read.",

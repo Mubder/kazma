@@ -1253,6 +1253,14 @@ _LOOP_STALL_HELPERS = frozenset({
     # The guard's dependency record (2026-11-04): settings reads, `docker
     # inspect` and a file write, at boot and on the maintenance sweep.
     "_publish_dependencies", "start_dependency_records",
+    # The second lock's arming at start (2026-12-05): apply, a scratch
+    # database made and dropped, the proof counting every table. The start
+    # runs it through eventloop.run_where_no_loop; that helper and
+    # run_coroutine_sync are not listed here -- a guarded branch reaches them
+    # only where no loop runs (LLMProvider.reconfigure), which this gate
+    # cannot tell -- and tests/test_loops_from_sync_code.py refuses an async
+    # body that calls them.
+    "arm_at_start",
 })
 
 

@@ -1585,8 +1585,9 @@ def _replayed_extraction(
 ) -> dict[str, list[dict[str, Any]]]:
     """What the deep pass keeps from each turn, from the recorded replies,
     read by the product's own parser and sanitizer."""
-    import asyncio
     from unittest import mock
+
+    from kazma_core.eventloop import run_coroutine_sync
 
     from kazma_core.memory.belief_extractor import _llm_extract, _sanitize_belief
 
@@ -1608,7 +1609,7 @@ def _replayed_extraction(
         return got
 
     with mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry):
-        extracted = asyncio.run(ask_all())
+        extracted = run_coroutine_sync(ask_all(), name="kazma-bench-extraction")
     if client.stale:
         raise StaleRecordingError(f"the extractor sent another system prompt than the recording answered: {RECORD_AGAIN}")
     if client.unrecorded:
@@ -1836,8 +1837,9 @@ def _tell(primary: Any, ops: Any, client: _ScriptedClient, reply: Callable[[list
     the turn's day, the turn before and the facts held about it
     (``worker_bootstrap._turn_context``), applied at the turn's time. *reply*
     gives the model's reply from the held facts it is shown."""
-    import asyncio
     from datetime import UTC
+
+    from kazma_core.eventloop import run_coroutine_sync
 
     from kazma_core.memory.belief_extractor import (
         _apply_beliefs_to_v2,
@@ -1853,7 +1855,7 @@ def _tell(primary: Any, ops: Any, client: _ScriptedClient, reply: Callable[[list
                                    now=at, private=True)
     held = held_facts(primary, tenant_id=BENCH_TENANT, text=user)
     client.reply = reply(held)
-    raw, stats = asyncio.run(extract_beliefs_for_turn(
+    raw, stats = run_coroutine_sync(extract_beliefs_for_turn(
         user, "", vocabulary=predicate_vocabulary(primary, tenant_id=BENCH_TENANT),
         entities=entity_vocabulary(primary, tenant_id=BENCH_TENANT),
         said_on=said_on or said_on_iso(at, UTC), previous=previous, held=held))

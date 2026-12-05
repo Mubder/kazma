@@ -191,6 +191,8 @@ _REFERENCE_CLOSES = {
     "reference_template": ("As the database superuser, drop kazma_vector_template (ALTER DATABASE "
                            "kazma_vector_template IS_TEMPLATE false; DROP DATABASE kazma_vector_template) and run "
                            "deploy/postgres/kazma_vector_template.sql again. " + _AGAIN),
+    "reference_no_role": ("The role kazma_space does not exist on the database server: as the superuser, run "
+                          "deploy/postgres/kazma_app_role.sql (kazma setup postgres does). " + _AGAIN),
     "reference_failed": "python scripts/row_security.py check says what failed (kazma.log too); fix it. " + _AGAIN,
 }
 _CLOSES.update(_REFERENCE_CLOSES)
@@ -514,7 +516,10 @@ def arm_at_start(url: str | None = None) -> Arming:
     and everything it needs holds; else say why. Never raises: a start
     goes on with the first lock alone. On Postgres what it decided is kept
     in the record (:data:`RECORD_FILE`), armed or not, asked for or not.
-    Blocking (Postgres): call it off the loop, as the server's start does."""
+    Blocking (Postgres): call it where no event loop runs, as the server's
+    start does (``eventloop.run_where_no_loop``: ``create_app()`` runs on
+    uvicorn's loop thread, and the proof makes its reference on a loop of
+    its own)."""
     address = url if url is not None else _database_url()
     postgres = _is_postgres(address)
     if not wanted():

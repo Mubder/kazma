@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 import click
 import yaml
 
+from kazma_core.eventloop import run_coroutine_sync
 from kazma_core.hub.manifest_schema import SkillManifest
 from kazma_core.hub.registry import HubInstallNotImplemented, KazmaHub
 from kazma_core.hub.validator import SkillValidator
@@ -20,18 +20,10 @@ __all__ = ["badge", "certified", "check_certification", "hub", "info", "install"
 
 
 def _run(coro):
-    """Run an async coroutine from a sync click command."""
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            import nest_asyncio
-
-            nest_asyncio.apply()
-            return loop.run_until_complete(coro)
-        else:
-            return loop.run_until_complete(coro)
-    except RuntimeError:
-        return asyncio.run(coro)
+    """Run an async coroutine from a sync click command, on a loop of its
+    own wherever the command is called (``eventloop.run_coroutine_sync``).
+    It patched a running loop with nest_asyncio until 2026-12-05."""
+    return run_coroutine_sync(coro, name="kazma-hub-command")
 
 
 def _format_table(headers: list[str], rows: list[list[str]], col_widths: list[int]) -> str:

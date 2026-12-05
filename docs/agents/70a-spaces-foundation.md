@@ -340,7 +340,18 @@ an install with one account behaves as before.
     later in a running process (review M7). What it decided, and every
     change since, is kept in `<data dir>/second_lock.json`
     (`second_lock.RECORD_FILE`, declared in `store_registry`; never the
-    database's address) for the commands run beside the server.
+    database's address) for the commands run beside the server. The start
+    calls it through `eventloop.run_where_no_loop` (2026-12-05):
+    `create_app()` runs on uvicorn's loop thread, and inline the proof's
+    reference met that loop ("Cannot run the event loop while another loop
+    is running", `reference_failed`) -- on live it never armed, while the
+    command line's `prove`, with no loop, held. Tests:
+    `test_a_start_on_the_servers_loop_arms_the_lock`,
+    `test_create_app_on_a_running_loop_arms_where_no_loop_runs`; the class
+    gate is §26 E's. Its alerts are still delivered from the server's loop
+    (`eventloop.calling_loop`, §26 E), and every statement of the
+    reference is bounded (`reference_schema.STATEMENT_TIMEOUT_MS`, the
+    address's own `statement_timeout` winning): the start waits for it.
   - **Spaces switched off disarms it** (`identity.prime_enforcement` ->
     `second_lock.spaces_switched_off`): with Spaces off nothing is bound, so
     armed every unbound checkout would be refused for the process's life
@@ -458,7 +469,9 @@ an install with one account behaves as before.
     Postgres' own is said on its own too. A reference that cannot be made
     (no CREATEDB) is a finding: unknown is never "the same". Its cause is a
     code (`row_security.REFERENCE_REASONS`: no CREATEDB, no vector template,
-    a template refused, anything else), carried by the arming's reason, the
+    a template refused, no space role on the server -- nothing is made then,
+    and a check never makes the role (2026-12-05; it was `reference_failed`,
+    internal_error) -- anything else), carried by the arming's reason, the
     look's `Arming.cause` and the precondition, so People and the Dashboard
     say the cause in English and Arabic, not "the proof did not hold" (merge
     review Low; gate: every `Finding(reason=...)` names one of them, each in

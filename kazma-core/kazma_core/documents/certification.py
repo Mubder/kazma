@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from kazma_core.eventloop import run_coroutine_sync
+
 from .config import DocumentConfig, get_document_config
 from .errors import DocumentParseError
 from .hostile_corpus import hostile_corpus_manifest, write_hostile_corpus
@@ -580,7 +582,6 @@ def _fidelity_check(root: Path) -> CertificationCheck:
 
 def _backup_restore_check(root: Path) -> CertificationCheck:
     """A real SQLite backup, verification and restore of one ready document."""
-    import asyncio as _asyncio
     import io
 
     from .backup import perform_document_backup, verify_document_backup
@@ -608,7 +609,7 @@ def _backup_restore_check(root: Path) -> CertificationCheck:
                     return
                 await worker._process_claimed(claimed, "certifier")
 
-        _asyncio.run(_drain())
+        run_coroutine_sync(_drain(), name="kazma-certify-drain")
         report = perform_document_backup(storage_root=config.storage_root, dest_dir=root / "backups")
     finally:
         source.close()
@@ -651,7 +652,7 @@ def run_document_certification(
         checks.append(certify_hostile_corpus(root))
         iterations = soak_iterations if soak else 3
         checks.append(
-            asyncio.run(
+            run_coroutine_sync(
                 run_performance_smoke(
                     root / ("soak" if soak else "smoke"),
                     iterations=iterations,

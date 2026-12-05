@@ -28,6 +28,7 @@ from kazma_core.checkpoint_retention import (
 )
 from kazma_core.config_store import is_volatile_store
 from kazma_core.errors import safe_error, validation_error
+from kazma_core.eventloop import run_coroutine_sync
 
 # The masker is kazma_core's, shared with the agent's config_read tool.
 from kazma_core.security.config_mask import MASK, key_is_secret, mask_deep
@@ -2028,7 +2029,8 @@ class SettingsRouterBuilder:
 
             root = installed_project_root() or get_project_root()
             with read_only_diagnostic("/api/security/hardening"):
-                report = asyncio.run(SecurityHardeningRunner(root).run_all_checks())
+                report = run_coroutine_sync(SecurityHardeningRunner(root).run_all_checks(),
+                                            name="kazma-hardening-report")
             return _security_hardening_payload(report)
 
         @router.get("/api/divisions/status")
@@ -2137,7 +2139,7 @@ class SettingsRouterBuilder:
             )
 
             try:
-                results = asyncio.run(scan_skill_manifests())
+                results = run_coroutine_sync(scan_skill_manifests(), name="kazma-skill-advisories")
             except DependencyQueryError as exc:
                 # AUD-102: OSV's transport error is logged, not returned.
                 return {"status": "error", "error": safe_error(exc), "results": []}

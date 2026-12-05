@@ -25,8 +25,10 @@ def _owner_loop():
 
 
 def _run(coroutine):
+    from kazma_core.eventloop import run_coroutine_sync
     from kazma_core.playwright_loop import run_in_browser_loop
-    return asyncio.run(run_in_browser_loop(coroutine, timeout=45, loop=_owner_loop()))
+    return run_coroutine_sync(run_in_browser_loop(coroutine, timeout=45, loop=_owner_loop()),
+                              name='kazma-interactive-browser-call')
 
 
 def _scope():
