@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
-import shutil
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+
+from kazma_core.host_programs import locate
 from typing import TYPE_CHECKING, Protocol
 
 from .errors import DocumentFormatError, DocumentUnavailableError
@@ -115,7 +116,7 @@ def _binary_versions(names: tuple[str, ...]) -> tuple[dict[str, str | None], str
             if is_lo:
                 # Prefer soffice.com + CREATE_NO_WINDOW — never interactive console.
                 executable = find_soffice() or (
-                    str(Path(name)) if Path(name).is_file() else shutil.which(name)
+                    str(Path(name)) if Path(name).is_file() else locate(name)
                 )
                 if not executable:
                     versions[name] = None
@@ -126,7 +127,7 @@ def _binary_versions(names: tuple[str, ...]) -> tuple[dict[str, str | None], str
                 )
             else:
                 candidate = Path(name)
-                executable = str(candidate) if candidate.is_file() else shutil.which(name)
+                executable = str(candidate) if candidate.is_file() else locate(name)
                 if not executable:
                     versions[name] = None
                     return versions, f"required system binary {name} was not found"

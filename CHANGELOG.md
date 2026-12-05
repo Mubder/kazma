@@ -158,6 +158,129 @@ and signed in as the new member. The access log: `GET /chat 200`, then
   entries. `tests/e2e/test_remembered_space_browser.py` (EN/AR, the live
   flow in one tab; on the old code the member's tab ended on the refused
   page).
+## The review of the ClamAV fix: Homebrew's prefix, scans that fail said, elevated programs from Program Files only (2026-12-05)
+
+The fresh review of 5ed20a3bc found no High; each Medium and Low is fixed
+with a test that fails on 5ed20a3bc (`tests/test_malware_scanner_review_fixes.py`):
+
+- **Homebrew (M1).** `/opt/homebrew/bin/freshclam` is a link into the
+  Cellar; the layout resolved it and looked for the configuration in the
+  Cellar, so every Mac's check said it was missing, `clamav:config` failed
+  and Kazma's own refresh refused to run. `host_programs._brew_prefix` reads
+  the prefix from where the program was found (a Cellar path up to the
+  Cellar). Verified with simulated prefixes (a Cellar path, a symlinked
+  keg); there is no Mac here.
+- **A scanner whose scans fail (M2, L7).** A found scanner with a database
+  whose scans fail (a database it cannot load, a scan past 120 s) refused
+  each upload unsaid. A required scan that fails is now
+  `documents.malware_scan_failing` (error), said once and an open problem,
+  cleared by the next scan that passes (`documents.malware_scan_ready`).
+  `kazma setup system --check` and the maintenance sweep (hourly, while a
+  scan is required) scan a small clean file and expect exit 0
+  (`host_programs.clean_scan`); a version line or a folder of files is not
+  the proof. A scanner the OS will not start (`--version` raising: Windows'
+  application control, a missing DLL) refuses a required intake like a
+  missing one ("could not start"); one that did not answer in time is not
+  known either way, and is never reported "accepted again". No EICAR test:
+  Windows Defender would raise a visible threat alert on every check.
+- **Elevated programs (M3).** The `/RL HIGHEST` KazmaFreshclam task, the
+  elevated freshclam run, the elevated `--version` and the folder setup
+  writes `freshclam.conf` into come from the Program Files install only
+  (`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);
+  a ClamAV found only elsewhere is reported, and setup installs the Program
+  Files one. On Windows the install folders come before the PATH for the
+  scanner too. `host_programs.find` drops a PATH answer that is relative or
+  in the current folder (Windows' `shutil.which` looks there first) and
+  searches the PATH's own folders instead.
+- **Low.** rclone runs as found, not as a bare name (L1); a lookup of a name
+  in a variable goes through `host_programs.locate` (the environment
+  report, the document engines' version probes, post-HITL's tool folders),
+  and the gate flags any other `which(<variable>)` not declared in
+  `VARIABLE_LOOKUPS` (L2); the refusal has no cooldown, so it is said at
+  every change (L3); turning scanning off says so, not "the scan runs", and
+  the recovery's titles are "Uploads are accepted again" in both languages
+  (L4); launchd's `LastExitStatus` is decoded as the wait status it is (256
+  is freshclam's exit 1, "already current") (L5); nvm-windows' folder is
+  trusted only where `NVM_SYMLINK` names it (L6). Also: `clamdscan.exe` on
+  Windows now gets `--fdpass` (`host_programs.scan_argv`; the old check
+  compared the name with its extension).
+
+## Uploads were refused for 16 days and nobody was told: one finder per program, a check that proves ClamAV scans, and the refusal said (2026-12-05)
+
+On the live install every document upload answered "Uploads are paused: a
+malware scan is required and no scanner can run", probably since the PC
+reset on 19 Nov. ClamAV 1.5.5 was installed (winget, `C:\Program Files\ClamAV`,
+a folder winget does not put on the PATH) with no `freshclam.conf` and no
+signature database; the `KazmaFreshclam` task exited 2 every day;
+`kazma setup system --check` said "ok"; nothing alerted. Three defects, each
+a class:
+
+- **One finder per program** (`kazma_core/host_programs.py`). The scanner
+  looked for `clamscan` on the PATH only; setup's check also in Program
+  Files. `host_programs.find` (the PATH, then where the program's installer
+  puts it on this OS) and `find_clamav` (also beside the other ClamAV
+  programs) are the one answer for ClamAV, Tesseract, npx, npm, node,
+  rclone and fontconfig; Docker, uv and LibreOffice keep their own finders.
+  Siblings moved onto it: the OCR provider (`which("tesseract")` only), the
+  document parsers (a second LibreOffice rule), the MCP manager's and Kazma
+  Watch setup's npx, the CLI's and the bootstrapper skill's npm, the package
+  installer's, runtime manager's and bootstrapper's uv (now `uv_cli.find_uv`,
+  the drill VM's off-PATH uv), the offsite backup's and Settings' rclone,
+  the house font's fontconfig. `clamav_layout` says where ClamAV keeps its
+  configuration, the sample and the database. Gate:
+  `tests/test_one_finder_per_host_program.py` (a program looked up in two
+  modules, or outside its declared finder, and a program's Windows file name
+  written into a path outside its finder; the old lookups as the planted
+  violation). Tests never find this PC's own install folders (`conftest.py`).
+- **A check that proves it.** `kazma setup system --check` (and `kazma
+  doctor`, which reads the same check) is "ok" for ClamAV only with
+  signatures that `clamscan --version` dates within 7 days and a daily
+  refresh whose last run succeeded (the task's numeric `LastTaskResult`
+  through `Get-ScheduledTaskInfo`, not `schtasks`' translated words; the
+  launchd job's `LastExitStatus`; the freshclam service's `Result`).
+  Otherwise it names what is wrong -- no configuration, no database, old
+  signatures, a refresh that fails, nothing scheduled -- and the fix
+  (`kazma setup system` from an elevated terminal on Windows). On Windows and
+  Homebrew `kazma setup system` now makes ClamAV scan: `freshclam.conf` from
+  the sample without its `Example` line, the database folder, one freshclam
+  run judged by the signatures it left (not its exit code), and a refresh
+  task whose last run failed is run once more so its result is current
+  (`schtasks /Run`; launchd's `start`). No clamd is set
+  up (each scan loads the database; readiness says so), so no `clamd.conf`.
+  The steps that write into Program Files ask for an elevated terminal.
+  A scanner that prints no database (`ClamAV 1.5.5`) cannot scan: readiness
+  says `malware_signatures_missing`, and a fail-closed intake refuses as it
+  does with no scanner, saying the scanner has no signatures yet.
+- **Said once, with the fix.** New catalog alerts
+  `documents.malware_scan_blocked` (error; its recovery
+  `documents.malware_scan_ready`) and `documents.malware_refresh_failing`
+  (warn), both copies regenerated. Uploads refused because a required scan
+  cannot run are said when that begins -- by the maintenance sweep with no
+  upload tried, or by the first refused upload -- and when it ends, never
+  once per upload; a failing daily refresh is read from the scheduler at
+  most hourly and said once. Each is an open problem on the Dashboard
+  (`open_problems._malware_scanner`, the install's own, admin-only once
+  Spaces is enforced) with its fix, and leaves at the check that finds it
+  gone. Kazma's own refresh (`_refresh_signatures`) no longer runs a
+  freshclam with no configuration: it says which file is missing and what
+  makes it.
+
+Tests: `tests/test_malware_scanner_found_and_said.py` (the probe finds
+ClamAV in its install folder with an empty PATH, neither place as the
+control; the check not ok with no database, old signatures, no
+configuration, a failing or missing task, ok with fresh signatures and a
+last result of 0; freshclam.conf from the sample; a first download judged by
+its files; the refusal said once and its recovery once, an available scanner
+saying nothing; the sweep saying a refusal with no upload tried; a failing
+refresh said once), `tests/test_one_finder_per_host_program.py`, and the
+updated `tests/test_setup_system.py`, `tests/test_malware_signatures_refresh.py`,
+`tests/test_document_malware.py`.
+
+Owner steps on the live PC after the deploy (elevated terminal):
+`kazma setup system` (it writes `freshclam.conf`, makes the database
+folder, downloads the signatures and checks them, and runs
+`KazmaFreshclam` once), then `kazma setup system --check` (ClamAV "ok" once
+that run has finished with 0).
 
 ## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
 

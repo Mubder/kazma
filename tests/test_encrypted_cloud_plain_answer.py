@@ -95,7 +95,7 @@ def world(tmp_path, monkeypatch):
     w = _World(tmp_path)
     monkeypatch.setattr(cloud_sync, "get_sync_provider", w.provider)
     monkeypatch.setattr(subprocess, "run", w.run)
-    monkeypatch.setattr(universal.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(universal, "_rclone_exe", lambda: "rclone")
     store = get_config_store()
     yield w
     for key in (*_KEYS, "backups.pg.wal_offsite_pushed"):

@@ -1656,25 +1656,11 @@ class AsyncMCPManager:
                 if not resolved and command[0].lower() in ("npx", "npx.cmd"):
                     # Node updates can leave PATH pointing at a removed
                     # install dir (2026-09-03: npx vanished machine-wide
-                    # mid-update). Probe the canonical Windows locations
-                    # before giving up.
-                    nvm_link = (
-                        _os.environ.get("NVM_SYMLINK")
-                        or r"C:\nvm4w\nodejs"
-                    )
-                    for cand in (
-                        _os.path.join(
-                            _os.environ.get("ProgramFiles", r"C:\Program Files"),
-                            "nodejs", "npx.cmd",
-                        ),
-                        _os.path.join(nvm_link, "npx.cmd"),
-                        _os.path.join(
-                            _os.environ.get("APPDATA", ""), "npm", "npx.cmd",
-                        ),
-                    ):
-                        if cand and _os.path.isfile(cand):
-                            resolved = cand
-                            break
+                    # mid-update): the one finder also looks where Node's
+                    # installer and nvm-windows put it (host_programs).
+                    from kazma_core.host_programs import find as _find_program
+
+                    resolved = await asyncio.to_thread(_find_program, "npx")
                 if resolved:
                     command = [resolved] + list(command[1:])
                     # The resolved shim's siblings must be findable by the

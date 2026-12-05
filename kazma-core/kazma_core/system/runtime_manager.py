@@ -89,7 +89,9 @@ async def _run_promotion_task(package_name: str) -> None:
             # Install both to fully resolve the memory pillar
             packages = ["sentence-transformers", "chromadb"]
 
-        uv_path = shutil.which("uv")
+        from kazma_core.uv_cli import find_uv
+
+        uv_path = await asyncio.to_thread(find_uv)
         success = False
 
         if uv_path:

@@ -6,7 +6,6 @@ import csv
 import io
 import os
 import re
-import shutil
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
@@ -202,7 +201,11 @@ class TesseractProvider:
     """Tesseract CLI provider. No pytesseract process indirection is used."""
 
     def __init__(self, executable: str | None = None) -> None:
-        self.executable = executable or shutil.which("tesseract")
+        # The one finder (host_programs): on the PATH, else where its
+        # installer puts it (Windows' winget does not add it to the PATH).
+        from kazma_core.host_programs import find
+
+        self.executable = executable or find("tesseract")
         self._base_capability: OcrCapability | None = None
 
     def _run(
@@ -215,7 +218,7 @@ class TesseractProvider:
     ):
         if not self.executable:
             raise DocumentOcrUnavailableError(
-                "Tesseract OCR is not installed or is not on PATH"
+                "Tesseract OCR is not installed (not on the PATH nor in its install folder)"
             )
         try:
             result = run_isolated_subprocess(

@@ -12,7 +12,8 @@
   times an hour (the recorded day without the change as the negative control).
 - **One list of open problems** (G2, `observability/open_problems.py`): the
   bell's open alerts, run incidents, research and crawl alerts, unmet install
-  requirements, open advisories and the observer's open incident, built each
+  requirements, open advisories, the observer's open incident and the document
+  malware scanner's conditions (`documents.malware.open_problems`), built each
   time from where each lives, so a resolved problem leaves by itself. The
   Dashboard's card (`GET /api/problems`, `static/js/problems_panel.js`) words
   each in the page's language (`problems.source.*`, `problems.resolved.*`;

@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import subprocess
+import time
 import tomllib
 from pathlib import Path
 
@@ -390,6 +391,19 @@ class Box:
         #: service part's own.
         self.shutdown_service = False
         self.service_actions: list[str] = []
+        # ClamAV's folder as winget leaves it: the sample, no configuration,
+        # no database (setup makes both; never a folder outside the test's).
+        self.clamav_home = tmp_path / "ClamAV"
+        (self.clamav_home / "conf_examples").mkdir(parents=True)
+        (self.clamav_home / "conf_examples" / "freshclam.conf.sample").write_text(
+            "# Comment or remove the line below.\nExample\nDatabaseMirror database.clamav.net\n", encoding="utf-8")
+
+    def clamav_layout(self):
+        from kazma_core.host_programs import ClamavLayout
+
+        home = self.clamav_home
+        return ClamavLayout(home / "freshclam.conf", home / "conf_examples" / "freshclam.conf.sample",
+                            home / "database", True, self.which("clamscan"), self.which("freshclam"))
 
     def engine_check(self):
         from kazma_core.container_engine_setup import EngineCheck
@@ -439,6 +453,7 @@ class Box:
                 "docker": lambda: "C:/Docker/docker.exe" if self.docker else None,
                 "vcruntime": lambda: self.vcruntime,
                 "house_font": self.house_font,
+                "clamav": self.clamav_layout,
                 "engine": self.engine_check,
                 "engine_action": self.engine_action,
                 "shutdown_service": lambda: self.shutdown_service,
@@ -470,6 +485,17 @@ class Box:
                         else "tesseract 5.4.0\n")
         if name == "node":
             return done(0, "v22.11.0\n")
+        if name == "clamscan" and "--version" in argv:
+            # ClamAV names its database's build only once freshclam made one.
+            fresh = self.clamav_layout().signature_files()
+            return done(0, "ClamAV 1.5.5/27840/" + time.ctime(time.time() - 3600) + "\n" if fresh
+                        else "ClamAV 1.5.5\n")
+        if name == "freshclam":
+            (self.clamav_home / "database").mkdir(exist_ok=True)
+            (self.clamav_home / "database" / "daily.cvd").write_bytes(b"x")
+            return done(0, "daily.cvd updated\n")
+        if name == "powershell" and "Get-ScheduledTask" in line:
+            return done(0, '{"exists":true,"result":0,"ran":"x"}\n' if self.scheduled else '{"exists":false}\n')
         if name == "docker" and "version" in argv:
             return done(0 if self.docker else 1, "29.0.0\n")
         if argv[:2] == ["schtasks", "/Create"]:
