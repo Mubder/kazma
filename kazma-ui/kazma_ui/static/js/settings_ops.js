@@ -2851,8 +2851,36 @@
             if (d.running) return _t('settings.bkc.drill_stopped');
             const when = this._encryptedCloudTime(d.finished_at || d.at);
             if (d.verdict === 'PASS') return _t('settings.bkc.drill_pass', '', { time: when });
+            // Nothing failed; only copies still on their way to the bucket
+            // were not there yet (restore_drill._missing_copy): said as that.
+            const what = d.verdict === 'UNVERIFIED' && d.only_copying ? this._encryptedCloudCopying(d.copying) : '';
+            if (what) return _t('settings.bkc.drill_copying', '', { time: when, what: what });
             const key = d.verdict === 'UNVERIFIED' ? 'settings.bkc.drill_unverified' : 'settings.bkc.drill_fail';
             return _t(key, '', { time: when, summary: _iso(d.summary || '') });
+        },
+
+        // The copies a restore proof found still on their way, in the page's
+        // words and language ("" when none of them has words here).
+        _encryptedCloudCopying(checks) {
+            const words = {
+                'cloud:generation': 'settings.bkc.copying_backup',
+                'cloud:current': 'settings.bkc.copying_backup',
+                'cloud:postgres': 'settings.bkc.copying_postgres',
+                'cloud:wal_archive': 'settings.bkc.copying_wal',
+            };
+            const parts = [];
+            (Array.isArray(checks) ? checks : []).forEach((name) => {
+                const key = words[name];
+                const text = key ? _t(key) : '';
+                if (text && !parts.includes(text)) parts.push(text);
+            });
+            if (!parts.length) return '';
+            const lang = document.documentElement.getAttribute('lang') || 'en';
+            try {
+                return new Intl.ListFormat(lang, { style: 'long', type: 'conjunction' }).format(parts);
+            } catch (e) {
+                return parts.join(', ');
+            }
         },
 
         encryptedCloudCheckText(c) {

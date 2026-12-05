@@ -157,8 +157,9 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     "kazma-ui/kazma_ui/settings.py::api_set_backup_folder": ("backups.folder.",),
     # The encrypted cloud copy's switch (Settings -> Backup), and the last
     # copies' outcomes it shows (runtime: never restored).
-    "kazma-ui/kazma_ui/settings.py::api_set_encrypted_cloud": (
-        "backups.encrypted_cloud.enabled", "backups.restic.password_offsite_ack"),
+    "kazma-ui/kazma_ui/settings.py::_save_encrypted_cloud": (
+        "backups.encrypted_cloud.enabled", "backups.restic.password_offsite_ack",
+        "system.backups.encrypted_cloud.switched_on_at"),
     "kazma-core/kazma_core/backup/encrypted_cloud.py::record_copy": (
         "system.backups.encrypted_cloud.last_copy", "system.backups.encrypted_cloud.wal_copy"),
     "kazma-ui/kazma_ui/settings.py::api_save_voice_settings": ("voice.",),

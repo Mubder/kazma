@@ -88,6 +88,21 @@ def _state(page) -> dict:
     return page.evaluate("fetch('/api/settings/backup/encrypted-cloud').then(r => r.json())")
 
 
+def _keep_a_copying_proof() -> None:
+    """The kept verdict of a proof that found only copies still on their way
+    (what ``restore_drill.run_cloud_drill`` keeps)."""
+    import time
+
+    from kazma_core.backup.encrypted_cloud import DRILL_KEY
+    from kazma_core.config_store import get_config_store
+
+    now = time.time()
+    get_config_store().set(DRILL_KEY, {
+        "at": now - 60, "finished_at": now, "running": False, "verdict": "UNVERIFIED",
+        "summary": "UNVERIFIED: 46/48 checks passed", "failed": [],
+        "copying": ["cloud:postgres", "cloud:wal_archive"], "only_copying": True}, category="backup")
+
+
 def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
     from playwright.sync_api import sync_playwright
 
@@ -164,6 +179,16 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                 _says(pg, "#encrypted-cloud-drill-state", "Not proven yet")
                 assert _state(pg)["enabled"] is True and _state(pg)["passphrase_offsite"] is True
 
+                # A proof made right after Back Up Now, while the dump and the
+                # WAL archive's first copy are on their way: said as that, not
+                # as a failure (2026-12-05).
+                _keep_a_copying_proof()
+                _open_backup(pg, h.base, "Backup")
+                _says(pg, "#encrypted-cloud-drill-state", "still being copied there: the Postgres dump and "
+                      "the database's WAL archive. Prove a restore again in a few minutes.")
+                assert "failed" not in pg.locator("#encrypted-cloud-drill-state").inner_text()
+                assert "text-error" not in (pg.locator("#encrypted-cloud-drill-state").get_attribute("class") or "")
+
                 # The zip off: nothing leaves this machine unencrypted.
                 _switch(pg, "#offsite-enabled", False)
                 pg.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
@@ -206,6 +231,8 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                 _switch(ar, "#offsite-enabled", False)
                 ar.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
                 _says(ar, "#encrypted-cloud-plain-none", "لا يغادر هذا الجهاز أي شيء غير مشفر.")
+                _says(ar, "#encrypted-cloud-drill-state", "لكن وصول نسخة قاعدة بيانات Postgres و")
+                _says(ar, "#encrypted-cloud-drill-state", "أرشيف WAL لقاعدة البيانات إليها لم يكتمل بعد")
                 _shot(ar, "ar-nothing-plain")
             finally:
                 browser.close()

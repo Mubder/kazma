@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## A restore proof says "still being copied", not FAIL, while a copy is on its way to the bucket (2026-12-05)
+
+- On live the owner switched the encrypted cloud copy on, clicked Back Up
+  Now and then Prove a restore, as the page's steps say, and got FAIL 46/48:
+  `cloud:postgres` (Back Up Now queues the Postgres dump as its own task; its
+  snapshot reached the bucket eleven seconds after the drill listed the copy)
+  and `cloud:wal_archive` (the WAL archive's first encrypted copy waited for
+  the 15-minute sweep). Twenty minutes later the same drill passed 51/51.
+- `kazma_core/backup/copy_window.py` is the one answer to "is this copy still
+  on its way?": a universal backup's copies while the backup that wrote it is
+  running (its progress, or the `universal_backup` task), a Postgres dump
+  while `native_pg_backup` / `native_pg_offsite` waits or runs or the newest
+  dump here is newer than the copy's and younger than the grace, the WAL
+  archive until a good copy is made after the switch-on. The grace is three
+  maintenance sweeps (45 min); past it a missing copy is a FAIL, as before.
+- Every drill check that reads a copy asks it first
+  (`restore_drill._missing_copy`): the cloud proof's `cloud:generation`,
+  `cloud:current`, `cloud:postgres` and `cloud:wal_archive`; the deep drill's
+  `offsite:object` (the zip's upload still "pending" in the manifest); the
+  daily drill's newest backup folder with no manifest yet (the newest finished
+  one is proved meanwhile, `backup:newest`). Inside the window the check is
+  unverified and marked `copying`; nobody is alerted, and the scheduled drill
+  falls due again once the window has passed. A real failure beside it still
+  alerts.
+- Switching the copy on keeps the time (`system.backups.encrypted_cloud.switched_on_at`)
+  and sends the WAL archive at once (`wal_archive.push_encrypted_now`, in the
+  background, off the event loop): the switch's answer never waits for it, and
+  a copy that fails is said and alerted as the sweep's is. A copy made before
+  the switch-on is never taken as this one's.
+- Settings -> Backup -> Encrypted cloud copy says, in English and Arabic,
+  "Restore proof at <time>: what has reached the bucket restored and passed
+  every check; still being copied there: the Postgres dump."
+- Gate: `tests/test_backup_copy_window.py` (each window and its control past
+  the grace; the switch-on push; the page's words; every step that writes a
+  copy and every check that reads one enumerated from the source, with
+  negative controls).
+
 ## The benchmarks page opens with where Kazma's memory falls short, and what comes next (2026-12-05)
 
 - `docs/docs/reference/benchmarks.md` (published at kazma.ai/docs/benchmarks)

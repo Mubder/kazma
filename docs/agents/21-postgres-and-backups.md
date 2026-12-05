@@ -288,6 +288,23 @@ off-machine copy, and the page never called the zip plain. Now:
   restored into it (section 67; refused otherwise), and a drill a stop cut
   short is swept (`sweep_drill_leftovers`: older than 12 h, at every drill's
   start and in the nightly maintenance).
+- **A copy on its way is not a failure** (2026-12-05: the owner's proof right
+  after Back Up Now said FAIL 46/48, then 51/51 twenty minutes later). Every
+  drill check that reads a copy an asynchronous step writes asks
+  `copy_window` first, through `restore_drill._missing_copy`: inside the
+  window it is unverified and marked `copying` (the page says "still being
+  copied", nobody is alerted, the scheduled drill falls due again after the
+  window); past it, FAIL as before. Windows: a universal backup's copies
+  while the backup that wrote it runs (progress or the `universal_backup`
+  task); a dump while `native_pg_backup`/`native_pg_offsite` waits or runs,
+  or the newest dump is newer than the copy's and younger than the grace;
+  the WAL archive until a good copy after the switch-on
+  (`system.backups.encrypted_cloud.switched_on_at`). Grace: three
+  maintenance sweeps (`COPY_GRACE_S`, 45 min). Switching on sends the WAL
+  archive at once (`wal_archive.push_encrypted_now`, `spawn_background` +
+  `to_thread`). A new step that writes a copy goes in
+  `copy_window.WRITERS`, a new check that reads one in `CHECKS`: gate
+  `tests/test_backup_copy_window.py`, from the source, with controls.
 - **Honest words.** The zip's switch reads "Send an unencrypted copy (a zip)
   after each backup", its section "Offsite Backup (Cloud Sync) — not
   encrypted", and the page says when the WAL archive goes to the provider

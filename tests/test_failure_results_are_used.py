@@ -497,6 +497,11 @@ def _product_sources() -> dict[str, str]:
 #: Callees whose result no caller has to read: the callee reports its own
 #: failure, and a caller has nothing else to do with it.
 REPORTS_ITS_OWN_FAILURE: dict[str, str] = {
+    "backup.wal_archive.push_encrypted_now": (
+        "the WAL archive's copy at the encrypted cloud copy's switch-on, run in the background: "
+        "every copy not made is a WARNING there (and restic's failure an alert, as the sweep's), "
+        "and the next sweep tries again; the switch's answer has already gone"
+    ),
     "security.file_access.write_private": (
         "False is 'written, but the restriction did not hold': it logs a WARNING naming the "
         "file, and writes the data anyway (a vault key that is not kept leaves every stored "
