@@ -92,6 +92,13 @@ def test_a_members_pages_ask_for_nothing_they_are_refused():
             reached = {call for call in ADMIN_CALLS
                        if any(status == 200 and call in url for status, url in owner_seen)}
             assert reached == set(ADMIN_CALLS), sorted(set(ADMIN_CALLS) - reached)
+            # Control for the member's checks below: the owner is offered the
+            # problem report and the admin's pages.
+            owner.goto(f"{h.base}/chat", wait_until="load")
+            owner.wait_for_function("() => !!window.kazmaPageOffered", timeout=20000)
+            assert owner.locator("#report-problem").count() == 1
+            assert owner.evaluate("() => [window.kazmaPageOffered('/mcp'), window.kazmaPageOffered('/setup')]") == [
+                True, True]
 
             # The member's tour.
             session = web_sessions.create_session(role="operator", actor="login", username=person["name"],
@@ -108,9 +115,21 @@ def test_a_members_pages_ask_for_nothing_they_are_refused():
             _tour(member, h.base, [])
             assert refused == [], refused
             assert documents == [], documents
-            # The menu offers no MCP page to a member.
+            # The menu offers no MCP page to a member, nor do the shortcuts
+            # and the command palette (L5), nor the setup guide.
             member.goto(f"{h.base}/chat", wait_until="load")
             assert member.locator('.sidebar .nav-links a[href="/mcp"]').count() == 0
+            member.wait_for_function("() => !!window.kazmaPageOffered", timeout=20000)
+            assert member.evaluate("() => [window.kazmaPageOffered('/mcp'), window.kazmaPageOffered('/setup')]") == [
+                False, False]
+            # No problem report offered (L1): /api/support is the admin's; /report says why.
+            assert member.locator("#report-problem").count() == 0
+            assert member.locator("#notifications-report").count() == 0
+            member.wait_for_function("() => !!window.KazmaChat", timeout=20000)
+            member.fill("#chat-input", "/report it broke")
+            member.evaluate("() => window.KazmaChat.sendMessage()")
+            member.wait_for_function("(said) => document.body.innerText.includes(said)",
+                                     arg=t("support.report_admin_only", "en"), timeout=10000)
 
             # The admin's page is a page in the reader's language.
             for lang in ("en", "ar"):

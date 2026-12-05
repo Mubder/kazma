@@ -9,7 +9,11 @@
   (`platform_rbac.role_allows`), a handler that asks for the admin, or
   the swarm's role table. A page the person's role may not open is a
   refusal page in their language, not JSON (`auth._role_refusal`), and
-  the menu does not offer it (`nav_menu` `shown_when="admin"`). Gate:
+  the menu does not offer it (`nav_menu` `shown_when="admin"`), nor do the
+  shortcuts and the command palette (`search_pages` `admin: true`); its
+  words follow the role the page needs (`refused.role_body` or
+  `refused.role_body_operator`). The problem report is the admin's: no
+  header or bell entry for a member, and `/report` says why. Gate:
   `tests/test_member_pages_ask_only_what_they_may.py` (scripts for admin
   pages and Settings > Install declared; swarm actions held as
   `KNOWN_OPEN`); tour: `tests/e2e/test_member_pages_browser.py`.

@@ -29,6 +29,7 @@ import ast
 import inspect
 import re
 import textwrap
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -216,6 +217,9 @@ def test_control_the_old_middleware_answered_the_page_with_json(monkeypatch, peo
     ("GET", "/chat", True), ("HEAD", "/memory", True), ("GET", "/ide", True),
     ("GET", "/api/chat/sessions", False), ("POST", "/chat", False),
     ("GET", "/static/js/chat.js", False), ("GET", "/ws/chat/x", False), ("GET", "/health/live", False),
+    # Machine-read paths (L3).
+    ("GET", "/v1/models", False), ("GET", "/metrics", False), ("GET", "/openapi.json", False),
+    ("GET", "/docs", False), ("GET", "/.well-known/agent-card.json", False),
 ])
 def test_what_a_page_is(method, path, page) -> None:
     assert refusal_page.page_request(method, path) is page
@@ -308,7 +312,7 @@ def test_the_tenant_middleware_answers_every_refusal_through_a_page_aware_helper
     assert returned and returned <= REFUSAL_HELPERS, returned
     for name in REFUSAL_HELPERS:
         helper = inspect.getsource(getattr(auth, name))
-        assert "page_request" in helper or "page:" in helper, f"{name} never asks whether it is a page"
+        assert "_answers_with_page" in helper or "page:" in helper, f"{name} never asks whether it is a page"
 
 
 def test_control_a_planted_json_refusal_is_found() -> None:
@@ -354,3 +358,127 @@ def test_the_mcp_page_is_the_admins() -> None:
     assert not role_allows("operator", "/mcp", "GET")
     assert role_allows("admin", "/mcp", "GET")
     assert role_allows("operator", "/memory", "GET"), "control: a member's page"
+
+
+# ── The review of b8814f3ce ──────────────────────────────────────────────
+
+
+# Every refusal page's way out, followed (M1): where it leads answers.
+FOLLOW = {
+    "not_a_member": ("layla", f"/chat?space={OWNER_SPACE_ID}"),
+    "owner_space": ("layla", "/chat?space=omar-own"),
+    "no_account": ("oidc", "/chat"),
+    "no_space": ("sam", "/chat"),
+    "host_only": ("layla", "/ide"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(FOLLOW))
+def test_the_way_out_of_every_refusal_page_leads_somewhere_that_answers(monkeypatch, people, case) -> None:
+    who, path = FOLLOW[case]
+    with _app(monkeypatch, people[who]) as client:
+        page = client.get(path, headers=HTML)
+        assert page.status_code in (403, 503) and _is_a_page(page, "en"), page.text[:300]
+        followed = client.get(_link(page), headers=HTML)
+    assert followed.status_code == 200, (case, _link(page), followed.text[:300])
+
+
+def test_space_required_and_unreadable_accounts_lead_back_too(monkeypatch, people) -> None:
+    from kazma_ui.refusal_page import space_refusal_page
+
+    required = space_refusal_page("space_required", 400, own_space="layla-own")
+    assert _link(SimpleNamespace(text=required.body.decode())) == "/chat?space=layla-own"
+    with _app(monkeypatch, people["layla"]) as client:
+        assert client.get("/chat?space=layla-own", headers=HTML).status_code == 200
+    real = identity.read_registry
+
+    def unreadable() -> dict[str, Any]:
+        raise identity.IdentityUnavailable("away")
+
+    monkeypatch.setattr(identity, "read_registry", unreadable)
+    with _app(monkeypatch, people["layla"]) as client:
+        page = client.get("/memory", headers=HTML)
+        assert page.status_code == 503 and _link(page) == "/memory"
+        monkeypatch.setattr(identity, "read_registry", real)  # the store is back
+        assert client.get(_link(page), headers=HTML).status_code == 200
+
+
+@pytest.mark.parametrize("who", ["oidc", "sam"])
+def test_a_sign_in_with_no_account_or_no_space_can_still_sign_out(monkeypatch, people, who) -> None:
+    """M1: sign-in, sign-out, the status, static files and an invitation
+    read no one's data; refused, the person could not sign out."""
+    with _app(monkeypatch, people[who]) as client:
+        for method, path in (("GET", "/login"), ("POST", "/api/auth/logout"), ("GET", "/api/auth/status"),
+                             ("GET", "/static/css/kazma.css"), ("GET", "/invite")):
+            answer = client.request(method, path, headers=HTML)
+            assert answer.status_code == 200, (who, method, path, answer.text[:200])
+        # Control: what reads someone's data is still refused.
+        assert client.get("/api/chat/sessions").status_code == 403
+
+
+def test_control_as_it_was_the_login_page_was_refused(monkeypatch, people) -> None:
+    real = space_binding.space_for_request
+
+    def as_before(principal, named, *, legacy_tenant, needs_space, open_route=False):
+        return real(principal, named, legacy_tenant=legacy_tenant, needs_space=needs_space)
+
+    monkeypatch.setattr(space_binding, "space_for_request", as_before)
+    with _app(monkeypatch, people["oidc"]) as client:
+        assert client.get("/login", headers=HTML).status_code == 403
+        assert client.post("/api/auth/logout").status_code == 403
+
+
+@pytest.mark.parametrize("probe", ["/%5Cevil.example/x", "/%09/evil.example/", "/%0d%0a/evil.example/"])
+def test_try_again_never_leads_to_another_site(monkeypatch, people, probe) -> None:
+    """L2: a backslash or a tab made the link resolve to //evil.example."""
+    def unreadable() -> dict[str, Any]:
+        raise identity.IdentityUnavailable("away")
+
+    monkeypatch.setattr(identity, "read_registry", unreadable)
+    with _app(monkeypatch, people["layla"]) as client:
+        page = client.get(probe, headers=HTML)
+    href = _link(page)
+    # As a browser reads it: backslashes are slashes, tab/CR/LF are dropped.
+    read = href.replace("\\", "/").replace("\t", "").replace("\r", "").replace("\n", "")
+    assert href == "/" and not read.startswith("//"), href
+
+
+@pytest.mark.parametrize(("href", "kept"), [
+    ("/memory?tab=facts", "/memory?tab=facts"), ("/\\evil.example/x", "/"), ("/\t/evil.example/", "/"),
+    ("//evil.example", "/"), ("https://evil.example/", "/"), ("javascript:alert(1)", "/"), ("", "/"),
+])
+def test_same_site_path(href, kept) -> None:
+    assert refusal_page._same_site_path(href) == kept
+
+
+def test_a_program_gets_json_and_a_browser_gets_the_page(monkeypatch, people) -> None:
+    """L3: page or API is the request's to say, not the path's alone."""
+    with _app(monkeypatch, people["layla"]) as client:
+        program = client.get(f"/chat?space={OWNER_SPACE_ID}", headers={"accept": "*/*"})
+        navigate = client.get(f"/chat?space={OWNER_SPACE_ID}", headers={"sec-fetch-mode": "navigate"})
+    assert program.json()["code"] == "not_a_member"
+    assert _is_a_page(navigate, "en")
+
+
+def test_an_operator_token_on_the_model_list_gets_json() -> None:
+    token = {"username": "bot", "role": "operator", "user_id": "", "source": "api_token"}
+    answer = auth._role_refusal(token, "/v1/models", "GET",
+                                page=refusal_page.answers_with_page("GET", "/v1/models", {"accept": "text/html"}))
+    assert answer is not None and answer.media_type == "application/json"
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_viewer_refused_an_operators_page_is_not_told_it_is_the_admins(lang) -> None:
+    """L4: the words follow the role the page needs."""
+    from kazma_ui.i18n import set_request_language
+
+    viewer = {"username": "v", "role": "viewer", "user_id": "u2", "actor": "login", "source": "session"}
+    set_request_language(lang)
+    try:
+        operator_page = auth._role_refusal(viewer, "/workspace", "GET", page=True)
+        admin_page = auth._role_refusal(viewer, "/mcp", "GET", page=True)
+    finally:
+        set_request_language("en")
+    assert operator_page is not None and admin_page is not None
+    assert t("refused.role_body_operator", lang) in operator_page.body.decode()
+    assert t("refused.role_body", lang) in admin_page.body.decode()

@@ -19,23 +19,67 @@ refusal of the middleware, both answers; the JSON page as the control).
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping
 from html import escape
+from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi.responses import HTMLResponse
 
-__all__ = ["page_request", "refusal_page", "space_refusal_page"]
+__all__ = ["answers_with_page", "page_request", "refusal_page",
+           "space_refusal_page"]
 
 logger = logging.getLogger(__name__)
 
-#: Paths that are never a page: the API, static files, sockets, probes.
-_NOT_PAGES = ("/api/", "/static/", "/ws/", "/health")
+#: Paths that are never a page: the API, the OpenAI-shaped API, static
+#: files, sockets, probes, metrics and the machine-read documents (review of
+#: b8814f3ce, L3: an operator token on GET /v1/models got the HTML page).
+_NOT_PAGES = ("/api/", "/v1/", "/static/", "/ws/", "/health", "/metrics", "/openapi.json", "/docs",
+              "/redoc", "/.well-known/")
+
+#: Characters a browser drops from a URL before reading it (tab, CR, LF) and
+#: the other controls: never part of a link this page writes.
+_URL_CONTROLS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def page_request(method: str, path: str) -> bool:
     """Whether ``method path`` is a page a browser navigates to: a GET or HEAD
-    outside the API, static files, sockets and probes. The tenant middleware's
-    one answer for "a page" (the feature check reads it too)."""
+    outside the API, static files, sockets, probes and the machine-read
+    documents. The tenant middleware's answer for which rules a page reads
+    (the feature check, the person's spaces); whether a refusal is answered
+    as a page also asks the request (:func:`answers_with_page`)."""
     return method.upper() in ("GET", "HEAD") and not path.startswith(_NOT_PAGES)
+
+
+def _asks_for_html(headers: Mapping[str, Any]) -> bool:
+    """Whether the request is a browser's navigation: ``Sec-Fetch-Mode:
+    navigate``, the sidebar's soft navigation (``Kazma-Soft-Nav``), or an
+    ``Accept`` that names ``text/html``. A program's ``*/*`` is not."""
+    if str(headers.get("sec-fetch-mode") or "").lower() == "navigate" or headers.get("kazma-soft-nav"):
+        return True
+    return "text/html" in str(headers.get("accept") or "").lower()
+
+
+def answers_with_page(method: str, path: str, headers: Mapping[str, Any]) -> bool:
+    """Whether a refusal of this request is answered with a page (else the
+    API's JSON): a page path, asked for by a browser's navigation."""
+    return page_request(method, path) and _asks_for_html(headers)
+
+
+def _same_site_path(href: str) -> str:
+    """*href* when it is a path of this server, else "/". Backslashes read as
+    slashes and tab/CR/LF dropped first, as a browser reads them:
+    ``/\\evil.example/x`` and ``/<TAB>/evil.example/`` both resolve to
+    ``//evil.example`` (review of b8814f3ce, L2)."""
+    cleaned = _URL_CONTROLS.sub("", str(href or "")).replace("\\", "/")
+    try:
+        parts = urlsplit(cleaned)
+    except ValueError:
+        return "/"
+    if parts.scheme or parts.netloc or not cleaned.startswith("/") or cleaned.startswith("//"):
+        return "/"
+    return cleaned
 
 
 def refusal_page(
@@ -54,8 +98,7 @@ def refusal_page(
     is escaped; *link_href* is a path of this server. *code* is the refusal's
     stable code (the API's ``code``), on the page as ``data-code`` for a
     program or a test that reads the page."""
-    if not link_href.startswith("/") or link_href.startswith("//"):
-        link_href = "/"
+    link_href = _same_site_path(link_href)
     page_lang = "ar" if lang == "ar" else "en"
     page_dir = "rtl" if page_lang == "ar" else "ltr"
     return HTMLResponse(

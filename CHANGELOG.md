@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## The review of the member fixes (2026-12-05)
+
+The review of 067956a42, ca4d2cec8 and b8814f3ce: isolation held; one High,
+three Medium, five Low, each fixed here with a test that fails on b8814f3ce.
+
+- **H1. An ordinary question is never refused.** The feature-off note fired
+  on any act the intent engine found: "What is a multi-agent system?", "How
+  do I fan out requests in Go?" and "Tell me about the bee swarm" (Swarm,
+  0.80, off for every new member) were told "Swarm is off for you ... Then
+  stop", and "Look up the weather" with Research off and Web on was told
+  deep research is off. Now only the primary act counts
+  (`features.intent_feature_plan`): work that would really start -- deep
+  research, an act at or above the execute threshold, the feature's
+  command -- is said to be off; plain research with Web on gets "one quick
+  search is fine"; any other loose word only loses the plan. Real turns in
+  English and Arabic, with live's 0.9 refinement played by the model stub.
+- **M1. A sign-in with no account or no space can sign out.** It was
+  refused everywhere: /login (its refusal page's link), sign-out, the
+  status and static files (the page had no stylesheet). The `open` routes
+  now let it through with no asker bound. A test follows every refusal
+  page's link.
+- **M2. Arabic research asks are found** ("ابحث في ...", "ابحث بعمق في
+  ...", "دوّر لي على ...", with Gulf and MSA openings), paired with English.
+- **M3. Nothing pushes manual research without Research.** The R4 route
+  hint ("fall back to manual multi-hop"), the pipeline nudge and the
+  more-sources nudge take a required `research_on`: the pipeline offered
+  this turn, or the person's Research. A gate holds every caller.
+- **L1.** No "Report a problem" in a member's header or bell (the route is
+  the admin's); `/report` says why, in English and Arabic.
+- **L2.** The "Try again" link is a path of this server: `/\evil.example`
+  and `/<TAB>/evil.example` lead to `/`.
+- **L3.** Page or API is the request's to say (a browser's navigation), and
+  `/v1/`, `/metrics`, `/openapi.json`, `/docs`, `/.well-known/` are never
+  pages: an operator token on `GET /v1/models` gets JSON again.
+- **L4.** A viewer refused an operator's page is not told it is the admin's.
+- **L5.** The shortcuts and the command palette offer /mcp and /setup only
+  to the admin.
+
 ## A feature that is off is said, never stood in for (2026-12-05)
 
 The owner turned Research off for the test member and asked, as the member,

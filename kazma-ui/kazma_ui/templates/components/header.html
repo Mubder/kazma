@@ -81,6 +81,9 @@
                 title="{{ t('spaces.new_private_chat_title') }}"
                 @click="window.kazmaSpace && window.kazmaSpace.newPrivateChat()">{{ t('spaces.new_private_chat') }}</button>
 
+        {# A problem report carries the install's diagnostics (/api/support,
+           the admin's): a member's page offers none (2026-12-05). #}
+        {% if (install_settings_here is not defined or install_settings_here()) %}
         {# Report a problem (REMAINING 3.1): the report is shown whole before it is sent. #}
         <button class="header-btn" id="report-problem" type="button" @click="window.kazmaReportProblem({})"
                 title="{{ t('support.report_title') }}" aria-label="{{ t('support.report_title') }}">
@@ -88,6 +91,7 @@
                 <circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/>
             </svg>
         </button>
+        {% endif %}
 
         {# Notifications — live /api/alerts/recent (not a dead empty store).
            The reference's menu: a head, then rows that lead with an icon
@@ -131,8 +135,10 @@
                         </span>
                     </a>
                 </template>
+                {% if (install_settings_here is not defined or install_settings_here()) %}
                 <button type="button" class="dropdown-item notif-report" id="notifications-report"
                         @click="$store.notifications.open = false; window.kazmaReportProblem({where: 'notifications'})">{{ t('support.report_footer') }}</button>
+                {% endif %}
             </div>
         </div>
 

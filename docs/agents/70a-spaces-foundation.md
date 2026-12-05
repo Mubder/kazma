@@ -667,8 +667,17 @@ an install with one account behaves as before.
   (`kazmaSpace.storageKey`) or by the chat's own id; a new key is declared
   in `tests/test_browser_storage_keys.py`. **A refused page navigation is a
   page**: every refusal of the tenant middleware goes through a helper that
-  asks `refusal_page.page_request` and answers a page in the reader's
-  language with a way out; an API call keeps its JSON
+  asks `refusal_page.answers_with_page` (a page path AND a browser's
+  navigation: `Sec-Fetch-Mode: navigate`, soft navigation or `Accept:
+  text/html`; `/v1/`, `/metrics`, `/openapi.json`, `/docs` and
+  `/.well-known/` are never pages) and answers a page in the reader's
+  language with a way out that is a path of this server
+  (`refusal_page._same_site_path`: backslashes and tabs read as a browser
+  reads them); an API call keeps its JSON. A sign-in with no account, or
+  an account in no space, still reaches the `open` routes -- sign-in,
+  sign-out, the status, static files, an invitation -- with no asker bound
+  (`space_for_request(open_route=True)`), so the way out of its refusal
+  page answers (review of b8814f3ce, M1, L2, L3)
   (`tests/test_refused_page_navigation.py`, both with controls;
   `tests/e2e/test_remembered_space_browser.py`).
 - **A turn runs in its thread's space** (`spaces/threads.py`,

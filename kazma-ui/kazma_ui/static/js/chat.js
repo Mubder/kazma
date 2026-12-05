@@ -2915,6 +2915,9 @@
       if (typeof window.kazmaReportProblem === 'function') {
         window.kazmaReportProblem({ note: text.replace(/^\/report\s*/i, ''), where: '/chat',
           chatSession: chatSessionId || '' });
+      } else if (KS && typeof KS.toast === 'function') {
+        // A member's page has no problem report (the admin's route): say so.
+        KS.toast(ti('report_admin_only', 'Problem reports are sent by the admin of this Kazma.'), 'info', 5000);
       }
       inputEl.value = '';
       inputEl.style.height = 'auto';

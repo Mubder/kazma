@@ -288,6 +288,7 @@ def space_for_request(
     *,
     legacy_tenant: str,
     needs_space: bool,
+    open_route: bool = False,
 ) -> Binding:
     """The space and asker of a request, or :class:`SpaceRefused`.
 
@@ -295,7 +296,12 @@ def space_for_request(
     session tenant, else ``default``); it is the answer for a request that
     names no space on an install that does not enforce Spaces. *needs_space*
     says the route reads a space's data (``route_scopes``): only such a route
-    is refused for naming none.
+    is refused for naming none. *open_route* says the route reads no one's
+    data (``route_scopes`` ``open``: sign-in, sign-out, the sign-in status,
+    static files, an invitation): a sign-in with no account, or an account
+    in no space, reaches it with no asker bound -- refused, it could neither
+    sign out nor reach the sign-in page its refusal page linked to, and that
+    page had no stylesheet (review of b8814f3ce, M1).
     """
     enforced = spaces_enforced()
     legacy = legacy_tenant or OWNER_SPACE_ID
@@ -304,7 +310,7 @@ def space_for_request(
         named = None
     account = account_of(principal)
     if account is None:
-        if principal is not None and enforced:
+        if principal is not None and enforced and not (open_route and named is None):
             raise SpaceRefused(
                 "no_account", 403,
                 "This sign-in is not an account of this Kazma. Ask its admin for one.",
@@ -333,6 +339,8 @@ def space_for_request(
         # A route about the install or the person runs in their first space
         # (the personal one) for the stores that still key by tenant.
         return Binding(space_id=own[0]["id"], asker=account)
+    if not own and open_route:
+        return Binding(space_id=legacy, asker=None)
     if not own:
         raise SpaceRefused("no_space", 403, "This account is in no space yet.")
     raise SpaceRefused(

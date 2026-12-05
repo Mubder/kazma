@@ -1527,11 +1527,12 @@ def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
     return role_allows(str(principal.get("role") or "viewer"), path, method)
 
 
-def _is_page_request(method: str, path: str) -> bool:
-    """``refusal_page.page_request``: whether ``method path`` is a page."""
-    from kazma_ui.refusal_page import page_request
+def _answers_with_page(request: Request) -> bool:
+    """Whether a refusal of *request* is a page (``refusal_page.answers_with_page``:
+    a page path, asked for by a browser's navigation), else the API's JSON."""
+    from kazma_ui.refusal_page import answers_with_page
 
-    return page_request(method, path)
+    return answers_with_page(request.method, judged_path(request), request.headers)
 
 
 def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
@@ -1558,11 +1559,16 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
     if page:
         # A page navigation is answered with a page in the reader's language,
         # never the API's JSON (refusal_page, 2026-12-05).
+        from kazma_core.security.platform_rbac import role_allows
+
         from kazma_ui.i18n import current_language, t
         from kazma_ui.refusal_page import refusal_page
 
         lang = current_language()
-        return refusal_page(title=t("refused.role_title", lang), text=t("refused.role_body", lang),
+        # Word it by the role the page needs: an operator's page refused to a
+        # viewer is not "the admin's" (review of b8814f3ce, L4).
+        body = "refused.role_body_operator" if role_allows("operator", path, method) else "refused.role_body"
+        return refusal_page(title=t("refused.role_title", lang), text=t(body, lang),
                             link_href="/chat", link_label=t("spaces.refused.back_to_chat", lang),
                             status_code=403, element_id="role-refused", lang=lang, code="forbidden_role")
     return Response(
@@ -1983,7 +1989,7 @@ def create_auth_middleware(
                 # Shared-secret and admin still full access: principal_allows,
                 # the one role rule (the Spaces matrix's cases apply it too).
                 refused = _role_refusal(principal, path, request.method,
-                                        page=_is_page_request(request.method, path))
+                                        page=_answers_with_page(request))
                 if refused is not None:
                     return refused
             except Exception as exc:
@@ -2067,11 +2073,11 @@ def _tool_off_response(request: Request, tool: str) -> Response:
     from kazma_core.spaces.features import tool_off_text
 
     from kazma_ui.i18n import current_language, t
-    from kazma_ui.refusal_page import page_request, refusal_page
+    from kazma_ui.refusal_page import refusal_page
 
     lang = "ar" if current_language() == "ar" else "en"
     text = tool_off_text(tool, lang)
-    if page_request(request.method, judged_path(request)):
+    if _answers_with_page(request):
         return refusal_page(title=t("settings.feature_off_title", lang), text=text, link_href="/chat",
                             link_label=t("settings.feature_off_back", lang), status_code=403,
                             element_id="tool-off", lang=lang, code="tool_off")
@@ -2102,9 +2108,8 @@ def _own_space_for_page(request: Request, principal: dict[str, Any] | None) -> s
     """The person's own space, for the way out of a refused page; None for an
     API call (it gets JSON, no link). Blocking (the identity store)."""
     from kazma_ui import space_binding
-    from kazma_ui.refusal_page import page_request
 
-    if not page_request(request.method, judged_path(request)):
+    if not _answers_with_page(request):
         return None
     return space_binding.own_space_of(principal)
 
@@ -2122,10 +2127,10 @@ def _space_refusal(
     (``{"ok": false, "error", "code"}``, as always), or for a page navigation
     a page in the reader's language with a way out (``refusal_page``): on
     live a member's browser showed the JSON (2026-12-05)."""
-    from kazma_ui.refusal_page import page_request, space_refusal_page
+    from kazma_ui.refusal_page import space_refusal_page
 
     path = judged_path(request)
-    if page_request(request.method, path):
+    if _answers_with_page(request):
         here = f"{path}?{request.url.query}" if request.url.query else path
         return space_refusal_page(code, status_code, own_space=own_space, here=here, headers=headers)
     return JSONResponse({"ok": False, "error": error, "code": code},
@@ -2243,6 +2248,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
         # that names none, on an install that does not enforce Spaces, runs
         # in the tenant worked out above, as before.
         named = space_binding.named_space(request.headers, request.query_params)
+        route_scope = scope_of(request.method, judged_path(request))
         asker: str | None = None
         if principal is not None or named is not None:
             try:
@@ -2252,9 +2258,9 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     named,
                     legacy_tenant=tenant_id,
                     needs_space=space_binding.must_name_its_space(
-                        request.method, judged_path(request),
-                        scope_of(request.method, judged_path(request)),
+                        request.method, judged_path(request), route_scope,
                     ),
+                    open_route=route_scope == "open",
                 )
                 tenant_id, asker = binding.space_id, binding.asker
             except space_binding.SpaceRefused as refused:
@@ -2326,7 +2332,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     _PAGE_MEMBER_SPACES.set(member_spaces)
                     lacking = _lacking_feature(needed, grants)
                     if lacking:
-                        return _feature_off_response(request, lacking, page=page)
+                        return _feature_off_response(request, lacking, page=page and _answers_with_page(request))
                     # A route door of a tool switched off for the person
                     # (Spaces S2-01): the effect is off, not only the tool.
                     switched_off = _switched_off_tool(door_of, grants)

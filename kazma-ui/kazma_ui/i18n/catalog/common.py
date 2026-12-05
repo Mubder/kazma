@@ -65,6 +65,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This page is for the admin of this Kazma. Ask them if you need something here.",
         "ar": "هذه الصفحة لمسؤول Kazma هذا. اسأله إن احتجت شيئًا منها.",
     },
+    # A page an operator may open, refused to a viewer (L4): it is not "the
+    # admin's".
+    "refused.role_body_operator": {
+        "en": "Your sign-in can only view on this Kazma, and this page is for people who work in it. "
+              "Ask the admin if you need it.",
+        "ar": "تسجيل دخولك على Kazma هذا للاطلاع فقط، وهذه الصفحة لمن يعمل فيه. اسأل المسؤول إن احتجتها.",
+    },
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
     "oauth.sign_in_from": {
