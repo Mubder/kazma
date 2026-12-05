@@ -992,7 +992,27 @@ class SettingsRouterBuilder:
             return out
 
         @router.put("/api/settings/backup/encrypted-cloud")
-        def api_set_encrypted_cloud(req: dict[str, Any]) -> dict[str, Any]:
+        async def api_set_encrypted_cloud(req: dict[str, Any]) -> dict[str, Any]:
+            """Save the encrypted cloud copy's switch and the passphrase answer
+            (:func:`_save_encrypted_cloud`, in a worker thread: it asks the
+            bucket). Switched on now, the WAL archive's first encrypted copy
+            is sent at once, in the background (``wal_archive.push_encrypted_now``),
+            not at the next sweep: the restore proof the page offers next
+            reads it (2026-12-05). The answer never waits for it, and a copy
+            that fails is said and alerted by the push itself."""
+            from kazma_core.background import spawn_background
+
+            out, turned_on = await asyncio.to_thread(_save_encrypted_cloud, req)
+            if turned_on:
+                from kazma_core.backup.wal_archive import push_encrypted_now
+
+                async def _first_wal_copy() -> None:
+                    await asyncio.to_thread(push_encrypted_now)
+
+                spawn_background(_first_wal_copy(), name="encrypted-cloud-first-wal-copy")
+            return out
+
+        def _save_encrypted_cloud(req: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             """Save the encrypted cloud copy's switch (``enabled``) and the
             owner's answer that a copy of the backup passphrase is kept off
             this machine (``passphrase_offsite``), together, each checked
@@ -1003,7 +1023,14 @@ class SettingsRouterBuilder:
             restic, and a repository there that the passphrase opens (or none
             yet): switching on stops the WAL archive's plain copy at once, so
             a copy that cannot work is refused with a code the page words
-            (``encrypted_cloud.switch_on_problem``; it asks the bucket)."""
+            (``encrypted_cloud.switch_on_problem``; it asks the bucket).
+
+            Returns the page's state and whether this save switched the copy
+            on (it was off): then its time is kept with the switch
+            (``encrypted_cloud.SWITCHED_ON_KEY``, the drill's WAL window).
+            Blocking: run in a worker thread."""
+            import time
+
             from kazma_core.backup import encrypted_cloud
             from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
             from kazma_core.config_store import get_config_store as _gcs
@@ -1026,8 +1053,12 @@ class SettingsRouterBuilder:
                         "code": problem,
                         "message": "The encrypted cloud copy cannot be switched on yet: Test shows why.",
                     })
-            _gcs().batch_set([(key, value, "backups") for key, value in values.items()])
-            return {"status": "ok", **encrypted_cloud.page_state()}
+            writes = [(key, value, "backups") for key, value in values.items()]
+            turned_on = bool(values.get(encrypted_cloud.ENABLED_KEY)) and not encrypted_cloud.switched_on()
+            if turned_on:
+                writes.append((encrypted_cloud.SWITCHED_ON_KEY, time.time(), "system"))
+            _gcs().batch_set(writes)
+            return {"status": "ok", **encrypted_cloud.page_state()}, turned_on
 
         @router.post("/api/settings/backup/encrypted-cloud/test")
         def api_test_encrypted_cloud() -> dict[str, Any]:

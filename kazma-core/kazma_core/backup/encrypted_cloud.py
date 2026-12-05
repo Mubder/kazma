@@ -63,6 +63,7 @@ __all__ = [
     "LAST_COPY_KEY",
     "PROBLEMS",
     "REPO_FOLDER",
+    "SWITCHED_ON_KEY",
     "SWITCH_PROBLEMS",
     "WAL_COPY_KEY",
     "CloudCredentialsMissing",
@@ -80,6 +81,7 @@ __all__ = [
     "snapshots_to_forget",
     "switch_on_problem",
     "switched_on",
+    "switched_on_at",
     "test",
     "use_shell_credentials",
 ]
@@ -94,6 +96,11 @@ LAST_COPY_KEY = "system.backups.encrypted_cloud.last_copy"
 #: Runtime: the last copy of the WAL archive, and what it held
 #: ({at, ok, segment, bases, error, last_ok_at}).
 WAL_COPY_KEY = "system.backups.encrypted_cloud.wal_copy"
+#: Runtime: when the copy was last switched on (epoch seconds), written by
+#: the switch's route with the switch. The drill's WAL window starts there
+#: (``copy_window.wal_copying``), and a WAL copy made before it is never
+#: taken as this switch-on's (``wal_archive._push_encrypted``).
+SWITCHED_ON_KEY = "system.backups.encrypted_cloud.switched_on_at"
 #: Runtime: the last restore drill of the cloud copy ({at, verdict, summary,
 #: running}).
 DRILL_KEY = "backup.restore_drill.cloud"
@@ -124,6 +131,23 @@ def switched_on() -> bool:
     the WAL archive's push and ``plain_copy_configured`` must never read an
     unreadable store as "off" (off sends the WAL archive plain)."""
     return _store().get(ENABLED_KEY) is True
+
+
+def switched_on_at() -> float:
+    """When the copy was last switched on (:data:`SWITCHED_ON_KEY`), or 0.0
+    when that is not known (switched on before it was kept, or a store that
+    cannot answer: said as a WARNING). Never raises."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        value = _store().get(SWITCHED_ON_KEY)
+    except store_errors():
+        logger.warning("[encrypted-cloud] when the copy was switched on could not be read")
+        return 0.0
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def covers_wal() -> bool:

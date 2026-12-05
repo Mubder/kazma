@@ -841,6 +841,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تعذر إكمال إثبات الاستعادة في {time}: {summary}",
         "en": "The restore proof at {time} could not be completed: {summary}",
     },
+    # The proof found a copy still on its way to the bucket (a dump queued
+    # by Back Up Now, the WAL archive's first copy after the switch-on):
+    # not a failure, and said as such (restore_drill._missing_copy).
+    "settings.bkc.drill_copying": {
+        "ar": "إثبات الاستعادة في {time}: ما وصل إلى الحاوية استُعيد ونجح في كل الفحوص، لكن وصول {what} إليها لم يكتمل بعد. أعد «أثبت الاستعادة» بعد بضع دقائق.",
+        "en": "Restore proof at {time}: what has reached the bucket restored and passed every check; still being copied there: {what}. Prove a restore again in a few minutes.",
+    },
+    "settings.bkc.copying_backup": {
+        "ar": "أحدث نسخة احتياطية",
+        "en": "the newest backup",
+    },
+    "settings.bkc.copying_postgres": {
+        "ar": "نسخة قاعدة بيانات Postgres",
+        "en": "the Postgres dump",
+    },
+    "settings.bkc.copying_wal": {
+        "ar": "أرشيف WAL لقاعدة البيانات",
+        "en": "the database's WAL archive",
+    },
     "settings.bkc.drill_stopped": {
         "ar": "لم يكتمل آخر إثبات للاستعادة (توقف Kazma أثناءه). أعد «أثبت الاستعادة».",
         "en": "The last restore proof did not finish (Kazma stopped during it). Prove a restore again.",

@@ -356,7 +356,7 @@ def test_a_backup_is_copied_into_the_cloud_repository_made_by_the_first_copy(tmp
     assert kept["ok"] is True and kept["generation"] == dest.name and kept["last_ok_at"]
     assert ec.page_state()["state"] == "ready"
     assert "backup.offsite_failed" not in alerts and "backup.restic_snapshot_failed" not in alerts
-    tags = rr.newest_snapshot(local_cloud, _PW, tag="universal")["tags"]
+    tags = rr.newest_of(rr.snapshots_listed(local_cloud, _PW, tag="universal") or [])["tags"]
     assert ec.COMPLETE in tags, "the retention keeps the newest complete backup by this tag"
 
 
@@ -571,7 +571,7 @@ def test_control_a_gap_in_the_wal_copy_fails_the_drill(tmp_path, local_cloud, al
 
 
 def test_a_wal_copy_that_cannot_be_listed_fails(monkeypatch, tmp_path):
-    monkeypatch.setattr(rr, "newest_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr(rr, "snapshots_listed", lambda *a, **k: None)   # the listing itself failed
     res, _scratch = _read_back(tmp_path, _REPO)
     assert [(c["check"], c["status"]) for c in res.checks] == [("cloud:wal_archive", "failed")]
 

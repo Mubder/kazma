@@ -65,15 +65,21 @@ class DrillResult:
     ok: bool = True
     checks: list[dict[str, Any]] = field(default_factory=list)
 
-    def add(self, name: str, ok: bool | None, detail: str = "") -> None:
+    def add(self, name: str, ok: bool | None, detail: str = "", *, copying: bool = False) -> None:
         """Record evidence: True verified, False failed, None unverified.
 
         The legacy boolean remains fail-closed for callers checking ``ok``.
         ``status`` preserves the distinction between corruption and an absent
         verifier, so neither CLI nor alerting needs to infer it from prose.
+        *copying* marks an unverified check whose copy is still on its way
+        (:func:`_missing_copy`, ``copy_window``): no alert, and the drill is
+        run again once the window has passed.
         """
         status = "passed" if ok is True else "failed" if ok is False else "unverified"
-        self.checks.append({"check": name, "ok": ok is True, "status": status, "detail": detail})
+        row: dict[str, Any] = {"check": name, "ok": ok is True, "status": status, "detail": detail}
+        if copying and ok is None:
+            row["copying"] = True
+        self.checks.append(row)
         if ok is not True:
             self.ok = False
 
@@ -84,6 +90,17 @@ class DrillResult:
     @property
     def unverified(self) -> list[dict[str, Any]]:
         return [c for c in self.checks if c["status"] == "unverified"]
+
+    @property
+    def copying(self) -> list[dict[str, Any]]:
+        """The unverified checks whose copy is still on its way."""
+        return [c for c in self.checks if c.get("copying")]
+
+    @property
+    def only_copying(self) -> bool:
+        """Nothing failed, and everything not verified is a copy still on
+        its way: not a failure, and nobody is alerted."""
+        return not self.failures and bool(self.unverified) and all(c.get("copying") for c in self.unverified)
 
     @property
     def verdict(self) -> str:
@@ -732,6 +749,15 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
         return
     if off.get("skipped"):
         return  # deliberately disabled -- not a failure
+    if off.get("status") == "pending":
+        # The manifest is written with the zip's upload "in flight" and
+        # rewritten with its outcome when the upload ends: still pending is
+        # an upload under way, or one a stop cut short.
+        from kazma_core.backup import copy_window
+
+        _missing_copy(res, "offsite:object", "the zip's upload never finished: the manifest still says it is "
+                      "in flight", copy_window.universal_copying(int(backup.name) if backup.name.isdigit() else 0))
+        return
     if not off.get("ok"):
         res.add("offsite:object", False, f"upload failed: {str(off.get('error'))[:160]}")
         return
@@ -792,7 +818,19 @@ def _merge(res: DrillResult, inner: DrillResult, prefix: str) -> None:
     status kept (passed, failed, unverified)."""
     for c in inner.checks:
         ok = True if c["status"] == "passed" else False if c["status"] == "failed" else None
-        res.add(f"{prefix}{c['check']}", ok, c["detail"])
+        res.add(f"{prefix}{c['check']}", ok, c["detail"], copying=bool(c.get("copying")))
+
+
+def _missing_copy(res: DrillResult, name: str, detail: str, copying: str) -> None:
+    """A copy the drill looked for is not there. *copying* is the window's
+    answer (``copy_window``): while the copy is still on its way the check
+    is unverified and says so, never a failure; once the window has passed
+    (or nothing was writing it) it is a failure, as it always was. Every
+    check of ``copy_window.CHECKS`` fails only through here (the gate)."""
+    if copying:
+        res.add(name, None, f"still being copied: {copying}", copying=True)
+    else:
+        res.add(name, False, detail)
 
 
 def _newest_local_generation() -> int:
@@ -808,7 +846,7 @@ def _newest_local_generation() -> int:
 
 def _cloud_drill(res: DrillResult, scratch: Path) -> None:
     """The body of :func:`run_cloud_drill` (its checks into *res*)."""
-    from kazma_core.backup import encrypted_cloud, restic_repo
+    from kazma_core.backup import copy_window, encrypted_cloud, restic_repo
     from kazma_core.backup import restore as restore_mod
 
     repo = encrypted_cloud.repo_for_backup()
@@ -828,16 +866,20 @@ def _cloud_drill(res: DrillResult, scratch: Path) -> None:
         res.add("cloud:list", False, str(exc)[:200])
         return
     if not points:
-        res.add("cloud:generation", False, "no backup has been copied to the encrypted cloud copy yet")
+        _missing_copy(res, "cloud:generation", "no backup has been copied to the encrypted cloud copy yet",
+                      copy_window.universal_copying(_newest_local_generation()))
         return
     point = restore_mod.select_point(points)
     if point is None:  # never: points is not empty
         return
     res.backup_dir = f"cloud {point.generation}"
     local = _newest_local_generation()
-    res.add("cloud:current", point.generation >= local,
-            f"generation {point.generation}" if point.generation >= local
-            else f"the newest backup here ({local}) is not in the cloud copy; its newest is {point.generation}")
+    if point.generation >= local:
+        res.add("cloud:current", True, f"generation {point.generation}")
+    else:
+        _missing_copy(res, "cloud:current",
+                      f"the newest backup here ({local}) is not in the cloud copy; its newest is {point.generation}",
+                      copy_window.universal_copying(local))
 
     restored = scratch / "universal"
     got = restic_repo.restore(repo, password, str(restored), snapshot=point.snapshot_id)
@@ -866,7 +908,10 @@ def _cloud_drill(res: DrillResult, scratch: Path) -> None:
     elif restore_mod._postgres_not_used(root):
         res.add("cloud:postgres", True, "not used by this install")
     else:
-        res.add("cloud:postgres", False, "no Postgres dump in the encrypted cloud copy")
+        # No dump in the copy at all (every point is paired with one when
+        # any is there): Back Up Now queues the dump beside the backup.
+        _missing_copy(res, "cloud:postgres", "no Postgres dump in the encrypted cloud copy",
+                      copy_window.pg_dump_copying(0))
 
     from kazma_core.backup.wal_archive import archive_set_up
 
@@ -911,11 +956,17 @@ def _check_cloud_wal(repo: str, password: str, scratch: Path, res: DrillResult) 
     drill, which alerts."""
     import re as _re
 
-    from kazma_core.backup import encrypted_cloud, restic_repo, wal_archive
+    from kazma_core.backup import copy_window, encrypted_cloud, restic_repo, wal_archive
 
-    snap = restic_repo.newest_snapshot(repo, password, tag="pgwal")
+    listed = restic_repo.snapshots_listed(repo, password, tag="pgwal")
+    if listed is None:
+        # Not read is not "on its way": a failure inside the window too.
+        res.add("cloud:wal_archive", False, "the WAL archive's copy could not be listed")
+        return
+    snap = restic_repo.newest_of(listed)
     if snap is None:
-        res.add("cloud:wal_archive", False, "the WAL archive's copy is not there, or could not be listed")
+        _missing_copy(res, "cloud:wal_archive", "the WAL archive's copy is not there",
+                      copy_window.wal_copying())
         return
     files = restic_repo.list_files(repo, password, str(snap.get("id") or ""))
     if files is None:
@@ -1048,6 +1099,9 @@ def run_cloud_drill(*, record: bool = True) -> DrillResult:
                 "at": started, "finished_at": time.time(), "running": False,
                 "verdict": res.verdict, "summary": res.summary()[:600],
                 "failed": [c["check"] for c in res.failures][:12],
+                # The page says "still being copied" for these, not a failure.
+                "copying": [c["check"] for c in res.copying][:12],
+                "only_copying": res.only_copying,
             })
     logger.info("[restore-drill] encrypted cloud copy: %s", res.summary())
     return res
@@ -1191,6 +1245,7 @@ def _latest_pg_dump() -> Path | None:
 
 def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
     """Verify the newest universal backup, or the one given."""
+    in_flight, copying = "", ""
     if backup_dir is None:
         from kazma_core.backup.universal import latest_universal_backup
 
@@ -1199,6 +1254,23 @@ def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
             res = DrillResult(backup_dir="")
             res.add("backup:exists", False, "no universal backups found")
             return res
+        if latest.get("incomplete"):
+            # No manifest yet: the backup may still be writing it (the
+            # manifest is its last file). While it is, the newest finished
+            # backup is the one to prove; once it is not, a backup with no
+            # manifest is the failure it always was.
+            from kazma_core.backup import copy_window
+            from kazma_core.backup.universal import list_universal_backups
+
+            name = str(latest.get("dir") or "")
+            copying = copy_window.universal_copying(int(name) if name.isdigit() else 0)
+            if copying:
+                in_flight = name
+                latest = next((b for b in list_universal_backups() if not b.get("incomplete")), None)
+                if latest is None:
+                    res = DrillResult(backup_dir=name)
+                    _missing_copy(res, "backup:newest", f"backup {name} has no manifest", copying)
+                    return res
         backup_dir = latest.get("path") or latest.get("dir") or ""
         # list_universal_backups() reports "dir" as the directory NAME, not a
         # path, so this resolved to a bare timestamp and every drill failed at
@@ -1214,6 +1286,8 @@ def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
 
     pg_dump = _latest_pg_dump()
     res = verify_backup(backup_dir, pg_dump=pg_dump)
+    if in_flight:
+        _missing_copy(res, "backup:newest", f"backup {in_flight} has no manifest", copying)
 
     # A missing dump is only "nothing to check" on a SQLite install. Where
     # Postgres IS the backend, no dump means the main database is in no
@@ -1341,24 +1415,15 @@ async def drill_scheduler() -> None:
             # The drill stamps are settings reads and writes (audit 2026-10-26 AUD-111).
             if await asyncio.to_thread(deep_drill_is_due):
                 deep = await asyncio.to_thread(run_deep_drill)
-                await asyncio.to_thread(_record_deep_run, time.time())
-                if deep.ok:
-                    logger.info("[restore-drill] deep: %s", deep.summary())
-                else:
-                    logger.error("[restore-drill] deep: %s", deep.summary())
-                    _alert_failure(deep)
+                await asyncio.to_thread(_record_deep_run, _stamp_after(deep, time.time(), DEEP_DRILL_INTERVAL_HOURS))
+                # The alert sends a message: off the loop too.
+                await asyncio.to_thread(_report, deep, "deep: ")
 
             if not await asyncio.to_thread(drill_is_due):
                 continue
             res = await asyncio.to_thread(run_drill)
-            await asyncio.to_thread(_record_drill_run, time.time())
-            if res.ok:
-                # Logged on success on purpose: a mechanism that speaks only
-                # when it breaks cannot be told from one that never runs.
-                logger.info("[restore-drill] %s", res.summary())
-            else:
-                logger.error("[restore-drill] %s", res.summary())
-                _alert_failure(res)
+            await asyncio.to_thread(_record_drill_run, _stamp_after(res, time.time(), DRILL_INTERVAL_HOURS))
+            await asyncio.to_thread(_report, res, "")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 -- a failed drill must not
@@ -1368,14 +1433,44 @@ async def drill_scheduler() -> None:
                 return
 
 
+def _stamp_after(res: DrillResult, now: float, interval_hours: float) -> float:
+    """The run time a drill keeps for its cadence. A drill that found only
+    copies still on their way (:attr:`DrillResult.only_copying`) proved
+    nothing about them: it is kept as run early enough to fall due again
+    once their window has passed (``copy_window.COPY_GRACE_S``), when a
+    copy that never arrived is a failure and alerts."""
+    if not res.only_copying:
+        return now
+    from kazma_core.backup.copy_window import COPY_GRACE_S
+
+    return now - interval_hours * 3600 + COPY_GRACE_S
+
+
+def _report(res: DrillResult, label: str) -> None:
+    """Say a scheduled drill's verdict: INFO when it passed, and when all it
+    could not verify is still being copied (nobody is alerted for a copy on
+    its way); ERROR and an alert otherwise."""
+    if res.ok:
+        # Logged on success on purpose: a mechanism that speaks only
+        # when it breaks cannot be told from one that never runs.
+        logger.info("[restore-drill] %s%s", label, res.summary())
+    elif res.only_copying:
+        logger.info("[restore-drill] %s%s; still being copied, so the drill runs again once the copy "
+                    "has had time to arrive", label, res.summary())
+    else:
+        logger.error("[restore-drill] %s%s", label, res.summary())
+        _alert_failure(res)
+
+
 def _alert_failure(res: DrillResult) -> None:
-    """Report failed evidence separately from incomplete verification."""
+    """Report failed evidence separately from incomplete verification. A
+    copy still on its way is neither, and is not listed."""
     try:
         from kazma_core.observability.ops_alerts import alert
 
         failed = ", ".join(
             f"{c['check']}" + (f" ({c['detail']})" if c["detail"] else "")
-            for c in (res.failures + res.unverified)[:4]
+            for c in (res.failures + [u for u in res.unverified if not u.get("copying")])[:4]
         )
         incomplete = res.verdict == "UNVERIFIED"
         alert(

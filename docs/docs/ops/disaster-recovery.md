@@ -106,7 +106,11 @@ probe written and removed under `kazma-restic/locks/`, and the repository
 (the first backup makes it). The cloud keeps **Keep cloud copies** of each
 kind and always its newest complete backup. **Back Up Now** makes the first copy; **Prove a restore**
 restores the newest backup from the bucket into a scratch folder and checks
-it (`python -m kazma_core.backup.restore_drill --cloud` runs the same). When
+it (`python -m kazma_core.backup.restore_drill --cloud` runs the same). A
+proof made while a copy is still on its way (the Postgres dump Back Up Now
+queued, the WAL archive's first copy, which switching on sends at once) says
+what is still being copied instead of failing; prove a restore again a few
+minutes later. A copy still missing 45 minutes on is a failure. When
 both pass, turn off **Send an unencrypted copy (a zip) after each backup**
 under Offsite Backup: nothing then leaves this machine unencrypted, which is
 what Spaces asks before a second person is let in. Zips already sent stay in

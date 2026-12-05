@@ -550,8 +550,16 @@ def _push_encrypted(archive_dir: Path, *, root: Path | None = None, tag: str = "
     if not mark["segment"] and not mark["bases"]:
         return {**out, "ok": True}
     before = encrypted_cloud.last_record(encrypted_cloud.WAL_COPY_KEY) or {}
-    if before.get("ok") and before.get("repo") == repo and before.get("segment") == mark["segment"] \
-            and before.get("bases") == mark["bases"]:
+    # A good copy from before the last switch-on is not this switch-on's: it
+    # is made again (restic sends only what the repository lacks), so the
+    # record says the copy is current from the moment it is
+    # (copy_window.wal_copying, the drill's window).
+    try:
+        current = float(before.get("at") or 0) >= encrypted_cloud.switched_on_at()
+    except (TypeError, ValueError):
+        current = False
+    if before.get("ok") and current and before.get("repo") == repo \
+            and before.get("segment") == mark["segment"] and before.get("bases") == mark["bases"]:
         return {**out, "ok": True}
     paths = [str(archive_dir)] + [str(base) for base in _base_backups(base_root)]
     tags = ["kazma", "pgwal"] + ([f"pgwal-{tag.rstrip('-')}"] if tag.rstrip("-") else [])
@@ -584,6 +592,58 @@ def _push_encrypted(archive_dir: Path, *, root: Path | None = None, tag: str = "
     logger.info("[backup] WAL archive copied, encrypted, to the cloud: snapshot %s (%d new segment(s), "
                 "%d new base backup(s))", snapshot or "(no id)", new_segments, new_bases)
     return {**out, "ok": True, "sent": new_segments + new_bases, "snapshot_id": snapshot}
+
+
+def push_encrypted_now() -> dict[str, Any]:
+    """The WAL archive's encrypted copy, now: run once when the encrypted
+    cloud copy is switched on (Settings -> Backup), so the copy is there in
+    minutes and not at the next sweep (2026-12-05: the owner's restore proof
+    right after the switch-on failed on a WAL copy no sweep had made yet).
+
+    Blocking (restic, the archive folder): the route runs it in a worker
+    thread, in the background, after its answer. Asks the switch again
+    first: switched off meanwhile, nothing goes (and never plain). A copy
+    that fails is said by :func:`_push_encrypted` (WARNING, alert
+    ``backup.restic_snapshot_failed``); a store, file or process failure that
+    stops it is said here, the same way, and answered, not raised. Anything
+    else (a programming error) raises, and ``spawn_background`` logs it with
+    the task's name."""
+    from kazma_core.backup.encrypted_cloud import covers_wal
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        if not archive_set_up():
+            return {"ok": True, "skipped": "no WAL archive here"}
+        if not covers_wal():
+            return {"ok": True, "skipped": "the encrypted cloud copy is off"}
+        from kazma_core.postgres_service import read_record
+
+        record = read_record().get("postgres") or {}
+        archive_dir = archive_dir_for(record)
+        if archive_dir is None:
+            return {"ok": True, "skipped": "no WAL archive here"}
+        out = _push_encrypted(archive_dir, root=_base_root(record), tag=str(record.get("offsite_tag") or ""))
+    except (subprocess.SubprocessError, *store_errors()) as exc:
+        logger.warning("[backup] the WAL archive's first encrypted copy failed", exc_info=True)
+        from kazma_core.observability.ops_alerts import alert
+
+        alert("backup.restic_snapshot_failed", "The cloud restic repository missed a snapshot.",
+              "The database's WAL archive was not copied when the encrypted cloud copy was switched on "
+              f"({type(exc).__name__}). The archive stays on this machine (point-in-time restore here is "
+              "not affected) and the next sweep (15 min) tries again; nothing is sent unencrypted.",
+              severity="warn", cooldown_s=12 * 3600)
+        return {"ok": False, "error": type(exc).__name__}
+    if out.get("busy"):
+        logger.info("[backup] the WAL archive's first encrypted copy waits for a backup's copy: "
+                    "the next sweep (15 min) sends it")
+    elif out.get("ok"):
+        logger.info("[backup] the WAL archive's encrypted copy at switch-on: %s", json.dumps(out))
+    else:
+        # restic's own failure is also said (and alerted) by _push_encrypted;
+        # no restic or no bucket return quietly there, so all are said here.
+        logger.warning("[backup] the WAL archive's first encrypted copy was not made: %s; the next "
+                       "sweep (15 min) tries again", str(out.get("error") or out.get("skipped") or "")[:300])
+    return out
 
 
 # -- the sweep -----------------------------------------------------------------------------------------
