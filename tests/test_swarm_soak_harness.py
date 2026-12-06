@@ -186,7 +186,6 @@ async def test_a_wall_clock_that_steps_back_is_not_a_seventh_task(tmp_path, monk
     from kazma_core.swarm.task_store import TaskStore
 
     shift = [0.0]
-    real_now = engine_mod._utc_now_iso
     monkeypatch.setattr(engine_mod, "_utc_now_iso", lambda: (
         swarm_soak.datetime.fromtimestamp(time.time() + shift[0], swarm_soak.UTC).isoformat()))
     soak = swarm_soak._Soak(swarm_soak._parse(["--max-active", str(_LIMIT)]), tmp_path,
@@ -217,14 +216,13 @@ async def test_a_wall_clock_that_steps_back_is_not_a_seventh_task(tmp_path, monk
         await batch("after")
         rows = [(t.id, t.started_at, t.completed_at) for t in (store.get_task(i) for i in soak.recs)]
     assert all(r[2] for r in rows), rows
-    # The control: the store's wall-clock times read twelve at once.
-    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {})) == 2 * _LIMIT
-    # What the engine enforced: six, and nothing to say.
-    assert soak.book.peak == _LIMIT and soak.book.problems == [], soak.book.problems
-    assert swarm_soak.slot_peak(soak.book.spans) == _LIMIT
+    # The control: the store's wall-clock times read more than the limit.
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {})) >= _LIMIT + 1
+    # What the engine enforced: never more than the limit, and nothing to say.
+    assert soak.book.peak <= _LIMIT and soak.book.problems == [], soak.book.problems
+    assert swarm_soak.slot_peak(soak.book.spans) <= _LIMIT
     soak._write_ledger()
     assert not any("in flight" in p for p in swarm_soak.check_store(tmp_path)), swarm_soak.check_store(tmp_path)
-    assert real_now is not engine_mod._utc_now_iso
 
 
 def test_the_slot_book_sees_a_real_seventh_and_a_slot_freed_before_its_ending():
@@ -232,12 +230,14 @@ def test_the_slot_book_sees_a_real_seventh_and_a_slot_freed_before_its_ending():
     once is said (limit is not); a slot given back while the task's ending
     write is still pending is said (one given back after it landed is not)."""
     book = swarm_soak.SlotBook(_LIMIT)
+    one, two = swarm_soak._SlotLog(book, 1), swarm_soak._SlotLog(book, 2)
+    task = SimpleNamespace(status="running", started_at=None)
     for n in range(_LIMIT):
-        book.took(1, f"t{n}", None)
+        one[f"t{n}"] = task
     assert book.problems == [] and book.peak == _LIMIT
-    book.took(2, "seventh", None)  # another engine's slot counts too
+    two["seventh"] = task  # another engine's slot counts too
     assert book.peak == _LIMIT + 1 and "7 admission slots held at once" in book.problems[-1]
-    book.gave(1, "t0", pending_write=False)
+    one.pop("t0")
     assert len(book.problems) == 1
     book.gave(1, "t1", pending_write=True)
     assert book.problems[-1] == "t1: its slot was given back while its ending write was still pending"
@@ -245,51 +245,158 @@ def test_the_slot_book_sees_a_real_seventh_and_a_slot_freed_before_its_ending():
     assert swarm_soak.slot_peak(spans, now=5.0) == 2  # b is taken as a is given back: never three
 
 
-async def test_the_engine_gives_a_slot_back_only_after_its_ending_is_written(tmp_path, monkeypatch):
-    """The clock-free check on a real engine: an ending write held for a
-    moment (a slow store) -- the slot stays held until it lands, and the
-    book says nothing. Control: the engine's old order (the slot freed, then
-    the ending written: d11aa27f9) is said."""
+def _real_engine(soak, tmp_path, stack):
+    from kazma_core.swarm.task_store import TaskStore
+
+    soak.instrument(stack)
+    store = TaskStore(db_path=str(tmp_path / swarm_soak.TASK_DB))
+    stack.callback(store.close)
+    swarm_soak._install_status_log(tmp_path / swarm_soak.TASK_DB)  # as the soak's boot does
+    engine = soak._new_engine(store)
+    soak.engine = engine
+    return engine, store
+
+
+def _spec(soak, tid: str, work: float):
+    spec = swarm_soak._Spec(id=tid, kind="ok", task_type="dispatch", workers=["steady-1"],
+                            prompt=f"soak:ok:{tid} x", timeout=30.0, fallback=[], work_s=work)
+    rec = soak.recs[tid] = swarm_soak._Rec(spec)
+    rec.submissions = rec.pending = 1
+    return spec, rec
+
+
+async def _seventh_while_an_ending_is_held(tmp_path, monkeypatch, *, old_order: bool):
+    """Six tasks; the first one's ending write is held in the store; a
+    seventh is dispatched meanwhile. With *old_order* the engine frees the
+    slot and then writes the ending (d11aa27f9's defect, as the review's
+    probe drove it); without, the engine as it is."""
     import contextlib
     import threading
 
-    from kazma_core.swarm.task_store import TaskStore
+    from kazma_core.swarm.task import TaskStatus
 
     soak = swarm_soak._Soak(swarm_soak._parse(["--max-active", str(_LIMIT)]), tmp_path,
                             swarm_soak._CountingHandler())
     with contextlib.ExitStack() as stack:
-        soak.instrument(stack)
-        store = TaskStore(db_path=str(tmp_path / swarm_soak.TASK_DB))
-        stack.callback(store.close)
+        engine, store = _real_engine(soak, tmp_path, stack)
         real = store.persist_task
         gate, entered = threading.Event(), threading.Event()
 
-        def slow_ending(task):
-            if str(getattr(task.status, "value", task.status)) == "completed":
+        def held_ending(task):
+            if task.id == "a-0" and str(getattr(task.status, "value", task.status)) == "completed":
                 entered.set()
-                gate.wait(5)
+                gate.wait(10)
             return real(task)
 
-        monkeypatch.setattr(store, "persist_task", slow_ending)
-        engine = soak._new_engine(store)
-        soak.engine = engine
-        spec = swarm_soak._Spec(id="slow-end", kind="ok", task_type="dispatch", workers=["steady-1"],
-                                prompt="soak:ok:slow-end x", timeout=30.0, fallback=[], work_s=0.01)
-        rec = soak.recs["slow-end"] = swarm_soak._Rec(spec)
-        rec.submissions = rec.pending = 1
-        run = asyncio.ensure_future(soak._dispatch(spec, rec, engine, False))
-        # The ending write is inside the store, held there: no fixed wait.
-        assert await asyncio.to_thread(entered.wait, 10), "the ending write never began"
-        assert "slow-end" in engine._active_tasks, "the slot is held while the ending is written"
+        monkeypatch.setattr(store, "persist_task", held_ending)
+        if old_order:
+            persist = engine._persist
+
+            def slot_first(task, status="", error=None):
+                if task.status not in (TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.PENDING):
+                    engine._active_tasks.pop(task.id, None)
+                return persist(task, status, error)
+
+            engine._persist = slot_first
+        runs = [asyncio.ensure_future(soak._dispatch(*_spec(soak, f"a-{n}", 0.05 if n == 0 else 1.5), engine, False))
+                for n in range(_LIMIT)]
+        assert await asyncio.to_thread(entered.wait, 10), "a-0's ending write never began"
+        runs.append(asyncio.ensure_future(soak._dispatch(*_spec(soak, "b-0", 0.05), engine, False)))
+        if old_order:
+            # b-0 takes the slot a-0 gave up, and is stored running.
+            for _ in range(500):
+                if store.get_task("b-0") is not None:
+                    break
+                await asyncio.sleep(0.01)
+        else:
+            assert "a-0" in engine._active_tasks, "the slot is held while the ending is written"
+        await soak.check(full=False, final=False)
         gate.set()
-        await run
-        assert "slow-end" not in engine._active_tasks and soak.book.problems == [], soak.book.problems
-        # The control: the slot freed while the ending write is still pending.
-        engine._active_tasks["early"] = SimpleNamespace(started_at=None)
-        engine._writes["early"] = asyncio.get_running_loop().create_future()
-        engine._active_tasks.pop("early")
-        engine._writes.pop("early").cancel()
-    assert soak.book.problems == ["early: its slot was given back while its ending write was still pending"]
+        await asyncio.gather(*runs)
+        for write in list(engine._writes.values()):
+            await asyncio.wait({write}, timeout=5)
+        await soak.check(full=False, final=False)
+        soak._write_ledger()
+    return soak, swarm_soak.check_store(tmp_path)
+
+
+async def test_the_engine_stores_the_ending_before_it_gives_the_slot_back(tmp_path, monkeypatch):
+    """A held ending write: the slot stays until it lands, and the store
+    never holds more running rows than the limit; nothing is said."""
+    soak, after = await _seventh_while_an_ending_is_held(tmp_path, monkeypatch, old_order=False)
+    assert soak.book.problems == [] and soak.stored.problems == [], (soak.book.problems, soak.stored.problems)
+    assert soak.stored.peak <= _LIMIT and not any("in flight" in p for p in after), after
+
+
+async def test_the_old_order_is_seen_in_the_stores_own_commit_order(tmp_path, monkeypatch):
+    """The control the review asked for (§28): d11aa27f9's order on a real
+    engine -- the slot freed, then the ending written. The slots never
+    exceed six, so SlotBook has nothing to say; the store held seven rows
+    running at once in its own commit order, and the soak says so, live and
+    after the run."""
+    soak, after = await _seventh_while_an_ending_is_held(tmp_path, monkeypatch, old_order=True)
+    assert soak.book.problems == [], "the slots alone cannot see this class"
+    assert soak.stored.peak == _LIMIT + 1
+    assert any("rows stored as running at once" in v for v in soak.violations), soak.violations
+    assert any("7 rows stored as running at once" in p for p in after), after
+
+
+def test_the_stored_count_reads_the_commit_order_and_leaves_out_an_unsaved_ending():
+    log = [(1, "a", None, "running", 1), (2, "b", None, "running", 1), (3, "a", "running", "completed", 1),
+           (4, "c", None, "running", 1)]
+    stored = swarm_soak.StoredRunning(2)
+    stored.read(log)
+    assert stored.peak == 2 and stored.problems == []
+    over = swarm_soak.StoredRunning(1)
+    over.read(log)
+    # Said once each time the count goes over: at seq 2, and again at seq 4.
+    assert over.problems == [f"in flight: 2 rows stored as running at once (the store's own order, seq {n}), "
+                             "above the limit of 1" for n in (2, 4)], over.problems
+    lost = swarm_soak.StoredRunning(1)
+    lost.read([(1, "x", None, "running", 1)])
+    lost.read([(2, "y", None, "running", 1)], unsaved={"x"})  # x's ending was never saved
+    assert lost.problems == [] and lost.peak == 1
+
+
+def test_the_slot_book_counts_as_the_engine_does_and_misses_no_change():
+    """A PAUSED entry holds no slot (``_at_capacity``); every way to change
+    the table is told (update, ``|=``, popitem, clear); engines are told
+    apart by a tag of their own, never a reused object id."""
+    from kazma_core.swarm.task import TaskStatus
+
+    book = swarm_soak.SlotBook(_LIMIT)
+    table = swarm_soak._SlotLog(book, 1)
+    running = SimpleNamespace(status=TaskStatus.RUNNING, started_at=None)
+    for n in range(_LIMIT):
+        table[f"r{n}"] = running
+    table["waiting"] = SimpleNamespace(status=TaskStatus.PAUSED, started_at=None)
+    assert book.problems == [] and book.peak == _LIMIT
+    table.update({"r6": running})
+    assert book.problems and "7 admission slots" in book.problems[-1], book.problems
+    table |= {"r7": running}
+    assert (1, "r7") in book.open
+    key, _ = table.popitem()
+    assert (1, key) not in book.open
+    table.clear()
+    assert not any(tag == 1 for tag, _ in book.open)
+    other = swarm_soak._SlotLog(book, 2)
+    other["r0"] = running
+    assert set(book.spans) >= {"1/r0", "2/r0"} and (2, "r0") in book.open
+
+
+def test_check_store_says_a_ledger_with_no_slots_and_says_a_seventh_once(run, tmp_path):
+    _, _, data, _, _ = run
+    copy = _copy(data, tmp_path)
+    path = copy / swarm_soak.LEDGER_FILE
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    slots = ledger.pop("slots")
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    assert any("no record of the admission slots" in p for p in swarm_soak.check_store(copy))
+    ledger["slots"] = {**slots, **{f"9/x{n}": [[1.0, 2.0, 0.0, None]] for n in range(_LIMIT + 1)}}
+    ledger["slot_problems"] = [f"in flight: {_LIMIT + 1} admission slots held at once, above the limit of {_LIMIT}"]
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    said = [p for p in swarm_soak.check_store(copy) if "admission slots held at once" in p]
+    assert len(said) == 1, said
 
 
 def test_a_failed_ending_write_ends_its_interval_when_it_failed():

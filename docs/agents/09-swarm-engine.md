@@ -90,15 +90,22 @@ compatibility. **All public API methods and constructors are unchanged.**
   inside the span of one that had ended before it -- the store read 7 to 9
   at once in 19 of 30 runs while the engine held 6. `started_at` and
   `completed_at` are wall-clock times, so overlap read from them is not
-  admission. The soak's `SlotBook` records every slot the engines take and
-  give back (their `_active_tasks`, on the monotonic clock, across
-  restarts) and is the in-flight check, live and in `check_store`; a slot
-  given back while its ending write is still pending is the clock-free check
-  for the d11aa27f9 class. The store's wall-clock peak and the clock's
-  largest step back are reported beside it, not checked. Tests: a real
-  engine whose wall clock steps back (the store reads 12, the slots 6), a
-  real seventh slot and a slot freed before its ending (each said), a slow
-  ending write (the slot held until it lands). The engine's own watchdog
+  admission. Two counts replace it, live and in `check_store`, neither
+  reading a clock: the soak's `SlotBook` records every slot the engines take
+  and give back (their `_active_tasks`, counted as `_at_capacity` counts,
+  PAUSED left out, across restarts, on the monotonic clock), and
+  `StoredRunning` counts the rows the store held as running at once in its
+  own commit order (`soak_status_log.seq`), leaving out an unsaved ending.
+  The second is the check for the d11aa27f9 class (a slot freed, then the
+  ending written): the slots never pass the limit there, the store does. A
+  slot given back while an ending write is already pending is said too. The
+  store's wall-clock peak and the clock's largest step back are reported,
+  not checked. Tests: a real engine whose wall clock steps back (the store's
+  times read over the limit, the slots and the stored order do not); the old
+  order on a real engine (slot freed, then the ending written: the slots say
+  nothing, the stored count says 7, live and after); a held ending write (the
+  slot stays until it lands); a real seventh slot; every change of the table
+  told; a ledger with no slots said. The engine's own watchdog
   still reads the wall clock (`reap_stale_tasks`): a step forward of more
   than a task's budget would reap it early. A refusal before a
   RUNNING row (`_store_refused`, a share refusal, a duplicate, a stop during

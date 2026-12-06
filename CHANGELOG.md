@@ -8,11 +8,13 @@
   ended before it. The soak counted the store's wall-clock start and end
   times, so it read 7, 8 or 9 tasks at once (19 of 30 runs under load)
   while the engine never held more than its 6 slots.
-- **The soak now counts what the engine enforced**: every admission slot
-  taken and given back, on a clock that never steps, across restarts. A
-  real seventh slot still fails the run, and so does a slot given back
-  before its task's ending was written. The store's wall-clock count and
-  the clock's step are reported beside it.
+- **The soak now counts what the engine enforced, and what the store held,
+  without the wall clock**: every admission slot taken and given back
+  (on a clock that never steps, across restarts), and the rows the store
+  held as running at once in the order it committed them. A real seventh
+  slot fails the run, and so does a seventh row stored running while a
+  slot was freed before its task's ending was written. The store's
+  wall-clock count and the clock's step are reported beside them.
 
 ## Masking: what the last reviews left (2026-12-06)
 
