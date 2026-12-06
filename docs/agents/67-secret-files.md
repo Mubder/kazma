@@ -24,7 +24,7 @@ plaintext, and maskers missed token shapes Kazma itself holds.
   default, never inside a git checkout, and says the bundle holds the vault
   key; `kazma-bundle-*.zip` is ignored by git.
 - **A URL password goes to the vault under any key**
-  (`config_store._secret_vault_name`: `cfg:<key>` when install-scoped, else
+  (`config_store._vault_entry_for`: `cfg:<key>` when install-scoped, else
   the install-scoped `cfg-url:<key>`, so background readers find it, §38;
   nested values such as `providers.list[].base_url` too; `acquisition.`
   journals are read back raw and excepted). Upper-case `*_KEY` names are

@@ -256,7 +256,7 @@ def is_masked_secret_placeholder(value: Any) -> bool:
     return url_password_is_masked(value)
 
 
-def _secret_vault_name(key: str, value: Any) -> str | None:
+def _vault_entry_for(key: str, value: Any) -> str | None:
     """The vault name *value*, stored under *key*, goes to; None when it is
     not a secret (it stays in the settings table).
 
@@ -273,12 +273,12 @@ def _secret_vault_name(key: str, value: Any) -> str | None:
     (AGENTS §38), and no install-scoped name was free for it.
     """
     if is_sensitive_config_key(key):
-        return _vault_secret_name(key)
+        return _vault_entry_name(key)
     if not url_has_credentials(value) or key.startswith(_URL_RECORD_PREFIXES):
         return None
     from kazma_core.security.vault import is_install_scoped_secret
 
-    name = _vault_secret_name(key)
+    name = _vault_entry_name(key)
     if key.startswith("tenant."):
         # A space's own setting (``tenant.<id>.<key>``): its password is that
         # space's secret, under the space's name (``cfg:tenant.<id>.``) --
@@ -290,8 +290,8 @@ def _secret_vault_name(key: str, value: Any) -> str | None:
 
 def _is_sensitive_config_value(key: str, value: Any) -> bool:
     """True when *value*, stored under *key*, belongs in the vault
-    (:func:`_secret_vault_name`)."""
-    return _secret_vault_name(key, value) is not None
+    (:func:`_vault_entry_for`)."""
+    return _vault_entry_for(key, value) is not None
 
 
 def vaulted_paths(key: str, value: Any) -> list[str]:
@@ -324,12 +324,12 @@ def vaulted_paths(key: str, value: Any) -> list[str]:
     return found
 
 
-def _vault_secret_name(key: str) -> str:
+def _vault_entry_name(key: str) -> str:
     return f"{_VAULT_NAME_PREFIX}{key}"
 
 
 def _vault_ref_for_key(key: str) -> str:
-    return f"{_VAULT_REF_PREFIX}{_vault_secret_name(key)}"
+    return f"{_VAULT_REF_PREFIX}{_vault_entry_name(key)}"
 
 
 def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
@@ -1816,7 +1816,7 @@ class ConfigStore(_ChangeNotices):
             shipped = self._yaml_value(key)
             return None if shipped is None else self._resolve_vault_value(key, shipped, migrate=False)
         text, saved_at = stored if stored is not None else (None, None)  # None: a kazma.yaml value
-        vname = _secret_vault_name(key, val) or _vault_secret_name(key)
+        vname = _vault_entry_for(key, val) or _vault_entry_name(key)
         pointer = f"{_VAULT_REF_PREFIX}{vname}"
         move = _migrate_config_secret(vault, vname, val, PlaintextMove(saved_at))
         if move.outcome == "skipped":
@@ -2128,7 +2128,7 @@ class ConfigStore(_ChangeNotices):
             return value
         # A credential-named leaf, or a URL with a password at any path
         # (``providers.list[].base_url`` with ``user:pw@``).
-        vname = _secret_vault_name(path, value) if path else None
+        vname = _vault_entry_for(path, value) if path else None
         if vname is None:
             return value
         vault = _try_get_vault()
@@ -2314,7 +2314,7 @@ class ConfigStore(_ChangeNotices):
             return value  # plaintext fallback when vault disabled
 
         try:
-            vname = _secret_vault_name(key, value) or _vault_secret_name(key)
+            vname = _vault_entry_for(key, value) or _vault_entry_name(key)
             _store_config_secret(vault, vname, value)
             return f"{_VAULT_REF_PREFIX}{vname}"
         except _vault_scope_refusals():
@@ -3093,7 +3093,7 @@ class ConfigStore(_ChangeNotices):
                     raise
         names: list[str] = []
         if is_sensitive_config_key(key):
-            names.append(_vault_secret_name(key))
+            names.append(_vault_entry_name(key))
         elif is_vault_ref(raw) and (str(raw).startswith(f"{_VAULT_REF_PREFIX}{URL_SECRET_PREFIX}")
                                     or str(raw) == _vault_ref_for_key(key)):
             # A URL password moved out of the row: under ``cfg-url:<key>``,

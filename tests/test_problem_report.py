@@ -419,7 +419,7 @@ def test_a_sent_report_says_to_whom_in_english_and_arabic(inbox) -> None:
     assert theirs.sent and not theirs.developers
     assert pr.describe(theirs).startswith("Sent to reports.example.org. ")
     assert "developers" not in pr.describe(theirs)
-    assert "reports.example.org" in pr.describe(theirs, "ar")
+    assert "\u2068reports.example.org\u2069" in pr.describe(theirs, "ar"), "the host is isolated in Arabic"
 
 
 def test_negative_control_the_old_sentence_named_no_one() -> None:

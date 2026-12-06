@@ -1976,7 +1976,7 @@ class ModelRegistry:
             if not key.startswith("models.saved.") or not isinstance(value, dict):
                 continue
             # The category is read raw: a password in the profile's URL is a
-            # vault pointer there (config_store._secret_vault_name). Read the
+            # vault pointer there (config_store._vault_entry_for). Read the
             # profile as get() resolves it, so the mask below sees the URL.
             resolved = self._config_store.get(key, value)
             profile = dict(resolved if isinstance(resolved, dict) else value)

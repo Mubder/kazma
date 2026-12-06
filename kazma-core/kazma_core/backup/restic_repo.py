@@ -484,6 +484,15 @@ def _s3_writable(repo: str, creds: dict[str, str] | None = None) -> tuple[bool, 
     return True, ""
 
 
+def _probe_failure(exc: BaseException) -> str:
+    """Why the write probe did not run, as a page may show it: Kazma's
+    sentence with *exc*'s code and a reference (``errors.described_error``);
+    the exception itself is logged under that reference."""
+    from kazma_core.errors import described_error
+
+    return str(described_error("The write probe would not run", exc, level=logging.WARNING))
+
+
 def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
     """Can we actually PUT to this remote? Cached; never raises.
 
@@ -491,7 +500,13 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
     remote gets proved rather than assumed, because a destination that reads
     fine and refuses every write is the one shape where all the cheap checks
     lie -- which is exactly how this went unnoticed the first time.
+
+    The reason it gives is one a page may show: Kazma's sentence, a remote's
+    own answer (S3's status, rclone's error), or a failure's code and
+    reference -- never an exception's own text.
     """
+    from kazma_core.errors import refusal_message
+
     if repo.startswith("s3:"):
         now = time.time()
         hit = _write_probe_cache.get(repo)
@@ -505,9 +520,13 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
             creds = restic_env(repo)
             ok, detail = _s3_writable(repo) if creds is None else _s3_writable(repo, creds)
         except CloudCredentialsMissing as exc:
-            ok, detail = False, str(exc)
+            ok, detail = False, refusal_message(exc)
         except Exception as exc:  # noqa: BLE001
-            ok, detail = False, f"write probe would not run: {str(exc)[:200]}"
+            # The Backup page's Test and the backup's alert show this: a
+            # sentence, its code and a reference, never the exception's own
+            # text (a host, a path); the exception is logged under the
+            # reference (section 26 F, the CodeQL triage of 2026-12-06).
+            ok, detail = False, _probe_failure(exc)
         _write_probe_cache[repo] = (now, ok, detail)
         return ok, detail
     if not repo.startswith("rclone:"):
@@ -517,8 +536,8 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
 
     try:
         remote = rclone_policy.validate_remote(remote)
-    except ValueError as exc:
-        return False, str(exc)
+    except rclone_policy.RemoteRefused as exc:
+        return False, refusal_message(exc)
     now = time.time()
     hit = _write_probe_cache.get(remote)
     if hit and not force and now - hit[0] < _WRITE_PROBE_TTL_S:
@@ -545,7 +564,7 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
                 errors="replace", timeout=90, check=False,
             )
     except Exception as exc:  # noqa: BLE001
-        detail = f"write probe would not run: {str(exc)[:200]}"
+        detail = _probe_failure(exc)
 
     if not ok and "storageQuotaExceeded" in detail:
         detail = (

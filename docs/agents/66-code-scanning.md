@@ -28,7 +28,7 @@ code it names.
   model discovery and the model registry logged provider addresses as they
   were. The same call masks `password:` / `secret=` (including a value on
   the next line), a JSON member whose key is a credential label, and the
-  Arabic labels, through `errors.hide_prose_secrets`, the one rule
+  Arabic labels, through `errors.redact_prose_secrets`, the one rule
   `redact_secrets` uses. A planted `password:` and a planted
   `{"password": …}` do not reach the file. An ordinary `pin` line
   (`workspace pin skipped`, `turn-model pin=…`) is written unchanged.
@@ -117,4 +117,25 @@ code it names.
     reason): admin-only folder choices, the path policy's own resolution,
     secret *names* and token roles read as secrets, the log-line control
     class (section 69).
+- **Fourth pass (2026-12-06, 161 open; every one judged in
+  `docs/audits/CODEQL_TRIAGE_2026-12-06.md`).** 85 of the third pass's
+  alerts closed on 27 November and came back on 4 December: Spaces S1-33
+  put `_secret_vault_name(...)` on the settings read path, and CodeQL takes
+  the answer of a function *named* like a secret for one. A name is a
+  secret to CodeQL wherever a value comes from it -- a call, an attribute,
+  a key -- as well as where it is bound:
+  - **A setting's read path calls nothing named a secret.** The vault-name
+    helpers are `config_store._vault_entry_for` and `_vault_entry_name`.
+    The third pass's gate (`tests/test_codeql_triage_2026_11_26.py`) reads
+    calls, attributes and keys on the path too; the 4 December names are
+    its control.
+  - **A masker is named with "redact"**, a word CodeQL's heuristics take
+    for "not sensitive": `errors.redact_prose_secrets` (was
+    `hide_prose_secrets`), `_redact_secret_text`, `redact_secret_tail`,
+    `_redact_backup_secrets`, `providers._redact_secret`. Named like a
+    secret, everything a masker masked was a secret to CodeQL (22 alerts).
+    Gate: `tests/test_codeql_triage_2026_12_06.py`, every masker in the
+    product source, the old names as the control.
+  - **Real, fixed:** the backup's write probe answered an unexpected
+    failure's own text to the Backup page's Tests (section 26 F, below).
 

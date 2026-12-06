@@ -214,7 +214,7 @@ def externalize(server: dict[str, Any], previous: dict[str, Any] | None = None) 
     a secret stays as it is, with one warning; a pointer to another server's
     secret (a copied configuration) is copied to this server's own name.
     """
-    from kazma_core.config_store import _store_config_secret, _vault_secret_name, is_masked_secret_placeholder
+    from kazma_core.config_store import _store_config_secret, _vault_entry_name, is_masked_secret_placeholder
 
     global _warned_no_vault
     out = copy.deepcopy(server)
@@ -253,7 +253,7 @@ def externalize(server: dict[str, Any], previous: dict[str, Any] | None = None) 
                 _set(out, path, value)  # connecting names the missing field
                 continue
             value = secret
-        _store_config_secret(vault, _vault_secret_name(_setting_key(name, path)), str(value))
+        _store_config_secret(vault, _vault_entry_name(_setting_key(name, path)), str(value))
         _set(out, path, own)
     return out
 
@@ -320,7 +320,7 @@ def masked(server: dict[str, Any]) -> dict[str, Any]:
 
 def forget(server: dict[str, Any]) -> int:
     """Remove *server*'s own secrets from the vault; the number removed."""
-    from kazma_core.config_store import _vault_secret_name
+    from kazma_core.config_store import _vault_entry_name
 
     name = str(server.get("name") or "").strip()
     vault = _vault() if name else None
@@ -330,7 +330,7 @@ def forget(server: dict[str, Any]) -> int:
     for path in _secret_paths(server):
         if _get(server, path) == _own_ref(name, path):
             try:
-                removed += bool(vault.delete(_vault_secret_name(_setting_key(name, path))))
+                removed += bool(vault.delete(_vault_entry_name(_setting_key(name, path))))
             except Exception:  # noqa: BLE001 -- a stale secret is not worth failing a delete
                 logger.warning(
                     "[MCP] Could not remove a secret of deleted server '%s' from the vault",

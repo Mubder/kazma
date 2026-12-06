@@ -31,6 +31,10 @@ answers a typed refusal (``...Refused``) with the exception's text, so
 ``DocumentsRefused``, ``MoveRefused`` and ``KnowledgeUrlRefused`` keep their
 sentence too. A refusal with no sentence answers the catalog's, in the
 reader's language.
+
+On 2026-12-06 the name walk was widened again: it reads what a value is
+read *through* -- a call, an attribute, a key -- as well as what it is bound
+to (``docs/audits/CODEQL_TRIAGE_2026-12-06.md``).
 """
 
 from __future__ import annotations
@@ -107,6 +111,12 @@ def _module_table(module: str, tree: ast.Module) -> tuple[dict[str, ast.AST], di
 def _flowing_calls(func: ast.AST) -> list[ast.Call]:
     """The calls whose result can reach *func*'s return: in a return, or
     assigned to a name a return (or such an assignment) reads."""
+    return [c for e in _flowing_exprs(func) for c in ast.walk(e) if isinstance(c, ast.Call)]
+
+
+def _flowing_exprs(func: ast.AST) -> list[ast.AST]:
+    """The expressions whose value can reach *func*'s return: a return's, and
+    each assigned to a name a return (or such an assignment) reads."""
     returns = [r.value for r in ast.walk(func) if isinstance(r, ast.Return) and r.value is not None]
     reached: set[str] = {n.id for e in returns for n in ast.walk(e) if isinstance(n, ast.Name)}
     exprs: list[ast.AST] = list(returns)
@@ -122,7 +132,7 @@ def _flowing_calls(func: ast.AST) -> list[ast.Call]:
                 exprs.append(node.value)
                 reached |= {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
                 grew = True
-    return [c for e in exprs for c in ast.walk(e) if isinstance(c, ast.Call)]
+    return exprs
 
 
 def _value_path(sources: dict[str, str] | None = None) -> dict[str, ast.AST]:
@@ -162,7 +172,53 @@ def _value_path(sources: dict[str, str] | None = None) -> dict[str, ast.AST]:
     return seen
 
 
+def _value_nodes(expr: ast.AST):
+    """The nodes of *expr* whose value can become its value. A condition --
+    ``a if test else b``'s test, a comparison, ``not x``, a comprehension's
+    ``if`` -- decides and carries nothing: ``name if is_install_scoped_secret(name)
+    else ...`` returns *name*, never the answer of the check."""
+    todo = [expr]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Compare) or (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)):
+            continue
+        yield node
+        if isinstance(node, ast.IfExp):
+            todo += [node.body, node.orelse]
+        elif isinstance(node, ast.comprehension):
+            todo += [node.target, node.iter]
+        else:
+            todo += list(ast.iter_child_nodes(node))
+
+
+def _read_name(node: ast.AST) -> str | None:
+    """The name CodeQL judges a read by (2026-12-06): a call by its function's
+    name (``_secret_vault_name(...)``'s answer is a secret to it, whatever it
+    holds), an attribute by its own, ``x["..."]`` and ``x.get("...")`` by the
+    key they name. A class's construction (``SecretVault(...)``) is not a
+    function's answer to it."""
+    if isinstance(node, ast.Call):
+        fn = node.func
+        if (isinstance(fn, ast.Attribute) and fn.attr == "get" and node.args
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+            return node.args[0].value
+        name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else None
+        return None if name is None or name[:1].isupper() else name
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        return node.attr
+    if (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)):
+        return node.slice.value
+    return None
+
+
 def _names_read_as_secrets(sources: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """Every name on a setting's value path CodeQL reads as a secret's: one
+    a value is bound to (a variable, a parameter), and -- the 2026-12-06
+    widening -- one a value that reaches the function's return is read
+    through (a call, an attribute, a key). The 26 November walk saw only the
+    first; a call named ``_secret_vault_name`` put on the path on 4 December
+    made every setting a secret again (85 alerts reopened)."""
     found = []
     for qual, func in _value_path(sources).items():
         for node in ast.walk(func):
@@ -173,6 +229,9 @@ def _names_read_as_secrets(sources: dict[str, str] | None = None) -> list[tuple[
                 bound = node.arg
             if bound and codeql_reads_as_secret(bound):
                 found.append((qual, bound))
+        read = {name for expr in _flowing_exprs(func) for node in _value_nodes(expr)
+                if (name := _read_name(node)) and codeql_reads_as_secret(name)}
+        found += [(qual, name) for name in sorted(read)]
     return found
 
 
@@ -225,6 +284,23 @@ def test_control_a_secret_name_in_the_vault_is_found() -> None:
     lines[ret.lineno - 1] = f"{indent}secret = {expr}\n{indent}return secret"
     sources["vault"] = "\n".join(lines)
     assert ("vault:SecretVault._open_row", "secret") in _names_read_as_secrets(sources)
+
+
+def test_control_the_secret_named_call_of_4_december_is_found() -> None:
+    """2026-12-06: the walk reads calls too. The plaintext move on the read
+    path (Spaces S1-33, merged on 4 December) built its pointer from
+    ``_secret_vault_name(...)`` and returned it through
+    ``_resolve_vault_value``; the 85 alerts that had closed on 27 November
+    came back. The old names, planted again, are found; a check in a
+    condition (``is_install_scoped_secret``) carries nothing and is not."""
+    sources = _value_sources()
+    assert "vname = _vault_entry_for(key, val) or _vault_entry_name(key)" in sources["config_store"]
+    sources["config_store"] = (sources["config_store"].replace("_vault_entry_for(", "_secret_vault_name(")
+                               .replace("_vault_entry_name(", "_vault_secret_name("))
+    found = _names_read_as_secrets(sources)
+    assert ("config_store:ConfigStore._migrate_on_read", "_secret_vault_name") in found
+    assert ("config_store:ConfigStore._migrate_on_read", "_vault_secret_name") in found
+    assert not [qual for qual, name in found if name == "is_install_scoped_secret"]
 
 
 def test_the_fallback_still_reads_the_vault(tmp_path, monkeypatch) -> None:

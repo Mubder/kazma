@@ -148,7 +148,7 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   (host, user, path) are refused with a 400 — a stored password is never
   moved to a URL someone just typed (`tests/test_url_password_round_trip.py`).
 - **A credential phrase is masked by its value's shape** (`errors.py`, both
-  languages, 2026-11-28). One rule, in `hide_prose_secrets`, which
+  languages, 2026-11-28). One rule, in `redact_prose_secrets`, which
   `redact_secrets` and `mask_urls_in_text` (the log writer) both call. A
   colon, an equals sign, or a fullwidth colon (`：`) masks the next token,
   and that value may sit on the next line, so a log line `password: …`,
@@ -172,7 +172,7 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   3 machines`, and `كلمة المرور لازم تكون طويلة` stay. A JSON member whose
   key is a credential label is the same rule, in either language, so the
   log writer masks it. `redact_secrets` masks `token: expired`; the phrase
-  masker (`hide_prose_secrets`, and so `mask_urls_in_text` and a summary)
+  masker (`redact_prose_secrets`, and so `mask_urls_in_text` and a summary)
   keeps that unquoted form. The patterns are string literals on
   `re.compile` (the regex sweep cannot see a concatenation) and
   possessive, after the URL-userinfo alternative took minutes on a long
@@ -297,7 +297,13 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   reaches a `return`, `raise`, `yield` or `*Response(...)`, also through a
   local value; Kazma's refusal classes and one site are declared with why,
   a declaration that excuses nothing fails, planted old shapes as the
-  negative control.
+  negative control. The same walker reads every function a Backup page
+  route (`/api/settings/backup...`) reaches in `kazma_core.backup`
+  (2026-12-06: `restic_repo.remote_writable` answered
+  `f"write probe would not run: {exc}"` to the Tests; now
+  `described_error`, and `CloudCredentialsMissing` and
+  `rclone_policy.RemoteRefused` keep their sentence):
+  `tests/test_codeql_triage_2026_12_06.py`, the old line as the control.
 
 **G. Fenced tool output.**
 - Fetched pages, search results, saved research chunks and MCP resource

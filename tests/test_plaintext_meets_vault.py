@@ -115,7 +115,7 @@ def _open_with(vault: SecretVault, key: str, monkeypatch) -> SecretVault:
 
 
 def _vname(key: str) -> str:
-    return config_store_mod._secret_vault_name(key, "x") or config_store_mod._vault_secret_name(key)
+    return config_store_mod._vault_entry_for(key, "x") or config_store_mod._vault_entry_name(key)
 
 
 # ── Planting ────────────────────────────────────────────────────────────

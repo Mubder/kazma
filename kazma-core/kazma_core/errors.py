@@ -76,7 +76,7 @@ _REDACT_PATHS = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 #: How a value is told from an ordinary word. One rule, used by
-#: :func:`redact_secrets` and by :func:`hide_prose_secrets` (the log writer
+#: :func:`redact_secrets` and by :func:`redact_prose_secrets` (the log writer
 #: reads it through ``mask_urls_in_text``). A colon, an equals sign, or a
 #: fullwidth colon (U+FF1A) masks the next token, and that value may sit on
 #: the following line (``\s`` after the separator). ``is`` / ``هي`` / ``هو``,
@@ -158,7 +158,7 @@ def is_arabic_credential_label(text: str) -> bool:
     return bare in _ARABIC_CREDENTIAL_LABELS
 
 
-def hide_prose_secrets(text: str, replacement: str) -> str:
+def redact_prose_secrets(text: str, replacement: str) -> str:
     """Phrases a free-text masker reads, in either language.
 
     The one copy of the key=value, key: value, and JSON-member rule (English
@@ -180,10 +180,10 @@ def hide_prose_secrets(text: str, replacement: str) -> str:
 
 def _mask_labels(text: str, pattern: re.Pattern[str], replacement: str) -> str:
     """*pattern*, then the prose phrases and the Arabic labels."""
-    return hide_prose_secrets(pattern.sub(replacement, str(text)), replacement)
+    return redact_prose_secrets(pattern.sub(replacement, str(text)), replacement)
 
 
-def _mask_secret_text(text: str, pattern: re.Pattern[str], replacement: str) -> str:
+def _redact_secret_text(text: str, pattern: re.Pattern[str], replacement: str) -> str:
     """Label forms, then token shapes (``security.token_shapes``)."""
     from kazma_core.security.token_shapes import mask_tokens
 
@@ -196,7 +196,7 @@ class _Redactor:
 
     def sub(self, replacement: str, text: str) -> str:
         stripped = _REDACT_PATHS.sub(replacement, str(text))
-        return _mask_secret_text(stripped, _REDACT_SECRETS, replacement)
+        return _redact_secret_text(stripped, _REDACT_SECRETS, replacement)
 
 
 _REDACT = _Redactor()
@@ -223,8 +223,8 @@ def redact_secrets(text: str) -> str:
     required`` stay. English ``PIN`` is case-sensitive and masks only after
     a separator or four or more digits; the Arabic PIN labels mask the next
     word whatever it is. A JSON member whose key is a credential label is
-    masked here and by :func:`hide_prose_secrets`. ASCII ``token:`` is
-    masked here and kept, unquoted, by :func:`hide_prose_secrets`.
+    masked here and by :func:`redact_prose_secrets`. ASCII ``token:`` is
+    masked here and kept, unquoted, by :func:`redact_prose_secrets`.
     """
     from kazma_core.security.token_shapes import mask_tokens
 

@@ -27,7 +27,7 @@ from kazma_core.checkpoint_retention import (
     retention_setting as checkpoint_retention_setting,
 )
 from kazma_core.config_store import is_volatile_store
-from kazma_core.errors import safe_error, validation_error
+from kazma_core.errors import refusal_message, safe_error, validation_error
 from kazma_core.eventloop import run_coroutine_sync
 
 # The masker is kazma_core's, shared with the agent's config_read tool.
@@ -889,8 +889,8 @@ class SettingsRouterBuilder:
 
                 try:
                     remote = rclone_policy.validate_remote(remote)
-                except ValueError as exc:
-                    return {"ok": False, "error": validation_error(exc)}
+                except rclone_policy.RemoteRefused as exc:
+                    return {"ok": False, "error": refusal_message(exc)}
                 import asyncio as _aio
                 from kazma_core.host_programs import find as _find_program
 

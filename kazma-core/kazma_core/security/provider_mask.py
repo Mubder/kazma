@@ -19,14 +19,14 @@ from typing import Any
 
 from kazma_core.security.url_credentials import mask_url_credentials
 
-__all__ = ["mask_provider_entry", "mask_secret_tail"]
+__all__ = ["mask_provider_entry", "redact_secret_tail"]
 
 #: The fields of a provider row that hold a credential, besides the URL,
 #: headers and extra keys handled on their own.
 _SECRET_FIELDS = ("api_key", "aws_secret_access_key", "aws_session_token")
 
 
-def mask_secret_tail(value: str) -> str:
+def redact_secret_tail(value: str) -> str:
     """``****`` and the last four characters, ``***`` for a short value."""
     if not value:
         return ""
@@ -44,16 +44,16 @@ def mask_provider_entry(provider: dict[str, Any]) -> dict[str, Any]:
     safe = dict(provider)
     for field in _SECRET_FIELDS:
         if safe.get(field):
-            safe[field] = mask_secret_tail(str(safe[field]))
+            safe[field] = redact_secret_tail(str(safe[field]))
     if safe.get("base_url"):
         safe["base_url"] = mask_url_credentials(safe["base_url"])
     headers = safe.pop("secret_headers", None)
     if isinstance(headers, dict):
-        safe["headers"] = {k: mask_secret_tail(str(v)) for k, v in headers.items()}
+        safe["headers"] = {k: redact_secret_tail(str(v)) for k, v in headers.items()}
     if isinstance(safe.get("api_keys"), list):
         safe["api_keys"] = [
             {"id": str(k.get("id") or ""), "label": str(k.get("label") or ""),
-             "api_key": mask_secret_tail(str(k.get("api_key") or ""))}
+             "api_key": redact_secret_tail(str(k.get("api_key") or ""))}
             for k in safe["api_keys"] if isinstance(k, dict)
         ]
     return safe

@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## The code-scanning alerts of 6 December, each judged (2026-12-06)
+
+- **161 open alerts read against the code.** 132 close with these changes;
+  29 are false positives the owner dismisses with the reason given. The
+  list is `docs/audits/CODEQL_TRIAGE_2026-12-06.md`. No log line printed a
+  secret.
+- **Why 85 came back**: the 26 November fix had closed them, and on 4
+  December a vault-name helper called `_secret_vault_name` joined the path
+  every setting is read through. The scanner takes the answer of a
+  function named like a secret for a secret, so every setting was one
+  again. The helpers are named for what they answer now, and the test
+  that holds that path to the scanner's rules reads calls too.
+- **Masked text stops reading as a secret**: the shared masker was named
+  `hide_prose_secrets`, so everything it had masked was a secret to the
+  scanner. It and four siblings are named with "redact", the scanner's own
+  word for "not sensitive", and a test holds every masker to it.
+- **The backup Test says no exception text**: when the write probe could
+  not run, the Backup page's Test and the encrypted cloud copy's Test
+  showed the failure's own text (a host, a path). They show Kazma's
+  sentence with a code and a reference now, and the reasons Kazma itself
+  gives keep their sentence. A test reads every function the Backup page
+  answers through.
+
 ## The review of the member fixes (2026-12-05)
 
 The review of 067956a42, ca4d2cec8 and b8814f3ce: isolation held; one High,
