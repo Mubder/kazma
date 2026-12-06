@@ -163,6 +163,28 @@ def test_the_check_sees_more_tasks_running_at_once_than_the_limit(run, tmp_path)
     assert swarm_soak.in_flight_problems([_LIMIT, 2], _LIMIT) == []
 
 
+def test_a_failed_ending_write_is_said_as_itself_not_as_a_seventh_task():
+    """The engine frees a slot when the ending's write returns, saved or not
+    (a store that is away never holds the limit); a failed write leaves the
+    row reading as running. Counted as running, the soak said "7 running at
+    once, limit 6" for what was a failed write. It is now left out of the
+    count and said as what it is, once."""
+    rows = [(f"t{i}", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:10+00:00") for i in range(_LIMIT)]
+    rows.append(("lost", "2026-01-01T00:00:00+00:00", None))  # its ending never landed
+    now = swarm_soak._epoch("2026-01-01T00:00:05+00:00")
+    # The control: counted as running, it is a seventh task.
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {}), now=now) == _LIMIT + 1
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {}, {"lost"}), now=now) == _LIMIT
+    said: set[str] = set()
+    problems = swarm_soak.unsaved_problems({"lost": "OperationalError: database is locked"}, said)
+    assert problems == ["lost: its ending was not saved (OperationalError: database is locked); "
+                        "the row reads as running"]
+    assert swarm_soak.unsaved_problems({"lost": "again"}, said) == [], "said once"
+    # A moved start still counts from the real one.
+    moved = swarm_soak.stored_intervals([("s", "2025-01-01T00:00:00+00:00", None)], {"s": "2026-01-01T00:00:00+00:00"})
+    assert moved == [("2026-01-01T00:00:00+00:00", None)]
+
+
 def _soak(tmp_path: Path):
     soak = swarm_soak._Soak(swarm_soak._parse([]), tmp_path, swarm_soak._CountingHandler())
     return soak, swarm_soak._instrumented_classes(soak)

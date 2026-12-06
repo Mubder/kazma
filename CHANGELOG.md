@@ -23,6 +23,12 @@
   never shown, and a gate holds both. The alerts tab's test waits for the
   page's settings before changing the bot, and the instant-reply test
   measures what closed the turn instead of a 3-second window.
+- **The swarm soak says a failed ending write as itself**: "7 running at
+  once, limit 6" under load was the slot freed before `completed_at` was
+  written, fixed on 27 November (three soaks under a saturated CPU peak at
+  6 of 6). An ending write that fails outright still frees its slot, and
+  its row reads as running: the soak no longer counts it as one task more,
+  it says the unsaved ending.
 
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 

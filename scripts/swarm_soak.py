@@ -282,6 +282,30 @@ def peak_in_flight(intervals: list[tuple[str, str | None]], *, since: float | No
     return peak
 
 
+def stored_intervals(rows: Any, real: dict[str, str], unsaved: Any = ()) -> list[tuple[str, str | None]]:
+    """Each row's ``(start, end)`` as :func:`peak_in_flight` counts it: the
+    real start of a task the soak moved (``real``), and no row whose ending
+    the engine could not save (*unsaved*: ``SwarmEngine._unsaved``). Such a
+    row reads as running, but its slot is free -- the engine frees it when
+    the write returns, saved or not, so a store that is away never holds the
+    limit -- and counting it said "7 running at once, limit 6" for what was a
+    failed write. That failure is a violation of its own
+    (:func:`unsaved_problems`). *rows*: ``(id, started_at, completed_at)``."""
+    gone = set(unsaved)
+    return [(real.get(tid) or started, completed) for tid, started, completed in rows if tid not in gone]
+
+
+def unsaved_problems(unsaved: dict[str, str], said: set[str]) -> list[str]:
+    """A violation for each task whose ending the engine could not save, said
+    once (*said* keeps the ids across checks and restarts)."""
+    out = []
+    for tid, why in sorted(unsaved.items()):
+        if tid not in said:
+            said.add(tid)
+            out.append(f"{tid}: its ending was not saved ({why}); the row reads as running")
+    return out
+
+
 def in_flight_problems(samples: list[int], limit: int) -> list[str]:
     """A sampled in-flight count above the admission limit, if any."""
     over = [n for n in samples if n > limit]
@@ -342,7 +366,9 @@ def check_store(data_dir: str | os.PathLike[str]) -> list[str]:
     problems += compare_with_settled({k: v[0] for k, v in rows.items()}, ledger["settled"],
                                      open_ids=frozenset(ledger.get("open") or ()))
     real = ledger.get("real_starts") or {}
-    peak = peak_in_flight([(real.get(k) or v[1], v[2]) for k, v in rows.items()])
+    unsaved = ledger.get("unsaved") or []
+    problems += [f"{tid}: its ending was not saved; the row reads as running" for tid in unsaved]
+    peak = peak_in_flight(stored_intervals(((k, v[1], v[2]) for k, v in rows.items()), real, unsaved))
     if peak > int(ledger["limit"]):
         problems.append(f"in flight: {peak} tasks running at once in the store, above the limit "
                         f"of {ledger['limit']}")
@@ -527,6 +553,7 @@ class _Soak:
         self.recs: dict[str, _Rec] = {}
         self.settled: dict[str, str] = {}
         self.real_starts: dict[str, str] = {}  # the watchdog tasks' starts, before they were moved
+        self.unsaved: set[str] = set()  # tasks whose ending the engine could not save
         self.violations: list[str] = []
         self.engine: Any = None
         self.store: Any = None
@@ -908,7 +935,7 @@ class _Soak:
     # ── the checks ───────────────────────────────────────────────────────
 
     def _read_for_check(self, ids: list[str], full: bool, since_iso: str, real: dict[str, str],
-                        settled: dict[str, str] | None) -> dict[str, Any]:
+                        settled: dict[str, str] | None, unsaved: frozenset[str] = frozenset()) -> dict[str, Any]:
         """Everything a check reads, in one thread, on its own connection."""
         if self._reader is None:
             self._reader = _connect_ro(self.db_path)
@@ -923,9 +950,9 @@ class _Soak:
         out["new_ids"] = [r[1] for r in new]
         out["max_rowid"] = new[-1][0] if new else self._last_rowid
         now = time.time()
-        intervals = [(real.get(r[0]) or r[1], r[2]) for r in conn.execute(
+        intervals = stored_intervals(conn.execute(
             "SELECT id, started_at, completed_at FROM swarm_tasks "
-            "WHERE completed_at IS NULL OR completed_at >= ?", (since_iso,))]
+            "WHERE completed_at IS NULL OR completed_at >= ?", (since_iso,)), real, unsaved)
         out["peak"] = peak_in_flight(intervals, since=self._sweep_since, now=now)
         out["now"] = now
         if full and settled is not None:
@@ -940,7 +967,12 @@ class _Soak:
         since_iso = datetime.fromtimestamp(since - 1.0, UTC).isoformat()
         real = dict(self.real_starts)
         settled = dict(self.settled) if full else None
-        seen = await asyncio.to_thread(self._read_for_check, ids, full, since_iso, real, settled)
+        # Read before the store: an ending that failed meanwhile is left out
+        # of the count and said as what it is.
+        for problem in unsaved_problems(dict(getattr(self.engine, "_unsaved", None) or {}), self.unsaved):
+            self.violation(problem)
+        seen = await asyncio.to_thread(self._read_for_check, ids, full, since_iso, real, settled,
+                                       frozenset(self.unsaved))
         self._sweep_since = seen["now"]
         self.counts["status_changes"] += seen["changes"]
         for problem in seen["history"]:
@@ -1160,6 +1192,7 @@ class _Soak:
     def _write_ledger(self) -> None:
         (self.data_dir / LEDGER_FILE).write_text(json.dumps({
             "limit": self.limit, "settled": self.settled, "real_starts": self.real_starts,
+            "unsaved": sorted(self.unsaved),
             "open": sorted(self.recs),
         }), encoding="utf-8")
 

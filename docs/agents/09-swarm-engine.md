@@ -78,7 +78,12 @@ compatibility. **All public API methods and constructors are unchanged.**
   not overlap. The slot is released when that write returns, before the
   write is marked done (`_release_admission_slot`); a cancelled write
   releases from its done callback so the slot cannot stay held. A new task
-  cannot start until that `completed_at` is stored. A refusal before a
+  cannot start until that `completed_at` is stored. An ending write that
+  fails (after its retries) still frees the slot -- a store that is away
+  never holds the limit -- and its row reads as running: the soak leaves it
+  out of the count and says it as an unsaved ending, never as one task more
+  (`swarm_soak.stored_intervals`, `unsaved_problems`, 2026-12-06; three
+  soaks under 40 CPU burners peaked at 6 of 6 after the fix above). A refusal before a
   RUNNING row (`_store_refused`, a share refusal, a duplicate, a stop during
   admission) still drops the slot at once: nothing of this run was stored as
   running.
