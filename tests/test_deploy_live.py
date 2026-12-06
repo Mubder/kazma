@@ -150,6 +150,52 @@ def test_a_good_deploy_passes(repos, stub, recorded):
     assert puts and deletes and handler.calls.index(puts[0]) < handler.calls.index(deletes[0])
 
 
+class _TwoSpacesStub(_Stub):
+    """The live server once Spaces is on and the owner is in two spaces: a
+    space route that names none is refused (``space_required``, 400)."""
+
+    def _refused(self) -> bool:
+        if self.headers.get("X-Kazma-Space") == "default":
+            return False
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.calls.append(f"{self.command} {self.path} (no space)")
+        self._send(400, {"ok": False, "code": "space_required"})
+        return True
+
+    def do_PUT(self):
+        if not self._refused():
+            super().do_PUT()
+
+    def do_POST(self):
+        if not self._refused():
+            super().do_POST()
+
+
+@pytest.fixture
+def two_spaces():
+    handler = type("TwoSpaces", (_TwoSpacesStub,), {"calls": [], "answer": "OK", "commit": ""})
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield handler, f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def test_the_check_names_the_owners_own_space(two_spaces, tmp_path):
+    """Live 6 Dec: the owner had made a shared space, so the test chat that
+    named no space was refused (HTTP 400, space_required) and a good deploy
+    was paged as failed. Every check names the owner's own space."""
+    handler, url = two_spaces
+    assert deploy_live.test_turn(deploy_live.Server(tmp_path, base=url)) == ""
+    assert not any("(no space)" in c for c in handler.calls)
+
+
+def test_control_a_check_that_names_no_space_is_refused(two_spaces, tmp_path, monkeypatch):
+    handler, url = two_spaces
+    monkeypatch.setattr(deploy_live, "OWNER_SPACE", "")
+    problem = deploy_live.test_turn(deploy_live.Server(tmp_path, base=url))
+    assert problem == "the test chat could not be kept out of memory (HTTP 400)"
+
+
 def test_a_bad_deploy_is_undone_and_the_page_names_the_check(repos, stub, recorded):
     dev, live = repos
     handler, url = stub

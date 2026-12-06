@@ -232,11 +232,20 @@ def owner_token(live: Path) -> str:
         return ""
 
 
+#: The owner's own space, which every check names. Once Spaces is on, an
+#: owner in more than one space (a shared one too) is refused a space route
+#: that names none (``space_required``, 400): live 6 Dec, the test chat
+#: could not be kept out of memory and a good deploy was paged as failed.
+#: With Spaces off, naming the space a request runs in anyway is a no-op.
+OWNER_SPACE = "default"
+
+
 class Server:
     """The live server's HTTP API, signed in as the owner: with the owner's
     API token when the install has one (Spaces decision N15), else with the
     install's shared secret. A token the server no longer takes (expired,
-    revoked) falls back to the secret for the rest of the run."""
+    revoked) falls back to the secret for the rest of the run. Every request
+    names the owner's own space (:data:`OWNER_SPACE`)."""
 
     def __init__(self, live: Path, base: str | None = None) -> None:
         self.base = base or live_base(live)
@@ -247,6 +256,8 @@ class Server:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
+        if OWNER_SPACE:
+            req.add_header("X-Kazma-Space", OWNER_SPACE)
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         elif self.secret:
