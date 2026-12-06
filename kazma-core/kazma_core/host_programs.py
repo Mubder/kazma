@@ -36,7 +36,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -137,7 +137,12 @@ def _usable_hit(found: str | None) -> bool:
         return False
     path = Path(found)
     if not path.root:  # ".\freshclam.EXE", "freshclam": relative to wherever this runs
-        return False
+        # Off Windows, a Windows path ("C:\Program Files\...") is absolute by
+        # its own form and no folder of this host is its current folder: a
+        # machine acted out on another system (the install tests on Linux).
+        # On Windows it has a root, and is judged below like any other.
+        windows_path = PureWindowsPath(found)
+        return os.name != "nt" and bool(windows_path.drive and windows_path.root)
     try:
         return path.parent.resolve() != Path.cwd().resolve()
     except OSError:
