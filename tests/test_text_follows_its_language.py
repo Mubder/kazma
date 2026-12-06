@@ -206,6 +206,10 @@ def test_current_language_falls_back_to_the_install() -> None:
     from kazma_ui import i18n
 
     def check() -> None:
+        # A request with no choice: the copied context must not carry a
+        # language another test bound in this thread (CI shard 2, 6 Dec:
+        # a reshuffled shard handed this test a leaked "en").
+        i18n._REQUEST_LANG.set(None)
         i18n.set_install_language("ar")
         try:
             assert i18n.current_language() == "ar"  # no choice: the install's

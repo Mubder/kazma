@@ -363,8 +363,11 @@ test("cleaning a report's text grows with its length, not its square", () => {
 
 test("negative control: the old scheme pattern was quadratic on the same text", () => {
   const old = (text) => text.replace(/([a-z][a-z0-9+.-]*):\/\//giu, "$1[:]//");
-  const a = median(() => old("a".repeat(4 * 1024)), 3);
-  const b = median(() => old("a".repeat(16 * 1024)), 3);
+  // Warm up, then a median of 7: a median of 3 read 8.5x on a noisy CI
+  // runner (6 Dec), under the 9x a quadratic pattern clears (16x expected).
+  old("a".repeat(4 * 1024));
+  const a = median(() => old("a".repeat(4 * 1024)), 7);
+  const b = median(() => old("a".repeat(16 * 1024)), 7);
   assert.ok(b > a * 9, `4 KB took ${a} ns, 16 KB took ${b} ns`);
 });
 
