@@ -319,6 +319,127 @@ class _StampedUnsaved(dict):
         super().__setitem__(key, value)
 
 
+#: A slot span in the ledger: [taken, given back] on the monotonic clock, the
+#: wall-clock time it was taken, and the start the engine stamped.
+SPAN_TAKEN, SPAN_GIVEN, SPAN_WALL, SPAN_STAMPED = range(4)
+
+
+class SlotBook:
+    """What the engines enforced: every admission slot taken and given back,
+    on the monotonic clock, across restarts.
+
+    The in-flight check counted the store's ``started_at`` / ``completed_at``,
+    which are wall-clock times. In prepush's Linux container (Docker's VM,
+    CPUs held) the wall clock stepped back about 2.8 s under load: a task
+    admitted after the step was stamped inside the span of one that ended
+    before it, and the store read 7, 8 or 9 at once while the engine never
+    held more than 6 (19 of 30 runs, 2026-12-06). The monotonic clock never
+    steps. Two checks, both strict:
+
+    * more slots held at once than the limit, across every engine of the run
+      (an old engine's slot still held after a restart counts);
+    * a slot given back while the task's ending write is still pending -- the
+      gap the store's count existed to catch (d11aa27f9: a slot freed before
+      ``completed_at`` was written), now read from the engine itself, with no
+      clock at all.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.spans: dict[str, list[list[Any]]] = {}
+        self.open: set[tuple[int, str]] = set()
+        self.peak = 0
+        self.problems: list[str] = []
+        #: The wall clock less the monotonic one, at each slot event: a step
+        #: back of the wall clock shows as a fall here.
+        self.offsets: list[float] = []
+
+    def took(self, engine_tag: int, key: str, task: Any) -> None:
+        now = time.monotonic()
+        wall = time.time()
+        self.offsets.append(wall - now)
+        self.spans.setdefault(key, []).append([now, None, wall, getattr(task, "started_at", None)])
+        self.open.add((engine_tag, key))
+        if len(self.open) > self.peak:
+            self.peak = len(self.open)
+        if len(self.open) > self.limit:
+            self.problems.append(f"in flight: {len(self.open)} admission slots held at once, above the limit of "
+                                 f"{self.limit} ({key} admitted last)")
+
+    def gave(self, engine_tag: int, key: str, pending_write: bool) -> None:
+        if (engine_tag, key) not in self.open:
+            return
+        self.open.discard((engine_tag, key))
+        self.offsets.append(time.time() - time.monotonic())
+        spans = self.spans.get(key) or []
+        if spans and spans[-1][SPAN_GIVEN] is None:
+            spans[-1][SPAN_GIVEN] = time.monotonic()
+        if pending_write:
+            self.problems.append(f"{key}: its slot was given back while its ending write was still pending")
+
+    def clock_step_back_s(self) -> float:
+        """The largest step back of the wall clock seen between slot events."""
+        worst, high = 0.0, None
+        for offset in self.offsets:
+            if high is not None and offset < high:
+                worst = max(worst, high - offset)
+            high = offset if high is None else max(high, offset)
+        return worst
+
+
+def slot_peak(spans: dict[str, list[list[Any]]], now: float | None = None) -> int:
+    """The most slots held at once, from :class:`SlotBook` spans (monotonic);
+    a span never given back is held until *now*. A slot given back at the
+    instant another is taken is given back first (the engine frees, then
+    admits)."""
+    end = time.monotonic() if now is None else now
+    events: list[tuple[float, int]] = []
+    for task_spans in spans.values():
+        for span in task_spans:
+            taken, given = span[SPAN_TAKEN], span[SPAN_GIVEN]
+            events.append((float(taken), 1))
+            events.append((float(given) if given is not None else end, -1))
+    events.sort()
+    held = peak = 0
+    for _, step in events:
+        held += step
+        peak = max(peak, held)
+    return peak
+
+
+class _SlotLog(dict):
+    """One engine's admission table (``_active_tasks``), told to the run's
+    :class:`SlotBook` as slots are taken and given back."""
+
+    def __init__(self, book: SlotBook, engine_tag: int) -> None:
+        super().__init__()
+        self._book, self._tag = book, engine_tag
+        self.engine: Any = None  # set once the engine is made
+
+    def _pending(self, key: str) -> bool:
+        write = (getattr(self.engine, "_writes", None) or {}).get(key)
+        return write is not None and not write.done()
+
+    def __setitem__(self, key: str, task: Any) -> None:
+        if key not in self:
+            self._book.took(self._tag, key, task)
+        super().__setitem__(key, task)
+
+    def setdefault(self, key: str, task: Any = None) -> Any:
+        if key not in self:
+            self._book.took(self._tag, key, task)
+        return super().setdefault(key, task)
+
+    def pop(self, key: str, *default: Any) -> Any:
+        if key in self:
+            self._book.gave(self._tag, key, self._pending(key))
+        return super().pop(key, *default)
+
+    def __delitem__(self, key: str) -> None:
+        self._book.gave(self._tag, key, self._pending(key))
+        super().__delitem__(key)
+
+
 def unsaved_problems(unsaved: dict[str, str], said: set[str]) -> list[str]:
     """A violation for each task whose ending the engine could not save, said
     once (*said* keeps the ids across checks and restarts)."""
@@ -376,8 +497,9 @@ def compare_with_settled(rows: dict[str, str], settled: dict[str, str], *,
 def check_store(data_dir: str | os.PathLike[str]) -> list[str]:
     """Check a finished run's stores again: every task's whole status history,
     every row against the status its task settled at, every row terminal, and
-    the in-flight count from the stored starts and ends against the limit.
-    Returns the violations."""
+    the in-flight count from the engines' own slots (:class:`SlotBook`, kept
+    in the ledger) against the limit, with every slot given back before its
+    ending was written. Returns the violations."""
     data = Path(data_dir)
     ledger = json.loads((data / LEDGER_FILE).read_text(encoding="utf-8"))
     conn = _connect_ro(data / TASK_DB)
@@ -389,13 +511,14 @@ def check_store(data_dir: str | os.PathLike[str]) -> list[str]:
     problems = history_problems(history, {})
     problems += compare_with_settled({k: v[0] for k, v in rows.items()}, ledger["settled"],
                                      open_ids=frozenset(ledger.get("open") or ()))
-    real = ledger.get("real_starts") or {}
     unsaved = dict(ledger.get("unsaved") or {})
     problems += [f"{tid}: its ending was not saved; the row reads as running" for tid in sorted(unsaved)]
-    peak = peak_in_flight(stored_intervals(((k, v[1], v[2]) for k, v in rows.items()), real, unsaved))
+    # What the engines enforced, on the monotonic clock (SlotBook); never the
+    # store's wall-clock times, which step back under load.
+    problems += list(ledger.get("slot_problems") or [])
+    peak = slot_peak(ledger.get("slots") or {})
     if peak > int(ledger["limit"]):
-        problems.append(f"in flight: {peak} tasks running at once in the store, above the limit "
-                        f"of {ledger['limit']}")
+        problems.append(f"in flight: {peak} admission slots held at once, above the limit of {ledger['limit']}")
     return problems
 
 
@@ -581,6 +704,9 @@ class _Soak:
         # Task id -> when, and why, the engine could not save its ending.
         self.unsaved_at: dict[str, float] = {}
         self.unsaved_why: dict[str, str] = {}
+        # Task id -> [admitted, released, stamped start, status] per slot it took.
+        self.book = SlotBook(self.limit)
+        self._slot_problems_said = 0
         self.violations: list[str] = []
         self.engine: Any = None
         self.store: Any = None
@@ -842,6 +968,12 @@ class _Soak:
                 event.set()  # a refused task's canceller has nothing to wait for
         rec.outcomes.append(outcome)
 
+    def _say_slot_problems(self) -> None:
+        problems = self.book.problems
+        for problem in problems[self._slot_problems_said:len(problems)]:
+            self.violation(problem)
+        self._slot_problems_said = len(problems)
+
     def _say_unsaved(self) -> None:
         why = dict(list(self.unsaved_why.items()))
         for problem in unsaved_problems({tid: why.get(tid, "") for tid in list(self.unsaved_at)}, self.unsaved):
@@ -874,6 +1006,9 @@ class _Soak:
                              workers=[WorkerConfig(name=n, type="in_process") for n in _WORKERS])
         engine = self.classes["engine"](config, task_store=store)
         engine._unsaved = _StampedUnsaved(self.unsaved_at, self.unsaved_why)
+        slots = _SlotLog(self.book, id(engine))
+        engine._active_tasks = slots
+        slots.engine = engine
         # As Kazma's boot does, before the loop serves anything.
         engine.restore_paused_tasks()
         recovered = store.requeue_orphaned_running()
@@ -1018,10 +1153,10 @@ class _Soak:
         self.counts["status_changes"] += seen["changes"]
         for problem in seen["history"]:
             self.violation(problem)
+        # The store's wall-clock count is information, not the check: the
+        # wall clock steps (SlotBook). The check is the engines' own slots.
         self.peak_store = max(self.peak_store, seen["peak"])
-        if seen["peak"] > self.limit:
-            self.violation(f"in flight: {seen['peak']} tasks running at once in the store, above the "
-                           f"limit of {self.limit}")
+        self._say_slot_problems()
         self._last_rowid = seen["max_rowid"]
         for tid in seen["new_ids"]:
             if tid not in self.recs and tid not in self.settled:
@@ -1234,6 +1369,8 @@ class _Soak:
         (self.data_dir / LEDGER_FILE).write_text(json.dumps({
             "limit": self.limit, "settled": self.settled, "real_starts": self.real_starts,
             "unsaved": dict(list(self.unsaved_at.items())),
+            "slots": {tid: [list(span) for span in spans] for tid, spans in list(self.book.spans.items())},
+            "slot_problems": list(self.book.problems),
             "open": sorted(self.recs),
         }), encoding="utf-8")
 
@@ -1290,7 +1427,11 @@ class _Soak:
                 "limit": self.limit,
                 "bursts": self.counts["bursts"],
                 "refusals": self.counts["refused_admission_denied"],
-                "peak_in_flight": {"sampled": self.peak_sampled, "store": self.peak_store},
+                "peak_in_flight": {"sampled": self.peak_sampled, "slots": self.book.peak},
+                # The store's started_at/completed_at are wall-clock: shown
+                # beside the wall clock's own largest step back, never checked.
+                "store_wall_clock": {"peak": self.peak_store,
+                                     "clock_step_back_s": round(self.book.clock_step_back_s(), 3)},
             },
             "breakers": {
                 "trips": self.breakers["trips"], "half_open_probes": self.breakers["probes"],

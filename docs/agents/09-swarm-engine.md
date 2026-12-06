@@ -82,8 +82,25 @@ compatibility. **All public API methods and constructors are unchanged.**
   fails (after its retries) still frees the slot -- a store that is away
   never holds the limit -- and its row reads as running: the soak leaves it
   out of the count and says it as an unsaved ending, never as one task more
-  (`swarm_soak.stored_intervals`, `unsaved_problems`, 2026-12-06; three
-  soaks under 40 CPU burners peaked at 6 of 6 after the fix above). A refusal before a
+  (`swarm_soak.stored_intervals`, `unsaved_problems`, 2026-12-06).
+  **The soak counts what the engine enforced, never the wall clock**
+  (2026-12-06, root of "7 running at once, limit 6"): in prepush's Linux
+  container the wall clock stepped back about 2.8 s under load (the soak's
+  own log ran backwards), and a task admitted after the step was stamped
+  inside the span of one that had ended before it -- the store read 7 to 9
+  at once in 19 of 30 runs while the engine held 6. `started_at` and
+  `completed_at` are wall-clock times, so overlap read from them is not
+  admission. The soak's `SlotBook` records every slot the engines take and
+  give back (their `_active_tasks`, on the monotonic clock, across
+  restarts) and is the in-flight check, live and in `check_store`; a slot
+  given back while its ending write is still pending is the clock-free check
+  for the d11aa27f9 class. The store's wall-clock peak and the clock's
+  largest step back are reported beside it, not checked. Tests: a real
+  engine whose wall clock steps back (the store reads 12, the slots 6), a
+  real seventh slot and a slot freed before its ending (each said), a slow
+  ending write (the slot held until it lands). The engine's own watchdog
+  still reads the wall clock (`reap_stale_tasks`): a step forward of more
+  than a task's budget would reap it early. A refusal before a
   RUNNING row (`_store_refused`, a share refusal, a duplicate, a stop during
   admission) still drops the slot at once: nothing of this run was stored as
   running.
