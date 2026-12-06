@@ -258,7 +258,7 @@
     (`code_exec.local_exec_forbidden`): every other space, and work bound
     to no space, a container or nothing, whatever the lab switch says.
   - **A URL password in a space's setting is that space's**
-    (`config_store._secret_vault_name`: a `tenant.<id>.` key's goes under
+    (`config_store._vault_entry_for`: a `tenant.<id>.` key's goes under
     `cfg:tenant.<id>.`); `cfg-url:tenant.<id>.` is read as the same space's
     (`vault.secret_scope`, `_install_scope_rule`), and
     `vault.space_name_prefixes` is the one list of names that carry a space

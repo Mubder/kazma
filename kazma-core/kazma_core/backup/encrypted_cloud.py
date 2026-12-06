@@ -117,7 +117,13 @@ _BUCKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,254}$")
 class CloudCredentialsMissing(RuntimeError):
     """The encrypted cloud copy's repository was asked for, and its key or
     secret is not there: restic is never started without them (it would
-    take whatever the server's environment holds)."""
+    take whatever the server's environment holds). Keeps its sentence in
+    ``message``: the Backup page's Test answers it through
+    ``errors.refusal_message`` (AGENTS.md section 26 F)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 def _store() -> Any:

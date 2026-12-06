@@ -166,7 +166,12 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u20
 
 
 class LayoutRejected(ValueError):
-    """A layout the menu cannot hold; the message says why."""
+    """A layout the menu cannot hold; ``message`` says why, the sentence the
+    page is answered with (``errors.refusal_message``, AGENTS.md section 26 F)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 # ── the shape rule ──────────────────────────────────────────────────────

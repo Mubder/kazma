@@ -410,19 +410,19 @@ def _current(store: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]
 # ── the backup ──────────────────────────────────────────────────────────────
 
 
-def _mask_backup_secrets(path: str, value: Any) -> Any:
+def _redact_backup_secrets(path: str, value: Any) -> Any:
     """*value* (stored under *path*) as a backup holds it: a key as its vault
     reference; a key kept in plain text, and a password inside a URL, as
     ``****``. Containers stored as JSON text are walked too (``mcp.servers``)."""
     if isinstance(value, dict):
-        return {k: _mask_backup_secrets(f"{path}.{k}", v) for k, v in value.items()}
+        return {k: _redact_backup_secrets(f"{path}.{k}", v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_mask_backup_secrets(path, item) for item in value]
+        return [_redact_backup_secrets(path, item) for item in value]
     if not isinstance(value, str) or not value or is_vault_ref(value):
         return value
     inner, as_text = _decode(value)
     if as_text:
-        return json.dumps(_mask_backup_secrets(path, inner), ensure_ascii=False)
+        return json.dumps(_redact_backup_secrets(path, inner), ensure_ascii=False)
     if is_sensitive_config_key(path):
         return _MASK
     # The whole value a URL (its password masked), then a URL password inside
@@ -472,7 +472,7 @@ def _backup_document(store: Any) -> dict[str, Any]:
     for key in sorted(rows):
         if classify(key) in (RUNTIME, CREDENTIAL) or _held_by_another_space(key):
             continue
-        settings[key] = _mask_backup_secrets(base_key(key), rows[key])
+        settings[key] = _redact_backup_secrets(base_key(key), rows[key])
     return {
         BACKUP_MARKER: _BACKUP_FORMAT,
         "created_at": _now(),

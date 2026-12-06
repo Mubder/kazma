@@ -127,8 +127,12 @@ def _is_google_api(base_url: str) -> bool:
     from urllib.parse import urlparse
 
     host = (urlparse(str(base_url or "")).hostname or "").lower()
-    return (host == "aiplatform.googleapis.com" or host.endswith("-aiplatform.googleapis.com")
-            or host == "generativelanguage.googleapis.com")
+    if host in ("aiplatform.googleapis.com", "generativelanguage.googleapis.com"):
+        return True
+    # A region's endpoint, ``us-central1-aiplatform.googleapis.com``: one
+    # label of googleapis.com that ends in "-aiplatform".
+    label, dot, domain = host.partition(".")
+    return bool(dot) and domain == "googleapis.com" and label.endswith("-aiplatform")
 
 
 def _google_thinking(reasoning: str) -> dict[str, Any]:

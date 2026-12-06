@@ -62,7 +62,7 @@ def _normalize_telegram_bot_token(raw: str) -> str:
     return token
 
 
-def _mask_secret(value: str) -> str:
+def _redact_secret(value: str) -> str:
     """Mask a secret for safe UI display.
 
     Returns ``****XXXX`` where ``XXXX`` is the last 4 characters, or ``***``
@@ -249,7 +249,7 @@ def _mask_connector_entry(name: str, config: dict[str, Any]) -> dict[str, Any]:
             continue
         str_value = str(value)
         if _is_secret_key(key):
-            str_value = _mask_secret(str_value)
+            str_value = _redact_secret(str_value)
         else:
             # A webhook or endpoint URL can carry a password of its own.
             str_value = mask_url_credentials(str_value)
@@ -268,7 +268,7 @@ def _mask_connector_entry(name: str, config: dict[str, Any]) -> dict[str, Any]:
         "platform": name,
         "type": "connector",
         "enabled": bool(config.get("enabled", True)),
-        "token": _mask_secret(token),
+        "token": _redact_secret(token),
         "endpoint": endpoint,
         "extras": extras,
         "status": "configured" if token else "missing_token",

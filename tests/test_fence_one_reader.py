@@ -431,7 +431,7 @@ def test_a_typed_tag_hides_nothing_from_any_reader(lang):
             and word not in read(text)]
     assert lost == []
     assert not holds_fence(text) and not _result_is_outside_text(text)
-    assert "example.org" in _history_named_hosts([{"role": "user", "content": text}])
+    assert _history_named_hosts([{"role": "user", "content": text}]) == {"example.org"}
 
 
 @pytest.mark.parametrize("rows", ["whole", "cut"])

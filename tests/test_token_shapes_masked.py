@@ -162,10 +162,10 @@ def _p_redact_secrets(text):
     return redact_secrets(text)
 
 
-def _p_mask_secret_text(text):
-    from kazma_core.errors import _REDACT_SECRETS, _mask_secret_text
+def _p_redact_secret_text(text):
+    from kazma_core.errors import _REDACT_SECRETS, _redact_secret_text
 
-    return _mask_secret_text(text, _REDACT_SECRETS, "<redacted>")
+    return _redact_secret_text(text, _REDACT_SECRETS, "<redacted>")
 
 
 def _p_problem_report(text):
@@ -253,9 +253,9 @@ def _p_config_export(text):
 
 
 def _p_settings_backup(text):
-    from kazma_core.settings_restore import _mask_backup_secrets
+    from kazma_core.settings_restore import _redact_backup_secrets
 
-    return [_mask_backup_secrets("x.note", text), _mask_backup_secrets("x.list", [text])]
+    return [_redact_backup_secrets("x.note", text), _redact_backup_secrets("x.list", [text])]
 
 
 def _p_topic_summary(text):
@@ -288,7 +288,7 @@ def _p_self_check_mask(text):
 
 PROBES = {
     "kazma-core/kazma_core/errors.py::redact_secrets": _p_redact_secrets,
-    "kazma-core/kazma_core/errors.py::_mask_secret_text": _p_mask_secret_text,
+    "kazma-core/kazma_core/errors.py::_redact_secret_text": _p_redact_secret_text,
     "kazma-core/kazma_core/support/problem_report.py::redacted": _p_problem_report,
     "kazma-skills/kazma_skills/native/system_health_monitor/tools.py::_sanitize_log_text": _p_system_logs,
     "kazma-core/kazma_core/security/url_credentials.py::mask_urls_in_text": _p_urls_in_text,
@@ -302,7 +302,7 @@ PROBES = {
     "kazma-core/kazma_core/safety/hitl_gates.py::_masked_message": _p_gate_message,
     "kazma-core/kazma_core/config_store.py::_redact_for_log": _p_redact_for_log,
     "kazma-gateway/kazma_gateway/slash_commands.py::_redact_secrets": _p_config_export,
-    "kazma-core/kazma_core/settings_restore.py::_mask_backup_secrets": _p_settings_backup,
+    "kazma-core/kazma_core/settings_restore.py::_redact_backup_secrets": _p_settings_backup,
     "kazma-core/kazma_core/memory/topic_summaries.py::_scrub": _p_topic_summary,
     "kazma-ui/kazma_ui/settings.py::_mask_sensitive_values": _p_settings_page,
     "kazma-core/kazma_core/migration/pg_bridge.py::_redact_cmd": _p_pg_argv,
