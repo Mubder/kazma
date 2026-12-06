@@ -180,7 +180,10 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             assert listed["overrides"]["pricedserver:mystery-model"] == {
                 "input_per_1m": 0.27, "output_per_1m": 1.1, "cached_input_per_1m": 0.027}
             row.locator(".model-detail-price").filter(has_text="your price").wait_for(state="visible", timeout=10000)
-            assert not price.locator(".model-detail-price-note").is_visible()
+            # The note leaves in its own step after the price text: wait for it
+            # to go, never read it at once (CI on 1be2000e1 read it a moment
+            # too early). Still there after 10 s fails the test.
+            price.locator(".model-detail-price-note").wait_for(state="hidden", timeout=10000)
 
             # A price kept under the bare model name (the old Model prices
             # card's way) is shown in the row and cleared from it; an entry
