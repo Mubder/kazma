@@ -105,8 +105,17 @@ with a test that fails on the old code and a gate for its class:
   characters, and one that grows faster than its input fails unless declared
   with why its input is bounded or contained (a planted quadratic and
   exponential pattern as controls; a declared pattern no longer in the code
-  fails). The credential patterns in `errors.py` are literals on
-  `re.compile` (a concatenation is invisible here) and are not declared.
+  fails). A pattern built from literals and the module's own string
+  constants (`"(" + _FRAGMENTS + ")"`, `rf"…{_EXT}"`) is read as the string
+  it makes (2026-12-06): the old `errors._REDACT_SECRETS` was such a
+  concatenation and took 107 s on 100,000 letters unseen, and reading them
+  found `answer_receipts._FILE` / `_PATHISH` (a model's answer) and the
+  `rm` deny entry (every `shell_exec` command) quadratic too
+  (`tests/test_built_patterns_linear.py`: the old answers on random input,
+  the old growth as the control). A pattern built by a call (a join,
+  `re.escape`) is still not read. The credential patterns in `errors.py`
+  are built from its own string constants (read this way) and are not
+  declared.
 - **Log lines cannot be forged** (113 issues, one class). Every record passes
   `_LogQueueHandler.prepare`, which now makes it one line: CR, LF, the other
   control characters, DEL, U+0085 and U+2028/2029 are written as visible

@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## Masking: what the last reviews left (2026-12-06)
+
+- **A PIN in lower case is masked.** `pin: …`, `Pin：…`, `pin 4821`,
+  `pin=4821`, `my pin is 4821`, `pin code: 4821` and `pin_code=4821` hide
+  the value, as `PIN` in capitals did. `pin the issue`, `pin code is
+  required`, `workspace pin skipped` and the `turn-model pin=<model>` log
+  line stay.
+- **A value is never the next key.** In `db:` / `pin:` / `password: …`, the
+  empty `pin:` took `password:` as its value, so the password showed; so
+  did `secret:` followed by `db_password: …`, in all 21 maskers (the review
+  found it; main did the same after `PIN:` and `secret:`). A key with its
+  own separator is not a value; its own phrase masks its value. In Arabic
+  too.
+- **A URL password with no user name** (`redis://:…@cache`) is masked in
+  error texts and the problem report, as the log already did.
+- **A credential member is masked however it is quoted.** A dict a log line
+  printed (`{'password': '…'}`), a value with an escaped quote in it, and
+  JSON inside a JSON string (a tool's arguments in a logged payload) showed
+  the password in 16 to 19 of the 21 maskers; now none does, in English
+  and Arabic alike.
+- **Every masker hides every phrase.** The test that feeds every masker
+  found in the source the token shapes now feeds it the credential phrases
+  too, in both languages. Three did not hide them: the Postgres command
+  log read token shapes only (`password is …`, a fullwidth colon, `رمز
+  المرور`), the settings backup missed a JSON setting's Arabic key, and the
+  settings change log missed an escaped quote.
+- **Already on main:** the slow redactor of the receipts review (107 s on
+  100,000 letters) was fixed on 28 November (c6740be0b), and the fullwidth
+  colon, `كلمةالمرور` and `رمز المرور` were masked by then too. What this
+  change adds: the linear-pattern test now reads a pattern built from the
+  module's own strings (the old redactor was one, unseen). Reading them
+  found three more, each quadratic on a long run: the two that pick file
+  names out of an answer for the receipts line, and the `rm` entry of the
+  shell deny list. They answer as before and stay linear.
+- **Kept on purpose, not fixed:** `password reset-link-sent to the user`
+  and the first word on the line after a bare `password:` are still
+  masked, because they have the shape of a secret (`password
+  long-value-here`, a value on the next line). A plain word after `is` /
+  `هي` is still not masked, in either language, because it has the shape
+  of an ordinary word (`the password is required`).
+
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 
 - **161 open alerts read against the code.** 132 close with these changes;

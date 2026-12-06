@@ -10,7 +10,10 @@ functions, at module level or inside a function, in every product package --
 is run against hostile inputs built from its own characters, and one that
 grows faster than its input fails unless it is declared below with why it is
 contained (its input is Kazma's own, or bounded, or read in a worker process
-with a deadline).
+with a deadline). A pattern built from literals and the module's own string
+constants (``"(" + _FRAGMENTS + ")"``, ``rf"...{_EXT}"``) is read as the
+string it makes (2026-12-06: the old ``errors._REDACT_SECRETS`` was such a
+concatenation, quadratic and unseen; folding found three more).
 
 The inputs, per pattern: each character the pattern names (literals, the
 ends of its classes, a representative of ``\s``, ``\d``, ``\w``), and the
@@ -236,11 +239,67 @@ def _anchored_names(tree: ast.AST) -> dict[str, str]:
     return anchored
 
 
+def _module_strings(tree: ast.Module) -> dict[str, str]:
+    """The module's own string constants: a name bound at module level to a
+    string :func:`_folded` can read, and bound nowhere else in the module (a
+    second binding anywhere, a function's local of that name included, and
+    the name is not read) (2026-12-06)."""
+    bound: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound[node.id] = bound.get(node.id, 0) + 1
+    strings: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(target, ast.Name) and bound.get(target.id) == 1:
+            text = _folded(value, strings)
+            if text is not None:
+                strings[target.id] = text
+    return strings
+
+
+def _folded(node: ast.AST, strings: dict[str, str]) -> str | None:
+    """The string *node* makes from literals and *strings* alone: ``+`` and an
+    f-string whose fields are such names. ``None`` for anything else (a call,
+    a join, an imported name), which the sweep does not see."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return strings.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _folded(node.left, strings), _folded(node.right, strings)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.FormattedValue):
+                if value.conversion != -1 or value.format_spec is not None:
+                    return None
+                value = value.value
+            text = _folded(value, strings)
+            if text is None:
+                return None
+            parts.append(text)
+        return "".join(parts)
+    return None
+
+
 def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
-    """Every ``re.<function>("literal", ...)`` call in *files*."""
+    """Every ``re.<function>(pattern, ...)`` call in *files* whose pattern is a
+    string literal, or is built from literals and the module's own string
+    constants (``re.compile("(" + _FRAGMENTS + ")")``, ``rf"...{_EXT}"``).
+    Until 2026-12-06 only a literal was read, and the old
+    ``errors._REDACT_SECRETS`` (such a concatenation) took 107 s on 100,000
+    letters unseen."""
     found: list[Literal] = []
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        strings = _module_strings(tree)
         anchored = _anchored_names(tree)
         bound: dict[int, str] = {}  # id of a re.compile call -> the name it is assigned to
         for node in ast.walk(tree):
@@ -251,8 +310,8 @@ def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
                     and isinstance(node.func.value, ast.Name) and node.func.value.id in _RE_MODULES
                     and node.func.attr in _FLAG_INDEX and node.args):
                 continue
-            first = node.args[0]
-            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            pattern = _folded(node.args[0], strings)
+            if pattern is None:
                 continue
             index = _FLAG_INDEX[node.func.attr]
             flag_node = node.args[index] if len(node.args) > index else next(
@@ -263,7 +322,7 @@ def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
             op = node.func.attr if node.func.attr in {"match", "fullmatch"} else "scan"
             if node.func.attr == "compile" and bound.get(id(node)) in anchored:
                 op = anchored[bound[id(node)]]
-            found.append(Literal(path.relative_to(root).as_posix(), node.lineno, first.value, flags, op))
+            found.append(Literal(path.relative_to(root).as_posix(), node.lineno, pattern, flags, op))
     return found
 
 
@@ -779,6 +838,56 @@ def test_control_a_planted_quadratic_pattern_fails(tmp_path: Path):
                        r"^\W*(?:no|nope)[,.-]\W*(?P<v>[^.,\n]{1,60}?)\W*$",
                        r"^\W*(?:no|nope),\W*+(?:يا [^\W\d_]+\W+)?(?P<v>[^.,\n]{1,60}?)\W*$"}, (flagged, slow, hung)
     assert len(_report(literals, slow, hung)) == 6
+
+
+#: ``errors._REDACT_SECRETS`` before c6740be0b (its URL-userinfo part): a
+#: concatenation of a module constant, so the sweep never read it. 107 s on
+#: 100,000 letters (review-receipts-3, L6).
+_OLD_REDACT_SECRETS_MODULE = (
+    "import re\n"
+    "_SECRET_FRAGMENTS = r'''\n"
+    "        token\\s*[=:]\\s*\\S+\n"
+    "      | [a-z][a-z0-9+.-]*://[^/\\s:@'\"]+:[^@\\s/'\"]+@\n"
+    "'''\n"
+    "_REDACT_SECRETS = re.compile('(' + _SECRET_FRAGMENTS + ')', re.IGNORECASE | re.VERBOSE)\n"
+    "_EXT = r'(?:md|pdf)'\n"
+    "_FILE = re.compile(rf'[a-z][a-z.]*\\.{_EXT}')\n"
+    "_TWICE = r'[ \\t]+'\n"
+    "_TWICE = _TWICE + r'\\n'\n"
+    "_UNREAD = re.compile(_TWICE)\n"
+    "def built(words):\n"
+    "    return re.compile('|'.join(words) + '[ \\t]+\\n')\n"
+)
+
+
+def test_a_pattern_built_from_module_constants_is_swept(tmp_path: Path):
+    """The old ``_REDACT_SECRETS`` construction and an f-string over a module
+    constant are read and named. A name bound twice and a pattern built by a
+    call are not read (what the sweep cannot see it does not guess)."""
+    package = tmp_path / "kazma-planted" / "kazma_planted"
+    package.mkdir(parents=True)
+    (package / "planted.py").write_text(_OLD_REDACT_SECRETS_MODULE, encoding="utf-8")
+    literals, slow, hung = sweep(("kazma-planted/kazma_planted",), tmp_path)
+    seen = {lit.pattern for lit in literals}
+    assert len(literals) == 2, seen
+    assert any("://" in pattern for pattern in seen) and r"[a-z][a-z.]*\.(?:md|pdf)" in seen
+    flagged = {literals[i].pattern for i in slow} | {literals[i].pattern for i in hung}
+    assert flagged == seen, (flagged, slow, hung)
+
+
+def test_control_a_literal_only_scan_missed_the_old_pattern(tmp_path: Path):
+    """Before 2026-12-06 the scan kept a ``Constant`` first argument only."""
+    planted = tmp_path / "planted.py"
+    planted.write_text(_OLD_REDACT_SECRETS_MODULE, encoding="utf-8")
+    tree = ast.parse(planted.read_text(encoding="utf-8"))
+    literal_only = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and getattr(node.func.value, "id", "") == "re" and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ]
+    assert literal_only == []
+    assert len(regex_literals([planted], root=tmp_path)) == 2
 
 
 def _plant_linear(tmp_path: Path) -> None:

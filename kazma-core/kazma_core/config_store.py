@@ -476,6 +476,10 @@ def _redact_for_log(key: str, value: Any) -> str:
         from kazma_core.security.config_mask import mask_deep
 
         value = mask_deep(value)
+    elif isinstance(value, str):
+        # Before repr: repr doubles a backslash, so an escaped quote inside a
+        # JSON member (``"ab\"secret"``) no longer reads as one (2026-12-06).
+        value = mask_urls_in_text(value)
     s = mask_urls_in_text(repr(value))
     return s if len(s) < 80 else s[:77] + "..."
 

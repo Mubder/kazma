@@ -41,10 +41,12 @@ plaintext, and maskers missed token shapes Kazma itself holds.
   form maskers that post their value back are declared: a masked token would
   be saved as stars). A phrase (`password is hunter2`, `كلمة المرور هي …`,
   a fullwidth colon, joined `كلمةالمرور`, `رمز المرور`, `password:` /
-  `secret=`, a value on the next line, a JSON member `{"password": …}` in
-  either language) is masked by the value's shape in `errors` and in
-  `mask_urls_in_text` (one rule). English `PIN` is case-sensitive and does
-  not take an ordinary `pin` line. `redact_secrets` masks `token: expired`;
+  `secret=`, a value on the next line, a member `{"password": …}` in
+  either language, also quoted the Python way, past an escaped quote, or
+  inside a JSON string) is masked by the value's shape in `errors` and in
+  `mask_urls_in_text` (one rule), and by every masker the census finds.
+  `pin` masks after a colon or before four or more digits in any case and
+  does not take an ordinary `pin` line. `redact_secrets` masks `token: expired`;
   the phrase masker keeps that unquoted form. The patterns are literals
   the regex sweep times (`tests/test_credential_phrases_masked.py`).
 
