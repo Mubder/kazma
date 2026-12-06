@@ -192,7 +192,7 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                 # The zip off: nothing leaves this machine unencrypted.
                 _switch(pg, "#offsite-enabled", False)
                 pg.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
-                assert pg.locator("#encrypted-cloud-plain-zip").is_hidden()
+                pg.locator("#encrypted-cloud-plain-zip").wait_for(state="hidden", timeout=10000)  # leaves on the switch
                 assert _state(pg)["plain"] == {"zip": False, "wal": False, "any": False, "provider_only": False}
                 from kazma_core.backup.universal import plain_copy_configured
 

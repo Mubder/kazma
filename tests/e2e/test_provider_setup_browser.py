@@ -471,7 +471,7 @@ def test_a_row_that_takes_no_key_is_shown_instead(kazma, provider, monkeypatch) 
             page.locator("#setup-custom-url").fill(url)
             page.locator("#setup-next").click()
             page.locator("#setup-same").wait_for(state="visible", timeout=15000)
-            assert not page.locator(".ps-use-row").is_visible()
+            page.locator(".ps-use-row").wait_for(state="hidden", timeout=10000)  # the step changed: waited for
             page.locator(".ps-show-row").click()
             page.locator("#provider-setup").wait_for(state="hidden", timeout=5000)
             page.wait_for_function("document.querySelector('.pc-row[aria-selected=true]').textContent.includes('My LM')", timeout=5000)

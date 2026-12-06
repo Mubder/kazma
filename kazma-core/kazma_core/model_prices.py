@@ -20,9 +20,12 @@ A price is now one of, in order:
    (:func:`kazma_core.model_details.fold_retired_prices`);
 2. free, for a server on this computer or its network
    (:func:`kazma_core.runtime.live_llm.url_is_local`);
-3. a vendor table the client keeps (Anthropic, Bedrock), matched by the
-   longest name the model's id starts with, so a dated id
-   (``claude-sonnet-4-20250514``) finds ``claude-sonnet-4``;
+3. a vendor table the client keeps (Anthropic, Bedrock:
+   :data:`VENDOR_TABLES`), matched by the longest name the model's id starts
+   with, so a dated id (``claude-sonnet-4-20250514``) finds
+   ``claude-sonnet-4``. Model details reads the same table
+   (:func:`kazma_core.model_details.details_for`), so the page shows the
+   price the client charges;
 4. not known: the call's cost is recorded as unknown, never borrowed from
    another model.
 
@@ -43,12 +46,41 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "MAX_PRICE_PER_1M",
+    "VENDOR_TABLES",
     "Price",
     "price_for",
     "price_number",
     "reported_cost",
+    "table_name",
     "table_price",
+    "vendor_table_price",
 ]
+
+#: The price tables the clients keep, by wire format (``api_style``): US
+#: dollars per million tokens, input / output. The Anthropic and Bedrock
+#: clients charge a call from theirs when no price is configured, and Model
+#: details reads the same table (:func:`vendor_table_price`): a dated
+#: Anthropic or Bedrock id the client priced showed "Not known" on the page
+#: (2026-12-06). One copy: the clients' ``_MODEL_COSTS`` are these.
+VENDOR_TABLES: dict[str, dict[str, tuple[float, float]]] = {
+    "anthropic": {
+        "claude-opus-4": (15.0, 75.0),
+        "claude-sonnet-4": (3.0, 15.0),
+        "claude-3-7-sonnet": (3.0, 15.0),
+        "claude-3-5-sonnet": (3.0, 15.0),
+        "claude-3-5-haiku": (0.8, 4.0),
+        "claude-3-opus": (15.0, 75.0),
+        "claude-3-haiku": (0.25, 1.25),
+    },
+    "bedrock": {
+        "claude-3-5-sonnet": (3.0, 15.0),
+        "claude-3-7-sonnet": (3.0, 15.0),
+        "claude-3-haiku": (0.25, 1.25),
+        "claude-3-opus": (15.0, 75.0),
+        "llama3-1-70b": (0.99, 0.99),
+        "llama3-1-8b": (0.22, 0.22),
+    },
+}
 
 #: The highest price per million tokens a setting may hold (a typo guard:
 #: the dearest model listed anywhere in 2026 is well under it).
@@ -122,27 +154,42 @@ def price_for(
 _SAME_MODEL_SUFFIX = re.compile(r"^(?:$|[-@]\d{8}|-latest|-instruct|-v\d|:\d)")
 
 
-def table_price(table: dict[str, tuple[float, float]], model: str) -> tuple[float, float] | None:
-    """A vendor table's price for *model*, or None when the table does not
-    name it.
+def table_name(names: Any, model: str) -> str | None:
+    """The name in *names* (a table's keys) that *model* is an id of, or
+    None.
 
-    The entry whose name the id holds -- at its start, or after a Bedrock
-    region and vendor (``us.anthropic.``) or a vendor prefix (``anthropic/``)
-    -- followed by nothing but a date or variant (:data:`_SAME_MODEL_SUFFIX`).
-    The tables answered $3 / $15 for any model they did not name exactly.
+    The name the id holds -- at its start, or after a Bedrock region and
+    vendor (``us.anthropic.``) or a vendor prefix (``anthropic/``) --
+    followed by nothing but a date or variant (:data:`_SAME_MODEL_SUFFIX`);
+    the longest such name wins.
     """
     mid = str(model or "").strip().lower()
     if not mid:
         return None
     best = ""
-    for name in table:
-        n = name.lower()
+    for name in names:
+        n = str(name).lower()
         for start in (0, mid.find(f".{n}") + 1 or -1, mid.find(f"/{n}") + 1 or -1):
             if start < 0 or not mid.startswith(n, start):
                 continue
             if _SAME_MODEL_SUFFIX.match(mid[start + len(n):]) and len(n) > len(best):
                 best = name
-    return table[best] if best else None
+    return best or None
+
+
+def table_price(table: dict[str, tuple[float, float]], model: str) -> tuple[float, float] | None:
+    """A vendor table's price for *model*, or None when the table does not
+    name it (:func:`table_name`). The tables answered $3 / $15 for any model
+    they did not name exactly.
+    """
+    name = table_name(table, model)
+    return table[name] if name else None
+
+
+def vendor_table_price(api_style: str, model: str) -> tuple[float, float] | None:
+    """The price the client of wire format *api_style* charges *model* at
+    when no price is configured (:data:`VENDOR_TABLES`), or None."""
+    return table_price(VENDOR_TABLES.get(str(api_style or "").strip().lower()) or {}, model)
 
 
 def reported_cost(usage: Any, base_url: str) -> float | None:

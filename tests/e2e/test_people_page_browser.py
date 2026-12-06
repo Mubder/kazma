@@ -116,7 +116,7 @@ def test_the_admin_adds_resets_and_deletes_a_person(lang):
             # Read: the next page load finds nothing to tell, and shows nothing.
             theirs.reload(wait_until="load")
             assert theirs.evaluate("() => fetch('/api/account/notices').then(r => r.json())")["notices"] == []
-            assert not theirs.locator("#modal-title").is_visible()
+            assert not theirs.locator("#modal-title").is_visible()  # never shown
 
             # This space's data: the person exports their own space.
             _soft_nav(theirs, "/settings")
@@ -127,7 +127,7 @@ def test_the_admin_adds_resets_and_deletes_a_person(lang):
             export = theirs.locator("#space-data-export")
             export.wait_for(state="visible", timeout=20000)
             assert panel.inner_text().count(NAME) == 1
-            assert not theirs.locator("#space-data-delete").is_visible()
+            assert not theirs.locator("#space-data-delete").is_visible()  # never shown
             # Sealed with a password they choose, typed twice into password fields.
             export.click()
             field = theirs.locator(".modal input[x-model='$store.modal.inputValue']")

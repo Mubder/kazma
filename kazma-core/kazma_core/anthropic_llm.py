@@ -40,6 +40,7 @@ from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
+from kazma_core.model_prices import VENDOR_TABLES
 
 logger = logging.getLogger(__name__)
 
@@ -67,17 +68,9 @@ def _clamp_max_tokens(model: str, requested: int) -> int:
 _API_BASE = "https://api.anthropic.com/v1"
 _ANTHROPIC_VERSION = "2023-06-01"
 
-# Claude model → approx cost per 1M tokens (USD), input/output. Update as
-# Anthropic changes pricing. Used only for cost accounting, not billing.
-_MODEL_COSTS: dict[str, tuple[float, float]] = {
-    "claude-opus-4": (15.0, 75.0),
-    "claude-sonnet-4": (3.0, 15.0),
-    "claude-3-7-sonnet": (3.0, 15.0),
-    "claude-3-5-sonnet": (3.0, 15.0),
-    "claude-3-5-haiku": (0.8, 4.0),
-    "claude-3-opus": (15.0, 75.0),
-    "claude-3-haiku": (0.25, 1.25),
-}
+#: The price this client charges a model at when none is configured: the
+#: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
+_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["anthropic"]
 
 
 class AnthropicProvider(LLMProvider):

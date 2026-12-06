@@ -163,7 +163,7 @@ def test_the_guide_takes_a_fresh_install_to_a_working_model(fresh_kazma: str) ->
             options = picker.locator("option").all_inner_texts()
             assert sorted(options[:3]) == sorted(MODELS) and options[3] == "Another model…", options
             assert "3 models found." in pg.locator("#setup-step-model").inner_text()
-            assert not pg.locator("#setup-model-name").is_visible()
+            assert not pg.locator("#setup-model-name").is_visible()  # never shown
             guide = "Alpine.$data(document.querySelector('.setup-guide'))"
             picker.select_option("m:third-model")
             assert pg.evaluate(guide + ".model") == "third-model"

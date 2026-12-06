@@ -503,3 +503,154 @@ def test_a_real_embedder_is_named_by_its_model(scale):
     assert scale.CountingEmbedder(Real()).model == "BAAI/bge-m3"
     assert scale.CountingEmbedder(Other()).model != scale.CountingEmbedder(Real()).model
     assert scale.CountingEmbedder(scale.StubEmbedder()).model == "stub"
+
+
+# ── a fill stopped halfway resumes (29 Nov: 7.5 hours of embedding at risk) ──
+
+_CHILD = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import memory_scale_speed as scale
+
+class Slow(scale.StubEmbedder):
+    def encode_batch(self, texts):
+        time.sleep(0.02)
+        return super().encode_batch(texts)
+
+scale.build_store(scale.Path(sys.argv[2]), Slow(), factor=1, episodes=int(sys.argv[3]), fact_every=25)
+print("FINISHED")
+"""
+
+
+def _store_state(path: Path) -> tuple[list[tuple], list[tuple]]:
+    conn = sqlite3.connect(path)
+    try:
+        episodes = conn.execute("SELECT id, user_text, assistant_text, embedding FROM episodes ORDER BY id").fetchall()
+        beliefs = conn.execute(
+            "SELECT subject, predicate, object FROM beliefs WHERE valid_until IS NULL AND invalidated_at IS NULL "
+            "ORDER BY subject, predicate, object").fetchall()
+        return episodes, beliefs
+    finally:
+        conn.close()
+
+
+def test_a_fill_killed_halfway_resumes_where_it_stopped(scale, tmp_path):
+    """A fill in its own process is killed in its second chunk of turns (no
+    clean exit: TerminateProcess). The next fill of that store resumes: the
+    episodes already written are not embedded again, the quick pass runs
+    from the first turn it had not finished, and the store ends as an
+    uninterrupted fill's does. Control: the old fill wrote nothing it could
+    resume from (no progress), and a store filled otherwise is refused."""
+    import os
+    import subprocess
+    import time
+
+    n = 600  # three chunks of 256
+    whole = tmp_path / "whole.db"
+    counted = scale.CountingEmbedder(scale.StubEmbedder())
+    scale.build_store(whole, counted, factor=1, episodes=n, fact_every=25)
+    full_encodes = counted.encodes
+
+    stopped = tmp_path / "work" / "1x.filling.db"
+    env = {**os.environ, "KAZMA_DATA_DIR": str(tmp_path / "data"), "KAZMA_USER_HOME": str(tmp_path / "data"),
+           "KAZMA_EMBED_PROVIDER": "local", "KAZMA_OPS_ALERTS": "0", "KAZMA_EMBEDDER_PREWARM": "0"}
+    child = subprocess.Popen([sys.executable, "-c", _CHILD, str(REPO / "scripts"), str(stopped), str(n)],
+                             env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        until = time.monotonic() + 120
+        while time.monotonic() < until and child.poll() is None:
+            done = (scale.fill_progress(stopped) or {}).get("turns_done") or 0
+            if done >= 300:
+                break
+            time.sleep(0.05)
+        assert child.poll() is None, child.stdout.read().decode(errors="replace")[-2000:]
+        child.kill()  # a crash: no cleanup runs
+        child.wait(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+    # Windows lets go of a killed process's files a moment after it ends.
+    left = None
+    for _ in range(100):
+        try:
+            left = scale.fill_progress(stopped)
+            break
+        except sqlite3.OperationalError:
+            time.sleep(0.1)
+    assert left is not None and 256 < left["turns_done"] < n, left
+    assert left["fill_s"] > 0
+
+    counted = scale.CountingEmbedder(scale.StubEmbedder())
+    held = scale.build_store(stopped, counted, factor=1, episodes=n, fact_every=25)
+    assert held["resumed_at_turn"] >= left["turns_done"] and held["episodes"] == n
+    assert counted.encodes < full_encodes / 2, (counted.encodes, full_encodes)
+    assert _store_state(stopped) == _store_state(whole)
+    done = scale.fill_progress(stopped)
+    assert done["turns_done"] == n and done["fill_s"] >= left["fill_s"]
+
+    # The controls: a store filled otherwise is refused; one with no
+    # progress (what the old fill left) is never taken as this fill's.
+    with pytest.raises(ValueError, match="was filled with"):
+        scale.build_store(stopped, scale.StubEmbedder(), factor=1, episodes=n, fact_every=5)
+    with pytest.raises(ValueError, match="no fill progress"):
+        conn = sqlite3.connect(whole)
+        conn.execute("DROP TABLE scale_fill_progress")
+        conn.commit()
+        conn.close()
+        scale.build_store(whole, scale.StubEmbedder(), factor=1, episodes=n, fact_every=25)
+
+
+def test_run_fills_in_its_work_folder_and_clears_it(scale, tmp_path):
+    """``measure`` with a work folder fills there, reports the fill time
+    counted over every start, and removes the filling store once copied."""
+    questions = ({"lang": "en", "text": "Where do I live?"},)
+    work = tmp_path / "work"
+    report = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, work=work)
+    assert report["sizes"]["1"]["episodes"] == 3 and report["sizes"]["1"]["fill_s"] > 0
+    # The store goes; its lock file (one byte) stays for the next run.
+    assert not [p for p in work.glob("1x.filling*") if p.suffix != ".lock"], list(work.iterdir())
+
+
+def test_a_fill_resumed_by_other_code_is_refused(scale, tmp_path, monkeypatch):
+    """A fill stopped at hour 5 and resumed after a pull that changed how a
+    turn is written would mix rows of two versions: the store keeps the
+    code's fingerprint and a resume by other code is refused (the review of
+    2026-12-06, M3). Control: the same code resumes."""
+    store = tmp_path / "1x.filling.db"
+    scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)
+    assert scale.fill_progress(store)["made_with"]["code"] == scale.fill_code_fingerprint()
+    scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)  # same code
+    monkeypatch.setattr(scale, "fill_code_fingerprint", lambda root=None: "another-version")
+    with pytest.raises(ValueError, match="filled by other code"):
+        scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)
+
+
+def test_the_fingerprint_follows_the_code_that_writes_a_turn(scale, tmp_path):
+    for name in scale.FILL_CODE:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"x = 1\n")
+    before = scale.fill_code_fingerprint(tmp_path)
+    assert scale.fill_code_fingerprint(tmp_path) == before
+    (tmp_path / scale.FILL_CODE[1]).write_bytes(b"x = 1\r\n")  # line endings alone change nothing
+    assert scale.fill_code_fingerprint(tmp_path) == before
+    (tmp_path / scale.FILL_CODE[1]).write_bytes(b"x = 2\n")
+    assert scale.fill_code_fingerprint(tmp_path) != before
+
+
+def test_two_runs_never_fill_one_store_at_once(scale, tmp_path):
+    """The default --work folder is one: a second run of the same size is
+    refused while the first holds the fill, and takes it once it is free."""
+    store = tmp_path / "work" / "1x.filling.db"
+    with scale._fill_lock(store):
+        with pytest.raises(ValueError, match="another run is filling"):
+            with scale._fill_lock(store):
+                pass
+    with scale._fill_lock(store):
+        pass
+
+
+def test_a_store_with_no_progress_names_itself_and_the_way_out(scale, tmp_path):
+    store = tmp_path / "1x.filling.db"
+    sqlite3.connect(store).close()
+    with pytest.raises(ValueError, match=r"no fill progress .*remove it"):
+        scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=2, fact_every=0)

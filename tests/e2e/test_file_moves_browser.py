@@ -86,7 +86,7 @@ def test_share_and_take_out_a_file_on_the_documents_page(lang):
             row = pg.locator(f'[data-space-file="{NAME}"]')
             row.wait_for(state="visible", timeout=20000)
             assert row.locator("bdi[translate='no']").inner_text().strip() == NAME
-            assert pg.locator(f'[data-file-take-out="{NAME}"]').is_hidden(), "nothing to take out of one's own space"
+            assert pg.locator(f'[data-file-take-out="{NAME}"]').is_hidden(), "nothing to take out of one's own space"  # never shown
             pg.locator(f'[data-file-share="{NAME}"]').select_option(family)
             pg.locator("#modal-title").wait_for(state="visible", timeout=10000)
             dialog = pg.locator(".modal", has=pg.locator("#modal-title"))

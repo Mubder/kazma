@@ -17,7 +17,9 @@ carry were thrown away. A model's details now come from, the first that says:
    is fetched (``registry.model_details.<name>``: found again, never in a
    settings backup);
 3. **Kazma's catalog** (:data:`CATALOG`): vision, tool use and the vendor's
-   own list price, for exact model ids on the vendor's own API, dated.
+   own list price, for model ids on the vendor's own API (an exact id, or a
+   dated id of one), dated; and the price the Anthropic and Bedrock clients
+   charge from their own table (:data:`kazma_core.model_prices.VENDOR_TABLES`).
 
 The catalog never holds a context window or output limit: a table of sizes
 went stale and capped models below what the owner had set, and was removed
@@ -170,7 +172,27 @@ CATALOG: dict[str, dict[str, dict[str, Any]]] = {
 
 
 def _catalog(preset: str, model: str) -> dict[str, Any]:
-    return dict((CATALOG.get(str(preset or "").lower()) or {}).get(str(model or "").strip().lower()) or {})
+    """What Kazma's own tables say of *model* on *preset*'s API: the
+    catalog's entry for the exact id, else for the model a dated id or
+    variant is of (``claude-sonnet-4-5-20250929``), and the price the
+    client of the preset's wire format charges when no price is configured
+    (:func:`kazma_core.model_prices.vendor_table_price`). A dated Anthropic
+    or Bedrock id the client priced from its own table showed "Not known"
+    here (2026-12-06): the page and the charge read one price."""
+    from kazma_core.model_prices import table_name, vendor_table_price
+
+    key = str(preset or "").strip().lower()
+    name = str(model or "").strip().lower()
+    table = CATALOG.get(key) or {}
+    found = table.get(name) or table.get(table_name(table, name) or "") or {}
+    out = dict(found)
+    if out.get("input_per_1m") is None:
+        from kazma_core.providers import capabilities
+
+        priced = vendor_table_price(str(capabilities(key).get("api_style") or ""), name) if key else None
+        if priced is not None:
+            out["input_per_1m"], out["output_per_1m"] = priced
+    return out
 
 
 # ── What a provider's model list says ───────────────────────────────────

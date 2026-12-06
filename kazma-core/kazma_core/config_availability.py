@@ -147,7 +147,9 @@ def write_boot_status(waiting_for: str | None, *, since: float | None = None,
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(tmp, path)
+        from kazma_core.atomic_files import replace_shared
+
+        replace_shared(tmp, path)  # the guard may be reading it this instant (§39)
         return True
     except OSError as exc:
         logger.warning("[startup] could not tell the guard what the boot waits for (%s): %s",

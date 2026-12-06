@@ -47,6 +47,13 @@ same store, and a 10x fill (hours) is paid once (C4 of the recall fixes plan).
 Each run times a copy, so what one recall writes reaches no later run. The
 report names the store it reused and the fill time it was made in.
 
+A fill is made in ``--work`` (default the system's temporary folder,
+``kazma-scale-speed-fills``) and resumes there: a run stopped by a crash, a
+reboot or a runner's time limit starts again where its fill stopped, with
+the turns already written not embedded again (``scale_fill_progress`` in
+the store; 29 Nov, a 10x fill took 7.5 hours). Its fill time counts every
+start; the report says ``resumed_at_turn`` when it resumed.
+
 ``size`` fills a sample through the same insert and extrapolates. Its report
 names the process priority (``below normal``, or ``not lowered`` when the
 drop did not happen), as ``run`` does. ``run`` refuses 100x when that
@@ -59,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -386,31 +394,122 @@ def _blob(vec: Any) -> bytes | None:
     return serialize_f32_embedding([float(x) for x in vec]) or None
 
 
+#: A fill's own progress, in the store it fills: what it was filled with
+#: (``made_with``), the turns whose episode and quick pass are written
+#: (``turns_done``), and the seconds spent filling it over every start
+#: (``fill_s``). A fill stopped by a crash, a reboot or a runner's time
+#: limit resumes from it (29 Nov: a 10x fill took 7.5 hours of embedding and
+#: one stop would have thrown it all away).
+_PROGRESS_DDL = "CREATE TABLE IF NOT EXISTS scale_fill_progress (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+
+
+#: The code a fill's rows come from: this script (its draws and insert) and
+#: the memory modules that write a turn. A fill resumed after a pull that
+#: changed one would mix rows of two versions (the review of 2026-12-06).
+FILL_CODE = ("scripts/memory_scale_speed.py",
+             *(f"kazma-core/kazma_core/memory/{name}.py"
+               for name in ("belief_extractor", "belief_mutation", "dual_write", "schema_v2")))
+
+
+def fill_code_fingerprint(root: Path = REPO) -> str:
+    """A hash of :data:`FILL_CODE` (line endings normalised): a resumed fill
+    must have been started by the same code."""
+    digest = hashlib.sha256()
+    for name in FILL_CODE:
+        digest.update(name.encode())
+        digest.update((root / name).read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()[:16]
+
+
+def fill_progress(path: Path) -> dict[str, Any] | None:
+    """What the fill of the store at *path* has done, or None when there is
+    no store there or it holds no progress (a finished copy, or none)."""
+    if not Path(path).is_file():
+        return None
+    # Not read-only: a fill killed mid-write leaves its WAL, which only a
+    # connection that may write puts back (read-only answers "disk I/O
+    # error"). The store is this bench's own.
+    conn = sqlite3.connect(path)
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scale_fill_progress'"
+                        ).fetchone() is None:
+            return None
+        return {key: json.loads(value) for key, value in conn.execute(
+            "SELECT key, value FROM scale_fill_progress")}
+    finally:
+        conn.close()
+
+
+def _note_progress(primary: sqlite3.Connection, **values: Any) -> None:
+    primary.executemany("INSERT OR REPLACE INTO scale_fill_progress (key, value) VALUES (?, ?)",
+                        [(key, json.dumps(value)) for key, value in values.items()])
+
+
 def build_store(path: Path, embedder: Any, *, factor: int = 1, episodes: int | None = None,
-                fact_every: int = FACT_EVERY, batch: int = 32) -> dict[str, int]:
+                fact_every: int = FACT_EVERY, batch: int = 32,
+                made_with: dict[str, Any] | None = None) -> dict[str, int]:
     """Fill *path* and return the rows the database holds.
 
     *episodes* is the 1x count (default the published one) before *factor*.
     The quick pass runs on every turn. Progress goes to stderr past 500
     episodes, so a test stays quiet.
+
+    A store at *path* that a stopped fill left resumes where it stopped: the
+    turns are drawn again in order (the draws are seeded), an episode already
+    written is not embedded again, and the quick pass runs from the first
+    turn it had not finished. One filled otherwise (*made_with*: the run's
+    episodes, facts and embedder) is refused, never finished as this one.
+    Each turn's quick pass is noted with it, so a stop between the two
+    repeats one turn's pass at most. ``fill_s`` counts every start.
     """
     from kazma_core.memory.belief_extractor import extract_and_apply_beliefs_sync
     from kazma_core.memory.dual_write import episode_row
 
     counts = store_counts(factor, episodes=episodes, fact_every=fact_every)
     n = counts["episodes"]
+    made = {"factor": factor, "episodes": n, "fact_every": fact_every,
+            "embedder": _embedder_name(embedder), "code": fill_code_fingerprint(), **(made_with or {})}
+    progress = fill_progress(path)
+    if progress is None and Path(path).is_file():
+        raise ValueError(f"{path} holds a store with no fill progress (a fill stopped before its first "
+                         "commit, or not a fill): not resumed as this fill; remove it (and its -ops.db) "
+                         "to fill again")
+    was = (progress or {}).get("made_with") or {}
+    if progress is not None and was.get("code") != made["code"]:
+        raise ValueError(f"{path} was filled by other code (fingerprint {was.get('code')}, now {made['code']}: "
+                         f"{', '.join(FILL_CODE)} changed): its rows would mix two versions; remove it "
+                         "(and its -ops.db) to fill again")
+    if progress is not None and was != made:
+        raise ValueError(f"{path} was filled with {progress.get('made_with')}, not {made}: "
+                         "fill this run in another folder")
+    done = int((progress or {}).get("turns_done") or 0)
+    spent = float((progress or {}).get("fill_s") or 0.0)
+    if done:
+        print(f"  resuming the {factor}x fill at turn {done} of {n} ({spent:.0f} s spent before)",
+              file=sys.stderr, flush=True)
+    began = time.perf_counter()
     vocab = _vocabulary()
     nrng = __import__("numpy").random.default_rng(factor * 1_000_003 + n)
     rng = random.Random(f"kazma-scale-speed-{factor}-{n}-{fact_every}")
     primary, ops = _open(path)
     try:
+        primary.execute(_PROGRESS_DDL)
+        _note_progress(primary, made_with=made, turns_done=done, fill_s=spent)
+        primary.commit()
         with _patched(embedder):
             for start in range(0, n, 256):
+                # Drawn even when written: the next chunk's draws follow these.
                 chunk = [_turn(i, n, vocab, nrng, rng, fact_every=fact_every)
                          for i in range(start, min(n, start + 256))]
+                if start + len(chunk) <= done:
+                    continue
                 rows = [episode_row(session_id=t["session"], turn_number=t["turn"], user_text=t["user"],
                                     assistant_text=t["assistant"], tenant_id=TENANT, source="benchmark",
                                     created_at=t["created"]) for t in chunk]
+                ids = [row["id"] for row in rows]
+                written = {r[0] for r in primary.execute(
+                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))})", ids)}  # noqa: S608
+                rows = [row for row in rows if row["id"] not in written]
                 vectors: list[Any] = []
                 texts = [row["embed_text"] for row in rows]
                 for at in range(0, len(texts), batch):
@@ -426,13 +525,19 @@ def build_store(path: Path, embedder: Any, *, factor: int = 1, episodes: int | N
                       row["embedding_model_version"], _blob(vec) if row["embed_text"] else None)
                      for row, vec in zip(rows, vectors, strict=True)],
                 )
+                _note_progress(primary, fill_s=spent + time.perf_counter() - began)
                 primary.commit()
-                for turn in chunk:
-                    if not (turn["user"] or "").strip():
+                for offset, turn in enumerate(chunk):
+                    if start + offset < done:
                         continue
-                    extract_and_apply_beliefs_sync(
-                        primary, ops, turn["user"], turn["assistant"], session_id=turn["session"],
-                        turn=turn["turn"], tenant_id=TENANT, now=turn["created"], private=True)
+                    if (turn["user"] or "").strip():
+                        extract_and_apply_beliefs_sync(
+                            primary, ops, turn["user"], turn["assistant"], session_id=turn["session"],
+                            turn=turn["turn"], tenant_id=TENANT, now=turn["created"], private=True)
+                        ops.commit()
+                    _note_progress(primary, turns_done=start + offset + 1,
+                                   fill_s=spent + time.perf_counter() - began)
+                    primary.commit()
                 if n >= 500 and (start // 256) % 4 == 0:
                     print(f"  wrote {min(n, start + 256)} of {n}", file=sys.stderr, flush=True)
         primary.commit()
@@ -449,10 +554,17 @@ def build_store(path: Path, embedder: Any, *, factor: int = 1, episodes: int | N
             langs["ar" if any("\u0600" <= ch <= "\u06ff" for ch in str(obj)) else "en"] += 1
         held["facts_en"] = langs["en"]
         held["facts_ar"] = langs["ar"]
+        if done:
+            held["resumed_at_turn"] = done
         return held
     finally:
         primary.close()
         ops.close()
+
+
+#: Where ``run`` makes its fills (``--work``): outside the process's own
+#: temporary folder, so a stop does not take the hours of embedding with it.
+WORK_DIR = Path(tempfile.gettempdir()) / "kazma-scale-speed-fills"
 
 
 _PAID_HOST = ("deepseek", "dashscope", "qwen", "openai", "anthropic", "googleapis")
@@ -718,13 +830,49 @@ def _remove_one(path: Path) -> None:
             pass
 
 
+@contextlib.contextmanager
+def _fill_lock(store: Path) -> Any:
+    """Hold *store*'s fill for this process: a second run of the same size in
+    the same ``--work`` folder is refused, never interleaved with this one
+    (the review of 2026-12-06). The operating system lets go when the process
+    ends, a crash included."""
+    lock = store.with_name(store.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    handle = lock.open("a+b")
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                if handle.seek(0, os.SEEK_END) == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(f"another run is filling {store}: wait for it, or give this run "
+                             "another --work folder") from exc
+        yield
+    finally:
+        handle.close()
+
+
 def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fact_every: int,
-            keep: Path | None) -> tuple[dict[str, Any], float, str]:
+            keep: Path | None, work: Path | None = None) -> tuple[dict[str, Any], float, str]:
     """Fill the store at *path* -- or copy the one kept in *keep* -- and return
     what it holds, its fill time and where it came from ("" when filled now).
     A kept store is reused only when it was filled as this run asks (its
     episodes, facts and embedder, kept beside it): another is refused, never
-    timed in its place (the C4 review)."""
+    timed in its place (the C4 review).
+
+    With *work* (``run`` always gives one), the fill is made in
+    ``{factor}x.filling.db`` there, which outlives the process: a run
+    stopped mid-fill resumes it at the next start (:func:`build_store`), and
+    it is removed once copied out. Its fill time counts every start."""
     kept = keep / f"{factor}x.db" if keep is not None else None
     made_with = {"episodes": episodes, "fact_every": fact_every,
                  "embedder": str(getattr(embedder, "model", type(embedder).__name__))}
@@ -735,9 +883,18 @@ def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fac
                              "keep this run's stores in another folder")
         _copy_store(kept, path)
         return dict(made["held"]), float(made["fill_s"]), kept.name
-    started = time.perf_counter()
-    held = build_store(path, embedder, factor=factor, episodes=episodes, fact_every=fact_every)
-    fill_s = time.perf_counter() - started
+    if work is not None:
+        filling = work / f"{factor}x.filling.db"
+        with _fill_lock(filling):
+            held = build_store(filling, embedder, factor=factor, episodes=episodes, fact_every=fact_every,
+                               made_with={"asked": made_with})
+            fill_s = float((fill_progress(filling) or {}).get("fill_s") or 0.0)
+            _copy_store(filling, path)
+            _remove(filling)  # under the lock: a run waiting for it starts afresh
+    else:
+        started = time.perf_counter()
+        held = build_store(path, embedder, factor=factor, episodes=episodes, fact_every=fact_every)
+        fill_s = time.perf_counter() - started
     if kept is not None:
         _copy_store(path, kept)
         kept.with_suffix(".json").write_text(
@@ -751,9 +908,10 @@ def measure(factors: tuple[int, ...], embedder: Any, *, episodes: int | None = N
             questions: tuple[dict[str, str], ...] | list[dict[str, str]] | None = None,
             recall_fn: Callable[[str, sqlite3.Connection], Any] | None = None,
             clock: Callable[[], float] | None = None, profile: bool = False,
-            keep: Path | None = None) -> dict[str, Any]:
+            keep: Path | None = None, work: Path | None = None) -> dict[str, Any]:
     """Build each factor -- or reuse the store kept in *keep* -- and time the
-    question set. The caller decided 100x."""
+    question set. The caller decided 100x. With *work*, a fill is made there
+    and resumes after a stop (:func:`_filled`)."""
     asked = list(questions or QUESTIONS)
     call = recall_fn or _product_recall
     report: dict[str, Any] = {
@@ -781,7 +939,7 @@ def measure(factors: tuple[int, ...], embedder: Any, *, episodes: int | None = N
         path = folder / "memory.db"
         try:
             held, fill_s, reused = _filled(path, counting, factor=factor, episodes=episodes,
-                                           fact_every=fact_every, keep=keep)
+                                           fact_every=fact_every, keep=keep, work=work)
             conn = sqlite3.connect(path)
             conn.row_factory = sqlite3.Row
             try:
@@ -944,6 +1102,9 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--sample", type=int, default=48, help="the fill sample used to gate 100x")
     run_p.add_argument("--keep", type=Path, default=None,
                        help="keep each size's filled store here, and reuse it when it is there")
+    run_p.add_argument("--work", type=Path, default=WORK_DIR,
+                       help="where a fill is made; a run stopped mid-fill resumes it from here "
+                            f"(default {WORK_DIR})")
     args = parser.parse_args(argv)
     lowered = _below_normal()
     _private_data_folder()
@@ -970,7 +1131,8 @@ def main(argv: list[str] | None = None) -> int:
         blocked = hundred_x_block(estimate)
         if blocked:
             raise SystemExit(blocked)
-    report = measure(factors, embedder, profile=True, keep=getattr(args, "keep", None))
+    report = measure(factors, embedder, profile=True, keep=getattr(args, "keep", None),
+                     work=getattr(args, "work", None))
     report["machine"] = _machine(lowered)
     text = json.dumps(_round(report), indent=1, ensure_ascii=False)
     if args.out is not None:

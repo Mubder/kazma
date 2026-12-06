@@ -40,6 +40,50 @@
   long-value-here`, a value on the next line). A plain word after `is` /
   `هي` is still not masked, in either language, because it has the shape
   of an ordinary word (`the password is required`).
+## Small fixes of 6 December (2026-12-06)
+
+- **Model details shows the price a dated Anthropic or Bedrock model is
+  charged at**: `claude-sonnet-4-20250514` was charged $3 / $15 from the
+  client's own table while the page said "Not known". The clients' tables
+  are one copy (`model_prices.VENDOR_TABLES`) and Model details reads it,
+  and a dated id of a catalogued model (`claude-sonnet-4-5-20250929`) takes
+  that model's details.
+- **A test of `scripts/agents_md.py` no longer breaks the tests after it**:
+  its `main()` set the process's streams to strict UTF-8, so a later test
+  whose output held a cp1252 byte errored in pytest's own capture. Every
+  script's stream change keeps a non-strict error handler (a gate reads them).
+- **The row-security check says a documents table is not used on this
+  install** when documents' metadata (or jobs) are on SQLite, instead of
+  "lacks what Kazma makes".
+- **"Uploads are accepted again" says when Kazma noticed**, not "refused
+  for 15 min" counted from the first check after a deploy: uploads had been
+  refused for days before.
+- **Browser tests wait for what leaves**: every immediate "is not shown"
+  read after a change waits for it to be hidden; the rest are marked as
+  never shown, and a gate holds both. The alerts tab's test waits for the
+  page's settings before changing the bot, and the instant-reply test
+  measures what closed the turn instead of a 3-second window.
+- **The swarm soak says a failed ending write as itself**: "7 running at
+  once, limit 6" under load was the slot freed before `completed_at` was
+  written, fixed on 27 November (three soaks under a saturated CPU peak at
+  6 of 6). An ending write that fails outright still frees its slot, and
+  its row reads as running: the soak no longer counts it as one task more,
+  it says the unsaved ending.
+- **The memory scale bench resumes a fill**: `scripts/memory_scale_speed.py
+  run` fills in `--work` (the system's temporary folder by default) and a
+  run stopped by a crash, a reboot or a runner's limit resumes there, the
+  episodes already written not embedded again (a 10x fill was 7.5 hours).
+- **Kazma's writers of the guard's files wait out a reader**: asking the
+  guard to reload, asking it for a test page and telling it what a boot
+  waits for failed at once when the guard was reading that file (Windows
+  refuses the rename). One retrying rename, `atomic_files.replace_shared`,
+  serves every writer of those files; the guard itself did not change.
+- **The review of these fixes**: the web search and parser children left
+  pytest's capture strict too (the gate now reads every package); the soak
+  notes an unsaved ending when the write failed, not at its next check, and
+  ends that row's interval there instead of dropping it; a resumed scale
+  fill must be the same code (a fingerprint) and two runs never fill one
+  store; the row-security "lacks" note has a kind its readers match.
 
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 

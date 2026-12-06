@@ -877,3 +877,81 @@ def test_a_made_table_in_a_database_without_the_rules_touches_nothing_else(monke
     assert rs.apply_made_tables(with_rules, ["public.kazma_chat_sessions"], vector_table="") == [
         "kazma_chat_sessions"]
     assert put == ["kazma_chat_sessions"], "the control: where the rules are, the table joins them"
+
+
+# -- a documents table this install does not use (2026-12-06) -----------------
+
+
+def _tables_made_by(*files: str) -> set[str]:
+    made: set[str] = set()
+    for name in files:
+        text = (ROOT / "kazma-core" / "kazma_core" / "documents" / name).read_text(encoding="utf-8")
+        made |= set(re.findall(r"CREATE TABLE IF NOT EXISTS (document\w*)", text))
+    return made
+
+
+def test_a_documents_table_on_sqlite_is_said_to_be_unused_not_lacking(monkeypatch):
+    """The live note: "document_audit_events: lacks what Kazma makes", of a
+    Postgres table the install never reads (documents' metadata is on
+    SQLite). It now says the table is not used on this install."""
+    notes = ["trigger kazma_document_audit_no_delete: Kazma makes it, this database has none yet"]
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
+    said = row_security._lacks_finding("document_audit_events", notes)
+    assert said.problem.startswith("not used on this install (documents' metadata is on SQLite)")
+    assert not said.blocking and notes[0] in said.problem
+    # One kind whatever the words: a reader that must see every table that
+    # lacks something asks the kind (the review of 2026-12-06, M4).
+    assert said.kind == row_security.FINDING_LACKS
+    # The controls: on Postgres the table is used and lacks; a table no
+    # setting moves to SQLite always lacks.
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "postgres")
+    on_postgres = row_security._lacks_finding("document_audit_events", notes)
+    assert on_postgres.problem.startswith("lacks what Kazma makes") and on_postgres.kind == row_security.FINDING_LACKS
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
+    assert row_security._lacks_finding("kazma_episodes", notes).problem.startswith("lacks what Kazma makes")
+
+
+def test_the_jobs_tables_follow_the_jobs_backend(monkeypatch):
+    monkeypatch.setenv("KAZMA_DOCUMENTS_JOBS_BACKEND", "sqlite")
+    assert row_security._unused_here("document_jobs") == "documents' jobs are on SQLite"
+    assert row_security._unused_here("document_intake_mutex") == "documents' jobs are on SQLite"
+
+
+def test_every_documents_table_names_the_store_that_decides_its_use():
+    """The class: every documents table a Postgres maker sends is in
+    ``DOCUMENT_TABLE_BACKENDS`` under its store (metadata: the repository;
+    jobs: the job queue and the intake), read from the makers' source."""
+    metadata = _tables_made_by("repository_pg.py")
+    jobs = _tables_made_by("jobs_pg.py", "admission.py")
+    assert metadata and jobs and not metadata & jobs
+    declared = row_security.DOCUMENT_TABLE_BACKENDS
+    assert {t for t, s in declared.items() if s == "metadata"} == metadata
+    assert {t for t, s in declared.items() if s == "jobs"} == jobs
+    with_rules = {t for t in row_security.RULES if t.startswith("document")}
+    assert with_rules == set(declared)
+
+
+def test_negative_control_a_documents_table_left_out_is_found():
+    """The comparison above, run on a list missing one table and on one
+    naming it under the wrong store: each is found."""
+    metadata = _tables_made_by("repository_pg.py")
+    short = {t: s for t, s in row_security.DOCUMENT_TABLE_BACKENDS.items() if t != "document_audit_events"}
+    assert {t for t, s in short.items() if s == "metadata"} != metadata
+    wrong = {**row_security.DOCUMENT_TABLE_BACKENDS, "document_audit_events": "jobs"}
+    assert {t for t, s in wrong.items() if s == "metadata"} != metadata
+
+
+def test_no_test_reads_a_lacking_table_by_its_words():
+    """A note's words follow the install ("not used on this install" where
+    documents are on SQLite); a test that matched "lacks what Kazma makes"
+    stopped seeing a documents table that lacked a trigger. Every reader asks
+    ``Finding.kind``. Read from the git-listed tests, with the old line as
+    the control."""
+    listed = subprocess.run(["git", "ls-files", "tests/*.py"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout.split()
+    pattern = re.compile(r"\.problem\.startswith\(\s*[\"']lacks what Kazma makes")
+    bad = [name for name in listed if name != "tests/test_row_security_rules.py"
+           and pattern.search((ROOT / name).read_text(encoding="utf-8", errors="replace"))]
+    assert not bad, bad
+    old = 'assert not [f for f in found if f.problem.startswith("lacks what Kazma makes")], found'
+    assert pattern.search(old)

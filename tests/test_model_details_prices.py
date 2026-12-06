@@ -465,3 +465,71 @@ def test_a_fold_past_the_cap_keeps_every_price_and_says_so(store, caplog):
         assert store.fold_retired_model_prices() == ["extra"]
     assert len(store.get(OVERRIDES_KEY)) == MAX_OWNER_PRICES + 1
     assert any("more than the" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+
+# ── a dated id the client prices from its own table (2026-12-06) ────────
+
+
+def test_a_dated_anthropic_id_shows_the_price_the_client_charges(store):
+    """The bug: Anthropic's client charged ``claude-sonnet-4-20250514`` from
+    its own table ($3 / $15) while Model details found no exact catalog id
+    and said "Not known". Both now read one table."""
+    from kazma_core.anthropic_llm import AnthropicProvider
+    from kazma_core.llm_provider import LLMConfig
+    from kazma_core.model_details import details_for
+
+    model = "claude-sonnet-4-20250514"
+    known = details_for("anthropic", model, preset="anthropic", store=store)
+    shown = price_for("anthropic", "https://api.anthropic.com/v1", model, store=store, details=known)
+    assert shown == Price(3.0, 15.0, "catalog", None)
+    client = AnthropicProvider(LLMConfig(api_key="k", model=model))
+    charged = client._anthropic_cost(model, {"input_tokens": M, "output_tokens": M})
+    assert charged == (pytest.approx(shown.input_per_1m + shown.output_per_1m), True)
+    # A dated id of a catalogued model (vision, tools and price), and the
+    # control: a newer version is never priced as the older one.
+    dated = details_for("anthropic", "claude-sonnet-4-5-20250929", preset="anthropic", store=store)
+    assert (dated.input_per_1m, dated.vision) == (3.0, True)
+    assert details_for("anthropic", "claude-opus-4-5", preset="anthropic", store=store).input_per_1m is None
+
+
+def test_a_bedrock_id_shows_the_price_the_client_charges(store):
+    from kazma_core.model_details import details_for
+
+    model = "us.anthropic.claude-3-5-sonnet-20240620-v1:0"
+    known = details_for("bedrock", model, preset="bedrock", store=store)
+    assert price_for("bedrock", "", model, store=store, details=known) == Price(3.0, 15.0, "catalog", None)
+    # The control: a row speaking OpenAI's format (a router) is priced by its
+    # own list, never by Anthropic's table.
+    assert details_for("openrouter", "claude-3-5-sonnet-20240620", preset="openrouter",
+                       store=store).input_per_1m is None
+
+
+def test_every_client_table_price_reaches_model_details(store, monkeypatch):
+    """The class: every entry of every client's own table, plain and dated,
+    is the price Model details shows for a row of that wire format -- read
+    from the clients' tables themselves, so a table added later is covered."""
+    from kazma_core import anthropic_llm, bedrock_llm, model_details
+    from kazma_core.model_prices import VENDOR_TABLES, table_price
+    from kazma_core.providers import capabilities
+
+    clients = {"anthropic": anthropic_llm._MODEL_COSTS, "bedrock": bedrock_llm._MODEL_COSTS}
+    assert set(clients) == set(VENDOR_TABLES)
+    checked = 0
+    for style, table in clients.items():
+        assert table is VENDOR_TABLES[style], f"{style}'s client keeps a second copy of its prices"
+        assert capabilities(style)["api_style"] == style
+        for name, price in table.items():
+            for model in (name, f"{name}-20250101"):
+                known = model_details.details_for(style, model, preset=style, store=store)
+                shown = price_for(style, "https://cloud.example/v1", model, store=store, details=known)
+                assert shown is not None and (shown.input_per_1m, shown.output_per_1m) == price == table_price(
+                    table, model), (style, model)
+                checked += 1
+    assert checked >= 2 * sum(len(t) for t in VENDOR_TABLES.values())
+    # Negative control: the catalog lookup as it was (exact ids only) shows
+    # "Not known" for a dated id the client prices.
+    monkeypatch.setattr(model_details, "_catalog", lambda preset, model: dict(
+        (model_details.CATALOG.get(preset) or {}).get(model) or {}))
+    old = model_details.details_for("anthropic", "claude-sonnet-4-20250514", preset="anthropic", store=store)
+    assert price_for("anthropic", "https://cloud.example/v1", "claude-sonnet-4-20250514",
+                     store=store, details=old) is None

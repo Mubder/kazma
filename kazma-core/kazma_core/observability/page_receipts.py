@@ -95,15 +95,13 @@ def _write_atomic(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 19:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    from kazma_core.atomic_files import replace_shared
+
+    try:
+        replace_shared(tmp, path)  # waits out the guard reading it (§39)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class _Book:

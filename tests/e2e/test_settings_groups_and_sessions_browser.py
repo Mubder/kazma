@@ -104,7 +104,7 @@ def test_every_tab_is_in_its_group_and_opens(lang):
 
             nav = pg.locator("nav.settings-nav")
             assert nav.is_visible()
-            assert not pg.locator("#settings-nav-select").is_visible(), "the phone's picker on a wide page"
+            assert not pg.locator("#settings-nav-select").is_visible(), "the phone's picker on a wide page"  # never shown
             for section, label_key, tabs in GROUPS:
                 if section in ("account", "space"):
                     holder = nav.locator(f".settings-area[data-area='{section}']")
@@ -223,7 +223,7 @@ def test_a_phone_shows_one_picker_with_the_same_groups(lang):
             _open_by_sidebar(pg, h.base)
             picker = pg.locator("#settings-nav-select")
             assert picker.is_visible()
-            assert not pg.locator("nav.settings-nav").is_visible()
+            assert not pg.locator("nav.settings-nav").is_visible()  # never shown
             assert picker.get_attribute("aria-label") == _t("settings.nav_picker", lang)
             groups = picker.locator("optgroup").evaluate_all(
                 "(gs) => gs.map((g) => [g.label, Array.from(g.querySelectorAll('option')).map((o) => o.value)])")
@@ -389,6 +389,6 @@ def test_no_sessions_keeps_its_empty_state(lang):
             empty.wait_for(state="visible", timeout=20000)
             assert empty.inner_text().strip() == _t("settings.no_active_sessions", lang)
             assert pg.locator("#account-sessions .session-row").count() == 0
-            assert not pg.locator("#account-sessions-more").is_visible()
+            assert not pg.locator("#account-sessions-more").is_visible()  # never shown
         finally:
             browser.close()
