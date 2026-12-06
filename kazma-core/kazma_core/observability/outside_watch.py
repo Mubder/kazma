@@ -202,7 +202,9 @@ def _write_pairing(data: dict[str, Any]) -> Path:
                                "not_restricted")
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump(data, fh)
-        os.replace(tmp, path)
+        from kazma_core.atomic_files import replace_shared
+
+        replace_shared(tmp, path)  # a reader may hold it this instant (§39)
     finally:
         tmp.unlink(missing_ok=True)
     if not _restrict_to_owner(path):

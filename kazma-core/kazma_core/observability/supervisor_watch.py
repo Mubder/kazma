@@ -131,7 +131,14 @@ def request_guard_reload(reason: str) -> bool:
     tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"ts": time.time(), "pid": os.getpid(), "reason": reason}),
                    encoding="utf-8")
-    os.replace(tmp, target)
+    from kazma_core.atomic_files import replace_shared
+
+    try:
+        # The guard may be reading the last request this instant (§39).
+        replace_shared(tmp, target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     logger.info("[supervisor] asked guard pid %s to reload (%s)", status["guard_pid"], reason)
     return True
 

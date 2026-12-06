@@ -121,7 +121,9 @@ def request_test_page(now: float | None = None) -> dict[str, Any]:
     tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps({"id": req_id, "ts": now, "pid": os.getpid()}), encoding="utf-8")
-        os.replace(tmp, target)
+        from kazma_core.atomic_files import replace_shared
+
+        replace_shared(tmp, target)  # the guard may be reading it this instant (§39)
     except OSError:
         try:
             tmp.unlink()

@@ -33,6 +33,11 @@
   run` fills in `--work` (the system's temporary folder by default) and a
   run stopped by a crash, a reboot or a runner's limit resumes there, the
   episodes already written not embedded again (a 10x fill was 7.5 hours).
+- **Kazma's writers of the guard's files wait out a reader**: asking the
+  guard to reload, asking it for a test page and telling it what a boot
+  waits for failed at once when the guard was reading that file (Windows
+  refuses the rename). One retrying rename, `atomic_files.replace_shared`,
+  serves every writer of those files; the guard itself did not change.
 
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 

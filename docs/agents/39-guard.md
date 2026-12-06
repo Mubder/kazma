@@ -60,8 +60,16 @@ code) and Kazma ran with nobody supervising it.
   guard, the packages and the scripts that names one of those files, through
   a constant, an import or its class's attribute, and opens or reads a file
   bare; every JSON read in the guard; the guard with a bare reader and
-  planted readers as controls). Kazma's own writers of these files do not
-  retry their rename yet (REMAINING).
+  planted readers as controls). **And Kazma's writers wait out a reader**
+  (2026-12-06): the rename fails at once while a reader holds the target, so
+  `request_guard_reload` raised, `request_test_page` answered `not_written`
+  and `write_boot_status` False. Every rename in a module that names a guard
+  file goes through `atomic_files.replace_shared` (20 tries, 50 ms apart, as
+  the guard's `_write_json_atomic`; `atomic_write_bytes` renames through it
+  too), which replaced three copies of that loop. Same gate file: every
+  rename there (`os.replace`, `os.rename`, `Path.replace`/`rename`), with
+  bare renames as controls. The guard keeps its own writer (standard
+  library only) and did not change.
 - **Never silent.** The whole body of the supervision loop sits in a try
   whose handler logs `guard.internal_error` with the traceback, pages once
   per kind, and keeps supervising the SAME child (a second server next to it
