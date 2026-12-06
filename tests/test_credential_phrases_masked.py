@@ -61,15 +61,6 @@ _SHAPED = (
     r"|\d{4,}+(?!\d))"
 )
 _PIN_LABELS = ("الرقم السري", "رمز المرور")
-#: A member's value: a JSON string read past an escaped quote, a JSON string
-#: inside a JSON string (``\"...\"``), a Python repr's single-quoted string,
-#: then the first closing quote (what every form matched before 2026-12-06).
-_MEMBER_VALUE = (
-    r'(?:"(?:[^"\\]++|\\.)*+"'
-    r'|\\"(?:[^"\\]++|\\[^"\\]|\\\\(?:\\.|[^"\\]))*+\\"'
-    r"|'(?:[^'\\]++|\\.)*+'"
-    r'''|"[^"]*+"|\\"[^"]*+"|'[^']*+')'''
-)
 SECRET = "envplain-EE11"
 ARABIC_SECRET = "arpw-AR99"
 
@@ -117,6 +108,9 @@ CONTROLS = [
     "pin 2 items to the board",
     "pinned: true, spin: 1234",
     "pin #1234 on the issue",
+    "pin code is required",
+    "PIN code is 12",
+    "spinning: fast",
     "SSE chat: turn-model pin=gpt-4o-2024-08-06 (not process-wide)",
     '{"model": "ab\\"cd", "tokens": 42}',
     "{'note': 'it\\'s fine', 'model': 'm'}",
@@ -194,6 +188,14 @@ _DIGIT_AND_HYPHEN = [
     "Pin 4821",
     "pin=4821",
     "pin = 4821",
+    # The review of fb805d1cf (2026-12-06), open on main too.
+    "my pin is 4821",
+    "PIN is 4821",
+    "pin code: 4821",
+    "PIN code 4821",
+    "pin_code=4821",
+    "pin-code: 4821",
+    "db_pin: 4821",
     "PIN: Sunr1se",
     "PIN=Sunr1se",
     "secret=Sunr1se",
@@ -381,6 +383,15 @@ def test_control_the_old_userinfo_pattern_grew_and_the_new_one_does_not():
         (_PROSE_SECRETS, lambda n: "'password':'" * (n // 12)),
         (_PROSE_SECRETS, lambda n: "pin: " * (n // 5)),
         (_PROSE_SECRETS, lambda n: "pin=" + "1" * n),
+        # The next-key guard and the member's stop (review of fb805d1cf).
+        (_PROSE_SECRETS, lambda n: "password: " + "password" * (n // 8)),
+        (_PROSE_SECRETS, lambda n: "secret: " + "db_" * (n // 3) + ":"),
+        (_PROSE_SECRETS, lambda n: '"password": "' + "secret" * (n // 6)),
+        (_PROSE_SECRETS, lambda n: "pin code " * (n // 9)),
+        (_PROSE_SECRETS, lambda n: "secret:\n" * (n // 8)),
+        (_REDACT_SECRETS, lambda n: "token: " + "token" * (n // 5)),
+        (_REDACT_SECRETS, lambda n: "a://" + ":" * n),
+        (_ARABIC_SECRET, lambda n: "رمز المرور: " + "كلمة" * (n // 4)),
         (_ARABIC_SECRET, lambda n: "ا" * n),
         (_ARABIC_JSON_SECRET, lambda n: '"' + "ا" * n),
         (_ARABIC_JSON_SECRET, lambda n: '"كلمة المرور": "' + "\\" * n),
@@ -414,35 +425,61 @@ def _over_broad(pattern: str) -> bool:
     return r"\S*[0-9_-]\S*" in pattern or "[a-z0-9+.-]*://" in pattern
 
 
-def test_the_arabic_literal_is_every_label():
-    """The sweep sees a literal. It has to be the labels, not a narrower copy."""
-    labels = "|".join(_marked(label) for label in _ARABIC_CREDENTIAL_LABELS)
-    copula = "|".join(_marked(word) for word in ("هي", "هو"))
-    pin = "|".join(_marked(label) for label in _PIN_LABELS)
-    other = "|".join(
-        _marked(label) for label in _ARABIC_CREDENTIAL_LABELS if label not in _PIN_LABELS
+def _member_value(stop: str) -> str:
+    """A member's value, each escape-aware form stopping before *stop*."""
+    return (
+        r'(?:"(?:(?!' + stop + r')(?:[^"\\]|\\.))*+"'
+        + r'|\\"(?:(?!' + stop + r')(?:[^"\\]|\\[^"\\]|\\\\(?:\\.|[^"\\])))*+\\"'
+        + r"|'(?:(?!" + stop + r")(?:[^'\\]|\\.))*+'"
+        + r'''|"[^"]*+"|\\"[^"]*+"|'[^']*+')'''
     )
+
+
+def test_the_arabic_literal_is_every_label():
+    """The patterns are built from constants the sweep reads. Each has to be
+    every label of both languages, not a narrower copy: the Arabic label
+    groups, the next-key guard every value carries, and the label-and-
+    separator stop of a member's value."""
+    from kazma_core import errors
+
+    labels = "(?:" + "|".join(_marked(label) for label in _ARABIC_CREDENTIAL_LABELS) + ")"
+    copula = "(?:" + "|".join(_marked(word) for word in ("هي", "هو")) + ")"
+    pin = "(?:" + "|".join(_marked(label) for label in _PIN_LABELS) + ")"
+    other = "(?:" + "|".join(
+        _marked(label) for label in _ARABIC_CREDENTIAL_LABELS if label not in _PIN_LABELS
+    ) + ")"
+    assert (errors._AR_LABELS, errors._AR_COPULA, errors._AR_PIN_LABELS, errors._AR_OTHER_LABELS) == (
+        labels, copula, pin, other)
+    english = "password|passwd|secret|token(?!s)|api[_-]?key|private[_-]?key|authorization"
+    keys = "(?:(?i:" + english + ")|" + errors._PIN_ANY + "|" + labels + ")"
+    guard = r"(?!(?>[^\s=:\uFF1A]*?" + keys + r")[^\s=:\uFF1A]*+" + _H + r"*+[=:\uFF1A](?!\S))"
+    assert errors._NOT_A_KEY == guard
+    stop = ("(?:(?i:password|passwd|secret|api[_-]?key)|" + errors._PIN_ANY + "|" + labels + ")"
+            + _H + r"*+[=:\uFF1A]")
+    assert errors._MEMBER_VALUE == _member_value(stop)
     # A value that is already stars (the URL masker's ``password=****``) is not
     # a phrase: swallowing it would drop the key the query masker kept.
     not_stars = r"(?!\*++(?!\S))"
     any_value = (
-        rf"(?:{_H}*+[=:\uFF1A]\s*+{not_stars}\S++"
-        rf"|{_H}++(?:{copula}){_H}++\S++"
-        rf"|{_H}++\S++)"
+        rf"(?:{_H}*+[=:\uFF1A]\s*+{not_stars}{guard}\S++"
+        rf"|{_H}++{copula}{_H}++{guard}\S++"
+        rf"|{_H}++{guard}\S++)"
     )
     shaped_value = (
-        rf"(?:{_H}*+[=:\uFF1A]\s*+{not_stars}\S++"
-        rf"|{_H}++(?:{copula}){_H}++{_SHAPED}"
-        rf"|{_H}++{_SHAPED})"
+        rf"(?:{_H}*+[=:\uFF1A]\s*+{not_stars}{guard}\S++"
+        rf"|{_H}++{copula}{_H}++{guard}{_SHAPED}"
+        rf"|{_H}++{guard}{_SHAPED})"
     )
-    assert _ARABIC_SECRET.pattern == f"(?:(?:{pin}){any_value}|(?:{other}){shaped_value})"
+    assert _ARABIC_SECRET.pattern == f"(?:{pin}{any_value}|{other}{shaped_value})"
     assert _ARABIC_JSON_SECRET.pattern == (
-        """(?:"|')""" + "(?:" + labels + ")" + r"""(?:\\?"|')\s*+[:\uFF1A]\s*+""" + _MEMBER_VALUE
+        """(?:"|')""" + labels + r"""(?:\\?"|')\s*+[:\uFF1A]\s*+""" + errors._MEMBER_VALUE
     )
     assert _PROSE_SECRETS.pattern.count(_SHAPED) == 2
     # The English member, quoted the JSON way and the Python way, reads the
-    # same value as the Arabic one.
-    assert _PROSE_SECRETS.pattern.count(_MEMBER_VALUE) == 2
+    # same value as the Arabic one; every English value carries the guard.
+    assert _PROSE_SECRETS.pattern.count(errors._MEMBER_VALUE) == 2
+    assert _PROSE_SECRETS.pattern.count(guard) == 6
+    assert _REDACT_SECRETS.pattern.count(guard) == 1
     for pattern in (_PROSE_SECRETS, _ARABIC_SECRET, _ARABIC_JSON_SECRET):
         assert "[ \\t]" not in pattern.pattern
 
@@ -529,6 +566,94 @@ def test_control_the_old_member_value_stopped_at_the_escaped_quote():
     assert SECRET in old.sub("****", "{'password': '" + SECRET + "'}")
 
 
+#: (text, the part that must go). A separator's value took the next key with
+#: its own separator, so the key was masked and its value shown (the review
+#: of fb805d1cf, 2026-12-06; main did the same after ``PIN:`` and
+#: ``secret:``). The guard refuses such a key; its own phrase masks it.
+_NEXT_KEY = [
+    ("db:\n  pin:\n  password: Hunt3r-Zq9\n", "Hunt3r-Zq9"),
+    ("pin: password: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ("pin:\n\npassword: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ("PIN:\npassword: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ("secret:\npassword: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ("secret:\n  db_password: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ('secret: {"token": "Hunt3r-Zq9"}', "Hunt3r-Zq9"),
+    ("token: password: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    ("password api_key: Hunt3r-Zq9", "Hunt3r-Zq9"),
+    (f"كلمة المرور:\nكلمة السر: {ARABIC_SECRET}", ARABIC_SECRET),
+    (f"الرقم السري:\n  كلمة المرور: {ARABIC_SECRET}", ARABIC_SECRET),
+    (f"رمز المرور password: {SECRET}", SECRET),
+    (f"كلمة المرور:\npassword: {SECRET}", SECRET),
+    (f"password:\nكلمة المرور: {ARABIC_SECRET}", ARABIC_SECRET),
+]
+
+
+@pytest.mark.parametrize(("text", "secret"), _NEXT_KEY)
+def test_a_value_is_never_the_next_key(text, secret):
+    for name, out in _readers(text).items():
+        assert secret not in out, f"{name}: {out!r}"
+
+
+def test_a_key_with_its_value_in_the_same_word_is_still_taken_whole():
+    """The guard refuses a key only when its value comes after a blank: the
+    word ``password:Hunt3r`` is the value, and so is ``password123``."""
+    for text, secret in (
+        ("password:Hunt3r-Zq9", "Hunt3r-Zq9"),
+        ("password: password123", "password123"),
+        ("secret: token:Hunt3r-Zq9", "Hunt3r-Zq9"),
+        ("PIN: pin:4821x", "4821x"),
+        ("كلمة السر: password:arpw", "arpw"),
+    ):
+        for name, out in _readers(text).items():
+            assert secret not in out, f"{name}: {out!r}"
+
+
+def test_control_a_value_that_takes_the_next_key_shows_its_value():
+    """The value rule before the guard (main's, and fb805d1cf's)."""
+    old = re.compile(r"(?i)(?:password|secret|pin)[^\S\r\n]*+[=:]\s*+(?!\*++(?!\S))\S++")
+    for text, secret in _NEXT_KEY[:6]:
+        assert secret in old.sub("****", text), text
+
+
+def test_a_value_read_past_an_escaped_quote_stops_at_the_next_phrase():
+    """``"a\\" secret: abc"`` was one value, so ``Tail9876`` after its closing
+    quote was shown; the read stops before a label and its separator, and
+    the first closing quote ends the value as on main."""
+    text = '"password": "a\\" secret: abc"Tail9876'
+    for name, out in _readers(text).items():
+        assert "Tail9876" not in out and "abc" not in out, f"{name}: {out!r}"
+    assert SECRET not in mask_urls_in_text('{"password": "ab\\"' + SECRET + '"}')
+    unstopped = re.compile(r'"password"\s*+:\s*+"(?:[^"\\]++|\\.)*+"')
+    assert unstopped.match(text).group(0).endswith('abc"')
+
+
+#: URL passwords: what ``mask_urls_in_text`` hides, every redactor hides. An
+#: empty user (``redis://:pw@``) passed ``redact_secrets``, ``_REDACT`` and
+#: the problem report: their rule wanted a user (review of fb805d1cf).
+_URLS = [
+    "redis://:hunter2x@cache:6379/0",
+    "postgres://u:hunter2x@db/x",
+    "amqp://guest:hunter2x@rabbit:5672//",
+    "mongodb+srv://app:hunter2x@cluster.example.net/db",
+    "see https://user:hunter2x@example.com/p for details",
+]
+
+
+@pytest.mark.parametrize("url", _URLS)
+def test_a_url_password_the_log_hides_every_redactor_hides(url):
+    from kazma_core.support.problem_report import redacted
+
+    assert "hunter2x" not in mask_urls_in_text(url)
+    for name, out in _readers(url).items():
+        assert "hunter2x" not in out, f"{name}: {out!r}"
+    assert "hunter2x" not in redacted(url)
+
+
+def test_control_the_old_userinfo_rule_wanted_a_user():
+    old = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{0,31}+://[^/\s:@'\"]++:[^@\s/'\"]++@")
+    assert old.search(_URLS[0]) is None and old.search(_URLS[1])
+
+
 #: Each form every masker in the census must hide (both languages).
 _CENSUS_FORMS = [
     (f"password: {SECRET}", SECRET),
@@ -547,6 +672,12 @@ _CENSUS_FORMS = [
     ('{"password": "' + SECRET + '"}', SECRET),
     ('{"كلمة المرور": "' + ARABIC_SECRET + '"}', ARABIC_SECRET),
     *_MEMBERS,
+    *_NEXT_KEY,
+    ("my pin is 482193", "482193"),
+    ("pin code: 482193", "482193"),
+    ("pin_code=482193", "482193"),
+    ("redis://:hunter2x@cache:6379/0", "hunter2x"),
+    ('"password": "a\\" secret: abc"Tail9876', "Tail9876"),
 ]
 
 

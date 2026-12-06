@@ -208,11 +208,16 @@ not the phrase. The value on the line after a colon or an equals sign is
 masked.
 
 The English PIN label in capitals masks the next word after a separator,
-and it masks a next word of four or more digits. In any case, "pin" masks
-the next word after a colon, and a next word of four or more digits. A
-shorter number after "PIN is" stays. A plain word after PIN stays. "Pin
-this chat to the sidebar" stays, and so does a line about pinning a
-workspace, a working memory or a turn's model.
+and it masks a next word of four or more digits, also after "is". In any
+case, "pin" masks the next word after a colon, and a next word of four or
+more digits; "pin code" is the same label. A shorter number after "PIN
+is" stays. A plain word after PIN stays. "Pin this chat to the sidebar"
+stays, and so does a line about pinning a workspace, a working memory or
+a turn's model.
+
+A value is never the next key with its own separator. In a settings file
+where one key has no value of its own and the next line holds a password,
+the password is masked, not the next key's name.
 
 The Arabic labels الرقم السري and رمز المرور mask the next word, whatever
 that word is.

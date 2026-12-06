@@ -114,7 +114,8 @@ with a test that fails on the old code and a gate for its class:
   (`tests/test_built_patterns_linear.py`: the old answers on random input,
   the old growth as the control). A pattern built by a call (a join,
   `re.escape`) is still not read. The credential patterns in `errors.py`
-  are literals and are not declared.
+  are built from its own string constants (read this way) and are not
+  declared.
 - **Log lines cannot be forged** (113 issues, one class). Every record passes
   `_LogQueueHandler.prepare`, which now makes it one line: CR, LF, the other
   control characters, DEL, U+0085 and U+2028/2029 are written as visible

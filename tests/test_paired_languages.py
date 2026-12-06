@@ -1210,6 +1210,9 @@ PAIRS: list[Pair] = [
          _credential_masked, True),
     Pair("credential_label_lowercase_pin", (M + "errors.py",),
          "pin: envplain-EE11", "الرقم السري: arpw-AR99", _credential_masked, True),
+    Pair("credential_value_is_not_the_next_key", (M + "errors.py",),
+         "secret:\n  password: envplain-EE11", "الرقم السري:\n  كلمة المرور: arpw-AR99",
+         _credential_masked, True),
     Pair("credential_pin_in_a_sentence", (M + "errors.py",),
          "pin the issue to the board", "ثبّت المسألة على اللوحة", _plain_sentence_unchanged, True),
     # The memory poisoning fix (memory/outside_source.py): a value only the
