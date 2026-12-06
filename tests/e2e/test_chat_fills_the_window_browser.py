@@ -23,6 +23,15 @@ dock on a phone), the session list reaches it too, and no shell box is
 scrolled. Cases: a short window at display scale 1.5 (English) and 1.25
 (Arabic, RTL), an ordinary desktop window, and a phone. The negative control
 puts the old layout back and must be caught.
+
+The owner then saw it "mostly when an approval card appears for the 2nd or
+3rd time in a chat": each live card brings the "Approval waiting for you"
+bar above the page body, which takes the chat's room, and the card's reveal
+(scrollIntoView) scrolled the clipped container. A turn that asks three
+times is run with the bar shown each time, and on a laptop window with a
+second notice stacked under it; on main the short Arabic window's
+.chat-container was scrolled 121 px (the session list ended at 299, the
+foot at 420).
 """
 
 from __future__ import annotations
@@ -36,7 +45,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 pytest.importorskip("uvicorn")
 
-from tests.e2e._unified_turn_harness import Harness, Script, unified_turn_server  # noqa: E402
+from tests.e2e._unified_turn_harness import Harness, Script, Step, unified_turn_server  # noqa: E402
 from tests.e2e.test_approval_card_reaches_the_asker import (  # noqa: E402
     TEAM,
     _open_chat_by_sidebar,
@@ -64,8 +73,11 @@ SAMPLER = r"""() => {
       if (el && (el.scrollTop || el.scrollLeft)) scrolled.push(`${sel} ${el.scrollTop}/${el.scrollLeft}`);
     }
     if (document.scrollingElement && document.scrollingElement.scrollTop) scrolled.push('viewport ' + document.scrollingElement.scrollTop);
+    const main = document.querySelector('.main-content');
+    const bars = main ? [...main.children].filter((el) => !el.classList.contains('page-header')
+      && !el.classList.contains('page-body') && el.getBoundingClientRect().height > 0).length : 0;
     window.__fill.push({
-      t: Math.round(performance.now()), foot: Math.round(foot * 10) / 10,
+      t: Math.round(performance.now()), foot: Math.round(foot * 10) / 10, bars,
       composer: inp ? Math.round(inp.getBoundingClientRect().bottom * 10) / 10 : null,
       sessions: side && getComputedStyle(side).position !== 'fixed'
         ? Math.round(side.getBoundingClientRect().bottom * 10) / 10 : null,
@@ -124,7 +136,7 @@ def _problems(samples: list[dict], label: str) -> list[str]:
     return out
 
 
-def run_case(browser, base: str, case: Case, *, old_layout: bool = False) -> list[str]:
+def _context(browser, base: str, case: Case, old_layout: bool):
     ctx = browser.new_context(viewport={"width": case.width, "height": case.height},
                               device_scale_factor=case.scale, is_mobile=case.phone, has_touch=case.phone)
     ctx.add_cookies([{"name": "kazma-lang", "value": case.lang, "url": base}])
@@ -132,15 +144,38 @@ def run_case(browser, base: str, case: Case, *, old_layout: bool = False) -> lis
         ctx.add_init_script("document.addEventListener('DOMContentLoaded', () => {"
                             " const s = document.createElement('style');"
                             f" s.textContent = {json.dumps(OLD_LAYOUT)}; document.head.appendChild(s); }});")
+    return ctx
+
+
+def _open(ctx, base: str):
+    pg = ctx.new_page()
+    pg.goto(f"{base}/chat?space={TEAM}", wait_until="domcontentloaded")
+    _open_chat_by_sidebar(pg, base)
+    # The header holds its longest content: the space chooser, the kind, the people count.
+    pg.wait_for_function("() => !!document.querySelector('#space-people')"
+                         " && getComputedStyle(document.querySelector('#space-people')).display !== 'none'",
+                         timeout=20000)
+    pg.evaluate(SAMPLER)
+    return pg
+
+
+def _draft_and_tab(pg) -> None:
+    """A draft of seven lines, then Tab from it into the composer's last row."""
+    pg.locator("#chat-input").click()
+    pg.keyboard.type("A second question,")
+    for line in ("with a second line,", "a third,", "a fourth,", "a fifth,", "a sixth,", "and a seventh."):
+        pg.keyboard.press("Shift+Enter")
+        pg.keyboard.type(line)
+    for _ in range(8):
+        pg.keyboard.press("Tab")
+        pg.wait_for_timeout(100)
+    pg.wait_for_timeout(400)
+
+
+def run_case(browser, base: str, case: Case, *, old_layout: bool = False) -> list[str]:
+    ctx = _context(browser, base, case, old_layout)
     try:
-        pg = ctx.new_page()
-        pg.goto(f"{base}/chat?space={TEAM}", wait_until="domcontentloaded")
-        _open_chat_by_sidebar(pg, base)
-        # The header holds its longest content: the space chooser, the kind, the people count.
-        pg.wait_for_function("() => !!document.querySelector('#space-people')"
-                             " && getComputedStyle(document.querySelector('#space-people')).display !== 'none'",
-                             timeout=20000)
-        pg.evaluate(SAMPLER)
+        pg = _open(ctx, base)
         box = pg.locator("#chat-input")
         box.fill(f"Tell me a long story ({case.name}).")
         box.press("Enter")
@@ -148,17 +183,53 @@ def run_case(browser, base: str, case: Case, *, old_layout: bool = False) -> lis
         pg.wait_for_function("(t) => (document.querySelector('#chat-messages').innerText || '').includes(t)",
                              arg="Paragraph 23", timeout=60000)
         pg.wait_for_timeout(1500)
-        # After it: a draft of a few lines, then Tab from it into the composer's last row.
-        box.click()
-        pg.keyboard.type("A second question,")
-        for line in ("with a second line,", "a third,", "a fourth,", "a fifth,", "a sixth,", "and a seventh."):
-            pg.keyboard.press("Shift+Enter")
-            pg.keyboard.type(line)
-        for _ in range(8):
-            pg.keyboard.press("Tab")
-            pg.wait_for_timeout(100)
-        pg.wait_for_timeout(400)
+        _draft_and_tab(pg)
         return _problems(pg.evaluate(STOP), case.name)
+    finally:
+        ctx.close()
+
+
+#: Three approvals in one turn (the owner: the gap came "mostly when an
+#: approval card appears for the 2nd or 3rd time in a chat").
+CARDS = 3
+APPROVALS = Script(steps=[Step(tool="file_write", args={"path": f"fill-{i}.txt", "content": "hi"},
+                               narration=f"Writing note {i}.") for i in range(1, CARDS + 1)],
+                   final=ANSWER)
+
+_LIVE_CARD = "() => !!document.querySelector('.hitl-approval-card button.hitl-approve:not([disabled])')"
+
+
+def run_approval_case(browser, base: str, case: Case, *, stack: bool = False,
+                      old_layout: bool = False) -> tuple[list[str], int]:
+    """A turn that asks three times; each time the "Approval waiting for
+    you" bar shows above the chat. Returns the problems and the most bars
+    seen at once above the page body."""
+    ctx = _context(browser, base, case, old_layout)
+    try:
+        pg = _open(ctx, base)
+        pg.locator("#chat-input").fill(f"Write the notes ({case.name}).")
+        pg.locator("#chat-input").press("Enter")
+        for _ in range(CARDS):
+            pg.wait_for_function(_LIVE_CARD, timeout=60000)
+            # The bar comes with the bell's next poll; this is that poll, now.
+            pg.evaluate("() => window.Alpine.store('notifications').refresh()")
+            pg.wait_for_function("() => { const b = document.querySelector('.system-alerts-banner');"
+                                 " return !!b && b.getBoundingClientRect().height > 0; }", timeout=20000)
+            if stack:
+                # A second notice under it ("alerts unavailable"): the bars stack.
+                pg.evaluate("() => { window.Alpine.store('notifications').error = true; }")
+                pg.wait_for_function("() => { const e = document.querySelector('.system-alerts-error');"
+                                     " return !!e && e.getBoundingClientRect().height > 0; }", timeout=10000)
+            pg.wait_for_timeout(800)
+            pg.locator(".hitl-approval-card button.hitl-approve:not([disabled])").last.click()
+            pg.wait_for_function("() => !document.querySelector("
+                                 "'.hitl-approval-card button.hitl-approve:not([disabled])')", timeout=30000)
+        pg.wait_for_function("(t) => (document.querySelector('#chat-messages').innerText || '').includes(t)",
+                             arg="Paragraph 23", timeout=60000)
+        pg.wait_for_timeout(1000)
+        _draft_and_tab(pg)
+        samples = pg.evaluate(STOP)
+        return _problems(samples, f"{case.name} approvals"), max(s["bars"] for s in samples)
     finally:
         ctx.close()
 
@@ -212,3 +283,44 @@ def test_negative_control_the_old_layout_is_caught(harness: Harness) -> None:
             browser.close()
     assert any("the composer ends at" in x for x in old), old[:10]
     assert any("a shell box is scrolled" in x or "the session list ends at" in x for x in old), old[:10]
+
+
+#: An ordinary laptop window at 125% display scaling with a second notice
+#: stacked under the approval bar, and the short window in Arabic (on main
+#: the card's reveal scrolled .chat-container 121 px there: the gap).
+APPROVAL_CASES = (
+    Case("laptop-en-scale-1.25", "en", 1229, 560, 1.25),
+    Case("short-ar-scale-1.25", "ar", 1100, 420, 1.25),
+)
+
+
+@pytest.fixture
+def approvals_harness() -> Iterator[Harness]:
+    from kazma_core.spaces import scope
+
+    with unified_turn_server(APPROVALS) as h:
+        _team_with_omar()
+        try:
+            yield h
+        finally:
+            scope.set_enforced(False)
+
+
+@pytest.mark.parametrize("channel", ["chromium", "msedge"])
+def test_approval_bars_do_not_lift_the_chat(approvals_harness: Harness, channel: str) -> None:
+    """However many bars and notices stand above the chat, it fills what is left."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = _browser(p, channel)
+        try:
+            problems, most = [], 0
+            for case in APPROVAL_CASES:
+                found, bars = run_approval_case(browser, approvals_harness.base, case,
+                                                stack=case.name.startswith("laptop"))
+                problems += found
+                most = max(most, bars)
+        finally:
+            browser.close()
+    assert most >= 2, f"the bars never stacked above the chat ({most}): the case did not happen"
+    assert not problems, "\n".join(problems[:40])
