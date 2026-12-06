@@ -210,10 +210,12 @@ async def test_with_approvals_off_the_chat_graph_refuses_it(monkeypatch):
 
 
 def test_a_chat_app_card_says_it_asks_every_time():
-    from kazma_gateway.agent_handler.hitl import ASKS_EVERY_TIME, _build_approval_prompt
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+    from kazma_ui.i18n import t
 
+    ASKS_EVERY_TIME = t("gateway.hitl.asks_every_time", "en")
     payload = {"tool": TOOL, "args": {"text": "Omar"}, "tools": [{"name": TOOL, "args": {}}],
-               "interrupt_id": "gate-1"}
+               "interrupt_id": "gate-1", "card_lang": "en"}
     out = _build_approval_prompt(payload, "th-1", platform="telegram")
     buttons = [b["text"] for row in out["markup"]["inline_keyboard"] for b in row]
     assert out["text"].startswith("⚠️ Approval required")  # nothing is published

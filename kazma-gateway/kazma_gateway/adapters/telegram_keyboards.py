@@ -16,7 +16,7 @@ __all__ = [
 
 def build_approval_keyboard(
     request_id: str, *, approve_label: str = "", task: bool = True,
-    approve: bool = True,
+    approve: bool = True, deny_label: str = "", task_label: str = "", prompt_label: str = "",
 ) -> dict[str, Any]:
     """Build an inline keyboard for HITL approval prompts.
 
@@ -31,9 +31,14 @@ def build_approval_keyboard(
     A public action (X writes) names itself on the approving button
     (*approve_label*, "Post now") and has no task approval (``task=False``):
     it takes a one-time approval only (2026-10-16).
+
+    *deny_label* and *task_label* are the other buttons' words in the card's
+    language (``agent_handler.hitl_words.button_labels``); *prompt_label* is
+    a list's question, which inline buttons do not ask.
     """
+    del prompt_label
     deny = {
-        "text": "❌ Deny",
+        "text": f"❌ {deny_label or 'Deny'}",
         "callback_data": encode_callback_data(f"hitl:deny:{request_id}"),
     }
     if not approve:
@@ -50,7 +55,7 @@ def build_approval_keyboard(
     if task:
         rows.append([
             {
-                "text": "🔓 Approve for task",
+                "text": f"🔓 {task_label or 'Approve for task'}",
                 "callback_data": encode_callback_data(f"hitl:approve_task:{request_id}"),
             },
         ])

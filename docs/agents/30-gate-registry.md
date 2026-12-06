@@ -173,7 +173,22 @@ resume. Readers ask `ended_fate`: the daily digest counts `not_run` / `cut`
 apart from approvals (never `approve` for a call that did not run), a denial
 as a denial and an expiry as an expiry; a chat app's late tap is told what
 became of the call; the chat page shows the 409's words and paints the card
-settled. Gates: `tests/test_chat_gone_race_lows.py` -- the real approve route
+settled, and the Dashboard's approvals panel says them too (its card's status
+and a toast; it said nothing and dropped the card, 2026-12-06).
+**A chat app's approval words are the catalog's, in the card's language**
+(2026-12-06, the review's Low): the card, its buttons, a late tap, a refused
+press, the chat gone, an expiry -- everything `agent_handler/hitl.py` sends
+-- come from `gateway.hitl.*` (`i18n/catalog/chat_app_approvals.py`) and the
+web card's own keys (`chat.decision_chat_gone`, `chat.hitl_public_<tool>`,
+`runs.gate_fate.<fate>`) through `agent_handler/hitl_words.py`, in the
+card's `card_lang`; a card with none is answered in both, Arabic first, each
+language its own line (a button holds one: the install's). They were English
+for everyone. A server text in two languages is drawn a line per block, each
+taking its own direction (`hitl_approval.js` `linesHtml`; UI 1). Gates:
+`tests/test_chat_app_approval_words.py` -- no English sentence in `hitl.py`
+outside the catalog, every key it names in both languages, every worded
+helper called with the card's language (each with a planted control);
+`tests/js/test_hitl_approval_chat_gone.js`. Gates: `tests/test_chat_gone_race_lows.py` -- the real approve route
 with the delete in the step before its drive and with an archive between the
 claim and the stamp, the chat app's real drive with the delete in its
 checkpoint read, the Approve landing inside the end for every way a chat goes

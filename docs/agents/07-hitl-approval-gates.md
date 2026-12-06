@@ -122,7 +122,7 @@ daily digest's "ran without asking" found it), and a path grant widens what
 every file tool may read or write for the session. It is on
 `ALWAYS_HITL_TOOLS` (and `swarm/safety._ALWAYS_HITL_FALLBACK`, the same
 list). It is not public: its card keeps the ordinary header and says it asks
-every time (chat apps: `ASKS_EVERY_TIME`; web: `chat.hitl_tip_always`), and
+every time (chat apps: `gateway.hitl.asks_every_time`; web: `chat.hitl_tip_always`), and
 `tests/test_public_action_cards.py` declares it in `NOT_PUBLIC`. **A YOLO
 window is not a gate that is off:** `get_hitl_config` gives `enabled: False`
 under YOLO and `yolo: True` when the gate is otherwise on, and the tool worker

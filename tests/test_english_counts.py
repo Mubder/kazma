@@ -70,7 +70,6 @@ DECLARED = {
     ),
     "kazma-gateway/kazma_gateway/agent_handler/commands.py: "
     "{'running' if worker.get('running') else 'stopped'} parsers": "a word, not a number",
-    "kazma-gateway/kazma_gateway/agent_handler/hitl.py: {tool} Args": "a tool's name before a heading",
     "kazma-gateway/kazma_gateway/agent_handler/session_commands.py: "
     "{msg.platform.capitalize()} chat now continues": "a platform's name, then a verb",
     "kazma-gateway/kazma_gateway/mcp_server.py: {p} escapes": "a path, then a verb",

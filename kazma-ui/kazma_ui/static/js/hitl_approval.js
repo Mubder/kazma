@@ -123,6 +123,33 @@
       .replace(/'/g, '&#39;');
   }
 
+  // A server's text, one block per line, each line taking its own direction
+  // (UI 1, "text follows its own language"). A text in both languages comes
+  // as one line per language (an approval's chat that went away, a card
+  // with no language): under one dir="auto" both lines took the first
+  // line's direction, and in an inline status they ran into one line (the
+  // delete-chat review, 2026-11-28).
+  function linesHtml(text) {
+    return String(text == null ? '' : text).split('\n').map(function (line) {
+      return '<span class="hitl-line" dir="auto" style="display:block">' + escapeHtml(line) + '</span>';
+    }).join('');
+  }
+
+  // The chat of a decision went away before it was carried out
+  // (/api/approve's 409 `chat_gone`, chat_runs_end.begin_drive): nothing
+  // ran. The panel said nothing and the card went away with the next
+  // refresh; now it says so, as the chat page does (a toast, and the card).
+  function chatGoneText(body) {
+    return String((body && body.error) || t('chat.decision_chat_gone',
+      'This chat is no longer available, so your answer was not carried out and nothing was run.'));
+  }
+
+  function sayChatGone(text) {
+    try {
+      if (typeof window.showToast === 'function') window.showToast(text, 'warning', 8000);
+    } catch (eGone) { /* the notice must never break the card */ }
+  }
+
   function renderApprovals(pending) {
     var panel = document.getElementById(containerId);
     if (!panel) return;
@@ -177,6 +204,7 @@
       if (toolName === 'undefined' || toolName === 'null') toolName = 'unknown';
       var message = item.message != null ? String(item.message) : '';
       if (message === 'undefined' || message === 'null') message = '';
+      var messageLines = message ? linesHtml(message) : '';
       message = escapeHtml(message);
       var rawArgs = item.arguments || item.args || {};
       var toolRaw = item.tool_name || item.tool || '';
@@ -237,7 +265,7 @@
           ? '    <span class="hitl-thread-id" title="thread">' + threadId + '</span>'
           : '') +
         '  </div>' +
-        (message ? '<div class="hitl-approval-message" dir="auto">' + message + '</div>' : '') +
+        (messageLines ? '<div class="hitl-approval-message">' + messageLines + '</div>' : '') +
         '  <div class="hitl-approval-args">' + argsHtml + '</div>' +
         (yoloOk || forgetCard ? '' :
         '  <div class="hitl-approval-message" dir="auto" style="font-size:0.75rem;">' +
@@ -319,12 +347,19 @@
           // brings the card's options back.
           return r.json().catch(function () { return {}; }).then(function (body) {
             body = body || {};
+            if (r.status === 409 && body.reason === 'chat_gone') {
+              var gone = chatGoneText(body);
+              if (act) act.innerHTML = '<span class="text-warning">' + linesHtml(gone) + '</span>';
+              sayChatGone(gone);
+              setTimeout(refreshPending, 4000);
+              return;
+            }
             if (r.status === 409 || body.reason === 'not_pending') { refreshPending(); return; }
             if (!r.ok || body.ok === false) {
               var why = String(body.error || body.reason || ('HTTP ' + r.status));
               if (act) act.innerHTML = '<span class="text-danger">' +
                 escapeHtml(t('chat.gate_failed_retry', 'Failed — retry')) +
-                '</span> <span translate="no">' + escapeHtml(why) + '</span>';
+                '</span> <span translate="no">' + linesHtml(why) + '</span>';
               return;
             }
             refreshPending();
@@ -379,12 +414,28 @@
         // Refused, not resolved: the card is still waiting for its asker in
         // the chat. Say so here; never remove it as if it were answered.
         if (statusEl) {
-          statusEl.textContent = String(body.error || t('dashboard.hitl_forget_in_chat',
-            'This forgets memories for good: answer it in the chat, where its card shows every form it forgets.'));
+          statusEl.innerHTML = linesHtml(String(body.error || t('dashboard.hitl_forget_in_chat',
+            'This forgets memories for good: answer it in the chat, where its card shows every form it forgets.')));
           statusEl.className = 'hitl-approval-status hitl-status-error';
           statusEl.style.display = 'inline-block';
         }
         buttons.forEach(function (b) { b.disabled = false; });
+        return;
+      }
+      if (resp.status === 409 && body.reason === 'chat_gone') {
+        // Nothing ran and the card is settled: said here and in a toast,
+        // then the card leaves with the refresh.
+        var goneText = chatGoneText(body);
+        if (statusEl) {
+          statusEl.innerHTML = linesHtml(goneText);
+          statusEl.className = 'hitl-approval-status hitl-status-denied';
+          statusEl.style.display = 'inline-block';
+        }
+        sayChatGone(goneText);
+        setTimeout(function () {
+          if (card) card.remove();
+          refreshPending();
+        }, 4000);
         return;
       }
       if (resp.status === 409 || body.reason === 'not_pending') {
@@ -408,7 +459,7 @@
         var errText = String(body.error || body.reason || ('HTTP ' + resp.status));
         if (statusEl) {
           statusEl.innerHTML =
-            (window.KazmaIcons ? KazmaIcons.span('alert') : '') + ' ' + escapeHtml(errText) +
+            (window.KazmaIcons ? KazmaIcons.span('alert') : '') + ' ' + linesHtml(errText) +
             ' <a href="#" class="hitl-dismiss-link" style="margin-inline-start:8px;color:var(--danger);text-decoration:underline;">' +
             t('dashboard.hitl_dismiss', 'Dismiss') + '</a>';
           statusEl.className = 'hitl-approval-status hitl-status-error';

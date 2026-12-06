@@ -28,17 +28,20 @@ __all__ = [
 
 def discord_approval_components(
     request_id: str, *, approve_label: str = "", task: bool = True,
-    approve: bool = True,
+    approve: bool = True, deny_label: str = "", task_label: str = "", prompt_label: str = "",
 ) -> list[dict[str, Any]]:
     """HITL Approve / Deny / Approve-for-task buttons for Discord.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
+    *deny_label* and *task_label* are the other buttons' words in the card's
+    language (``agent_handler.hitl_words.button_labels``).
     """
+    del prompt_label
     deny = {
         "type": 2,
         "style": 4,
-        "label": "Deny",
+        "label": deny_label or "Deny",
         "custom_id": encode_callback_data(f"hitl:deny:{request_id}", max_bytes=100),
     }
     if not approve:
@@ -64,7 +67,7 @@ def discord_approval_components(
                 {
                     "type": 2,
                     "style": 1,
-                    "label": "Approve for task",
+                    "label": task_label or "Approve for task",
                     "custom_id": encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=100),
                 },
             ],
@@ -142,12 +145,16 @@ def discord_model_components(provider_name: str, models: list[str]) -> list[dict
 def slack_approval_blocks(
     request_id: str, text: str = "Approval required", *, details: str | None = None,
     approve_label: str = "", task: bool = True, approve: bool = True,
+    deny_label: str = "", task_label: str = "", prompt_label: str = "",
 ) -> list[dict[str, Any]]:
     """Keep the redacted decision visible when Slack renders blocks over text.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
+    *deny_label* and *task_label* are the other buttons' words in the card's
+    language (``agent_handler.hitl_words.button_labels``).
     """
+    del prompt_label
     elements: list[dict[str, Any]] = []
     if approve:
         elements.append({
@@ -159,7 +166,7 @@ def slack_approval_blocks(
         })
     elements.append({
         "type": "button",
-        "text": {"type": "plain_text", "text": "Deny"},
+        "text": {"type": "plain_text", "text": deny_label or "Deny"},
         "style": "danger",
         "value": f"hitl:deny:{request_id}",
         "action_id": f"hitl_deny_{request_id}",
@@ -167,7 +174,7 @@ def slack_approval_blocks(
     if approve and task:
         elements.append({
             "type": "button",
-            "text": {"type": "plain_text", "text": "Approve for task"},
+            "text": {"type": "plain_text", "text": task_label or "Approve for task"},
             "value": f"hitl:approve_task:{request_id}",
             "action_id": f"hitl_approve_task_{request_id}",
         })

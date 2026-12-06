@@ -209,7 +209,10 @@ async def test_a_call_without_approval_sends_nothing_and_one_card_lists_every_lo
     for login in ("octocat", "hubot", "defunkt"):
         assert "- " + login in lines
     text = _build_approval_prompt(cards[0], "th-follow")["text"]
-    assert text.startswith("📢 Follow these GitHub users — others may see it")
+    # The asking message said no language (``card_lang`` ""): the card is in
+    # both, Arabic first, each language its own line.
+    assert text.splitlines()[:2] == ["📢 متابعة مستخدمي جيت هاب هؤلاء — قد يراها الآخرون",
+                                     "📢 Follow these GitHub users — others may see it"]
     for login in ("octocat", "hubot", "defunkt"):
         assert "- " + login in text
     assert "ستتم متابعة هذه الحسابات" in text

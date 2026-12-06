@@ -1597,10 +1597,6 @@ DECLARED: dict[str, str] = {
         "two short notes (a file it could not download, an approval only the owner may answer) "
         "written in both languages; WhatsAppAdapter._say passes the pair to "
         "language_lock.in_their_language, which picks by what the person wrote",
-    "kazma-gateway/kazma_gateway/agent_handler/hitl.py":
-        "the restart notice of a continued turn is two fixed strings that "
-        "language_lock.in_their_language chooses between (the fixed_reply pair runs that "
-        "chooser); tests/test_turn_resume.py delivers it",
     M + "memory/benchmark.py": "the statements and questions of finding 10's gate, told and asked in "
                                "both languages (FACT_LANGUAGES): data the benchmark runs, nothing decided "
                                "by Arabic text; tests/test_memory_fact_languages.py",

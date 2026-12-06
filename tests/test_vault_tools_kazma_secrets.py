@@ -127,12 +127,14 @@ def test_the_swarm_bus_asks_under_yolo(monkeypatch):
 
 
 def test_a_chat_app_card_says_it_asks_every_time():
-    from kazma_gateway.agent_handler.hitl import ASKS_EVERY_TIME, _build_approval_prompt
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+    from kazma_ui.i18n import t
 
     payload = {"tool": "vault_retrieve", "args": {"name": "my_weather_key"},
-               "tools": [{"name": "vault_retrieve", "args": {}}], "interrupt_id": "gate-1"}
+               "tools": [{"name": "vault_retrieve", "args": {}}], "interrupt_id": "gate-1",
+               "card_lang": "en"}
     out = _build_approval_prompt(payload, "th-1", platform="telegram")
-    assert ASKS_EVERY_TIME in out["text"]
+    assert t("gateway.hitl.asks_every_time", "en") in out["text"]
     buttons = [b["text"] for row in out["markup"]["inline_keyboard"] for b in row]
     assert not any("task" in b.lower() for b in buttons), buttons
 

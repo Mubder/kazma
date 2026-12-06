@@ -476,10 +476,13 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         """Approve / Deny (/ Approve for task) for one approval card.
 
         A public action names itself on the approving button and has no task
-        approval (``task=False``), as on every chat app (2026-10-16)."""
+        approval (``task=False``), as on every chat app (2026-10-16). The
+        buttons' words and the question are in the card's language when the
+        card gives them (``agent_handler.hitl_words.button_labels``)."""
         from kazma_gateway.adapters.callback_store import encode_callback_data
 
-        deny = (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256), "Deny")
+        deny = (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256),
+                str(labels.get("deny_label") or "Deny")[:20])
         if labels.get("approve", True) is False:
             buttons = [deny]
         else:
@@ -491,9 +494,10 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             if labels.get("task", True):
                 buttons.append((
                     encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=256),
-                    "Approve for task",
+                    str(labels.get("task_label") or "Approve for task")[:20],
                 ))
-        return {"prompt": "Approve or deny the request above?", "buttons": buttons}
+        return {"prompt": str(labels.get("prompt_label") or "Approve or deny the request above?"),
+                "buttons": buttons}
 
     @staticmethod
     def build_semantic_markup(request_id: str, question: str, options: list[dict[str, Any]]) -> dict[str, Any]:

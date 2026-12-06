@@ -226,14 +226,17 @@ def _telegram_card(tool: str) -> tuple[str, list[str]]:
     from kazma_gateway.agent_handler.hitl import _build_approval_prompt
 
     payload = {"tool": tool, "args": {"path": "C:/Users/someone/Documents"},
-               "tools": [{"name": tool, "args": {}}], "interrupt_id": "gate-1"}
+               "tools": [{"name": tool, "args": {}}], "interrupt_id": "gate-1", "card_lang": "en"}
     out = _build_approval_prompt(payload, "th-1", platform="telegram")
     return out["text"], [b["text"] for row in out["markup"]["inline_keyboard"] for b in row]
 
 
-def test_a_chat_app_card_says_it_asks_every_time():
-    from kazma_gateway.agent_handler.hitl import ASKS_EVERY_TIME
+#: What a chat app's always-ask card says, in English (the catalog's
+#: ``gateway.hitl.asks_every_time``; the card answers an English message).
+ASKS_EVERY_TIME = "This tool asks you every time: YOLO and grants cannot skip it."
 
+
+def test_a_chat_app_card_says_it_asks_every_time():
     text, buttons = _telegram_card(TOOL)
     assert text.startswith("⚠️ Approval required")  # nothing is published
     assert ASKS_EVERY_TIME in text
@@ -244,8 +247,8 @@ def test_a_chat_app_card_says_it_asks_every_time():
 
 
 def test_a_chat_app_card_for_several_tools_says_it_too():
-    from kazma_gateway.agent_handler.hitl import ASKS_EVERY_TIME, _build_approval_prompt
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
 
-    payload = {"tool": "2 tools", "args": {}, "interrupt_id": "gate-1",
+    payload = {"tool": "2 tools", "args": {}, "interrupt_id": "gate-1", "card_lang": "en",
                "tools": [{"name": "file_write", "args": {}}, {"name": TOOL, "args": {}}]}
     assert ASKS_EVERY_TIME in _build_approval_prompt(payload, "th-1", platform="telegram")["text"]
