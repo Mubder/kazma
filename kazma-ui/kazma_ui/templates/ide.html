@@ -20,7 +20,7 @@
        gutters, the output and the file glyphs are wells (--surface-sunken);
        the panels are shared .card (the colour of the wall). */
     .ide-container { width: 100%; max-width: 100%; margin: 0; padding: 0 1px; container-type: inline-size; }
-    .ide-layout { display: grid; grid-template-columns: var(--col-ide-tree, 260px) 4px 1fr; gap: 0 8px; height: calc(100vh - 160px); min-height: 480px; }
+    .ide-layout { display: grid; grid-template-columns: var(--col-ide-tree, 260px) 4px 1fr; gap: 0 8px; height: calc(100vh - 160px); height: calc(100dvh - 160px); min-height: 480px; }
     .ide-layout.with-chat { grid-template-columns: var(--col-ide-tree, 260px) 4px 1fr 4px var(--col-ide-chat, 380px); }
     .ide-tree { overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 0; }
     /* IDE panels must not inherit the decorative card hover-lift (translateY) —

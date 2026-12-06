@@ -438,11 +438,16 @@ button { cursor: pointer; font-family: inherit; }
 }
 
 /* ── 3. Layout ──────────────────────────────────────────────────── */
+/* The shell never scrolls: its boxes clip (overflow: hidden is the fallback
+   for a browser without clip). A hidden box can still be scrolled by
+   focus(), the caret and scrollIntoView(); scrolled, it lifts the page off
+   the window's foot and opens a gap there (2026-12-06). */
 .app-layout {
   display: flex;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  overflow: clip;
   background-color: var(--bg);
 }
 .main-content {
@@ -450,6 +455,7 @@ button { cursor: pointer; font-family: inherit; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow: clip;
   min-width: 0;
   margin-inline-start: var(--sidebar-width);
   transition: margin-inline-start var(--transition);
@@ -2241,7 +2247,10 @@ tbody tr:last-child td {
   align-items: start;
 }
 .settings-content { grid-column: 3; min-width: 0; }
-.settings-shell { --settings-nav-height: calc(100vh - var(--header-height) - var(--sp-6)); }
+/* The list's height is the window's less this offset, written on each
+   property that uses it so 100vh stays a fallback before 100dvh (a custom
+   property cannot fall back). */
+.settings-shell { --settings-nav-offset: calc(var(--header-height) + var(--sp-6)); }
 /* The handle stays with the list: sticky as the list is, and exactly its
    height, so its line is the list's edge and not a line down the whole
    page past the list's end (the owner, 2026-12-05: "the settings sub side
@@ -2254,7 +2263,8 @@ tbody tr:last-child td {
   position: sticky;
   top: 0;
   width: 8px;
-  height: var(--settings-nav-height);
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
 }
 .settings-nav {
   grid-column: 1;
@@ -2266,7 +2276,8 @@ tbody tr:last-child td {
   gap: var(--sp-4);
   /* The list fills its column to the window's foot at any height (a tall
      window no longer ends it mid-page), and scrolls inside when longer. */
-  height: var(--settings-nav-height);
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
   overflow-y: auto;
   padding-block: 2px var(--sp-4);
   padding-inline: 2px var(--sp-3);
@@ -2683,12 +2694,20 @@ tbody tr:last-child td {
 }
 
 /* ── 13. Chat ───────────────────────────────────────────────────── */
+/* The chat fills the room the shell leaves it (flex: 1 in the page body's
+   column, kazma.v5.css `.app-layout.is-chat` -- that rule is required: with
+   no height here, the chat has none without it); it never computes a height
+   from the viewport and an assumed header height. It clips rather than
+   hides: an overflow: hidden box is still scrolled by focus(), the caret
+   and scrollIntoView(), and a scrolled container lifted the composer and
+   the session list off the window's foot, leaving a gap (owner, Edge,
+   2026-12-06). */
 .chat-container {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
-  height: calc(100vh - var(--header-height));   /* was inline calc(100vh - 60px) */
-  margin: calc(-1 * var(--sp-6));               /* was inline margin:-24px (cancels page-body padding) */
+  overflow: clip;
   background-color: var(--bg);
 }
 .chat-sidebar {
@@ -5747,14 +5766,11 @@ details.kazma-working > summary {
   /* keep page content clear of the fixed bottom bar */
   .page-body { padding-bottom: calc(var(--sp-8) + var(--bottom-nav-height)); }
   /* Chat fills space above bottom nav; composer is sticky above the dock.
-     --app-ivh (set from visualViewport in app.js) is the real visible
-     height after the iOS soft keyboard opens; prefer it over 100dvh so
-     the composer is not covered. Falls back to 100dvh when unset
-     (desktop / older browsers). P2c. */
-  .chat-container {
-    height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-    max-height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-  }
+     The room is the shell's, not a calc: kazma.v5.css gives the chat page's
+     .app-layout the visible height (--app-ivh, set from visualViewport in
+     app.js, so the iOS soft keyboard does not cover the composer; 100dvh
+     when unset) and its page body a bottom padding of the dock's height;
+     the chat fills the rest (P2c; 2026-12-06). */
   .chat-input-area {
     position: sticky;
     bottom: 0;
@@ -6011,12 +6027,8 @@ details.kazma-working > summary {
   .breadcrumbs { display: none; }
 
   /* ── Chat layout adjustments ──
-     Keep height clearance for bottom-nav (do not wipe --bottom-nav-height). */
-  .chat-container {
-    height: calc(100dvh - var(--header-height) - var(--bottom-nav-height, 0px)) !important;
-    max-height: calc(100dvh - var(--header-height) - var(--bottom-nav-height, 0px)) !important;
-    margin: 0 !important;
-  }
+     The chat's height is the shell's (see the Tier 2 note above). */
+  .chat-container { margin: 0 !important; }
   .chat-messages { padding: var(--sp-3); }
   .chat-input-area { padding: var(--sp-3); }
   .chat-welcome { padding: var(--sp-6) var(--sp-4); }
