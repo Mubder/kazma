@@ -438,7 +438,13 @@ def client(tmp_path, store, monkeypatch):
     app = FastAPI()
     app.include_router(create_settings_router(
         MagicMock(), get_config_store(), Jinja2Templates(directory=str(tmp_path / "templates"))))
-    return TestClient(app)
+    # One event loop for the whole test, as the server has: a client made
+    # without `with` runs each request on its own loop and closes it with the
+    # response, so the switch-on's background WAL copy (spawn_background) was
+    # cancelled before its worker thread started whenever the runner was busy
+    # (CI on d51db7c2f: "the switch-on sent no WAL copy").
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def test_switching_on_sends_the_wal_archive_once_off_the_loop(client, store, monkeypatch):
