@@ -1,7 +1,8 @@
 """A chat app's approval words, in the language of the person they answer.
 
 Every word ``agent_handler/hitl.py`` sends a chat app -- the card, its
-buttons, and what a press or a typed ``/hitl`` is told -- comes from the
+buttons, and what a press or a typed ``/hitl`` is told -- and every word the
+adapters' approval builders and press answers show, comes from the
 catalog (``kazma_ui/i18n/catalog/chat_app_approvals.py``, ``gateway.hitl.*``,
 and the web card's own keys where it has the words already). They were
 English for everyone (the delete-chat review, 2026-11-28: an Arabic card's
@@ -12,6 +13,14 @@ answers, ``safety.card_notes.card_language``). A card with none -- a photo,
 a mix -- is answered in both, Arabic first, each language its own line, so
 each line takes its own direction wherever it is shown (UI 1, "text follows
 its own language"). A button holds one language: with none, the install's.
+A press by someone other than the card's asker is answered in the presser's
+own language (``agent_handler.hitl._presser_language``). An adapter's own
+answer to a press (Telegram's pop-up, a refusal before the handler) is in
+the install's language (:func:`install_word`): the adapter does not know who
+the presser is.
+
+A module of its own, beside the adapters and the handler: both read it, and
+importing ``agent_handler`` from an adapter would load the whole handler.
 """
 
 from __future__ import annotations
@@ -23,7 +32,9 @@ __all__ = [
     "BOTH",
     "LANGS",
     "button_labels",
+    "button_words",
     "count",
+    "install_word",
     "lang_of",
     "say",
     "say_key",
@@ -78,6 +89,13 @@ def say_key(key: str, lang: str, **values: Value) -> str:
     return say(lang, lambda each: word(key, each, **values))
 
 
+def install_word(key: str, **values: Value) -> str:
+    """The catalog's *key* in the install's language: words said where the
+    person's language is not known (an adapter's own answer to a press, a
+    builder given no labels)."""
+    return word(key, _button_lang(BOTH), **values)
+
+
 def _button_lang(lang: str) -> str:
     """The language of a card's buttons: the card's, else the install's."""
     if lang in LANGS:
@@ -91,7 +109,9 @@ def _button_lang(lang: str) -> str:
 def button_labels(lang: str, public_tool: str = "") -> dict[str, str]:
     """The labels a card's buttons take (``adapters.markup.approval_markup``):
     Approve (or the public action's own, ``chat.hitl_public_<tool>_btn``),
-    Deny, Approve for task, and the question a list of buttons asks."""
+    Deny, Approve for task, the question a list of buttons asks, a list's
+    button, Slack's heading and its note on details cut. *lang* ``BOTH``
+    (or a builder given none): the install's."""
     one = _button_lang(lang)
     approve = (word(f"chat.hitl_public_{public_tool}_btn", one) if public_tool
                else word("gateway.hitl.btn_approve", one))
@@ -100,4 +120,17 @@ def button_labels(lang: str, public_tool: str = "") -> dict[str, str]:
         "deny_label": word("gateway.hitl.btn_deny", one),
         "task_label": word("gateway.hitl.btn_task", one),
         "prompt_label": word("gateway.hitl.buttons_prompt", one),
+        "options_label": word("gateway.hitl.options", one),
+        "choose_label": word("gateway.hitl.choose_option", one),
+        "heading_label": word("gateway.hitl.slack_heading", one),
+        "details_cut_label": word("gateway.hitl.details_cut", one),
     }
+
+def button_words(labels: dict[str, Any]) -> dict[str, str]:
+    """*labels* as an adapter's builder reads them: each one given as it is,
+    each one not given in the install's language (:func:`button_labels`).
+    The builders' own English defaults were the words a card with no labels
+    showed (the review of 699e2edc6, M2)."""
+    out = button_labels(BOTH)
+    out.update({key: str(value) for key, value in labels.items() if key in out and value})
+    return out

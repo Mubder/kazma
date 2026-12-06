@@ -1,10 +1,13 @@
 """A chat app's approval words (Telegram, Discord, Slack, WhatsApp): the
 card, its buttons, and every reply to a press or a typed ``/hitl``.
 
-Read by ``kazma_gateway/agent_handler/hitl_words.py`` in the language of the
+Read by ``kazma_gateway/approval_words.py`` in the language of the
 message the card answers (the card's ``card_lang``), both when it has none
--- Arabic first, each language its own line. They were English for everyone
-in ``agent_handler/hitl.py`` (the delete-chat review, 2026-11-28).
+-- Arabic first, each language its own line; a press by someone else in
+theirs. They were English for everyone in ``agent_handler/hitl.py`` (the
+delete-chat review, 2026-11-28). The adapters' own answer to a press
+(``gateway.press.*``) and the admin hint (``gateway.admin_hint.*``) are in
+the install's language: the adapter does not know the presser's.
 Words the web card already has are read from their own keys
 (``chat.decision_chat_gone``, ``chat.hitl_public_<tool>``,
 ``chat.hitl_public_note``, ``chat.needs_clarification``,
@@ -30,6 +33,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "gateway.hitl.minutes.many": {"en": "{shown} minutes", "ar": "{shown} دقيقة"},
     "gateway.hitl.minutes.other": {"en": "{shown} minutes", "ar": "{shown} دقيقة"},
     "gateway.hitl.the_tool": {"en": "the tool", "ar": "الأداة"},
+    "gateway.hitl.unknown_tool": {"en": "unknown tool", "ar": "أداة غير معروفة"},
+    # Why a card is no longer active (hitl_gates.GATE_STATES), never the
+    # state's own name inside a sentence.
+    "gateway.hitl.state.settled": {"en": "it was already answered", "ar": "سبق الرد عليها"},
+    "gateway.hitl.state.timeout": {"en": "it expired", "ar": "انتهت مهلتها"},
+    "gateway.hitl.state.superseded": {"en": "a newer card replaced it", "ar": "حلّت محلها بطاقة أحدث"},
+    "gateway.hitl.state.error": {"en": "carrying it out failed", "ar": "تعذّر تنفيذها"},
+    "gateway.hitl.state.other": {"en": "it is closed", "ar": "أُغلقت"},
     # ── A press on a card that is no longer waiting ─────────────────────
     "gateway.hitl.late_chat_gone": {
         "en": "⚠️ This approval's chat went away {when}: {fate}.",
@@ -178,6 +189,45 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "gateway.hitl.buttons_prompt": {
         "en": "Approve or deny the request above?",
         "ar": "هل توافق على الطلب أعلاه أم ترفضه؟",
+    },
+    "gateway.hitl.options": {"en": "Options", "ar": "الخيارات"},
+    "gateway.hitl.slack_heading": {"en": "Approval required", "ar": "مطلوب موافقة"},
+    "gateway.hitl.details_cut": {
+        "en": "More approval details are not shown. Do NOT approve this from chat; "
+              "review the full request in Kazma web.",
+        "ar": "لا تظهر بقية تفاصيل طلب الموافقة. لا توافق على هذا من المحادثة؛ "
+              "راجع الطلب كاملًا في Kazma على الويب.",
+    },
+    # ── An adapter's own answer to a press (the install's language) ─────
+    "gateway.press.processing": {"en": "Processing...", "ar": "جارٍ المعالجة..."},
+    "gateway.press.option_selected": {
+        "en": "🔘 Option selected — processing...",
+        "ar": "🔘 اختير الخيار — جارٍ المعالجة...",
+    },
+    "gateway.press.approved": {"en": "✅ Approved — processing...", "ar": "✅ تمت الموافقة — جارٍ المعالجة..."},
+    "gateway.press.denied": {"en": "❌ Denied.", "ar": "❌ رُفض."},
+    "gateway.press.answer_recorded": {"en": "Answer recorded.", "ar": "سُجّل ردك."},
+    "gateway.press.working": {"en": "Working on it...", "ar": "جارٍ العمل عليه..."},
+    "gateway.press.not_authorized": {"en": "Not authorized", "ar": "غير مصرّح"},
+    "gateway.press.needs_admin": {
+        "en": "Not authorized: approving a danger tool requires admin. {hint}",
+        "ar": "غير مصرّح: الموافقة على أداة خطرة تتطلب صلاحية المسؤول. {hint}",
+    },
+    "gateway.press.needs_admin_discord": {
+        "en": "⛔ Admin privilege required to approve a danger tool. {hint}",
+        "ar": "⛔ الموافقة على أداة خطرة تتطلب صلاحية المسؤول. {hint}",
+    },
+    # How someone becomes able to run an admin-only chat command
+    # (kazma_gateway/allowlists.py admin_hint).
+    "gateway.admin_hint.spaces": {
+        "en": "Only the admin may, from a chat app linked to the admin's Kazma account "
+              "(Settings → My account → Chat apps).",
+        "ar": "لا يقدر على ذلك إلا المسؤول، من تطبيق دردشة مربوط بحسابه في Kazma "
+              "(الإعدادات ← حسابي ← تطبيقات الدردشة).",
+    },
+    "gateway.admin_hint.lists": {
+        "en": "Set `KAZMA_GATEWAY_ADMINS` or join the platform user allowlist.",
+        "ar": "اضبط `KAZMA_GATEWAY_ADMINS` أو انضم إلى قائمة المستخدمين المسموح لهم في المنصة.",
     },
     # ── What a press or a /hitl is told ─────────────────────────────────
     "gateway.hitl.not_authorized": {

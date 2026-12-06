@@ -480,13 +480,14 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         buttons' words and the question are in the card's language when the
         card gives them (``agent_handler.hitl_words.button_labels``)."""
         from kazma_gateway.adapters.callback_store import encode_callback_data
+        from kazma_gateway.approval_words import button_words
 
-        deny = (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256),
-                str(labels.get("deny_label") or "Deny")[:20])
+        words = button_words(labels)
+        deny = (encode_callback_data(f"hitl:deny:{request_id}", max_bytes=256), words["deny_label"][:20])
         if labels.get("approve", True) is False:
             buttons = [deny]
         else:
-            approve = str(labels.get("approve_label") or "Approve")[:20]
+            approve = words["approve_label"][:20]
             buttons = [
                 (encode_callback_data(f"hitl:approve:{request_id}", max_bytes=256), approve),
                 deny,
@@ -494,15 +495,18 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             if labels.get("task", True):
                 buttons.append((
                     encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=256),
-                    str(labels.get("task_label") or "Approve for task")[:20],
+                    words["task_label"][:20],
                 ))
-        return {"prompt": str(labels.get("prompt_label") or "Approve or deny the request above?"),
-                "buttons": buttons}
+        return {"prompt": words["prompt_label"], "buttons": buttons}
 
     @staticmethod
-    def build_semantic_markup(request_id: str, question: str, options: list[dict[str, Any]]) -> dict[str, Any]:
-        """One button per option of a clarify/confirm question (a list past three)."""
+    def build_semantic_markup(request_id: str, question: str, options: list[dict[str, Any]],
+                              **labels: Any) -> dict[str, Any]:
+        """One button per option of a clarify/confirm question (a list past three),
+        the prompt and the list's button in *labels*' words (the install's
+        when not given)."""
         from kazma_gateway.adapters.callback_store import encode_callback_data
+        from kazma_gateway.approval_words import button_words
 
         buttons = [
             (encode_callback_data(f"hitl:opt:{o.get('id', '')}:{request_id}", max_bytes=256),
@@ -510,8 +514,10 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             for o in (options or []) if o.get("id")
         ]
         if not buttons:
-            return WhatsAppAdapter.build_approval_keyboard(request_id)
-        return {"prompt": (question or "Choose an option")[:1024], "buttons": buttons, "list_button": "Options"}
+            return WhatsAppAdapter.build_approval_keyboard(request_id, **labels)
+        words = button_words(labels)
+        return {"prompt": (question or words["choose_label"])[:1024], "buttons": buttons,
+                "list_button": words["options_label"][:20]}
 
 
 def _default_name(kind: str, mime: str) -> str:

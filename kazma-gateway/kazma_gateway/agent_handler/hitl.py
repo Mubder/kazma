@@ -10,9 +10,9 @@ from typing import Any
 
 from kazma_core.english_count import count_noun
 
+from kazma_gateway.approval_words import BOTH, LANGS, button_labels, count, lang_of, say, say_key, word
 from kazma_gateway.gateway import IncomingMessage, OutboundMessage, SessionStore
 
-from .hitl_words import BOTH, button_labels, count, lang_of, say, say_key, word
 from .store import _build_target_id
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ __all__: list[str] = []
 
 
 def _minutes_ago(at: float | None) -> Callable[[str], str]:
-    """When *at* was, worded per language (``hitl_words``)."""
+    """When *at* was, worded per language (``approval_words``)."""
     import time
 
     if not at:
@@ -32,9 +32,21 @@ def _minutes_ago(at: float | None) -> Callable[[str], str]:
     return count("gateway.hitl.minutes_ago", minutes)
 
 
-def _tool_named(tool: Any) -> Any:
-    """A card's tool as its words name it: the name, or "the tool"."""
-    return str(tool) if tool else (lambda lang: word("gateway.hitl.the_tool", lang))
+def _tool_named(tool: Any, unnamed: str = "gateway.hitl.the_tool") -> Any:
+    """A card's tool as its words name it: the name, or the catalog's word
+    for a tool with none (*unnamed*: "the tool", "unknown tool")."""
+    return str(tool) if tool else (lambda lang: word(unnamed, lang))
+
+
+#: The states a card that is no longer active can be in, each worded
+#: (``gateway.hitl.state.<state>``): never the state's name in a sentence.
+_CLOSED_STATES = ("settled", "timeout", "superseded", "error")
+
+
+def _closed_because(state: str) -> Any:
+    """Why a card is no longer active, per language."""
+    key = f"gateway.hitl.state.{state}" if state in _CLOSED_STATES else "gateway.hitl.state.other"
+    return lambda lang: word(key, lang)
 
 
 async def _tapped_gate(requested_gate: str) -> Any:
@@ -83,7 +95,7 @@ def _decided_card_message(gate: Any, lang: str) -> str | None:
     if decision.startswith("deny"):
         return say_key("gateway.hitl.late_denied", lang, when=when, tool=tool)
     if gate.state in ("superseded", "error") or decision:
-        return say_key("gateway.hitl.late_inactive", lang, state=gate.state, tool=tool)
+        return say_key("gateway.hitl.late_inactive", lang, state=_closed_because(gate.state), tool=tool)
     return None
 
 
@@ -97,6 +109,42 @@ def _asker_language(messages: Any) -> str:
         if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str):
             return card_language(m["content"])
     return BOTH
+
+
+def _pressed_by_another(card: Any, whose: Any = None) -> bool:
+    """Whether the person pressing is not the card's asker: Spaces is
+    enforced and the account bound now (the presser, ``_decision_authorized``)
+    is not whose card it is (*whose*, else the card's own ``asker``). Before
+    Spaces the owner answers their own cards. No I/O."""
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    bound = current_scope()
+    if not spaces_enforced() or bound is None or not bound.asker:
+        return False
+    asker = str(getattr(whose, "asker", "") or (card.get("asker") if isinstance(card, dict) else "") or "")
+    return asker != bound.asker
+
+
+async def _presser_language(card: Any, whose: Any = None) -> str:
+    """The language a press is answered in: the card's when the presser is
+    its asker; otherwise the language the presser chose for their account
+    (``spaces.account_language``, kept since 5 Dec), both when they chose
+    none or it cannot be read. An approver in a shared space was answered in
+    the asker's language (the review of 699e2edc6, M1). What reaches the
+    asker's chat stays in the card's."""
+    if not _pressed_by_another(card, whose):
+        return lang_of(card)
+    from kazma_core.spaces.account_language import language_of
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import current_scope
+
+    bound = current_scope()
+    try:
+        chosen = await asyncio.to_thread(language_of, bound.asker if bound is not None else "")
+    except IdentityUnavailable:
+        logger.warning("[HITL] a presser's language could not be read; answered in both")
+        return BOTH
+    return chosen if chosen in LANGS else BOTH
 
 
 async def _stale_approval_message(
@@ -116,14 +164,17 @@ async def _stale_approval_message(
     an assistant answer, say so honestly — never claim "Nothing was
     executed" when work already completed.
 
-    In the card's language (its gate row's ``card_lang``), else the
-    language of the turn's last message, else both.
+    In the presser's language (:func:`_presser_language`: the card's, its
+    gate row's ``card_lang``, when they asked it), else the language of the
+    turn's last message, else both.
     """
     import time
 
     gate = await _tapped_gate(requested_gate)
     payload = getattr(gate, "payload", None)
-    lang = lang_of(payload()) if callable(payload) else BOTH
+    card = payload() if callable(payload) else {}
+    card = {**card, "asker": str(getattr(gate, "asker", "") or card.get("asker") or "")}
+    lang = await _presser_language(card)
     decided = _decided_card_message(gate, lang)
     if decided is not None:
         return decided
@@ -148,7 +199,7 @@ async def _stale_approval_message(
         next_nodes = getattr(snapshot, "next", None) or ()
         vals = getattr(snapshot, "values", None) or {}
         msgs = vals.get("messages") or []
-        if lang == BOTH:
+        if lang == BOTH and not _pressed_by_another(card):
             lang = _asker_language(msgs)
         has_assistant = any(
             isinstance(m, dict)
@@ -413,7 +464,7 @@ def _describe_noop(old: str, new: str, lang: str = "en") -> str | None:
     invisible differed -- bidi marks, a zero-width joiner, NBSP, CRLF, or
     NFC/NFD normalisation -- and the operator was asked to approve a change
     they had no way to see. Name the difference, or say there is none, in
-    *lang* (``hitl_words``).
+    *lang* (``approval_words``).
     """
     o, n = str(old or ""), str(new or "")
     if o == n:
@@ -550,17 +601,18 @@ def _decision_lines(request_id: str, *, approve: bool, why: str = "", lang: str 
     return [*(why or say_key("gateway.hitl.login_list_cut", lang)).splitlines(), *deny]
 
 
-def _forget_card_refusal(payload: dict[str, Any]) -> str:
+def _forget_card_refusal(payload: dict[str, Any], lang: str = BOTH) -> str:
     """Why a chat app cannot take this card's approval, or "": a forget by
     text whose chosen forms do not all fit the message (``card_notes.
-    forget_card_fits``) -- a form it forgets is never left off its card."""
+    forget_card_fits``, measured in the card's language) -- a form it
+    forgets is never left off its card. Said in *lang*: the card's on the
+    card, the presser's to a press."""
     from kazma_core.safety.card_notes import NOTE_TEXT, forget_card_fits
 
-    lang = str(payload.get("card_lang") or "")
-    if forget_card_fits(payload.get("card_notes"), lang):
+    if forget_card_fits(payload.get("card_notes"), lang_of(payload)):
         return ""
     words = NOTE_TEXT["forget_too_many"]
-    return words[lang] if lang in ("ar", "en") else f"{words['ar']}\n{words['en']}"
+    return say(lang, lambda each: words[each])
 
 
 def _follow_login_lines(name: str, args: Any, supplied: Any) -> str:
@@ -624,7 +676,7 @@ def _format_args_for_approval(
     Nothing is hidden silently now. Commands are shown whole when they fit,
     and when they genuinely cannot fit the card SAYS SO, in the imperative,
     rather than trailing off in an ellipsis that reads like formatting.
-    The card's own words are in *lang* (``hitl_words``).
+    The card's own words are in *lang* (``approval_words``).
     """
     import json
 
@@ -699,9 +751,12 @@ def _card_note_lines(payload: dict[str, Any]) -> list[str]:
 
 
 def _call_lines(tool: Any, args_str: str, lang: str) -> str:
-    """The card's call: its tool, then its arguments, labelled in *lang*."""
-    return (say_key("gateway.hitl.card_tool", lang, tool=str(tool)) + "\n"
-            + say_key("gateway.hitl.card_args", lang) + " " + args_str)
+    """The card's call: its tool, then its arguments, labelled in *lang*. In
+    both languages the two labels come first, each its own line, and the
+    arguments after them: "المعطيات:" stood alone above "Args: {...}"."""
+    named = say_key("gateway.hitl.card_tool", lang, tool=_tool_named(tool, "gateway.hitl.unknown_tool"))
+    labels = say_key("gateway.hitl.card_args", lang)
+    return named + "\n" + labels + ("\n" if lang == BOTH else " ") + args_str
 
 
 def _single_tool_card_text(
@@ -740,7 +795,7 @@ def _build_approval_prompt(
     without buttons, saying whom it waits for.
 
     Its words are in the language of the message it answers (``card_lang``),
-    both when it has none (``hitl_words``).
+    both when it has none (``approval_words``).
     """
     out = _approval_prompt(payload, thread_id, platform=platform)
     answerers = [str(a) for a in payload.get("answered_by") or () if a]
@@ -762,7 +817,7 @@ def _approval_prompt(
     """The card's text and controls, as everyone who may answer sees it."""
     request_id = _gate_request_id(thread_id, payload)
     lang = lang_of(payload)
-    tool = payload.get("tool", "unknown")
+    tool = str(payload.get("tool") or "")
     args = payload.get("args", {})
     # Credentials never reach the chat-visible card (http_request's
     # Authorization header, MCP env keys, git token URLs, vault_store's
@@ -779,7 +834,7 @@ def _approval_prompt(
     tools = payload.get("tools") or []
     _public, _labels, _clip = _public_card(tool, tools, lang)
     _note_lines = _card_note_lines(payload)
-    _forget_refused = _forget_card_refusal(payload)
+    _forget_refused = _forget_card_refusal(payload, lang)
     # S1-3: proposal-backed posts — show the STORED drafts this approval
     # publishes, resolved server-side from the durable artifact store. The
     # user approves the stored text, not the model's memory.
@@ -818,7 +873,7 @@ def _approval_prompt(
         for i, item in enumerate(tools, 1):
             if not isinstance(item, dict):
                 continue
-            tname = str(item.get("name") or item.get("tool") or "tool")
+            tname = str(item.get("name") or item.get("tool") or "")
             targs = redact_arguments(tname, item.get("args") or item.get("arguments") or {})
             supplied = item.get("login_lines")
             if isinstance(supplied, str) and supplied.strip():
@@ -827,7 +882,11 @@ def _approval_prompt(
                 tstr = _format_args_for_approval(tname, targs, budget=_MULTI_BUDGET, lang=lang)
             if _follow_card_clipped(tname, tstr):
                 chat_approve = False
-            lines.append(f"{i}. {tname}: {tstr}")
+            if tname:
+                lines.append(f"{i}. {tname}: {tstr}")
+            else:   # no name: the catalog's word, a line per language
+                *heads, last = say(lang, lambda each: f"{i}. {word('gateway.hitl.unknown_tool', each)}:").splitlines()
+                lines.extend([*heads, f"{last} {tstr}"])
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
         if not _labels["task"] and not _public:
@@ -856,7 +915,7 @@ def _approval_prompt(
         from kazma_gateway.adapters.markup import semantic_markup
 
         plat = (platform or "telegram").lower()
-        markup = semantic_markup(plat, request_id, question, options)
+        markup = semantic_markup(plat, request_id, question, options, **button_labels(lang))
         return {"text": text, "markup": markup, "platform": plat}
     # A single follow card holds its whole list at today's cap, so this stays
     # True for it; only the batch card above clips one (_payload_follow_clipped).
@@ -1211,13 +1270,12 @@ async def _not_recorded(recording: Any, lang: str = BOTH) -> tuple[str | None, s
     return None, str(gate or "")
 
 
-def _not_yours_text(card: dict[str, Any], refusal: str) -> str:
-    """What another person's press is told, in the card's language: whose
-    answer the card waits for (the names the card carries), or that it
-    cannot be read now. No I/O."""
+def _not_yours_text(card: dict[str, Any], refusal: str, lang: str = BOTH) -> str:
+    """What another person's press is told, in *lang* (theirs,
+    :func:`_presser_language`): whose answer the card waits for (the names
+    the card carries), or that it cannot be read now. No I/O."""
     from kazma_core.spaces.approvals import IDENTITY_UNAVAILABLE
 
-    lang = lang_of(card)
     if refusal == IDENTITY_UNAVAILABLE:
         return say_key("gateway.hitl.identity_unavailable", lang)
     names = [str(n) for n in card.get("answered_by_names") or () if n]
@@ -1404,6 +1462,7 @@ async def _chat_approval_stopped(
     *,
     approved: bool,
     is_task_grant: bool,
+    lang: str = BOTH,
 ) -> bool:
     """True when this chat press must not approve. Deny still answers the card.
 
@@ -1415,10 +1474,9 @@ async def _chat_approval_stopped(
     before anything is recorded; a one-time card stays answerable with
     Approve or Deny. A forget by text whose chosen forms the chat card could
     not all list is refused too: a form it forgets is never approved unseen.
-    Said in the card's language.
+    Said in *lang*, the presser's (``_presser_language``).
     """
-    lang = lang_of(pending)
-    refusal = _forget_card_refusal(pending) if approved and isinstance(pending, dict) else ""
+    refusal = _forget_card_refusal(pending, lang) if approved and isinstance(pending, dict) else ""
     if refusal:
         logger.warning("[HITL] a forget by text with too many forms to show refused from chat thread=%s",
                        target_thread)
@@ -1591,7 +1649,9 @@ async def _handle_hitl_resume_here(
                     )
                 return True
 
-            lang = lang_of(pending)
+            # The presser's language (the card's, when they asked it).
+            lang = await _presser_language(pending)
+            card_lang = lang_of(pending)
             if _approval_card_is_stale(msg, requested_gate, pending):
                 await manager.send(OutboundMessage(
                     target_id=_build_target_id(msg.platform, ctx),
@@ -1611,19 +1671,20 @@ async def _handle_hitl_resume_here(
                 _live = pending if isinstance(pending, dict) else {}
                 refused_by_rule, whose = await asyncio.to_thread(
                     refusal_for_card, target_thread, str(_live.get("interrupt_id") or ""), _live)
+                lang = await _presser_language(_live, whose)
                 if refused_by_rule:
                     logger.warning("[HITL] %s's press on thread=%s refused: %s", platform,
                                    target_thread[:12], refused_by_rule)
                     await manager.send(OutboundMessage(
                         target_id=_build_target_id(msg.platform, ctx),
-                        text=_not_yours_text(_live, refused_by_rule),
+                        text=_not_yours_text(_live, refused_by_rule, lang),
                         context_metadata=ctx,
                     ))
                     return True
 
             if await _chat_approval_stopped(
                 msg, manager, ctx, target_thread, pending,
-                approved=approved, is_task_grant=is_task_grant,
+                approved=approved, is_task_grant=is_task_grant, lang=lang,
             ):
                 return True
 
@@ -1735,6 +1796,8 @@ async def _handle_hitl_resume_here(
                 whose is not None and target_thread != thread_id), approved=approved, lang=lang)
         if destination is not None:
             deliver_platform, deliver_target, deliver_ctx = destination
+            # The presser's chat hears it in theirs; the asker's in the card's.
+            told = lang if deliver_target == _build_target_id(msg.platform, ctx) else card_lang
             await _deliver_resume(
                 manager,
                 platform=deliver_platform,
@@ -1744,7 +1807,7 @@ async def _handle_hitl_resume_here(
                 result_state=result_state,
                 chained=chained,
                 fallback_text=say_key("gateway.hitl.approved_continuing" if approved
-                                      else "gateway.hitl.denied_done", lang),
+                                      else "gateway.hitl.denied_done", told),
             )
     except Exception:
         logger.exception("[HITL] Resume failed for thread=%s", target_thread)

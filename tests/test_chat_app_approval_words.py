@@ -10,16 +10,27 @@ approval was carried out; nothing was run."
 
 Now they come from the catalog (``gateway.hitl.*``,
 ``kazma_ui/i18n/catalog/chat_app_approvals.py``, and the web card's own keys
-where it has the words already) through ``agent_handler/hitl_words.py``: in
-the card's language (``card_lang``, the language of the message it answers),
-in both when it has none -- Arabic first, each language its own line, so
-each line takes its own direction wherever it is shown (UI 1).
+where it has the words already) through ``kazma_gateway/approval_words.py``:
+in the card's language (``card_lang``, the language of the message it
+answers), in both when it has none -- Arabic first, each language its own
+line, so each line takes its own direction wherever it is shown (UI 1).
+
+The review of 699e2edc6 (M1, M2, L1, L3): a press by someone other than the
+card's asker -- an approver in a shared space -- was answered in the asker's
+language, not the presser's own (``spaces.account_language``); the adapters'
+own press answers (Telegram's pop-up, the admin refusals), a WhatsApp option
+list and the builders' defaults stayed English outside the gate; a lone
+English word ("Denied.") passed the gate; an unnamed tool read
+"الأداة: unknown"; a card with no language left "المعطيات:" alone above
+"Args: {...}" and named a closed card's raw state; the gate row's message
+put English first.
 
 The behavioural tests fail on the code before this change (English for
 everyone; ``_say_chat_gone`` and the expiry notice took no language). The
-gates read ``hitl.py`` itself: no English sentence outside the catalog, every
-key it names in both languages, every worded helper called with its
-language -- each with a negative control.
+gates read the source: no English -- a sentence, or a lone capitalised word
+-- in ``hitl.py``, ``approval_words.py`` or the adapters' approval and press
+functions outside the catalog, every key named in both languages, every
+worded helper called with its language -- each with a negative control.
 """
 
 from __future__ import annotations
@@ -36,13 +47,23 @@ from unittest.mock import AsyncMock
 import pytest
 from kazma_ui.i18n import TRANSLATIONS, t
 
+import tests.test_chat_approvals_asker as _asker
+
+#: The Spaces press tests' world: a shared space's group, Dana and Rami
+#: members, Omar outside it, the real gateway handler.
+world = _asker.world
+
 ROOT = Path(__file__).resolve().parents[1]
 HITL = ROOT / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "hitl.py"
-WORDS = ROOT / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "hitl_words.py"
+WORDS = ROOT / "kazma-gateway" / "kazma_gateway" / "approval_words.py"
+GATEWAY = ROOT / "kazma-gateway" / "kazma_gateway"
 
 _ARABIC = re.compile("[؀-ۿ]")
 #: Two English words in a row: a sentence, a label, a heading.
-_ENGLISH = re.compile(r"[A-Za-z]{2,}[ ,]+[A-Za-z]{2,}")
+_SENTENCE = re.compile(r"[A-Za-z]{2,}[ ,]+[A-Za-z]{2,}")
+#: What the gate refuses: a sentence, or one capitalised word on its own
+#: ("Denied.", "Approve") -- not an identifier, a key or a dotted name.
+_ENGLISH = re.compile(_SENTENCE.pattern + r"|(?<![A-Za-z_.])[A-Z][a-z]{2,}(?![A-Za-z_])")
 
 
 def _card(lang: str, tool: str = "file_write", **extra: Any) -> dict[str, Any]:
@@ -67,7 +88,7 @@ def _has_english_words(text: str) -> bool:
     """English prose in *text*, outside what stays as written: the command
     words of a typed decision (``hitl approve``) and names like YOLO."""
     plain = re.sub(r"hitl (approve|deny)\b", "", text)
-    return bool(_ENGLISH.search(plain))
+    return bool(_SENTENCE.search(plain))
 
 
 # ── the card ─────────────────────────────────────────────────────────────
@@ -95,7 +116,10 @@ def test_a_card_with_no_language_says_each_line_in_one_language_arabic_first():
     text = _prompt(_card(""))["text"]
     lines = text.splitlines()
     assert lines[:2] == [t("gateway.hitl.approval_required", "ar"), "⚠️ Approval required"]
-    assert lines[2:4] == ["الأداة: file_write", "Tool: file_write"]
+    # Both labels first, each its own line, then the arguments (L3): the
+    # Arabic label stood alone above "Args: path: ...".
+    assert lines[2:6] == ["الأداة: file_write", "Tool: file_write", "المعطيات:", "Args:"]
+    assert lines[6] == "path: notes.txt", lines
     for line in lines:
         assert not (_ARABIC.search(line) and _has_english_words(line)), f"a line in two languages: {line!r}"
 
@@ -211,10 +235,166 @@ def test_a_task_approval_of_a_post_is_refused_in_the_cards_language(monkeypatch)
 def test_someone_elses_card_is_said_whose_in_its_language():
     from kazma_gateway.agent_handler.hitl import _not_yours_text
 
-    assert _not_yours_text({"card_lang": "ar", "answered_by_names": ["دانة"]}, "") == (
+    assert _not_yours_text({"card_lang": "en", "answered_by_names": ["دانة"]}, "", "ar") == (
         "ليس لك أن تجيب عن طلب الموافقة هذا؛ فهو ينتظر ردّ دانة.")
-    assert _not_yours_text({"card_lang": "en"}, "") == t("gateway.hitl.not_yours", "en")
+    assert _not_yours_text({"card_lang": "ar"}, "", "en") == t("gateway.hitl.not_yours", "en")
     assert _not_yours_text({}, "") == t("gateway.hitl.not_yours", "ar") + "\n" + t("gateway.hitl.not_yours", "en")
+
+
+# ── a press by someone else: the presser's language (M1) ────────────────
+
+
+@pytest.fixture
+def garden(world):
+    """Dana asks in Arabic in the shared space's group; her card waits.
+    (``tests/test_chat_approvals_asker.py``'s world: Spaces enforced, Dana
+    and Rami members of Garden.)"""
+    from tests.test_chat_approvals_asker import _paused_card
+
+    thread, card = _paused_card(world)
+    card["card_lang"] = "ar"
+    return SimpleNamespace(world=world, thread=thread)
+
+
+def _chooses(world: Any, who: str, language: str) -> None:
+    from kazma_core.spaces import account_language
+
+    account_language.set_language(world.who[who], language)
+
+
+def test_an_approver_is_answered_in_their_own_language_not_the_askers(garden):
+    """Rami (English) presses Dana's Arabic card in the shared space: he is
+    told it is not his in English. Before, in Arabic: the card's language."""
+    from tests.test_chat_approvals_asker import _press
+
+    _chooses(garden.world, "rami", "en")
+    said = _press(garden.world, "rami", garden.thread)
+    assert "not yours" in said and not _ARABIC.search(said.replace(garden.world.who["dana"], "")), said
+
+
+def test_a_presser_with_no_language_chosen_is_answered_in_both(garden):
+    from tests.test_chat_approvals_asker import _press
+
+    said = _press(garden.world, "rami", garden.thread)
+    lines = said.splitlines()
+    assert len(lines) == 2 and _ARABIC.search(lines[0]) and "not yours" in lines[1], said
+
+
+def test_a_stale_press_is_told_in_the_pressers_language_and_the_askers_in_the_cards(garden):
+    """The same stale press, by Rami (English) and by Dana, the card's asker
+    (control: her card's Arabic, whatever she chose)."""
+    from tests.test_chat_approvals_asker import _say
+
+    _chooses(garden.world, "rami", "en")
+    _chooses(garden.world, "dana", "en")
+    for who, lang in (("rami", "en"), ("dana", "ar")):
+        _say(garden.world, who, f"/hitl approve {garden.thread}~an-older-card", group=True, press=True)
+        assert garden.world.sent[-1][1] == t("gateway.hitl.card_stale", lang), (who, garden.world.sent[-1])
+
+
+# ── the adapters' own words on the approval path (M2) ───────────────────
+
+
+@pytest.fixture
+def arabic_install(monkeypatch):
+    import kazma_ui.i18n as i18n
+
+    monkeypatch.setattr(i18n, "_install_lang", "ar")
+
+
+def _telegram_press(monkeypatch, data: str, *, admin: bool) -> list[str]:
+    """A press through Telegram's real callback handler; its pop-ups."""
+    from unittest.mock import MagicMock
+
+    from kazma_gateway.adapters.telegram import TelegramAdapter
+
+    monkeypatch.setenv("KAZMA_GATEWAY_ADMINS", "telegram:424242" if admin else "telegram:the_operator")
+    adapter = TelegramAdapter(token="fake", allow_all=True)
+    answers: list[str] = []
+
+    async def answer(_cb: str, text: Any = None, *_a: Any, **_k: Any) -> None:
+        answers.append(text)
+
+    adapter._answer_callback_query = answer  # type: ignore[method-assign]
+    adapter._spawn = lambda coro, **_k: asyncio.ensure_future(coro)  # type: ignore[method-assign]
+    adapter._queue = MagicMock()
+    adapter._queue.put = AsyncMock()
+
+    async def press() -> None:
+        await adapter._handle_callback_query({"id": "cb-1", "data": data, "from": {"id": 424242},
+                                              "message": {"chat": {"id": 1, "type": "private"}}})
+        await asyncio.sleep(0)
+
+    asyncio.run(press())
+    return answers
+
+
+def test_telegrams_press_pop_ups_are_in_the_installs_language(monkeypatch, arabic_install):
+    assert _telegram_press(monkeypatch, "hitl:approve:req-1", admin=True) == [t("gateway.press.approved", "ar")]
+    assert _telegram_press(monkeypatch, "hitl:deny:req-1", admin=True) == [t("gateway.press.denied", "ar")]
+    refused = _telegram_press(monkeypatch, "hitl:approve:req-1", admin=False)
+    assert len(refused) == 1 and refused[0].startswith("غير مصرّح: الموافقة على أداة خطرة"), refused
+
+
+def test_control_an_english_install_keeps_english_pop_ups(monkeypatch):
+    assert _telegram_press(monkeypatch, "hitl:approve:req-1", admin=True) == ["✅ Approved — processing..."]
+    assert "Not authorized" in _telegram_press(monkeypatch, "hitl:approve:req-1", admin=False)[0]
+
+
+def test_a_question_with_no_options_falls_back_to_buttons_in_the_cards_language():
+    card = _card("ar", kind="semantic_clarify", items=[{"question": "أي ملف؟", "options": []}])
+    assert _buttons(_prompt(card)["markup"]) == ["✅ موافقة", "❌ رفض", "🔓 موافقة للمهمة"]
+    whatsapp = _prompt(card, platform="whatsapp")["markup"]
+    assert [label for _data, label in whatsapp["buttons"]] == ["موافقة", "رفض", "موافقة للمهمة"]
+
+
+def test_whatsapps_option_list_is_worded_in_the_cards_language():
+    from kazma_gateway.adapters.whatsapp import WhatsAppAdapter
+    from kazma_gateway.approval_words import button_labels
+
+    options = [{"id": str(n), "label": f"#{n}"} for n in range(5)]
+    markup = WhatsAppAdapter.build_semantic_markup("req-1", "", options, **button_labels("ar"))
+    assert (markup["prompt"], markup["list_button"]) == (t("gateway.hitl.choose_option", "ar"), "الخيارات")
+
+
+def test_a_builder_given_no_words_takes_the_installs(arabic_install):
+    """The builders' own English defaults were what a card with no labels
+    showed (a question with no options on every app, Slack's cut details)."""
+    from kazma_gateway.adapters.platform_keyboards import slack_approval_blocks
+    from kazma_gateway.adapters.telegram_keyboards import build_approval_keyboard
+
+    assert _buttons(build_approval_keyboard("req-1")) == ["✅ موافقة", "❌ رفض", "🔓 موافقة للمهمة"]
+    blocks = slack_approval_blocks("req-1", details="x" * 150_000)
+    cut = [b["text"]["text"] for b in blocks if b.get("type") == "section"][-1]
+    assert cut == t("gateway.hitl.details_cut", "ar"), cut
+
+
+# ── L1, L3 ──────────────────────────────────────────────────────────────
+
+
+def test_a_card_with_no_tool_name_says_so_in_its_language():
+    card = _card("ar")
+    del card["tool"]
+    text = _prompt(card)["text"]
+    assert "الأداة: أداة غير معروفة" in text and "unknown" not in text, text
+
+
+def test_a_closed_cards_state_is_worded_not_named(monkeypatch):
+    gate = SimpleNamespace(is_live=False, tool="file_write", settled_at=time.time() - 300, claimed_at=None,
+                           state="superseded", decision="", actor="", ended_reason="",
+                           payload=lambda: {"card_lang": "ar"})
+    said = _late_tap(monkeypatch, gate)
+    assert said == t("gateway.hitl.late_inactive", "ar", state="حلّت محلها بطاقة أحدث", tool="file_write"), said
+    assert "superseded" not in said
+
+
+def test_the_gate_rows_two_languages_put_arabic_first():
+    """One order for a text in both languages: the gate row's message put
+    English first while a chat app put Arabic first."""
+    from kazma_ui.chat_runs_end import _fate_words
+
+    first, second = _fate_words()["not_run"].splitlines()
+    assert (first, second) == (t("runs.gate_fate.not_run", "ar"), t("runs.gate_fate.not_run", "en"))
 
 
 def test_an_expiry_is_said_in_the_expired_cards_language(monkeypatch):
@@ -239,10 +419,36 @@ def test_an_expiry_is_said_in_the_expired_cards_language(monkeypatch):
 
 # ── the gates ────────────────────────────────────────────────────────────
 
-#: Functions whose English words are not sent to a person, with why.
+_SWARM_CARD = ("the swarm bus's own approval card (a worker's call, swarm.shared_approvals), not a chat "
+               "app's turn approval: its words are a follow-up of their own")
+
+#: (file under kazma_gateway/, function) whose English words are not sent
+#: to a person, or belong to another path, with why.
 DECLARED = {
-    "approval_card_suppressed": "why a card was withheld: the gateway logs it (graph.py), nobody is sent it",
+    ("agent_handler/hitl.py", "approval_card_suppressed"):
+        "why a card was withheld: the gateway logs it (graph.py), nobody is sent it",
+    ("adapters/discord_bus.py", "request_approval"): _SWARM_CARD,
+    ("adapters/slack_bus.py", "request_approval"): _SWARM_CARD,
+    ("adapters/telegram_bus.py", "request_approval"): _SWARM_CARD,
 }
+
+#: The functions of the adapters and the allowlists on a chat app's approval
+#: path: a card's buttons, a question's options, an answer to a press, the
+#: admin hint a refused press gives.
+_PRESS_PATH = re.compile(r"approval|semantic|_press_|admin_hint")
+
+#: What the gate reads: these files whole, and in the others the functions
+#: on the approval path (``_PRESS_PATH``).
+_WHOLE = ("agent_handler/hitl.py", "approval_words.py")
+
+
+def _scanned() -> list[tuple[str, re.Pattern[str] | None]]:
+    """``(file under kazma_gateway/, function filter)``: every file the gate
+    reads, enumerated from the tree (``None``: the whole file)."""
+    out: list[tuple[str, re.Pattern[str] | None]] = [(rel, None) for rel in _WHOLE]
+    for path in sorted((GATEWAY / "adapters").glob("*.py")) + [GATEWAY / "allowlists.py"]:
+        out.append((path.relative_to(GATEWAY).as_posix(), _PRESS_PATH))
+    return out
 
 
 def _docstrings(tree: ast.AST) -> set[int]:
@@ -255,35 +461,59 @@ def _docstrings(tree: ast.AST) -> set[int]:
     return out
 
 
-def _not_said(tree: ast.AST) -> set[int]:
+def _functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _not_said(tree: ast.AST, declared: set[str]) -> set[int]:
     """Strings nobody is sent: a log line's, a log label (``label=``), a
-    declared function's (:data:`DECLARED`)."""
+    declared function's (*declared*, :data:`DECLARED`)."""
     out: set[int] = set()
     for node in ast.walk(tree):
         logged = (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                   and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger")
-        declared = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in DECLARED
-        if logged or declared:
+        if logged or (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in declared):
             out.update(id(sub) for sub in ast.walk(node))
         if isinstance(node, ast.keyword) and node.arg == "label":
             out.update(id(sub) for sub in ast.walk(node.value))
     return out
 
 
-def english_said(source: str) -> list[str]:
-    """Every English sentence *source* holds where a person may be sent it."""
+def english_said(source: str, *, only: re.Pattern[str] | None = None,
+                 declared: set[str] = frozenset()) -> list[str]:
+    """Every English word *source* holds where a person may be shown it: a
+    sentence, or a lone capitalised word. *only*: just the functions whose
+    name it matches."""
     tree = ast.parse(source)
-    skip = _docstrings(tree) | _not_said(tree)
-    return [f"{node.lineno}: {node.value[:60]!r}" for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip
-            and _ENGLISH.search(node.value)]
+    skip = _docstrings(tree) | _not_said(tree, set(declared))
+    roots = [tree] if only is None else [fn for fn in _functions(tree) if only.search(fn.name)]
+    seen: set[int] = set()
+    found = []
+    for root in roots:
+        for node in ast.walk(root):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip
+                    and id(node) not in seen and _ENGLISH.search(node.value)):
+                seen.add(id(node))
+                found.append(f"{node.lineno}: {node.value[:60]!r}")
+    return found
 
 
-def test_every_word_a_chat_apps_approval_sends_comes_from_the_catalog():
-    found = english_said(HITL.read_text(encoding="utf-8"))
-    assert not found, "English written into hitl.py instead of the catalog (gateway.hitl.*):\n  " + "\n  ".join(found)
-    source = HITL.read_text(encoding="utf-8")
-    assert all(f"def {name}(" in source for name in DECLARED), "a declared function is gone: drop it"
+def test_every_word_a_chat_apps_approval_shows_comes_from_the_catalog():
+    found, read = [], set()
+    for rel, only in _scanned():
+        source = (GATEWAY / rel).read_text(encoding="utf-8")
+        declared = {fn for (file, fn) in DECLARED if file == rel}
+        assert all(f"def {fn}(" in source for fn in declared), f"a declared function of {rel} is gone: drop it"
+        found += [f"{rel}:{hit}" for hit in english_said(source, only=only, declared=declared)]
+        tree = ast.parse(source)
+        read |= {fn.name for fn in _functions(tree) if only is None or only.search(fn.name)}
+    assert not found, "English written in instead of the catalog (gateway.hitl.*, gateway.press.*):\n  " + \
+        "\n  ".join(found)
+    # The enumeration reaches every approval path the review named.
+    assert {"_approval_prompt", "_say_chat_gone", "button_labels", "build_approval_keyboard",
+            "build_semantic_keyboard", "build_semantic_markup", "discord_approval_components",
+            "slack_approval_blocks", "discord_semantic_components", "slack_semantic_blocks",
+            "_press_answer", "_press_refused", "_press_needs_admin", "admin_hint"} <= read, read
 
 
 def test_negative_control_the_gate_sees_a_sentence_written_in():
@@ -296,8 +526,25 @@ def test_negative_control_the_gate_sees_a_sentence_written_in():
     assert english_said(planted) == ["4: 'This chat went away; nothing was run.'"]
 
 
-_KEY = re.compile(r"^(gateway\.hitl|chat|runs)\.[a-z0-9_.]+$")
-_WORDING = ("say_key", "word", "count", "t", "t_plural")
+def test_negative_control_the_gate_sees_a_lone_word_on_the_approval_path():
+    """L1: "Denied." and a button's "Deny" are one word each; the old
+    pattern needed two. Off the approval path (a personality picker) the
+    same word is not read, and a key or a style is never a word."""
+    planted = (
+        'def _press_answer(kind):\n'
+        '    return "Denied." if kind else None\n'
+        'def build_approval_keyboard(r):\n'
+        '    return {"text": "Deny", "style": "primary", "id": "hitl.deny"}\n'
+        'def build_personality_keyboard(names):\n'
+        '    return {"text": "Deny"}\n'
+    )
+    assert english_said(planted, only=_PRESS_PATH) == ["2: 'Denied.'", "4: 'Deny'"]
+    assert english_said('x = "Denied."\n') == ["1: 'Denied.'"]
+    assert re.search(r"(?<![A-Za-z_.])[A-Z][a-z]{2,}", "Denied.") and not _SENTENCE.search("Denied.")
+
+
+_KEY = re.compile(r"^(gateway\.(hitl|press|admin_hint)|chat|runs)\.[a-z0-9_.]+$")
+_WORDING = ("say_key", "word", "count", "t", "t_plural", "install_word")
 
 
 def _keys_named(source: str) -> tuple[set[str], set[str]]:
@@ -351,10 +598,16 @@ def missing_words(source: str) -> list[str]:
     return out
 
 
+def _approval_sources() -> str:
+    """Every file the approval-words gate reads, joined."""
+    return "\n".join((GATEWAY / rel).read_text(encoding="utf-8") for rel, _only in _scanned())
+
+
 def test_every_key_a_chat_apps_approval_names_is_in_both_languages():
-    keys, heads = _keys_named(HITL.read_text(encoding="utf-8") + "\n" + WORDS.read_text(encoding="utf-8"))
-    assert len(keys) > 40 and {"runs.gate_fate.", "chat.hitl_public_"} <= heads, (len(keys), heads)
-    missing = missing_words(HITL.read_text(encoding="utf-8") + "\n" + WORDS.read_text(encoding="utf-8"))
+    keys, heads = _keys_named(_approval_sources())
+    assert len(keys) > 50 and {"runs.gate_fate.", "chat.hitl_public_"} <= heads, (len(keys), heads)
+    assert {"gateway.press.approved", "gateway.press.needs_admin", "gateway.admin_hint.spaces"} <= keys, keys
+    missing = missing_words(_approval_sources())
     assert not missing, f"named but not in the catalog in English and Arabic: {missing}"
 
 

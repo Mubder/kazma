@@ -69,26 +69,29 @@ def approval_markup(platform: str | None, request_id: str, *, details: str = "",
     return None
 
 
-def semantic_markup(platform: str | None, request_id: str, question: str, options: list[dict[str, Any]]) -> Any:
-    """One button per option of a clarify/confirm question on *platform*, or None."""
+def semantic_markup(platform: str | None, request_id: str, question: str, options: list[dict[str, Any]],
+                    **labels: Any) -> Any:
+    """One button per option of a clarify/confirm question on *platform*, or None.
+    *labels*: the words of what a question with no options falls back to, in
+    the card's language (``approval_words.button_labels``)."""
     plat = (platform or "telegram").lower()
     try:
         if plat == "telegram":
             from kazma_gateway.adapters.telegram_keyboards import build_semantic_keyboard
 
-            return build_semantic_keyboard(request_id, options)
+            return build_semantic_keyboard(request_id, options, **labels)
         if plat == "discord":
             from kazma_gateway.adapters.platform_keyboards import discord_semantic_components
 
-            return discord_semantic_components(request_id, options)
+            return discord_semantic_components(request_id, options, **labels)
         if plat == "slack":
             from kazma_gateway.adapters.platform_keyboards import slack_semantic_blocks
 
-            return slack_semantic_blocks(request_id, question, options)
+            return slack_semantic_blocks(request_id, question, options, **labels)
         if plat == "whatsapp":
             from kazma_gateway.adapters.whatsapp import WhatsAppAdapter
 
-            return WhatsAppAdapter.build_semantic_markup(request_id, question, options)
+            return WhatsAppAdapter.build_semantic_markup(request_id, question, options, **labels)
     except Exception as exc:  # noqa: BLE001 - the card's text still says how to answer
         logger.warning("Option buttons could not be built for %s: %s", plat, exc, exc_info=True)
     return None

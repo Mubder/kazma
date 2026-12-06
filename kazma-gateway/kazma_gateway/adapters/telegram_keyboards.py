@@ -15,8 +15,7 @@ __all__ = [
 
 
 def build_approval_keyboard(
-    request_id: str, *, approve_label: str = "", task: bool = True,
-    approve: bool = True, deny_label: str = "", task_label: str = "", prompt_label: str = "",
+    request_id: str, *, task: bool = True, approve: bool = True, **labels: Any,
 ) -> dict[str, Any]:
     """Build an inline keyboard for HITL approval prompts.
 
@@ -32,13 +31,15 @@ def build_approval_keyboard(
     (*approve_label*, "Post now") and has no task approval (``task=False``):
     it takes a one-time approval only (2026-10-16).
 
-    *deny_label* and *task_label* are the other buttons' words in the card's
-    language (``agent_handler.hitl_words.button_labels``); *prompt_label* is
-    a list's question, which inline buttons do not ask.
+    *labels* are the buttons' words in the card's language
+    (``approval_words.button_labels``); one not given is the install's
+    (``approval_words.button_words``).
     """
-    del prompt_label
+    from kazma_gateway.approval_words import button_words
+
+    words = button_words(labels)
     deny = {
-        "text": f"❌ {deny_label or 'Deny'}",
+        "text": f"❌ {words['deny_label']}",
         "callback_data": encode_callback_data(f"hitl:deny:{request_id}"),
     }
     if not approve:
@@ -46,7 +47,7 @@ def build_approval_keyboard(
     rows: list[list[dict[str, Any]]] = [
         [
             {
-                "text": f"✅ {approve_label}" if approve_label else "✅ Approve",
+                "text": f"✅ {words['approve_label']}",
                 "callback_data": encode_callback_data(f"hitl:approve:{request_id}"),
             },
             deny,
@@ -55,17 +56,18 @@ def build_approval_keyboard(
     if task:
         rows.append([
             {
-                "text": f"🔓 {task_label or 'Approve for task'}",
+                "text": f"🔓 {words['task_label']}",
                 "callback_data": encode_callback_data(f"hitl:approve_task:{request_id}"),
             },
         ])
     return {"inline_keyboard": rows}
 
 
-def build_semantic_keyboard(request_id: str, options: list[dict]) -> dict[str, Any]:
+def build_semantic_keyboard(request_id: str, options: list[dict], **labels: Any) -> dict[str, Any]:
     """Build an inline keyboard for a semantic clarify/confirm card.
 
-    One button per option (callback: ``hitl:opt:{option_id}:{request_id}``).
+    One button per option (callback: ``hitl:opt:{option_id}:{request_id}``);
+    with none, the approval buttons, in *labels*' words.
     """
     rows = []
     for opt in (options or []):
@@ -75,7 +77,7 @@ def build_semantic_keyboard(request_id: str, options: list[dict]) -> dict[str, A
             "text": label,
             "callback_data": encode_callback_data(f"hitl:opt:{oid}:{request_id}"),
         }])
-    return {"inline_keyboard": rows} if rows else build_approval_keyboard(request_id)
+    return {"inline_keyboard": rows} if rows else build_approval_keyboard(request_id, **labels)
 
 
 def build_personality_keyboard(personalities: list[str]) -> dict[str, Any]:
