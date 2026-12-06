@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## The swarm soak's "7 running at once", at its root (2026-12-06)
+
+- **It was the wall clock, not the engine**: in prepush's Linux container
+  the wall clock stepped back about 2.8 seconds under load, and a task
+  admitted after the step was stamped inside the span of one that had
+  ended before it. The soak counted the store's wall-clock start and end
+  times, so it read 7, 8 or 9 tasks at once (19 of 30 runs under load)
+  while the engine never held more than its 6 slots.
+- **The soak now counts what the engine enforced, and what the store held,
+  without the wall clock**: every admission slot taken and given back
+  (on a clock that never steps, across restarts), and the rows the store
+  held as running at once in the order it committed them. A real seventh
+  slot fails the run, and so does a seventh row stored running while a
+  slot was freed before its task's ending was written. The store's
+  wall-clock count and the clock's step are reported beside them.
+
 ## Masking: what the last reviews left (2026-12-06)
 
 - **A PIN in lower case is masked.** `pin: …`, `Pin：…`, `pin 4821`,
