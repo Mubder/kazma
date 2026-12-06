@@ -70,7 +70,7 @@ def test_the_admin_makes_both_kinds_of_shared_space(lang, tmp_path):
 
             # A plain shared space: the default kind.
             assert pg.locator("#people-space-kind-plain").is_checked()
-            assert not pg.locator("#people-space-folder").is_visible()
+            assert not pg.locator("#people-space-folder").is_visible()  # never shown
             pg.fill("#people-space-name", "Family")
             pg.click("#people-space-create")
             spaces = _created(pg, 0)
@@ -232,7 +232,7 @@ def test_the_header_says_which_space_and_opens_a_private_chat(lang):
             assert page.evaluate("() => location.pathname") == "/chat"
             kind.wait_for(state="visible", timeout=20000)
             assert kind.inner_text().strip() == _t("spaces.kind_personal", lang)
-            assert not page.locator("#new-private-chat").is_visible()
+            assert not page.locator("#new-private-chat").is_visible()  # never shown
 
             # A message there is a chat of the person's own space, recorded
             # there; the shared space does not hold it.

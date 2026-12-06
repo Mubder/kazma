@@ -166,7 +166,7 @@ def test_a_person_links_telegram_from_my_account(lang):
             done.wait_for(state="visible", timeout=20000)
             assert done.inner_text().strip() == _t(
                 "chat_links.done", lang, platform="Telegram", id=str(TG_USER))
-            assert not pg.locator("[data-chat-link-code-box]").is_visible(), "the code is gone once used"
+            pg.locator("[data-chat-link-code-box]").wait_for(state="hidden", timeout=10000)  # the code is gone once used
             assert chat_links._link_of("telegram", TG_USER) == person["id"]
         finally:
             browser.close()

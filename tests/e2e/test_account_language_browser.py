@@ -123,7 +123,7 @@ def test_the_sign_in_page_switch_keeps_the_name_and_says_the_password(lang):
             with pg.expect_navigation():
                 back.click()
             assert _page_lang(pg)[0] == lang and pg.input_value("#username") == NAME
-            assert not pg.locator("#err").is_visible(), "nothing was lost this time"
+            assert not pg.locator("#err").is_visible(), "nothing was lost this time"  # never shown
         finally:
             browser.close()
 

@@ -33,7 +33,12 @@ provider list as data with per-type forms, per-model details with
   2. free for a server on this network (`url_is_local`);
   3. the Anthropic and Bedrock tables, matched by `table_price`: a dated id
      or variant only, never a newer version (`claude-opus-4-5` is not
-     `claude-opus-4`);
+     `claude-opus-4`). One copy, `model_prices.VENDOR_TABLES` (the clients'
+     `_MODEL_COSTS` are it), and Model details reads it too
+     (`model_details._catalog`, which also takes a dated id of a catalogued
+     model): a dated id the client charged from its table showed "Not
+     known" on the page (2026-12-06). Gate:
+     `test_every_client_table_price_reaches_model_details`;
   4. otherwise unknown.
 
   OpenRouter's own `usage.cost` wins over all of them. `LLMConfig`'s prices

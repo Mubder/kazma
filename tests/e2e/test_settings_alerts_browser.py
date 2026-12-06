@@ -272,7 +272,7 @@ def test_a_separate_alerts_bot_from_the_alerts_tab(setup, monkeypatch) -> None:
                 pg = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US").new_page()
                 pg.on("pageerror", lambda exc: errors.append(str(exc)))
                 _open_alerts(pg, h.base, "Alerts")
-                assert not pg.locator("#alerts-bot-fields").is_visible()
+                assert not pg.locator("#alerts-bot-fields").is_visible()  # never shown
                 assert pg.locator("[data-route=telegram] .alerts-row-line").inner_text() != "The alerts bot's chat"
                 pg.locator("#alerts-bot-choice").select_option("alerts_bot")
                 pg.locator("#alerts-bot-fields").wait_for(state="visible", timeout=10000)
@@ -295,7 +295,7 @@ def test_a_separate_alerts_bot_from_the_alerts_tab(setup, monkeypatch) -> None:
                 assert pg.locator("#alerts-bot-token").get_attribute("placeholder").startswith("Saved")
                 assert pg.locator("[data-route=telegram] .alerts-row-line").inner_text() == "The alerts bot's chat"
                 assert pg.locator("#alerts-guard-by-bot").is_visible()
-                assert not pg.locator("#alerts-guard-chat").is_visible()
+                pg.locator("#alerts-guard-chat").wait_for(state="hidden", timeout=10000)  # leaves on the save
                 _shot(pg, "en-alerts-bot")
 
                 # A test alert goes from the alerts bot to its chat.
@@ -321,7 +321,15 @@ def test_a_separate_alerts_bot_from_the_alerts_tab(setup, monkeypatch) -> None:
                 # Back to Kazma's chat bot: the guard's chat field returns.
                 pg.reload()
                 pg.locator("#alerts-routes").wait_for(state="visible", timeout=20000)
+                # The page's settings load after the cards show: a choice made
+                # before they land is overwritten by the saved one, and Save
+                # stays disabled (CI on e1032db00 timed out clicking it). Wait
+                # for the saved choice, change it, and for Save to be enabled.
+                pg.wait_for_function("(document.querySelector('#alerts-bot-choice') || {}).value === 'alerts_bot'",
+                                     timeout=20000)
                 pg.locator("#alerts-bot-choice").select_option("chat_bot")
+                pg.wait_for_function("(document.querySelector('#alerts-save') || {}).disabled === false",
+                                     timeout=15000)
                 pg.locator("#alerts-save").click()
                 pg.wait_for_function(
                     "fetch('/api/settings/alerts').then(r => r.json()).then(d => d.bot.choice === 'chat_bot')",

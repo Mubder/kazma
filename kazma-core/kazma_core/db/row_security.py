@@ -76,6 +76,7 @@ from kazma_core.db.pg_schema import SCHEMA_LOCK_KEY
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DOCUMENT_TABLE_BACKENDS",
     "REFERENCE_REASONS",
     "RULES",
     "SPACE_ROLE",
@@ -866,6 +867,44 @@ _references: dict[tuple[str, str, int], dict[str, Any]] = {}
 _references_lock = threading.Lock()
 
 
+#: The documents' tables, by the store whose backend decides whether this
+#: install uses their Postgres copy (``documents.jobs_pg``): metadata (made
+#: by ``repository_pg``) and jobs (``jobs_pg`` and the intake's
+#: ``admission``). An install whose documents' metadata is on SQLite may
+#: still hold the Postgres tables from an earlier start; the check said
+#: "lacks what Kazma makes" of one it never reads (live, 2026-12-06).
+DOCUMENT_TABLE_BACKENDS: dict[str, str] = {
+    **dict.fromkeys(("documents", "document_blobs", "document_versions", "document_artifacts", "document_acl",
+                     "document_tombstones", "document_chunks", "document_audit_events"), "metadata"),
+    **dict.fromkeys(("document_jobs", "document_job_events", "document_intake_reservations",
+                     "document_intake_mutex"), "jobs"),
+}
+
+
+def _unused_here(table: str) -> str:
+    """Why this install does not use *table*'s Postgres copy, or "" when it
+    does (or when the table is not one a setting moves to SQLite)."""
+    store = DOCUMENT_TABLE_BACKENDS.get(table)
+    if store is None:
+        return ""
+    from kazma_core.documents.jobs_pg import document_jobs_backend, document_metadata_backend
+
+    backend = document_metadata_backend() if store == "metadata" else document_jobs_backend()
+    if backend == "postgres":
+        return ""
+    return "documents' metadata is on SQLite" if store == "metadata" else "documents' jobs are on SQLite"
+
+
+def _lacks_finding(table: str, notes: list[str]) -> Finding:
+    """The note for a table that lacks an object of Kazma's: never blocking.
+    A table this install does not use says so, not that it lacks."""
+    why = _unused_here(table)
+    if why:
+        return Finding(table, f"not used on this install ({why}); its Postgres copy lacks what Kazma makes there "
+                              f"when it is used: {'; '.join(notes)}", "", blocking=False)
+    return Finding(table, f"lacks what Kazma makes: {'; '.join(notes)}", "", blocking=False)
+
+
 def _vector_dimension(cur: Any, table: str | None) -> int:
     """pgvector's column size in the real table (an embedder's choice, not a
     drift): the reference's table is made with it."""
@@ -976,7 +1015,7 @@ def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present:
             out.append(Finding(table, f"differs from what Kazma makes: {'; '.join(more)}",
                                "drop what is not Kazma's, or make it again as Kazma's, as the owner"))
         if notes:
-            out.append(Finding(table, f"lacks what Kazma makes: {'; '.join(notes)}", "", blocking=False))
+            out.append(_lacks_finding(table, notes))
         foreign = _rows(cur, "SELECT a.attname::text FROM pg_catalog.pg_attribute a WHERE a.attrelid = "
                              "pg_catalog.to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped "
                              "AND a.attcollation >= %s ORDER BY 1", (_quoted(table), _FIRST_USER_OID))

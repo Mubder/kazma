@@ -56,7 +56,7 @@ def test_a_request_not_on_record_is_asked_once() -> None:
                 arg=TRANSLATIONS["swarm.approval.not_found"]["en"], timeout=15000)
             page.wait_for_timeout(11000)  # two poll periods
             assert len(asked) == 1, asked
-            assert page.is_hidden("#swarm-approval-actions")
+            assert page.is_hidden("#swarm-approval-actions")  # never shown
         finally:
             browser.close()
 
@@ -108,7 +108,8 @@ def test_the_panel_shows_the_whole_call_and_takes_the_answer(language: str) -> N
                     timeout=15000,
                 )
                 assert TRANSLATIONS["swarm.approval.st_approved"][language] in page.inner_text("#swarm-approval")
-                assert page.is_hidden("#swarm-approval-actions")
+                # The buttons leave on the decision: waited for, never read at once.
+                page.wait_for_selector("#swarm-approval-actions", state="hidden", timeout=10000)
                 row = shared_approvals.get(rid) or {}
                 assert (row.get("status"), row.get("platform")) == ("approved", "web")
                 assert not errors, errors

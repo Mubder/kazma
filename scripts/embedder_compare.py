@@ -1414,7 +1414,7 @@ def cmd_report(out: Path) -> int:
             f"{p.get('rebuild_s_per_1000', '-')} / {p.get('rebuild_cpu_s_per_1000', '-')} | "
             f"{p['peak_ram_bytes'] / 1e9:.2f} GB | {p.get('machine_busy_pct', '-')} % | "
             + (f"{c['bulk']['s']} ({c['bulk']['texts']})" if c.get("bulk") else "-") + " |")
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print("\n".join(lines))
     return 0
 

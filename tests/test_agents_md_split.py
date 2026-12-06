@@ -430,3 +430,24 @@ def _edit(repo, rel: str, before: str, after: str) -> None:
     text = path.read_bytes().decode()
     assert before in text
     path.write_bytes(text.replace(before, after, 1).encode())
+
+
+# -- the process it runs in ----------------------------------------------------
+
+
+def test_running_the_command_in_process_leaves_the_streams_as_they_were(capfd):
+    """``main()`` set its streams to UTF-8 with no ``errors``, which
+    reconfigure reads as "strict": run in a pytest process it left the
+    session's capture file strict, and every later test whose output held a
+    byte that is not UTF-8 (a Windows child's cp1252 dash) errored in its
+    teardown (2026-12-06; the ClamAV session saw it)."""
+    import os
+    import sys
+
+    before = [s.errors for s in (sys.stdout, sys.stderr)]
+    assert agents_md.main(["check"]) in (0, 1)
+    assert [s.errors for s in (sys.stdout, sys.stderr)] == before
+    os.write(1, b"a cp1252 dash: \x97\n")
+    # Read back, as the session's capture does in every teardown: strict
+    # raised UnicodeDecodeError here.
+    assert "dash" in capfd.readouterr().out

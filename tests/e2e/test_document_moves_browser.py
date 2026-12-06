@@ -72,7 +72,7 @@ def test_share_and_take_out_on_the_documents_page(lang):
             share = pg.locator(f"[data-doc-share='{DOC['document_id']}']")
             share.wait_for(state="visible", timeout=30000)
             assert pg.locator(f"[data-doc-share='{THEIRS['document_id']}']").count() == 0, "only one's own"
-            assert pg.locator(f"[data-doc-take-out='{DOC['document_id']}']").is_hidden()
+            assert pg.locator(f"[data-doc-take-out='{DOC['document_id']}']").is_hidden()  # never shown
             share.select_option(family)
             pg.locator("#modal-title").wait_for(state="visible", timeout=10000)
             dialog = pg.locator(".modal", has=pg.locator("#modal-title"))
@@ -85,7 +85,7 @@ def test_share_and_take_out_on_the_documents_page(lang):
             pg.goto(f"{h.base}/documents?space={family}", wait_until="domcontentloaded")
             take = pg.locator(f"[data-doc-take-out='{DOC['document_id']}']")
             take.wait_for(state="visible", timeout=30000)
-            assert pg.locator(f"[data-doc-take-out='{THEIRS['document_id']}']").is_hidden()
+            assert pg.locator(f"[data-doc-take-out='{THEIRS['document_id']}']").is_hidden()  # never shown
             lines = pg.locator("#documents-taken-out")
             lines.wait_for(state="visible", timeout=20000)
             assert "Old notes" in lines.inner_text() and "Reem" in lines.inner_text()

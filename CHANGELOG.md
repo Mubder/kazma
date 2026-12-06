@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## Small fixes of 6 December (2026-12-06)
+
+- **Model details shows the price a dated Anthropic or Bedrock model is
+  charged at**: `claude-sonnet-4-20250514` was charged $3 / $15 from the
+  client's own table while the page said "Not known". The clients' tables
+  are one copy (`model_prices.VENDOR_TABLES`) and Model details reads it,
+  and a dated id of a catalogued model (`claude-sonnet-4-5-20250929`) takes
+  that model's details.
+- **A test of `scripts/agents_md.py` no longer breaks the tests after it**:
+  its `main()` set the process's streams to strict UTF-8, so a later test
+  whose output held a cp1252 byte errored in pytest's own capture. Every
+  script's stream change keeps a non-strict error handler (a gate reads them).
+- **The row-security check says a documents table is not used on this
+  install** when documents' metadata (or jobs) are on SQLite, instead of
+  "lacks what Kazma makes".
+- **"Uploads are accepted again" says when Kazma noticed**, not "refused
+  for 15 min" counted from the first check after a deploy: uploads had been
+  refused for days before.
+- **Browser tests wait for what leaves**: every immediate "is not shown"
+  read after a change waits for it to be hidden; the rest are marked as
+  never shown, and a gate holds both. The alerts tab's test waits for the
+  page's settings before changing the bot, and the instant-reply test
+  measures what closed the turn instead of a 3-second window.
+
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 
 - **161 open alerts read against the code.** 132 close with these changes;

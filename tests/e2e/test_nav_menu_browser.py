@@ -120,7 +120,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
                 "aria-pressed") == "true"
             _saved(pg)
             assert _title(pg, "work") == name
-            assert not pg.locator('[data-nav-item="replay"]').is_visible()
+            pg.locator('[data-nav-item="replay"]').wait_for(state="hidden", timeout=10000)  # hidden on the save
 
             # Kept over a reload.
             pg.reload(wait_until="domcontentloaded")
@@ -129,7 +129,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             assert _items(pg, "work") == ["memory", "chat", "workspace", "ide"]
             assert "ide" not in _items(pg, "agents") and "memory" not in _items(pg, "knowledge")
             assert pg.locator('[data-nav-item="replay"]').get_attribute("hidden") is not None
-            assert not pg.locator('[data-nav-item="replay"]').is_visible()
+            assert not pg.locator('[data-nav-item="replay"]').is_visible()  # never shown
 
             # Edit mode shows the hidden item; Cancel puts back what changed.
             _arrange(pg)
@@ -137,7 +137,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             pg.get_by_role("button", name=_t("nav.hide_item", lang, item=_t("nav.chat", lang))).click()
             pg.locator("[data-nav-cancel]").click()
             assert pg.locator('[data-nav-item="chat"]').is_visible()
-            assert not pg.locator('[data-nav-item="replay"]').is_visible()
+            pg.locator('[data-nav-item="replay"]').wait_for(state="hidden", timeout=10000)  # hidden again on Cancel
 
             # Reset: the default, kept over a reload.
             _arrange(pg)

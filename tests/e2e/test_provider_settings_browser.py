@@ -307,7 +307,7 @@ def test_stage_two_to_four_in_a_browser(kazma) -> None:
             pg.locator("#setup-back").click()
             pg.locator(".ps-tile[data-provider='bedrock']").click()
             pg.locator("#setup-pick-region").wait_for(state="visible", timeout=5000)
-            assert not pg.locator("#setup-custom-url").is_visible()
+            pg.locator("#setup-custom-url").wait_for(state="hidden", timeout=10000)  # the step changed: waited for
             pg.locator("#provider-setup").evaluate("e => e.click()")
             pg.locator(".modal-checkbox input").check()
             pg.locator(".modal-overlay:has(#modal-title) .modal-footer .btn").last.click()
@@ -379,7 +379,7 @@ def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
             # Off and no key: folded away until asked for.
             rows = pg.locator(".pc-row")
             rows.filter(has_text="fakeserver").first.wait_for(state="visible", timeout=30000)
-            assert not rows.filter(has_text="Cohere Transcriptions").first.is_visible()
+            assert not rows.filter(has_text="Cohere Transcriptions").first.is_visible()  # never shown
             fold = pg.locator("#provider-show-off")
             assert "providers that are off and have no key" in fold.inner_text()
             fold.click()
@@ -407,7 +407,7 @@ def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
             assert rows.filter(has_text="Z.AI (GLM)").count() == 0
 
             # The Models sub-tab: the default model, details found by search.
-            assert not pg.locator("#model-details").is_visible()
+            assert not pg.locator("#model-details").is_visible()  # never shown
             pg.locator("#hub-subtab-models").click()
             pg.locator("#default-model-select").wait_for(state="visible", timeout=15000)
             search = pg.locator("#model-details-search")

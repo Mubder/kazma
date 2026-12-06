@@ -152,7 +152,7 @@ def test_a_phone_hides_the_handles_and_stacks(lang: str) -> None:
             pg.evaluate("() => localStorage.setItem('kazma.col.documents-list', '600')")
             pg.goto(f"{h.base}/documents", wait_until="domcontentloaded")
             pg.locator(DOCS_PANEL).wait_for(state="visible", timeout=20000)
-            assert not pg.locator(DOCS).is_visible()
+            assert not pg.locator(DOCS).is_visible()  # never shown
             grid = pg.evaluate(
                 "(c) => document.querySelector(c).parentElement.getBoundingClientRect().width", DOCS_PANEL)
             # Stacked: the list takes the row, not the stored 600px.
@@ -267,7 +267,7 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
             pg.wait_for_function("() => document.querySelector('.sidebar').classList.contains('collapsed')")
             pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().width < 100",
                                  timeout=5000)
-            assert not pg.locator(_handle("shell-sidebar")).is_visible()
+            pg.locator(_handle("shell-sidebar")).wait_for(state="hidden", timeout=10000)  # leaves as it collapses
             pg.locator(".sidebar .sidebar-toggle").click()
             pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
                                  ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
@@ -334,7 +334,7 @@ def test_a_phone_keeps_the_drawers_own_widths(lang: str) -> None:
             assert pg.evaluate("() => localStorage.getItem('kazma.col.chat-sessions')") == "420"
             stored = (_width(pg, ".sidebar"), _width(pg, ".chat-sidebar"))
             for cid in ("shell-sidebar", "chat-sessions"):
-                assert not pg.locator(_handle(cid)).is_visible(), cid
+                assert not pg.locator(_handle(cid)).is_visible(), cid  # never shown
             # The drawers' own widths: the same page with nothing stored.
             pg.evaluate("() => localStorage.clear()")
             pg.reload(wait_until="domcontentloaded")

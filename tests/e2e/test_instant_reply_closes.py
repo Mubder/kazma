@@ -23,8 +23,19 @@ from tests.e2e._unified_turn_harness import (  # noqa: E402
 
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
-#: Well under the reconciler's cadence (6 s), which closed the turn before.
-PROMPT_CLOSE_MS = 3000
+#: How long the test waits for the turn to close. Not the measure: a 3 s
+#: window flaked on a loaded CI runner (``/research``, 2026-12-06). What is
+#: measured is the cause -- no read of the server's state (the reconciler's
+#: and the idle watchdog's ``/status`` and ``/messages``) started between
+#: the answer and the close, so the done frame closed it.
+CLOSE_WAIT_MS = 20000
+
+#: The reads that close a turn from the server's state, not from its frames.
+_RESYNC_READS = (
+    "() => performance.getEntriesByType('resource').filter(e =>"
+    r" /\/api\/chat\/sessions\/[^/]+\/(status|messages)(\?|$)/.test(e.name))"
+    ".map(e => e.startTime)"
+)
 
 _LAST_HEADER = (
     "() => { const hs = document.querySelectorAll('.turn-header');"
@@ -55,15 +66,22 @@ def test_an_instant_reply_closes_its_turn_promptly(harness: Harness, command: st
             # The answer arrives...
             pg.wait_for_function(
                 "() => /saved|Usage/.test((document.querySelector('#chat-messages, .chat-messages')"
-                " || document.body).innerText)",
+                " || document.body).innerText) && (window.__answerAt = performance.now())",
                 timeout=15000,
             )
-            # ...and its turn is closed promptly, not by the reconciler.
+            # ...and its turn is closed by its own done frame, not by the
+            # reconciler: no read of the server's state began in between.
             pg.wait_for_function(
                 f"() => !/thinking/i.test(({_LAST_HEADER})())"
-                f" && /completed/i.test(({_LAST_HEADER})())",
-                timeout=PROMPT_CLOSE_MS,
+                f" && /completed/i.test(({_LAST_HEADER})())"
+                " && (window.__closedAt = performance.now())",
+                timeout=CLOSE_WAIT_MS,
             )
+            answered, closed = pg.evaluate("() => [window.__answerAt, window.__closedAt]")
+            between = [t for t in pg.evaluate(_RESYNC_READS) if answered <= t <= closed]
+            assert not between, (
+                f"the turn closed {closed - answered:.0f} ms after the answer, after the server's state "
+                f"was read at {[round(t - answered) for t in between]} ms: the reconciler closed it")
         finally:
             context.close()
             browser.close()

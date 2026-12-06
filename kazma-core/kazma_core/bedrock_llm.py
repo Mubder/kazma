@@ -38,6 +38,7 @@ from kazma_core.llm_provider import (
     own_key_delta,
 )
 from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
+from kazma_core.model_prices import VENDOR_TABLES
 from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,6 @@ logger = logging.getLogger(__name__)
 # AttributeError (audit finding H-1).
 _SERVICE = "bedrock-runtime"
 
-# Approx cost per 1M tokens (USD) for common Bedrock models. Input/Output.
 #: Converse's cache counts, by the Anthropic-shaped name Kazma's usage holds.
 #: Beside ``inputTokens``, never inside it.
 _CACHE_COUNTS = (
@@ -56,14 +56,9 @@ _CACHE_COUNTS = (
     ("cache_creation_input_tokens", "cacheWriteInputTokens"),
 )
 
-_MODEL_COSTS: dict[str, tuple[float, float]] = {
-    "claude-3-5-sonnet": (3.0, 15.0),
-    "claude-3-7-sonnet": (3.0, 15.0),
-    "claude-3-haiku": (0.25, 1.25),
-    "claude-3-opus": (15.0, 75.0),
-    "llama3-1-70b": (0.99, 0.99),
-    "llama3-1-8b": (0.22, 0.22),
-}
+#: The price this client charges a model at when none is configured: the
+#: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
+_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["bedrock"]
 
 
 class BedrockProvider(LLMProvider):

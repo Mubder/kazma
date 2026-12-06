@@ -94,7 +94,7 @@ def test_a_persons_code_network_is_offered_only_where_kazma_filters_it(lang, mon
             pg.wait_for_function(
                 "(id) => { const b = document.querySelector(`[data-person-code='${id}'] input[data-network-switch]`);"
                 " return b && !b.disabled && b.checked; }", arg=y["id"], timeout=20000)
-            assert not pg.locator("#people-code-network-refused").is_visible()
+            assert not pg.locator("#people-code-network-refused").is_visible()  # never shown
             with pg.expect_response(lambda r: r.url.endswith("/code-network")) as off:
                 box.click()
             assert off.value.ok, off.value.text()

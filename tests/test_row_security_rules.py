@@ -877,3 +877,53 @@ def test_a_made_table_in_a_database_without_the_rules_touches_nothing_else(monke
     assert rs.apply_made_tables(with_rules, ["public.kazma_chat_sessions"], vector_table="") == [
         "kazma_chat_sessions"]
     assert put == ["kazma_chat_sessions"], "the control: where the rules are, the table joins them"
+
+
+# -- a documents table this install does not use (2026-12-06) -----------------
+
+
+def _tables_made_by(*files: str) -> set[str]:
+    made: set[str] = set()
+    for name in files:
+        text = (ROOT / "kazma-core" / "kazma_core" / "documents" / name).read_text(encoding="utf-8")
+        made |= set(re.findall(r"CREATE TABLE IF NOT EXISTS (document\w*)", text))
+    return made
+
+
+def test_a_documents_table_on_sqlite_is_said_to_be_unused_not_lacking(monkeypatch):
+    """The live note: "document_audit_events: lacks what Kazma makes", of a
+    Postgres table the install never reads (documents' metadata is on
+    SQLite). It now says the table is not used on this install."""
+    notes = ["trigger kazma_document_audit_no_delete: Kazma makes it, this database has none yet"]
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
+    said = row_security._lacks_finding("document_audit_events", notes)
+    assert said.problem.startswith("not used on this install (documents' metadata is on SQLite)")
+    assert not said.blocking and notes[0] in said.problem
+    # The controls: on Postgres the table is used and lacks; a table no
+    # setting moves to SQLite always lacks.
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "postgres")
+    assert row_security._lacks_finding("document_audit_events", notes).problem.startswith("lacks what Kazma makes")
+    monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
+    assert row_security._lacks_finding("kazma_episodes", notes).problem.startswith("lacks what Kazma makes")
+
+
+def test_the_jobs_tables_follow_the_jobs_backend(monkeypatch):
+    monkeypatch.setenv("KAZMA_DOCUMENTS_JOBS_BACKEND", "sqlite")
+    assert row_security._unused_here("document_jobs") == "documents' jobs are on SQLite"
+    assert row_security._unused_here("document_intake_mutex") == "documents' jobs are on SQLite"
+
+
+def test_every_documents_table_names_the_store_that_decides_its_use():
+    """The class: every documents table a Postgres maker sends is in
+    ``DOCUMENT_TABLE_BACKENDS`` under its store (metadata: the repository;
+    jobs: the job queue and the intake), read from the makers' source."""
+    metadata = _tables_made_by("repository_pg.py")
+    jobs = _tables_made_by("jobs_pg.py", "admission.py")
+    assert metadata and jobs and not metadata & jobs
+    declared = row_security.DOCUMENT_TABLE_BACKENDS
+    assert {t for t, s in declared.items() if s == "metadata"} == metadata
+    assert {t for t, s in declared.items() if s == "jobs"} == jobs
+    # Negative control: a documents table with a rule and no store is found.
+    with_rules = {t for t in row_security.RULES if t.startswith("document")}
+    assert with_rules == set(declared)
+    assert with_rules - {"document_audit_events"} != set(declared)

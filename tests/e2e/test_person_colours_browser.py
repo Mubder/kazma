@@ -185,7 +185,7 @@ def test_the_own_space_line_and_the_picker(lang):
             line_bg = "() => getComputedStyle(document.getElementById('person-line')).backgroundColor"
             assert pg.evaluate(line_bg) == sky
             assert pg.locator("#space-kind").inner_text().strip() == _t("spaces.kind_personal", lang)
-            assert not pg.locator("#space-people").is_visible()
+            assert not pg.locator("#space-people").is_visible()  # never shown
 
             _soft_nav(pg, "/settings")
             pg.wait_for_function("() => !!document.querySelector('#settings-root')", timeout=20000)
