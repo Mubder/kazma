@@ -1437,6 +1437,11 @@
       : ti('send_title', 'Send (Enter / Ctrl+Enter)');
   }
 
+  // The menu opens upward over the transcript. It lives in .chat-main, not
+  // in the composer: the composer scrolls inside itself on a short window
+  // (kazma.v5.css), and a menu inside it was clipped to the composer's own
+  // box (2026-12-06). placeSlashMenu() puts it on the input's edges, just
+  // above the composer's top, each time it shows.
   function ensureSlashMenu() {
     var menu = document.getElementById('chat-slash-menu');
     if (menu) return menu;
@@ -1444,15 +1449,31 @@
     menu.id = 'chat-slash-menu';
     menu.className = 'chat-slash-menu';
     menu.style.cssText =
-      'display:none;position:absolute;bottom:100%;left:0;right:0;max-height:220px;' +
+      'display:none;position:absolute;max-height:220px;' +
       'overflow:auto;background:var(--bg-elevated);border:1px solid var(--border);' +
-      'border-radius:8px;box-shadow:var(--overlay-shadow);z-index:50;margin-bottom:6px;';
-    var wrapper = document.querySelector('.input-wrapper') || (inputEl && inputEl.parentElement);
-    if (wrapper) {
-      if (getComputedStyle(wrapper).position === 'static') wrapper.style.position = 'relative';
-      wrapper.appendChild(menu);
+      'border-radius:8px;box-shadow:var(--overlay-shadow);z-index:50;';
+    var host = document.querySelector('.chat-main')
+      || document.querySelector('.input-wrapper') || (inputEl && inputEl.parentElement);
+    if (host) {
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(menu);
     }
     return menu;
+  }
+
+  function placeSlashMenu(menu) {
+    var host = menu.parentElement;
+    var area = document.querySelector('.chat-input-area');
+    var wrapper = document.querySelector('.input-wrapper');
+    if (!host || !area || !wrapper) return;
+    var h = host.getBoundingClientRect();
+    var a = area.getBoundingClientRect();
+    var w = wrapper.getBoundingClientRect();
+    var gap = 6;
+    menu.style.left = Math.max(0, w.left - h.left) + 'px';
+    menu.style.right = Math.max(0, h.right - w.right) + 'px';
+    menu.style.bottom = (h.bottom - a.top + gap) + 'px';
+    menu.style.maxHeight = Math.max(80, Math.min(220, a.top - h.top - 2 * gap)) + 'px';
   }
 
   function hideSlashMenu() {
@@ -1481,6 +1502,7 @@
         '</button>';
     }).join('');
     menu.style.display = 'block';
+    placeSlashMenu(menu);
     menu.querySelectorAll('.chat-slash-item').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var insert = btn.getAttribute('data-insert');

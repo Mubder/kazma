@@ -169,5 +169,5 @@
     write, before and after a reload; the guard removed is the control.
   - **A handle that stands beside a sticky column is sticky with it and
     exactly its height** (Settings' list: the list fills its column to the
-    window's foot, `--settings-nav-height`, and its handle is its edge, not
+    window's foot, `100dvh` less `--settings-nav-offset`, and its handle is its edge, not
     a line down the whole page).

@@ -2247,7 +2247,10 @@ tbody tr:last-child td {
   align-items: start;
 }
 .settings-content { grid-column: 3; min-width: 0; }
-.settings-shell { --settings-nav-height: calc(100dvh - var(--header-height) - var(--sp-6)); }
+/* The list's height is the window's less this offset, written on each
+   property that uses it so 100vh stays a fallback before 100dvh (a custom
+   property cannot fall back). */
+.settings-shell { --settings-nav-offset: calc(var(--header-height) + var(--sp-6)); }
 /* The handle stays with the list: sticky as the list is, and exactly its
    height, so its line is the list's edge and not a line down the whole
    page past the list's end (the owner, 2026-12-05: "the settings sub side
@@ -2260,7 +2263,8 @@ tbody tr:last-child td {
   position: sticky;
   top: 0;
   width: 8px;
-  height: var(--settings-nav-height);
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
 }
 .settings-nav {
   grid-column: 1;
@@ -2272,7 +2276,8 @@ tbody tr:last-child td {
   gap: var(--sp-4);
   /* The list fills its column to the window's foot at any height (a tall
      window no longer ends it mid-page), and scrolls inside when longer. */
-  height: var(--settings-nav-height);
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
   overflow-y: auto;
   padding-block: 2px var(--sp-4);
   padding-inline: 2px var(--sp-3);
@@ -2690,7 +2695,8 @@ tbody tr:last-child td {
 
 /* ── 13. Chat ───────────────────────────────────────────────────── */
 /* The chat fills the room the shell leaves it (flex: 1 in the page body's
-   column, kazma.v5.css `.app-layout.is-chat`); it never computes a height
+   column, kazma.v5.css `.app-layout.is-chat` -- that rule is required: with
+   no height here, the chat has none without it); it never computes a height
    from the viewport and an assumed header height. It clips rather than
    hides: an overflow: hidden box is still scrolled by focus(), the caret
    and scrollIntoView(), and a scrolled container lifted the composer and

@@ -306,6 +306,20 @@ def approvals_harness() -> Iterator[Harness]:
             scope.set_enforced(False)
 
 
+def test_negative_control_the_old_layout_is_caught_with_approval_bars(approvals_harness: Harness) -> None:
+    """The old layout under the approval bars: the short Arabic window must fail."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            old, bars = run_approval_case(browser, approvals_harness.base, APPROVAL_CASES[1], old_layout=True)
+        finally:
+            browser.close()
+    assert bars >= 1, "the approval bar never showed"
+    assert any("a shell box is scrolled" in x or "the session list ends at" in x for x in old), old[:10]
+
+
 @pytest.mark.parametrize("channel", ["chromium", "msedge"])
 def test_approval_bars_do_not_lift_the_chat(approvals_harness: Harness, channel: str) -> None:
     """However many bars and notices stand above the chat, it fills what is left."""
@@ -324,3 +338,118 @@ def test_approval_bars_do_not_lift_the_chat(approvals_harness: Harness, channel:
             browser.close()
     assert most >= 2, f"the bars never stacked above the chat ({most}): the case did not happen"
     assert not problems, "\n".join(problems[:40])
+
+
+# ── What opens from the composer is whole ────────────────────────────────
+# The composer scrolls inside itself on a short window, so nothing that opens
+# from it may live in its box: the slash menu did, and showed 51 px of
+# itself (review of 042119ede). Every positioned popup the composer opens is
+# checked the same way: the point at the middle of each of its rows is the
+# row's own, not the transcript's.
+
+#: Positioned popups opened from the composer, and points that must be theirs.
+_POPUPS_JS = r"""() => {
+  const out = [];
+  const hit = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return 'no box';
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 12));
+    return at && (at === el || el.contains(at)) ? '' : (at ? at.className || at.tagName : 'nothing');
+  };
+  const menu = document.getElementById('chat-slash-menu');
+  if (!menu || getComputedStyle(menu).display === 'none') return ['the slash menu did not open'];
+  const items = [...menu.querySelectorAll('.chat-slash-item')];
+  if (items.length < 3) out.push('the slash menu holds ' + items.length + ' items');
+  for (const [i, el] of [[0, items[0]], [1, items[1]]]) {
+    const miss = el ? hit(el) : 'missing';
+    if (miss) out.push(`slash item ${i}: the point is ${miss}`);
+  }
+  const area = document.querySelector('.chat-input-area');
+  for (const el of area.querySelectorAll('*')) {
+    const cs = getComputedStyle(el);
+    if (!['absolute', 'fixed'].includes(cs.position) || cs.display === 'none' || cs.visibility === 'hidden') continue;
+    if (el.getBoundingClientRect().height < 8) continue;
+    const miss = hit(el);
+    if (miss) out.push(`${el.id || el.className} (in the composer): the point is ${miss}`);
+  }
+  return out;
+}"""
+
+MENU_CASES = (
+    Case("short-en", "en", 1024, 370, 1.5),
+    Case("short-ar", "ar", 1100, 370, 1.25),
+    Case("desktop-en", "en", 1280, 720, 1.0),
+    Case("desktop-ar", "ar", 1280, 720, 1.0),
+)
+
+
+@pytest.mark.parametrize("channel", ["chromium", "msedge"])
+def test_the_slash_menu_is_whole(harness: Harness, channel: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    problems = []
+    with sync_playwright() as p:
+        browser = _browser(p, channel)
+        try:
+            for case in MENU_CASES:
+                ctx = _context(browser, harness.base, case, False)
+                try:
+                    pg = _open(ctx, harness.base)
+                    pg.locator("#chat-input").click()
+                    pg.keyboard.type("/")
+                    pg.wait_for_function("() => { const m = document.getElementById('chat-slash-menu');"
+                                         " return !!m && getComputedStyle(m).display !== 'none'; }", timeout=10000)
+                    problems += [f"{case.name}: {x}" for x in pg.evaluate(_POPUPS_JS)]
+                    # Typing on filters it; it stays whole.
+                    pg.keyboard.type("s")
+                    pg.wait_for_timeout(150)
+                    problems += [f"{case.name} '/s': {x}" for x in pg.evaluate(_POPUPS_JS)]
+                finally:
+                    ctx.close()
+        finally:
+            browser.close()
+    assert not problems, "\n".join(problems)
+
+
+# ── The phone's keyboard ──────────────────────────────────────────────────
+# app.js mirrors visualViewport's height into --app-ivh: with the keyboard up
+# it is the visible height. The composer ends at that height less the bottom
+# dock (the dock stays at the layout viewport's foot, behind the keyboard),
+# and no shell box scrolls.
+
+_KEYBOARD_JS = r"""(ivh) => {
+  document.documentElement.style.setProperty('--app-ivh', ivh + 'px');
+  const area = document.querySelector('.chat-input-area');
+  const nav = parseFloat(getComputedStyle(document.querySelector('.bottom-nav')).height) || 0;
+  const scrolled = ['.app-layout', '.main-content', '.page-body', '.chat-container', '.chat-main']
+    .map((s) => document.querySelector(s)).filter((el) => el && el.scrollTop).map((el) => el.className);
+  return {bottom: area.getBoundingClientRect().bottom, nav, scrolled,
+          headerBottom: document.querySelector('.page-header').getBoundingClientRect().bottom,
+          top: area.getBoundingClientRect().top};
+}"""
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_phone_keyboard_keeps_the_composer_in_view(harness: Harness, lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            case = Case(f"phone-{lang}", lang, 390, 700, 3.0, phone=True)
+            ctx = _context(browser, harness.base, case, False)
+            try:
+                pg = _open(ctx, harness.base)
+                seen = {}
+                for ivh in (700, 400):
+                    pg.evaluate(_KEYBOARD_JS, ivh)
+                    pg.wait_for_timeout(200)
+                    seen[ivh] = pg.evaluate(_KEYBOARD_JS, ivh)
+            finally:
+                ctx.close()
+        finally:
+            browser.close()
+    for ivh, got in seen.items():
+        assert abs(got["bottom"] - (ivh - got["nav"])) <= 1, (ivh, got)
+        assert not got["scrolled"], (ivh, got)
+        assert got["top"] >= got["headerBottom"] - 1, (ivh, got)

@@ -14,13 +14,15 @@ the header or a banner is not the assumed size. The behaviour is held by
 - **One unit.** A declaration in ``kazma.css``, ``kazma.v5.css`` or a
   template (``<style>`` and ``style=""``) that sizes with ``100vh`` is a
   fallback: the next declaration in the same rule is the same property in
-  ``100dvh``. A custom property cannot fall back, so it never uses ``vh``.
-- **The chat fills by layout.** No rule that names ``.chat-container`` sets
+  ``100dvh``. A custom property cannot fall back, so it never holds
+  ``100vh`` or ``100dvh``.
+- **The chat fills by layout.** No rule that styles ``.chat-container`` (the
+  last compound of a selector) sets
   ``height`` or ``max-height``: it is ``flex: 1; min-height: 0`` in the page
   body's column.
 - **The shell clips.** ``.app-layout``, ``.main-content``,
-  ``.chat-container`` and the chat page's ``.page-body`` declare
-  ``overflow: clip`` (``hidden`` before it is the fallback), so nothing can
+  ``.chat-container`` and the chat page's ``.page-body``: the last overflow
+  declaration of their rules, media queries included, is ``overflow: clip`` (``hidden`` before it is the fallback), so nothing can
   scroll them.
 
 Negative controls: the old rules, planted, are each found.
@@ -39,6 +41,8 @@ TEMPLATES = UI / "templates"
 _COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _RULE = re.compile(r"([^{}]*)\{([^{}]*)\}")
 _VH = re.compile(r"(?<![\w.-])100vh\b")
+_ANY_VH = re.compile(r"(?<![\w.-])100d?vh\b")
+_COMBINATOR = re.compile(r"\s*[>+~]\s*|\s+")
 _STYLE_TAG = re.compile(r"<style[^>]*>(.*?)</style>", re.S | re.I)
 _STYLE_ATTR = re.compile(r"""\sstyle\s*=\s*(["'])(.*?)\1""", re.S | re.I)
 
@@ -60,21 +64,33 @@ def rules(css: str) -> list[tuple[str, list[tuple[str, str]]]]:
 
 
 def unit_problems(where: str, decls: list[tuple[str, str]]) -> list[str]:
-    found = []
+    found = [f"{where}: {prop}: {value} -- a custom property cannot fall back; write the viewport unit"
+             " on the property that uses it, 100vh then 100dvh"
+             for prop, value in decls if prop.startswith("--") and _ANY_VH.search(value)]
     for i, (prop, value) in enumerate(decls):
         if not _VH.search(value):
             continue
         if prop.startswith("--"):
-            found.append(f"{where}: {prop}: {value} -- a custom property cannot fall back; use dvh")
-            continue
+            continue  # held below, with dvh
         nxt = decls[i + 1] if i + 1 < len(decls) else None
         if nxt != (prop, _VH.sub("100dvh", value)):
             found.append(f"{where}: {prop}: {value} is not followed by the same in 100dvh")
     return found
 
 
+def _last_compounds(selector: str) -> list[str]:
+    """The compound each selector in a list ends on (the element it styles)."""
+    out = []
+    for one in selector.split(","):
+        parts = [p for p in _COMBINATOR.split(one.strip()) if p]
+        if parts:
+            out.append(parts[-1])
+    return out
+
+
 def chat_height_problems(selector: str, decls: list[tuple[str, str]]) -> list[str]:
-    if ".chat-container" not in selector:
+    """A rule that styles .chat-container itself (not something inside it)."""
+    if not any(".chat-container" in re.findall(r"\.[\w-]+", c) for c in _last_compounds(selector)):
         return []
     return [f"{selector}: {prop}: {value} -- the chat fills by layout"
             for prop, value in decls if prop in ("height", "max-height")]
@@ -83,8 +99,11 @@ def chat_height_problems(selector: str, decls: list[tuple[str, str]]) -> list[st
 def shell_problems(css: str) -> list[str]:
     found = []
     for box in SHELL:
-        overflow = [v for sel, decls in rules(css) if sel == box for p, v in decls if p == "overflow"]
-        if "clip" not in overflow:
+        # In source order, media queries included: the last one wins where it applies.
+        overflow = [v for sel, decls in rules(css)
+                    if box in [x.strip() for x in sel.split(",")]
+                    for p, v in decls if p in ("overflow", "overflow-y")]
+        if not overflow or overflow[-1] != "clip":
             found.append(f"{box} does not clip its overflow (it has {overflow or 'none'})")
     return found
 
@@ -104,7 +123,7 @@ def problems_in(name: str, css: str) -> list[str]:
     found = []
     for selector, decls in rules(css):
         found += unit_problems(f"{name} {selector}", decls)
-        found += chat_height_problems(f"{name} {selector}", decls)
+        found += [f"{name} {p}" for p in chat_height_problems(selector, decls)]
     return found
 
 
@@ -146,3 +165,18 @@ def test_negative_controls_the_old_rules_are_found() -> None:
     old_shell = """.app-layout { overflow: hidden; } .main-content { overflow: hidden; overflow: clip; }
         .chat-container { overflow: hidden; } .app-layout.is-chat .page-body { overflow: hidden; overflow: clip; }"""
     assert sorted(f.split(" ")[0] for f in shell_problems(old_shell)) == [".app-layout", ".chat-container"]
+    # A later rule (a media query) that hides again wins over the clip before it.
+    later = """.app-layout { overflow: hidden; overflow: clip; } .main-content { overflow: clip; }
+        .chat-container { overflow: clip; } .app-layout.is-chat .page-body { overflow: clip; }
+        @media (max-width: 768px) { .chat-container { overflow: hidden; } }"""
+    assert [f.split(" ")[0] for f in shell_problems(later)] == [".chat-container"]
+    assert not shell_problems(later.split("@media")[0])
+
+    # A custom property in dvh cannot fall back either (Chrome < 108, Safari < 15.4).
+    assert any("custom property" in f for f in problems_in(
+        "planted", ".settings-shell { --settings-nav-height: calc(100dvh - var(--header-height)); }"))
+
+    # Only rules that style .chat-container itself: not something inside it.
+    assert not problems_in("planted", ".chat-container > .col-resizer { height: 100%; }")
+    assert not problems_in("planted", ".chat-container .chat-sidebar, .x { max-height: 40px; }")
+    assert problems_in("planted", ".x, .app-layout.is-chat > .chat-container { height: 100%; }")
