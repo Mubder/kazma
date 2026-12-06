@@ -171,8 +171,8 @@ def _worker():
 
     # Isolated Windows interpreters inherit the ANSI pipe encoding. The wire
     # contract is UTF-8, including Arabic documents and diagnostic output.
-    sys.stdout.reconfigure(encoding='utf-8')
-    sys.stderr.reconfigure(encoding='utf-8')
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     request = json.loads(sys.stdin.buffer.read(_INPUT + 1))
     html, url, profile = request['html'], request['url'], request['profile']
     if (not isinstance(html, str) or len(html) > 20 * 1024**2 or not isinstance(url, str) or len(url) > 8192

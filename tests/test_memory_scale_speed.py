@@ -607,4 +607,50 @@ def test_run_fills_in_its_work_folder_and_clears_it(scale, tmp_path):
     work = tmp_path / "work"
     report = scale.measure((1,), scale.StubEmbedder(), episodes=3, fact_every=0, questions=questions, work=work)
     assert report["sizes"]["1"]["episodes"] == 3 and report["sizes"]["1"]["fill_s"] > 0
-    assert not list(work.glob("1x.filling*")), list(work.iterdir())
+    # The store goes; its lock file (one byte) stays for the next run.
+    assert not [p for p in work.glob("1x.filling*") if p.suffix != ".lock"], list(work.iterdir())
+
+
+def test_a_fill_resumed_by_other_code_is_refused(scale, tmp_path, monkeypatch):
+    """A fill stopped at hour 5 and resumed after a pull that changed how a
+    turn is written would mix rows of two versions: the store keeps the
+    code's fingerprint and a resume by other code is refused (the review of
+    2026-12-06, M3). Control: the same code resumes."""
+    store = tmp_path / "1x.filling.db"
+    scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)
+    assert scale.fill_progress(store)["made_with"]["code"] == scale.fill_code_fingerprint()
+    scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)  # same code
+    monkeypatch.setattr(scale, "fill_code_fingerprint", lambda root=None: "another-version")
+    with pytest.raises(ValueError, match="filled by other code"):
+        scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=6, fact_every=0)
+
+
+def test_the_fingerprint_follows_the_code_that_writes_a_turn(scale, tmp_path):
+    for name in scale.FILL_CODE:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"x = 1\n")
+    before = scale.fill_code_fingerprint(tmp_path)
+    assert scale.fill_code_fingerprint(tmp_path) == before
+    (tmp_path / scale.FILL_CODE[1]).write_bytes(b"x = 1\r\n")  # line endings alone change nothing
+    assert scale.fill_code_fingerprint(tmp_path) == before
+    (tmp_path / scale.FILL_CODE[1]).write_bytes(b"x = 2\n")
+    assert scale.fill_code_fingerprint(tmp_path) != before
+
+
+def test_two_runs_never_fill_one_store_at_once(scale, tmp_path):
+    """The default --work folder is one: a second run of the same size is
+    refused while the first holds the fill, and takes it once it is free."""
+    store = tmp_path / "work" / "1x.filling.db"
+    with scale._fill_lock(store):
+        with pytest.raises(ValueError, match="another run is filling"):
+            with scale._fill_lock(store):
+                pass
+    with scale._fill_lock(store):
+        pass
+
+
+def test_a_store_with_no_progress_names_itself_and_the_way_out(scale, tmp_path):
+    store = tmp_path / "1x.filling.db"
+    sqlite3.connect(store).close()
+    with pytest.raises(ValueError, match=r"no fill progress .*remove it"):
+        scale.build_store(store, scale.StubEmbedder(), factor=1, episodes=2, fact_every=0)

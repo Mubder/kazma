@@ -282,17 +282,41 @@ def peak_in_flight(intervals: list[tuple[str, str | None]], *, since: float | No
     return peak
 
 
-def stored_intervals(rows: Any, real: dict[str, str], unsaved: Any = ()) -> list[tuple[str, str | None]]:
+def stored_intervals(rows: Any, real: dict[str, str],
+                     unsaved: dict[str, float] | None = None) -> list[tuple[str, str | None]]:
     """Each row's ``(start, end)`` as :func:`peak_in_flight` counts it: the
-    real start of a task the soak moved (``real``), and no row whose ending
-    the engine could not save (*unsaved*: ``SwarmEngine._unsaved``). Such a
-    row reads as running, but its slot is free -- the engine frees it when
-    the write returns, saved or not, so a store that is away never holds the
-    limit -- and counting it said "7 running at once, limit 6" for what was a
-    failed write. That failure is a violation of its own
-    (:func:`unsaved_problems`). *rows*: ``(id, started_at, completed_at)``."""
-    gone = set(unsaved)
-    return [(real.get(tid) or started, completed) for tid, started, completed in rows if tid not in gone]
+    real start of a task the soak moved (``real``), and for a row whose
+    ending the engine could not save (*unsaved*: task id -> when the write
+    failed), that moment as its end. Such a row reads as running forever,
+    but its slot is free from then -- the engine frees it when the write
+    returns, saved or not, so a store that is away never holds the limit --
+    and counting it open said "7 running at once, limit 6" for what was a
+    failed write. Ending it at the failure, never dropping it, still counts
+    the time it really ran beside others. That failure is a violation of its
+    own (:func:`unsaved_problems`). *rows*: ``(id, started_at, completed_at)``."""
+    failed = unsaved or {}
+    out: list[tuple[str, str | None]] = []
+    for tid, started, completed in rows:
+        if completed is None and tid in failed:
+            completed = datetime.fromtimestamp(float(failed[tid]), UTC).isoformat()
+        out.append((real.get(tid) or started, completed))
+    return out
+
+
+class _StampedUnsaved(dict):
+    """The engine's ``_unsaved`` (task id -> why its write failed), noting
+    when each failure was recorded. The engine pops an entry within
+    milliseconds, when the run's caller is answered: a periodic check read
+    almost none of them (the review of 2026-12-06)."""
+
+    def __init__(self, at: dict[str, float], why: dict[str, str]) -> None:
+        super().__init__()
+        self._at, self._why = at, why
+
+    def __setitem__(self, key: str, value: str) -> None:
+        self._at.setdefault(key, time.time())
+        self._why.setdefault(key, str(value))
+        super().__setitem__(key, value)
 
 
 def unsaved_problems(unsaved: dict[str, str], said: set[str]) -> list[str]:
@@ -366,8 +390,8 @@ def check_store(data_dir: str | os.PathLike[str]) -> list[str]:
     problems += compare_with_settled({k: v[0] for k, v in rows.items()}, ledger["settled"],
                                      open_ids=frozenset(ledger.get("open") or ()))
     real = ledger.get("real_starts") or {}
-    unsaved = ledger.get("unsaved") or []
-    problems += [f"{tid}: its ending was not saved; the row reads as running" for tid in unsaved]
+    unsaved = dict(ledger.get("unsaved") or {})
+    problems += [f"{tid}: its ending was not saved; the row reads as running" for tid in sorted(unsaved)]
     peak = peak_in_flight(stored_intervals(((k, v[1], v[2]) for k, v in rows.items()), real, unsaved))
     if peak > int(ledger["limit"]):
         problems.append(f"in flight: {peak} tasks running at once in the store, above the limit "
@@ -553,7 +577,10 @@ class _Soak:
         self.recs: dict[str, _Rec] = {}
         self.settled: dict[str, str] = {}
         self.real_starts: dict[str, str] = {}  # the watchdog tasks' starts, before they were moved
-        self.unsaved: set[str] = set()  # tasks whose ending the engine could not save
+        self.unsaved: set[str] = set()  # unsaved endings already said
+        # Task id -> when, and why, the engine could not save its ending.
+        self.unsaved_at: dict[str, float] = {}
+        self.unsaved_why: dict[str, str] = {}
         self.violations: list[str] = []
         self.engine: Any = None
         self.store: Any = None
@@ -793,6 +820,11 @@ class _Soak:
             self.violation(f"dispatch of {spec.id} raised {type(exc).__name__}: {exc}")
         else:
             meta = result.metadata or {}
+            if meta.get("unsaved"):
+                # The engine says it here, and pops its own record at once.
+                self.unsaved_at.setdefault(spec.id, time.time())
+                self.unsaved_why.setdefault(spec.id, str(meta.get("store_error") or ""))
+                self._say_unsaved()
             refused = next((flag for flag in _REFUSALS if meta.get(flag)), None)
             outcome = f"refused:{refused}" if refused else str(result.status)
             if refused:
@@ -809,6 +841,11 @@ class _Soak:
             if event is not None:
                 event.set()  # a refused task's canceller has nothing to wait for
         rec.outcomes.append(outcome)
+
+    def _say_unsaved(self) -> None:
+        why = dict(list(self.unsaved_why.items()))
+        for problem in unsaved_problems({tid: why.get(tid, "") for tid in list(self.unsaved_at)}, self.unsaved):
+            self.violation(problem)
 
     async def _cancel_soon(self, tid: str, engine: Any, event: asyncio.Event) -> None:
         try:
@@ -836,6 +873,7 @@ class _Soak:
         config = SwarmConfig(enabled=True, max_concurrent_tasks=self.limit,
                              workers=[WorkerConfig(name=n, type="in_process") for n in _WORKERS])
         engine = self.classes["engine"](config, task_store=store)
+        engine._unsaved = _StampedUnsaved(self.unsaved_at, self.unsaved_why)
         # As Kazma's boot does, before the loop serves anything.
         engine.restore_paused_tasks()
         recovered = store.requeue_orphaned_running()
@@ -935,7 +973,7 @@ class _Soak:
     # ── the checks ───────────────────────────────────────────────────────
 
     def _read_for_check(self, ids: list[str], full: bool, since_iso: str, real: dict[str, str],
-                        settled: dict[str, str] | None, unsaved: frozenset[str] = frozenset()) -> dict[str, Any]:
+                        settled: dict[str, str] | None, unsaved: dict[str, float] | None = None) -> dict[str, Any]:
         """Everything a check reads, in one thread, on its own connection."""
         if self._reader is None:
             self._reader = _connect_ro(self.db_path)
@@ -967,12 +1005,15 @@ class _Soak:
         since_iso = datetime.fromtimestamp(since - 1.0, UTC).isoformat()
         real = dict(self.real_starts)
         settled = dict(self.settled) if full else None
-        # Read before the store: an ending that failed meanwhile is left out
-        # of the count and said as what it is.
-        for problem in unsaved_problems(dict(getattr(self.engine, "_unsaved", None) or {}), self.unsaved):
-            self.violation(problem)
+        # Read before the store: an ending that failed meanwhile ends its
+        # row's interval when it failed, and is said as what it is. The
+        # engine's own dict is the fallback for an engine not stamped.
+        for tid, why in list((getattr(self.engine, "_unsaved", None) or {}).items()):
+            self.unsaved_at.setdefault(tid, time.time())
+            self.unsaved_why.setdefault(tid, str(why))
+        self._say_unsaved()
         seen = await asyncio.to_thread(self._read_for_check, ids, full, since_iso, real, settled,
-                                       frozenset(self.unsaved))
+                                       dict(list(self.unsaved_at.items())))
         self._sweep_since = seen["now"]
         self.counts["status_changes"] += seen["changes"]
         for problem in seen["history"]:
@@ -1192,7 +1233,7 @@ class _Soak:
     def _write_ledger(self) -> None:
         (self.data_dir / LEDGER_FILE).write_text(json.dumps({
             "limit": self.limit, "settled": self.settled, "real_starts": self.real_starts,
-            "unsaved": sorted(self.unsaved),
+            "unsaved": dict(list(self.unsaved_at.items())),
             "open": sorted(self.recs),
         }), encoding="utf-8")
 

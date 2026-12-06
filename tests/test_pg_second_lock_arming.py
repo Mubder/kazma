@@ -1106,7 +1106,9 @@ def test_a_database_kazmas_makers_made_is_kazmas_shape_exactly(rs: Any, db: dict
     assert rs.apply(app, vector_table="").complete
     found = rs.check(app, vector_table="", reference=True)
     assert [f"{f.subject}: {f.problem}" for f in found if f.blocking] == []
-    assert not [f for f in found if f.problem.startswith("lacks what Kazma makes")], found
+    # By kind, never by the words: a documents table's note reads "not used on
+    # this install" where documents are on SQLite (review of 2026-12-06).
+    assert not [f for f in found if f.kind == rs.FINDING_LACKS], found
 
 
 # ── names Kazma's own statements resolve (step 6, fifth review) ──────────

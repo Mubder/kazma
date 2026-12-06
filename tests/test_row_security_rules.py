@@ -899,10 +899,14 @@ def test_a_documents_table_on_sqlite_is_said_to_be_unused_not_lacking(monkeypatc
     said = row_security._lacks_finding("document_audit_events", notes)
     assert said.problem.startswith("not used on this install (documents' metadata is on SQLite)")
     assert not said.blocking and notes[0] in said.problem
+    # One kind whatever the words: a reader that must see every table that
+    # lacks something asks the kind (the review of 2026-12-06, M4).
+    assert said.kind == row_security.FINDING_LACKS
     # The controls: on Postgres the table is used and lacks; a table no
     # setting moves to SQLite always lacks.
     monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "postgres")
-    assert row_security._lacks_finding("document_audit_events", notes).problem.startswith("lacks what Kazma makes")
+    on_postgres = row_security._lacks_finding("document_audit_events", notes)
+    assert on_postgres.problem.startswith("lacks what Kazma makes") and on_postgres.kind == row_security.FINDING_LACKS
     monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
     assert row_security._lacks_finding("kazma_episodes", notes).problem.startswith("lacks what Kazma makes")
 
@@ -923,7 +927,31 @@ def test_every_documents_table_names_the_store_that_decides_its_use():
     declared = row_security.DOCUMENT_TABLE_BACKENDS
     assert {t for t, s in declared.items() if s == "metadata"} == metadata
     assert {t for t, s in declared.items() if s == "jobs"} == jobs
-    # Negative control: a documents table with a rule and no store is found.
     with_rules = {t for t in row_security.RULES if t.startswith("document")}
     assert with_rules == set(declared)
-    assert with_rules - {"document_audit_events"} != set(declared)
+
+
+def test_negative_control_a_documents_table_left_out_is_found():
+    """The comparison above, run on a list missing one table and on one
+    naming it under the wrong store: each is found."""
+    metadata = _tables_made_by("repository_pg.py")
+    short = {t: s for t, s in row_security.DOCUMENT_TABLE_BACKENDS.items() if t != "document_audit_events"}
+    assert {t for t, s in short.items() if s == "metadata"} != metadata
+    wrong = {**row_security.DOCUMENT_TABLE_BACKENDS, "document_audit_events": "jobs"}
+    assert {t for t, s in wrong.items() if s == "metadata"} != metadata
+
+
+def test_no_test_reads_a_lacking_table_by_its_words():
+    """A note's words follow the install ("not used on this install" where
+    documents are on SQLite); a test that matched "lacks what Kazma makes"
+    stopped seeing a documents table that lacked a trigger. Every reader asks
+    ``Finding.kind``. Read from the git-listed tests, with the old line as
+    the control."""
+    listed = subprocess.run(["git", "ls-files", "tests/*.py"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout.split()
+    pattern = re.compile(r"\.problem\.startswith\(\s*[\"']lacks what Kazma makes")
+    bad = [name for name in listed if name != "tests/test_row_security_rules.py"
+           and pattern.search((ROOT / name).read_text(encoding="utf-8", errors="replace"))]
+    assert not bad, bad
+    old = 'assert not [f for f in found if f.problem.startswith("lacks what Kazma makes")], found'
+    assert pattern.search(old)

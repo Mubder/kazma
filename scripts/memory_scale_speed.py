@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -402,6 +403,24 @@ def _blob(vec: Any) -> bytes | None:
 _PROGRESS_DDL = "CREATE TABLE IF NOT EXISTS scale_fill_progress (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
 
 
+#: The code a fill's rows come from: this script (its draws and insert) and
+#: the memory modules that write a turn. A fill resumed after a pull that
+#: changed one would mix rows of two versions (the review of 2026-12-06).
+FILL_CODE = ("scripts/memory_scale_speed.py",
+             *(f"kazma-core/kazma_core/memory/{name}.py"
+               for name in ("belief_extractor", "belief_mutation", "dual_write", "schema_v2")))
+
+
+def fill_code_fingerprint(root: Path = REPO) -> str:
+    """A hash of :data:`FILL_CODE` (line endings normalised): a resumed fill
+    must have been started by the same code."""
+    digest = hashlib.sha256()
+    for name in FILL_CODE:
+        digest.update(name.encode())
+        digest.update((root / name).read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()[:16]
+
+
 def fill_progress(path: Path) -> dict[str, Any] | None:
     """What the fill of the store at *path* has done, or None when there is
     no store there or it holds no progress (a finished copy, or none)."""
@@ -449,11 +468,18 @@ def build_store(path: Path, embedder: Any, *, factor: int = 1, episodes: int | N
     counts = store_counts(factor, episodes=episodes, fact_every=fact_every)
     n = counts["episodes"]
     made = {"factor": factor, "episodes": n, "fact_every": fact_every,
-            "embedder": _embedder_name(embedder), **(made_with or {})}
+            "embedder": _embedder_name(embedder), "code": fill_code_fingerprint(), **(made_with or {})}
     progress = fill_progress(path)
     if progress is None and Path(path).is_file():
-        raise ValueError(f"{path} holds a store with no fill progress: not resumed as this fill")
-    if progress is not None and progress.get("made_with") != made:
+        raise ValueError(f"{path} holds a store with no fill progress (a fill stopped before its first "
+                         "commit, or not a fill): not resumed as this fill; remove it (and its -ops.db) "
+                         "to fill again")
+    was = (progress or {}).get("made_with") or {}
+    if progress is not None and was.get("code") != made["code"]:
+        raise ValueError(f"{path} was filled by other code (fingerprint {was.get('code')}, now {made['code']}: "
+                         f"{', '.join(FILL_CODE)} changed): its rows would mix two versions; remove it "
+                         "(and its -ops.db) to fill again")
+    if progress is not None and was != made:
         raise ValueError(f"{path} was filled with {progress.get('made_with')}, not {made}: "
                          "fill this run in another folder")
     done = int((progress or {}).get("turns_done") or 0)
@@ -804,6 +830,37 @@ def _remove_one(path: Path) -> None:
             pass
 
 
+@contextlib.contextmanager
+def _fill_lock(store: Path) -> Any:
+    """Hold *store*'s fill for this process: a second run of the same size in
+    the same ``--work`` folder is refused, never interleaved with this one
+    (the review of 2026-12-06). The operating system lets go when the process
+    ends, a crash included."""
+    lock = store.with_name(store.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    handle = lock.open("a+b")
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                if handle.seek(0, os.SEEK_END) == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(f"another run is filling {store}: wait for it, or give this run "
+                             "another --work folder") from exc
+        yield
+    finally:
+        handle.close()
+
+
 def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fact_every: int,
             keep: Path | None, work: Path | None = None) -> tuple[dict[str, Any], float, str]:
     """Fill the store at *path* -- or copy the one kept in *keep* -- and return
@@ -828,10 +885,12 @@ def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fac
         return dict(made["held"]), float(made["fill_s"]), kept.name
     if work is not None:
         filling = work / f"{factor}x.filling.db"
-        held = build_store(filling, embedder, factor=factor, episodes=episodes, fact_every=fact_every,
-                           made_with={"asked": made_with})
-        fill_s = float((fill_progress(filling) or {}).get("fill_s") or 0.0)
-        _copy_store(filling, path)
+        with _fill_lock(filling):
+            held = build_store(filling, embedder, factor=factor, episodes=episodes, fact_every=fact_every,
+                               made_with={"asked": made_with})
+            fill_s = float((fill_progress(filling) or {}).get("fill_s") or 0.0)
+            _copy_store(filling, path)
+            _remove(filling)  # under the lock: a run waiting for it starts afresh
     else:
         started = time.perf_counter()
         held = build_store(path, embedder, factor=factor, episodes=episodes, fact_every=fact_every)
@@ -841,8 +900,6 @@ def _filled(path: Path, embedder: Any, *, factor: int, episodes: int | None, fac
         kept.with_suffix(".json").write_text(
             json.dumps({"held": held, "fill_s": fill_s, "made_with": made_with}) + "\n",
             encoding="utf-8", newline="\n")
-    if work is not None:
-        _remove(work / f"{factor}x.filling.db")
     return held, fill_s, ""
 
 

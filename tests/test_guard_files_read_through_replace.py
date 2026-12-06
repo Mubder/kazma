@@ -448,3 +448,19 @@ def test_kazmas_guard_file_writers_wait_out_a_reader(tmp_path, monkeypatch):
     _flaky_replace(monkeypatch, 3)
     assert config_availability.write_boot_status("settings", since=1.0, reason="test") is True
     assert boot.is_file()
+
+
+def test_a_test_page_request_that_cannot_be_written_is_logged(tmp_path, monkeypatch, caplog):
+    """``not_written`` is said in the log too (the review of 2026-12-06, L6)."""
+    import logging
+
+    from kazma_core.observability import guard_pager
+
+    monkeypatch.setattr("kazma_core.atomic_files._SHARED_READ_WAIT_S", 0.0)
+    state = tmp_path / "guard.state.json"
+    monkeypatch.setattr(guard_pager, "pager_status", lambda now=None: {"guard": "running", "tests": True})
+    monkeypatch.setattr(guard_pager, "_state_path", lambda: state)
+    _flaky_replace(monkeypatch, 10_000)
+    with caplog.at_level(logging.WARNING, logger="kazma_core.observability.guard_pager"):
+        assert guard_pager.request_test_page() == {"ok": False, "code": "not_written"}
+    assert any("could not be written" in r.getMessage() for r in caplog.records), caplog.text

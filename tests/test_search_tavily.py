@@ -224,6 +224,26 @@ def test_the_worker_refuses_a_tavily_request_without_a_key(monkeypatch):
         search_http._worker()
 
 
+def test_the_worker_run_in_process_leaves_the_streams_as_they_were(monkeypatch, capfd):
+    """``_worker`` set its streams to UTF-8 with no ``errors`` (strict), and
+    the test above runs it in the pytest process: the session's capture file
+    stayed strict, so a later test writing a cp1252 byte errored in its
+    teardown (review of 2026-12-06, M1)."""
+    import io
+    import os
+    import sys
+
+    request = {"backend": "tavily", "query": QUERY, "count": 5, "base": None, "proxy": None,
+               "parent_pid": 1, "lifetime": 5}
+    monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": io.BytesIO(json.dumps(request).encode())})())
+    before = [s.errors for s in (sys.stdout, sys.stderr)]
+    with pytest.raises(ValueError, match="Tavily key"):
+        search_http._worker()
+    assert all(s.errors != "strict" for s in (sys.stdout, sys.stderr)), before
+    os.write(1, b"a cp1252 dash: \x97\n")
+    assert "dash" in capfd.readouterr().out
+
+
 # ── SearXNG silent for an hour is a page ──────────────────────────────
 
 

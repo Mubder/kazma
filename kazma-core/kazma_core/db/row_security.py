@@ -77,6 +77,8 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "DOCUMENT_TABLE_BACKENDS",
+    "FINDING_DIFFERS",
+    "FINDING_LACKS",
     "REFERENCE_REASONS",
     "RULES",
     "SPACE_ROLE",
@@ -378,6 +380,16 @@ class Finding:
     #: Why, as a code, where the page words it in English and Arabic (one of
     #: :data:`REFERENCE_REASONS`); "" for the rest, said in the log's words.
     reason: str = ""
+    #: What kind of difference from Kazma's own schema, for a reader that
+    #: must not match the words (they change with the install, 2026-12-06):
+    #: :data:`FINDING_LACKS`, :data:`FINDING_DIFFERS`, or "".
+    kind: str = ""
+
+
+#: A table lacks an object Kazma makes (a note: never blocking).
+FINDING_LACKS = "lacks"
+#: A table holds an object Kazma does not make, or one that differs.
+FINDING_DIFFERS = "differs"
 
 
 #: The subject of a finding about Kazma's own schema made beside the real
@@ -901,8 +913,8 @@ def _lacks_finding(table: str, notes: list[str]) -> Finding:
     why = _unused_here(table)
     if why:
         return Finding(table, f"not used on this install ({why}); its Postgres copy lacks what Kazma makes there "
-                              f"when it is used: {'; '.join(notes)}", "", blocking=False)
-    return Finding(table, f"lacks what Kazma makes: {'; '.join(notes)}", "", blocking=False)
+                              f"when it is used: {'; '.join(notes)}", "", blocking=False, kind=FINDING_LACKS)
+    return Finding(table, f"lacks what Kazma makes: {'; '.join(notes)}", "", blocking=False, kind=FINDING_LACKS)
 
 
 def _vector_dimension(cur: Any, table: str | None) -> int:
@@ -1013,7 +1025,8 @@ def _reference_findings(cur: Any, url: str, all_rules: dict[str, Rule], present:
         more, notes = _shape_differences(table, real, shapes.get(table))
         if more:
             out.append(Finding(table, f"differs from what Kazma makes: {'; '.join(more)}",
-                               "drop what is not Kazma's, or make it again as Kazma's, as the owner"))
+                               "drop what is not Kazma's, or make it again as Kazma's, as the owner",
+                               kind=FINDING_DIFFERS))
         if notes:
             out.append(_lacks_finding(table, notes))
         foreign = _rows(cur, "SELECT a.attname::text FROM pg_catalog.pg_attribute a WHERE a.attrelid = "

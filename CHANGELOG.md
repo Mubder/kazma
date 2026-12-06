@@ -38,6 +38,12 @@
   waits for failed at once when the guard was reading that file (Windows
   refuses the rename). One retrying rename, `atomic_files.replace_shared`,
   serves every writer of those files; the guard itself did not change.
+- **The review of these fixes**: the web search and parser children left
+  pytest's capture strict too (the gate now reads every package); the soak
+  notes an unsaved ending when the write failed, not at its next check, and
+  ends that row's interval there instead of dropping it; a resumed scale
+  fill must be the same code (a fingerprint) and two runs never fill one
+  store; the row-security "lacks" note has a kind its readers match.
 
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 

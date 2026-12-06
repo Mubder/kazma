@@ -28,6 +28,7 @@ Blocking (files): call these off the loop.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import time
@@ -35,6 +36,8 @@ from pathlib import Path
 from typing import Any
 
 from kazma_core.atomic_files import read_shared_text
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "TEST_FEATURE",
@@ -124,7 +127,9 @@ def request_test_page(now: float | None = None) -> dict[str, Any]:
         from kazma_core.atomic_files import replace_shared
 
         replace_shared(tmp, target)  # the guard may be reading it this instant (§39)
-    except OSError:
+    except OSError as exc:
+        logger.warning("[guard_pager] the test page request could not be written (%s): %s",
+                       target, type(exc).__name__)
         try:
             tmp.unlink()
         except OSError:

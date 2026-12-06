@@ -163,26 +163,72 @@ def test_the_check_sees_more_tasks_running_at_once_than_the_limit(run, tmp_path)
     assert swarm_soak.in_flight_problems([_LIMIT, 2], _LIMIT) == []
 
 
-def test_a_failed_ending_write_is_said_as_itself_not_as_a_seventh_task():
+def test_a_failed_ending_write_ends_its_interval_when_it_failed():
     """The engine frees a slot when the ending's write returns, saved or not
     (a store that is away never holds the limit); a failed write leaves the
-    row reading as running. Counted as running, the soak said "7 running at
-    once, limit 6" for what was a failed write. It is now left out of the
-    count and said as what it is, once."""
-    rows = [(f"t{i}", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:10+00:00") for i in range(_LIMIT)]
-    rows.append(("lost", "2026-01-01T00:00:00+00:00", None))  # its ending never landed
-    now = swarm_soak._epoch("2026-01-01T00:00:05+00:00")
-    # The control: counted as running, it is a seventh task.
-    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {}), now=now) == _LIMIT + 1
-    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals(rows, {}, {"lost"}), now=now) == _LIMIT
+    row reading as running. Counted open, the soak said "7 running at once,
+    limit 6" for what was a failed write. Its interval now ends when the
+    write failed -- never dropped, so the time it ran beside others still
+    counts -- and the failure is said as what it is, once."""
+    t0 = "2026-01-01T00:00:00+00:00"
+    rows = [(f"t{i}", t0, "2026-01-01T00:00:10+00:00") for i in range(_LIMIT - 1)]
+    rows.append(("lost", t0, None))  # its ending never landed
+    failed = {"lost": swarm_soak._epoch("2026-01-01T00:00:04+00:00")}
+    late = ("late", "2026-01-01T00:00:05+00:00", "2026-01-01T00:00:06+00:00")  # admitted once it was free
+    now = swarm_soak._epoch("2026-01-01T00:00:20+00:00")
+    # The control: counted open, the slot it gave up is one task more.
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals([*rows, late], {}), now=now) == _LIMIT + 1
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals([*rows, late], {}, failed), now=now) == _LIMIT
+    # Never dropped: a seventh that ran beside it before it failed is seen.
+    early = ("early", "2026-01-01T00:00:01+00:00", "2026-01-01T00:00:02+00:00")
+    assert swarm_soak.peak_in_flight(swarm_soak.stored_intervals([*rows, early, ("x", t0, t0)], {}, failed),
+                                     now=now) == _LIMIT + 1
     said: set[str] = set()
     problems = swarm_soak.unsaved_problems({"lost": "OperationalError: database is locked"}, said)
     assert problems == ["lost: its ending was not saved (OperationalError: database is locked); "
                         "the row reads as running"]
     assert swarm_soak.unsaved_problems({"lost": "again"}, said) == [], "said once"
-    # A moved start still counts from the real one.
-    moved = swarm_soak.stored_intervals([("s", "2025-01-01T00:00:00+00:00", None)], {"s": "2026-01-01T00:00:00+00:00"})
-    assert moved == [("2026-01-01T00:00:00+00:00", None)]
+    moved = swarm_soak.stored_intervals([("s", "2025-01-01T00:00:00+00:00", None)], {"s": t0})
+    assert moved == [(t0, None)]
+
+
+async def test_a_real_engine_whose_ending_write_fails_is_seen_by_the_soak(tmp_path, monkeypatch):
+    """A real engine and task store whose ending write is refused: the
+    engine frees the slot and pops its own record of the failure as it
+    answers the dispatch (the old soak read that record at its next check:
+    gone). The soak notes the failure when it happened, says it, and ends
+    the row's interval there."""
+    import contextlib
+
+    from kazma_core.swarm.task_store import TaskStore
+
+    soak = swarm_soak._Soak(swarm_soak._parse([]), tmp_path, swarm_soak._CountingHandler())
+    with contextlib.ExitStack() as stack:
+        soak.instrument(stack)
+        store = TaskStore(db_path=str(tmp_path / "tasks.db"))
+        stack.callback(store.close)
+        real = store.persist_task
+
+        def refuse_endings(task):
+            if str(getattr(task.status, "value", task.status)) in ("completed", "failed"):
+                raise ValueError("planted: the ending is refused")
+            return real(task)
+
+        monkeypatch.setattr(store, "persist_task", refuse_endings)
+        engine = soak._new_engine(store)
+        soak.engine = engine
+        spec = swarm_soak._Spec(id="lost", kind="ok", task_type="dispatch", workers=["steady-1"],
+                                prompt="soak:ok:lost x", timeout=30.0, fallback=[], work_s=0.01)
+        rec = soak.recs["lost"] = swarm_soak._Rec(spec)
+        rec.submissions = rec.pending = 1
+        await soak._dispatch(spec, rec, engine, False)
+        assert engine._unsaved == {}, "the engine popped its record as it answered (what the old soak read)"
+        assert "lost" in soak.unsaved_at and "planted" in soak.unsaved_why["lost"]
+        assert any(v.startswith("lost: its ending was not saved") for v in soak.violations), soak.violations
+        row = store.get_task("lost")
+        assert row is not None and row.completed_at is None, "the row still reads as running"
+        (_, ended), = swarm_soak.stored_intervals([("lost", row.started_at, None)], {}, soak.unsaved_at)
+        assert ended is not None
 
 
 def _soak(tmp_path: Path):
