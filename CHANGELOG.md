@@ -29,6 +29,10 @@
   6 of 6). An ending write that fails outright still frees its slot, and
   its row reads as running: the soak no longer counts it as one task more,
   it says the unsaved ending.
+- **The memory scale bench resumes a fill**: `scripts/memory_scale_speed.py
+  run` fills in `--work` (the system's temporary folder by default) and a
+  run stopped by a crash, a reboot or a runner's limit resumes there, the
+  episodes already written not embedded again (a 10x fill was 7.5 hours).
 
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 
