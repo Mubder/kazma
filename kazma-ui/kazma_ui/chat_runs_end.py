@@ -376,14 +376,16 @@ def settle_refused_card(thread_id: str, session_id: str = "", turn_id: str = "")
 
 
 def _fate_words() -> dict[str, str]:
-    """Each fate in English and Arabic, from the catalog
+    """Each fate in Arabic and English, from the catalog
     (``runs.gate_fate.<fate>``): the gate row's message, read by whoever
-    reads the row."""
+    reads the row. Arabic first, a line each: the one order of every text
+    in both languages (``language_lock.in_their_language``, a chat app's
+    approval words); English came first here (the review of 699e2edc6, L3)."""
     from kazma_core.safety.hitl_gates import CHAT_GONE_FATES
 
     from kazma_ui.i18n import t
 
-    return {fate: "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("en", "ar"))
+    return {fate: "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("ar", "en"))
             for fate in CHAT_GONE_FATES}
 
 

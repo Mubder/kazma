@@ -1067,8 +1067,9 @@ def create_graph_handler(
             logger.info("[agent-handler] a %s message was not run: %s", msg.platform, place.refusal)
             if place.group and place.refusal == "not_a_member" and _is_hitl_decision(msg.text):
                 # A press on a card in a group by someone outside its space
-                # (S3-04): told it is not theirs, nothing changed.
-                await manager.send(OutboundMessage(target_id=target, text=_hitl._NOT_YOURS_TEXT,
+                # (S3-04): told it is not theirs, nothing changed -- in both
+                # languages, as no card of theirs says which.
+                await manager.send(OutboundMessage(target_id=target, text=_hitl._not_yours_text({}, ""),
                                                    context_metadata=msg.context_metadata))
                 return _ANSWERED
             if place.reply:

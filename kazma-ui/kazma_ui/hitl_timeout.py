@@ -261,6 +261,8 @@ async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
                         target_id=route[1],
                         tool=str((_intr_payload or {}).get("tool") or ""),
                         timeout_s=timeout_s,
+                        # The expiry is said in the card's language.
+                        lang=str((_intr_payload or {}).get("card_lang") or ""),
                     )
                 )
         else:

@@ -27,18 +27,22 @@ __all__ = [
 
 
 def discord_approval_components(
-    request_id: str, *, approve_label: str = "", task: bool = True,
-    approve: bool = True,
+    request_id: str, *, task: bool = True, approve: bool = True, **labels: Any,
 ) -> list[dict[str, Any]]:
     """HITL Approve / Deny / Approve-for-task buttons for Discord.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
+    *labels* are the buttons' words in the card's language
+    (``approval_words.button_labels``); one not given is the install's.
     """
+    from kazma_gateway.approval_words import button_words
+
+    words = button_words(labels)
     deny = {
         "type": 2,
         "style": 4,
-        "label": "Deny",
+        "label": words["deny_label"],
         "custom_id": encode_callback_data(f"hitl:deny:{request_id}", max_bytes=100),
     }
     if not approve:
@@ -50,7 +54,7 @@ def discord_approval_components(
                 {
                     "type": 2,
                     "style": 3,
-                    "label": approve_label or "Approve",
+                    "label": words["approve_label"],
                     "custom_id": encode_callback_data(f"hitl:approve:{request_id}", max_bytes=100),
                 },
                 deny,
@@ -64,7 +68,7 @@ def discord_approval_components(
                 {
                     "type": 2,
                     "style": 1,
-                    "label": "Approve for task",
+                    "label": words["task_label"],
                     "custom_id": encode_callback_data(f"hitl:approve_task:{request_id}", max_bytes=100),
                 },
             ],
@@ -140,26 +144,33 @@ def discord_model_components(provider_name: str, models: list[str]) -> list[dict
 
 
 def slack_approval_blocks(
-    request_id: str, text: str = "Approval required", *, details: str | None = None,
-    approve_label: str = "", task: bool = True, approve: bool = True,
+    request_id: str, text: str = "", *, details: str | None = None,
+    task: bool = True, approve: bool = True, **labels: Any,
 ) -> list[dict[str, Any]]:
     """Keep the redacted decision visible when Slack renders blocks over text.
 
     A public action names itself on the approving button (*approve_label*)
     and has no task approval (``task=False``): one-time only (2026-10-16).
+    *labels* are the buttons' words, the heading and the note on cut details
+    in the card's language (``approval_words.button_labels``); one not given
+    is the install's.
     """
+    from kazma_gateway.approval_words import button_words
+
+    words = button_words(labels)
+    text = text or words["heading_label"]
     elements: list[dict[str, Any]] = []
     if approve:
         elements.append({
             "type": "button",
-            "text": {"type": "plain_text", "text": approve_label or "Approve"},
+            "text": {"type": "plain_text", "text": words["approve_label"]},
             "style": "primary",
             "value": f"hitl:approve:{request_id}",
             "action_id": f"hitl_approve_{request_id}",
         })
     elements.append({
         "type": "button",
-        "text": {"type": "plain_text", "text": "Deny"},
+        "text": {"type": "plain_text", "text": words["deny_label"]},
         "style": "danger",
         "value": f"hitl:deny:{request_id}",
         "action_id": f"hitl_deny_{request_id}",
@@ -167,7 +178,7 @@ def slack_approval_blocks(
     if approve and task:
         elements.append({
             "type": "button",
-            "text": {"type": "plain_text", "text": "Approve for task"},
+            "text": {"type": "plain_text", "text": words["task_label"]},
             "value": f"hitl:approve_task:{request_id}",
             "action_id": f"hitl_approve_task_{request_id}",
         })
@@ -192,7 +203,7 @@ def slack_approval_blocks(
         if len(details) > 144000:
             sections.append({"type": "section", "text": {
                 "type": "plain_text",
-                "text": "More approval details are not shown. Do NOT approve this from chat; review the full request in Kazma web.",
+                "text": words["details_cut_label"],
                 "emoji": False,
             }})
         blocks = sections + blocks[1:]
@@ -265,7 +276,7 @@ def slack_model_blocks(provider_name: str, models: list[str]) -> list[dict[str, 
     return blocks
 
 
-def discord_semantic_components(request_id: str, options: list[dict]) -> list[dict[str, Any]]:
+def discord_semantic_components(request_id: str, options: list[dict], **labels: Any) -> list[dict[str, Any]]:
     """Semantic clarify/confirm option buttons for Discord (one per option)."""
     buttons = []
     for opt in (options or []):
@@ -276,10 +287,10 @@ def discord_semantic_components(request_id: str, options: list[dict]) -> list[di
             "label": label, "custom_id": encode_callback_data(f"hitl:opt:{oid}:{request_id}", max_bytes=100),
         })
     rows = [{"type": 1, "components": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]
-    return rows or discord_approval_components(request_id)
+    return rows or discord_approval_components(request_id, **labels)
 
 
-def slack_semantic_blocks(request_id: str, text: str, options: list[dict]) -> list[dict[str, Any]]:
+def slack_semantic_blocks(request_id: str, text: str, options: list[dict], **labels: Any) -> list[dict[str, Any]]:
     """Semantic clarify/confirm option buttons for Slack (one per option)."""
     elements = []
     for opt in (options or []):
@@ -293,7 +304,7 @@ def slack_semantic_blocks(request_id: str, text: str, options: list[dict]) -> li
             "action_id": f"hitl_opt_{oid}_{request_id}"[:255],
         })
     if not elements:
-        return slack_approval_blocks(request_id, text)
+        return slack_approval_blocks(request_id, text, **labels)
     return [
         {"type": "section", "text": {"type": "mrkdwn", "text": f"❓ *{text}*"}},
         {"type": "actions", "block_id": f"hitl_actions_{request_id}", "elements": elements},

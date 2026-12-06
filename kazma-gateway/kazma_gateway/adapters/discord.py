@@ -95,6 +95,17 @@ _CLEAN_CLOSE_MIN_S = 1.0
 
 
 
+def _press_needs_admin() -> str:
+    """What a press on an approval only the admin answers is told, and how
+    one becomes able, in the install's language (``approval_words``: the
+    adapter does not know the presser's; English for everyone before the
+    review of 699e2edc6, M2)."""
+    from kazma_gateway.allowlists import admin_hint
+    from kazma_gateway.approval_words import install_word
+
+    return install_word("gateway.press.needs_admin_discord", hint=lambda lang: admin_hint(lang))
+
+
 def _reconnect_backoff(failures: int) -> float:
     """Seconds to wait after *failures* connections in a row that never got
     to READY / RESUMED: 2, 4, 8 ... capped at ``_RECONNECT_BACKOFF_MAX_S``,
@@ -696,7 +707,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
         # shipped posture (allowed_users, or the owner's own id, ⇒ admin); it
         # bites only with the open switch, where any guild member could
         # otherwise answer the operator.
-        from kazma_gateway.allowlists import admin_hint, press_keeps_card, press_needs_admin
+        from kazma_gateway.allowlists import press_keeps_card, press_needs_admin
 
         if action.kind in ("hitl", "swarm", "run") and press_needs_admin(action.kind):
             from kazma_gateway.allowlists import is_gateway_admin
@@ -710,7 +721,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                     {
                         "type": 7,
                         "data": {
-                            "content": "⛔ Admin privilege required to approve a danger tool. " + admin_hint(),
+                            "content": _press_needs_admin(),
                             "embeds": [],
                             "components": [],
                         },

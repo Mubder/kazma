@@ -20,7 +20,7 @@ __all__ = [
 
 
 def build_approval_blocks(
-    request_id: str, text: str = "Approval required", *, details: str | None = None,
+    request_id: str, text: str = "", *, details: str | None = None,
     **labels: Any,
 ) -> list[dict[str, Any]]:
     return slack_approval_blocks(request_id, text=text, details=details, **labels)
