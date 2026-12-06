@@ -410,6 +410,15 @@ def _current(store: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]
 # ── the backup ──────────────────────────────────────────────────────────────
 
 
+def _arabic_credential_member(path: str) -> bool:
+    """True when *path*'s last part is an Arabic credential name: a member of
+    a setting kept as JSON text (``{"كلمة المرور": ...}``), which
+    ``is_sensitive_config_key`` reads as English only (2026-12-06)."""
+    from kazma_core.errors import is_arabic_credential_label
+
+    return is_arabic_credential_label(path.rsplit(".", 1)[-1])
+
+
 def _redact_backup_secrets(path: str, value: Any) -> Any:
     """*value* (stored under *path*) as a backup holds it: a key as its vault
     reference; a key kept in plain text, and a password inside a URL, as
@@ -423,7 +432,7 @@ def _redact_backup_secrets(path: str, value: Any) -> Any:
     inner, as_text = _decode(value)
     if as_text:
         return json.dumps(_redact_backup_secrets(path, inner), ensure_ascii=False)
-    if is_sensitive_config_key(path):
+    if is_sensitive_config_key(path) or _arabic_credential_member(path):
         return _MASK
     # The whole value a URL (its password masked), then a URL password inside
     # text and every token-shaped value (security.token_shapes): the file

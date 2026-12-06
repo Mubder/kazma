@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## Masking: what the last reviews left (2026-12-06)
+
+- **A PIN in lower case is masked.** `pin: …`, `Pin：…`, `pin 4821` and
+  `pin=4821` hide the value, as `PIN` in capitals did. `pin the issue`,
+  `workspace pin skipped` and the `turn-model pin=<model>` log line stay.
+- **A credential member is masked however it is quoted.** A dict a log line
+  printed (`{'password': '…'}`), a value with an escaped quote in it, and
+  JSON inside a JSON string (a tool's arguments in a logged payload) showed
+  the password in 16 to 19 of the 21 maskers; now none does, in English
+  and Arabic alike.
+- **Every masker hides every phrase.** The test that feeds every masker
+  found in the source the token shapes now feeds it the credential phrases
+  too, in both languages. Three did not hide them: the Postgres command
+  log read token shapes only (`password is …`, a fullwidth colon, `رمز
+  المرور`), the settings backup missed a JSON setting's Arabic key, and the
+  settings change log missed an escaped quote.
+- **The linear-pattern test reads built patterns.** A pattern built from
+  the module's own strings was invisible to it; the old quadratic
+  redactor was one (fixed on 28 November, 107 s on 100,000 letters).
+  Reading them found three more, each quadratic on a long run: the file
+  names in an answer that the receipts line checks, and the `rm` entry of
+  the shell deny list. They answer as before and stay linear.
+- **Kept on purpose:** `password reset-link-sent` and the first word on the
+  line after a bare `password:` are still masked (their shape is a
+  secret's), and a plain word after `is` / `هي` is still not, in either
+  language (its shape is an ordinary word's).
+
 ## The code-scanning alerts of 6 December, each judged (2026-12-06)
 
 - **161 open alerts read against the code.** 132 close with these changes;

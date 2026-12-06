@@ -1039,8 +1039,13 @@ _EXEC_DENYLIST = [
     # home/PWD, the cwd itself (./ or . or * globs), or a >=2-level parent
     # climb. Deeper scoped paths (`/home/user/proj`, `./build`, `../pkgs`,
     # `dist/*`) intentionally fall through to the HITL card instead of denying.
+    # ``\s++``: the lazy run after it reads the same blanks (not a line
+    # break, which neither may cross), so nothing is lost; the plain ``\s+``
+    # gave back one blank at a time, each retried to the line's end
+    # (quadratic on ``rm`` and a run of tabs; the regex sweep, once it read
+    # this concatenation, 2026-12-06).
     _re.compile(
-        r"\brm\s+[^;|&\n]*?-[a-zA-Z]*r[a-zA-Z]*\s+" + _TOKSTART +
+        r"\brm\s++[^;|&\n]*?-[a-zA-Z]*r[a-zA-Z]*\s+" + _TOKSTART +
         r"(?:"
         r"[\"']?/[/.]*(?![\w.-])"                                             # / // /. /.. (rooted dot/sep runs)
         r"|/\*"                                                               # /*          (root glob)

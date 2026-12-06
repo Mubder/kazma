@@ -122,8 +122,9 @@ def mask_urls_in_text(text: str) -> str:
     so a log line hides ``password: secret``, ``secret=value``, a value on
     the line after that separator, and a JSON member whose key is a
     credential label. A fullwidth colon, ``password is <secret>``, and the
-    Arabic label phrases are there too. English ``PIN`` is case-sensitive
-    and does not take an ordinary ``pin skipped`` line. "token: expired"
+    Arabic label phrases are there too. ``pin`` masks after a colon or
+    before four or more digits in any case, and ``PIN`` after any separator,
+    so an ordinary ``pin skipped`` or ``turn-model pin=<model>`` line stays. "token: expired"
     is left as written; ``errors.redact_secrets`` is what masks that form.
     """
     from kazma_core.errors import redact_prose_secrets

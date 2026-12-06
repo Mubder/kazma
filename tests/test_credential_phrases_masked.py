@@ -5,13 +5,20 @@ that value may sit on the next line. ``is`` / ``هي`` / ``هو``, and a label
 with no separator, mask the next word when it has an underscore, a short
 hyphen piece, three or more hyphen pieces, both a letter and a digit, or
 four or more digits. The gap of a label's words and of a bare or copula
-form is any whitespace but a line break. English ``PIN`` is case-sensitive
-and masks only after a separator or four or more digits. The Arabic PIN
-labels mask the next word whatever it is. A JSON member whose key is a
-credential label is the same rule. ``redact_secrets`` masks ``token:
-expired``; the phrase masker keeps that unquoted form. The patterns are
-string literals on ``re.compile`` (the regex sweep cannot see a
-concatenation) and linear.
+form is any whitespace but a line break. ``PIN`` in capitals masks after a
+separator or four or more digits; ``pin`` in any case masks after a colon
+or before four or more digits (``pin: X``, ``pin 4821``, ``pin=4821``), so
+``turn-model pin=<model>`` stays. The Arabic PIN labels mask the next word
+whatever it is. A member whose key is a credential label is the same rule,
+quoted the JSON way or the Python way (``{'password': 'X'}``), its value
+read past an escaped quote, and a member of JSON inside a JSON string
+(``{\\"password\\": \\"X\\"}``). Every masker the census finds masks each
+form (2026-12-06: ``pg_bridge`` read only token shapes, the settings
+backup no Arabic key, the settings log the repr's doubled backslash).
+``redact_secrets`` masks ``token: expired``; the phrase masker keeps that
+unquoted form. The patterns are string literals on ``re.compile`` and
+linear; a pattern built from module constants is read by the regex sweep
+too.
 """
 from __future__ import annotations
 
@@ -54,6 +61,15 @@ _SHAPED = (
     r"|\d{4,}+(?!\d))"
 )
 _PIN_LABELS = ("الرقم السري", "رمز المرور")
+#: A member's value: a JSON string read past an escaped quote, a JSON string
+#: inside a JSON string (``\"...\"``), a Python repr's single-quoted string,
+#: then the first closing quote (what every form matched before 2026-12-06).
+_MEMBER_VALUE = (
+    r'(?:"(?:[^"\\]++|\\.)*+"'
+    r'|\\"(?:[^"\\]++|\\[^"\\]|\\\\(?:\\.|[^"\\]))*+\\"'
+    r"|'(?:[^'\\]++|\\.)*+'"
+    r'''|"[^"]*+"|\\"[^"]*+"|'[^']*+')'''
+)
 SECRET = "envplain-EE11"
 ARABIC_SECRET = "arpw-AR99"
 
@@ -74,6 +90,10 @@ PHRASES = [
     f"كلمة المرور\uFF1A{ARABIC_SECRET}",
     f"كلمة الس\u0651ر: {ARABIC_SECRET}",
     f"كلمة المرور سر١٢٣",
+    f"pin: {SECRET}",
+    f"Pin: {SECRET}",
+    f"pin：{SECRET}",
+    f"pin:\n{SECRET}",
 ]
 CONTROLS = [
     "the password is required",
@@ -92,8 +112,14 @@ CONTROLS = [
     "token: expired",
     "password reset-link sent",
     "PIN is 12",
-    "pin=4821",
     "PIN sunshine",
+    "pin the issue to the board",
+    "pin 2 items to the board",
+    "pinned: true, spin: 1234",
+    "pin #1234 on the issue",
+    "SSE chat: turn-model pin=gpt-4o-2024-08-06 (not process-wide)",
+    '{"model": "ab\\"cd", "tokens": 42}',
+    "{'note': 'it\\'s fine', 'model': 'm'}",
     "[agent-handler] WM pin skipped: timeout",
     "[SSE] workspace pin skipped",
     "[SSE] working-memory pin skipped",
@@ -164,6 +190,10 @@ _DIGIT_AND_HYPHEN = [
     "رمز المرور 9999",
     "رمز المرور شمس",
     "PIN 4821",
+    "pin 4821",
+    "Pin 4821",
+    "pin=4821",
+    "pin = 4821",
     "PIN: Sunr1se",
     "PIN=Sunr1se",
     "secret=Sunr1se",
@@ -341,8 +371,20 @@ def test_control_the_old_userinfo_pattern_grew_and_the_new_one_does_not():
         (_PROSE_SECRETS, lambda n: "pin " * (n // 4)),
         (_PROSE_SECRETS, lambda n: "ab-cd-ef-" * (n // 9)),
         (_PROSE_SECRETS, lambda n: "password ab-cd-ef " * (n // 18)),
+        # The member forms of 2026-12-06: a value of backslashes, a run of
+        # escaped quotes, a repr's open quote, keys over and over, PIN runs.
+        (_PROSE_SECRETS, lambda n: '{"password": "' + "\\" * n),
+        (_PROSE_SECRETS, lambda n: '{"password": "' + '\\"' * (n // 2)),
+        (_PROSE_SECRETS, lambda n: '{\\"password\\": \\"' + "\\\\" * (n // 2)),
+        (_PROSE_SECRETS, lambda n: "{'password': '" + "\\'" * (n // 2)),
+        (_PROSE_SECRETS, lambda n: '"password":"\\"' * (n // 14)),
+        (_PROSE_SECRETS, lambda n: "'password':'" * (n // 12)),
+        (_PROSE_SECRETS, lambda n: "pin: " * (n // 5)),
+        (_PROSE_SECRETS, lambda n: "pin=" + "1" * n),
         (_ARABIC_SECRET, lambda n: "ا" * n),
         (_ARABIC_JSON_SECRET, lambda n: '"' + "ا" * n),
+        (_ARABIC_JSON_SECRET, lambda n: '"كلمة المرور": "' + "\\" * n),
+        (_ARABIC_JSON_SECRET, lambda n: '\\"كلمة المرور\\": \\"' + '\\\\\\"' * (n // 4)),
     ):
         assert stays_linear(pattern.findall, make, 2000), (pattern.pattern[:40], make(20))
     for make in (
@@ -354,6 +396,9 @@ def test_control_the_old_userinfo_pattern_grew_and_the_new_one_does_not():
         lambda n: "pin " * (n // 4),
         lambda n: "ab-cd-ef-" * (n // 9),
         lambda n: "password ab-cd-ef " * (n // 18),
+        lambda n: '{"password": "' + '\\"' * (n // 2),
+        lambda n: "'password':'" * (n // 12),
+        lambda n: "pin: " * (n // 5),
     ):
         assert stays_linear(mask_urls_in_text, make, 2000), make(20)
 
@@ -392,9 +437,12 @@ def test_the_arabic_literal_is_every_label():
     )
     assert _ARABIC_SECRET.pattern == f"(?:(?:{pin}){any_value}|(?:{other}){shaped_value})"
     assert _ARABIC_JSON_SECRET.pattern == (
-        '"' + "(?:" + labels + ")" + r'"\s*+[:\uFF1A]\s*+"[^"]*+"'
+        """(?:"|')""" + "(?:" + labels + ")" + r"""(?:\\?"|')\s*+[:\uFF1A]\s*+""" + _MEMBER_VALUE
     )
     assert _PROSE_SECRETS.pattern.count(_SHAPED) == 2
+    # The English member, quoted the JSON way and the Python way, reads the
+    # same value as the Arabic one.
+    assert _PROSE_SECRETS.pattern.count(_MEMBER_VALUE) == 2
     for pattern in (_PROSE_SECRETS, _ARABIC_SECRET, _ARABIC_JSON_SECRET):
         assert "[ \\t]" not in pattern.pattern
 
@@ -410,7 +458,11 @@ def test_the_credential_patterns_are_literals_the_sweep_sees():
     assert not any(_over_broad(pattern) for pattern in seen)
 
 
-def test_control_a_concatenation_is_invisible_and_the_old_shape_is_broad(tmp_path):
+def test_a_concatenation_of_constants_is_seen_and_the_old_shape_is_broad(tmp_path):
+    """The old ``_REDACT_SECRETS`` was ``re.compile("(" + _SECRET_FRAGMENTS +
+    ")")``, invisible to the sweep until 2026-12-06: a pattern built from the
+    module's own string constants is now read as the string it makes. One
+    built by a call (a join over a generator) is still not."""
     from tests.test_regex_sweep import regex_literals
 
     planted = tmp_path / "planted.py"
@@ -418,17 +470,117 @@ def test_control_a_concatenation_is_invisible_and_the_old_shape_is_broad(tmp_pat
         "import re\n"
         "FRAG = r'\\s+\\S*[0-9_-]\\S*'\n"
         "OLD = re.compile('(?:password)' + FRAG)\n"
+        "BUILT = re.compile('|'.join(w for w in ('a', 'b')))\n"
         "SEEN = re.compile(r'[a-z][a-z0-9+.-]*://[^\\s]+')\n",
         encoding="utf-8",
     )
     found = {lit.pattern for lit in regex_literals([planted], root=tmp_path)}
-    assert found == {r"[a-z][a-z0-9+.-]*://[^\s]+"}
-    missed = ast.parse(planted.read_text(encoding="utf-8"))
-    concats = [
-        node for node in ast.walk(missed)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+    assert found == {r"[a-z][a-z0-9+.-]*://[^\s]+", r"(?:password)\s+\S*[0-9_-]\S*"}
+    tree = ast.parse(planted.read_text(encoding="utf-8"))
+    joins = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "join"
     ]
-    assert concats, "the planted concatenation was not there to be missed"
+    assert joins, "the planted join was not there to be missed"
     assert _over_broad(r"(?:password)\s+\S*[0-9_-]\S*")
     assert _over_broad(r"[a-z][a-z0-9+.-]*://[^/\s]+")
     assert not _over_broad(_REDACT_SECRETS.pattern)
+
+
+# ── a member quoted any way, and every masker in the census ──────────────
+
+#: (text, the part that must go). JSON with an escaped quote, a Python repr
+#: (``logger.info("%s", cfg)``), JSON inside a JSON string (a tool's
+#: ``args_json`` in a logged payload), each in both languages. Every one
+#: showed its value on 6 December 2026 (review-masking-3, measured again).
+_MEMBERS = [
+    ('{"password": "ab\\"' + SECRET + '"}', SECRET),
+    ('{"كلمة المرور": "ab\\"' + ARABIC_SECRET + '"}', ARABIC_SECRET),
+    ("{'password': '" + SECRET + "'}", SECRET),
+    ("{'كلمة المرور': '" + ARABIC_SECRET + "'}", ARABIC_SECRET),
+    ("{'api_key': \"it's " + SECRET + "\"}", SECRET),
+    ("{'db_password': 'x\\'" + SECRET + "', 'model': 'm'}", SECRET),
+    ('{"args": "{\\"password\\": \\"' + SECRET + '\\"}"}', SECRET),
+    ('{"args": "{\\"كلمة المرور\\": \\"' + ARABIC_SECRET + '\\"}"}', ARABIC_SECRET),
+    ('{"args": "{\\"token\\": \\"a\\\\\\"' + SECRET + '\\"}"}', SECRET),
+]
+
+
+@pytest.mark.parametrize(("text", "secret"), _MEMBERS)
+def test_a_member_quoted_any_way_is_masked_in_both_languages(text, secret):
+    for name, out in _readers(text).items():
+        assert secret not in out, f"{name}: {out!r}"
+
+
+def test_a_member_keeps_what_follows_its_value():
+    """The value ends at its own closing quote: the next member stays."""
+    text = "{'password': 'ab\\'cd', 'model': 'deepseek-chat'}"
+    out = mask_urls_in_text(text)
+    assert "cd" not in out and "'model': 'deepseek-chat'" in out, out
+    text = '{"args": "{\\"password\\": \\"a\\\\\\\\\\", \\"model\\": \\"m1\\"}"}'
+    out = mask_urls_in_text(text)
+    assert '\\"model\\": \\"m1\\"' in out, out
+
+
+def test_control_the_old_member_value_stopped_at_the_escaped_quote():
+    old = re.compile(r'''"[^"\s]*password[^"\s]*"\s*+[:：]\s*+"[^"]*+"''', re.I)
+    for text, secret in _MEMBERS[:1]:
+        assert secret in old.sub("****", text)
+    assert SECRET in old.sub("****", "{'password': '" + SECRET + "'}")
+
+
+#: Each form every masker in the census must hide (both languages).
+_CENSUS_FORMS = [
+    (f"password: {SECRET}", SECRET),
+    (f"secret={SECRET}", SECRET),
+    (f"password：{SECRET}", SECRET),
+    (f"password is {SECRET}", SECRET),
+    (f"password {SECRET}", SECRET),
+    (f"PIN: {SECRET}", SECRET),
+    (f"pin: {SECRET}", SECRET),
+    ("pin 482193", "482193"),
+    (f"كلمة المرور: {ARABIC_SECRET}", ARABIC_SECRET),
+    (f"كلمة المرور：{ARABIC_SECRET}", ARABIC_SECRET),
+    (f"كلمة المرور هي {ARABIC_SECRET}", ARABIC_SECRET),
+    (f"كلمةالمرور: {ARABIC_SECRET}", ARABIC_SECRET),
+    (f"رمز المرور {ARABIC_SECRET}", ARABIC_SECRET),
+    ('{"password": "' + SECRET + '"}', SECRET),
+    ('{"كلمة المرور": "' + ARABIC_SECRET + '"}', ARABIC_SECRET),
+    *_MEMBERS,
+]
+
+
+def _census_leaks(probes) -> list[str]:
+    leaks = []
+    for masker, probe in probes.items():
+        for text, secret in _CENSUS_FORMS:
+            if secret in str(probe(text)):
+                leaks.append(f"{masker} <- {text!r}")
+    return leaks
+
+
+def test_every_masker_in_the_census_masks_every_phrase_form():
+    """The census of ``test_token_shapes_masked`` (every mask*/redact*/scrub*
+    function found in the source) fed the phrase forms, not only token
+    shapes. ``pg_bridge._redact`` read token shapes only (``password is X``
+    and a fullwidth colon went out), the settings backup decided an inner
+    JSON key in English only, and the settings log masked after ``repr``
+    had doubled the escaped quote's backslash."""
+    from tests.test_token_shapes_masked import PROBES
+
+    leaks = _census_leaks(PROBES)
+    assert not leaks, "these maskers show a credential phrase:\n  " + "\n  ".join(leaks)
+
+
+def test_control_the_census_names_a_masker_that_reads_token_shapes_only():
+    """The old ``pg_bridge._redact`` (an argv word without ``:/@`` through
+    ``mask_tokens`` alone) is named."""
+    from kazma_core.security.token_shapes import mask_tokens
+
+    def old_redact(s: str) -> str:
+        return s if len(s) <= 4 else s[:2] + "…" if any(c in s for c in ":/@") else mask_tokens(s)
+
+    leaks = _census_leaks({"old pg_bridge._redact": old_redact})
+    assert any("password is" in leak for leak in leaks), leaks
+    assert any("：" in leak for leak in leaks), leaks
+    assert any("رمز المرور" in leak for leak in leaks), leaks

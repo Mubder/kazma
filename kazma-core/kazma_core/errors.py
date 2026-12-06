@@ -86,14 +86,19 @@ _REDACT_PATHS = re.compile(
 #: (``long-value-here``; a two-piece compound such as ``rotation-policy``
 #: or ``reset-link`` stays), both a letter and a digit, or four or more
 #: digits. A bare English ``password`` / ``secret`` / ``api_key`` leaves a
-#: four-digit year (``The secret 2024 plan``). English ``PIN`` is
-#: case-sensitive and masks only after a separator or a run of four or more
-#: digits, so ``workspace pin skipped`` and ``turn-model pin=…`` stay. The
-#: Arabic PIN labels (``الرقم السري``, ``رمز المرور``) mask the next word
-#: whatever it is. The gap between a label's words, and the gap of a bare
-#: or copula form, is any whitespace but a line break (``[^\S\r\n]``). A
-#: JSON member whose key is a credential label is this same rule, in either
-#: language. ASCII ``token:`` stays in :data:`_REDACT_SECRETS` only:
+#: four-digit year (``The secret 2024 plan``). ``PIN`` in capitals masks
+#: after a separator or before a run of four or more digits; ``pin`` in any
+#: case masks after a colon (``pin: X``, ``Pin：X``) or before four or more
+#: digits (``pin 4821``, ``pin=4821``), so ``workspace pin skipped`` and
+#: ``turn-model pin=<model>`` stay. The Arabic PIN labels (``الرقم السري``,
+#: ``رمز المرور``) mask the next word whatever it is. The gap between a
+#: label's words, and the gap of a bare or copula form, is any whitespace
+#: but a line break (``[^\S\r\n]``). A member whose key is a credential
+#: label is this same rule, in either language: quoted the JSON way or the
+#: Python way (``{'password': 'X'}``), its value read past an escaped quote
+#: (``"ab\"X"``), and a member of JSON inside a JSON string
+#: (``{\"password\": \"X\"}``); a value with no closing quote of its own
+#: ends at the next quote, as before. ASCII ``token:`` stays in :data:`_REDACT_SECRETS` only:
 #: :func:`redact_secrets` masks ``token: expired`` and the phrase masker
 #: keeps that unquoted form.
 #:
@@ -116,7 +121,13 @@ _PROSE_SECRETS = re.compile(
     "(?> (?: (?! password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization ) [^"\s] )*+ )
       (?: password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization )
       [^"\s]*+
-      " \s*+ [:\uFF1A] \s*+ " [^"]*+ "
+      " \s*+ [:\uFF1A] \s*+
+      (?:"(?:[^"\\]++|\\.)*+"|\\"(?:[^"\\]++|\\[^"\\]|\\\\(?:\\.|[^"\\]))*+\\"|'(?:[^'\\]++|\\.)*+'|"[^"]*+"|\\"[^"]*+"|'[^']*+')
+    | '(?> (?: (?! password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization ) [^'\s] )*+ )
+      (?: password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization )
+      [^'\s]*+
+      ' \s*+ [:\uFF1A] \s*+
+      (?:"(?:[^"\\]++|\\.)*+"|\\"(?:[^"\\]++|\\[^"\\]|\\\\(?:\\.|[^"\\]))*+\\"|'(?:[^'\\]++|\\.)*+'|"[^"]*+"|\\"[^"]*+"|'[^']*+')
     | (?: password | passwd | secret | api[_-]?key )
       (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S))\S++
         | [^\S\r\n]++ is [^\S\r\n]++ (?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))
@@ -125,6 +136,10 @@ _PROSE_SECRETS = re.compile(
     | (?<!\w) (?-i:PIN) (?!\w)
       (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S))\S++
         | [^\S\r\n]++ \d{4,}+ (?!\d)
+      )
+    | (?<!\w) pin (?!\w)
+      (?: [^\S\r\n]*+ [:\uFF1A] \s*+ (?!\*++(?!\S))\S++
+        | (?: [^\S\r\n]*+ = [^\S\r\n]*+ | [^\S\r\n]++ ) \d{4,}+ (?!\d)
       )
     | token [^\S\r\n]*+ \uFF1A \s*+ \S++
     """,
@@ -148,7 +163,7 @@ _ARABIC_SECRET = re.compile(
     r"(?:(?:ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))\S++|[^\S\r\n]++(?:ه[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ه[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+)[^\S\r\n]++\S++|[^\S\r\n]++\S++)|(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))\S++|[^\S\r\n]++(?:ه[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ه[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+)[^\S\r\n]++(?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))|[^\S\r\n]++(?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))))"
 )
 _ARABIC_JSON_SECRET = re.compile(
-    r'"(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)"\s*+[:\uFF1A]\s*+"[^"]*+"'
+    r'''(?:"|')(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)(?:\\?"|')\s*+[:\uFF1A]\s*+(?:"(?:[^"\\]++|\\.)*+"|\\"(?:[^"\\]++|\\[^"\\]|\\\\(?:\\.|[^"\\]))*+\\"|'(?:[^'\\]++|\\.)*+'|"[^"]*+"|\\"[^"]*+"|'[^']*+')'''
 )
 
 
@@ -169,9 +184,11 @@ def redact_prose_secrets(text: str, replacement: str) -> str:
     colon masks the next token, and a value after a separator may sit on
     the next line. ``is``, ``هي``, ``هو``, and a bare next word mask a
     secret-shaped word, or four or more digits, across any whitespace but
-    a line break. English ``PIN`` is case-sensitive and masks only after a
-    separator or four or more digits. The Arabic PIN labels mask the next
-    word whatever it is.
+    a line break. ``PIN`` in capitals masks after a separator or four or
+    more digits; ``pin`` in any case after a colon or four or more digits.
+    The Arabic PIN labels mask the next word whatever it is. A member is
+    read quoted the JSON or the Python way, past an escaped quote, and
+    inside a JSON string.
     """
     stepped = _PROSE_SECRETS.sub(replacement, str(text))
     stepped = _ARABIC_SECRET.sub(replacement, stepped)
@@ -220,10 +237,11 @@ def redact_secrets(text: str) -> str:
     pieces, both a letter and a digit, or four or more digits, across any
     whitespace but a line break. A bare year (``The secret 2024 plan``),
     a two-piece compound (``rotation-policy``), and ``the password is
-    required`` stay. English ``PIN`` is case-sensitive and masks only after
-    a separator or four or more digits; the Arabic PIN labels mask the next
-    word whatever it is. A JSON member whose key is a credential label is
-    masked here and by :func:`redact_prose_secrets`. ASCII ``token:`` is
+    required`` stay. ``PIN`` in capitals masks after a separator or four or
+    more digits, ``pin`` in any case after a colon or four or more digits;
+    the Arabic PIN labels mask the next word whatever it is. A member whose
+    key is a credential label (JSON, a Python repr, JSON inside a JSON
+    string) is masked here and by :func:`redact_prose_secrets`. ASCII ``token:`` is
     masked here and kept, unquoted, by :func:`redact_prose_secrets`.
     """
     from kazma_core.security.token_shapes import mask_tokens

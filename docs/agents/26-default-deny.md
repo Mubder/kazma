@@ -164,19 +164,37 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   form, is any whitespace but a line break, so a no-break space (U+00A0,
   U+202F) still joins the words and a line break stops those forms. A bare
   English `password` / `secret` / `api_key` leaves a four-digit year (`The
-  secret 2024 plan`). English `PIN` is case-sensitive and masks only after
-  a separator or four or more digits (`PIN: …`, `PIN 4821`); `workspace
-  pin skipped`, `turn-model pin=…`, and `Pin this chat to the sidebar`
-  stay. The Arabic PIN labels (`الرقم السري`, `رمز المرور`) mask the next
-  word whatever it is. `the password is required`, `Reset the password on
-  3 machines`, and `كلمة المرور لازم تكون طويلة` stay. A JSON member whose
-  key is a credential label is the same rule, in either language, so the
-  log writer masks it. `redact_secrets` masks `token: expired`; the phrase
-  masker (`redact_prose_secrets`, and so `mask_urls_in_text` and a summary)
-  keeps that unquoted form. The patterns are string literals on
-  `re.compile` (the regex sweep cannot see a concatenation) and
-  possessive, after the URL-userinfo alternative took minutes on a long
-  run of letters. Gate: `tests/test_credential_phrases_masked.py`.
+  secret 2024 plan`). `PIN` in capitals masks after any separator or
+  before four or more digits (`PIN: …`, `PIN=…`, `PIN 4821`); `pin` in any
+  case masks after a colon (`pin: …`, `Pin：…`) or before four or more
+  digits (`pin 4821`, `pin=4821`), 2026-12-06. `workspace pin skipped`,
+  `turn-model pin=<model>`, `pin the issue`, and `Pin this chat to the
+  sidebar` stay. The Arabic PIN labels (`الرقم السري`, `رمز المرور`) mask
+  the next word whatever it is. `the password is required`, `Reset the
+  password on 3 machines`, and `كلمة المرور لازم تكون طويلة` stay. A
+  member whose key is a credential label is the same rule, in either
+  language, so the log writer masks it: quoted the JSON way or the Python
+  way (`{'password': '…'}`, a dict a log line printed), its value read past
+  an escaped quote (`"ab\"…"`), and a member of JSON inside a JSON string
+  (`{\"password\": \"…\"}`, a tool's arguments in a logged payload); a
+  value with no closing quote of its own ends at the next quote, as
+  before. Every masker the census finds (`test_token_shapes_masked.PROBES`)
+  is fed each phrase form in both languages: `pg_bridge._redact` read token
+  shapes only, the settings backup read an inner JSON key in English only,
+  and the settings change log masked after `repr` had doubled a backslash
+  (2026-12-06). Kept on purpose, because the shape is a secret's: a
+  three-piece compound after a bare label (`password reset-link-sent`
+  reads as `password long-value-here`) and the first word on the line after
+  a bare `password:` (a value on the next line) are masked; a plain word
+  after `is` / `هي` or with no separator (`password is sunshine`, `كلمة
+  المرور هي شمس`) is not, in either language, because its shape is an
+  ordinary word's (`the password is required`). `redact_secrets` masks
+  `token: expired`; the phrase masker (`redact_prose_secrets`, and so
+  `mask_urls_in_text` and a summary) keeps that unquoted form. The patterns
+  are string literals on `re.compile` and possessive, after the
+  URL-userinfo alternative (then a concatenation the regex sweep could not
+  read) took minutes on a long run of letters. Gate:
+  `tests/test_credential_phrases_masked.py`.
 
 **E. Nothing blocking on the event loop; nothing fire-and-forget.**
 - A sync `sqlite3.connect` inside `async def` pins the loop that serves

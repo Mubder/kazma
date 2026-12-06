@@ -1199,6 +1199,19 @@ PAIRS: list[Pair] = [
          "api_key rotation-policy doc", "مفتاح سري سياسة-التدوير", _plain_sentence_unchanged, True),
     Pair("credential_phrase_newline", (M + "errors.py",),
          "secret\n2. next item", "كلمة المرور\n٢. البند التالي", _plain_sentence_unchanged, True),
+    # 2026-12-06: a member read past an escaped quote, a Python repr's member,
+    # JSON inside a JSON string, and a PIN in lower case.
+    Pair("credential_member_escaped_quote", (M + "errors.py",),
+         '{"password": "ab\\"envplain-EE11"}', '{"كلمة المرور": "ab\\"arpw-AR99"}', _credential_masked, True),
+    Pair("credential_member_repr", (M + "errors.py",),
+         "cfg={'password': 'envplain-EE11'}", "cfg={'كلمة المرور': 'arpw-AR99'}", _credential_masked, True),
+    Pair("credential_member_double_encoded", (M + "errors.py",),
+         'args="{\\"password\\": \\"envplain-EE11\\"}"', 'args="{\\"كلمة المرور\\": \\"arpw-AR99\\"}"',
+         _credential_masked, True),
+    Pair("credential_label_lowercase_pin", (M + "errors.py",),
+         "pin: envplain-EE11", "الرقم السري: arpw-AR99", _credential_masked, True),
+    Pair("credential_pin_in_a_sentence", (M + "errors.py",),
+         "pin the issue to the board", "ثبّت المسألة على اللوحة", _plain_sentence_unchanged, True),
     # The memory poisoning fix (memory/outside_source.py): a value only the
     # attached file holds is not the user's; the user's own, written a little
     # differently, is; the tag follows the memory's language.
