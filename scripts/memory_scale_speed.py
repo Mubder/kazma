@@ -508,7 +508,8 @@ def build_store(path: Path, embedder: Any, *, factor: int = 1, episodes: int | N
                                     created_at=t["created"]) for t in chunk]
                 ids = [row["id"] for row in rows]
                 written = {r[0] for r in primary.execute(
-                    f"SELECT id FROM episodes WHERE id IN ({','.join('?' * len(ids))})", ids)}  # noqa: S608
+                    f"SELECT id FROM episodes WHERE tenant_id = ? AND id IN ({','.join('?' * len(ids))})",  # noqa: S608
+                    [TENANT, *ids])}
                 rows = [row for row in rows if row["id"] not in written]
                 vectors: list[Any] = []
                 texts = [row["embed_text"] for row in rows]
