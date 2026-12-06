@@ -16,12 +16,16 @@
   `hide_prose_secrets`, so everything it had masked was a secret to the
   scanner. It and four siblings are named with "redact", the scanner's own
   word for "not sensitive", and a test holds every masker to it.
-- **The backup Test says no exception text**: when the write probe could
-  not run, the Backup page's Test and the encrypted cloud copy's Test
-  showed the failure's own text (a host, a path). They show Kazma's
-  sentence with a code and a reference now, and the reasons Kazma itself
+- **The backup Test says no exception text**: when the write probe or a
+  restic run could not run, the Backup page's Test and the encrypted cloud
+  copy's Test showed the failure's own text (a host, a path, restic's
+  command line). They say in Kazma's words that it did not answer in time,
+  is not installed, or that Windows refused to start it, and anything else
+  as Kazma's sentence with a code and a reference; the reasons Kazma itself
   gives keep their sentence. A test reads every function the Backup page
   answers through.
+- **A repository name that cannot be a folder name** is said in the
+  reader's language when cloning or creating a workspace.
 
 ## The review of the member fixes (2026-12-05)
 

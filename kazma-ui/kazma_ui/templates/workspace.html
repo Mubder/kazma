@@ -1235,7 +1235,8 @@ function workspaceApp() {
           window.dispatchEvent(new CustomEvent('kazma-workspace-changed'));
         } else {
           const err = await resp.json();
-          KazmaStream.toast(t('workspace.toast_error', {msg: err.detail || t('workspace.toast_create_failed')}), 'error', 3000);
+          const said = err.code ? tOr('workspace.err_' + err.code, err.detail || '') : err.detail;
+          KazmaStream.toast(t('workspace.toast_error', {msg: said || t('workspace.toast_create_failed')}), 'error', 3000);
         }
       } catch (e) {
         KazmaStream.toast(t('workspace.toast_error', {msg: e.message}), 'error', 3000);
@@ -1669,7 +1670,10 @@ function workspaceApp() {
           await this.refreshAll();
           await this.loadActivity();
         } else {
-          KazmaStream.toast(data.error || t('workspace.toast_repo_failed'), 'error', 3000);
+          // A code the catalog words (bad_folder_name) is said in the
+          // reader's language; any other answer as the server wrote it.
+          const said = data.error || t('workspace.toast_repo_failed');
+          KazmaStream.toast(data.code ? tOr('workspace.err_' + data.code, said) : said, 'error', 3000);
         }
       } catch (e) {
         KazmaStream.toast(t('workspace.toast_error', {msg: e.message}), 'error', 3000);

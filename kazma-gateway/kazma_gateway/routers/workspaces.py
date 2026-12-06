@@ -209,7 +209,10 @@ def create_workspaces_router() -> APIRouter:
             except pf.ProjectsFolderRefused as exc:
                 raise HTTPException(status_code=409, detail=refusal_message(exc)) from None
             except ValueError:
-                raise HTTPException(status_code=422, detail="That name cannot be a folder name.") from None
+                # Its code lets the page word it in the reader's language
+                # (``workspace.err_bad_folder_name``), as the clone's does.
+                return JSONResponse({"detail": "That name cannot be a folder name.", "code": "bad_folder_name"},
+                                    status_code=422)
             except OSError as exc:
                 raise HTTPException(status_code=500, detail=described_error(
                     "The projects folder could not be made", exc)) from None

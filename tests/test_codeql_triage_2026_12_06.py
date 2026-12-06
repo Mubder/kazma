@@ -28,7 +28,12 @@ file holds what changed, each with the old code or shape as its control
   ``rclone_policy.RemoteRefused`` (new; a ``ValueError``), and the menu's
   ``LayoutRejected``. Gate: every function a ``/api/settings/backup`` route
   reaches in ``kazma_core.backup`` is read by the section 26 F walker; the
-  old probe line is the control.
+  old probe line is the control. The review of the first commit
+  (``67ff47198``) found ``_run`` doing the same through its result
+  (``res.error = f"{action} would not run: {exc}"``), unseen because the
+  walker did not count an attribute of a local object; it does now. A
+  timeout, a missing program and Windows refusing to start one are said in
+  Kazma's words (``restic_repo._not_run``).
 - **Google's endpoints are recognised by their host's labels**
   (``llm_provider._is_google_api``), not by the end of its text.
 """
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -261,12 +267,162 @@ def test_every_function_a_backup_route_reaches_answers_no_exception_text() -> No
 
 def test_control_the_old_probe_line_is_found() -> None:
     sources = {p.stem: p.read_text(encoding="utf-8").replace("\r\n", "\n") for p in sorted(_BACKUP.glob("*.py"))}
-    line = "        detail = _probe_failure(exc)\n"
+    line = '        detail = _not_run("The write probe", "rclone", exc)\n'
     assert sources["restic_repo"].count(line) == 1
     sources["restic_repo"] = sources["restic_repo"].replace(
         line, '        detail = f"write probe would not run: {str(exc)[:200]}"\n')
     assert {f[1] for f in _reach_findings(sources)} == {"remote_writable"}
 
+
+def test_control_the_restic_runs_old_line_is_found() -> None:
+    """The review of 67ff47198 (M1): ``_run`` put the failure's text on its
+    result (``res.error = f"{action} would not run: {exc}"; return res``),
+    which ``repo_state`` hands to the encrypted cloud copy's Test. The walker
+    did not count an attribute of a local as carrying it; it does now."""
+    sources = {p.stem: p.read_text(encoding="utf-8").replace("\r\n", "\n") for p in sorted(_BACKUP.glob("*.py"))}
+    line = '        res.error = _not_run(action, "restic", exc)\n'
+    assert sources["restic_repo"].count(line) == 1
+    sources["restic_repo"] = sources["restic_repo"].replace(
+        line, '        res.error = f"{action} would not run: {exc}"\n')
+    assert {f[1] for f in _reach_findings(sources)} == {"_run"}
+
+
+def test_the_walker_counts_a_local_objects_attribute_never_selfs() -> None:
+    planted = (
+        "def answers(run):\n"
+        "    res = Result()\n"
+        "    try:\n"
+        "        run()\n"
+        "    except Exception as exc:\n"
+        "        res.error = f'it would not run: {exc}'\n"
+        "    return res\n"
+        "class Keeper:\n"
+        "    def keeps(self, run):\n"
+        "        try:\n"
+        "            run()\n"
+        "        except Exception as exc:\n"
+        "            self.error = f'kept for the log: {exc}'\n"
+        "        return self.count\n"
+    )
+    assert [f[1] for f in findings_in(planted, "kazma-x/m.py", frozenset())] == ["answers"]
+
+
+
+# ── The review's round (67ff47198): every restic answer, and its words ────
+
+
+class _PolicyRefused(PermissionError):
+    """Windows refusing to start a program by policy (``WinError 4551``)."""
+
+    winerror = 4551
+
+
+@pytest.mark.parametrize(("raised", "said"), [
+    (subprocess.TimeoutExpired(["rclone", "rcat"], 90),
+     "The write probe did not finish: rclone did not answer within 90 s"),
+    (FileNotFoundError(2, "No such file or directory"), "The write probe would not run: rclone is not installed"),
+    (_PolicyRefused(13, "blocked by policy"),
+     "The write probe would not run: Windows refused to start rclone (its file check or a policy)"),
+])
+def test_an_rclone_probe_that_cannot_start_says_why_in_kazmas_words(probe, monkeypatch, raised, said) -> None:
+    """The review's L1: a probe that timed out said "timed out after 90
+    seconds" before 67ff47198 and only a code after it; a missing rclone was
+    an "io_error"."""
+    def _broken(*args, **kwargs):
+        raise raised
+
+    monkeypatch.setattr(probe.subprocess, "run", _broken)
+    assert probe.remote_writable("rclone:offsite:kazma", force=True) == (False, said)
+
+
+@pytest.fixture
+def restic_run(probe, monkeypatch):
+    monkeypatch.setattr(probe, "restic_available", lambda: True)
+    monkeypatch.setattr(probe, "remote_writable", lambda repo, **_k: (True, ""))
+    monkeypatch.setattr(probe, "child_env", lambda repo, password: {})
+    return probe
+
+
+def test_a_restic_run_that_fails_answers_a_code_and_a_reference(restic_run, monkeypatch, tmp_path) -> None:
+    """The review's M1: the encrypted cloud copy's Test showed the "repository"
+    check's error -- ``repo_state``'s, ``_run``'s -- with the failure's own
+    text, the path and the host whole."""
+    def _broken(*args, **kwargs):
+        raise _failure()
+
+    monkeypatch.setattr(restic_run.subprocess, "run", _broken)
+    res = restic_run._run(["cat", "config"], str(tmp_path / "repo"), "pw", action="probe")
+    assert not res.ok
+    assert SECRET_PATH not in res.error and SECRET_HOST not in res.error, res.error
+    assert res.error.startswith("probe would not run (") and "ref:" in res.error, res.error
+    state, said = restic_run.repo_state(str(tmp_path / "repo"), "pw")
+    assert state == "error" and said.startswith("probe would not run (") and SECRET_PATH not in said
+
+
+def test_a_restic_run_that_times_out_says_so(restic_run, monkeypatch, tmp_path) -> None:
+    def _slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["restic", "cat", "config", "--repo", SECRET_PATH], 120)
+
+    monkeypatch.setattr(restic_run.subprocess, "run", _slow)
+    res = restic_run._run(["cat", "config"], str(tmp_path / "repo"), "pw", action="probe", timeout=120)
+    assert res.error == "probe did not finish: restic did not answer within 120 s"
+
+
+def test_the_offsite_copy_answers_a_refused_remotes_sentence(tmp_path, monkeypatch) -> None:
+    """The review's L2: the offsite copy's rclone path answered ``str(exc)``
+    of the remote's refusal; it answers the sentence the refusal keeps."""
+    import kazma_core.backup.cloud_sync as cs
+    from kazma_core.backup import rclone_policy
+    from kazma_core.backup import universal as uni
+
+    conf = {"enabled": True, "provider": "google_drive", "rclone_remote": "kazma-backup:kazma-backups"}
+    monkeypatch.setattr(uni, "_offsite_config", lambda: dict(conf))
+    monkeypatch.setattr(uni, "_rclone_exe", lambda: "rclone")
+    monkeypatch.setattr(uni, "_zip_backup_dir", lambda dest: dest / "archive.zip")
+
+    class _Failing:
+        async def upload_file(self, path, name):
+            return {"ok": False, "error": "invalid_grant"}
+
+    monkeypatch.setattr(cs, "get_sync_provider", lambda: _Failing())
+    sentence = "Use a configured rclone remote name:path; options and inline backends are refused"
+
+    def _refuse(value: str) -> str:
+        refused = rclone_policy.RemoteRefused(sentence)
+        refused.args = (f"what a wrapper made of it: {SECRET_PATH}",)
+        raise refused
+
+    monkeypatch.setattr(rclone_policy, "validate_remote", _refuse)
+    dest = tmp_path / "1790000000"
+    dest.mkdir()
+    (dest / "archive.zip").write_bytes(b"zip")
+    result = uni._offsite_sync(dest)
+    assert result["ok"] is False and result["via"] == "rclone"
+    assert result["error"] == sentence and SECRET_PATH not in str(result)
+
+
+def test_a_name_that_cannot_be_a_folder_is_worded_by_its_code() -> None:
+    """The review's L3: the clone answered an English sentence the page
+    showed as it was; the clone and the workspace create route answer its
+    code, the page words it from the catalog in English and Arabic (UI 1)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_gateway.routers.workspaces import create_workspaces_router
+    from kazma_ui.i18n import t
+
+    app = FastAPI()
+    app.include_router(create_workspaces_router())
+    answer = TestClient(app).post("/api/workspaces/create", json={"name": ".."})
+    assert answer.status_code == 422 and answer.json()["code"] == "bad_folder_name", answer.text
+    english, arabic = t("workspace.err_bad_folder_name", "en"), t("workspace.err_bad_folder_name", "ar")
+    assert english.startswith("That name cannot be a folder name")
+    assert arabic != english and re.search(r"[\u0600-\u06ff]", arabic)
+    page = (ROOT / "kazma-ui" / "kazma_ui" / "templates" / "workspace.html").read_text(encoding="utf-8")
+    clone = page[page.index("async pickRepo("):page.index("async fetchSuggestions(")]
+    assert "tOr('workspace.err_' + data.code" in clone
+    assert "tOr('workspace.err_' + err.code" in page
+    github = (ROOT / "kazma-gateway" / "kazma_gateway" / "routers" / "github.py").read_text(encoding="utf-8")
+    assert '"code": "bad_folder_name"' in github
 
 # ── Google's endpoints by their host's labels ─────────────────────────────
 

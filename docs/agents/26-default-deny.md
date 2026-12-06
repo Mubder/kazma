@@ -299,11 +299,14 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   a declaration that excuses nothing fails, planted old shapes as the
   negative control. The same walker reads every function a Backup page
   route (`/api/settings/backup...`) reaches in `kazma_core.backup`
-  (2026-12-06: `restic_repo.remote_writable` answered
-  `f"write probe would not run: {exc}"` to the Tests; now
-  `described_error`, and `CloudCredentialsMissing` and
-  `rclone_policy.RemoteRefused` keep their sentence):
-  `tests/test_codeql_triage_2026_12_06.py`, the old line as the control.
+  (2026-12-06: `restic_repo.remote_writable` and `_run` answered
+  `f"... would not run: {exc}"` to the Tests; now `restic_repo._not_run`:
+  Kazma's words for a timeout, a missing program and Windows refusing to
+  start it, `described_error` for the rest; `CloudCredentialsMissing` and
+  `rclone_policy.RemoteRefused` keep their sentence). The walker counts an
+  attribute of a local object as a carrier (`res.error = ...; return res`),
+  never one of `self`: `tests/test_codeql_triage_2026_12_06.py`, the old
+  lines as the controls.
 
 **G. Fenced tool output.**
 - Fetched pages, search results, saved research chunks and MCP resource

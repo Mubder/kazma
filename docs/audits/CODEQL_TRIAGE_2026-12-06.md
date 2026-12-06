@@ -58,27 +58,38 @@ fix is in the code, so reopening it changes nothing but its label.
 **The encrypted cloud copy's Test answered an exception's own text** (#732).
 `restic_repo.remote_writable` built the reason a remote cannot be written
 with `f"write probe would not run: {str(exc)[:200]}"` in two catch-alls (the
-S3 probe and the rclone probe). The Backup page's Test and the encrypted
-cloud copy's Test answer that reason, so a library's or the operating
-system's text -- a host, a path -- reached the page. It was masked for
-secrets (`redact_secrets`), and the routes are admin only, so nothing secret
-left; but section 26 F says no answer carries an exception's own text.
+S3 probe and the rclone probe), and `restic_repo._run` put
+`f"{action} would not run: {exc}"` on its result, which `repo_state` hands
+to the encrypted cloud copy's "repository" check (found by the review of
+the first commit, `67ff47198`). The Backup page's Test and the encrypted
+cloud copy's Test answer those reasons, so a library's or the operating
+system's text -- a host, a path, restic's command line on a timeout --
+reached the page. It was masked for secrets (`redact_secrets`), and the
+routes are admin only, so nothing secret left; but section 26 F says no
+answer carries an exception's own text.
 
-**Fixed** (`tests/test_codeql_triage_2026_12_06.py`). Both catch-alls answer
-`described_error`'s sentence with the failure's code and a reference, and
-the exception is logged under it (`restic_repo._probe_failure`), as the S3
-request beside it already did. Kazma's own refusals on that path keep their
-sentence in a `message` field and are answered through
-`errors.refusal_message`: `CloudCredentialsMissing`, and the new
-`rclone_policy.RemoteRefused` (a `ValueError`, so every caller that catches
-`ValueError` still does).
+**Fixed** (`tests/test_codeql_triage_2026_12_06.py`). The three catch-alls
+say why in Kazma's own words (`restic_repo._not_run`): the program did not
+answer within its time, is not installed, or Windows refused to start it
+(`windows_policy.REFUSAL_CODES`); any other failure is `described_error`'s
+sentence with its code and a reference, the exception logged under it, as
+the S3 request beside them already did. Kazma's own refusals on that path
+keep their sentence in a `message` field and are answered through
+`errors.refusal_message`: `CloudCredentialsMissing` (in the probe and in
+`_run`), and the new `rclone_policy.RemoteRefused` (a `ValueError`, so every
+caller that catches `ValueError` still does; the offsite copy's rclone path
+answers it the same way).
 
 The class: every function a Backup page route (`/api/settings/backup...`)
 reaches in `kazma_core.backup` -- 64 of them today, followed from the
 routes' calls to the end -- is read by the section 26 F walker
 (`tests/test_route_errors_carry_no_exception_text.py`), which before read
-only the route modules. None carries an exception's text now; the old probe
-line, planted back, is the control.
+only the route modules. The walker did not count an attribute of a local
+object as carrying the text (`res.error = f"...{exc}"; return res`), which
+is how it missed `_run` in the first commit; it does now (an attribute of
+`self` is still state), and it finds nothing new in the routes. None of the
+64 carries an exception's text; the old probe line and the old `_run` line,
+planted back, are the controls.
 
 ## The classes
 
@@ -147,7 +158,9 @@ a Kazma refusal through `validation_error(exc)` (redacted, but the
 exception's text): the menu's `LayoutRejected` and the offsite Test's
 remote refusal now keep their sentence and are answered by
 `refusal_message`; a clone whose name cannot be a folder name answers the
-workspace route's fixed sentence.
+workspace route's sentence with the code `bad_folder_name`, and the page
+words the code from the catalog in English and Arabic (as the workspace
+create route now does for the same refusal).
 
 ### URL substring checks (5)
 
@@ -339,8 +352,8 @@ written. Nothing is stored that a slow hash would protect.
 | 693 | path injection | `core/workspace/projects_folder.py:380` | False positive | a new project's folder: a name of letters, digits, `.`, `-` and `_` only (`_project_dir_name`), never `..`, under the projects folder; admin-only route |
 | 694 | path injection | `core/workspace/root_policy.py:17` | False positive | `root_policy.validate_root` resolves the admin's chosen folder to decide on it |
 | 690 | path injection | `gw/routers/workspaces.py:256` | False positive | `/api/workspaces/create` (admin only): `.git` in the folder the admin chose, after `validate_root` |
-| 689 | stack-trace exposure | `gw/routers/github.py:1358` | FP, hardened | a clone whose name cannot be a folder name answered the `ValueError`'s text (Kazma's sentence with the typed name); it answers the workspace route's fixed sentence now |
+| 689 | stack-trace exposure | `gw/routers/github.py:1358` | FP, hardened | a clone whose name cannot be a folder name answered the `ValueError`'s text (Kazma's sentence with the typed name); it answers the workspace route's sentence with the code `bad_folder_name`, which the page words in English and Arabic |
 | 725 | stack-trace exposure | `ui/nav_menu_api.py:45` | FP, hardened | `LayoutRejected` keeps its sentence in `message`; the route answers `refusal_message` |
 | 737 | stack-trace exposure | `ui/settings.py:893` | FP, hardened | `rclone_policy.RemoteRefused` (new, a `ValueError`) keeps its sentence; the offsite Test answers `refusal_message` |
-| 732 | stack-trace exposure | `ui/settings.py:1101` | Fixed | the encrypted cloud copy's Test answered `remote_writable`'s reason, which held an unexpected failure's own text (`write probe would not run: {exc}`, twice); now `described_error`'s sentence, code and reference, and Kazma's refusals on that path by their `message` |
+| 732 | stack-trace exposure | `ui/settings.py:1101` | Fixed | the encrypted cloud copy's Test answered `remote_writable`'s reason, which held an unexpected failure's own text (`would not run: {exc}`, in the two probes and in `_run`, which `repo_state` answers); now Kazma's words for a timeout, a missing program and a Windows refusal, else `described_error`'s sentence, code and reference, and Kazma's refusals on that path by their `message` |
 | 698 | weak hashing | `ui/forget_receipt.py:52` | False positive | SHA-256 of the request's credential (a session cookie, an API token or the install secret) binds a forget receipt to a session: the digest stays in memory as one input to an HMAC under a per-process random key, never stored or sent; it is not a password store |

@@ -697,8 +697,10 @@ def _offsite_sync(dest: Path) -> dict[str, Any]:
 
         try:
             base_remote = rclone_policy.validate_remote(cfg["rclone_remote"])
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc), "via": "rclone"}
+        except rclone_policy.RemoteRefused as exc:
+            from kazma_core.errors import refusal_message
+
+            return {"ok": False, "error": refusal_message(exc), "via": "rclone"}
         remote = f"{base_remote.rstrip('/')}/{dest.name}"
         try:
             proc = await asyncio.to_thread(

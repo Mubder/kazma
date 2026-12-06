@@ -616,6 +616,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مستوى واحد للأعلى",
         "en": "Up one level",
     },
+    "workspace.err_bad_folder_name": {
+        "ar": "هذا الاسم لا يصلح اسماً لمجلد. اختر اسماً آخر.",
+        "en": "That name cannot be a folder name. Choose another.",
+    },
     "workspace.err_not_git_repo": {
         "ar": "مساحة العمل هذه ليست مستودع Git.",
         "en": "This workspace is not a Git repository.",

@@ -484,13 +484,28 @@ def _s3_writable(repo: str, creds: dict[str, str] | None = None) -> tuple[bool, 
     return True, ""
 
 
-def _probe_failure(exc: BaseException) -> str:
-    """Why the write probe did not run, as a page may show it: Kazma's
-    sentence with *exc*'s code and a reference (``errors.described_error``);
-    the exception itself is logged under that reference."""
+def _not_run(what: str, program: str | None, exc: BaseException) -> str:
+    """Why *what* (the write probe, a restic run's action) did not run, as a
+    page may show it -- the Backup page's Tests and the backup's alert show
+    it -- never the exception's own text (a path, a host, an argv; AGENTS.md
+    section 26 F). Kazma's own sentence when *program* timed out, is not
+    installed, or Windows refused to start it (``windows_policy.REFUSAL_CODES``);
+    otherwise Kazma's sentence with the failure's code and a reference
+    (``errors.described_error``), the exception logged under it."""
+    if program and isinstance(exc, subprocess.TimeoutExpired):
+        return f"{what} did not finish: {program} did not answer within {int(exc.timeout)} s"
+    # A program that did not start names no file (Windows) or itself (POSIX);
+    # an output file that would not open names that file.
+    started_it = getattr(exc, "filename", None) in (None, program)
+    if program and started_it and isinstance(exc, FileNotFoundError):
+        return f"{what} would not run: {program} is not installed"
+    from kazma_core.windows_policy import REFUSAL_CODES
+
+    if program and started_it and isinstance(exc, OSError) and getattr(exc, "winerror", None) in REFUSAL_CODES:
+        return f"{what} would not run: Windows refused to start {program} (its file check or a policy)"
     from kazma_core.errors import described_error
 
-    return str(described_error("The write probe would not run", exc, level=logging.WARNING))
+    return str(described_error(f"{what} would not run", exc, level=logging.WARNING))
 
 
 def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
@@ -526,7 +541,7 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
             # sentence, its code and a reference, never the exception's own
             # text (a host, a path); the exception is logged under the
             # reference (section 26 F, the CodeQL triage of 2026-12-06).
-            ok, detail = False, _probe_failure(exc)
+            ok, detail = False, _not_run("The write probe", None, exc)
         _write_probe_cache[repo] = (now, ok, detail)
         return ok, detail
     if not repo.startswith("rclone:"):
@@ -564,7 +579,7 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
                 errors="replace", timeout=90, check=False,
             )
     except Exception as exc:  # noqa: BLE001
-        detail = _probe_failure(exc)
+        detail = _not_run("The write probe", "rclone", exc)
 
     if not ok and "storageQuotaExceeded" in detail:
         detail = (
@@ -730,7 +745,9 @@ def _run(args: list[str], repo: str, password: str, *,
     try:
         env = child_env(repo, password)
     except CloudCredentialsMissing as exc:
-        res.error = f"{action} skipped -- {exc}"
+        from kazma_core.errors import refusal_message
+
+        res.error = f"{action} skipped -- {refusal_message(exc)}"
         return res
     lock = _repo_lock(repo)
     if not lock.acquire(blocking=wait):
@@ -753,7 +770,7 @@ def _run(args: list[str], repo: str, password: str, *,
             proc.stdout = ""
             proc.stderr = (proc.stderr or b"").decode("utf-8", "replace")
     except Exception as exc:  # noqa: BLE001
-        res.error = f"{action} would not run: {exc}"
+        res.error = _not_run(action, "restic", exc)
         return res
     finally:
         lock.release()

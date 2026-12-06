@@ -1357,7 +1357,7 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
     except ValueError:
         # Neither the repository's name nor "<owner>-<repo>" can be a folder
         # name: the sentence the workspace create route answers, not the
-        # exception's text.
+        # exception's text; the page words its code in the reader's language.
         return JSONResponse({"error": "That name cannot be a folder name.", "code": "bad_folder_name"},
                             status_code=422)
     except OSError as exc:

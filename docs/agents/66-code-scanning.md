@@ -136,6 +136,7 @@ code it names.
     secret, everything a masker masked was a secret to CodeQL (22 alerts).
     Gate: `tests/test_codeql_triage_2026_12_06.py`, every masker in the
     product source, the old names as the control.
-  - **Real, fixed:** the backup's write probe answered an unexpected
-    failure's own text to the Backup page's Tests (section 26 F, below).
+  - **Real, fixed:** the backup's write probe and restic runner answered
+    an unexpected failure's own text to the Backup page's Tests (section
+    26 F).
 
