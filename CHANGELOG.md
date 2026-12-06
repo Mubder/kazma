@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## A long task no longer stops after "deep research" (2026-12-06)
+
+- **A message with several asks goes to the normal loop**: the owner's
+  seven-step long task opened with "Research (deep research): ...". The
+  model refinement of the intent engine reads only the first 500
+  characters and kept research alone, so the research shortcut answered:
+  it started the pipeline in the background and ended the turn in 1.5 s.
+  Steps 2-7 (Knowledge, compare, DOCX and Arabic report, memory, Friday
+  digest, X drafts) never ran. Now a message with two or more list items,
+  asks chained with "then" / ثم, or more kinds of work than the refinement
+  kept never takes a shortcut that ends the turn; the loop runs
+  `run_research_pipeline`, which waits for the report, then every next
+  step. A single "deep research X" still starts in the background.
+- **The research-then-document composer is gone**: it started the research
+  in the background and ended the turn, so the document was never made.
+- **"Read-only" still locks the whole turn, on purpose**: step 6 said its
+  Friday digest was "Read-only", and that pinned the whole long task
+  audit-only. Scoping the word by patterns leaked twice in review ("a
+  read-only account of what changed" would have let writes through), so
+  it stays a lock until the planned task runtime shows such rules as chips
+  the person can correct. Until then, leave "read-only" out of a long task
+  whose steps save things.
+- **The research shortcut speaks plainly**: it answered with
+  `GET /api/research/sessions/...` in English for everyone; it now says,
+  in the asker's language, that the research runs in the background and
+  links its own Research page.
+
 ## The swarm soak's "7 running at once", at its root (2026-12-06)
 
 - **It was the wall clock, not the engine**: in prepush's Linux container

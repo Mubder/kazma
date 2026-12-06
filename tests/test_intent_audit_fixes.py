@@ -151,11 +151,16 @@ class TestConfidenceBoundary:
         assert reason == "low_confidence"
 
 
-# ─── F1 Composer dispatch ──────────────────────────────────────────────
+# ─── F1 Multi-act: always the normal loop (the composer is gone) ───────
+#
+# F1 dispatched a research_then_document composer. It started the research
+# in the background and ended the turn, so its document was never made;
+# 2026-12-06 removed it: every multi-act message goes to the normal loop
+# with a plan naming each act (policy.decide step 4).
 
 
-class TestComposerDispatch:
-    def _registry_with_composer(self) -> IntentRegistry:
+class TestMultiActConstrains:
+    def _registry_with_handlers(self) -> IntentRegistry:
         reg = IntentRegistry()
         reg.register(IntentHandler(
             name="research_deep",
@@ -175,95 +180,44 @@ class TestComposerDispatch:
             timeout_seconds=180.0,
             run=lambda *a, **k: None,
         ))
-        reg.register_composer(
-            frozenset({ActKind.RESEARCH_DEEP, ActKind.DOCUMENT_GENERATE}),
-            IntentHandler(
-                name="research_then_document",
-                act="research_deep+document_generate",
-                required_slots=("topic", "format"),
-                uses_execute=False,
-                mutating=False,
-                timeout_seconds=120.0,
-                run=lambda *a, **k: None,
-            ),
-        )
         return reg
 
-    def test_multi_act_dispatches_composer(self):
-        """research_deep + document_generate (both confident) → composer EXECUTE."""
-        from kazma_core.agent.intent.types import EntitySet, IntentAct
-
+    def test_research_and_a_document_go_to_the_loop_with_both_steps(self):
+        """research_deep + document_generate, both confident → CONSTRAIN, both planned."""
         acts = (
             IntentAct(kind=ActKind.RESEARCH_DEEP, confidence=0.90, slots={"topic": "AI in Kuwait"}),
             IntentAct(kind=ActKind.DOCUMENT_GENERATE, confidence=0.86, slots={"format": "pdf"}),
         )
-        route, handler, reason, _ = decide(
+        route, handler, reason, note = decide(
             focus="normal",
             acts=acts,
             entities=EntitySet(),
-            registry=self._registry_with_composer(),
+            registry=self._registry_with_handlers(),
+            request="Deep research AI in Kuwait and make a PDF",
+            first_pass_acts=acts,
         )
-        assert route == RouteKind.CONSTRAIN
-        assert reason == "phase_allowlist"
+        assert (route, handler, reason) == (RouteKind.CONSTRAIN, None, "multi_act")
+        assert "run_research_pipeline" in note and "generate_pdf" in note
 
-    def test_composer_missing_slot_constrains(self):
-        """Composer with a missing required slot → CONSTRAIN/missing_slot."""
-        from kazma_core.agent.intent.types import EntitySet, IntentAct
-
-        # No topic slot on research_deep → composer's ("topic","format") unmet.
-        acts = (
-            IntentAct(kind=ActKind.RESEARCH_DEEP, confidence=0.90, slots={}),
-            IntentAct(kind=ActKind.DOCUMENT_GENERATE, confidence=0.86, slots={"format": "pdf"}),
-        )
-        route, _, reason, _ = decide(
-            focus="normal",
-            acts=acts,
-            entities=EntitySet(),
-            registry=self._registry_with_composer(),
-        )
-        assert route == RouteKind.CONSTRAIN
-        # document_generate is no longer execute-allowlisted, so the
-        # composer fails the phase gate before slot checks.
-        assert reason in ("missing_slot", "phase_allowlist")
-
-    def test_composer_low_confidence_constrains(self):
-        """A participating act below EXECUTE_MIN → CONSTRAIN/low_confidence."""
-        from kazma_core.agent.intent.types import EntitySet, IntentAct
-
-        acts = (
-            IntentAct(kind=ActKind.RESEARCH_DEEP, confidence=0.70, slots={"topic": "t"}),
-            IntentAct(kind=ActKind.DOCUMENT_GENERATE, confidence=0.86, slots={"format": "pdf"}),
-        )
-        route, _, reason, _ = decide(
-            focus="normal",
-            acts=acts,
-            entities=EntitySet(),
-            registry=self._registry_with_composer(),
-        )
-        assert route == RouteKind.CONSTRAIN
-        assert reason == "low_confidence"
-
-    def test_multi_act_without_composer_constrains(self):
-        """Multi-act with no matching composer → CONSTRAIN/multi_act."""
-        from kazma_core.agent.intent.types import EntitySet, IntentAct
-
-        reg = IntentRegistry()  # no handlers, no composers
+    def test_multi_act_without_handlers_constrains(self):
+        """Multi-act with no handlers at all → CONSTRAIN/multi_act."""
+        reg = IntentRegistry()  # no handlers
         acts = (
             IntentAct(kind=ActKind.SWARM, confidence=0.80),
             IntentAct(kind=ActKind.REMIND, confidence=0.70),
         )
         route, _, reason, _ = decide(
-            focus="normal", acts=acts, entities=EntitySet(), registry=reg
+            focus="normal", acts=acts, entities=EntitySet(), registry=reg,
+            request="swarm it and remind me", first_pass_acts=acts,
         )
         assert route == RouteKind.CONSTRAIN
         assert reason == "multi_act"
 
-    def test_registry_resolve_finds_composer(self):
-        """registry.resolve() returns a composer by name."""
-        reg = self._registry_with_composer()
-        h = reg.resolve("research_then_document")
-        assert h is not None
-        assert h.name == "research_then_document"
+    def test_the_registry_has_no_composers(self):
+        """resolve() finds handlers only; the composer API is gone."""
+        reg = self._registry_with_handlers()
+        assert reg.resolve("research_then_document") is None
+        assert not hasattr(reg, "register_composer")
 
 
 # ─── F2 Slot sanitization / injection ──────────────────────────────────

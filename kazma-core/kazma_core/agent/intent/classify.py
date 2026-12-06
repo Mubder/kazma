@@ -134,6 +134,8 @@ def classify_turn_sync(
         acts=acts,
         entities=entities,
         registry=get_registry(),
+        request=text,
+        first_pass_acts=acts,
     )
 
     _record_decision_metrics(route, acts)
@@ -180,6 +182,9 @@ async def classify_turn(
 
     acts = detect_acts(text, attachments)
     acts = _merge_command_acts(acts, command)
+    # The whole message's acts, kept: the refinement below reads only its
+    # first 500 characters and may keep one act of several.
+    first_pass_acts = acts
 
     entities = await asyncio.to_thread(resolve_entities, text=text, attachments=attachments, acts=acts)
 
@@ -215,6 +220,8 @@ async def classify_turn(
         acts=acts,
         entities=entities,
         registry=get_registry(),
+        request=text,
+        first_pass_acts=first_pass_acts,
     )
 
     # F3: record production-path decisions too (was sync-only before).

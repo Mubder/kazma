@@ -17,7 +17,7 @@ The engine is always on. It does **not** replace LangGraph, SwarmEngine, `run_re
 |---|---|
 | `execute` | Closed task. Run a registered handler. Handler mutates **only** via `LocalToolRegistry.execute` / `tool_executor.execute`. |
 | `constrain` | Stay in the supervisor loop. Inject a binding plan note so the existing brain uses the right tools. |
-| `loop` | Default. Free-form supervisor. Used whenever anything is missing, ambiguous, multi-act without a composer, or unsafe. |
+| `loop` | Default. Free-form supervisor. Used whenever anything is missing, ambiguous, multi-act, several asks, or unsafe. |
 
 “Main engine” = **one SoT every surface consumes**. It does **not** mean “every utterance skips the tool loop.”
 
@@ -496,7 +496,7 @@ def decide(
 1. If not `intent_engine_enabled()` → `LOOP`, reason=`engine_disabled`.
 2. If `focus` in `{"continue", "cleanup", "shift"}` → `LOOP` (or constrain-only plan for cleanup/store — **never execute**). Reason=`focus_<focus>`.
 3. Drop `GENERAL` acts. If none left → `LOOP`, reason=`no_act`.
-4. If `len(non_general) > 1` and no registered composer for that exact frozenset of kinds → `CONSTRAIN` with an ordered `plan_note` (see §10.1). Reason=`multi_act`.
+4. If `len(non_general) > 1` → `CONSTRAIN` with an ordered `plan_note` (see §10.1). Reason=`multi_act`. If the message has several asks (two or more list items, asks chained with "then" / ثم, or the first pass found another kind of work than the refinement kept) → `CONSTRAIN`, reason=`several_asks`. An execute route ends the turn with the handler's answer, so it is taken only when the handler does the whole ask (2026-12-06: a seven-step long task was cut to its research step). `decide` gets the whole message (`request`) and the first pass's acts (`first_pass_acts`) from every caller; `tests/test_intent_several_asks.py` holds both gates.
 5. If `entities.unresolved` or `entities.ambiguous` → `CONSTRAIN` (ask which file / need source). Reason=`unresolved` / `ambiguous`. **Never pick a guess.**
 6. Primary = highest confidence remaining act.
 7. If not `intent_execute_enabled()` → `CONSTRAIN` if we have a plan for that kind, else `LOOP`.
@@ -513,7 +513,7 @@ def decide(
 | 0 | **empty** (engine classifies + constrains only; old document early-return is **removed**) |
 | 1 | `document_generate` only |
 | 2 | + `research_deep` (via `start_deep_research`) |
-| 3 | + composer `research_then_document` |
+| 3 | ~~+ composer `research_then_document`~~ removed 2026-12-06: it started the research in the background and ended the turn, so its document was never made; research + document goes to the loop (`run_research_pipeline` waits for the report, then `generate_<fmt>`) |
 | never in 0–3 | swarm, code_exec, file_mgmt, analysis, remind, document_intel |
 
 `SOFT_KINDS` (constrain even without execute handler):  

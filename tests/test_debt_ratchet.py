@@ -88,7 +88,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Lower these whenever the counts drop. Never raise them casually.
 BASELINE = {
     # except Exception / except BaseException / bare except, any body
-    "blind_except": 3315,
+    "blind_except": 3314,
     # ...whose body is only `pass` (or a docstring): the error vanishes
     "silent_except": 368,
 }
@@ -135,7 +135,7 @@ STRUCTURAL_BASELINE = {
     # name private).
     # 502 since 2026-12-05 (the encrypted cloud copy, three module-local names gained callers, merged
     # with the 5 Dec batch, whose X reply request bodies added some).
-    "module_local_public_symbols": 502,
+    "module_local_public_symbols": 501,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

@@ -157,7 +157,7 @@ def test_every_intent_handler_names_its_features() -> None:
     from kazma_core.agent.intent.registry import get_registry
 
     registry = get_registry()
-    registered = set(registry._handlers) | {c.name for c in registry._composers.values()}
+    registered = set(registry._handlers)
     assert registered == set(features.INTENT_HANDLERS), registered
     assert all(set(needed) <= set(features.FEATURES) for needed in features.INTENT_HANDLERS.values())
 
@@ -217,7 +217,7 @@ def test_the_intent_engine_starts_no_research_for_a_person_without_it(y_and_g, m
     assert started == [] and calls >= 1 and said == "An ordinary answer."
     # Y has Research (N18): the same message starts it.
     started, calls, said = _deep_research_turn(Matrix.SPACE_A, y_and_g.account_a, monkeypatch)
-    assert started and calls == 0 and "Deep research started" in said
+    assert started and calls == 0 and "I started a deep research" in said
 
 
 def test_control_without_the_intent_check_g_s_message_starts_research(y_and_g, monkeypatch) -> None:

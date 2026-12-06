@@ -197,6 +197,44 @@ def _document_request(text: str) -> list[tuple[str, Any]]:
     return [(act.kind.value, act.slots.get("format")) for act in detect_acts(text)]
 
 
+def _several_asks(text: str) -> bool:
+    from kazma_core.agent.intent.heuristics import has_several_asks
+
+    return has_several_asks(text)
+
+
+def _research_shortcut_reply(text: str) -> tuple[bool, bool, bool]:
+    """The research shortcut's reply: in the asker's language, linking its page,
+    with no API path (2026-12-06: "GET /api/research/sessions/..." for everyone)."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from kazma_core.agent.intent.handlers.research import run_research_deep
+    from kazma_core.agent.intent.types import ActKind, EntitySet, IntentAct, RouteKind, TurnDecision
+    from kazma_core.language_lock import detect_user_language
+
+    decision = TurnDecision(
+        focus="normal", entities=EntitySet(), route=RouteKind.EXECUTE, handler="research_deep",
+        reason="pair", acts=(IntentAct(kind=ActKind.RESEARCH_DEEP, confidence=0.95,
+                                       slots={"topic": "Muscat port"}),),
+    )
+    sess = MagicMock(id="rs_pair", status="running", stage="start")
+    with patch("kazma_core.tools.research_session.start_deep_research",
+               new_callable=AsyncMock, return_value=sess):
+        reply = asyncio.run(run_research_deep(
+            decision, {"messages": [{"role": "user", "content": text}]})).message
+    return (detect_user_language(reply.replace("Muscat port", "")) == detect_user_language(text),
+            "/research?session=rs_pair" in reply, "/api/" in reply)
+
+
+def _deep_research_shortcut_route(text: str) -> tuple[str, str]:
+    """The route a deep-research ask takes, with the first pass's acts (no model)."""
+    from kazma_core.agent.intent.classify import classify_turn_sync
+
+    decision = classify_turn_sync(text, focus="normal")
+    return str(decision.route), decision.reason
+
+
 def _report_in_topic_language(topic: str) -> bool:
     from kazma_core.tools.research_synthesize import report_language
 
@@ -1013,6 +1051,37 @@ PAIRS: list[Pair] = [
          _research_ask, (True, True, True)),
     Pair("not_a_research_ask", (M + "agent/research_policy.py",),
          "What is the capital of Oman?", "ما هي عاصمة عمان؟", _research_ask, (False, False, True)),
+    # A message with several asks never takes a shortcut that ends the turn
+    # (2026-12-06: a seven-step long task was cut to its research step).
+    Pair("several_asks_numbered", (M + "agent/intent/heuristics.py",),
+         "1. Research Kuwait fintech in depth\n2. Write a DOCX report",
+         "1. ابحث بعمق عن التقنية المالية في الكويت\n2. اكتب تقرير DOCX", _several_asks, True),
+    Pair("several_asks_then", (M + "agent/intent/heuristics.py",),
+         "Research Kuwait fintech in depth, then email me the summary",
+         "ابحث بعمق عن التقنية المالية في الكويت ثم أرسل لي الملخص", _several_asks, True),
+    Pair("several_asks_gulf_then", (M + "agent/intent/heuristics.py",),
+         "Research Kuwait fintech in depth and after that save it to my notes",
+         "ابحث بعمق عن التقنية المالية في الكويت وبعدين احفظه في ملاحظاتي", _several_asks, True),
+    Pair("several_asks_next", (M + "agent/intent/heuristics.py",),
+         "Research Kuwait fintech in depth. Once you have the report, draft three tweets",
+         "ابحث بعمق عن التقنية المالية في الكويت وعقب ما تخلص اكتب لي ثلاث تغريدات",
+         _several_asks, True),
+    Pair("one_ask_with_and", (M + "agent/intent/heuristics.py",),
+         "Research the causes and effects of inflation in depth", "ابحث بعمق عن أسباب التضخم ونتائجه",
+         _several_asks, False),
+    Pair("one_ask", (M + "agent/intent/heuristics.py",),
+         "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
+         _several_asks, False),
+    Pair("several_asks_no_shortcut", (M + "agent/intent/policy.py",),
+         "1. Research the history of Muscat's port in depth\n2. Save the report to my Knowledge library",
+         "1. ابحث بعمق في تاريخ ميناء مسقط\n2. احفظ التقرير في مكتبة المعرفة",
+         _deep_research_shortcut_route, ("constrain", "several_asks")),
+    Pair("research_shortcut_reply", (M + "agent/intent/handlers/research.py",),
+         "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
+         _research_shortcut_reply, (True, True, False)),
+    Pair("one_ask_takes_the_shortcut", (M + "agent/intent/policy.py",),
+         "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
+         _deep_research_shortcut_route, ("execute", "checklist_passed")),
     Pair("document_pdf", (M + "agent/intent/heuristics.py",),
          "Make a PDF report about the history of Kuwait", "سو لي تقرير PDF عن تاريخ الكويت",
          _document_request, [("document_generate", "pdf")]),

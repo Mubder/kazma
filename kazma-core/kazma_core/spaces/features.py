@@ -315,7 +315,6 @@ ALSO_NEEDS: dict[str, tuple[str, ...]] = {
 INTENT_HANDLERS: dict[str, tuple[str, ...]] = {
     "research_deep": ("research",),
     "document_generate": ("documents",),
-    "research_then_document": ("research", "documents"),
 }
 
 #: The intent engine's acts (``agent.intent.types.ActKind``) -> the feature

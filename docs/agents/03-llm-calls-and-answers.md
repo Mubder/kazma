@@ -223,3 +223,20 @@ code before styles, links and images. Gate: `tests/js/test_markdown_render.js`.
   the control; every style carries the level or says it has none, a style
   that drops it unsaid as the control; a deep pass inside its bound is
   cancelled at once).
+
+**A shortcut that ends the turn answers only the whole ask** (2026-12-06,
+a seven-step long task cut to its first step). The intent engine's execute
+route (`agent/intent/policy.py` `decide`) answers with a handler's reply
+and ends the turn, so it is taken only for a single ask: a message with two
+or more list items, asks chained with "then" / ثم
+(`intent/heuristics.has_several_asks`), more kinds of work in the first
+pass (the whole message) than the model refinement kept (it reads 500
+characters) goes to the loop with a plan naming every step. Sequencers
+count ("next", "once you have", "after you finish", "finally", عقب, لما
+تخلص); a bare "and" does not. Focus `multi_part` is memory work's cue
+("job", "github"), never a sign of several steps. Every caller of `decide` passes `request=` and
+`first_pass_acts=`. There are no composers: one that started background
+research could never finish the document it promised. Gates:
+`tests/test_intent_several_asks.py` (every executable handler refused on
+every shape, the single ask as the control; every `decide(` caller read
+from source, a planted caller as the control).
