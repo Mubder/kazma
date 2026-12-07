@@ -172,7 +172,7 @@ def _execute_task_plan_sync(
     output: str = "",
     reason: str = "",
     offset: int = 0,
-    preset: str = "standard",
+    preset: str | None = None,
     current_iter: int = 0,
 ) -> str:
     if not task_runtime_enabled():
@@ -226,7 +226,16 @@ def _execute_task_plan_sync(
         led.task_state = "running"
         led.stop_reason = ""
         led.waiting_on = {}
-        led.budget = get_task_budget(preset)
+        effective_preset = str(preset or "").strip().lower()
+        if not effective_preset:
+            from kazma_core.agent.long_task import long_task_status
+
+            lt_st = long_task_status(thread_id)
+            if lt_st.get("active"):
+                effective_preset = "unrestricted" if lt_st.get("unified") else "long"
+            else:
+                effective_preset = "standard"
+        led.budget = get_task_budget(effective_preset)
         led.spend = {
             "steps": 0,
             "tokens": 0,

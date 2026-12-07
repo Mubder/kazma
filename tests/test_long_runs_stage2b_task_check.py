@@ -547,3 +547,72 @@ async def test_active_time_freezes_while_waiting_on_user(tmp_path, monkeypatch):
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, monkeypatch):
+    """High 5: active task uses frozen ledger budget; no-task & unknown preset keep legacy formula; /long->long, /unrestricted->unrestricted (owners only)."""
+    import json as _json
+
+    from kazma_core.agent.capacity_commands import apply_capacity_command
+    from kazma_core.agent.long_task import derive_recursion_limit, disable_long_task
+    from kazma_core.agent.task_driver import _apply_runtime_config
+    from kazma_core.agent.task_plan_tool import _execute_task_plan
+    from kazma_core.safety.hitl import _current_thread_id
+
+    cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=True)
+    try:
+        # 1. Switch on, NO active task -> legacy formula untouched (not 170).
+        assert derive_recursion_limit(40) == 220
+        assert derive_recursion_limit(15) == 100
+        # Unknown preset does NOT collapse to Standard.
+        assert derive_recursion_limit(40, preset="research") == 220
+        assert derive_recursion_limit(40, preset="custom") == 220
+        # Explicit known presets, including 'mission' alias -> long.
+        assert derive_recursion_limit(15, preset="mission") == 300 * 3 + 20
+
+        # _apply_runtime_config does NOT clobber caller limit when no active task exists.
+        cfg_no_task = _apply_runtime_config({"recursion_limit": 500}, thread_id="t-no-task", runtime_on=True)
+        assert cfg_no_task["recursion_limit"] == 500
+
+        # 2. /long on -> task_plan(create) freezes 'long' preset -> driver uses 920.
+        apply_capacity_command("t-long-p", "/long on", actor="tester")
+        tok = _current_thread_id.set("t-long-p")
+        try:
+            r = _json.loads(await _execute_task_plan(action="create", steps=[{"title": "Do work", "kind": "read"}]))
+            assert r["ok"] is True
+        finally:
+            _current_thread_id.reset(tok)
+        led_long = tl.get_ledger_store().active_for("t-long-p")
+        assert led_long.budget["preset"] == "long"
+        assert derive_recursion_limit(15, thread_id="t-long-p") == 300 * 3 + 20
+        cfg_long = _apply_runtime_config({"recursion_limit": 100}, thread_id="t-long-p", runtime_on=True)
+        assert cfg_long["recursion_limit"] == 300 * 3 + 20
+
+        # 3. /unrestricted -> 'unrestricted' preset (1820).
+        apply_capacity_command("t-unres-p", "/unrestricted", actor="owner")
+        tok2 = _current_thread_id.set("t-unres-p")
+        try:
+            r2 = _json.loads(await _execute_task_plan(action="create", steps=[{"title": "Big work", "kind": "read"}]))
+            assert r2["ok"] is True
+        finally:
+            _current_thread_id.reset(tok2)
+        led_u = tl.get_ledger_store().active_for("t-unres-p")
+        assert led_u.budget["preset"] == "unrestricted"
+        assert derive_recursion_limit(15, thread_id="t-unres-p") == 600 * 3 + 20
+
+        # 4. Negative control: when Spaces is enforced, non-owner is refused /unrestricted.
+        from kazma_core.spaces import identity as sp_id
+        from kazma_core.spaces import scope as sp_scope
+
+        monkeypatch.setattr(sp_scope, "spaces_enforced", lambda: True)
+        monkeypatch.setattr(sp_scope, "current_scope", lambda: type("S", (), {"account_id": "member1", "space_id": "sp1"})())
+        monkeypatch.setattr(sp_id, "owns_space", lambda acc, sp: False)
+        refused = apply_capacity_command("t-member-unres", "/unrestricted", actor="member1")
+        assert refused.action == "error"
+        assert "space owners" in refused.reply.lower()
+    finally:
+        disable_long_task("t-long-p")
+        disable_long_task("t-unres-p")
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

@@ -73,10 +73,29 @@ def _apply_runtime_config(
         configurable["thread_id"] = thread_id
     cfg["configurable"] = configurable
     if runtime_on:
-        cfg["recursion_limit"] = derive_recursion_limit(
-            int(cfg.get("recursion_limit") or 100),
-            preset=preset,
-        )
+        from kazma_core.agent.task_runtime_config import _BUDGET_PRESETS
+
+        norm_preset = str(preset or "").strip().lower() if preset is not None else ""
+        if norm_preset == "mission" or norm_preset in _BUDGET_PRESETS:
+            cfg["recursion_limit"] = derive_recursion_limit(
+                int(cfg.get("recursion_limit") or 100),
+                preset=norm_preset,
+            )
+        elif thread_id:
+            from kazma_core.agent.task_ledger import get_ledger_store
+
+            led = get_ledger_store().active_for(thread_id)
+            if (
+                led is not None
+                and led.task_id
+                and led.task_state in ("running", "waiting")
+                and isinstance(led.budget, dict)
+                and int(led.budget.get("max_steps") or 0) > 0
+            ):
+                cfg["recursion_limit"] = derive_recursion_limit(
+                    int(cfg.get("recursion_limit") or 100),
+                    thread_id=thread_id,
+                )
     return cfg
 
 

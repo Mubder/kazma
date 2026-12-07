@@ -99,18 +99,47 @@ def clamp_iterations(
     return max(_MIN_ITER, min(cap, n))
 
 
-def derive_recursion_limit(max_iterations: int, *, preset: str | None = None) -> int:
+def derive_recursion_limit(
+    max_iterations: int,
+    *,
+    preset: str | None = None,
+    thread_id: str | None = None,
+) -> int:
     """LangGraph node-hop budget aligned with ReAct rounds.
 
-    When ``agent.task_runtime.enabled`` is on (Spec section 4.4), the limit is
-    derived from the task budget's ``max_steps * 3 + 20`` (up to supervisor,
-    tool worker, and TASK_CHECK per step).
+    When ``agent.task_runtime.enabled`` is on (Spec section 4.4):
+    - If an explicit known task-runtime *preset* (``standard``/``long``/
+      ``mission``/``unrestricted``) is given, returns ``max_steps * 3 + 20``.
+    - Else if *thread_id* has an active runtime task with a frozen ledger
+      budget, returns that frozen ``max_steps * 3 + 20``.
+    - Otherwise (no active runtime task, or unknown legacy preset name),
+      leaves today's legacy formula untouched (never collapses unknown presets
+      to Standard).
     """
-    from kazma_core.agent.task_runtime_config import get_task_budget, task_runtime_enabled
+    from kazma_core.agent.task_runtime_config import (
+        _BUDGET_PRESETS,
+        get_task_budget,
+        task_runtime_enabled,
+    )
 
     if task_runtime_enabled():
-        budget = get_task_budget(preset or "standard")
-        return max(_DEFAULT_RECURSION, int(budget["max_steps"]) * 3 + 20)
+        if preset is not None:
+            norm = str(preset).strip().lower()
+            if norm == "mission" or norm in _BUDGET_PRESETS:
+                budget = get_task_budget(norm)
+                return max(_DEFAULT_RECURSION, int(budget["max_steps"]) * 3 + 20)
+        elif thread_id:
+            from kazma_core.agent.task_ledger import get_ledger_store
+
+            led = get_ledger_store().active_for(thread_id)
+            if (
+                led is not None
+                and led.task_id
+                and led.task_state in ("running", "waiting")
+                and isinstance(led.budget, dict)
+                and int(led.budget.get("max_steps") or 0) > 0
+            ):
+                return max(_DEFAULT_RECURSION, int(led.budget["max_steps"]) * 3 + 20)
     mi = clamp_iterations(max_iterations)
     raw = mi * 5 + 20
     # Env absolute cap (ops safety)
