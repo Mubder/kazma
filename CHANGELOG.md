@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Mention polling keeps up with a burst (2026-12-07)
+
+- **Up to three pages.** A poll reads mentions 100 at a time when X accepts
+  that page size, and once at 25 when it does not. A burst is no longer cut
+  at the first 25. Each page is one read.
+- **A rate limit is not a broken poll.** Kazma waits until the reset, and
+  not longer than one poll interval plus a short cushion. Five rate limits
+  do not turn into an hour of silence. A refusal or a transport failure
+  still does. Health shows the last success, the last rate limit, and how
+  many pages the last poll read.
+- **Filtered stream stays off.** The probe can say stream rules are
+  allowed. The stream is not started. Saving the switch on is refused.
+
 ## A summon can see the thread it sits in (2026-12-07)
 
 - **One recent search, or the posts already read.** When the entitlement

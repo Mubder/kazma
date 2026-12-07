@@ -41,10 +41,14 @@ def _health_card(name: str, transition: str, failures: int, error: str) -> str:
         "Kazma keeps trying and sends one message when it recovers. Details: X Studio health.")
 
 
-def record_cycle(name: str, *, success: bool, interval: float, error: str = "") -> None:
+def record_cycle(
+    name: str, *, success: bool, interval: float, error: str = "",
+    pages: int | None = None, rate_limited: bool = False,
+) -> None:
     """Run off-loop. Three consecutive failures alert once, recovery once.
 
     ``error`` is the failed run's cause, one line; the failure notice names it.
+    A rate limit is recorded and does not count toward that incident.
     """
     if name not in ("mentions", "scheduler"):
         raise ValueError("Unknown X loop.")
@@ -55,6 +59,23 @@ def record_cycle(name: str, *, success: bool, interval: float, error: str = "") 
     )
 
     now = time.time()
+    if rate_limited:
+        with _lock:
+            previous = _cycles.get(name) or {}
+            kept_pages = previous.get("pages_read", 0) if pages is None else pages
+            _cycles[name] = {
+                "last_cycle_at": now,
+                "last_success_at": previous.get("last_success_at"),
+                "failures": previous.get("failures", 0),
+                "incident": bool(previous.get("incident", False)),
+                "last_monotonic": time.monotonic(),
+                "interval": interval,
+                "successful_cycles": previous.get("successful_cycles", 0),
+                "last_error": str(error or "")[:300],
+                "last_429_at": now,
+                "pages_read": kept_pages,
+            }
+        return
     with _lock:
         first = name not in _cycles
     # The first run of this process takes over a page an earlier one sent and
@@ -66,11 +87,14 @@ def record_cycle(name: str, *, success: bool, interval: float, error: str = "") 
         failures = 0 if success else previous.get("failures", 0) + 1
         incident = previous.get("incident", False)
         transition = ("recovered" if success else "failed") if (success and incident) or (failures >= 3 and not incident) else ""
+        kept_pages = previous.get("pages_read", 0) if pages is None else pages
         _cycles[name] = {"last_cycle_at": now, "last_success_at": now if success else previous.get("last_success_at"),
                          "failures": failures, "incident": failures >= 3 or (incident and not success),
                          "last_monotonic": time.monotonic(), "interval": interval,
                          "successful_cycles": previous.get("successful_cycles", 0) + int(success),
-                         "last_error": "" if success else str(error or "")[:300]}
+                         "last_error": "" if success else str(error or "")[:300],
+                         "last_429_at": previous.get("last_429_at"),
+                         "pages_read": kept_pages}
     if transition:
         from kazma_core.x_api.notifications import enqueue
         from kazma_core.x_api.publication_store import get_publication_store
@@ -179,6 +203,7 @@ def health_snapshot() -> dict[str, Any]:
     from kazma_core.x_api.acceptance import BEHAVIORS
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.entitlement import load_entitlements
+    from kazma_core.x_api.filtered_stream import filtered_stream_status
     from kazma_core.x_api.mentions_fire import get_mentions_task
     from kazma_core.x_api.ownership import x_tenant_id
     from kazma_core.x_api.publication_store import get_publication_store
@@ -200,5 +225,6 @@ def health_snapshot() -> dict[str, Any]:
                              "write_access": "not_attested_by_account_read", "media": "disabled_pending_capability_verification",
                              "analytics": "disabled_pending_capability_verification"},
             "entitlements": load_entitlements(),
+            "filtered_stream": filtered_stream_status(),
             "reply_behaviors": list(BEHAVIORS),
             "scope": "tenant counters; process loop heartbeats; mentions loop serves default tenant"}

@@ -101,6 +101,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
     from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
     from kazma_core.x_api.entitlement import ENTITLEMENTS_KEY
+    from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_ui.nav_menu import NAV_MENU_KEY
 
     # The scheduler's bounded settings joined 2026-10-14 (Scheduled audit
@@ -158,7 +159,9 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              NAV_MENU_KEY,
                              # The X entitlement probe, 2026-12-07: allowed, 403, 429,
                              # error or not_run. A plan name or an extra field is refused.
-                             ENTITLEMENTS_KEY}
+                             ENTITLEMENTS_KEY,
+                             # Filtered stream, 2026-12-07: the switch stays off.
+                             FILTERED_STREAM_KEY}
 
 
 # ── the TUI's client: an answered refusal is not "no server" ───────────────

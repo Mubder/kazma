@@ -24,6 +24,11 @@ search was not used. A name that appears only in an earlier reply does not
 add a card. The model sees the transcript. The chips see the target and
 the summon.
 
+Mention polling reads up to three pages, 100 posts when X accepts that
+page size. A rate limit waits until reset, and not longer than one poll
+plus a short cushion. It does not count as a broken poll. Filtered stream
+stays off.
+
 Kazma matches the target post and the summon against each subject's chips.
 A legacy catch-all (`*`) is not the fallback. Scope, exceptions, and
 exclusions do not block a chip that is present. No chip means Objective:
@@ -79,6 +84,8 @@ space is refused on save and ignored while drafting.
 الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. مع وضد لا يبحثان في الملاحظات. المعلومات تبحث في المكتبات المحددة فقط، وإن لم يكن الجواب هناك فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة.
 
 المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
+
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.

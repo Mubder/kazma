@@ -318,6 +318,16 @@ def _report_url(value: Any) -> Any:
     return text
 
 
+def _filtered_stream_off(value: Any) -> bool:
+    """The filtered stream stays off. A true value is refused."""
+    if value is False or value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in ("false", "0", "off", "no", ""):
+        return False
+    raise SettingRejected("Filtered stream stays off.")
+
+
 def _strict_bool(value: Any) -> Any:
     if isinstance(value, bool):
         return value
@@ -593,6 +603,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.checkpoint_retention import RETENTION_KEY
     from kazma_core.cron.settings import FIRE_WITHOUT_HITL_KEY, SETTING_BOUNDS
     from kazma_core.docker_cli import ENGINE_KEY
+    from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import TENANT_MODE_KEY
@@ -615,6 +626,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
 
     return {
         "connectors.x.entitlements": (_x_entitlements, "connectors"),
+        FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),
         "cron.timezone": (_timezone, None),
