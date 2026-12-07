@@ -1857,47 +1857,48 @@ async def supervisor_node(
             _applied = pop_hard_steer(_steer_tid) or _hard_text
             messages.append({"role": "user", "content": hard_steer_note(_applied)})
 
-        # Soft steer: append queued user notes for this LLM call. Persisted
-        # into the checkpoint (messages), so they apply for the rest of the
-        # turn + future turns. Zero disruption — no cancel, no pause.
-        for _s in drain_soft_steers(_steer_tid):
-            messages.append({"role": "user", "content": soft_steer_note(_s["text"])})
+        # Long-task runtime: check active task ledger, drain durable steer_inbox,
+        # and apply read-only conflict answer if waiting on it.
+        _active_task_ledger = None
+        if _task_runtime_on and _steer_tid:
+            _steer_tenant = space_of_state(state)
+
+            def _load_and_drain_task():
+                from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+                from kazma_core.memory.forget import chat_remembered
+
+                if not chat_remembered(_steer_tid, tenant_id=_steer_tenant):
+                    scrub_ledger_for_forget(thread_ids=[_steer_tid], reason="forgotten")
+                    return None, []
+                led = _get_ledger_store().active_for(_steer_tid)
+                if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
+                    return None, []
+                drained: list[str] = []
+                if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
+                    from kazma_core.agent.task_check import apply_read_only_answer
+
+                    outcome = apply_read_only_answer(led, last_user_content)
+                    if outcome == "clear_read_only":
+                        led.constraints["read_only"] = False
+                    _get_ledger_store().save(led)
+                if led.steer_inbox:
+                    drained = list(led.steer_inbox)
+                    led.steer_inbox = []
+                    _get_ledger_store().save(led)
+                return led, drained
+
+            _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
+            for _st in _durable_steers:
+                messages.append({"role": "user", "content": soft_steer_note(_st)})
+
+        # Soft steer: for non-task threads, drain the in-memory queue. Task
+        # threads use the durable steer_inbox column drained above.
+        if _active_task_ledger is None:
+            for _s in drain_soft_steers(_steer_tid):
+                messages.append({"role": "user", "content": soft_steer_note(_s["text"])})
     except Exception:
+        _active_task_ledger = None
         logger.exception("[Supervisor] steer gate/drain failed")
-
-    # Long-task runtime: check active task ledger, drain durable steer_inbox,
-    # and apply read-only conflict answer if waiting on it.
-    _active_task_ledger = None
-    if _task_runtime_on and _steer_tid:
-        _steer_tenant = space_of_state(state)
-
-        def _load_and_drain_task():
-            from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-            from kazma_core.memory.forget import chat_remembered
-
-            if not chat_remembered(_steer_tid, tenant_id=_steer_tenant):
-                scrub_ledger_for_forget(thread_ids=[_steer_tid], reason="forgotten")
-                return None, []
-            led = _get_ledger_store().active_for(_steer_tid)
-            if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
-                return None, []
-            drained: list[str] = []
-            if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
-                from kazma_core.agent.task_check import apply_read_only_answer
-
-                outcome = apply_read_only_answer(led, last_user_content)
-                if outcome == "clear_read_only":
-                    led.constraints["read_only"] = False
-                _get_ledger_store().save(led)
-            if led.steer_inbox:
-                drained = list(led.steer_inbox)
-                led.steer_inbox = []
-                _get_ledger_store().save(led)
-            return led, drained
-
-        _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
-        for _st in _durable_steers:
-            messages.append({"role": "user", "content": soft_steer_note(_st)})
 
     if _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None:
         from kazma_core.agent.turn_input import extract_latest_user_text as _latest_text

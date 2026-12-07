@@ -70,6 +70,7 @@ __all__ = [
     "reset_ledger_store",
     "scrub_ledger_for_forget",
     "steer_running_task",
+    "steered_ack_text",
 ]
 
 _ACTIVE = "active"
@@ -679,6 +680,13 @@ def scrub_ledger_for_forget(
     if text_matcher is not None:
         count += store.scrub_matching(text_matcher, tenant_id=tenant_id, reason=reason)
     return count
+
+
+def steered_ack_text(user_text: str) -> str:
+    """Short user-facing ack when a mid-task message is appended to ``steer_inbox``."""
+    if any("\u0600" <= ch <= "\u06FF" for ch in str(user_text or "")):
+        return "أُضيفت رسالتك إلى المهمة الجارية."
+    return "Added to the running task."
 
 
 def steer_running_task(thread_id: str, text: str) -> bool:

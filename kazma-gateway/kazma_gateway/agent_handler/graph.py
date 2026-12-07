@@ -1727,7 +1727,10 @@ def create_graph_handler(
                 return
 
             if _steer_kind == "soft":
-                push_soft_steer(thread_id, _steer_text)
+                from kazma_core.agent.task_ledger import steer_running_task
+
+                if not (await asyncio.to_thread(steer_running_task, thread_id, _steer_text)):
+                    push_soft_steer(thread_id, _steer_text)
                 logger.info("[agent-handler] /steer soft thread=%s", thread_id[:12])
                 _ok, _ok_ctx = _prepare_tg_outbound(
                     msg, "🧭 Steer noted — I'll fold it into the next step.", ctx,
@@ -2065,6 +2068,26 @@ def create_graph_handler(
             )
             logger.info("[agent-handler] Majlis fast-path (thread=%s)", thread_id)
             return  # skip LLM — instant cultural greeting/farewell
+
+        # ── Mid-task steering (Spec section 7) ────────────────────
+        # When the long-task runtime is on and this chat has a running task,
+        # append the message to durable steer_inbox instead of blocking on
+        # thread_lock and starting a second graph run.
+        if msg.text and not _is_hitl_decision(msg.text):
+            from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+
+            if await asyncio.to_thread(steer_running_task, thread_id, msg.text):
+                ctx = await _store.get(thread_id) or msg.context_metadata
+                _ack_txt, _ack_ctx = _prepare_tg_outbound(msg, steered_ack_text(msg.text), ctx)
+                await manager.send(
+                    OutboundMessage(
+                        target_id=_build_target_id(msg.platform, ctx),
+                        text=_ack_txt,
+                        context_metadata=_ack_ctx,
+                    )
+                )
+                logger.info("[agent-handler] Steered running task (thread=%s)", thread_id)
+                return
 
         # ── Serialize per thread_id ────────────────────────────────
         # Two concurrent messages for the same thread_id must NOT interleave
