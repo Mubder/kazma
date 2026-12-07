@@ -393,6 +393,16 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     user_text = _latest_user_message(messages)
     assistant_text = _latest_assistant_message(messages)
 
+    if thread_id:
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+        from kazma_core.memory.forget import chat_remembered
+        from kazma_core.spaces.scope import space_of_state
+
+        _tc_tenant = space_of_state(state)
+        if not (await asyncio.to_thread(chat_remembered, thread_id, tenant_id=_tc_tenant)):
+            await asyncio.to_thread(scrub_ledger_for_forget, thread_ids=[thread_id], reason="forgotten")
+            return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
     def _load() -> TaskLedger | None:
         return get_ledger_store().active_for(thread_id) if thread_id else None
 

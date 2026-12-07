@@ -584,9 +584,9 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
     _step("pausing its long task", thread_id, pause_long, None)
 
     def scrub_ledger() -> int:
-        from kazma_core.agent.task_ledger import get_ledger_store
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
-        return get_ledger_store().scrub_thread(thread_id, reason=reason, runtime_only=True)
+        return scrub_ledger_for_forget(thread_ids=[thread_id], reason=reason, runtime_only=True)
 
     _step("scrubbing its task ledger", thread_id, scrub_ledger, 0)
     if turn_id and session_id:

@@ -68,6 +68,7 @@ __all__ = [
     "is_git_write_command",
     "resolve_continuation",
     "reset_ledger_store",
+    "scrub_ledger_for_forget",
     "steer_running_task",
 ]
 
@@ -524,6 +525,57 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
+    def scrub_matching(
+        self,
+        matcher: Any,
+        *,
+        tenant_id: str | None = None,
+        reason: str = "forgotten",
+    ) -> int:
+        """Scrub every ledger row whose content columns match *matcher*.
+
+        *matcher* may be a callable ``fn(text) -> truthy`` (e.g. ``pattern.search``)
+        or a case-insensitive substring ``str``.
+        """
+        if matcher is None:
+            return 0
+        if isinstance(matcher, str):
+            needle_low = matcher.strip().lower()
+            if not needle_low:
+                return 0
+            pred = lambda s: needle_low in s.lower()
+        elif callable(matcher):
+            pred = lambda s: bool(matcher(s))
+        else:
+            return 0
+
+        matched_tids: list[str] = []
+        with self._lock:
+            conn = self._connect()
+            try:
+                if tenant_id and tenant_id not in ("*", "all"):
+                    rows = conn.execute(
+                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
+                        "FROM task_ledgers WHERE tenant_id = ? OR tenant_id = ''",
+                        (tenant_id,),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
+                        "FROM task_ledgers"
+                    ).fetchall()
+                for r in rows:
+                    blob = "\n".join(str(r[i] or "") for i in range(1, 7))
+                    if blob and pred(blob):
+                        matched_tids.append(str(r[0]))
+            finally:
+                conn.close()
+
+        total = 0
+        for tid in matched_tids:
+            total += self.scrub_thread(tid, reason=reason)
+        return total
+
     def prune_finished(self, *, days: int, now: float | None = None) -> int:
         """Remove done and superseded ledgers past *days* (2026-11, FA-141).
         An active ledger -- a chat's task in progress -- is never removed."""
@@ -603,6 +655,30 @@ _store_lock = threading.Lock()
 
 #: How long a finished task ledger is kept (2026-11, FA-141).
 FINISHED_RETENTION_DAYS = 90
+
+
+def scrub_ledger_for_forget(
+    *,
+    thread_ids: list[str] | None = None,
+    text_matcher: Any = None,
+    tenant_id: str | None = None,
+    reason: str = "forgotten",
+    runtime_only: bool = False,
+) -> int:
+    """Single forget/abort/rewind scrub entrypoint for ``task_ledgers.db`` (Spec section 8).
+
+    Called from forget-turn, forget-mentions, forget-chat, rewind, and both
+    abort paths (web + chat apps). Never raises on empty inputs.
+    """
+    store = get_ledger_store()
+    count = 0
+    for tid in thread_ids or ():
+        t = str(tid or "").strip()
+        if t:
+            count += store.scrub_thread(t, reason=reason, runtime_only=runtime_only)
+    if text_matcher is not None:
+        count += store.scrub_matching(text_matcher, tenant_id=tenant_id, reason=reason)
+    return count
 
 
 def steer_running_task(thread_id: str, text: str) -> bool:

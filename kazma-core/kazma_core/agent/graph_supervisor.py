@@ -1026,69 +1026,69 @@ async def supervisor_node(
         if iteration == 0:
             try:
                 _thread_id = str(state.get("thread_id", "") or "")
+                _led_tenant = space_of_state(state)
                 if _thread_id:
-                    _led_store = _get_ledger_store()
-                    _ledger = _led_store.active_for(_thread_id)
-                    if _is_shift and _ledger is not None:
-                        _ledger.supersede(by=(last_user_content or "")[:120])
-                        _led_store.save(_ledger)
-                        _ledger = None
-                    if (
-                        _ledger is None
-                        and (last_user_content or "").strip()
-                        and len(last_user_content.strip()) >= 40
-                    ):
-                        _ledger = _led_store.get_or_create(_thread_id)
-                        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS
+                    def _prepare_ledger_block() -> tuple[str, bool]:
+                        from kazma_core.agent.task_ledger import (
+                            MAX_GOAL_STORAGE_CHARS,
+                            scrub_ledger_for_forget,
+                        )
+                        from kazma_core.memory.forget import chat_remembered
 
-                        _ledger.goal = last_user_content.strip()[:MAX_GOAL_STORAGE_CHARS]
-                        _led_store.save(_ledger)
-                    _led_res = _resolve_ledger_continuation(
-                        last_user_content, _ledger, is_continuation=_is_continue,
-                    )
-                    if _led_res["mode"] == "bound":
-                        if _ledger is not None and _ledger.clarify_pending:
-                            _ledger.clarify_pending = False
+                        if not chat_remembered(_thread_id, tenant_id=_led_tenant):
+                            scrub_ledger_for_forget(thread_ids=[_thread_id], reason="forgotten")
+                            return "", False
+                        _led_store = _get_ledger_store()
+                        _ledger = _led_store.active_for(_thread_id)
+                        if _is_shift and _ledger is not None:
+                            _ledger.supersede(by=(last_user_content or "")[:120])
                             _led_store.save(_ledger)
-                        logger.info(
-                            "[Supervisor] ledger binding: %r -> %r",
-                            (last_user_content or "")[:40],
-                            str(_led_res.get("next_action", ""))[:80],
-                        )
-                        _led_block = _format_ledger_block(
-                            _ledger, binding=str(_led_res["binding"])
-                        )
-                    elif _led_res["mode"] == "post_clarify":
-                        # User answered the previous clarify — unlock and
-                        # direct the model to proceed with its recommended
-                        # option (never ask twice in a row).
-                        if _ledger is not None:
-                            _ledger.clarify_pending = False
+                            _ledger = None
+                        if (
+                            _ledger is None
+                            and (last_user_content or "").strip()
+                            and len(last_user_content.strip()) >= 40
+                        ):
+                            _ledger = _led_store.get_or_create(_thread_id)
+                            _ledger.goal = last_user_content.strip()[:MAX_GOAL_STORAGE_CHARS]
                             _led_store.save(_ledger)
-                        logger.info(
-                            "[Supervisor] ledger post-clarify unlock: proceeding with recommended option"
+                        _led_res = _resolve_ledger_continuation(
+                            last_user_content, _ledger, is_continuation=_is_continue,
                         )
-                        _led_block = (
-                            "KAZMA TASK CONTINUATION: "
-                            + str(_led_res["directive"])
-                            + ("\n" + _format_ledger_block(_ledger) if _ledger else "")
-                        )
-                    elif _led_res["mode"] == "clarify":
-                        _ledger_clarify = True
-                        if _ledger is not None and not _ledger.clarify_pending:
-                            _ledger.clarify_pending = True
-                            _led_store.save(_ledger)
-                        _led_block = "KAZMA CLARIFY-ONLY TURN: " + str(
-                            _led_res["question"]
-                        )
-                        logger.info(
-                            "[Supervisor] ledger clarify-lock "
-                            "(continuation with no declared next step)"
-                        )
-                    else:
-                        _led_block = (
-                            _format_ledger_block(_ledger) if _ledger else ""
-                        )
+                        if _led_res["mode"] == "bound":
+                            if _ledger is not None and _ledger.clarify_pending:
+                                _ledger.clarify_pending = False
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger binding: %r -> %r",
+                                (last_user_content or "")[:40],
+                                str(_led_res.get("next_action", ""))[:80],
+                            )
+                            return _format_ledger_block(_ledger, binding=str(_led_res["binding"])), False
+                        if _led_res["mode"] == "post_clarify":
+                            if _ledger is not None:
+                                _ledger.clarify_pending = False
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger post-clarify unlock: proceeding with recommended option"
+                            )
+                            return (
+                                "KAZMA TASK CONTINUATION: "
+                                + str(_led_res["directive"])
+                                + ("\n" + _format_ledger_block(_ledger) if _ledger else "")
+                            ), False
+                        if _led_res["mode"] == "clarify":
+                            if _ledger is not None and not _ledger.clarify_pending:
+                                _ledger.clarify_pending = True
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger clarify-lock "
+                                "(continuation with no declared next step)"
+                            )
+                            return "KAZMA CLARIFY-ONLY TURN: " + str(_led_res["question"]), True
+                        return (_format_ledger_block(_ledger) if _ledger else ""), False
+
+                    _led_block, _ledger_clarify = await asyncio.to_thread(_prepare_ledger_block)
                     if _led_block:
                         _ins2 = (
                             1 if messages and messages[0].get("role") == "system" else 0
@@ -1869,7 +1869,15 @@ async def supervisor_node(
     # and apply read-only conflict answer if waiting on it.
     _active_task_ledger = None
     if _task_runtime_on and _steer_tid:
+        _steer_tenant = space_of_state(state)
+
         def _load_and_drain_task():
+            from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+            from kazma_core.memory.forget import chat_remembered
+
+            if not chat_remembered(_steer_tid, tenant_id=_steer_tenant):
+                scrub_ledger_for_forget(thread_ids=[_steer_tid], reason="forgotten")
+                return None, []
             led = _get_ledger_store().active_for(_steer_tid)
             if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
                 return None, []

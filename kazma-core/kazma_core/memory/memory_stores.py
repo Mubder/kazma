@@ -412,6 +412,14 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
         retention="hitl_gates.db: 90 days after the decision; a checkpoint as its chat's",
     ),
     MemoryStore(
+        "task ledgers (task_ledgers.db)", "external", "forget", "turn_text",
+        forget="task_ledger.scrub_ledger_for_forget: forgetting a turn, mentions, or a chat, or "
+               "rewinding/aborting, blanks goal, next_action, steps, findings, open_questions and "
+               "steer_inbox, stops any runtime task and bumps stop_gen; graph_supervisor and "
+               "task_check also scrub and inject nothing when chat_remembered is false",
+        export="", excluded="the chat's task plan, not memory",
+    ),
+    MemoryStore(
         "chat store and checkpoints", "external", "retention", "turn_text",
         forget="not memory: forgetting a memory does not delete the conversation (§15I)",
         export="", excluded="the conversation itself",
@@ -449,6 +457,7 @@ def _external_space_rules() -> dict[str, Any]:
             today="apart"),
         "forget-by-text approval cards (hitl_gates.db payload, the checkpoint's interrupt)":
             ("hitl_gates.db", "checkpoints.db"),
+        "task ledgers (task_ledgers.db)": ("task_ledgers.db",),
         "chat store and checkpoints": ("chat_sessions.db", "checkpoints.db"),
     }
 
