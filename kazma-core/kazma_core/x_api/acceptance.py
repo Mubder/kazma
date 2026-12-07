@@ -29,15 +29,21 @@ BAR = (
 INFORMATIVE_MISS_EN = "The answer is not in the selected notes."
 
 
-def informative_miss_line(text: str) -> str:
-    """The fixed Informative miss, in the language of *text*."""
+def _miss_lines() -> dict[str, str]:
+    """Both fixed lines, read once when this module loads."""
     import json
     from pathlib import Path
 
+    table = json.loads(Path(__file__).with_name("informative_miss.json").read_text(encoding="utf-8"))
+    return {"en": str(table["en"]), "ar": str(table["ar"])}
+
+
+_MISS_LINES = _miss_lines()
+
+
+def informative_miss_line(text: str) -> str:
+    """The fixed Informative miss, in the language of *text*."""
     from kazma_core.language_lock import detect_user_language
 
     lang = "ar" if detect_user_language(text or "") == "ar" else "en"
-    table = json.loads(
-        Path(__file__).with_name("informative_miss.json").read_text(encoding="utf-8")
-    )
-    return str(table[lang])
+    return _MISS_LINES[lang]

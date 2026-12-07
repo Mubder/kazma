@@ -289,6 +289,48 @@ def screen_draft(text: str, subject: Subject, maximum: int = 280) -> str | None:
     return None
 
 
+def _position_subjects(subjects: tuple[Subject, ...], informative: tuple[Subject, ...], hit_count: int) -> tuple[Subject, ...]:
+    """A composed miss is drafted from the position cards only."""
+    if informative and hit_count == 0 and len(informative) != len(subjects):
+        return tuple(item for item in subjects if item.side != "informative")
+    return subjects
+
+
+def _with_miss_line(draft: str, line: str, subject: Subject, maximum: int) -> str:
+    """Attach the miss line only when the joined text still fits."""
+    if not line or line in draft:
+        return draft
+    joined = f"{draft}\n{line}".strip()
+    if screen_draft(joined, subject, maximum=maximum):
+        return draft
+    return joined
+
+
+async def _check_cards(draft: str, subjects: tuple[Subject, ...], mood: str, context: ContextSnapshot, sources: tuple) -> list[tuple[Subject, tuple]]:
+    from kazma_core.x_api.reply_style import effective_mood
+    from kazma_core.x_api.verification import verify_candidate
+
+    found: list[tuple[Subject, tuple]] = []
+    for item in subjects:
+        part = await verify_candidate(
+            draft, replace(item, mood=effective_mood(item, mood)), context=context, sources=sources,
+        )
+        found.append((item, part))
+    return found
+
+
+def _drop_informative_evidence_fails(rows: list[tuple[Subject, tuple]]) -> tuple[tuple, bool]:
+    kept = []
+    missed = False
+    for item, part in rows:
+        for check in part:
+            if item.side == "informative" and check.check == "evidence" and check.verdict == "fail":
+                missed = True
+                continue
+            kept.append(check)
+    return tuple(kept), missed
+
+
 
 @x_model_call
 async def check_stance(
@@ -1220,20 +1262,24 @@ async def _handle_summon_claimed(
         )
     pure_miss = bool(informative) and grounding.hit_count == 0 and len(informative) == len(subjects)
     informative_miss = False
-    if pure_miss:
-        from kazma_core.x_api.acceptance import informative_miss_line
+    from kazma_core.x_api.acceptance import informative_miss_line
+    from kazma_core.x_api.capabilities import draft_char_cap
 
+    maximum = await asyncio.to_thread(draft_char_cap)
+    drafting = _position_subjects(subjects, informative, grounding.hit_count)
+    screen_subject = drafting[0]
+    if pure_miss:
         draft = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
         informative_miss = True
     else:
         try:
             draft = await draft_reply(
-                subject=subject, parent_text=parent_text or summon_text,
+                subject=drafting[0], parent_text=parent_text or summon_text,
                 parent_handle=parent_handle, mood=mood,
                 summon_text=summon_text,
                 knowledge_notes=grounding.notes if grounding.hit_count else "",
                 source_context=context,
-                subjects=subjects,
+                subjects=drafting,
             )
         except DraftFailed as exc:
             reason = str(exc)
@@ -1243,15 +1289,10 @@ async def _handle_summon_claimed(
                 parent_id=parent_id, summon_id=summon_id,
             )
         if informative and grounding.hit_count == 0:
-            from kazma_core.x_api.acceptance import informative_miss_line
-
             line = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
-            if line not in draft:
-                draft = f"{draft}\n{line}".strip()
+            draft = _with_miss_line(draft, line, screen_subject, maximum)
             informative_miss = True
-    from kazma_core.x_api.capabilities import draft_char_cap
-
-    screen = screen_draft(draft, subject, maximum=await asyncio.to_thread(draft_char_cap))
+    screen = screen_draft(draft, screen_subject, maximum=maximum)
     if screen:
         await asyncio.to_thread(store.mark_failed, summon_id, screen)
         logger.warning("[x-reply] draft rejected by screen: %s", screen)
@@ -1261,16 +1302,13 @@ async def _handle_summon_claimed(
         )
 
     from kazma_core.x_api.model_selection import current_x_models, current_x_usage
-    from kazma_core.x_api.verification import verify_candidate
 
-    checks = await verify_candidate(draft, replace(subject, mood=effective_mood(subject, mood)),
-                                    context=context, sources=grounding.sources)
-    if informative and any(check.check == "evidence" and check.verdict == "fail" for check in checks):
-        from kazma_core.x_api.acceptance import informative_miss_line
-
-        draft = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
-        informative_miss = True
-        checks = tuple(check for check in checks if not (check.check == "evidence" and check.verdict == "fail"))
+    if pure_miss:
+        checks: tuple = ()
+    else:
+        rows = await _check_cards(draft, subjects, mood, context, grounding.sources)
+        checks, missed = _drop_informative_evidence_fails(rows)
+        informative_miss = informative_miss or missed
     check_data = tuple(check.to_dict() for check in checks)
     routing = routed.to_dict()
     decision = {"routing": routing, "checks": list(check_data), "context": context.to_dict(), "evidence": grounding.to_dict(),
@@ -1425,17 +1463,21 @@ async def preview_reply(
     # *mood* is passed straight in here (the panel has a picker), rather than
     # read off a summon — a preview has no summoner to trust.
     pure_miss = bool(informative) and grounding.hit_count == 0 and len(informative) == len(subjects)
-    if pure_miss:
-        from kazma_core.x_api.acceptance import informative_miss_line
+    from kazma_core.x_api.acceptance import informative_miss_line
+    from kazma_core.x_api.capabilities import draft_char_cap
 
+    maximum = await asyncio.to_thread(draft_char_cap)
+    drafting = _position_subjects(subjects, informative, grounding.hit_count)
+    screen_subject = drafting[0]
+    if pure_miss:
         draft = informative_miss_line(parent_text)
     else:
         try:
             draft = await draft_reply(
-                subject=subject, parent_text=parent_text,
+                subject=drafting[0], parent_text=parent_text,
                 parent_handle=parent_handle, mood=mood,
                 knowledge_notes=grounding.notes if grounding.hit_count else "",
-                subjects=subjects,
+                subjects=drafting,
             )
         except DraftFailed as exc:
             # The dry run is where an operator finds out their model config is
@@ -1445,29 +1487,19 @@ async def preview_reply(
                 knowledge=kd,
             )
         if informative and grounding.hit_count == 0:
-            from kazma_core.x_api.acceptance import informative_miss_line
-
-            line = informative_miss_line(parent_text)
-            if line not in draft:
-                draft = f"{draft}\n{line}".strip()
-    from kazma_core.x_api.capabilities import draft_char_cap
-
-    screen = screen_draft(draft, subject, maximum=await asyncio.to_thread(draft_char_cap))
+            draft = _with_miss_line(draft, informative_miss_line(parent_text), screen_subject, maximum)
+    screen = screen_draft(draft, screen_subject, maximum=maximum)
     if screen:
         return SummonResult(
             False, "failed", reason=screen, draft=draft, subject_id=shown_id,
             knowledge=kd,
         )
-    from kazma_core.x_api.verification import verify_candidate
-
     context = ContextSnapshot(text=parent_text, author_handle=parent_handle)
-    checks = await verify_candidate(draft, replace(subject, mood=effective_mood(subject, mood)),
-                                    context=context, sources=grounding.sources)
-    if informative and any(check.check == "evidence" and check.verdict == "fail" for check in checks):
-        from kazma_core.x_api.acceptance import informative_miss_line
-
-        draft = informative_miss_line(parent_text)
-        checks = tuple(check for check in checks if not (check.check == "evidence" and check.verdict == "fail"))
+    if pure_miss:
+        checks: tuple = ()
+    else:
+        rows = await _check_cards(draft, subjects, mood, context, grounding.sources)
+        checks, _missed = _drop_informative_evidence_fails(rows)
     check_data = tuple(check.to_dict() for check in checks)
     failures = [check for check in checks if check.verdict == "fail"]
     if failures:

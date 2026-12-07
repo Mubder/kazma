@@ -3,7 +3,8 @@
 Recent search when the probe said it is allowed: one ``searchPostsRecent``
 and, only when the resolved target is not on that page, one ``get_tweet``.
 Otherwise the caller keeps the ancestor walk and :func:`local_context`
-describes the posts already read. A refused search is not followed by the walk.
+describes the posts already read. A refused search returns no pack, so
+the caller walks.
 """
 
 from __future__ import annotations
@@ -332,17 +333,6 @@ def local_context(
     )
 
 
-def _refused_pack(mention: dict[str, Any]) -> _Pack:
-    text = source_text(mention)
-    return _Pack(
-        context=ContextSnapshot(
-            source_id=str(mention.get("id") or ""), text=text, fallback_text=True,
-            pack_complete=False, pack_warning="Recent search was refused. The thread was not read.",
-        ),
-        parent_id=str(mention.get("id") or ""), parent_text=text, searched=True, refused=True, reads=1,
-    )
-
-
 async def _one_search(client: Any, conversation_id: str) -> dict[str, Any]:
     from kazma_core.x_api.api_call import prepare
     from kazma_core.x_api.operations import operation
@@ -386,10 +376,9 @@ async def search_pack(
     my_user_id: str,
     conversation_id: str,
 ) -> _Pack | None:
-    """The search pack, or None when recent search is not allowed.
+    """The search pack, or None when recent search is not allowed or X refused it.
 
-    None tells the caller to keep the ancestor walk. A pack with ``refused``
-    tells the caller not to walk.
+    None tells the caller to keep the ancestor walk.
     """
     if not str(conversation_id or "").strip():
         return None
@@ -401,7 +390,7 @@ async def search_pack(
     try:
         page = await _one_search(client, conversation_id)
     except XApiError:
-        return _refused_pack(mention)
+        return None
     posts = _posts_of(page, mention)
     users = _users_of(includes, page.get("includes"))
     target_id = _resolve(mention, posts, my_user_id)

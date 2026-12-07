@@ -183,17 +183,15 @@ async def test_target_outside_the_page_is_one_leaf(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_search_403_does_not_walk(monkeypatch):
-    """A refused search is not followed by the ancestor walk."""
+async def test_search_403_returns_no_pack_so_the_caller_can_walk(monkeypatch):
+    """A refused search does not invent a pack. The caller keeps the walk."""
     _allowed(monkeypatch)
     client = _Client(_page(), search_error=XApiError("no", status=403))
     pack = await search_pack(
         client, mention=_mention(), includes={}, my_user_id="1", conversation_id="100",
     )
     assert client.reserves == ["search"]
-    assert pack is not None and pack.refused and pack.reads == 1
-    assert pack.context.pack_complete is False
-    assert "fallback_text" in pack.context.missing()
+    assert pack is None
 
 
 @pytest.mark.asyncio

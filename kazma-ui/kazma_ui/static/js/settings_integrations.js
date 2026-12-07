@@ -1596,7 +1596,7 @@
                 };
                 ['schema_version', 'revision', 'target', 'aliases', 'exclusions', 'scope', 'exceptions',
                  'allowed_moods', 'allow_draft', 'allow_auto', 'evidence_policy', 'evidence_max_age_days', 'required_checks',
-                 'counterexamples', 'owner', 'change_reason', 'reply_style'].forEach(function (key) {
+                 'counterexamples', 'owner', 'change_reason', 'reply_style', 'libraries'].forEach(function (key) {
                     if (s[key] !== undefined) card[key] = s[key];
                 });
                 return card;

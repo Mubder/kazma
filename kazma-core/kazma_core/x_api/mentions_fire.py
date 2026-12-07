@@ -613,6 +613,18 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 p_author = found.author
             packed = found.context
             source_id = "" if parent_id == tid else parent_id
+            if (
+                parent_handle == my_handle
+                and replied_id
+                and not quoted_id
+                and not url_id
+                and not cfg.is_trusted_summoner(summoner)
+            ):
+                await _skip(
+                    "reply to our own post — only @mentions summon, "
+                    "not thread replies"
+                )
+                continue
         elif source_id:
             parent = included.get(source_id)
             p_includes = includes

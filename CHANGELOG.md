@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## A thread reply under us stays skipped, and a miss keeps the position (2026-12-07)
+
+- **A stranger under our own post is still not a summon.** That skip holds when recent search is allowed. A refused search keeps the old walk, so a trusted follow-up still reaches the original post.
+- **A composed miss keeps the position.** The miss line is added only when the joined text still fits. An evidence miss on the Informative card does not replace the Support or Against sentences. Verification checks every matched card. A pure Informative miss is the fixed line, with no model call.
+- **Settings keeps an Informative card.** The save sends its libraries. A library from another space is refused on the same save.
+- **The qualification fingerprint moves** because the reply path and publication changed. An install already in auto drops to draft until a new release report is approved.
+
 ## Operations health shows the poll and X's usage (2026-12-07)
 
 - **The health block names the poll.** It shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often verification was unknown. The filtered stream stays off.

@@ -551,6 +551,9 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
         subjects, _ = normalize_cards(
             [subject.model_dump(by_alias=True) for subject in body.subjects], reject_catchall=True,
         )
+        outside = await _library_space_refusal(subjects)
+        if outside is not None:
+            return outside
         previous = await asyncio.to_thread(
             lambda: get_config_store().get(x_config_key("connectors.x.reply.subjects"), [])
         )
@@ -691,6 +694,27 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
         return JSONResponse(payload)
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
+
+
+async def _library_space_refusal(subjects: list) -> JSONResponse | None:
+    """400 when a card names a library this space cannot read."""
+    library_ids: list[str] = []
+    for card in subjects:
+        for library_id in card.get("libraries") or []:
+            if library_id not in library_ids:
+                library_ids.append(library_id)
+    if not library_ids:
+        return None
+    try:
+        refused = await asyncio.to_thread(_libraries_outside_space, library_ids)
+    except (PermissionError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
+    if refused:
+        return JSONResponse(
+            {"ok": False, "error": "One or more libraries are not in this space."},
+            status_code=400,
+        )
+    return None
 
 
 def _libraries_outside_space(library_ids: list[str]) -> list[str]:

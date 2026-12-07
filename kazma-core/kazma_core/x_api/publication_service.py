@@ -630,9 +630,11 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     problem = _quote_problem(meta, reply_to_id)
     if problem:
         return False, {"posted": False, "outcome": "not_sent", "error": problem}
-    held = await asyncio.to_thread(_media_hold, meta)
-    if held:
-        return False, {"posted": False, "outcome": "not_sent", "error": held}
+    media_ids = meta.get("media_ids")
+    if isinstance(media_ids, list) and any(str(item).strip() for item in media_ids):
+        held = await asyncio.to_thread(_media_hold, meta)
+        if held:
+            return False, {"posted": False, "outcome": "not_sent", "error": held}
     quote = _quote_id(meta)
     if quote:
         meta["quote_tweet_id"] = quote
