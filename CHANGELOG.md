@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## X Studio reads the current X catalog and can probe three routes (2026-12-07)
+
+- **The vendored X catalog is spec 2.175 with 276 operations.** Comparing
+  the version string alone does not mean the document is unchanged. Chat
+  writes that moved to a new path are classified on that path. A GET whose
+  path ends in `/keys` is refused (it returns a credential);
+  `getChatConversationKeys` is that read. `addConversationKeys` stays a
+  write. X Studio drafts do not call `POST /2/posts/drafts`.
+- **Operations health can check what this account may call.** One button
+  probes mentions, recent search, and stream rules, each through the shared
+  X client and its read budget. The stored word is allowed, 403, 429,
+  error, or not checked. It is not a plan name. The health page only
+  shows the last result. The same page counts skip, failure, and
+  awaiting-approval rows already in `x_replies`. Reply behaviour is
+  unchanged.
+
 ## A long task no longer stops after "deep research" (2026-12-06)
 
 - **A message with several asks goes to the normal loop**: the owner's

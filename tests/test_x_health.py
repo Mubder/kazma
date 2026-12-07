@@ -17,6 +17,44 @@ def env(tmp_path, monkeypatch):
     return health
 
 
+def test_skip_histogram_counts_classes_and_hides_draft_text(env):
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    with tenant_scope("tenant-a"):
+        store = get_reply_store()
+        store.claim(summon_id="1", parent_id="9", parent_text="SECRET-DRAFT-TEXT",
+                    target_handle="h", summoner="s")
+        store.mark_skipped("1", "A matching subject excludes this mention")
+        store.claim(summon_id="2", parent_id="8", target_handle="h", summoner="s")
+        store.mark_skipped("2", "")
+        store.claim(summon_id="3", parent_id="7", target_handle="h", summoner="s")
+        store.mark_failed("3", "transport")
+        hist = env._skip_histogram("tenant-a")
+        assert hist["statuses"] == {"skipped": 2, "failed": 1, "awaiting_approval": 0}
+        assert hist["needs_review"] == 1
+        reasons = {row["reason"]: row["count"] for row in hist["reasons"]}
+        assert reasons == {"A matching subject excludes this mention": 1, "transport": 1}
+        assert "SECRET-DRAFT-TEXT" not in json.dumps(hist)
+        long = "R" * 200
+        store.claim(summon_id="4", parent_id="6", target_handle="h", summoner="s")
+        store.mark_skipped("4", long)
+        trimmed = env._skip_histogram("tenant-a")
+        assert any(row["reason"] == "R" * 160 and row["count"] == 1 for row in trimmed["reasons"])
+
+
+def test_health_snapshot_shows_the_stored_probe_and_does_not_call_x(env, monkeypatch):
+    def boom(*_a, **_k):
+        raise AssertionError("health called X")
+
+    monkeypatch.setattr("kazma_core.x_api.client.XClient", boom)
+    snap = env.health_snapshot()
+    assert set(snap["entitlements"]) == {"measured_at", "mentions", "recent_search", "stream_rules"}
+    assert snap["entitlements"]["mentions"] == "not_run"
+    assert snap["reply_behaviors"] == ["support", "against", "objective", "informative"]
+    assert "skip_histogram" in snap["replies"]
+
+
 def test_health_no_text_and_no_cross_tenant_counts(env):
     from kazma_core.tenant_context import tenant_scope
     from kazma_core.x_api.reply_store import get_reply_store

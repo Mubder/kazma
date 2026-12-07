@@ -885,6 +885,23 @@ async def _x_health() -> JSONResponse:
         return JSONResponse({"ok": True, **await asyncio.to_thread(health_snapshot)})
 
 
+@protected_router.post("/entitlements", dependencies=[Depends(_verify_same_origin)])
+async def x_entitlements() -> JSONResponse:
+    """Probe mentions, recent search and stream rules. The result is
+    allowed, 403 or 429. It does not name a plan."""
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.entitlement import run_probe
+
+    try:
+        result = await run_probe()
+    except XApiError as exc:
+        return JSONResponse(
+            {"ok": False, "error": "x_api", "detail": validation_error(exc)},
+            status_code=400,
+        )
+    return JSONResponse({"ok": True, "entitlements": result})
+
+
 @protected_router.post("/threads", dependencies=[Depends(_verify_same_origin)])
 async def _x_thread_stage(body: _XThreadBody, request: Request) -> JSONResponse:
     from kazma_core.x_api.threads import prepare_thread

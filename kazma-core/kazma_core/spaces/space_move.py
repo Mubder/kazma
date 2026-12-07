@@ -602,6 +602,7 @@ _STAYING_SETTINGS: dict[str, str] = {
     "connectors.x.ai_limits": "what the X model may spend, decided on each install",
     "connectors.x.ai_usage": "a ledger: the X model's calls",
     "connectors.x.read_usage": "a ledger: the X API's reads",
+    "connectors.x.entitlements": "the last probe of what this install may call; measured again after a move",
     "connectors.github.app_": "the install's GitHub App",
     "connectors.github.oauth_state": "a sign-in in progress on the old install",
 }

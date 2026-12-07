@@ -124,6 +124,33 @@ function xStudioPage() {
       finally { this.healthBusy = false; }
     },
 
+    entitlementWord(status) {
+      if (status === 'allowed') return this.t('x_studio.health_allowed');
+      if (status === '403') return this.t('x_studio.health_forbidden');
+      if (status === '429') return this.t('x_studio.health_rate_limited');
+      if (status === 'error') return this.t('x_studio.health_probe_error');
+      return this.t('x_studio.health_not_run');
+    },
+
+    async probeEntitlements() {
+      if (this.healthBusy) return;
+      this.healthBusy = true;
+      let posted = false;
+      try {
+        const response = await fetch('/api/x/entitlements', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: '{}',
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.detail || data.error || this.t('x_studio.load_failed'));
+        this.healthError = '';
+        posted = true;
+      } catch (error) { this.healthError = String(error.message || error); }
+      finally { this.healthBusy = false; }
+      if (posted) await this.loadHealth();
+    },
+
     async loadThreads(more) {
       const url = '/api/x/threads' + (more && this.threadsNext ? '?cursor=' + encodeURIComponent(this.threadsNext) : '');
       const data = await this._readSection('threads', url, 'threads', null, !!more);

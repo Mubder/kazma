@@ -148,7 +148,8 @@
 
   <details class="card xs-card" style="margin-bottom:12px;" @toggle="if ($event.target.open) loadHealth()">
     <summary>{{ t('x_studio.health') }}</summary>
-    <button class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>
+    <button type="button" class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>
+    <button type="button" class="btn btn-secondary btn-sm" @click="probeEntitlements()" :disabled="healthBusy">{{ t('x_studio.health_probe') }}</button>
     <p x-show="healthError" role="alert" x-text="healthError" translate="no" :dir="textDir(healthError)" x-cloak></p>
     <template x-if="health">
       <div>
@@ -163,6 +164,27 @@
         <p>{{ t('x_studio.health_models') }}: <span x-text="health.replies.model_calls"></span> · <span x-text="health.replies.output_tokens"></span></p>
         <p>{{ t('x_studio.health_usage_missing') }}: <span x-text="health.replies.missing_usage"></span></p>
         <p>{{ t('x_studio.health_capabilities') }}</p>
+        <p><strong>{{ t('x_studio.health_entitlements') }}</strong></p>
+        <p>{{ t('x_studio.health_entitlements_note') }}</p>
+        <template x-if="health.entitlements">
+          <div>
+            <p>{{ t('x_studio.entitlement_mentions') }}: <span x-text="entitlementWord(health.entitlements.mentions)"></span></p>
+            <p>{{ t('x_studio.entitlement_recent_search') }}: <span x-text="entitlementWord(health.entitlements.recent_search)"></span></p>
+            <p>{{ t('x_studio.entitlement_stream_rules') }}: <span x-text="entitlementWord(health.entitlements.stream_rules)"></span></p>
+          </div>
+        </template>
+        <p><strong>{{ t('x_studio.health_skips') }}</strong></p>
+        <template x-if="health.replies && health.replies.skip_histogram">
+          <div>
+            <p>{{ t('x_studio.status_skipped') }}: <span x-text="health.replies.skip_histogram.statuses.skipped"></span></p>
+            <p>{{ t('x_studio.status_failed') }}: <span x-text="health.replies.skip_histogram.statuses.failed"></span></p>
+            <p>{{ t('x_studio.status_awaiting_approval') }}: <span x-text="health.replies.skip_histogram.statuses.awaiting_approval"></span></p>
+            <p>{{ t('x_studio.health_needs_review') }}: <span x-text="health.replies.skip_histogram.needs_review"></span></p>
+            <template x-for="(row, index) in health.replies.skip_histogram.reasons" :key="index">
+              <p translate="no" :dir="textDir(row.reason)"><span x-text="row.reason"></span> · <span x-text="row.count"></span></p>
+            </template>
+          </div>
+        </template>
       </div>
     </template>
   </details>

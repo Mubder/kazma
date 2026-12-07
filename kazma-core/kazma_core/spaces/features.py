@@ -525,6 +525,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/oauth2/sign-out$"): "disconnecting the X account",
     ("POST", "/api/x/resume$"): "the admin's resume of X after a stop",
     ("POST", "/api/x/test$"): "testing the X connection",
+    ("POST", "/api/x/entitlements$"): "probing what this X account may call",
 }
 
 

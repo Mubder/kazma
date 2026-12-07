@@ -99,6 +99,60 @@ def _loop_health(name: str, task: Any) -> dict[str, Any]:
     return result
 
 
+#: Skip reasons that are a routing hold, not a rail. Counted apart so the
+#: next change can see them. The text is Kazma's own sentence, truncated.
+_NEEDS_REVIEW_PREFIXES = (
+    "A matching subject excludes",
+    "Multiple subject cards match",
+    "This subject has contextual scope",
+)
+_HISTOGRAM_STATUSES = ("skipped", "failed", "awaiting_approval")
+_REASON_CAP = 12
+_REASON_CHARS = 160
+
+
+def _skip_histogram(tenant: str) -> dict[str, Any]:
+    """Counts of the skip classes in ``x_replies``. Not a new store.
+
+    Reasons are Kazma's own sentences, truncated. Draft text is not read.
+    """
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    store = get_reply_store()
+    with store._lock:
+        conn = store._connect()
+        try:
+            rows = conn.execute(
+                "SELECT status, reason, COUNT(*) AS n FROM x_replies "
+                "WHERE tenant_id = ? AND status IN ('skipped', 'failed', 'awaiting_approval') "
+                "GROUP BY status, reason",
+                (tenant,),
+            ).fetchall()
+        finally:
+            conn.close()
+    statuses = {name: 0 for name in _HISTOGRAM_STATUSES}
+    needs_review = 0
+    reasons: dict[str, int] = {}
+    for row in rows:
+        status = str(row["status"])
+        count = int(row["n"])
+        if status in statuses:
+            statuses[status] += count
+        reason = str(row["reason"] or "").strip()
+        if not reason:
+            continue
+        if reason.startswith(_NEEDS_REVIEW_PREFIXES):
+            needs_review += count
+        short = reason[:_REASON_CHARS]
+        reasons[short] = reasons.get(short, 0) + count
+    top = sorted(reasons.items(), key=lambda item: (-item[1], item[0]))[:_REASON_CAP]
+    return {
+        "statuses": statuses,
+        "needs_review": needs_review,
+        "reasons": [{"reason": reason, "count": count} for reason, count in top],
+    }
+
+
 def _reply_metrics(tenant: str) -> dict[str, Any]:
     from kazma_core.x_api.reply_store import get_reply_store
 
@@ -122,13 +176,17 @@ def _reply_metrics(tenant: str) -> dict[str, Any]:
 
 
 def health_snapshot() -> dict[str, Any]:
+    from kazma_core.x_api.acceptance import BEHAVIORS
     from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.entitlement import load_entitlements
     from kazma_core.x_api.mentions_fire import get_mentions_task
     from kazma_core.x_api.ownership import x_tenant_id
     from kazma_core.x_api.publication_store import get_publication_store
     from kazma_core.x_api.scheduled_fire import get_scheduled_x_task
 
     cfg, tenant = get_x_config(), x_tenant_id()
+    replies = _reply_metrics(tenant)
+    replies["skip_histogram"] = _skip_histogram(tenant)
     store = get_publication_store()
     publication = store.summary(tenant_id=tenant, account_id=cfg.account_id)
     with store._connection() as conn:
@@ -137,8 +195,10 @@ def health_snapshot() -> dict[str, Any]:
     return {"measured_at": time.time(), "loops": {"mentions": _loop_health("mentions", get_mentions_task()),
                 "scheduler": _loop_health("scheduler", get_scheduled_x_task())},
             "publication": {**publication, "oldest_repair_at": repairs, "max_schedule_lateness_s": lag},
-            "replies": _reply_metrics(tenant),
+            "replies": replies,
             "capabilities": {"account_verified": bool(cfg.account_id), "transport_enabled": cfg.can_post(),
                              "write_access": "not_attested_by_account_read", "media": "disabled_pending_capability_verification",
                              "analytics": "disabled_pending_capability_verification"},
+            "entitlements": load_entitlements(),
+            "reply_behaviors": list(BEHAVIORS),
             "scope": "tenant counters; process loop heartbeats; mentions loop serves default tenant"}

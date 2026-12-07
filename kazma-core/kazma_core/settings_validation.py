@@ -36,6 +36,17 @@ def base_key(key: str) -> str:
     return key
 
 
+def _x_entitlements(value: Any) -> Any:
+    """The entitlement probe record. The probe is the writer; a settings
+    save of another shape is refused."""
+    from kazma_core.x_api.entitlement import normalize_entitlements
+
+    try:
+        return normalize_entitlements(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
+
+
 def _timezone(value: Any) -> Any:
     # A cron timezone the scheduler cannot resolve falls back to UTC with only
     # a warn-once, so a typo would silently become "always UTC".
@@ -603,6 +614,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
 
     return {
+        "connectors.x.entitlements": (_x_entitlements, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),
         "cron.timezone": (_timezone, None),
