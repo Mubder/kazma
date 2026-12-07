@@ -859,11 +859,19 @@ async def tool_worker_node(
 
     if _hc_list:
         try:
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _tw_rt_enabled
             from kazma_core.agent.turn_input import is_tool_allowed_under_constraints
 
+            _tw_rt_on = await asyncio.to_thread(_tw_rt_enabled)
             allowed: list[PendingToolCall] = []
             for tc in pending:
                 name = str(tc.get("name") or "")
+                # Spec section 13: when the long-task runtime is on, task_plan stays
+                # allowed under read_only/audit_only so the model can record the plan
+                # and TASK_CHECK can ask the read-only conflict question.
+                if _tw_rt_on and name == "task_plan":
+                    allowed.append(tc)
+                    continue
                 if not is_tool_allowed_under_constraints(name, _hc_list):
                     constraint_blocked_results.append(
                         ToolResult(
@@ -2016,6 +2024,13 @@ async def tool_worker_node(
         if len(cumulative) > 200:
             cumulative = dict(list(cumulative.items())[-200:])
 
+        _claim_recorded_now = any(
+            isinstance(tr, dict)
+            and tr.get("name") == "task_plan"
+            and not tr.get("is_error")
+            and '"claim_recorded": true' in str(tr.get("content") or "")
+            for tr in results
+        )
         out: dict[str, Any] = {
             "messages": messages + tool_messages,
             "tool_calls_pending": [],  # all consumed
@@ -2033,7 +2048,7 @@ async def tool_worker_node(
             "exit_cause": (
                 "breaker"
                 if (breaker_tripped_now or consecutive_failures >= 3)
-                else ("terminal" if _terminal_now else "")
+                else ("terminal" if _terminal_now else ("claim_check" if _claim_recorded_now else ""))
             ),
         }
         if state.get("turn_failed"):

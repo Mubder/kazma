@@ -2361,8 +2361,13 @@ def replay_rewind(conn: sqlite3.Connection, entry: Any) -> int:
             turns += 1
         if keys:
             from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
-            scrub_ledger_for_forget(thread_ids=keys, reason="rewound")
+            scrub_ledger_for_forget(
+                thread_ids=keys,
+                reason="rewound",
+                runtime_only=not task_runtime_enabled(),
+            )
         return turns
     finally:
         _TAKEN_BEFORE.reset(token)

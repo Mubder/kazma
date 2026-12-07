@@ -272,6 +272,8 @@ def build_supervisor_graph(
         Oversized context is handled inside supervisor via deterministic trim.
         """
         next_n = state.get("next_node")
+        if _use_task_check and state.get("exit_cause") == "claim_check":
+            return NodeName.TASK_CHECK
         if next_n == NodeName.RESPOND or state.get("circuit_breaker_tripped") or (state.get("consecutive_tool_failures", 0) >= 3):
             return _exit_target
         return state.get("next_node", NodeName.SUPERVISOR)

@@ -87,7 +87,7 @@ def _resolve_exit_cause(state: dict[str, Any]) -> str:
     assistant message carrying no tool calls (or ``force_synthesis``).
     """
     explicit = str(state.get("exit_cause") or "").strip().lower()
-    if explicit in _STOP_CAUSES or explicit == "model_done":
+    if explicit in _STOP_CAUSES or explicit in ("model_done", "claim_check"):
         return explicit
     if state.get("turn_failed"):
         return "failed"
@@ -488,7 +488,18 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.stop_reason = ""
         ledger.complete()
         await asyncio.to_thread(get_ledger_store().save, ledger)
+        if exit_cause == "claim_check":
+            # Let the supervisor write the final user-facing answer now that all steps are verified done.
+            return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    # Immediate claim verification from TOOL_WORKER (task_plan(action='done')):
+    # once verified and the next step is promoted to running, return to SUPERVISOR
+    # so the model can continue without counting a no_progress hop.
+    if exit_cause == "claim_check" and any_accepted:
+        ledger.counters["no_progress"] = 0
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
 
     # Hard exit causes stop the task honestly.
     if exit_cause in _STOP_CAUSES:
@@ -511,7 +522,11 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
     # Read-only conflict question (Spec section 4.2 & 13).
     constraints = ledger.constraints or {}
-    read_only = bool(constraints.get("read_only") or state.get("read_only"))
+    read_only = bool(
+        constraints.get("read_only")
+        or state.get("read_only")
+        or "read_only" in (state.get("hard_constraints") or [])
+    )
     if read_only and not constraints.get("asked"):
         write_steps = [s for s in ledger.steps if s.kind in ("write", "external") and s.status not in ("done", "blocked")]
         if write_steps:

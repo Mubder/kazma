@@ -167,11 +167,24 @@ async def _run(task: _Task, agent_getter: Callable[[], Any]) -> None:
     thread = f"a2a-{task.id}"
     try:
         graph = await asyncio.to_thread(cron_fire_graph, agent_getter(), capabilities="read")
-        state = {"messages": [{"role": "system", "content": _NOTE}, *history,
-                              {"role": "user", "content": task.request}]}
+        from kazma_core.agent.task_runtime_config import get_task_budget, task_runtime_enabled
+
+        _tr_on = await asyncio.to_thread(task_runtime_enabled)
+        state: dict[str, Any] = {
+            "thread_id": thread,
+            "messages": [{"role": "system", "content": _NOTE}, *history, {"role": "user", "content": task.request}],
+        }
+        if _tr_on:
+            _b = await asyncio.to_thread(get_task_budget, "standard")
+            state["max_iterations"] = int(_b["max_steps"])
         async with asyncio.timeout(TURN_BUDGET_S):
-            turn = await run_agent_turn(graph=graph, thread_id=thread,
-                                        state=state, config={"configurable": {"thread_id": thread}}, persist=False)
+            turn = await run_agent_turn(
+                graph=graph,
+                thread_id=thread,
+                state=state,
+                config={"configurable": {"thread_id": thread}, "recursion_limit": int(state.get("max_iterations") or 15) * 3 + 20},
+                persist=False,
+            )
     except TimeoutError:
         task.state, task.reason = "failed", f"Kazma did not finish within {int(TURN_BUDGET_S)} s."
     except asyncio.CancelledError:
