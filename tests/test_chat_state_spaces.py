@@ -54,6 +54,8 @@ ROUTES = (
 )
 TOOLS = (
     "tool:context_info", "tool:discard_proposal", "tool:export_session", "tool:list_proposals",
+    # read_my_chats: one's own chats from any surface (2026-12-07).
+    "tool:read_my_chats",
     "tool:save_proposal", "tool:task_ledger_update", "tool:update_scratchpad",
 )
 
