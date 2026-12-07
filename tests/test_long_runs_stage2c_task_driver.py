@@ -14,25 +14,58 @@ from tests._source_segment import source_segment
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _DRIVER_REL = "kazma-core/kazma_core/agent/task_driver.py"
 _GRAPH_CALL_ATTRS = frozenset({"ainvoke", "astream_events", "astream"})
+# Non-run checkpoint rewriters allowed to call aupdate_state (M9).
+_AUPDATE_STATE_ALLOWED = frozenset({
+    "kazma-core/kazma_core/agent/supervisor_watchdog.py",
+    "kazma-core/kazma_core/agent/turn_budget.py",
+    "kazma-core/kazma_core/time_travel.py",
+    "kazma-gateway/kazma_gateway/agent_handler/graph.py",
+    "kazma-ui/kazma_ui/turn_abort.py",
+    "kazma-ui/kazma_ui/thread_rewind.py",
+})
 
 
 def _find_direct_graph_runs(source: str, rel_path: str) -> list[str]:
-    """Find any ``.ainvoke(``, ``.astream_events(``, or ``.astream(`` call in *source*."""
-    if rel_path.replace("\\", "/") == _DRIVER_REL:
-        return []
+    """Find any ``.ainvoke(``, ``.astream_events(``, ``.astream(``, dynamic
+    ``getattr(..., 'ainvoke'|...)``, or rogue ``.aupdate_state(`` call.
+
+    Inside ``task_driver.py``, ONLY ``drive_turn`` (and its nested helpers)
+    may touch ``.ainvoke`` / ``.astream_events`` / ``.astream``.
+    """
+    norm = rel_path.replace("\\", "/")
     tree = ast.parse(source, filename=rel_path)
     hits: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr in _GRAPH_CALL_ATTRS:
-                seg = (source_segment(source, node) or "<call>").splitlines()[0].strip()
-                hits.append(f"{rel_path}:{node.lineno}: {seg}")
+
+    def _visit(node: ast.AST, *, in_drive_turn: bool = False) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if norm == _DRIVER_REL and node.name == "drive_turn":
+                in_drive_turn = True
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                if attr in _GRAPH_CALL_ATTRS and not (norm == _DRIVER_REL and in_drive_turn):
+                    seg = (source_segment(source, node) or "<call>").splitlines()[0].strip()
+                    hits.append(f"{norm}:{node.lineno}: {seg}")
+                elif attr == "aupdate_state" and norm not in _AUPDATE_STATE_ALLOWED:
+                    seg = (source_segment(source, node) or "<call>").splitlines()[0].strip()
+                    hits.append(f"{norm}:{node.lineno}: {seg}")
+            elif isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2:
+                arg1 = node.args[1]
+                if isinstance(arg1, ast.Constant) and isinstance(arg1.value, str) and arg1.value in _GRAPH_CALL_ATTRS:
+                    if not (norm == _DRIVER_REL and in_drive_turn):
+                        seg = (source_segment(source, node) or "<call>").splitlines()[0].strip()
+                        hits.append(f"{norm}:{node.lineno}: {seg}")
+        for child in ast.iter_child_nodes(node):
+            _visit(child, in_drive_turn=in_drive_turn)
+
+    _visit(tree)
     return hits
 
 
 def test_only_task_driver_calls_supervisor_graph():
-    """Spec section 9 gate: no product module outside ``task_driver.py`` calls
-    ``.ainvoke``, ``.astream_events``, or ``.astream`` on the supervisor graph."""
+    """Spec section 9 gate: ONLY ``drive_turn`` in ``task_driver.py`` calls
+    ``.ainvoke``, ``.astream_events``, or ``.astream``, and ``aupdate_state``
+    is restricted to non-run checkpoint rewriters."""
     files = subprocess.run(
         ["git", "ls-files", "kazma-*/kazma_*"],
         cwd=REPO_ROOT,
@@ -48,18 +81,30 @@ def test_only_task_driver_calls_supervisor_graph():
         if not p.is_file():
             continue
         findings.extend(_find_direct_graph_runs(p.read_text(encoding="utf-8"), rel))
-    assert findings == [], "Direct graph calls outside task_driver.py:\n" + "\n".join(findings)
+    assert findings == [], "Direct graph calls outside task_driver.drive_turn:\n" + "\n".join(findings)
 
 
 def test_single_driver_gate_catches_planted_calls():
-    """§28 negative control: planted graph calls outside task_driver MUST be caught."""
+    """§28 negative control: planted graph calls, getattr bypass, non-drive_turn helper, and rogue aupdate_state MUST be caught."""
     for attr in ("ainvoke", "astream_events", "astream"):
         planted = f"async def rogue(graph, state, cfg):\n    return await graph.{attr}(state, cfg)\n"
         hits = _find_direct_graph_runs(planted, "kazma-ui/kazma_ui/rogue.py")
         assert len(hits) == 1, f"gate missed planted .{attr}(): {hits}"
 
-    # Positive control: task_driver.py itself is allowed.
-    allowed = "async def ok(graph, state, cfg):\n    return await graph.ainvoke(state, cfg)\n"
+    # Planted getattr bypass outside drive_turn is caught.
+    planted_getattr = "async def rogue(g, s, c):\n    return await getattr(g, 'ainvoke')(s, c)\n"
+    assert len(_find_direct_graph_runs(planted_getattr, "kazma-ui/kazma_ui/rogue.py")) == 1
+
+    # Planted ainvoke inside task_driver.py OUTSIDE drive_turn is caught.
+    planted_outside_fn = "async def other_fn(g, s, c):\n    return await g.ainvoke(s, c)\n"
+    assert len(_find_direct_graph_runs(planted_outside_fn, _DRIVER_REL)) == 1
+
+    # Planted rogue aupdate_state outside allowlist is caught.
+    planted_update = "async def rogue(g, c):\n    await g.aupdate_state(c, {})\n"
+    assert len(_find_direct_graph_runs(planted_update, "kazma-ui/kazma_ui/rogue.py")) == 1
+
+    # Positive control: drive_turn inside task_driver.py is allowed.
+    allowed = "async def drive_turn(graph, state, cfg):\n    return await graph.ainvoke(state, cfg)\n"
     assert _find_direct_graph_runs(allowed, _DRIVER_REL) == []
 
 

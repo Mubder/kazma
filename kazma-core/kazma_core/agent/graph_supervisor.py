@@ -2354,13 +2354,15 @@ async def supervisor_node(
         if _led_content:
             _thread_id = str(state.get("thread_id", "") or "")
             if _thread_id:
-                _led_store = _get_ledger_store()
-                _ledger = _led_store.active_for(_thread_id)
-                if _ledger is not None:
+                def _persist_plan_fence() -> None:
                     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
+                    _led_store = _get_ledger_store()
+                    _ledger = _led_store.active_for(_thread_id)
+                    if _ledger is None:
+                        return
                     _plan_txt, _ = _split_plan_fence(_led_content)
-                    if _plan_txt.strip() and not (await asyncio.to_thread(task_runtime_enabled)):
+                    if _plan_txt.strip() and not task_runtime_enabled():
                         _items = [
                             ln.strip().lstrip("-*0123456789.) ").strip()
                             for ln in _plan_txt.splitlines()
@@ -2372,6 +2374,8 @@ async def supervisor_node(
                     if _nxt:
                         _ledger.declare_next(_nxt)
                     _led_store.save(_ledger)
+
+                await asyncio.to_thread(_persist_plan_fence)
     except Exception:
         logger.debug("[Supervisor] task-ledger persist failed", exc_info=True)
 

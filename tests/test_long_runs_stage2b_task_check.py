@@ -616,3 +616,133 @@ async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, mon
         disable_long_task("t-unres-p")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(tmp_path, monkeypatch):
+    """M10 & M11: stopped reply replaces model's 'done', unpriced note on done+stopped,
+    synthesis cap on create, artifact must be created by this task, no raw tool output in evidence."""
+    import time as _time
+
+    from kazma_core.agent.graph_respond import respond_node
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+    from kazma_core.agent.task_plan_tool import _execute_task_plan
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.safety.hitl import _current_thread_id
+
+    cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=True)
+    try:
+        # M10a: stopped task replaces the model's "All done!" claim with honest stopped summary.
+        store = tl.get_ledger_store()
+        led_stop = store.get_or_create("t-m10-stop")
+        led_stop.task_id = "task-stop"
+        led_stop.task_state = "stopped"
+        led_stop.stop_reason = "budget:max_tokens"
+        led_stop.spend["unpriced_calls"] = 2
+        led_stop.steps = [LedgerStep(text="Step 1", status="running", id="s1", kind="read")]
+        store.save(led_stop)
+
+        out_stop = await respond_node(
+            {
+                "thread_id": "t-m10-stop",
+                "messages": [
+                    {"role": "user", "content": "Finish the audit"},
+                    {"role": "assistant", "content": "All done! Everything is complete."},
+                ],
+            },
+            llm=None,  # type: ignore[arg-type]
+        )
+        final_stop = out_stop["messages"][-1]["content"]
+        assert "All done!" not in final_stop
+        assert "Task stopped before completion" in final_stop
+        assert "2 model call(s) had no configured price" in final_stop
+
+        # M10b: done task with unpriced_calls > 0 includes the unpriced sentence.
+        led_done = store.get_or_create("t-m10-done")
+        led_done.task_id = "task-done"
+        led_done.task_state = "done"
+        led_done.spend["unpriced_calls"] = 3
+        led_done.steps = [LedgerStep(text="Step 1", status="done", id="s1", kind="read")]
+        led_done.complete()
+        store.save(led_done)
+
+        out_done = await respond_node(
+            {
+                "thread_id": "t-m10-done",
+                "messages": [
+                    {"role": "user", "content": "Summarize"},
+                    {"role": "assistant", "content": "Here is the final report."},
+                ],
+            },
+            llm=None,  # type: ignore[arg-type]
+        )
+        final_done = out_done["messages"][-1]["content"]
+        assert "Here is the final report." in final_done
+        assert "3 model call(s) had no configured price" in final_done
+
+        # M11a: create refuses >2 synthesis steps.
+        tok = _current_thread_id.set("t-m11-cap")
+        try:
+            with pytest.raises(RefusedBeforeEffect):
+                await _execute_task_plan(
+                    action="create",
+                    steps=[
+                        {"title": "Synth 1", "kind": "synthesis"},
+                        {"title": "Synth 2", "kind": "synthesis"},
+                        {"title": "Synth 3", "kind": "synthesis"},
+                    ],
+                )
+        finally:
+            _current_thread_id.reset(tok)
+
+        # M11b: bogus mention of 'notes.md' in a short string is refused; real created artifact accepted;
+        # and read/write evidence never stores raw tool output.
+        now = _time.time()
+        led_ev = TaskLedger(
+            thread_id="t-m11-ev",
+            task_id="task-ev",
+            task_state="running",
+            task_created_at=now,
+            steps=[
+                LedgerStep(
+                    text="Read secret", status="running", id="s1", kind="read", opened_at_iter=1,
+                    pending_claim={"kind": "read", "call_id": "c_raw"},
+                ),
+                LedgerStep(
+                    text="Synth", status="pending", id="s2", kind="synthesis", opened_at_iter=0,
+                ),
+            ],
+        )
+        state = {
+            "iteration": 1,
+            "tool_results": {
+                "c_raw": {
+                    "tool_call_id": "c_raw", "name": "read_file",
+                    "content": "RAW_TOOL_PAYLOAD_MUST_NOT_BE_STORED_IN_EVIDENCE",
+                    "is_error": False, "iteration": 1, "completed_at": now + 0.1,
+                },
+            },
+        }
+        acc, _ = _verify_pending_claims(led_ev, state)
+        assert acc is True
+        assert "RAW_TOOL_PAYLOAD_MUST_NOT_BE_STORED_IN_EVIDENCE" not in led_ev.steps[0].evidence["summary"]
+
+        # s2 is now running; short claim naming uncreated 'notes.md' MUST be refused.
+        led_ev.steps[1].pending_claim = {"kind": "synthesis", "output": "See notes.md"}
+        acc_bogus, ref_bogus = _verify_pending_claims(led_ev, state)
+        assert acc_bogus is False and ref_bogus
+
+        # Once a write tool in this task actually created 'notes.md', the artifact claim succeeds.
+        state["tool_results"]["c_write"] = {
+            "tool_call_id": "c_write", "name": "file_write",
+            "content": "Wrote 512 bytes to notes.md",
+            "is_error": False, "iteration": 2, "completed_at": now + 0.2,
+        }
+        led_ev.steps[1].pending_claim = {"kind": "synthesis", "output": "See notes.md"}
+        acc_real, _ = _verify_pending_claims(led_ev, state)
+        assert acc_real is True and led_ev.steps[1].status == "done"
+    finally:
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

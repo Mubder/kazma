@@ -401,18 +401,47 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
     if await asyncio.to_thread(_rt_on):
         _tid = str(state.get("thread_id") or "").strip()
         if _tid:
-            from kazma_core.agent.task_check import format_stopped_task_summary
+            from kazma_core.agent.task_check import (
+                format_stopped_task_summary,
+                format_unpriced_calls_note,
+            )
             from kazma_core.agent.task_ledger import get_ledger_store
 
-            _led = await asyncio.to_thread(get_ledger_store().active_for, _tid)
+            def _load_latest_task_ledger():
+                st = get_ledger_store()
+                cur = st.active_for(_tid)
+                if cur is not None:
+                    return cur
+                hist = st.history(_tid, limit=1)
+                return hist[0] if hist else None
+
+            _led = await asyncio.to_thread(_load_latest_task_ledger)
+            _user_txt = ""
+            for _m in reversed(messages):
+                if isinstance(_m, dict) and _m.get("role") == "user":
+                    _user_txt = str(_m.get("content") or "")
+                    break
             if _led is not None and _led.task_id and _led.task_state == "stopped":
-                _summary = format_stopped_task_summary(_led)
+                # Spec section 4.2: a stopped task's reply IS the honest summary,
+                # never the model's completion claim.
+                _summary = format_stopped_task_summary(_led, user_text=_user_txt)
                 if messages and messages[-1].get("role") == "assistant":
-                    _prev = str(messages[-1].get("content") or "").strip()
-                    if _summary not in _prev:
-                        messages[-1] = {**messages[-1], "content": f"{_prev}\n\n{_summary}" if _prev else _summary}
+                    messages[-1] = {**messages[-1], "content": _summary}
                 else:
                     messages.append({"role": "assistant", "content": _summary})
+            elif _led is not None and _led.task_id and _led.task_state == "done":
+                # Spec section 5: on done, still say when unpriced calls were made.
+                _unpriced_note = format_unpriced_calls_note(_led, user_text=_user_txt)
+                if _unpriced_note:
+                    if messages and messages[-1].get("role") == "assistant":
+                        _prev = str(messages[-1].get("content") or "").strip()
+                        if _unpriced_note not in _prev:
+                            messages[-1] = {
+                                **messages[-1],
+                                "content": f"{_prev}\n\n{_unpriced_note}" if _prev else _unpriced_note,
+                            }
+                    else:
+                        messages.append({"role": "assistant", "content": _unpriced_note})
 
     # Un-glue ```plan fences on the terminal assistant message so Telegram /
     # SSE / WS / session reload never hide the answer inside an unclosed

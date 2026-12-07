@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "apply_read_only_answer",
     "format_stopped_task_summary",
+    "format_unpriced_calls_note",
     "task_check_node",
 ]
 
@@ -183,17 +184,37 @@ def _verify_pending_claims(
                     f"Step {step.id} refused: at most {_MAX_SYNTHESIS_STEPS} synthesis steps allowed per plan."
                 )
                 continue
-            has_artifact = bool(re.search(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", out_text))
-            if len(out_text) < _MIN_SYNTHESIS_CHARS and not has_artifact:
+            # Spec 4.3: an artifact reference only counts when a write/external
+            # tool call from THIS task actually created/wrote that artifact.
+            created_artifacts: set[str] = set()
+            for _tr in tool_results.values():
+                if not isinstance(_tr, dict) or not _is_successful_tool_result(_tr):
+                    continue
+                if ledger.task_created_at > 0:
+                    _ts = _tr.get("completed_at")
+                    if _ts is None or float(_ts) < float(ledger.task_created_at):
+                        continue
+                _tname = str(_tr.get("name") or "").lower()
+                if any(tok in _tname for tok in ("write", "create", "save", "patch", "export", "render", "document")):
+                    _blob = str(_tr.get("content") or "")
+                    for _m in re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", _blob):
+                        created_artifacts.add(_m.lower())
+                        created_artifacts.add(_m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower())
+            mentioned = re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", out_text)
+            has_created_artifact = any(
+                m.lower() in created_artifacts or m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in created_artifacts
+                for m in mentioned
+            )
+            if len(out_text) < _MIN_SYNTHESIS_CHARS and not has_created_artifact:
                 refusals.append(
-                    f"Step {step.id} refused: synthesis output must be at least {_MIN_SYNTHESIS_CHARS} chars or name a created artifact."
+                    f"Step {step.id} refused: synthesis output must be at least {_MIN_SYNTHESIS_CHARS} chars or name an artifact created by this task."
                 )
                 continue
             step.status = "done"
             step.evidence = {
                 "call_id": "",
                 "tool": "synthesis",
-                "summary": out_text[:MAX_EVIDENCE_SUMMARY_CHARS],
+                "summary": f"synthesis completed ({len(out_text)} chars)",
             }
             synthesis_done += 1
             any_accepted = True
@@ -231,13 +252,13 @@ def _verify_pending_claims(
                 )
                 continue
 
-        tool_name = str(tr.get("name") or "")
-        raw_content = " ".join(str(tr.get("content") or "").split())
+        tool_name = str(tr.get("name") or "tool")
+        # Spec 4.3: never store raw tool output as evidence summary.
         step.status = "done"
         step.evidence = {
             "call_id": cid,
             "tool": tool_name,
-            "summary": raw_content[:MAX_EVIDENCE_SUMMARY_CHARS],
+            "summary": f"{tool_name} succeeded (iter {int(tr_iter)})"[:MAX_EVIDENCE_SUMMARY_CHARS],
         }
         used_call_ids.add(cid)
         any_accepted = True
@@ -340,6 +361,16 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
     ledger.steer_inbox.append(text[:2000])
     ledger.touch()
     return "steer"
+
+
+def format_unpriced_calls_note(ledger: TaskLedger, *, user_text: str = "") -> str:
+    """Return the unpriced-calls sentence when ``spend['unpriced_calls'] > 0``, else ``""``."""
+    unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
+    if unpriced <= 0:
+        return ""
+    if _is_arabic_text(user_text or ledger.goal):
+        return f"ملاحظة: تضمّنت المهمة {unpriced} استدعاءً بدون سعر مسجّل."
+    return f"Note: {unpriced} model call(s) had no configured price ($0 recorded)."
 
 
 def format_stopped_task_summary(ledger: TaskLedger, *, user_text: str = "") -> str:

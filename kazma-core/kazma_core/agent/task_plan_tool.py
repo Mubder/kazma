@@ -46,6 +46,7 @@ def reset_current_task_iteration(token: Token[int]) -> None:
 
 _VALID_ACTIONS = frozenset({"create", "add", "split", "done", "block", "read_goal"})
 _PLAN_STEP_KINDS = ("read", "write", "external", "synthesis")
+_MAX_SYNTHESIS_STEPS = 2
 
 _STEP_ITEM_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -221,6 +222,10 @@ def _execute_task_plan_sync(
         specs = _parse_step_specs(steps, field_name="steps", min_items=1)
         if len(specs) > MAX_STEPS:
             raise RefusedBeforeEffect(f"Error: at most {MAX_STEPS} steps are allowed per task")
+        if sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+            raise RefusedBeforeEffect(
+                f"Error: at most {_MAX_SYNTHESIS_STEPS} synthesis steps are allowed per plan"
+            )
         now = time.time()
         led.task_id = uuid.uuid4().hex
         led.task_state = "running"
@@ -285,6 +290,11 @@ def _execute_task_plan_sync(
             raise RefusedBeforeEffect(
                 f"Error: adding {len(specs)} step(s) would exceed the {MAX_STEPS}-step limit"
             )
+        cur_synth = sum(1 for s in led.steps if s.kind == "synthesis")
+        if cur_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+            raise RefusedBeforeEffect(
+                f"Error: adding synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
+            )
         inserted: list[LedgerStep] = []
         for title, kind in specs:
             sid = _next_step_id(led.steps + inserted)
@@ -313,6 +323,11 @@ def _execute_task_plan_sync(
         if len(led.steps) - 1 + len(specs) > MAX_STEPS:
             raise RefusedBeforeEffect(
                 f"Error: splitting into {len(specs)} steps would exceed the {MAX_STEPS}-step limit"
+            )
+        rem_synth = sum(1 for i, s in enumerate(led.steps) if i != idx and s.kind == "synthesis")
+        if rem_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+            raise RefusedBeforeEffect(
+                f"Error: splitting into synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
             )
         replacements: list[LedgerStep] = []
         for sub_idx, (title, kind) in enumerate(specs):

@@ -58,6 +58,7 @@ class TurnOutcome:
     parked: bool = False
     interrupt: dict[str, Any] | None = None
     events_seen: int = 0
+    raw: Any = None
 
 
 def _apply_runtime_config(
@@ -117,19 +118,18 @@ async def invoke_graph(
     thread_id: str = "",
     enforce_budget: bool = False,
 ) -> Any:
-    """The single ``graph.ainvoke`` gate in product code."""
+    """Non-streaming entrypoint — delegates to :func:`drive_turn`."""
     tid = thread_id or str((config.get("configurable") or {}).get("thread_id") or "")
-    cfg = await asyncio.to_thread(
-        _apply_runtime_config, config, thread_id=tid, runtime_on=await asyncio.to_thread(task_runtime_enabled),
+    outcome = await drive_turn(
+        graph=graph,
+        thread_id=tid,
+        graph_input=prepared,
+        config=config,
+        surface=SurfaceProfile(name="invoke", streams=False),
+        enforce_budget=enforce_budget,
+        wrap_workspace=False,
     )
-    if tid:
-        record_heartbeat(tid, phase="driver")
-    async with turn_segment_budget(
-        graph, cfg, thread_id=tid, input_state=prepared, enforce=enforce_budget,
-    ) as segment:
-        if segment.refused:
-            return segment.state
-        return await graph.ainvoke(prepared, cfg)
+    return outcome.raw if outcome.raw is not None else outcome.state
 
 
 async def stream_graph(
@@ -141,21 +141,49 @@ async def stream_graph(
     enforce_budget: bool = False,
     **kwargs: Any,
 ) -> AsyncIterator[dict[str, Any]]:
-    """The single ``graph.astream_events`` gate in product code."""
-    kwargs.setdefault("version", "v2")
+    """Streaming entrypoint — delegates to :func:`drive_turn` via an event queue sink."""
     tid = thread_id or str(((config or {}).get("configurable") or {}).get("thread_id") or "")
-    cfg = await asyncio.to_thread(
-        _apply_runtime_config, config, thread_id=tid, runtime_on=await asyncio.to_thread(task_runtime_enabled),
-    )
-    if tid:
-        record_heartbeat(tid, phase="driver")
-    async with turn_segment_budget(
-        graph, cfg, thread_id=tid, input_state=prepared, enforce=enforce_budget,
-    ) as segment:
-        if segment.refused:
-            return
-        async for ev in graph.astream_events(prepared, config=cfg, **kwargs):
-            yield ev
+    q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    class _QueueSink:
+        async def on_event(self, event: dict[str, Any]) -> None:
+            await q.put(("ev", event))
+
+    async def _runner() -> None:
+        try:
+            await drive_turn(
+                graph=graph,
+                thread_id=tid,
+                graph_input=prepared,
+                config=dict(config or {}),
+                surface=SurfaceProfile(name="stream", streams=True),
+                sink=_QueueSink(),
+                enforce_budget=enforce_budget,
+                wrap_workspace=False,
+                stream_kwargs=kwargs,
+            )
+        except BaseException as exc:
+            await q.put(("err", exc))
+        finally:
+            await q.put(("end", None))
+
+    task = asyncio.create_task(_runner())
+    try:
+        while True:
+            kind, payload = await q.get()
+            if kind == "ev":
+                yield payload
+            elif kind == "err":
+                raise payload
+            else:
+                break
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 async def drive_turn(
@@ -169,8 +197,14 @@ async def drive_turn(
     origin: dict[str, Any] | None = None,
     preset: str | None = None,
     enforce_budget: bool = True,
+    wrap_workspace: bool = True,
+    stream_kwargs: dict[str, Any] | None = None,
 ) -> TurnOutcome:
-    """Run one turn through the supervisor graph for any mouth."""
+    """Run one turn through the supervisor graph for any mouth.
+
+    This is the ONLY function in product code that invokes ``graph.ainvoke`` or
+    ``graph.astream_events``.
+    """
     cfg = await asyncio.to_thread(
         _apply_runtime_config,
         config,
@@ -183,22 +217,33 @@ async def drive_turn(
 
     events_seen = 0
     raw: Any = {}
+    skw = dict(stream_kwargs or {})
+    skw.setdefault("version", "v2")
+
+    async def _run_prepared(prepared: Any) -> Any:
+        nonlocal events_seen
+        local_raw: Any = {}
+        if surface.streams and sink is not None and hasattr(graph, "astream_events"):
+            async for ev in graph.astream_events(prepared, config=cfg, **skw):
+                events_seen += 1
+                await sink.on_event(ev)
+                if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
+                    out = (ev.get("data") or {}).get("output")
+                    if isinstance(out, dict):
+                        local_raw = out
+            return local_raw
+        return await graph.ainvoke(prepared, cfg)
+
     async with turn_segment_budget(
         graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
     ) as segment:
         if segment.refused:
-            return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0)
-        async with turn_workspace(graph, graph_input, cfg) as prepared:
-            if surface.streams and sink is not None and hasattr(graph, "astream_events"):
-                async for ev in graph.astream_events(prepared, config=cfg, version="v2"):
-                    events_seen += 1
-                    await sink.on_event(ev)
-                    if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
-                        out = (ev.get("data") or {}).get("output")
-                        if isinstance(out, dict):
-                            raw = out
-            else:
-                raw = await graph.ainvoke(prepared, cfg)
+            return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
+        if wrap_workspace:
+            async with turn_workspace(graph, graph_input, cfg) as prepared:
+                raw = await _run_prepared(prepared)
+        else:
+            raw = await _run_prepared(graph_input)
 
     intr = _extract_interrupt_from_result(raw)
     if intr is None and hasattr(graph, "aget_state"):
@@ -214,4 +259,5 @@ async def drive_turn(
         parked=intr is not None,
         interrupt=intr,
         events_seen=events_seen,
+        raw=raw,
     )
