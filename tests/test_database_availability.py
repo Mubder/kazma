@@ -518,6 +518,7 @@ DECLARED = {
         _NO_DATABASE + "the chat outbox is SQLite (chat_outbox.db) and the chat apps",
     "kazma-gateway/kazma_gateway/adapters/telegram_send.py::send_chunks_with_retry":
         _NO_DATABASE + "Telegram's send retries",
+    "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick": _ONE_REQUEST,
     "kazma-core/kazma_core/agent/tool_builtins/system.py::register_system_tools.check_swarm_task":
         _ONE_REQUEST,
     "kazma-core/kazma_core/documents/worker.py::DocumentWorker._heartbeat": _ONE_REQUEST,

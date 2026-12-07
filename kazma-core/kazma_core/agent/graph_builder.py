@@ -129,7 +129,7 @@ def build_supervisor_graph(
         try:
             from kazma_core.agent.supervisor_watchdog import record_heartbeat
 
-            record_heartbeat(str(state.get("thread_id", "")))
+            record_heartbeat(str(state.get("thread_id", "")), phase="supervisor")
         except Exception:
             pass
         # Clear prior turn's explain so we don't leak across concurrent tasks
@@ -170,7 +170,7 @@ def build_supervisor_graph(
         try:
             from kazma_core.agent.supervisor_watchdog import record_heartbeat
 
-            record_heartbeat(str(state.get("thread_id", "")))
+            record_heartbeat(str(state.get("thread_id", "")), phase="tool_worker")
         except Exception:
             pass
         allow_interrupt = (checkpointer is not None) and not (hitl_config and hitl_config.get("auto_deny"))

@@ -130,16 +130,32 @@ STAGNATION_REPEAT_THRESHOLD = 3
 #: was healthy (live 2026-11-14). The waited-on work keeps its own deadline
 #: (the task's time limit) and the turn its own (iterations, wall clock).
 STILL_RUNNING_PREFIX = "[still running]"
-#: The tools that wait and may answer :data:`STILL_RUNNING_PREFIX`. Only
-#: their answers count: another tool's text (a fetched page) that happens to
-#: begin the same way is not a wait.
-WAITING_TOOLS = frozenset({"check_swarm_task"})
+#: The tools that wait and may answer :data:`STILL_RUNNING_PREFIX` (or, for
+#: ``research_session_status``, a JSON session payload whose ``status`` is
+#: still active). Only their answers count: another tool's text (a fetched
+#: page) that happens to begin the same way is not a wait.
+WAITING_TOOLS = frozenset({"check_swarm_task", "research_session_status"})
+_ACTIVE_RESEARCH_STATUSES = frozenset({"pending", "running", "cancelling"})
 
 
 def _is_progress_wait(content: Any, tool_name: str = "") -> bool:
     """*content* is a waiting tool's "still running" answer."""
-    return (tool_name in WAITING_TOOLS and isinstance(content, str)
-            and content.startswith(STILL_RUNNING_PREFIX))
+    if tool_name not in WAITING_TOOLS or not isinstance(content, str):
+        return False
+    if content.startswith(STILL_RUNNING_PREFIX):
+        return True
+    if tool_name == "research_session_status" and content.lstrip().startswith("{"):
+        import json as _json
+
+        try:
+            payload = _json.loads(content)
+        except _json.JSONDecodeError:
+            return False
+        return (
+            isinstance(payload, dict)
+            and str(payload.get("status") or "").strip().lower() in _ACTIVE_RESEARCH_STATUSES
+        )
+    return False
 
 # Silent Windows SelectorEventLoop / Playwright deaths (AGENTS.md §23).
 # These used to return is_error=False in 0ms and never trip the breaker.

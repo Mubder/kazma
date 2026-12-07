@@ -319,6 +319,7 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
                 _synth_started = time.monotonic()
                 _resp = await invoke_llm_chat(
                     _llm, with_source_grounding(pruned_for_synth + [_wrap_msg]), tools=None,
+                    thread_id=str(state.get("thread_id") or ""),
                     **(await chat_reasoning_kwargs(_llm)),
                 )
                 await _ledger_synthesis_call(
