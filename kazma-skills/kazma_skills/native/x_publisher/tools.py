@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 
 from kazma_core.x_api.booking import delete_x_post, publish_x_post
 from kazma_core.x_api.config import get_x_config
@@ -500,7 +501,7 @@ async def x_schedule_repost(tweet_id: str, when: str) -> str:
         return _json(payload)
     except RefusedBeforeEffect:
         raise
-    except Exception as exc:
+    except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
         logger.exception("x_schedule_repost failed")
         return _json({"ok": False, "scheduled": False, "error": str(exc)})
 

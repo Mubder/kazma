@@ -1695,6 +1695,10 @@ DECLARED: dict[str, str] = {
     M + "safety/card_notes.py": "the approval cards' notes worded in both languages (NOTE_TEXT); "
                                 "the card's own language picks one, nothing is decided by "
                                 "Arabic text; tests/test_outside_text_fetch.py",
+    M + "x_api/irreversible_card.py": "the irreversible X card's words in both languages; "
+                                      "nothing is decided by Arabic text; tests/test_x_incident.py",
+    M + "x_api/readd_warning.py": "the re-add warning on a delete card, in both languages; "
+                                  "nothing is decided by Arabic text; tests/test_x_incident.py",
     M + "safety/github_follow.py": "follow refusals, receipts and the card's login lines are one "
                                    "sentence in both languages; nothing is decided by Arabic text; "
                                    "tests/test_github_follow.py",

@@ -15,6 +15,7 @@ off the event loop: the records are SQLite and the one read is the network.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -97,7 +98,7 @@ def _local_post(tweet_id: str) -> dict[str, Any] | None:
         from kazma_core.x_api.ledger import get_ledger
 
         row = get_ledger().post_row(tweet_id)
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError):
         logger.debug("[x-card] ledger read failed", exc_info=True)
         row = None
     if row and str(row.get("text") or "").strip():
@@ -107,7 +108,7 @@ def _local_post(tweet_id: str) -> dict[str, Any] | None:
         from kazma_core.x_api.publication_store import get_publication_store
 
         found = get_publication_store().post_by_tweet(tweet_id, tenant_id=x_tenant_id())
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError):
         logger.debug("[x-card] publication read failed", exc_info=True)
         return row
     if not found:
@@ -126,18 +127,25 @@ def _default_read(tweet_id: str) -> dict[str, Any] | None:
     """One read of the post. None when X is not configured or does not answer.
 
     Called from a worker thread (the approval card is built off the loop).
+    The read runs on the sync runner: ``asyncio.run`` is refused where a
+    loop may already be running.
     """
-    import asyncio
+    import httpx
+
+    from kazma_core.eventloop import run_coroutine_sync
+    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.config import get_x_config
 
     try:
-        from kazma_core.x_api.client import XClient
-        from kazma_core.x_api.config import get_x_config
-
         cfg = get_x_config()
         if not cfg.credentials.complete():
             return None
-        post = asyncio.run(XClient(cfg.credentials).lookup_post(tweet_id))
-    except Exception:
+        post = run_coroutine_sync(
+            XClient(cfg.credentials).lookup_post(tweet_id), name="x-card-read")
+    except (
+        XApiError, httpx.HTTPError, OSError, TimeoutError,
+        sqlite3.Error, RuntimeError, ValueError,
+    ):
         logger.debug("[x-card] post read failed", exc_info=True)
         return None
     if not isinstance(post, dict):
@@ -192,11 +200,7 @@ def describe_x_card(
     record = (local_post or _local_post)(tweet_id) if tweet_id else None
     if not record or not str(record.get("text") or "").strip():
         reader = read_post if read_post is not None else _default_read
-        try:
-            fetched = reader(tweet_id) if tweet_id else None
-        except Exception:
-            logger.debug("[x-card] injected read failed", exc_info=True)
-            fetched = None
+        fetched = reader(tweet_id) if tweet_id else None
         if fetched and str(fetched.get("text") or "").strip():
             record = fetched
     text = str((record or {}).get("text") or "")
@@ -231,7 +235,7 @@ def _scheduled(args: dict[str, Any], local_post: Callable[[str], dict[str, Any] 
             post = get_x_scheduled_store().get(post_id, tenant_id=x_tenant_id())
             if post is not None:
                 record = {"text": post.text, "created_at": post.fire_at}
-        except Exception:
+        except (sqlite3.Error, OSError, RuntimeError):
             logger.debug("[x-card] scheduled post read failed", exc_info=True)
     text = str((record or {}).get("text") or "")
     when = _when((record or {}).get("created_at"))

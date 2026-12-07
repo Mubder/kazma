@@ -429,6 +429,9 @@ TOOL_WORK_DOORS: dict[str, tuple[str, ...]] = {
         "kazma-core/kazma_core/x_api/scheduled_fire.py::_fire_post",
         "kazma-ui/kazma_ui/x_api.py::x_queue_action",
     ),
+    "x_schedule_repost": (
+        "kazma-core/kazma_core/x_api/booking.py::book_x_repost",
+    ),
     "x_cancel_scheduled_post": ("kazma-ui/kazma_ui/x_api.py::x_queue_action",),
     "start_deep_research": ("kazma-core/kazma_core/agent/intent/handlers/research.py::run_research_deep",),
     "knowledge_ingest_url": ("kazma-ui/kazma_ui/kb_api.py::create_kb_router.ingest",),

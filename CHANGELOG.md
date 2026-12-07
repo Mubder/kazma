@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## X incident declarations match the tools (2026-12-07)
+
+- `x_schedule_repost` is in the publish check, the work doors, the threat model (63 danger tools) and the tools catalog.
+- A card read and a chat-list read name the store and network errors they catch. The card's one read of X uses the sync runner. The daily job's fire state is private to the scheduler.
+
 ## Different X posts are not a repetition loop (2026-12-07)
 
 - **A post id is not a paging offset.** The repetition signature collapsed every run of four or more digits, so four deletes of four posts were one loop and the next call (the re-post) was refused. Runs of 15 digits or more stay. Paging offsets still collapse.

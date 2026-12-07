@@ -384,7 +384,7 @@ _STORED_INSTRUCTION_NOTE = (
 )
 
 
-def fire_turn_state(
+def _fire_turn_state(
     job_id: str,
     *,
     system: str,
@@ -1317,7 +1317,7 @@ class CronScheduler:
             from kazma_core.cron.capabilities import describe_capabilities
 
             config = {"configurable": {"thread_id": f"cron-{job.job_id}"}}
-            state = fire_turn_state(
+            state = _fire_turn_state(
                 job.job_id,
                 system=_STORED_INSTRUCTION_NOTE.format(
                     job_id=job.job_id, created=job.created_at,

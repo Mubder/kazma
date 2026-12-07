@@ -125,13 +125,15 @@ def context_report(
     # The same two values the web sidebar shows (version, commit). Read
     # this before saying a restart is needed: the process may already be
     # running the code on disk (2026-12-07).
+    import subprocess
+
     version, commit = "unknown", "unknown"
     try:
         from kazma_core.version import get_git_short_sha, get_public_version
 
         version = get_public_version() or "unknown"
         commit = get_git_short_sha() or "unknown"
-    except Exception:
+    except (ImportError, OSError, subprocess.SubprocessError, RuntimeError, ValueError):
         logger.debug("[context_cmd] version unavailable", exc_info=True)
     try:
         from kazma_ui.health import get_build_info
@@ -139,7 +141,7 @@ def context_report(
         shown = str(get_build_info().get("commit") or "")
         if shown and shown != "unknown":
             commit = shown
-    except Exception:
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
         logger.debug("[context_cmd] footer commit unavailable", exc_info=True)
     lines.append(f"Running build: {version} · commit {commit}")
     lines.append(

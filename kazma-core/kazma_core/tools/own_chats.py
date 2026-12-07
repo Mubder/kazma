@@ -9,6 +9,7 @@ not to remember, is not here. The messages come back fenced as data.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ def _visible(session: Any, space: str, manager: Any) -> bool:
     try:
         if not _remembered(session.session_id, space) or not _remembered(session.thread_id or "", space):
             return False
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError):
         logger.warning("[own-chats] the forget ledger could not be read; the chat is left out")
         return False
     return True

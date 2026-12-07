@@ -129,7 +129,7 @@ def test_the_skill_says_to_name_the_posts_and_ask():
 
 def test_an_earlier_draft_posts_from_the_daily_job(tmp_path, monkeypatch):
     from kazma_core.agent import artifacts
-    from kazma_core.cron.scheduler import fire_turn_state
+    from kazma_core.cron.scheduler import _fire_turn_state
     from kazma_core.safety.commitment.authorize import _resolve_proposal_backed_post
     from kazma_core.safety.commitment.proposals import bind_turn, current_turn, reset_turn
 
@@ -146,7 +146,7 @@ def test_an_earlier_draft_posts_from_the_daily_job(tmp_path, monkeypatch):
     finally:
         reset_turn(token)
     ref = payload["items"][0]["id"]
-    state = fire_turn_state(
+    state = _fire_turn_state(
         "19f157ea30bb", system="scheduled task", prompt="post the saved drafts",
         created_at="2026-12-07T15:00:29+00:00",
     )
