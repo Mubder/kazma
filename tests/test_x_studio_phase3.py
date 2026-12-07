@@ -40,11 +40,16 @@ def _client(fetch: _Pages) -> XClient:
     return client
 
 
-def _mention_page(ids: list[str], token: str = "") -> dict:
+def _mention_page(ids: list[str], token: str = "", *, result_count: int | None = None) -> dict:
+    meta: dict[str, object] = {}
+    if result_count is not None:
+        meta["result_count"] = result_count
+    if token:
+        meta["next_token"] = token
     return {
         "data": [{"id": tweet_id, "text": f"Harbor {tweet_id}", "author_id": "9"} for tweet_id in ids],
         "includes": {"users": [{"id": "9", "username": "owner"}]},
-        "meta": {"next_token": token} if token else {},
+        "meta": meta,
     }
 
 
@@ -52,7 +57,10 @@ def _mention_page(ids: list[str], token: str = "") -> dict:
 async def test_forty_mentions_are_not_trimmed_to_twenty_five():
     first = [str(1000 + i) for i in range(20)]
     second = [str(2000 + i) for i in range(20)]
-    fetch = _Pages({"": _mention_page(first, "page-2"), "page-2": _mention_page(second)})
+    fetch = _Pages({
+        "": _mention_page(first, "page-2", result_count=100),
+        "page-2": _mention_page(second, result_count=20),
+    })
     tweets, includes, pages = await _client(fetch).read_mention_pages("42")
     assert pages == 2
     assert len(tweets) == 40
@@ -75,15 +83,60 @@ async def test_a_page_size_x_refuses_is_read_once_at_the_smaller_size():
 @pytest.mark.asyncio
 async def test_mention_pages_stop_at_three():
     fetch = _Pages({
-        "": _mention_page(["1"], "a"),
-        "a": _mention_page(["2"], "b"),
-        "b": _mention_page(["3"], "c"),
-        "c": _mention_page(["4"]),
+        "": _mention_page(["1"], "a", result_count=100),
+        "a": _mention_page(["2"], "b", result_count=100),
+        "b": _mention_page(["3"], "c", result_count=100),
+        "c": _mention_page(["4"], result_count=100),
     })
     tweets, _includes, pages = await _client(fetch).read_mention_pages("42")
     assert pages == 3
     assert [tweet["id"] for tweet in tweets] == ["1", "2", "3"]
     assert len(fetch.paths) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_short_page_with_a_next_token_is_one_read():
+    """The live quiet poll: one old post, a token, then an empty page."""
+    fetch = _Pages({
+        "": _mention_page(["1"], "more", result_count=1),
+        "more": _mention_page([], result_count=0),
+    })
+    tweets, _includes, pages = await _client(fetch).read_mention_pages("42")
+    assert len(fetch.paths) == 1
+    assert pages == 1
+    assert [tweet["id"] for tweet in tweets] == ["1"]
+
+
+@pytest.mark.asyncio
+async def test_a_full_page_follows_the_next_token_once():
+    ids = [str(10 + i) for i in range(5)]
+    fetch = _Pages({
+        "": _mention_page(ids, "more", result_count=5),
+        "more": _mention_page(["99"], "again", result_count=1),
+    })
+    tweets, _includes, pages = await _client(fetch).read_mention_pages("42", max_results=5)
+    assert len(fetch.paths) == 2
+    assert pages == 2
+    assert [tweet["id"] for tweet in tweets] == ids + ["99"]
+    assert "pagination_token" not in _query(fetch.paths[0])
+    assert _query(fetch.paths[1])["pagination_token"] == "more"
+
+
+def test_planted_old_reader_follows_a_short_page():
+    """The old reader followed next_token whenever X sent one."""
+    pages = {
+        "": {"result_count": 1, "next_token": "more"},
+        "more": {"result_count": 0},
+    }
+    token = ""
+    reads = 0
+    while reads < 3:
+        meta = pages[token]
+        reads += 1
+        token = str(meta.get("next_token") or "")
+        if not token:
+            break
+    assert reads == 2
 
 
 @pytest.mark.asyncio
@@ -183,6 +236,111 @@ def test_five_refusals_still_back_off_for_an_hour(monkeypatch, caplog):
     slept = _run_loop(monkeypatch, XApiError("Forbidden", status=403), polls=5)
     assert 3600.0 in slept
     assert any("backing off" in record.getMessage() for record in caplog.records)
+
+
+def test_quiet_polls_grow_the_wait_then_a_mention_and_refresh_reset_it(monkeypatch):
+    """Fake clock: sleep is recorded, not waited. Three empty polls, then double."""
+    from kazma_core.x_api import health, mentions_fire, stance
+
+    mentions_fire._reset_quiet_interval()
+    monkeypatch.setattr(
+        stance, "get_reply_config",
+        lambda: type("Cfg", (), {"poll_interval_s": 600, "can_draft": lambda self: True})(),
+    )
+    recorded: list[float] = []
+
+    def record(*_args, **kwargs):
+        recorded.append(float(kwargs["interval"]))
+
+    monkeypatch.setattr(health, "record_cycle", record)
+    script = [[], [], [], [], [], [{"mention": "9"}], [], [], [], [], [], []]
+
+    async def poll(**_kwargs):
+        item = script.pop(0)
+        mentions_fire._note_quiet_poll(found_new=bool(item))
+        return item
+
+    monkeypatch.setattr(mentions_fire, "poll_once", poll)
+    slept: list[float] = []
+
+    async def fake_sleep(seconds):
+        slept.append(float(seconds))
+        if len(slept) == 11:
+            mentions_fire._reset_quiet_interval()
+        if len(slept) >= 12:
+            raise _Stop
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    with pytest.raises(_Stop):
+        asyncio.run(mentions_fire._loop(600.0))
+    expected = [600, 600, 1200, 2400, 3600, 600, 600, 600, 1200, 2400, 3600, 600]
+    assert slept == expected
+    assert recorded == expected
+    mentions_fire._reset_quiet_interval()
+
+
+def test_planted_control_no_backoff_keeps_the_configured_interval():
+    """Without the quiet rule, empty polls keep the configured wait."""
+    from kazma_core.x_api.mentions_fire import (
+        _note_quiet_poll,
+        _quiet_interval,
+        _reset_quiet_interval,
+    )
+
+    base = 600.0
+    wait = base
+    for _ in range(6):
+        wait = base
+    assert wait == base
+    _reset_quiet_interval()
+    for _ in range(6):
+        _note_quiet_poll(found_new=False)
+    assert _quiet_interval(base) == 3600.0
+    assert _quiet_interval(3600) == 3600
+    assert _quiet_interval(2000) == 3600
+    _reset_quiet_interval()
+    assert _quiet_interval(base) == base
+
+
+@pytest.mark.asyncio
+async def test_refresh_returns_the_quiet_wait_to_the_configured_interval(monkeypatch):
+    from kazma_core.x_api import mentions_fire
+
+    mentions_fire._reset_quiet_interval()
+    for _ in range(6):
+        mentions_fire._note_quiet_poll(found_new=False)
+    assert mentions_fire._quiet_interval(600) == 3600
+
+    class _Xcfg:
+        def can_post(self):
+            return False
+
+    monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: _Xcfg())
+    rows = await mentions_fire.poll_once(cfg=object(), ignore_cursor=True)
+    assert rows == []
+    assert mentions_fire._quiet_interval(600) == 600
+    mentions_fire._reset_quiet_interval()
+
+
+@pytest.mark.asyncio
+async def test_settings_save_returns_the_quiet_wait_to_the_configured_interval(monkeypatch):
+    from contextlib import nullcontext
+
+    from kazma_core.x_api import mentions_fire
+
+    mentions_fire._reset_quiet_interval()
+    for _ in range(6):
+        mentions_fire._note_quiet_poll(found_new=False)
+    assert mentions_fire._quiet_interval(600) == 3600
+    monkeypatch.setattr("kazma_core.x_api.ownership.x_work_scope", lambda _tenant: nullcontext)
+    monkeypatch.setattr(
+        "kazma_core.x_api.stance.get_reply_config",
+        lambda: type("Cfg", (), {"can_draft": lambda self: False})(),
+    )
+    monkeypatch.setattr("kazma_core.x_api.filtered_stream.filtered_stream_status", lambda: "off")
+    assert await mentions_fire.ensure_mentions_loop() is False
+    assert mentions_fire._quiet_interval(600) == 600
+    mentions_fire._reset_quiet_interval()
 
 
 def test_negative_control_the_old_counter_backs_off_on_a_rate_limit():

@@ -300,6 +300,7 @@ def test_health_words_exist_in_english_and_arabic():
         "x_studio.health_stream_connected",
         "x_studio.health_stream_not_entitled",
         "x_studio.health_poll_lag",
+        "x_studio.health_poll_interval",
         "x_studio.health_context_complete",
         "x_studio.health_kb_hit_rate",
         "x_studio.health_verification_unknown",
@@ -315,6 +316,7 @@ def test_health_words_exist_in_english_and_arabic():
     js = (_ROOT / "kazma-ui" / "kazma_ui" / "static" / "js" / "x_studio.js").read_text(encoding="utf-8")
     assert "streamWord(health.stream)" in html
     assert "x_studio.health_poll_lag" in html
+    assert "x_studio.health_poll_interval" in html
     assert "x_studio.health_context_complete" in html
     assert "x_studio.health_kb_hit_rate" in html
     assert "x_studio.health_verification_unknown" in html
@@ -322,4 +324,6 @@ def test_health_words_exist_in_english_and_arabic():
     assert "usageWord(" in js
     guide = (_ROOT / "docs" / "docs" / "guide" / "x-auto-reply.md").read_text(encoding="utf-8")
     assert "how late the last successful mention poll is" in guide
+    assert "current mention wait" in guide
     assert "تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات" in guide
+    assert "الانتظار الحالي لمراقبة الإشارات" in guide

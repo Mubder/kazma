@@ -14,7 +14,9 @@ existed; it is not a theoretical hazard.
 endpoint at all, and the paid tiers meter *tweets read* per month. Poll
 interval is operator config with a 60s floor, and ``since_id`` means a quiet
 account costs one near-empty response per poll rather than a re-read of the
-window.
+window. A page shorter than the size asked for is the end. After three polls
+with no new mention the wait doubles each time, up to one hour, and the
+health block shows that wait.
 
 **A summon is an @mention.** Allowlist (or ``anyone``), optional trigger,
 not our own tweet. A bare reply under Kazma's own post is ignored (X
@@ -60,6 +62,9 @@ _BACKOFF_S = 3600.0
 #: A 429 waits until reset, and not past one poll plus this cushion.
 _RATE_CUSHION_S = 30.0
 _pages_this_poll = 0
+#: Successful polls in a row that found no new mention. Three, then the
+#: wait doubles from the configured interval, and not past one hour.
+_quiet_empty = 0
 
 
 def get_mentions_task() -> asyncio.Task | None:
@@ -98,7 +103,11 @@ async def ensure_mentions_loop() -> bool:
     tenant ``default`` because connector credentials are tenant-scoped -- the
     owner's space, whole, once Spaces is enforced (``x_work_scope``): the
     poller answers mentions of the owner's X account.
+
+    A settings save comes through here, so the quiet wait returns to the
+    configured interval.
     """
+    _reset_quiet_interval()
     from kazma_core.x_api.filtered_stream import filtered_stream_status
     from kazma_core.x_api.ownership import x_work_scope
     from kazma_core.x_api.stance import get_reply_config
@@ -147,6 +156,7 @@ async def _loop(poll_interval: float | None) -> None:
                     wait = float(cfg.poll_interval_s)
                 if cfg.can_draft():
                     await poll_once(cfg=cfg)
+                    wait = _quiet_interval(wait)
             errors = 0
             await asyncio.to_thread(
                 record_cycle, "mentions", success=True, interval=wait, pages=_pages_this_poll,
@@ -176,6 +186,40 @@ _REFUSED_STATUSES = frozenset({401, 403})
 def _remember_pages(count: int) -> None:
     global _pages_this_poll
     _pages_this_poll = int(count or 0)
+
+
+def _reset_quiet_interval() -> None:
+    """The configured interval again: Refresh, a settings save, or a new mention."""
+    global _quiet_empty
+    _quiet_empty = 0
+
+
+def _note_quiet_poll(*, found_new: bool) -> None:
+    """Count a scheduled poll that reached X. A new mention clears the run."""
+    global _quiet_empty
+    _quiet_empty = 0 if found_new else _quiet_empty + 1
+
+
+def _quiet_interval(base: float) -> float:
+    """Wait after quiet polls. Under three empty polls, the configured interval.
+
+    From the third empty poll the wait doubles each time and stops at one
+    hour. It never goes under ``base`` (``connectors.x.reply.poll_interval_s``
+    on the normal path).
+    """
+    configured = float(base)
+    if _quiet_empty < 3:
+        return configured
+    wait = configured
+    for _ in range(_quiet_empty - 2):
+        if wait <= 0 or wait >= _BACKOFF_S:
+            break
+        wait *= 2
+    if wait > _BACKOFF_S:
+        wait = _BACKOFF_S
+    if wait < configured:
+        return configured
+    return wait
 
 
 async def _read_usage(client: Any) -> None:
@@ -442,8 +486,9 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     Separated from the loop so tests, ``/x poll``, and the Conversations
     Refresh button can drive a single cycle without a running task.
 
-    ``ignore_cursor`` (operator Refresh): do not pass ``since_id``. A
-    deleted mention as cursor makes X's mentions endpoint return
+    ``ignore_cursor`` (operator Refresh): do not pass ``since_id``, and
+    return the quiet wait to the configured interval. A deleted mention
+    as cursor makes X's mentions endpoint return
     ``result_count: 0`` forever, which is what made a brand-new @KazmaAI
     mention invisible after hard-refresh. Already-handled ids are still
     skipped via the store.
@@ -454,6 +499,8 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     from kazma_core.x_api.reply_store import get_reply_store
     from kazma_core.x_api.stance import get_reply_config
 
+    if ignore_cursor:
+        _reset_quiet_interval()
     cfg = cfg or await asyncio.to_thread(get_reply_config)
     xcfg = await asyncio.to_thread(get_x_config)
     if not xcfg.can_post():
@@ -524,6 +571,8 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     _remember_pages(pages)
     await _read_usage(client)
 
+    if not ignore_cursor:
+        _note_quiet_poll(found_new=bool(tweets))
     if not tweets:
         # The commonest state, and it was invisible. "Polled, nothing new" and
         # "never polled" are different problems with the same silence.
