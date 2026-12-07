@@ -95,7 +95,12 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
         from kazma_core.agent.task_ledger import get_ledger_store
 
         await pause_long_task_for_abort(thread_id)  # never raises
-        await asyncio.to_thread(get_ledger_store().scrub_thread, thread_id, reason="aborted")
+        await asyncio.to_thread(
+            get_ledger_store().scrub_thread,
+            thread_id,
+            reason="aborted",
+            runtime_only=True,
+        )
         try:
             from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 

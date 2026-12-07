@@ -196,6 +196,12 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
     tl.reset_ledger_store(tmp_path / "task_ledgers.db")
     tok = _current_thread_id.set("t-plan-1")
     try:
+        # With the switch off, task_plan refuses before any effect.
+        with pytest.raises(RefusedBeforeEffect):
+            await _execute_task_plan(action="create", steps=[{"title": "Blocked", "kind": "read"}])
+
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", True)
+
         # Seed a long goal so read_goal can page it.
         led = tl.get_ledger_store().get_or_create("t-plan-1")
         led.goal = "A" * 6000 + "B" * 500

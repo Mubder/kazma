@@ -596,8 +596,10 @@ def register_external_tools(registry: Any) -> None:
             category="memory",
         )
         from kazma_core.agent.task_plan_tool import register_task_plan_tool
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
-        register_task_plan_tool(registry)
+        if task_runtime_enabled():
+            register_task_plan_tool(registry)
     except Exception as e:
         logger.error("Failed to register task_ledger_update: %s", e, exc_info=True)
     # Load and register Top 10 Native Skills

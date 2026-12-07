@@ -21,7 +21,7 @@ from kazma_core.agent.task_ledger import (
     TaskLedger,
     get_ledger_store,
 )
-from kazma_core.agent.task_runtime_config import get_task_budget
+from kazma_core.agent.task_runtime_config import get_task_budget, task_runtime_enabled
 from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 from kazma_core.spaces.threads import ThreadInAnotherSpace
 
@@ -161,6 +161,9 @@ def _execute_task_plan_sync(
     offset: int = 0,
     preset: str = "standard",
 ) -> str:
+    if not task_runtime_enabled():
+        raise RefusedBeforeEffect("Error: task_plan is disabled (agent.task_runtime.enabled is off)")
+
     act = str(action or "").strip().lower()
     if act not in _VALID_ACTIONS:
         raise RefusedBeforeEffect(

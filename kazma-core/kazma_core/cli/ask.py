@@ -621,6 +621,9 @@ async def _invoke_supervisor(
 
             checkpointer = MemorySaver(serde=kazma_checkpoint_serde())
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    _task_rt_on = await asyncio.to_thread(task_runtime_enabled)
     graph = build_supervisor_graph(
         llm=agent.llm,
         system_prompt=agent.system_prompt,
@@ -632,6 +635,7 @@ async def _invoke_supervisor(
         hitl_config=hitl,
         checkpointer=checkpointer,
         snapshot_recorder=getattr(agent, "_snapshot_recorder", None),
+        task_runtime_on=_task_rt_on,
     )
 
     state = await asyncio.to_thread(initial_supervisor_state, thread_id=thread_id)

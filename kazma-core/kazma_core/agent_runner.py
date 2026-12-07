@@ -947,6 +947,8 @@ class KazmaAgent:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Snapshot recorder unavailable: %s", exc)
 
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
         self._streaming_graph = build_supervisor_graph(
             llm=self.llm,
             system_prompt=self.system_prompt,
@@ -957,6 +959,7 @@ class KazmaAgent:
             tracer=self.tracer,
             hitl_config=streaming_hitl,
             snapshot_recorder=self._snapshot_recorder,
+            task_runtime_on=task_runtime_enabled(),
         )
         return self._streaming_graph
 
@@ -1023,6 +1026,8 @@ class KazmaAgent:
         if checkpointer is None and isinstance(hitl, dict):
             hitl = {**hitl, "auto_deny": True}
 
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
         return build_supervisor_graph(
             llm=self.llm,
             system_prompt=self.system_prompt,
@@ -1034,6 +1039,7 @@ class KazmaAgent:
             hitl_config=hitl,
             checkpointer=checkpointer,
             snapshot_recorder=self._snapshot_recorder,
+            task_runtime_on=task_runtime_enabled(),
         )
 
     async def _ensure_graph(self) -> Any:
@@ -1132,6 +1138,9 @@ class KazmaAgent:
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Snapshot recorder unavailable: %s", exc)
 
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+            _task_rt_on = await asyncio.to_thread(task_runtime_enabled)
             self._graph = build_supervisor_graph(
                 llm=self.llm,
                 system_prompt=self.system_prompt,
@@ -1143,6 +1152,7 @@ class KazmaAgent:
                 checkpointer=self._checkpointer,
                 hitl_config=hitl_config,
                 snapshot_recorder=self._snapshot_recorder,
+                task_runtime_on=_task_rt_on,
             )
             logger.info("KazmaAgent run path bound to supervisor graph")
             return self._graph

@@ -233,8 +233,27 @@ class TaskLedger:
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
     def set_plan(self, steps: list[str | dict[str, Any]]) -> None:
-        """Update the plan while preserving status/evidence of kept steps
-        (matched by id, then by title) and never dropping an unfinished step."""
+        """Update the plan.
+
+        For legacy continuation ledgers (no ``task_id``), replaces the plan and
+        resets statuses (pre-stage-2 behavior). For active runtime tasks
+        (``task_id`` set), preserves status/evidence of kept steps (matched by
+        id, then by title) and never drops an unfinished step.
+        """
+        if not self.task_id:
+            new_steps: list[LedgerStep] = []
+            for raw in steps:
+                title = (
+                    str(raw.get("title") or raw.get("text") or "").strip()
+                    if isinstance(raw, dict)
+                    else str(raw).strip()
+                )
+                if title:
+                    new_steps.append(LedgerStep(text=title))
+            self.steps = new_steps
+            self.touch()
+            return
+
         by_id = {s.id: s for s in self.steps if s.id}
         by_title = {s.text.strip().lower(): s for s in self.steps if s.text.strip()}
         matched_objs: set[int] = set()
@@ -470,11 +489,22 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def scrub_thread(self, thread_id: str, *, reason: str = "forgotten") -> int:
-        """Scrub all content columns of *thread_id*'s ledger row (Forget / abort / delete)."""
+    def scrub_thread(
+        self,
+        thread_id: str,
+        *,
+        reason: str = "forgotten",
+        runtime_only: bool = False,
+    ) -> int:
+        """Scrub all content columns of *thread_id*'s ledger row (Forget / abort / delete).
+
+        When *runtime_only* is True, only rows created by the long-task runtime
+        (``task_id <> ''``) are touched, leaving legacy continuation ledgers intact.
+        """
         tid = str(thread_id or "").strip()
         if not tid:
             return 0
+        where = "WHERE thread_id = ? AND task_id <> ''" if runtime_only else "WHERE thread_id = ?"
         with self._lock:
             conn = self._connect()
             try:
@@ -487,7 +517,7 @@ class TaskLedgerStore:
                         "task_state = CASE WHEN task_id <> '' THEN 'stopped' ELSE task_state END, "
                         "stop_reason = CASE WHEN task_id <> '' THEN ? ELSE stop_reason END, "
                         "stop_gen = stop_gen + 1, updated_at = ? "
-                        "WHERE thread_id = ?",
+                        + where,
                         (reason, time.time(), tid),
                     )
                     return int(cur.rowcount or 0)

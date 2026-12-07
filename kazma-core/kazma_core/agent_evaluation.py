@@ -140,11 +140,15 @@ async def evaluate_case(case: dict[str, Any], client: Any, *, model: str, system
             call["is_error"] = False
             return {"content": json.dumps(value, ensure_ascii=False), "is_error": False}
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    _task_rt_on = await asyncio.to_thread(task_runtime_enabled)
     controls = _Controls()
     graph = build_supervisor_graph(
         llm=PinnedModel(), system_prompt=system_prompt, tool_definitions=case.get("tools", []),
         tool_executor=FixtureExecutor(), cost_breaker=controls, authority=controls, tracer=controls,
         hitl_config={"enabled": True, "auto_deny": True, "require_approval_for": list(CANONICAL_DANGER_TOOLS)},
+        task_runtime_on=_task_rt_on,
     )
     state = await asyncio.to_thread(  # settings reads (audit 2026-10-26 AUD-111)
         initial_supervisor_state, thread_id=f"live-eval-{case['id']}", max_iterations=5

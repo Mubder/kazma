@@ -1322,6 +1322,15 @@ async def supervisor_node(
                 if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
                     effective_tool_definitions = list(effective_tool_definitions) + [_td]
                     break
+    elif not _task_runtime_on and effective_tool_definitions:
+        effective_tool_definitions = [
+            _td
+            for _td in effective_tool_definitions
+            if not (
+                isinstance(_td, dict)
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan"
+            )
+        ]
     # The graph holds the list it was built with: a tool or skill switched
     # off since is left out of THIS call (FA-250). In a thread: a store's
     # first read of the switches is a settings read.

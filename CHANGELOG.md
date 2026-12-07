@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks, stage 2 fix round (2026-12-07)
+
+Review fixes on `gemini/long-runs` (Settings -> Agent -> Task budgets UI page remains deferred to stage 5):
+
+- **Switch-off parity (High 4)**: gated `task_plan` registration (`tool_builtins/external.py`), model tool offering (`graph_supervisor.py`), and execution (`task_plan_tool.py`) on `agent.task_runtime.enabled`; built `TASK_CHECK` node/edges only when enabled at graph build time (`graph_builder.py`); restored legacy replace-and-reset `set_plan` when `task_id` is empty (`task_ledger.py`); restricted `/abort` and chat-end `scrub_thread` calls to runtime rows (`runtime_only=True`). Verified by `tests/test_long_runs_stage2_switch_off_parity.py`.
+
 ## Long tasks, stage 2d: mid-task steering, forget/chat-end ledger scrub, and Stage 2 acceptance matrix (2026-12-07)
 
 Fourth part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
