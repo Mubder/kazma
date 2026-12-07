@@ -546,7 +546,8 @@ class SafetyMiddleware:
         from kazma_core.swarm import shared_approvals
         from kazma_core.swarm.approval_card import render_arguments, web_link
 
-        card = render_arguments(tool_args, tool=tool_name)
+        # The card may read Kazma's X records (and, once, X) to name a post.
+        card = await _aio.to_thread(render_arguments, tool_args, tool=tool_name)
         if not card.complete:
             logger.warning(
                 "[Safety] %s refused: its arguments cannot be shown on a chat card (%s)",

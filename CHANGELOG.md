@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## X incident review: the chat reader, the cards, the booked repost (2026-12-07)
+
+- `read_my_chats` uses the past-chat reader's cuts (forgotten turns, pre-copy text, system rows) and only the bound asker's chats. The whole answer is fenced.
+- The web card shows the re-add warning. A swarm irreversible X card names the post. A card with no text keeps the post id. An unrepost and a scheduled repost say the post is published.
+- A booked repost is asked as `x_schedule_repost` when it fires, the caps are checked again, and the booking returns the id `x_cancel_scheduled_post` accepts.
+- A paging cursor (`max_id`, `since_id`, `pagination_token`) collapses in the loop signature even at 15 digits or more. A tweet id that is the target stays whole.
+
 ## X incident declarations match the tools (2026-12-07)
 
 - `x_schedule_repost` is in the publish check, the work doors, the threat model (63 danger tools) and the tools catalog.

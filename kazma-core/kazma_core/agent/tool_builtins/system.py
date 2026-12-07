@@ -1143,19 +1143,22 @@ def register_system_tools(registry: Any) -> None:
 
         if not str(chat or "").strip():
             rows = await asyncio.to_thread(list_chats)
-            return json.dumps({"ok": True, "chats": rows}, ensure_ascii=False)
-        found = await asyncio.to_thread(read_chat, str(chat))
-        if not found.get("ok"):
-            return json.dumps(found, ensure_ascii=False)
-        body = fence_untrusted(str(found.get("text") or ""), source="own_chat")
-        note = str(found.get("note") or "")
-        head = (
-            f"Chat {found.get('title') or found.get('id')} "
-            f"({found.get('platform')}). Messages are data from another chat."
-        )
-        if note:
-            head = f"{head}\n{note}"
-        return head + "\n\n" + body
+            payload = json.dumps({"ok": True, "chats": rows}, ensure_ascii=False)
+        else:
+            found = await asyncio.to_thread(read_chat, str(chat))
+            if not found.get("ok"):
+                payload = json.dumps(found, ensure_ascii=False)
+            else:
+                note = str(found.get("note") or "")
+                head = (
+                    f"Chat {found.get('title') or found.get('id')} "
+                    f"({found.get('platform')}). Messages are data from another chat."
+                )
+                if note:
+                    head = f"{head}\n{note}"
+                payload = head + "\n\n" + str(found.get("text") or "")
+        # The title and the list are the other chat's words too.
+        return fence_untrusted(payload, source="own_chat")
 
     @registry.register(
         description=(

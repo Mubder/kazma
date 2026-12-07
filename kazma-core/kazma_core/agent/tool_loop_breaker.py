@@ -320,7 +320,25 @@ def collapse_paging_digits(blob: str) -> str:
     15 or more digits is an id (an X post id is 17–19 digits). Collapsing
     those made four deletes of four different posts one signature, and the
     next call — the re-post — was stopped as that loop (2026-12-07).
+
+    A cursor is a paging offset even when it is 15 digits or longer
+    (``max_id``, ``since_id``, ``pagination_token``). The id a delete, a
+    post or a repost names stays whole.
     """
+    def _hash_value(match: re.Match[str]) -> str:
+        return match.group(1) + "#"
+
+    blob = re.sub(
+        r'("(?:max_id|since_id|pagination_token)"\s*:\s*"?)\d{4,}',
+        _hash_value,
+        blob,
+    )
+    blob = re.sub(
+        r"((?<![A-Za-z0-9_])(?:max_id|since_id|pagination_token)=)\d{4,}",
+        _hash_value,
+        blob,
+    )
+
     def _keep_ids(match: re.Match[str]) -> str:
         return match.group(0) if len(match.group(0)) >= 15 else "#"
 

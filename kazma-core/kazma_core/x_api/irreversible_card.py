@@ -156,16 +156,28 @@ def _default_read(tweet_id: str) -> dict[str, Any] | None:
     return {"text": text, "created_at": post.get("created_at"), "source": "x"}
 
 
-def _lines(heading_en: str, heading_ar: str, text: str, when: str, *, kind_en: str, kind_ar: str) -> str:
-    shown = text.strip() or _MISSING_EN
-    shown_ar = text.strip() or _MISSING_AR
+def _lines(
+    heading_en: str, heading_ar: str, text: str, when: str, *,
+    kind_en: str, kind_ar: str, ident: str = "",
+) -> str:
+    if text.strip():
+        shown = text.strip()
+        shown_ar = text.strip()
+    elif ident:
+        # Several cards with no text are otherwise identical. The id stays
+        # on the sentence that says the text could not be read.
+        shown = _MISSING_EN[:-1] + f" ({ident})."
+        shown_ar = _MISSING_AR[:-1] + f" ({ident})."
+    else:
+        shown = _MISSING_EN
+        shown_ar = _MISSING_AR
     posted = when or "unknown"
     posted_ar = when or "غير معروف"
     return "\n".join([
         heading_en,
         heading_ar,
         f"Text: {shown}",
-        f"النص: {shown_ar if text.strip() else _MISSING_AR}",
+        f"النص: {shown_ar}",
         f"Language: {_language(text) if text.strip() else 'unknown'}",
         f"اللغة: {_language_ar(text) if text.strip() else 'غير معروفة'}",
         f"{kind_en}: {posted}",
@@ -207,15 +219,15 @@ def describe_x_card(
     when = _when((record or {}).get("created_at"))
     if act == "repost" or (name == "x_api_act" and str(args.get("operation") or "") == "unrepostPost"):
         if act == "repost":
-            heading_en = "Schedule a repost of this post. It fires unattended at its time."
-            heading_ar = "جدولة إعادة نشر هذا المنشور. تُنفَّذ في وقتها دون حضور."
+            heading_en = "Schedule a repost of this published post. It fires unattended at its time."
+            heading_ar = "جدولة إعادة نشر هذا المنشور المنشور. تُنفَّذ في وقتها دون حضور."
         else:
-            heading_en = "Undo a repost: this cannot be undone as if it never happened"
-            heading_ar = "التراجع عن إعادة النشر: لا يُعاد الأمر كأن شيئا لم يكن"
+            heading_en = "Undo a repost of a published post: this cannot be undone as if it never happened"
+            heading_ar = "التراجع عن إعادة نشر منشور منشور: لا يُعاد الأمر كأن شيئا لم يكن"
     else:
         heading_en = PUBLISHED_UNDO
         heading_ar = _PUBLISHED_UNDO_AR
-    return _lines(heading_en, heading_ar, text, when, kind_en="Posted", kind_ar="نُشر")
+    return _lines(heading_en, heading_ar, text, when, kind_en="Posted", kind_ar="نُشر", ident=tweet_id)
 
 
 def _scheduled(args: dict[str, Any], local_post: Callable[[str], dict[str, Any] | None] | None) -> str:
@@ -246,4 +258,5 @@ def _scheduled(args: dict[str, Any], local_post: Callable[[str], dict[str, Any] 
         when,
         kind_en="Would post",
         kind_ar="موعد النشر",
+        ident=str(post_id) if post_id else "",
     )

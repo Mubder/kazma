@@ -304,7 +304,7 @@ class _PublicationStore:
                 return None
             if row["account_id"] != account_id or row["credential_revision"] != credential_revision:
                 return None
-            if row["kind"] == "post" and max_day is not None and max_month is not None:
+            if row["kind"] in ("post", "repost") and max_day is not None and max_month is not None:
                 self._quota(conn, tenant_id=tenant_id, account_id=account_id, due_at=now,
                             max_day=max_day, max_month=max_month, exclude=ident)
                 self._reply_quota(conn, tenant_id=tenant_id, account_id=account_id, due_at=now,

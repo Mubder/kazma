@@ -3,7 +3,10 @@
 A Telegram turn could not see a web chat (2026-12-07). This lists the
 chats in the space the turn is bound to, and reads one by title or id.
 Another space's chat is not here. A chat the person deleted, or chose
-not to remember, is not here. The messages come back fenced as data.
+not to remember, is not here. The messages are the same cut the past-chat
+reader already applies: forgotten turns, words from before a copy, and
+system rows stay out. In a shared space only the bound asker's chats are
+here. The messages come back fenced as data.
 """
 
 from __future__ import annotations
@@ -34,7 +37,44 @@ def _remembered(key: str, space: str) -> bool:
     return chat_remembered(key, tenant_id=space)
 
 
+def _asker_blocked() -> bool:
+    """Spaces is on and this work named no account. Nothing is theirs."""
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    return bool(spaces_enforced() and not bound_asker())
+
+
+def _asker_keeps(session: Any) -> bool:
+    """The chat's user rows are the bound asker's.
+
+    No asker, and Spaces off: the install's one operator, as before.
+    A user row stamped with someone else is not this person's. Once Spaces
+    is enforced, a user row with no author is not theirs either.
+    """
+    from kazma_core.memory.chat_history import normalize_message
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    if _asker_blocked():
+        return False
+    asker = bound_asker()
+    if not asker:
+        return True
+    enforced = spaces_enforced()
+    for item in list(getattr(session, "messages", None) or []):
+        msg = normalize_message(item)
+        if msg.get("role") != "user":
+            continue
+        author = str(msg.get("author") or "")
+        if author and author != asker:
+            return False
+        if enforced and not author:
+            return False
+    return True
+
+
 def _visible(session: Any, space: str, manager: Any) -> bool:
+    if not _asker_keeps(session):
+        return False
     if str(getattr(session, "tenant_id", "") or "") not in ("", space):
         return False
     if manager.chat_deleted(session.session_id, session.thread_id or ""):
@@ -52,6 +92,8 @@ def list_chats(manager: Any | None = None) -> list[dict[str, str]]:
     """Title, platform and last message time, newest activity first."""
     from kazma_core.spaces.scope import require_space_id
 
+    if _asker_blocked():
+        return []
     manager = manager or _manager()
     space = require_space_id()
     out: list[dict[str, str]] = []
@@ -91,10 +133,54 @@ def _match(chats: list[Any], chat: str) -> Any | None:
     return None
 
 
+def _readable(session: Any, space: str) -> list[Any]:
+    """The messages ``transcript_recall`` would keep, as a list.
+
+    The same three cuts, in the same order: forgotten turns (unreadable
+    messages become none), words said before this space's copy, then
+    system rows. A ledger or copy-list that cannot be read leaves the
+    messages out.
+    """
+    import json
+
+    from kazma_core.memory.forget import forgotten_in_chat
+    from kazma_core.memory.transcript_recall import _said_here, _without_system, _without_turns
+    from kazma_core.spaces.threads import copied_threads
+
+    blob = json.dumps(list(getattr(session, "messages", None) or []), ensure_ascii=False)
+    try:
+        _whole, forgotten = forgotten_in_chat(
+            space, (str(session.session_id), str(session.thread_id or "")),
+        )
+    except (sqlite3.Error, OSError, RuntimeError):
+        logger.warning("[own-chats] the forget ledger could not be read; the chat's messages are left out")
+        return []
+    if forgotten:
+        blob = _without_turns(blob, forgotten)
+    try:
+        copied = copied_threads()
+    except (sqlite3.Error, OSError, RuntimeError):
+        logger.warning("[own-chats] copied chats could not be read; the chat's messages are left out")
+        return []
+    since = copied.get(str(session.thread_id or "") or str(session.session_id))
+    if since is not None:
+        blob = _said_here(blob, since)
+    blob = _without_system(blob)
+    if not blob:
+        return []
+    try:
+        items = json.loads(blob)
+    except (TypeError, ValueError):
+        return []
+    return items if isinstance(items, list) else []
+
+
 def read_chat(chat: str, manager: Any | None = None) -> dict[str, Any]:
     """One chat's messages, oldest first, newest last, bounded."""
     from kazma_core.spaces.scope import require_space_id
 
+    if _asker_blocked():
+        return {"ok": False, "error": f"No chat titled or id {chat!r} in this space."}
     manager = manager or _manager()
     space = require_space_id()
     visible = [
@@ -107,7 +193,7 @@ def read_chat(chat: str, manager: Any | None = None) -> dict[str, Any]:
         return {"ok": False, "error": f"More than one chat matches {chat!r}: {names}"}
     if found is None:
         return {"ok": False, "error": f"No chat titled or id {chat!r} in this space."}
-    messages = list(found.messages or [])
+    messages = _readable(found, space)
     cut_messages = len(messages) > MESSAGE_CAP
     chosen = messages[-MESSAGE_CAP:]
     rendered = [
