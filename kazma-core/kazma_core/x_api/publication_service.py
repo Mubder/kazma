@@ -950,7 +950,8 @@ async def fire_due_operations() -> None:
     for row in due:
         # A booked post is x_schedule_post's work: switched off for the
         # person who booked it (Spaces S2-01), it waits like X Studio off.
-        tool = "x_schedule_repost" if row["kind"] == "repost" else "x_schedule_post"
+        kind = row["kind"] if "kind" in row.keys() else ""
+        tool = "x_schedule_repost" if kind == "repost" else "x_schedule_post"
         scope = await _work_scope(row["tenant_id"], _booker_of(row), tool=tool)
         if scope is _WAIT:
             continue  # due again at the next pass
