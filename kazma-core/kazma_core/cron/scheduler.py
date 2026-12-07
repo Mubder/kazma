@@ -384,6 +384,35 @@ _STORED_INSTRUCTION_NOTE = (
 )
 
 
+def fire_turn_state(
+    job_id: str,
+    *,
+    system: str,
+    prompt: str,
+    outside: dict[str, Any] | None = None,
+    created_at: str = "",
+) -> dict[str, Any]:
+    """The graph state of one fire.
+
+    ``created_at`` is this fire, not the job's birth and not empty. A draft
+    saved in an earlier chat turn carries that turn's stamp. With no stamp
+    here, every stamped draft was refused as "written in this turn" — the
+    daily job listed saved drafts and could not post them (2026-12-07).
+    """
+    stamp = created_at or datetime.now(UTC).isoformat()
+    state: dict[str, Any] = {
+        "thread_id": f"cron-{job_id}",
+        "created_at": stamp,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    if outside is not None:
+        state["outside_text"] = outside
+    return state
+
+
 # ══════════════════════════════════════════════════════════════════════════
 # Cron Scheduler
 # ══════════════════════════════════════════════════════════════════════════
@@ -1288,21 +1317,14 @@ class CronScheduler:
             from kazma_core.cron.capabilities import describe_capabilities
 
             config = {"configurable": {"thread_id": f"cron-{job.job_id}"}}
-            state: dict[str, Any] = {
-                "messages": [
-                    {"role": "system", "content": _STORED_INSTRUCTION_NOTE.format(
-                        job_id=job.job_id, created=job.created_at,
-                        capabilities=describe_capabilities(job.kind, job.capabilities))},
-                    {"role": "user", "content": job.prompt},
-                ],
-            }
-            # Booked by a turn that had read outside text: the stored prompt
-            # is that model's words, so the fired turn starts having read
-            # outside text, with the hosts the real user named
-            # (safety.outside_text_fetch.delegation_state).
-            carried = _outside_text_state(job.outside_text)
-            if carried is not None:
-                state["outside_text"] = carried
+            state = fire_turn_state(
+                job.job_id,
+                system=_STORED_INSTRUCTION_NOTE.format(
+                    job_id=job.job_id, created=job.created_at,
+                    capabilities=describe_capabilities(job.kind, job.capabilities)),
+                prompt=job.prompt,
+                outside=_outside_text_state(job.outside_text),
+            )
             from kazma_core.agent.turn import run_agent_turn
 
             # The turn runs in this fire's own task: on Python 3.11

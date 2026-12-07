@@ -62,15 +62,22 @@ tools:
       cards surface immediately on every path — never advise the operator
       to batch or wait between posts. Never ask the operator to paste API
       secrets in chat. Do not use browser/computer_use to tweet — that
-      violates X ToU.
+      violates X ToU. Before saying a restart is needed for new code, call
+      context_info and read the running build: it is the version and commit
+      the web sidebar shows, and code already running does not need a restart.
     category: social
     prompt_chain:
       - "انشر تغريدة بعد موافقتي"
   x_delete_post:
     arabic_name: "حذف تغريدة"
     description: >
-      Delete a tweet the connector posted (DELETE /2/tweets/:id). HITL
-      always required. Args: tweet_id.
+      Delete a published tweet (DELETE /2/tweets/:id). HITL always required.
+      Before calling this or any other irreversible X action, name the exact
+      posts in the reply — a short excerpt of the text and the date — and
+      ask a plain yes or no. A general instruction ("remove everything",
+      "احذف كل شيء") is not that yes. When the person says "them", "these"
+      or "it" ("ها", "هذي", "هذا"), name which posts you take that to mean
+      before acting. Args: tweet_id.
     category: social
     prompt_chain:
       - "احذف التغريدة (يتطلب موافقة)"
@@ -94,6 +101,19 @@ tools:
     category: social
     prompt_chain:
       - "جدول تغريدة لتنشر لاحقًا بعد موافقتي"
+  x_schedule_repost:
+    arabic_name: "جدولة إعادة نشر"
+    description: >
+      Book a repost for a future time. HITL is ALWAYS required at booking,
+      once. Kazma stores a durable row and reposts at that time with nobody
+      watching: the same daily and monthly caps as a post, and an unknown
+      outcome is never retried. A repost through x_api_act asks every time;
+      do not use it for a repost that should fire unattended. Args: tweet_id,
+      when (once — '30m', '2h', or a date and time). Before calling, name
+      the post (a short excerpt and the date) and ask a plain yes or no.
+    category: social
+    prompt_chain:
+      - "جدول إعادة نشر هذه التغريدة بعد موافقتي"
   x_download_media:
     arabic_name: "تنزيل وسائط إكس"
     description: >

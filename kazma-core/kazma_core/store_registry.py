@@ -1031,6 +1031,7 @@ _OUTPUT_ONLY = "the result is the tool output; nothing is saved"
 
 TOOL_WRITES: dict[str, Write] = {
     # ── the agent's own state ──────────────────────────────────────────
+    "read_my_chats": Write(("none",), note="reads this person's chats in the current space; writes nothing"),
     "save_proposal": Write(("agent_artifacts.db",), ("list_proposals",)),
     "x_draft_posts": Write(("agent_artifacts.db",), ("list_proposals",)),
     "discard_proposal": Write(("agent_artifacts.db",), ("list_proposals",)),
@@ -1083,6 +1084,7 @@ TOOL_WRITES: dict[str, Write] = {
     "x_api_act": Write(("external:x",), ("x_api_read",)),
     "download_image": Write(("workspace",), ("file_list", "analyze_image")),
     "x_schedule_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),
+    "x_schedule_repost": Write(("x_publications.db",), ("x_list_scheduled",)),
     "x_cancel_scheduled_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),
     # ── documents ──────────────────────────────────────────────────────
     "document_import": Write(

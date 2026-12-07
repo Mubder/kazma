@@ -3732,6 +3732,7 @@
   var _PUBLIC_ACTION_LABELS = {
     x_post: [['hitl_public_x_post', 'Publish to X — public, can’t be undone'], ['hitl_public_x_post_btn', 'Post now']],
     x_schedule_post: [['hitl_public_x_schedule_post', 'Schedule a public post on X'], ['hitl_public_x_schedule_post_btn', 'Schedule post']],
+    x_schedule_repost: [['hitl_public_x_schedule_repost', 'Schedule a repost on X'], ['hitl_public_x_schedule_repost_btn', 'Schedule repost']],
     x_delete_post: [['hitl_public_x_delete_post', 'Delete a post from X — can’t be undone'], ['hitl_public_x_delete_post_btn', 'Delete post']],
     x_cancel_scheduled_post: [['hitl_public_x_cancel_scheduled_post', 'Cancel a scheduled X post'], ['hitl_public_x_cancel_scheduled_post_btn', 'Cancel scheduled post']],
     x_api_act: [['hitl_public_x_api_act', 'Act on X with your account — others may see it'], ['hitl_public_x_api_act_btn', 'Run on X']],

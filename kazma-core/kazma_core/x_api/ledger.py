@@ -163,6 +163,30 @@ class XPostLedger:
             finally:
                 conn.close()
 
+    def post_row(self, tweet_id: str) -> dict[str, Any] | None:
+        """The ledger row for one post: text, when it was posted, whether it
+        was deleted. None when this id was never recorded."""
+        tid = str(tweet_id or "").strip()
+        if not tid:
+            return None
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT text_preview, created_at, deleted_at FROM x_posts "
+                    "WHERE tweet_id = ? AND tenant_id = ? LIMIT 1",
+                    (tid, x_tenant_id()),
+                ).fetchone()
+            finally:
+                conn.close()
+        if row is None:
+            return None
+        return {
+            "text": str(row["text_preview"] or ""),
+            "created_at": row["created_at"],
+            "deleted_at": row["deleted_at"],
+        }
+
     def first_post_for(self, text: str) -> dict[str, Any] | None:
         """The first ledger row whose text matches *text*, deleted or not.
 

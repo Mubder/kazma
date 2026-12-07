@@ -122,5 +122,29 @@ def context_report(
         logger.debug("[context_cmd] workspace root unavailable", exc_info=True)
     lines.append(f"Workspace: {workspace}")
     lines.extend(model_lines)
+    # The same two values the web sidebar shows (version, commit). Read
+    # this before saying a restart is needed: the process may already be
+    # running the code on disk (2026-12-07).
+    version, commit = "unknown", "unknown"
+    try:
+        from kazma_core.version import get_git_short_sha, get_public_version
+
+        version = get_public_version() or "unknown"
+        commit = get_git_short_sha() or "unknown"
+    except Exception:
+        logger.debug("[context_cmd] version unavailable", exc_info=True)
+    try:
+        from kazma_ui.health import get_build_info
+
+        shown = str(get_build_info().get("commit") or "")
+        if shown and shown != "unknown":
+            commit = shown
+    except Exception:
+        logger.debug("[context_cmd] footer commit unavailable", exc_info=True)
+    lines.append(f"Running build: {version} · commit {commit}")
+    lines.append(
+        "This is the build this process is running, the same commit the "
+        "web sidebar shows. Read it before saying a restart is needed."
+    )
 
     return "\n".join(lines)

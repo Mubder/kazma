@@ -1494,6 +1494,14 @@ async def tool_worker_node(
                 _args = tc.get("arguments") or {}
                 item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
                 _lines = approval_text(str(tc.get("name") or ""), _args)
+                if not _lines:
+                    # An irreversible X call whose arguments are only an id.
+                    # The records are SQLite and the one read is the network:
+                    # off the loop (2026-12-07: the card showed the id alone).
+                    from kazma_core.x_api.irreversible_card import describe_x_card
+
+                    _lines = await asyncio.to_thread(
+                        describe_x_card, str(tc.get("name") or ""), _args)
                 if _lines:
                     item["login_lines"] = _lines
                 tools_payload.append(item)
@@ -1667,6 +1675,11 @@ async def tool_worker_node(
                     _forget_fps[str(_tc.get("id") or "")] = str((_forget_note or {}).get("fp") or "")
                     if _forget_note:
                         _card_notes.append({**_forget_note, "call": str(_tc.get("id") or "")})
+            from kazma_core.x_api.readd_warning import readd_delete_note
+
+            _readd = readd_delete_note(state.get("messages"), danger_tools)
+            if _readd:
+                _card_notes.append(_readd)
             approval_input = {
                 "type": "hitl_approval",
                 "kind": "security",  # self-describing (§4.3): every payload carries kind

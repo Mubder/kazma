@@ -168,7 +168,7 @@ class _PublicationStore:
         rows = conn.execute(
             "SELECT CASE WHEN state = 'published' THEN published_at "
             "WHEN state IN ('sending', 'outcome_unknown') THEN COALESCE(sent_at, due_at) ELSE due_at END AS at "
-            "FROM x_operations WHERE tenant_id = ? AND account_id = ? AND kind = 'post' AND id != ? "
+            "FROM x_operations WHERE tenant_id = ? AND account_id = ? AND kind IN ('post', 'repost') AND id != ? "
             "AND state IN ('awaiting_approval', 'scheduled', 'deferred', 'sending', 'outcome_unknown', 'published')",
             (tenant_id, account_id, exclude),
         ).fetchall()
@@ -192,7 +192,7 @@ class _PublicationStore:
 
         if not all((tenant_id, account_id, credential_revision, idempotency_key)) or len(idempotency_key) > 300:
             raise ValueError("Publication requires tenant, account, credentials and a bounded intent key.")
-        if kind not in ("post", "delete") or state not in ("scheduled", "awaiting_approval") or not math.isfinite(due_at):
+        if kind not in ("post", "delete", "repost") or state not in ("scheduled", "awaiting_approval") or not math.isfinite(due_at):
             raise ValueError("Invalid publication kind, state or due time.")
         digest, content_hash = payload_hash(text, reply_to_id, kind), text_hash(text)
         now = time.time()
@@ -208,6 +208,22 @@ class _PublicationStore:
                 # failed or booked at another time is not a new booking --
                 # Scheduled audit SCH-E08).
                 return {**dict(existing), "_replayed": True}
+            if kind == "repost":
+                target = str(reply_to_id or "").strip()
+                if not target.isdigit():
+                    raise ValueError("A scheduled repost needs the numeric id of the post.")
+                duplicate = conn.execute(
+                    "SELECT id, state FROM x_operations WHERE tenant_id = ? AND account_id = ? "
+                    "AND kind = 'repost' AND reply_to_id = ? AND deleted_at IS NULL "
+                    "AND (state IN ('scheduled', 'deferred', 'sending', 'outcome_unknown', 'awaiting_approval') "
+                    "OR (state = 'published' AND published_at >= ?)) LIMIT 1",
+                    (tenant_id, account_id, target, now - max(1, duplicate_days) * 86400),
+                ).fetchone()
+                if duplicate:
+                    raise PublicationPolicyError(
+                        f"Duplicate commitment {duplicate['id']} ({duplicate['state']}); verify it before any new send.")
+                self._quota(conn, tenant_id=tenant_id, account_id=account_id, due_at=due_at,
+                            max_day=max_day, max_month=max_month)
             if kind == "post":
                 duplicate = conn.execute(
                     "SELECT id, state FROM x_operations WHERE tenant_id = ? AND account_id = ? AND text_hash = ? "
@@ -257,6 +273,20 @@ class _PublicationStore:
             if any(meta.get("reply_conversation") == metadata["reply_conversation"] and abs(at - due_at) < cooldown for at, meta in prior):
                 raise PublicationPolicyError("Reply conversation cooldown includes a reserved or possibly sent reply.")
 
+    def post_by_tweet(self, tweet_id: str, *, tenant_id: str) -> dict[str, Any] | None:
+        """The published post row for this X id, or None."""
+        tid = str(tweet_id or "").strip()
+        if not tid:
+            return None
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT text, published_at, created_at, deleted_at FROM x_operations "
+                "WHERE tenant_id = ? AND kind = 'post' AND tweet_id = ? "
+                "ORDER BY published_at DESC LIMIT 1",
+                (tenant_id, tid),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def get(self, ident: str, *, tenant_id: str) -> dict[str, Any] | None:
         with self._connection() as conn:
             row = conn.execute("SELECT * FROM x_operations WHERE id = ? AND tenant_id = ?", (ident, tenant_id)).fetchone()
@@ -293,7 +323,7 @@ class _PublicationStore:
                                (ident, tenant_id, owner)).fetchone()
             if row is None:
                 return False
-            if row["kind"] == "post":
+            if row["kind"] in ("post", "repost"):
                 self._quota(conn, tenant_id=tenant_id, account_id=row["account_id"], due_at=time.time(),
                             max_day=max_day, max_month=max_month, exclude=ident)
                 self._reply_quota(conn, tenant_id=tenant_id, account_id=row["account_id"], due_at=time.time(),

@@ -215,6 +215,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # cancelling it is the matching outbound mutation. Both ALWAYS-HITL.
     "x_schedule_post": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, "send_outbound",
                         ("text",)),
+    "x_schedule_repost": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, "send_outbound",
+                          ("tweet_id",)),
     "x_cancel_scheduled_post": (EffectKind.OUTBOUND, SemanticTier.CRITICAL,
                                 "send_outbound", ("post_id",)),
     "x_list_scheduled": (EffectKind.READ, SemanticTier.NONE, None, ()),
@@ -269,6 +271,7 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     "dispatch_notification": (EffectKind.OUTBOUND, SemanticTier.HIGH, "send_outbound",
                               ("recipient_id",)),
     "context_info": (EffectKind.READ, SemanticTier.NONE, None, ()),
+    "read_my_chats": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "update_scratchpad": (EffectKind.NONE, SemanticTier.NONE, None, ()),
     # Durable draft persistence (context-integrity S1-3) — effect-free from
     # the commitment layer's view: it only WRITES an artifact row. Its whole

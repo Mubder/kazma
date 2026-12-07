@@ -154,6 +154,8 @@ TOOL_TIERS: dict[str, str] = {
     # back what the agent itself saved must never cost an approval (the
     # 2026-09-25 dump needed an approved python_exec to do it).
     "list_proposals": "read",
+    # This person's chats in the current space (2026-12-07).
+    "read_my_chats": "read",
     # Write — always allowed
     # (`send_message` moved to danger in the F-04 block below — it dispatches
     # to Telegram/Discord/Slack, which is an outbound side effect.)
@@ -205,6 +207,7 @@ TOOL_TIERS: dict[str, str] = {
     "x_post": "danger",
     "x_delete_post": "danger",
     "x_schedule_post": "danger",
+    "x_schedule_repost": "danger",
     "x_cancel_scheduled_post": "danger",
     "x_list_scheduled": "read",
     "x_status": "read",
@@ -442,6 +445,7 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
     "x_post",
     "x_delete_post",
     "x_schedule_post",
+    "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
 )
@@ -470,6 +474,7 @@ ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "x_post",
     "x_delete_post",
     "x_schedule_post",
+    "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
     "github_follow",

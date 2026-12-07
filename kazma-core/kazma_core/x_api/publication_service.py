@@ -206,7 +206,7 @@ def _project_pending() -> dict[str, Any]:
             if row["state"] == "published":
                 if row["kind"] == "delete":
                     get_ledger().mark_deleted(row["tweet_id"])
-                else:
+                elif row["kind"] == "post":
                     get_ledger().record(tweet_id=row["tweet_id"], text=row["text"], handle=metadata.get("handle", ""))
                 if metadata.get("summon_id"):
                     get_reply_store().mark_posted(metadata["summon_id"], tweet_id=row["tweet_id"], draft=row["text"])
@@ -448,6 +448,9 @@ async def _send(client: Any, row: dict[str, Any]) -> str:
     with operation_scope(row["id"]):
         if row["kind"] == "delete":
             await client.delete_tweet(row["reply_to_id"])
+            return row["reply_to_id"]
+        if row["kind"] == "repost":
+            await client.repost_post(row["account_id"], row["reply_to_id"])
             return row["reply_to_id"]
         media = _media_ids(row)
         if media:
@@ -764,6 +767,45 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     if not scheduled:
         payload["code"] = "booking_held"
         payload["error"] = f"The booking is {row['state']}: {row.get('reason') or 'review it in X Studio'}."
+    return scheduled, payload
+
+
+def schedule_repost(*, tweet_id: str, fire_at: float, idempotency_key: str = "",
+                    metadata: dict[str, Any] | None = None) -> tuple[bool, dict[str, Any]]:
+    """Book a repost for a future time. Approved once here; the fire sends it.
+
+    Same caps as a post. The same post is not booked twice inside the
+    duplicate window. An unknown send is not retried (the publication
+    store's rule for every kind).
+    """
+    import math
+
+    from kazma_core.x_api.schedule import x_schedule_enabled
+
+    tid = str(tweet_id or "").strip()
+    if not tid.isascii() or not tid.isdigit():
+        return False, {"error": "tweet_id must be a numeric X identifier."}
+    if not x_schedule_enabled():
+        return False, {"error": "X post scheduling is disabled (KAZMA_X_SCHEDULE / KAZMA_X_POST)."}
+    if not math.isfinite(fire_at) or fire_at <= time.time():
+        return False, {"error": "Choose a future, finite publication time."}
+    cfg = _config()
+    if not cfg.account_id:
+        return False, {"error": "Verify the connected account with Test in Settings → X before scheduling."}
+    meta = dict(metadata or {})
+    meta["repost_of"] = tid
+    label = f"Repost of {tid}"
+    try:
+        row = _reserve(cfg, text=label, reply_to_id=tid, due_at=fire_at,
+                       idempotency_key=idempotency_key or f"repost:{tid}:{int(fire_at)}",
+                       origin="schedule", kind="repost", metadata=meta)
+    except (PublicationPolicyError, PublicationConflictError) as exc:
+        return False, {"error": str(exc)}
+    scheduled = row["state"] == "scheduled"
+    payload = {"scheduled": scheduled, "operation_id": row["id"], "state": row["state"],
+               "tweet_id": tid, "fire_at": fire_at, "kind": "repost"}
+    if not scheduled:
+        payload["error"] = f"The booking is {row['state']}."
     return scheduled, payload
 
 

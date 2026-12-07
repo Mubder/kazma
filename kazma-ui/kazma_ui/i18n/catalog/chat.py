@@ -1339,6 +1339,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
         "en": "This repository sets programs git runs for this command: {items}",
     },
+    "chat.hitl_note_readd_deletes": {
+        "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
+        "en": "You asked to re-add or schedule posts; this deletes published ones.",
+    },
     "chat.hitl_note_forget_mentions_forms": {
         "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
         "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
@@ -1546,6 +1550,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.hitl_public_x_schedule_post_btn": {
         "ar": "جدولة المنشور",
         "en": "Schedule post",
+    },
+    "chat.hitl_public_x_schedule_repost": {
+        "ar": "جدولة إعادة نشر على X",
+        "en": "Schedule a repost on X",
+    },
+    "chat.hitl_public_x_schedule_repost_btn": {
+        "ar": "جدولة إعادة النشر",
+        "en": "Schedule repost",
     },
     "chat.hitl_public_x_delete_post": {
         "ar": "حذف منشور من X — لا يمكن التراجع عنه",

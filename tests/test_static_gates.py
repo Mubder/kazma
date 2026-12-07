@@ -2754,6 +2754,8 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         "spawn_agents": False,
         "repository_metrics": False,
         "context_info": False,
+        # Another chat's messages are the person's words, fenced in the tool.
+        "read_my_chats": True,
         "computer_use": False,
     },
     # The run registry (kazma_core.runs): a run's title and failure reason are

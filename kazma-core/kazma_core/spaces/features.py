@@ -147,7 +147,7 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
         tools=frozenset({
             "x_account", "x_api_act", "x_api_operations", "x_api_read", "x_cancel_scheduled_post",
             "x_delete_post", "x_download_media", "x_draft_posts", "x_list_scheduled", "x_post",
-            "x_schedule_post", "x_status", "x_upload_media",
+            "x_schedule_post", "x_schedule_repost", "x_status", "x_upload_media",
             # Drafts to publish (save, list, put aside): X posts.
             "save_proposal", "list_proposals", "discard_proposal",
         }),
@@ -564,7 +564,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/api/replay", "/api/sessions", "/api/commitment", "/api/runs", "/api/a2a$",
                 "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
-            "current_datetime", "context_info", "export_session", "hijri_convert", "insert_diacritics",
+            "current_datetime", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
             "arabic_translate", "task_ledger_update", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
