@@ -158,7 +158,7 @@ OUTSIDE = frozenset({
 #: A space's own tools.
 SPACE = frozenset({
     "analyze_local_image", "cancel_research_session", "cancel_scheduled",
-    "check_swarm_task", "context_info", "convert_document", "create_event",
+    "check_swarm_task", "context_info", "read_my_chats", "convert_document", "create_event",
     "critique_synthesis_gaps", "current_datetime", "delete_event", "digest_research_file",
     "discard_proposal", "dispatch_swarm", "document_cancel", "document_convert",
     "document_import", "document_index", "document_read", "document_redact",
@@ -185,7 +185,7 @@ SPACE = frozenset({
     "update_event", "update_scratchpad",
     "x_account", "x_api_act", "x_api_operations", "x_api_read", "x_cancel_scheduled_post",
     "x_delete_post", "x_download_media", "x_draft_posts", "x_list_scheduled", "x_post",
-    "x_schedule_post", "x_status", "x_upload_media",
+    "x_schedule_post", "x_schedule_repost", "x_status", "x_upload_media",
 })
 
 #: group -> its tools.

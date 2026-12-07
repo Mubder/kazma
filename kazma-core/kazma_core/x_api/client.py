@@ -859,6 +859,29 @@ class XClient:
             result["tweets"] = [cls._canonical_post(post) for post in posts]
         return result
 
+    async def repost_post(self, user_id: str, tweet_id: str) -> str:
+        """``POST /2/users/:id/retweets``. Returns the source post id.
+
+        X answers ``retweeted: true`` and no new id. Anything else is an
+        unknown outcome: the caller does not send it again.
+        """
+        uid = str(user_id or "").strip()
+        tid = str(tweet_id or "").strip()
+        if not uid.isdigit() or not tid.isdigit():
+            raise XApiError("A repost needs the account id and the post id.", outcome="not_sent")
+        data = await self._request(
+            "POST", f"/2/users/{uid}/retweets",
+            json_body={"tweet_id": tid},
+            audit_action="repost", audit_tweet_id=tid,
+        )
+        result = data.get("data") or data
+        if not isinstance(result, dict) or result.get("retweeted") is not True:
+            raise XApiError(
+                "X did not confirm the repost. Outcome unknown; verify on X.",
+                outcome="unknown",
+            )
+        return tid
+
     async def delete_tweet(self, tweet_id: str) -> dict[str, Any]:
         tid = str(tweet_id).strip()
         data = await self._request(

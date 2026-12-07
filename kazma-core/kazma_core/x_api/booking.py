@@ -24,7 +24,7 @@ import re
 import time
 from typing import Any
 
-__all__ = ["book_x_post", "delete_x_post", "publish_x_post"]
+__all__ = ["book_x_post", "book_x_repost", "delete_x_post", "publish_x_post"]
 
 
 # The shared timing parser accepts one RECURRING form ("daily at 9am") and
@@ -138,6 +138,45 @@ def book_x_post(
                               **({"booker": booker} if booker else {}),
                               **({"media_ids": list(media_ids)} if media_ids else {}),
                               **({"quote_tweet_id": str(quote_tweet_id).strip()} if quote_tweet_id else {})})
+
+
+def book_x_repost(
+    *,
+    tweet_id: str,
+    when: str,
+    tenant_id: str | None = None,
+    thread_id: str = "",
+    delivery_target: str = "",
+) -> tuple[bool, dict[str, Any]]:
+    """Book a repost the way ``book_x_post`` books a post. ``(ok, payload)``."""
+    from kazma_core.spaces.features import tool_work_refusal, work_refusal
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
+    from kazma_core.x_api.ownership import x_tenant_id
+    from kazma_core.x_api.publication_service import schedule_repost
+    from kazma_core.x_api.schedule import x_schedule_enabled
+
+    if not x_schedule_enabled():
+        return False, {"error": "X post scheduling is disabled (KAZMA_X_SCHEDULE / KAZMA_X_POST)."}
+    if tenant_id is not None and tenant_id != x_tenant_id():
+        return False, {"error": "Scheduled publication tenant does not match authenticated context."}
+    booker = bound_asker() or ""
+    try:
+        refused = work_refusal("x_studio", booker) or tool_work_refusal("x_schedule_repost", booker)
+    except IdentityUnavailable:
+        return False, {"error": "Accounts cannot be read right now; nothing was booked.",
+                       "code": "identity_unavailable"}
+    if refused:
+        return False, {"error": refused, "code": "feature_off"}
+    try:
+        fire_at = _parse_when(when)
+    except ValueError as exc:
+        return False, {"error": str(exc)}
+    return schedule_repost(
+        tweet_id=tweet_id, fire_at=fire_at,
+        metadata={"thread_id": thread_id, "delivery_target": delivery_target,
+                  **({"booker": booker} if booker else {})},
+    )
 
 
 async def publish_x_post(

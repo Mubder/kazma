@@ -64,6 +64,7 @@ description: Complete catalog of built-in agent tools and native skill tools
 | `python_exec` | code | **danger** | Execute Python code in a sandboxed subprocess. Returns the exit code, stdout and stderr. timeout: default 30 s, at most 120 s. Memory: 512 MB. Output past 4,000 characters is cut and marked &#91;truncated&#93;. The install's own Python packages are importable (no user site-packages); no network in the cont… |
 | `repository_metrics` | diagnostics | safe/read | Get fresh verified metrics for the installed Kazma source repository. Use FIRST for Kazma metrics posts, LOC/files/package/test-function counts; never substitute cached METRICS.md. Reuses the official generator without writes, shell interpreters or live pytest execution. Returns the verified runtim… |
 | `context_info` | diagnostics | safe/read | Show context window usage (token count, percentage, summarization threshold) plus the active workspace root, model, and provider. Use details=true for a per-role token breakdown. |
+| `read_my_chats` | utility | safe/read | List this person's chats in the current space (title, platform, last message time), or read one chat by title or id. Newest messages last. At most 200 messages and 60000 characters; the answer says when it was cut. Never another person's chat, another space's chat, a deleted chat, or a chat they ch… |
 | `computer_use` | browser | **danger** | Use the computer (screenshot → click/type/key loop) to accomplish a goal in the browser. Prefer browser_navigate/click when you already know CSS selectors. HITL danger-tier. Optional url= to open first. max_steps default 8 (hard cap 15). Kill-switch: KAZMA_COMPUTER_USE=0. |
 | `knowledge_list_libraries` | knowledge | safe/read | List Knowledge Libraries (documentation corpora) available for knowledge_search. Shows id, name, chunk_count, seed_url. |
 | `knowledge_create_library` | knowledge | safe/read | Create a Knowledge Library (empty corpus) for documentation RAG. library_id should be a short slug (e.g. smoke_realwork_kb). seed_url, when given, must be an http(s) URL. Then call knowledge_ingest_url to add pages. Search with knowledge_search. |
@@ -130,6 +131,7 @@ These modules implement or support tools (some registered at startup, some via s
 - `file_write.py`
 - `image_download.py`
 - `image_gen.py`
+- `own_chats.py`
 - `personality_cmd.py`
 - `read_url.py`
 - `repository_metrics.py`
@@ -243,10 +245,11 @@ These modules implement or support tools (some registered at startup, some via s
 | `x_status` | x-publisher | social | safe/read | Read-only X connector status: configured?, handle, remaining Kazma caps, and the latest posts. Args: recent (how many posts to list, 1-50, default 5) and offset (how many of the newest to skip) — this is how to read Kazma's post history; its database is not queryable directly. posts_total is how ma… |
 | `x_account` | x-publisher | social | safe/read | The X account's own numbers through the official X API: followers, following, posts and lists, and how each changed since the last check (one read from the X read budget). Use this for ANY question about the account's followers, new followers or following -- never the browser or read_url: x.com ans… |
 | `x_post` | x-publisher | social | **danger** | Post one tweet via official POST /2/tweets (OAuth 1.0a). CONTRACT: persist drafts with save_proposal FIRST, then call this ONCE PER ITEM with proposal_id=&lt;that item's id&gt; — the commitment gate refuses without it and rewrites text from the stored proposal (the id wins). HITL is ALWAYS required — YOL… |
-| `x_delete_post` | x-publisher | social | **danger** | Delete a tweet the connector posted (DELETE /2/tweets/:id). HITL always required. Args: tweet_id. |
+| `x_delete_post` | x-publisher | social | **danger** | Delete a published tweet (DELETE /2/tweets/:id). HITL always required. Before calling this or any other irreversible X action, name the exact posts in the reply — a short excerpt of the text and the date — and ask a plain yes or no. A general instruction ("remove everything", "احذف كل شيء") is not… |
 | `x_schedule_post` | x-publisher | social | **danger** | Schedule a tweet to be posted automatically at a future time. CONTRACT: persist drafts with save_proposal FIRST, then call this ONCE PER ITEM with proposal_id=&lt;that item's id&gt; — the commitment gate refuses without it and rewrites text from the stored proposal. HITL is ALWAYS required at booking — t… |
+| `x_schedule_repost` | x-publisher | social | **danger** | Book a repost for a future time. HITL is ALWAYS required at booking, once. Kazma stores a durable row and reposts at that time with nobody watching: the same daily and monthly caps as a post, and an unknown outcome is never retried. A repost through x_api_act asks every time; do not use it for a re… |
 | `x_download_media` | x-publisher | social | safe/read | Download the video, GIF or photos attached to a public X post, through the official X API (one read from the X read budget) -- no browser, shell or yt-dlp needed. Args: post (the x.com / twitter.com link, or the post id). Saves each file in the workspace's downloads/x folder (a video at the highest… |
-| `x_upload_media` | x-publisher | social | safe/read | Upload a photo, GIF or video from the workspace to X through the official X API and answer its media_id; nothing is posted. Pass the id in media_ids to x_post or x_schedule_post (up to four). Args: file_path (jpg, png, webp, gif, mp4, mov, webm; srt or vtt subtitles), alt_text (set it for every pho… |
+| `x_upload_media` | x-publisher | social | safe/read | Upload a photo, GIF or video from the workspace to X through the official X API and answer its media_id; nothing is posted. Pass the id in media_ids to x_post or x_schedule_post (up to four). Args: file_path (jpg, png, webp, gif, mp4, mov, webm; srt or vtt subtitles), alt_text (required; an empty d… |
 | `x_api_operations` | x-publisher | social | safe/read | Find any operation of the X API -- every one of X's own spec: posts, users, follows, likes, reposts, bookmarks, lists, blocks, mutes, direct messages, X Chat, spaces, media, trends, news, communities, community notes, broadcasts, calls, streams, usage -- with what it takes and whether Kazma can cal… |
 | `x_api_read` | x-publisher | social | safe/read | Call any read of the X API through the official API (one read from the X read budget) and get X's own JSON, fenced as outside text: search posts, a user's posts, followers and following, likes, quotes, reposts, bookmarks, lists, direct messages, spaces, trends, news, usage, and more; a stream is re… |
 | `x_api_act` | x-publisher | social | **danger** | Do anything the X API can do with the account -- like, repost, follow, block, mute, bookmark, manage lists, send a direct message, hide a reply, community notes, X Chat, broadcasts -- through the official API. ALWAYS asks the operator first, one call at a time, on a card that names the operation; s… |
@@ -336,4 +339,5 @@ From `kazma_core/safety/hitl.py`: `CANONICAL_DANGER_TOOLS` plus every `danger` t
 - `x_delete_post`
 - `x_post`
 - `x_schedule_post`
+- `x_schedule_repost`
 

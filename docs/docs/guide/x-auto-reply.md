@@ -14,6 +14,15 @@ conversations with their original sources. Automatic replies are off by
 default. Start in draft mode. Publishing uses the official X API and the
 same connector credentials and local caps as [X publisher](./x-publisher.md).
 
+A daily job that posts or reposts at run time is refused when nobody can
+approve the card. Book the posts and the reposts ahead in X Studio's
+scheduler (or with `x_schedule_post` / `x_schedule_repost`). Each booking
+is approved once. Photos are uploaded then, with alt text, not at fire
+time. The fire does not ask again. This does not turn mention replies
+from draft to auto.
+
+المهمة اليومية التي تنشر أو تعيد النشر وقت تشغيلها تُرفض حين لا أحد يوافق على البطاقة. احجز المنشورات وإعادات النشر مسبقًا في مجدول استوديو إكس (أو بـ `x_schedule_post` و`x_schedule_repost`). كل حجز يُوافق عليه مرة. الصور تُرفع عند الحجز مع نص بديل، لا وقت النشر. النشر نفسه لا يطلب موافقة ثانية. هذا لا يحوّل ردود الإشارات من المسودة إلى التلقائي.
+
 ## How a summon is decided
 
 Kazma reads the conversation before it drafts. When recent search is

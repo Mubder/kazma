@@ -98,6 +98,12 @@ def render_arguments(tool_args: str | None, *, tool: str = "") -> CardArguments:
     from kazma_core.safety.github_follow import approval_text
 
     listed = approval_text(str(tool or ""), parsed)
+    if listed is None:
+        # An irreversible X call is an id until the card names the post
+        # (the main graph does this in the tool worker; a swarm card did not).
+        from kazma_core.x_api.irreversible_card import describe_x_card
+
+        listed = describe_x_card(str(tool or ""), parsed)
     if listed is not None:
         footer = f"arguments sha256: {digest}"
         text = listed + "\n" + footer

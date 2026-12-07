@@ -40,8 +40,11 @@ BROWSER_TOOLS = frozenset({
     "computer_use",
 })
 
-#: The tools that publish to X or delete from it, and the booking of a post.
-X_PUBLISH_TOOLS = frozenset({"x_post", "x_delete_post", "x_schedule_post"})
+#: The tools that publish to X or delete from it, and the booking of a post
+#: or a repost.
+X_PUBLISH_TOOLS = frozenset({
+    "x_post", "x_delete_post", "x_schedule_post", "x_schedule_repost",
+})
 
 __all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "OWN_MEMORY_ASKS", "PREFLIGHT_TOOLS",
            "X_PUBLISH_TOOLS", "call_refusal", "browser_refusal"]

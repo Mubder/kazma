@@ -166,6 +166,63 @@ def test_stale_outbox_ack_does_not_hide_new_transition(env):
     assert store.outbox(tenant_id="default")
 
 
+def test_a_booked_repost_returns_the_cancel_id(env):
+    service, store, _, scheduled, _ = env
+    ok, result = service.schedule_repost(tweet_id="1999000000000000001", fire_at=time.time() + 120)
+    assert ok and isinstance(result["id"], int)
+    assert scheduled.get(result["id"]).operation_id == result["operation_id"]
+    assert service.cancel_schedule(result["id"])
+    assert store.get(result["operation_id"], tenant_id="default")["state"] == "cancelled"
+
+
+async def test_a_due_repost_asks_its_switch_and_the_live_cap(env, monkeypatch):
+    service, store, _, _, state = env
+    state["cfg"] = replace(state["cfg"], max_posts_per_day=1000, max_posts_per_month=1000)
+    tools: list[str] = []
+    real = service._work_scope
+
+    async def watch(tenant, booker="", *, tool=""):
+        tools.append(tool)
+        return await real(tenant, booker, tool=tool)
+
+    class Client:
+        async def repost_post(self, user_id, tweet_id):
+            state.setdefault("reposts", []).append(tweet_id)
+            return tweet_id
+
+        async def create_tweet(self, text, *, reply_to_id="", **_extra):
+            state.setdefault("posts", []).append(text)
+            return {"id": "9001"}
+
+    monkeypatch.setattr(service, "_work_scope", watch)
+    monkeypatch.setattr(service, "_client", lambda cfg: Client())
+    ok, post = service.schedule(text="A booked post", fire_at=time.time() + 90)
+    ok_repost, repost = service.schedule_repost(
+        tweet_id="1999000000000000002", fire_at=time.time() + 90)
+    assert ok and ok_repost
+    with store._connection() as conn:
+        conn.execute("UPDATE x_operations SET due_at = ? WHERE id IN (?, ?)",
+                     (time.time() - 1, post["operation_id"], repost["operation_id"]))
+    await service.fire_due_operations()
+    assert "x_schedule_post" in tools
+    assert "x_schedule_repost" in tools
+    assert state["reposts"] == ["1999000000000000002"]
+    # Booked while the cap still allows it. Lowering the cap after that
+    # stops the fire.
+    ok_held, held = service.schedule_repost(
+        tweet_id="1999000000000000003", fire_at=time.time() + 90)
+    assert ok_held, held
+    state["cfg"] = replace(state["cfg"], max_posts_per_day=0, max_posts_per_month=0)
+    state["reposts"] = []
+    with store._connection() as conn:
+        conn.execute("UPDATE x_operations SET due_at = ? WHERE id = ?",
+                     (time.time() - 1, held["operation_id"]))
+    await service.fire_due_operations()
+    row = store.get(held["operation_id"], tenant_id="default")
+    assert row["state"] == "awaiting_approval"
+    assert "1999000000000000003" not in state["reposts"]
+
+
 async def test_unbound_legacy_booking_is_held_not_redirected(env):
     service, store, _, scheduled, state = env
     ident = scheduled.add(text="Old booking", fire_at=time.time() - 60)

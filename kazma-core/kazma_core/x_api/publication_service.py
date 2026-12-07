@@ -206,7 +206,7 @@ def _project_pending() -> dict[str, Any]:
             if row["state"] == "published":
                 if row["kind"] == "delete":
                     get_ledger().mark_deleted(row["tweet_id"])
-                else:
+                elif row["kind"] == "post":
                     get_ledger().record(tweet_id=row["tweet_id"], text=row["text"], handle=metadata.get("handle", ""))
                 if metadata.get("summon_id"):
                     get_reply_store().mark_posted(metadata["summon_id"], tweet_id=row["tweet_id"], draft=row["text"])
@@ -449,6 +449,9 @@ async def _send(client: Any, row: dict[str, Any]) -> str:
         if row["kind"] == "delete":
             await client.delete_tweet(row["reply_to_id"])
             return row["reply_to_id"]
+        if row["kind"] == "repost":
+            await client.repost_post(row["account_id"], row["reply_to_id"])
+            return row["reply_to_id"]
         media = _media_ids(row)
         if media:
             held = await asyncio.to_thread(_media_hold, {"media_ids": media})
@@ -550,8 +553,8 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
             await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason="Posting disabled or account changed before dispatch.")
             await asyncio.to_thread(_project_pending)
             return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-        if row["kind"] == "post":
-            if json.loads(row["metadata"]).get("summon_id"):
+        if row["kind"] in ("post", "repost"):
+            if row["kind"] == "post" and json.loads(row["metadata"]).get("summon_id"):
                 from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
                 from kazma_core.x_api.reply_store import get_reply_store
 
@@ -563,7 +566,14 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                     await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=hold)
                     await asyncio.to_thread(_project_pending)
                     return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-            live_policy = await asyncio.to_thread(evaluate_post, row["text"], cfg=live, reply_to_id=row["reply_to_id"], check_history=False)
+            policy_ok = True
+            reason = "Publication claim is no longer owned."
+            if row["kind"] == "post":
+                live_policy = await asyncio.to_thread(
+                    evaluate_post, row["text"], cfg=live, reply_to_id=row["reply_to_id"], check_history=False)
+                policy_ok = bool(live_policy.allow)
+                if not live_policy.allow:
+                    reason = live_policy.reason
             try:
                 caps_ok = await asyncio.to_thread(store.validate_claim_caps, ident, tenant_id=tenant, owner=owner,
                                                  max_day=live.max_posts_per_day, max_month=live.max_posts_per_month,
@@ -571,9 +581,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
             except PublicationPolicyError as exc:
                 caps_ok = False
                 reason = str(exc)
-            else:
-                reason = live_policy.reason if not live_policy.allow else "Publication claim is no longer owned."
-            if not live_policy.allow or not caps_ok:
+            if not policy_ok or not caps_ok:
                 await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
                 await asyncio.to_thread(_project_pending)
                 return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
@@ -767,6 +775,51 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     return scheduled, payload
 
 
+def schedule_repost(*, tweet_id: str, fire_at: float, idempotency_key: str = "",
+                    metadata: dict[str, Any] | None = None) -> tuple[bool, dict[str, Any]]:
+    """Book a repost for a future time. Approved once here; the fire sends it.
+
+    Same caps as a post. The same post is not booked twice inside the
+    duplicate window. An unknown send is not retried (the publication
+    store's rule for every kind).
+    """
+    import math
+
+    from kazma_core.x_api.schedule import x_schedule_enabled
+
+    tid = str(tweet_id or "").strip()
+    if not tid.isascii() or not tid.isdigit():
+        return False, {"error": "tweet_id must be a numeric X identifier."}
+    if not x_schedule_enabled():
+        return False, {"error": "X post scheduling is disabled (KAZMA_X_SCHEDULE / KAZMA_X_POST)."}
+    if not math.isfinite(fire_at) or fire_at <= time.time():
+        return False, {"error": "Choose a future, finite publication time."}
+    cfg = _config()
+    if not cfg.account_id:
+        return False, {"error": "Verify the connected account with Test in Settings → X before scheduling."}
+    meta = dict(metadata or {})
+    meta["repost_of"] = tid
+    label = f"Repost of {tid}"
+    try:
+        row = _reserve(cfg, text=label, reply_to_id=tid, due_at=fire_at,
+                       idempotency_key=idempotency_key or f"repost:{tid}:{int(fire_at)}",
+                       origin="schedule", kind="repost", metadata=meta)
+    except (PublicationPolicyError, PublicationConflictError) as exc:
+        return False, {"error": str(exc)}
+    from kazma_core.x_api.schedule import get_x_scheduled_store
+
+    repair = _project_pending()
+    legacy = get_x_scheduled_store().by_operation(row["id"], tenant_id=x_tenant_id())
+    scheduled = row["state"] == "scheduled"
+    payload = {"scheduled": scheduled, "id": legacy.id if legacy else None,
+               "operation_id": row["id"], "state": row["state"],
+               "tweet_id": tid, "fire_at": fire_at, "kind": "repost",
+               "repair_needed": bool(repair["failed"])}
+    if not scheduled:
+        payload["error"] = f"The booking is {row['state']}."
+    return scheduled, payload
+
+
 def cancel_schedule(post_id: int) -> bool:
     """Tenant-scoped cancellation, with the operation claim as the authority."""
     from kazma_core.x_api.schedule import get_x_scheduled_store
@@ -897,7 +950,9 @@ async def fire_due_operations() -> None:
     for row in due:
         # A booked post is x_schedule_post's work: switched off for the
         # person who booked it (Spaces S2-01), it waits like X Studio off.
-        scope = await _work_scope(row["tenant_id"], _booker_of(row), tool="x_schedule_post")
+        kind = row["kind"] if "kind" in row.keys() else ""
+        tool = "x_schedule_repost" if kind == "repost" else "x_schedule_post"
+        scope = await _work_scope(row["tenant_id"], _booker_of(row), tool=tool)
         if scope is _WAIT:
             continue  # due again at the next pass
         if not callable(scope):

@@ -908,7 +908,14 @@ def normalized_tool_signature(name: str, arguments: Any) -> str:
     # numbers in real work are small. Four digits separates them cleanly.
     # The residual gap is a paging loop with small offsets, which produces
     # distinct signatures and is left to the iteration-budget divert.
-    blob = _re.sub(r"\d{4,}", "#", blob)
+    #
+    # A platform id is longer than a paging offset (an X post id is 17-19
+    # digits). Those stay, or four deletes of four posts are one loop and
+    # the next call is refused (2026-12-07). The rule lives in
+    # tool_loop_breaker.collapse_paging_digits.
+    from kazma_core.agent.tool_loop_breaker import collapse_paging_digits
+
+    blob = collapse_paging_digits(blob)
     blob = _re.sub(r"\s+", " ", blob).strip()
     return f"{name}:{blob[:140]}"
 

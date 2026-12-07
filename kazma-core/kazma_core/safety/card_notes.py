@@ -53,6 +53,10 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
         "en": "This repository sets programs git runs for this command: {items}",
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
     },
+    "readd_deletes": {
+        "en": "You asked to re-add or schedule posts; this deletes published ones.",
+        "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
+    },
     "forget_mentions_forms": {
         "en": "Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. "
               "Every form of the words in memory (✓ forgotten, ○ kept):",

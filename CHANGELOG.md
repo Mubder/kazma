@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## X incident review: the chat reader, the cards, the booked repost (2026-12-07)
+
+- `read_my_chats` uses the past-chat reader's cuts (forgotten turns, pre-copy text, system rows) and only the bound asker's chats. The whole answer is fenced.
+- The web card shows the re-add warning. A swarm irreversible X card names the post. A card with no text keeps the post id. An unrepost and a scheduled repost say the post is published.
+- A booked repost is asked as `x_schedule_repost` when it fires, the caps are checked again, and the booking returns the id `x_cancel_scheduled_post` accepts.
+- A paging cursor (`max_id`, `since_id`, `pagination_token`) collapses in the loop signature even at 15 digits or more. A tweet id that is the target stays whole.
+
+## X incident declarations match the tools (2026-12-07)
+
+- `x_schedule_repost` is in the publish check, the work doors, the threat model (63 danger tools) and the tools catalog.
+- A card read and a chat-list read name the store and network errors they catch. The card's one read of X uses the sync runner. The daily job's fire state is private to the scheduler.
+
+## Different X posts are not a repetition loop (2026-12-07)
+
+- **A post id is not a paging offset.** The repetition signature collapsed every run of four or more digits, so four deletes of four posts were one loop and the next call (the re-post) was refused. Runs of 15 digits or more stay. Paging offsets still collapse.
+- **A delete card names the post.** Text from Kazma's records, or one read, plus the language, when it was posted, and that a published post cannot be undeleted. A missing text is said. A scheduled cancel and an unrepost are named the same way. English and Arabic.
+- **Name the posts, then ask.** The X publisher instructions say to name the excerpt and the date and ask yes or no before a delete. "Remove everything" is not that yes. "Them" is named first.
+- **Book ahead.** A photo is uploaded at booking, with alt text. A scheduled repost is booked and approved once, then fires unattended, under the same caps, and an unknown outcome is not retried. Mention auto mode is unchanged.
+- **A draft from an earlier turn can be posted.** The daily job's turn now has its own stamp, so listing a saved draft does not make it "written in this turn". A draft written in the running turn is still refused.
+- **A re-add warning.** When the recent messages ask to re-add, repost or schedule, and the call deletes a published post, the card adds one line in English and Arabic.
+- **A confirmed delete leaves the duplicate window.** The same text can be posted again. The caps still count the create.
+- **The running build.** `context_info` reports the version and commit the sidebar shows. Read it before saying a restart is needed.
+- **`read_my_chats`.** Lists and reads this person's chats in the current space. Not another space, not a deleted chat, not one they chose not to remember. The text is fenced.
+
 ## Long tasks, stage 1: a working turn is never taken for a dead one (2026-12-07)
 
 The first stage of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 
 from kazma_core.x_api.booking import delete_x_post, publish_x_post
 from kazma_core.x_api.config import get_x_config
@@ -339,7 +340,13 @@ async def x_post(text: str, reply_to_id: str = "", proposal_id: str = "",
 
 
 async def x_delete_post(tweet_id: str) -> str:
-    """Delete a tweet by id via official X API v2."""
+    """Delete one published post. Deleting it cannot be undone.
+
+    Before this call, the reply must name the post (a short excerpt and the
+    date) and ask a plain yes or no. "Remove everything" is not that yes.
+    When the person says "them", "these" or "it", name which posts that
+    means before acting.
+    """
     ok, payload = await delete_x_post(tweet_id=tweet_id)
     return _published_answer(ok, payload)
 
@@ -380,6 +387,8 @@ async def x_schedule_post(
     proposal_id: str = "",
     media_ids: list[str] | None = None,
     quote_tweet_id: str = "",
+    file_path: str = "",
+    alt_text: str = "",
 ) -> str:
     """Schedule a tweet to be posted automatically at a future time.
 
@@ -399,15 +408,36 @@ async def x_schedule_post(
             refused (book a recurring task instead).
         reply_to_id: Optional tweet id to reply to (thread).
         proposal_id: The saved proposal item id (from save_proposal).
-        media_ids: Up to four media ids from x_upload_media, posted with it.
+        media_ids: Up to four media ids already uploaded. A photo for a
+            scheduled post is uploaded now, at booking, not when it fires.
         quote_tweet_id: A post id to quote. Leave it empty for a reply.
+        file_path: A workspace photo, GIF or video to upload now and attach.
+            Requires alt_text. The upload happens in this call, after the
+            booking is approved, and the fire sends the stored media id.
+        alt_text: Required when file_path is set. Empty is refused before
+            any upload.
 
     Returns:
         JSON with the scheduled post id, text and the STORED fire time and
         state. ``ok`` is false unless the booking is scheduled; rebooking a
         draft already booked at another time is a conflict.
     """
-    media = _checked_media_ids(media_ids)
+    media = list(_checked_media_ids(media_ids) or [])
+    if str(file_path or "").strip():
+        if not str(alt_text or "").strip():
+            raise RefusedBeforeEffect(
+                "Alt text is required before an upload. The photo is uploaded "
+                "at booking, not when the post fires.")
+        import json as _json_mod
+
+        uploaded = _json_mod.loads(await x_upload_media(str(file_path), str(alt_text)))
+        media_id = str(uploaded.get("media_id") or "")
+        if not uploaded.get("ok") or not media_id.isdigit():
+            raise RefusedBeforeEffect(_json({
+                "ok": False, "scheduled": False,
+                "error": uploaded.get("error") or "The photo was not uploaded, so nothing was booked.",
+            }))
+        media.append(media_id)
     quote = _checked_quote_id(quote_tweet_id)
     try:
         from kazma_core.x_api.booking import book_x_post
@@ -437,6 +467,42 @@ async def x_schedule_post(
         raise
     except Exception as exc:
         logger.exception("x_schedule_post failed")
+        return _json({"ok": False, "scheduled": False, "error": str(exc)})
+
+
+async def x_schedule_repost(tweet_id: str, when: str) -> str:
+    """Book a repost for a future time. Approved once, on this call's card.
+
+    It then fires unattended, like a scheduled post: the same daily and
+    monthly caps, one durable row, and an unknown outcome is never retried.
+    A repost asked at run time (``x_api_act``) asks again every time. Use
+    this instead when the repost should go out with nobody watching.
+
+    Args:
+        tweet_id: The post to repost.
+        when: When to repost, once: '30m', '2h', or a date and time.
+    """
+    try:
+        from kazma_core.x_api.booking import book_x_repost
+
+        tenant_id, thread_id, delivery_target = await asyncio.to_thread(_booking_identity)
+        ok, payload = await asyncio.to_thread(
+            book_x_repost, tweet_id=tweet_id, when=when, tenant_id=tenant_id,
+            thread_id=thread_id, delivery_target=delivery_target)
+        payload = dict(payload)
+        payload["ok"] = bool(ok)
+        if ok:
+            payload["note"] = (
+                "Approved at booking. Kazma reposts it at the scheduled time "
+                "while the server runs. It is not asked again."
+            )
+        elif payload.get("code") != "booking_held":
+            raise RefusedBeforeEffect(_json(payload))
+        return _json(payload)
+    except RefusedBeforeEffect:
+        raise
+    except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+        logger.exception("x_schedule_repost failed")
         return _json({"ok": False, "scheduled": False, "error": str(exc)})
 
 
