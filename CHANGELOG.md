@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Operations health shows the poll and X's usage (2026-12-07)
+
+- **The health block names the poll.** It shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often verification was unknown. The filtered stream stays off.
+- **One alert path.** If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. The three-failure notice stays on the X notice outbox.
+- **X usage, when X allows it.** A successful poll reads tweet usage and the health block shows it beside the local reservation of 500 reads a day. A refusal is remembered and is not read again until the process starts over. Health itself does not call X.
+
 ## Draft mode holds the four behaviors (2026-12-07)
 
 - **The shadow table records the chips.** Support stays Support when the post attacks that target. Against stays Against when the post praises it. Two targets are one reply. No chip is Objective. Opposite sides of one target are held. An Informative miss does not call the drafter, and the row records that miss.

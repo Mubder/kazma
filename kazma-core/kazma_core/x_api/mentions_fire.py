@@ -178,6 +178,27 @@ def _remember_pages(count: int) -> None:
     _pages_this_poll = int(count or 0)
 
 
+async def _read_usage(client: Any) -> None:
+    """One usage read after mentions succeeded. The class, not the instance:
+    a mock invents attributes and would look like a usage call."""
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.health import remember_usage, usage_refused
+
+    if usage_refused():
+        return
+    method = getattr(type(client), "get_usage", None)
+    if method is None:
+        return
+    try:
+        body = await method(client)
+    except XApiError as exc:
+        if exc.status == 403:
+            remember_usage(None, entitled=False)
+        return
+    if isinstance(body, dict):
+        remember_usage(body, entitled=True)
+
+
 def _rate_limit_wait(exc: BaseException, *, poll_interval: float, now: float | None = None) -> float:
     """Sleep until X's reset, and not past one poll interval plus a cushion."""
     import math
@@ -208,6 +229,7 @@ async def _count_hard_failure(exc: BaseException, *, errors: int, wait: float) -
     errors += 1
     await asyncio.to_thread(
         record_cycle, "mentions", success=False, interval=wait, error=_describe_failure(exc),
+        http_status=getattr(exc, "status", None),
     )
     logger.error("[x-mentions] poll error (%d consecutive): %s", errors,
                  _describe_failure(exc), exc_info=True)
@@ -500,6 +522,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
             )
         raise
     _remember_pages(pages)
+    await _read_usage(client)
 
     if not tweets:
         # The commonest state, and it was invisible. "Polled, nothing new" and

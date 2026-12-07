@@ -789,6 +789,13 @@ class XClient:
                 return posts
         raise XApiError("More posts than one check reads in that window; check on X.", outcome="unknown")
 
+    async def get_usage(self) -> dict[str, Any]:
+        """``GET /2/usage/tweets`` (``getUsage``). App auth. One local read."""
+        fields = "project_usage,project_cap,daily_project_usage,daily_client_app_usage,cap_reset_day"
+        return await self._request(
+            "GET", f"/2/usage/tweets?usage.fields={fields}", auth="app", audit_action="getUsage",
+        )
+
     async def get_media(self, tweet_id: str) -> list[dict[str, Any]]:
         """``GET /2/tweets/:id`` with its media expanded -- each attached
         photo, video or GIF (``type``, ``url``, ``variants``, ``duration_ms``),

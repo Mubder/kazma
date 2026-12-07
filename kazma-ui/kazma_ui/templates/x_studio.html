@@ -158,13 +158,19 @@
           <p><strong x-text="t('x_studio.health_' + name)"></strong>: <span x-text="loop.running ? (loop.stale ? t('x_studio.health_stale') : t('x_studio.health_running')) : t('x_studio.health_stopped')"></span>
             · <span x-text="convWhen(loop.last_success_at)"></span> · <span x-text="loop.failures || 0"></span>
             <span x-show="name === 'mentions'" x-cloak> · {{ t('x_studio.health_pages') }} <span x-text="loop.pages_read || 0"></span>
-            · {{ t('x_studio.health_last_429') }} <span x-text="convWhen(loop.last_429_at)"></span></span></p>
+            · {{ t('x_studio.health_last_429') }} <span x-text="convWhen(loop.last_429_at)"></span>
+            · {{ t('x_studio.health_poll_lag') }} <span x-text="loop.poll_lag_s == null ? t('x_studio.health_absent') : loop.poll_lag_s"></span></span></p>
         </template>
         <p>{{ t('x_studio.health_repairs') }}: <span x-text="health.publication.pending_repairs"></span> · <span x-text="convWhen(health.publication.oldest_repair_at)"></span></p>
         <p>{{ t('x_studio.health_notifications') }}: <span x-text="health.publication.pending_notifications + health.replies.pending_notifications"></span></p>
         <p>{{ t('x_studio.health_unknown') }}: <span x-text="health.publication.states.outcome_unknown || 0"></span></p>
         <p>{{ t('x_studio.health_models') }}: <span x-text="health.replies.model_calls"></span> · <span x-text="health.replies.output_tokens"></span></p>
         <p>{{ t('x_studio.health_usage_missing') }}: <span x-text="health.replies.missing_usage"></span></p>
+        <p>{{ t('x_studio.health_context_complete') }}: <span x-text="health.replies.context_complete_share == null ? t('x_studio.health_absent') : health.replies.context_complete_share"></span></p>
+        <p>{{ t('x_studio.health_kb_hit_rate') }}: <span x-text="health.replies.kb_hit_rate == null ? t('x_studio.health_absent') : health.replies.kb_hit_rate"></span></p>
+        <p>{{ t('x_studio.health_verification_unknown') }}: <span x-text="health.replies.verification_unknown_rate == null ? t('x_studio.health_absent') : health.replies.verification_unknown_rate"></span></p>
+        <p>{{ t('x_studio.health_local_reads') }}: <span x-text="(health.usage || {}).local_reads"></span> / <span x-text="(health.usage || {}).local_max_daily_reads"></span></p>
+        <p>{{ t('x_studio.health_x_usage') }}: <span x-text="usageWord(health.usage)"></span></p>
         <p>{{ t('x_studio.health_capabilities') }}: <span x-text="(health.capabilities || {}).media || ''"></span></p>
         <p x-show="health.capabilities && health.capabilities.media !== 'allowed'" x-cloak>{{ t('x_studio.media_pending') }}</p>
         <p><strong>{{ t('x_studio.health_entitlements') }}</strong></p>
@@ -174,7 +180,7 @@
             <p>{{ t('x_studio.entitlement_mentions') }}: <span x-text="entitlementWord(health.entitlements.mentions)"></span></p>
             <p>{{ t('x_studio.entitlement_recent_search') }}: <span x-text="entitlementWord(health.entitlements.recent_search)"></span></p>
             <p>{{ t('x_studio.entitlement_stream_rules') }}: <span x-text="entitlementWord(health.entitlements.stream_rules)"></span></p>
-            <p>{{ t('x_studio.health_stream') }}: {{ t('x_studio.health_stream_off') }}</p>
+            <p>{{ t('x_studio.health_stream') }}: <span x-text="streamWord(health.stream)"></span></p>
           </div>
         </template>
         <p><strong>{{ t('x_studio.health_skips') }}</strong></p>

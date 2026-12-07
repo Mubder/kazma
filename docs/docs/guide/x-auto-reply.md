@@ -95,6 +95,10 @@ Conversations can filter Informative, a composed reply, and Context incomplete. 
 
 يمكن تصفية المحادثات على معلومات، أو رد مركّب، أو سياق غير مكتمل. الصف الموضوعي بلا موضوع ولم يُتخطَّ. قد يكون Harbor مع الموقف بينما Northwind ضد في الرد نفسه. إذا غاب الجواب من الملاحظات فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة. يبقى النشر التلقائي متوقفًا حتى يُعتمد تقرير الإصدار. النشر التلقائي للمعلومات يحتاج ذلك السطر في تقرير التقييم أيضًا. مع وضد لا ينتظران مجموعة مقالات.
 
+Operations health shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often a verification check was unknown. If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. When X allows it, Kazma reads tweet usage and shows it beside the local reservation of 500 reads a day.
+
+تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، وهل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، يرسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، يقرأ كاظمه استخدام المنشورات ويعرضه بجانب حجز 500 قراءة في اليوم.
+
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.
 The preview labels these scopes and shows the actual models and check results.

@@ -13,6 +13,12 @@ def env(tmp_path, monkeypatch):
     from kazma_core.x_api.reply_store import reset_reply_store
 
     monkeypatch.setattr(health, "_cycles", {})
+    for name, value in (
+        ("_stale_paged", False), ("_refused_count", 0), ("_refused_paged", False),
+        ("_usage_entitled", None), ("_usage_body", None),
+    ):
+        if hasattr(health, name):
+            setattr(health, name, value)
     reset_reply_store(tmp_path / "replies.db")
     return health
 

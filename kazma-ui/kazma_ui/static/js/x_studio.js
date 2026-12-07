@@ -145,6 +145,23 @@ function xStudioPage() {
       return this.t('x_studio.health_not_run');
     },
 
+    streamWord(status) {
+      if (status === 'connected') return this.t('x_studio.health_stream_connected');
+      if (status === 'not_entitled') return this.t('x_studio.health_stream_not_entitled');
+      return this.t('x_studio.health_stream_off');
+    },
+
+    usageWord(usage) {
+      if (!usage || usage.entitled == null) return this.t('x_studio.health_absent');
+      if (usage.entitled === false) return this.t('x_studio.health_usage_not_entitled');
+      const used = usage.project_usage;
+      const cap = usage.project_cap;
+      if (used == null && cap == null) return this.t('x_studio.health_allowed');
+      if (cap == null) return String(used);
+      if (used == null) return String(cap);
+      return String(used) + ' / ' + String(cap);
+    },
+
     async probeEntitlements() {
       if (this.healthBusy) return;
       this.healthBusy = true;

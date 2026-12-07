@@ -363,6 +363,13 @@ CATALOG: tuple[_Entry, ...] = (
     _ops("guard.gone", "critical", "Kazma is running without its guard", "يعمل كاظمه دون حارسه",
          condition="guard_gone", owner=False),
     _ops("resilience.firing_ledger", "warn", "The weekly report of what fired", "التقرير الأسبوعي لما عمل"),
+    # Mention polling (kazma_core.x_api.health): late heartbeat, or a second 401/403.
+    # A 429 is not either. The X notice outbox still carries the three-failure card.
+    _ops("x.mentions.stale", "warn", "Mention polling is late", "مراقبة الإشارات متأخرة",
+         page="/x", closed_by="x.mentions.recovered"),
+    _ops("x.mentions.refused", "error", "X refused mention polling", "رفض X مراقبة الإشارات",
+         page="/x", closed_by="x.mentions.recovered"),
+    _ops("x.mentions.recovered", "info", "Mention polling is current", "مراقبة الإشارات في موعدها", page="/x"),
     # -- the lifecycle messages (``lifecycle_notifier._EVENTS``) -----------------------------------
     _life("lifecycle.starting", "info", "Kazma is starting", "كاظمه يبدأ التشغيل"),
     _life("lifecycle.started", "success", "Kazma started", "بدأ تشغيل كاظمه"),

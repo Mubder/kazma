@@ -206,6 +206,12 @@ def env(tmp_path, monkeypatch):
     from kazma_core.x_api.reply_store import reset_reply_store
 
     monkeypatch.setattr(health, "_cycles", {})
+    for name, value in (
+        ("_stale_paged", False), ("_refused_count", 0), ("_refused_paged", False),
+        ("_usage_entitled", None), ("_usage_body", None),
+    ):
+        if hasattr(health, name):
+            setattr(health, name, value)
     reset_reply_store(tmp_path / "replies.db")
     return health
 
@@ -283,8 +289,9 @@ def test_health_words_exist_in_english_and_arabic():
         row = TRANSLATIONS[key]
         assert row["en"] and row["ar"] and row["en"] != row["ar"]
     template = Path("kazma-ui/kazma_ui/templates/x_studio.html").read_text(encoding="utf-8")
+    script = Path("kazma-ui/kazma_ui/static/js/x_studio.js").read_text(encoding="utf-8")
     for key in keys:
-        assert key in template
+        assert key in (script if key == "x_studio.health_stream_off" else template)
     guide = Path("docs/docs/guide/x-auto-reply.md").read_text(encoding="utf-8")
     assert "Mention polling reads up to three pages" in guide
     assert "البث المرشّح يبقى متوقفاً" in guide
