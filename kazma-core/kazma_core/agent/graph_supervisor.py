@@ -1034,7 +1034,9 @@ async def supervisor_node(
                         and len(last_user_content.strip()) >= 40
                     ):
                         _ledger = _led_store.get_or_create(_thread_id)
-                        _ledger.goal = last_user_content.strip()[:240]
+                        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS
+
+                        _ledger.goal = last_user_content.strip()[:MAX_GOAL_STORAGE_CHARS]
                         _led_store.save(_ledger)
                     _led_res = _resolve_ledger_continuation(
                         last_user_content, _ledger, is_continuation=_is_continue,
@@ -2259,8 +2261,10 @@ async def supervisor_node(
                 _led_store = _get_ledger_store()
                 _ledger = _led_store.active_for(_thread_id)
                 if _ledger is not None:
+                    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
                     _plan_txt, _ = _split_plan_fence(_led_content)
-                    if _plan_txt.strip():
+                    if _plan_txt.strip() and not (await asyncio.to_thread(task_runtime_enabled)):
                         _items = [
                             ln.strip().lstrip("-*0123456789.) ").strip()
                             for ln in _plan_txt.splitlines()

@@ -284,6 +284,7 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # unregistered mutator (2026-08-27 live: the model's add_finding was
     # rejected mid-turn).
     "task_ledger_update": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    "task_plan": (EffectKind.NONE, SemanticTier.NONE, None, ()),
     "mcp_test_server": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # knowledge library
     "knowledge_list_libraries": (EffectKind.READ, SemanticTier.NONE, None, ()),

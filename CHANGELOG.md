@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## Long tasks, stage 2a: task record upgrade, `task_plan` tool, and task budgets (2026-12-07)
+
+First part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **Master switch and per-preset budgets**: added `agent.task_runtime.enabled`
+  (default `false`) and the 12 `agent.task_budget.<preset>.*` settings
+  (`standard`, `long`, `unrestricted`; `mission` aliases `long`), declared in
+  settings restore, scope, and validation.
+- **Upgraded `task_ledgers.db`**: added runtime columns (`task_id`, `task_state`,
+  `waiting_on`, `stop_reason`, `budget`, `spend`, `counters`, `asker`, `origin`,
+  `child_runs`, `stop_gen`, `constraints`, `steer_inbox`, `task_created_at`)
+  via `add_missing_columns`, raised goal storage to 32,000 chars (6,000 shown),
+  upgraded `LedgerStep` with `id`, `kind`, `opened_at_iter`, `evidence`, and
+  `blocked_reason`, made `set_plan` preserve kept steps and never drop
+  unfinished steps, and moved `task_ledger_update` store I/O off the event loop.
+- **`task_plan` tool**: closed-schema tool (`create`, `add`, `split`, `done`
+  claim, `block`, `read_goal`) raising `RefusedBeforeEffect` on invalid edits,
+  registered across HITL tiers, side effects, store registry, Spaces, and EN/AR
+  catalog.
+
 ## Long tasks, stage 1: a working turn is never taken for a dead one (2026-12-07)
 
 The first stage of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,

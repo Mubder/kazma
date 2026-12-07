@@ -563,7 +563,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
             "current_datetime", "context_info", "export_session", "hijri_convert", "insert_diacritics",
-            "arabic_translate", "task_ledger_update", "update_scratchpad", "list_runs", "run_status",
+            "arabic_translate", "task_ledger_update", "task_plan", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
             "file_read", "file_search", "file_write", "execute_db_query", "inspect_db_schema",
@@ -579,6 +579,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         background=_loops(
             "kazma-core/kazma_core/llm_provider.py::LLMProvider._chat_stream_once",
             "kazma-core/kazma_core/safety/bus_bridge.py::request_approval_via_registry",
+            "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick",
             "kazma-gateway/kazma_gateway/agent_handler/graph.py::create_graph_handler._handler_body",
             "kazma-ui/kazma_ui/routes_direct/misc.py::_await_segment_tail",
             "kazma-ui/kazma_ui/sse_chat/__init__.py::create_sse_chat_router.steer_chat_turn",

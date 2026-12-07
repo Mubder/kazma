@@ -502,7 +502,7 @@ def register_external_tools(registry: Any) -> None:
     # extractor maintains plan/next_action automatically; THIS tool lets the
     # model maintain goal/findings/steps deliberately (2026-08-27 design).
     try:
-        from kazma_core.agent.task_ledger import get_ledger_store
+        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS, get_ledger_store
         from kazma_core.spaces.threads import ThreadInAnotherSpace
 
         async def task_ledger_update(
@@ -523,6 +523,8 @@ def register_external_tools(registry: Any) -> None:
             (0-based plan index) as steps complete, ``complete`` when the
             task is finished.
             """
+            import asyncio
+
             from kazma_core.shutdown import is_shutting_down
 
             if is_shutting_down():
@@ -536,43 +538,47 @@ def register_external_tools(registry: Any) -> None:
                 tid = ""
             if not tid:
                 return "Error: no active thread for the task ledger"
-            store = get_ledger_store()
-            try:
-                led = store.get_or_create(tid)
-            except ThreadInAnotherSpace:
-                from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 
-                raise RefusedBeforeEffect(
-                    "Error: this chat belongs to another space; its task ledger was not changed"
-                ) from None
-            changed: list[str] = []
-            if goal.strip():
-                led.goal = goal.strip()[:240]
-                changed.append("goal")
-            if next_action.strip():
-                led.declare_next(next_action)
-                changed.append("next_action")
-            if add_finding.strip():
-                led.add_finding(add_finding)
-                changed.append("finding")
-            if add_open_question.strip():
-                led.add_open_question(add_open_question)
-                changed.append("open_question")
-            if mark_step_done >= 0:
-                led.mark_step(mark_step_done, "done")
-                changed.append(f"step[{mark_step_done}]=done")
-            if complete:
-                led.complete()
-                changed.append("complete")
-            if not changed:
-                return "No changes requested — ledger unchanged."
-            store.save(led)
-            return (
-                "Task ledger updated: "
-                + ", ".join(changed)
-                + f". Current: goal={led.goal[:120]!r} next={led.next_action[:120]!r} "
-                f"steps={sum(1 for s in led.steps if s.status == 'done')}/{len(led.steps)} done."
-            )
+            def _apply_update() -> str:
+                store = get_ledger_store()
+                try:
+                    led = store.get_or_create(tid)
+                except ThreadInAnotherSpace:
+                    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+
+                    raise RefusedBeforeEffect(
+                        "Error: this chat belongs to another space; its task ledger was not changed"
+                    ) from None
+                changed: list[str] = []
+                if goal.strip():
+                    led.goal = goal.strip()[:MAX_GOAL_STORAGE_CHARS]
+                    changed.append("goal")
+                if next_action.strip():
+                    led.declare_next(next_action)
+                    changed.append("next_action")
+                if add_finding.strip():
+                    led.add_finding(add_finding)
+                    changed.append("finding")
+                if add_open_question.strip():
+                    led.add_open_question(add_open_question)
+                    changed.append("open_question")
+                if mark_step_done >= 0:
+                    led.mark_step(mark_step_done, "done")
+                    changed.append(f"step[{mark_step_done}]=done")
+                if complete:
+                    led.complete()
+                    changed.append("complete")
+                if not changed:
+                    return "No changes requested — ledger unchanged."
+                store.save(led)
+                return (
+                    "Task ledger updated: "
+                    + ", ".join(changed)
+                    + f". Current: goal={led.goal[:120]!r} next={led.next_action[:120]!r} "
+                    f"steps={sum(1 for s in led.steps if s.status == 'done')}/{len(led.steps)} done."
+                )
+
+            return await asyncio.to_thread(_apply_update)
 
         registry.register_function(
             "task_ledger_update",
@@ -589,6 +595,9 @@ def register_external_tools(registry: Any) -> None:
             ),
             category="memory",
         )
+        from kazma_core.agent.task_plan_tool import register_task_plan_tool
+
+        register_task_plan_tool(registry)
     except Exception as e:
         logger.error("Failed to register task_ledger_update: %s", e, exc_info=True)
     # Load and register Top 10 Native Skills

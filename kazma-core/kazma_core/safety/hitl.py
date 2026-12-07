@@ -256,6 +256,7 @@ TOOL_TIERS: dict[str, str] = {
     "save_proposal": "write",       # durable draft persistence (S1-3) — makes posting SAFE
     "discard_proposal": "write",    # retire/restore unused drafts — reversible, internal
     "task_ledger_update": "write",
+    "task_plan": "write",
     "memory_link_entities": "write",
     "knowledge_create_library": "write",
     "knowledge_ingest_url": "write",
