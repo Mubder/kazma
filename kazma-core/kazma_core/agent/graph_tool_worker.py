@@ -809,6 +809,7 @@ async def tool_worker_node(
             "consecutive_tool_failures": state.get("consecutive_tool_failures", 3),
             "circuit_breaker_tripped": True,
             "next_node": NodeName.RESPOND,
+            "exit_cause": "breaker",
         }
 
     logger.info("[ToolWorker] Executing %d tool calls", len(pending))
@@ -2015,12 +2016,18 @@ async def tool_worker_node(
             "outside_text": _seen.as_state(),
             # If the breaker just tripped or max consecutive failures hit, force RESPOND
             "next_node": NodeName.RESPOND if (breaker_tripped_now or consecutive_failures >= 3 or _terminal_now) else NodeName.SUPERVISOR,
+            "exit_cause": (
+                "breaker"
+                if (breaker_tripped_now or consecutive_failures >= 3)
+                else ("terminal" if _terminal_now else "")
+            ),
         }
         if state.get("turn_failed"):
             out["turn_failed"] = True
             out["error_message"] = state.get("error_message") or "⚠️ A tool effect needs reconciliation."
             out["messages"].append({"role": "assistant", "content": out["error_message"]})
             out["next_node"] = NodeName.RESPOND
+            out["exit_cause"] = "failed"
         if state.get("_research_depth_nudged"):
             out["_research_depth_nudged"] = True
         if state.get("_research_pipeline_nudged"):

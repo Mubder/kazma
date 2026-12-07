@@ -394,6 +394,7 @@ async def supervisor_node(
                     "mission_rounds_used": _next_used,
                     "force_synthesis": True,
                     "next_node": NodeName.RESPOND,
+                    "exit_cause": "max_iter",
                 }
     except Exception:
         logger.debug("[Supervisor] mission extend skipped", exc_info=True)
@@ -488,6 +489,7 @@ async def supervisor_node(
             **breaker_reset,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
+            "exit_cause": "budget",
             "messages": messages
             + [
                 {
@@ -534,6 +536,7 @@ async def supervisor_node(
                 **breaker_reset,
                 **_mission_carry,
                 "next_node": NodeName.RESPOND,
+                "exit_cause": "budget",
                 "messages": messages + [{
                     "role": "assistant",
                     "content": _ttb.daily_refusal_text(
@@ -573,6 +576,7 @@ async def supervisor_node(
                     **breaker_reset,
                     **_mission_carry,
                     "next_node": NodeName.RESPOND,
+                    "exit_cause": "budget",
                     "messages": messages + [{
                         "role": "assistant",
                         "content": _person_limits.refusal_text(_turn_user_text, _mine),
@@ -868,6 +872,7 @@ async def supervisor_node(
                     **intent_patch,
                     "messages": messages + [{"role": "assistant", "content": _res.message}],
                     "next_node": NodeName.RESPOND,
+                    "exit_cause": "terminal",
                     "iteration": iteration + 1,
                 }
             # else fall through to loop
@@ -1898,6 +1903,7 @@ async def supervisor_node(
             **intent_patch,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
+            "exit_cause": "budget",
             "turn_budget_stopped": True,
             "turn_tokens": _turn_tokens_used,
             "turn_token_budget_granted": _token_limit,
@@ -2236,6 +2242,7 @@ async def supervisor_node(
             **intent_patch,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
+            "exit_cause": "failed",
             "turn_failed": True,
             "error_message": error_content,
             "last_model": str(routed_model or state.get("last_model") or ""),
@@ -2550,6 +2557,7 @@ async def supervisor_node(
                 **_mission_carry,
                 "messages": messages,
                 "next_node": NodeName.RESPOND,
+                "exit_cause": "model_done",
                 "force_synthesis": True,
                 "last_model": response.model,
                 "last_tokens": response.usage.get("total_tokens", 0),
@@ -2602,6 +2610,7 @@ async def supervisor_node(
             **_mission_carry,
             "messages": messages + [assistant_msg],
             "next_node": NodeName.RESPOND,
+            "exit_cause": "model_done",
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
             "last_cost_usd": response.cost_usd,
@@ -2726,6 +2735,7 @@ async def supervisor_node(
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
+            "exit_cause": "breaker",
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
@@ -2781,6 +2791,7 @@ async def supervisor_node(
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
+            "exit_cause": "max_iter",
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),

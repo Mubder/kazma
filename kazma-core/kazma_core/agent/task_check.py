@@ -79,7 +79,12 @@ def _ends_with_question(text: str) -> bool:
 
 
 def _resolve_exit_cause(state: dict[str, Any]) -> str:
-    """Derive the canonical ``exit_cause`` from *state*."""
+    """Derive the canonical ``exit_cause`` from *state*.
+
+    Honors explicit router/node ``exit_cause`` first, then failure/budget/breaker
+    flags, and only infers ``model_done`` when the model actually ended with an
+    assistant message carrying no tool calls (or ``force_synthesis``).
+    """
     explicit = str(state.get("exit_cause") or "").strip().lower()
     if explicit in _STOP_CAUSES or explicit == "model_done":
         return explicit
@@ -96,6 +101,19 @@ def _resolve_exit_cause(state: dict[str, Any]) -> str:
     max_iter = int(state.get("max_iterations", 15) or 15)
     if iteration >= max_iter:
         return "max_iter"
+    if state.get("force_synthesis"):
+        return "model_done"
+    # Infer model_done ONLY when the latest non-system message is an assistant
+    # reply without tool calls (or messages is empty in unit tests).
+    msgs = [m for m in (state.get("messages") or []) if isinstance(m, dict) and m.get("role") != "system"]
+    if msgs:
+        last = msgs[-1]
+        if last.get("role") == "assistant" and not last.get("tool_calls"):
+            return "model_done"
+        if last.get("role") == "assistant" and last.get("tool_calls"):
+            return "terminal"
+        if last.get("role") == "tool":
+            return "terminal"
     return "model_done"
 
 
