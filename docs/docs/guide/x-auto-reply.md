@@ -34,9 +34,10 @@ add a card. The model sees the transcript. The chips see the target and
 the summon.
 
 Mention polling reads up to three pages, 100 posts when X accepts that
-page size. A rate limit waits until reset, and not longer than one poll
-plus a short cushion. It does not count as a broken poll. Filtered stream
-stays off.
+page size. A page shorter than the size asked for is the end, even when
+X sends a next token. A rate limit waits until reset, and not longer than
+one poll plus a short cushion. It does not count as a broken poll.
+Filtered stream stays off.
 
 Kazma matches the target post and the summon against each subject's chips.
 A legacy catch-all (`*`) is not the fallback. Scope, exceptions, and
@@ -94,7 +95,7 @@ space is refused on save and ignored while drafting.
 
 المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
 
-تقرأ مراقبة الإشارات حتى ثلاث صفحات. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
 A quote or a photo is attended. The operator chooses Quote rather than Reply, then approves the post. Harbor may quote a Northwind post that way. A photo needs alt text, and the attach control stays off until a capability check allows media. A like, a repost, or a bookmark only fills the operation id; the approval card is what sends it. Auto mode does not post a quote or a photo.
 
@@ -104,9 +105,9 @@ Conversations can filter Informative, a composed reply, and Context incomplete. 
 
 يمكن تصفية المحادثات على معلومات، أو رد مركّب، أو سياق غير مكتمل. الصف الموضوعي بلا موضوع ولم يُتخطَّ. قد يكون Harbor مع الموقف بينما Northwind ضد في الرد نفسه. إذا غاب الجواب من الملاحظات فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة. يبقى النشر التلقائي متوقفًا حتى يُعتمد تقرير الإصدار. النشر التلقائي للمعلومات يحتاج ذلك السطر في تقرير التقييم أيضًا. مع وضد لا ينتظران مجموعة مقالات.
 
-Operations health shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often a verification check was unknown. If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. When X allows it, Kazma reads tweet usage and shows it beside the local reservation of 500 reads a day.
+Operations health shows how late the last successful mention poll is, and the current mention wait. That wait stays at the configured poll interval until three polls in a row find no new mention, then doubles each time up to one hour. A new mention, Refresh, or a settings save returns it to the configured interval. The block also shows whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often a verification check was unknown. If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. When X allows it, Kazma reads tweet usage and shows it beside the local reservation of 500 reads a day.
 
-تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، وهل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، يرسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، يقرأ كاظمه استخدام المنشورات ويعرضه بجانب حجز 500 قراءة في اليوم.
+تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، والانتظار الحالي لمراقبة الإشارات. يبقى هذا الانتظار عند فاصل الاستطلاع المضبوط حتى تمر ثلاث قراءات بلا إشارة جديدة، ثم يتضاعف في كل مرة حتى ساعة واحدة. إشارة جديدة، أو تحديث، أو حفظ الإعدادات يعيده إلى الفاصل المضبوط. تعرض الصحة أيضًا هل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، يرسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، يقرأ كاظمه استخدام المنشورات ويعرضه بجانب حجز 500 قراءة في اليوم.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.

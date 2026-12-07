@@ -653,6 +653,9 @@ class XClient:
 
         Asks for 100 posts. If X refuses that page size, the first page is
         read once more at 25. A later refusal is not retried here.
+
+        A next token is followed only when ``result_count`` equals the size
+        asked for. A short page is the end, even when X sends a token.
         """
         size = max(5, min(100, int(max_results)))
         tweets: list[dict[str, Any]] = []
@@ -692,7 +695,10 @@ class XClient:
                     includes[key] = value
             meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
             token = str(meta.get("next_token") or meta.get("pagination_token") or "")
-            if not token:
+            count = meta.get("result_count")
+            # A short page is the end. Live 2026-12-07: one old post, a token,
+            # then an empty second read every poll.
+            if not token or type(count) is not int or count != size:
                 break
         return tweets, includes, pages
 

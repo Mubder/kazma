@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Quiet mention polls read less (2026-12-08)
+
+- X reads while nobody mentions you drop from about 290 a day to a few dozen. A mention page shorter than the size asked for is the end, so the empty second page is not read. After three polls with no new mention the wait doubles each time up to one hour, and the health block shows that wait. A new mention, Refresh, or a settings save returns to the configured interval. The cursor rule is unchanged.
+
 ## X incident review: the chat reader, the cards, the booked repost (2026-12-07)
 
 - `read_my_chats` uses the past-chat reader's cuts (forgotten turns, pre-copy text, system rows) and only the bound asker's chats. The whole answer is fenced.

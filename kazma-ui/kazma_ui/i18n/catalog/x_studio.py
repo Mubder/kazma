@@ -22,6 +22,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.health_stream_connected": {"en": "Connected", "ar": "متصل"},
     "x_studio.health_stream_not_entitled": {"en": "Not entitled", "ar": "غير مسموح"},
     "x_studio.health_poll_lag": {"en": "Poll lag (seconds)", "ar": "تأخر المراقبة (ثوان)"},
+    "x_studio.health_poll_interval": {"en": "Poll interval (seconds)", "ar": "فاصل الاستطلاع (ثوان)"},
     "x_studio.health_context_complete": {"en": "Context complete", "ar": "السياق مكتمل"},
     "x_studio.health_kb_hit_rate": {"en": "Notes that answered", "ar": "الملاحظات التي أجابت"},
     "x_studio.health_verification_unknown": {"en": "Verification unknown", "ar": "التحقق غير معروف"},

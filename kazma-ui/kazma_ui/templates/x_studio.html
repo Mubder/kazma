@@ -159,7 +159,8 @@
             · <span x-text="convWhen(loop.last_success_at)"></span> · <span x-text="loop.failures || 0"></span>
             <span x-show="name === 'mentions'" x-cloak> · {{ t('x_studio.health_pages') }} <span x-text="loop.pages_read || 0"></span>
             · {{ t('x_studio.health_last_429') }} <span x-text="convWhen(loop.last_429_at)"></span>
-            · {{ t('x_studio.health_poll_lag') }} <span x-text="loop.poll_lag_s == null ? t('x_studio.health_absent') : loop.poll_lag_s"></span></span></p>
+            · {{ t('x_studio.health_poll_lag') }} <span x-text="loop.poll_lag_s == null ? t('x_studio.health_absent') : loop.poll_lag_s"></span>
+            · {{ t('x_studio.health_poll_interval') }} <span x-text="loop.interval == null ? t('x_studio.health_absent') : loop.interval"></span></span></p>
         </template>
         <p>{{ t('x_studio.health_repairs') }}: <span x-text="health.publication.pending_repairs"></span> · <span x-text="convWhen(health.publication.oldest_repair_at)"></span></p>
         <p>{{ t('x_studio.health_notifications') }}: <span x-text="health.publication.pending_notifications + health.replies.pending_notifications"></span></p>
