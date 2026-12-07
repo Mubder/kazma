@@ -286,6 +286,31 @@ def _read_only_question(user_text: str, write_steps: list[LedgerStep]) -> str:
     )
 
 
+def _accrue_active_time(
+    ledger: TaskLedger,
+    *,
+    now: float | None = None,
+    freeze: bool = False,
+) -> None:
+    """Accumulate ``spend['active_s']`` only while ``task_state == 'running'``.
+
+    Freezes the clock (``running_since = 0.0``) while ``waiting`` or when
+    transitioning out of ``running``.
+    """
+    t = float(now if now is not None else time.time())
+    if not isinstance(ledger.spend, dict):
+        ledger.spend = {}
+    if ledger.task_state != "running":
+        ledger.spend["running_since"] = 0.0
+        return
+    since = float(ledger.spend.get("running_since") or 0.0)
+    if since <= 0.0 and ledger.task_created_at > 0 and float(ledger.spend.get("active_s") or 0.0) == 0.0:
+        since = float(ledger.task_created_at)
+    if since > 0.0 and t > since:
+        ledger.spend["active_s"] = float(ledger.spend.get("active_s") or 0.0) + (t - since)
+    ledger.spend["running_since"] = 0.0 if freeze else t
+
+
 def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
     """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
 
@@ -301,6 +326,7 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
                 step.blocked_reason = "read-only lock kept by user"
         ledger.waiting_on = {}
         ledger.task_state = "running"
+        ledger.spend["running_since"] = time.time()
         ledger.touch()
         return "keep_read_only"
     if _NO_RE.match(text):
@@ -308,6 +334,7 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
         ledger.constraints["asked"] = True
         ledger.waiting_on = {}
         ledger.task_state = "running"
+        ledger.spend["running_since"] = time.time()
         ledger.touch()
         return "clear_read_only"
     ledger.steer_inbox.append(text[:2000])
@@ -399,13 +426,12 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
 
-    # Active time accounting (when task_created_at is set).
-    if ledger.task_created_at > 0:
-        elapsed = max(0.0, time.time() - ledger.task_created_at)
-        ledger.spend["active_s"] = max(float(ledger.spend.get("active_s") or 0.0), elapsed)
+    # Active time accounting: accumulate only while running; freeze while waiting.
+    _accrue_active_time(ledger)
 
     # Check if all steps are done or blocked.
     if ledger.steps and all(s.status in ("done", "blocked") for s in ledger.steps):
+        ledger.spend["running_since"] = 0.0
         ledger.task_state = "done"
         ledger.stop_reason = ""
         ledger.complete()
@@ -414,6 +440,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
     # Hard exit causes stop the task honestly.
     if exit_cause in _STOP_CAUSES:
+        ledger.spend["running_since"] = 0.0
         ledger.task_state = "stopped"
         ledger.stop_reason = exit_cause
         ledger.touch()
@@ -423,6 +450,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     # Task budget caps stop the task honestly.
     budget_hit = _budget_exceeded_reason(ledger)
     if budget_hit:
+        ledger.spend["running_since"] = 0.0
         ledger.task_state = "stopped"
         ledger.stop_reason = budget_hit
         ledger.touch()
@@ -438,6 +466,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.constraints["read_only"] = True
             ledger.constraints["asked"] = True
             ledger.task_state = "waiting"
+            ledger.spend["running_since"] = 0.0
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
             await asyncio.to_thread(get_ledger_store().save, ledger)
@@ -452,6 +481,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     no_prog = 0 if any_accepted else int(ledger.counters.get("no_progress", 0) or 0) + 1
     ledger.counters["no_progress"] = no_prog
     if no_prog >= _MAX_NO_PROGRESS:
+        ledger.spend["running_since"] = 0.0
         ledger.task_state = "stopped"
         ledger.stop_reason = "no_progress"
         ledger.touch()

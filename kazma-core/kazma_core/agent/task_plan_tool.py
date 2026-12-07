@@ -227,7 +227,14 @@ def _execute_task_plan_sync(
         led.stop_reason = ""
         led.waiting_on = {}
         led.budget = get_task_budget(preset)
-        led.spend = {"steps": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 0.0}
+        led.spend = {
+            "steps": 0,
+            "tokens": 0,
+            "cost_usd": 0.0,
+            "unpriced_calls": 0,
+            "active_s": 0.0,
+            "running_since": now,
+        }
         led.counters = {"no_progress": 0, "no_plan_bounce": 0, "refused": {}, "severed": {}}
         led.asker = led.asker or _current_asker()
         led.task_created_at = now

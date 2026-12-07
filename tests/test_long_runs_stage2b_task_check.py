@@ -475,3 +475,75 @@ async def test_supervisor_forced_returns_set_exit_cause_and_task_check_stops(tmp
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_active_time_freezes_while_waiting_on_user(tmp_path, monkeypatch):
+    """High 2: a read-only question answered an hour later does not exhaust max_active_s."""
+    from kazma_core.agent import task_check as tc_mod
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_ledger import LedgerStep
+
+    cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=True)
+    fake_now = [1000.0]
+    monkeypatch.setattr(tc_mod.time, "time", lambda: fake_now[0])
+
+    try:
+        led = tl.get_ledger_store().get_or_create("t-wait-clock")
+        led.task_id = "task-clock"
+        led.task_state = "running"
+        led.task_created_at = 1000.0
+        led.budget = {"preset": "standard", "max_steps": 50, "max_active_s": 3600, "max_tokens": 2_500_000, "max_cost_usd": 5.0}
+        led.spend = {"steps": 1, "tokens": 100, "cost_usd": 0.01, "unpriced_calls": 0, "active_s": 0.0, "running_since": 1000.0}
+        led.steps = [LedgerStep(text="Write file", status="running", id="s1", kind="write")]
+        tl.get_ledger_store().save(led)
+
+        # At second 10, TASK_CHECK asks the read-only question and enters waiting.
+        fake_now[0] = 1010.0
+        res_wait = await tc_mod.task_check_node({
+            "thread_id": "t-wait-clock",
+            "messages": [{"role": "user", "content": "Save report"}, {"role": "assistant", "content": "Working"}],
+            "read_only": True,
+            "iteration": 1,
+            "max_iterations": 50,
+        })
+        assert res_wait["next_node"] == NodeName.RESPOND
+        mid = tl.get_ledger_store().active_for("t-wait-clock")
+        assert mid.task_state == "waiting"
+        assert mid.spend["active_s"] == pytest.approx(10.0)
+        assert mid.spend["running_since"] == 0.0
+
+        # Person answers an hour (3600s) later -> waiting time does NOT count.
+        fake_now[0] = 4610.0
+        outcome = tc_mod.apply_read_only_answer(mid, "no")
+        assert outcome == "clear_read_only"
+        tl.get_ledger_store().save(mid)
+
+        # 5 seconds of active work later, active_s is ~15s (not 3615s) -> task keeps running!
+        fake_now[0] = 4615.0
+        res_after = await tc_mod.task_check_node({
+            "thread_id": "t-wait-clock",
+            "messages": [{"role": "user", "content": "no"}, {"role": "assistant", "content": "Continuing"}],
+            "iteration": 2,
+            "max_iterations": 50,
+        })
+        assert res_after["next_node"] == NodeName.SUPERVISOR
+        after = tl.get_ledger_store().active_for("t-wait-clock")
+        assert after.task_state == "running"
+        assert after.spend["active_s"] == pytest.approx(15.0)
+
+        # Negative control: 3600s of RUNNING time (not waiting) DOES stop as budget:max_active_s.
+        fake_now[0] = 4615.0 + 3600.0
+        res_over = await tc_mod.task_check_node({
+            "thread_id": "t-wait-clock",
+            "messages": [{"role": "user", "content": "no"}, {"role": "assistant", "content": "Still running"}],
+            "iteration": 3,
+            "max_iterations": 50,
+        })
+        assert res_over["next_node"] == NodeName.RESPOND
+        stopped = tl.get_ledger_store().active_for("t-wait-clock")
+        assert stopped.task_state == "stopped"
+        assert stopped.stop_reason.startswith("budget:max_active_s")
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
