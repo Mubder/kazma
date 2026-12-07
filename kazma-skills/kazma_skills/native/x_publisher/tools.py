@@ -282,6 +282,18 @@ def _checked_media_ids(media_ids: object) -> list[str]:
     return clean
 
 
+def _checked_quote_id(quote_tweet_id: object) -> str:
+    """One numeric post id to quote, or empty. A reply id is not a quote."""
+    quote = str(quote_tweet_id or "").strip()
+    if not quote:
+        return ""
+    if not (quote.isascii() and quote.isdigit()):
+        raise RefusedBeforeEffect(_json({
+            "ok": False, "error": "quote_tweet_id is the digits of one post.",
+        }))
+    return quote
+
+
 #: What X's side certainly did not do: Kazma never asked (``not_sent``), X
 #: answered no (``rejected``), or the post was looked for and is not there.
 _NOTHING_HAPPENED = frozenset({"not_sent", "rejected", "not_on_x"})
@@ -299,7 +311,7 @@ def _published_answer(ok: bool, payload: dict, proposal_id: str = "") -> str:
 
 
 async def x_post(text: str, reply_to_id: str = "", proposal_id: str = "",
-                 media_ids: list[str] | None = None) -> str:
+                 media_ids: list[str] | None = None, quote_tweet_id: str = "") -> str:
     """Post one tweet via official X API v2. HITL is mandatory outside this function.
 
     ``proposal_id`` is REQUIRED by the commitment gate (S1-3): the text
@@ -314,10 +326,14 @@ async def x_post(text: str, reply_to_id: str = "", proposal_id: str = "",
         proposal_id: The saved draft's item id (from save_proposal).
         media_ids: Up to four media ids from x_upload_media: the photos,
             a GIF or a video the post carries.
+        quote_tweet_id: A post id to quote. Leave it empty for a reply or a
+            standalone post. Do not pass the same id as reply_to_id.
     """
     media = _checked_media_ids(media_ids)
+    quote = _checked_quote_id(quote_tweet_id)
     ok, payload = await publish_x_post(text=text, reply_to_id=reply_to_id or "",
                                      idempotency_key="proposal:" + proposal_id if proposal_id else "",
+                                     quote_tweet_id=quote,
                                      metadata={"proposal_id": proposal_id, **({"media_ids": media} if media else {})})
     return _published_answer(ok, payload, proposal_id)
 
@@ -363,6 +379,7 @@ async def x_schedule_post(
     reply_to_id: str = "",
     proposal_id: str = "",
     media_ids: list[str] | None = None,
+    quote_tweet_id: str = "",
 ) -> str:
     """Schedule a tweet to be posted automatically at a future time.
 
@@ -383,6 +400,7 @@ async def x_schedule_post(
         reply_to_id: Optional tweet id to reply to (thread).
         proposal_id: The saved proposal item id (from save_proposal).
         media_ids: Up to four media ids from x_upload_media, posted with it.
+        quote_tweet_id: A post id to quote. Leave it empty for a reply.
 
     Returns:
         JSON with the scheduled post id, text and the STORED fire time and
@@ -390,6 +408,7 @@ async def x_schedule_post(
         draft already booked at another time is a conflict.
     """
     media = _checked_media_ids(media_ids)
+    quote = _checked_quote_id(quote_tweet_id)
     try:
         from kazma_core.x_api.booking import book_x_post
 
@@ -398,7 +417,7 @@ async def x_schedule_post(
         ok, payload = await asyncio.to_thread(book_x_post, text=text, when=when,
             reply_to_id=reply_to_id or "", tenant_id=tenant_id, thread_id=thread_id,
             delivery_target=delivery_target, idempotency_key="proposal:" + proposal_id if proposal_id else "",
-            proposal_id=proposal_id, media_ids=media)
+            proposal_id=proposal_id, media_ids=media, quote_tweet_id=quote)
         if ok:
             payload = dict(payload)
             payload["ok"] = True
@@ -738,9 +757,12 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
         file_path: The file in the workspace (jpg, png, webp, gif, mp4, mov,
             webm; srt or vtt subtitles).
         alt_text: The description people with screen readers hear (up to
-            1,000 characters); set it for every photo.
+            1,000 characters). Required. An empty description is refused
+            before the file is read and before any request to X.
         for_dm: Upload it for a direct message instead of a post.
     """
+    if not str(alt_text or "").strip():
+        raise RefusedBeforeEffect("Alt text is required before an upload.")
     from pathlib import Path as _Path
 
     from kazma_core.agent.tool_refusal import KnownEffectError

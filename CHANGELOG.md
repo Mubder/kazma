@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## A quote or a photo is an attended post (2026-12-07)
+
+- **One publish path.** A quote and a photo go through the same post the studio already sends. The same caps, the duplicate window, and the durable row apply. An unknown outcome is not sent again. Posting, deleting, and uploading stay off `x_api_act`.
+- **Media stays off** until a capability check allows it. An upload without alt text is refused before any request. The public length stays 280 characters until note-tweet writes are verified.
+- **A like, a repost, or a bookmark** only fills the operation id. The approval card sends it. Auto mode does not post a quote or a photo.
+- **The qualification fingerprint moves** because the reply prompt, the post policy, and publication changed. An install already in auto drops to draft until a new release report is approved.
+
 ## Mention polling keeps up with a burst (2026-12-07)
 
 - **Up to three pages.** A poll reads mentions 100 at a time when X accepts

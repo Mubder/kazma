@@ -165,7 +165,8 @@
         <p>{{ t('x_studio.health_unknown') }}: <span x-text="health.publication.states.outcome_unknown || 0"></span></p>
         <p>{{ t('x_studio.health_models') }}: <span x-text="health.replies.model_calls"></span> · <span x-text="health.replies.output_tokens"></span></p>
         <p>{{ t('x_studio.health_usage_missing') }}: <span x-text="health.replies.missing_usage"></span></p>
-        <p>{{ t('x_studio.health_capabilities') }}</p>
+        <p>{{ t('x_studio.health_capabilities') }}: <span x-text="(health.capabilities || {}).media || ''"></span></p>
+        <p x-show="health.capabilities && health.capabilities.media !== 'allowed'" x-cloak>{{ t('x_studio.media_pending') }}</p>
         <p><strong>{{ t('x_studio.health_entitlements') }}</strong></p>
         <p>{{ t('x_studio.health_entitlements_note') }}</p>
         <template x-if="health.entitlements">
@@ -278,6 +279,12 @@
                 x-effect="stampAr($el, text)"
                 placeholder="{{ t('x_studio.placeholder') }}"></textarea>
       <div class="xs-thread">
+        <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-secondary' : 'btn btn-primary'"
+                @click="composeMode = 'reply'">{{ t('x_studio.compose_reply') }}</button>
+        <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-primary' : 'btn btn-secondary'"
+                @click="composeMode = 'quote'">{{ t('x_studio.compose_quote') }}</button>
+      </div>
+      <div class="xs-thread" x-show="composeMode !== 'quote'">
         <div class="grow">
           <label for="xs-reply">{{ t('x_studio.reply_to') }}</label>
           <input id="xs-reply" class="form-input" type="text" x-model="replyToId"
@@ -286,6 +293,25 @@
         <button class="btn btn-secondary btn-sm" type="button" x-show="replyToId" x-cloak
                 @click="clearThread()">{{ t('x_studio.clear_thread') }}</button>
       </div>
+      <div class="xs-thread" x-show="composeMode === 'quote'" x-cloak>
+        <div class="grow">
+          <label for="xs-quote">{{ t('x_studio.quote_of') }}</label>
+          <input id="xs-quote" class="form-input" type="text" x-model="quoteOf"
+                 @change="quoteOf = parseTweetId(quoteOf)">
+        </div>
+      </div>
+      <div x-show="mediaAllowed()" x-cloak>
+        <label for="xs-media">{{ t('x_studio.media_ids') }}</label>
+        <input id="xs-media" class="form-input" type="text" x-model="mediaIds">
+        <p class="xs-meta">{{ t('x_studio.alt_text_note') }}</p>
+      </div>
+      <p class="xs-meta" x-show="!mediaAllowed()">{{ t('x_studio.media_pending') }}</p>
+      <div class="xs-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('likePost')">{{ t('x_studio.like') }}</button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('repostPost')">{{ t('x_studio.repost') }}</button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('createUsersBookmark')">{{ t('x_studio.bookmark') }}</button>
+      </div>
+      <p class="xs-meta" x-show="attendedOperation" x-cloak>{{ t('x_studio.attended_card') }} <span translate="no" x-text="attendedOperation"></span></p>
       <div class="xs-counts">
         <span class="badge badge-neutral xs-pill" x-show="replyToId" x-cloak
               x-text="t('x_studio.thread_on') + ' ' + replyToId"></span>

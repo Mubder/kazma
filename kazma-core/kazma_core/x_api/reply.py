@@ -259,12 +259,13 @@ async def _rail_error(
     return None
 
 
-def screen_draft(text: str, subject: Subject) -> str | None:
+def screen_draft(text: str, subject: Subject, maximum: int = 280) -> str | None:
     """Return a refusal reason if the DRAFT itself crosses a line.
 
     Runs after generation because what is being checked is what the model
     wrote. A model in "roast" mode drifts, and the drift is always toward
-    the thing the subject's hard_lines forbade.
+    the thing the subject's hard_lines forbade. ``maximum`` is the public
+    ceiling the caller already read; this function does not read settings.
     """
     body = (text or "").strip()
     if not body:
@@ -279,9 +280,12 @@ def screen_draft(text: str, subject: Subject) -> str | None:
         return f"draft contains a banned construction ({hit.group(0)!r})"
     from kazma_core.x_api.text_length import validate_text
 
-    length = validate_text(body)
+    length = validate_text(body, maximum=maximum)
     if not length.valid:
-        return f"draft has weighted length {length.weighted}; cap is 280 and invalid characters are refused"
+        return (
+            f"draft has weighted length {length.weighted}; cap is {maximum} "
+            "and invalid characters are refused"
+        )
     return None
 
 
@@ -444,6 +448,7 @@ def _build_grouped_prompt(
     summon_text: str,
     knowledge_notes: str,
     source_context: ContextSnapshot | None,
+    length_rule: str = "- 280 characters maximum. Shorter lands harder.",
 ) -> list[dict[str, str]]:
     from kazma_core.x_api.reply_style import stance_contract, style_contract
 
@@ -467,7 +472,7 @@ def _build_grouped_prompt(
     lines += [
         "",
         "RULES:",
-        "- 280 characters maximum. Shorter lands harder.",
+        length_rule,
         "- One reply. No thread, no numbering, no hashtags.",
         "- Do not @-mention anyone; the reply already threads to the post.",
         "- No preamble, no quotes around it, no explanation. Output the reply only.",
@@ -488,6 +493,7 @@ def _build_prompt(
     knowledge_notes: str = "",
     source_context: ContextSnapshot | None = None,
     subjects: tuple[Subject, ...] | None = None,
+    length_rule: str = "- 280 characters maximum. Shorter lands harder.",
 ) -> list[dict[str, str]]:
     from kazma_core.x_api.reply_style import effective_mood, stance_contract, style_contract
 
@@ -496,6 +502,7 @@ def _build_prompt(
     if len(group) > 1 or group[0].id == "objective" or any(item.side == "informative" for item in group):
         return _build_grouped_prompt(
             group, parent_text, parent_handle, tone, summon_text, knowledge_notes, source_context,
+            length_rule,
         )
     voice_only = subject.is_catch_all() and not subject.is_sided()
     name = subject.target or subject.id
@@ -635,7 +642,7 @@ def _build_prompt(
     lines += [
         "",
         "RULES:",
-        "- 280 characters maximum. Shorter lands harder.",
+        length_rule,
         "- One reply. No thread, no numbering, no hashtags.",
         "- Do not @-mention anyone; the reply already threads to the post.",
         "- No preamble, no quotes around it, no explanation. Output the reply only.",
@@ -895,6 +902,9 @@ async def draft_reply(
                 "no LLM provider is available — check Settings → Models that a "
                 "provider is enabled and its key is saved"
             )
+        from kazma_core.x_api.capabilities import prompt_length_rule
+
+        length_rule = await asyncio.to_thread(prompt_length_rule)
         resp = await x_chat("drafting",
             _build_prompt(
                 subject, parent_text, parent_handle, mood,
@@ -902,6 +912,7 @@ async def draft_reply(
                 knowledge_notes=knowledge_notes,
                 source_context=source_context,
                 subjects=subjects,
+                length_rule=length_rule,
             ),
             # A 280-character reply needs ~80 output tokens. The cap is not a
             # budget to hit, it is a ceiling -- and a REASONING model spends
@@ -1232,7 +1243,9 @@ async def _handle_summon_claimed(
             line = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
             if line not in draft:
                 draft = f"{draft}\n{line}".strip()
-    screen = screen_draft(draft, subject)
+    from kazma_core.x_api.capabilities import draft_char_cap
+
+    screen = screen_draft(draft, subject, maximum=await asyncio.to_thread(draft_char_cap))
     if screen:
         await asyncio.to_thread(store.mark_failed, summon_id, screen)
         logger.warning("[x-reply] draft rejected by screen: %s", screen)
@@ -1429,7 +1442,9 @@ async def preview_reply(
             line = informative_miss_line(parent_text)
             if line not in draft:
                 draft = f"{draft}\n{line}".strip()
-    screen = screen_draft(draft, subject)
+    from kazma_core.x_api.capabilities import draft_char_cap
+
+    screen = screen_draft(draft, subject, maximum=await asyncio.to_thread(draft_char_cap))
     if screen:
         return SummonResult(
             False, "failed", reason=screen, draft=draft, subject_id=shown_id,

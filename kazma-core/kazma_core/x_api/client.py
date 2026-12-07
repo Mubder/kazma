@@ -477,6 +477,8 @@ class XClient:
         """Upload a file to X in chunks (initialize, append, finalize), wait
         while X processes a video, and set its alt text: the media id a post
         attaches. Each step is one write, never retried."""
+        if not str(alt_text or "").strip():
+            raise XApiError("Alt text is required before an upload.", outcome="not_sent")
         if not data:
             raise XApiError("The file is empty.", outcome="not_sent")
         started = await self._request(
@@ -556,10 +558,14 @@ class XClient:
         return [p for p in (people if isinstance(people, list) else [people]) if isinstance(p, dict)]
 
     async def create_tweet(self, text: str, *, reply_to_id: str = "",
-                           media_ids: list[str] | None = None) -> dict[str, Any]:
+                           media_ids: list[str] | None = None,
+                           quote_tweet_id: str = "") -> dict[str, Any]:
         body: dict[str, Any] = {"text": text}
         if reply_to_id:
             body["reply"] = {"in_reply_to_tweet_id": str(reply_to_id).strip()}
+        quote = str(quote_tweet_id or "").strip()
+        if quote:
+            body["quote_tweet_id"] = quote
         if media_ids:
             body["media"] = {"media_ids": [str(m) for m in media_ids]}
         data = await self._request(

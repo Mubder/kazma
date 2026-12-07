@@ -387,6 +387,51 @@ async def check_on_x(ident: str, *, expected_version: int | None = None) -> dict
     return {**result, "ok": True, "found": found, "reason": reason}
 
 
+def _quote_id(metadata: dict[str, Any]) -> str:
+    """A numeric quote id, or empty when the row is not a quote."""
+    quote = str(metadata.get("quote_tweet_id") or "").strip()
+    if quote.isascii() and quote.isdigit():
+        return quote
+    return ""
+
+
+def _quote_problem(metadata: dict[str, Any], reply_to_id: str) -> str:
+    """Why this quote must not be sent, or empty when it may."""
+    raw = metadata.get("quote_tweet_id")
+    if raw in (None, ""):
+        return ""
+    quote = str(raw).strip()
+    if not quote.isascii() or not quote.isdigit():
+        return "quote_tweet_id must be a numeric X identifier."
+    if quote == str(reply_to_id or "").strip():
+        return "Choose quote or reply for that post."
+    return ""
+
+
+def _media_hold(metadata: dict[str, Any]) -> str:
+    """Media ids are not sent until a capability check allows them."""
+    ids = metadata.get("media_ids")
+    if not isinstance(ids, list) or not any(str(item).strip() for item in ids):
+        return ""
+    from kazma_core.x_api.capabilities import media_capability
+
+    if media_capability() != "allowed":
+        return "Media stays off until a capability check allows it."
+    return ""
+
+
+def _quote_from_row(row: dict[str, Any]) -> str:
+    meta = row.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            meta = {}
+    if not isinstance(meta, dict):
+        return ""
+    return _quote_id(meta)
+
+
 async def _send(client: Any, row: dict[str, Any]) -> str:
     if row["origin"] == "thread":
         from kazma_core.x_api.threads import thread_dispatch_allowed
@@ -406,7 +451,17 @@ async def _send(client: Any, row: dict[str, Any]) -> str:
             return row["reply_to_id"]
         media = _media_ids(row)
         if media:
-            tweet = await client.create_tweet(row["text"], reply_to_id=row["reply_to_id"], media_ids=media)
+            held = await asyncio.to_thread(_media_hold, {"media_ids": media})
+            if held:
+                raise XApiError(held, outcome="not_sent")
+        quote = _quote_from_row(row)
+        extra: dict[str, Any] = {}
+        if media:
+            extra["media_ids"] = media
+        if quote:
+            extra["quote_tweet_id"] = quote
+        if extra:
+            tweet = await client.create_tweet(row["text"], reply_to_id=row["reply_to_id"], **extra)
         else:
             tweet = await client.create_tweet(row["text"], reply_to_id=row["reply_to_id"])
         return str(tweet.get("id") or "")
@@ -571,11 +626,21 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     decision = await asyncio.to_thread(evaluate_post, body, cfg=cfg, reply_to_id=reply_to_id, check_history=False)
     if not decision.allow:
         return False, {"posted": False, "outcome": "not_sent", "error": decision.reason}
+    meta = {"handle": cfg.handle, **(metadata or {})}
+    problem = _quote_problem(meta, reply_to_id)
+    if problem:
+        return False, {"posted": False, "outcome": "not_sent", "error": problem}
+    held = await asyncio.to_thread(_media_hold, meta)
+    if held:
+        return False, {"posted": False, "outcome": "not_sent", "error": held}
+    quote = _quote_id(meta)
+    if quote:
+        meta["quote_tweet_id"] = quote
     try:
         cfg = await _verified_config(cfg)
         row = await asyncio.to_thread(_reserve, cfg, text=body, reply_to_id=reply_to_id, due_at=time.time(),
             idempotency_key=idempotency_key or uuid.uuid4().hex, origin=origin, origin_ref=origin_ref,
-            metadata={"handle": cfg.handle, **(metadata or {})})
+            metadata=meta)
     except (PublicationPolicyError, PublicationConflictError, XApiError, ValueError) as exc:
         return False, {"posted": False, "outcome": "not_sent", "error": str(exc)}
     return await _dispatch_operation(row["id"], cfg=cfg)
@@ -643,6 +708,14 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     decision = evaluate_post(body, cfg=cfg, reply_to_id=reply_to_id, check_history=False)
     if not decision.allow:
         return False, {"error": decision.reason}
+    meta = dict(metadata or {})
+    problem = _quote_problem(meta, reply_to_id) or _media_hold(meta)
+    if problem:
+        return False, {"error": problem}
+    quote = _quote_id(meta)
+    if quote:
+        meta["quote_tweet_id"] = quote
+    metadata = meta
     if not cfg.account_id:
         return False, {"error": "Verify the connected account with Test in Settings → X before scheduling. Existing work remains held."}
     zone, zone_name = resolve_cron_zone()

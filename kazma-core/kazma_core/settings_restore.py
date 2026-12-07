@@ -227,6 +227,8 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("connectors.x.oauth2.account", CREDENTIAL, "who signed in with X and what they granted"),
     KeyRule("connectors.x.entitlements", RUNTIME, "the last X entitlement probe: allowed, 403 or 429 "
             "for mentions, recent search and stream rules; a restore must not overwrite a newer probe"),
+    KeyRule("connectors.x.capabilities", RUNTIME, "the last media and note-write check; a restore "
+            "must not replay allowed without a new probe"),
     # ── Learned: restored only where the install has none ────────────────
     KeyRule("self_improvement.agent_evolution", LEARNED, "the Soul Kazma learned"),
     KeyRule("self_improvement.space_evolution", LEARNED, "the Soul of each space but the owner's"),

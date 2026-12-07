@@ -47,6 +47,17 @@ def _x_entitlements(value: Any) -> Any:
         raise SettingRejected(str(exc)) from None
 
 
+def _x_capabilities(value: Any) -> Any:
+    """The media and note-write record. A probe is the writer; another
+    shape is refused so a restore cannot invent ``allowed``."""
+    from kazma_core.x_api.capabilities import normalize_capabilities
+
+    try:
+        return normalize_capabilities(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
+
+
 def _timezone(value: Any) -> Any:
     # A cron timezone the scheduler cannot resolve falls back to UTC with only
     # a warn-once, so a typo would silently become "always UTC".
@@ -603,6 +614,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.checkpoint_retention import RETENTION_KEY
     from kazma_core.cron.settings import FIRE_WITHOUT_HITL_KEY, SETTING_BOUNDS
     from kazma_core.docker_cli import ENGINE_KEY
+    from kazma_core.x_api.capabilities import CAPABILITIES_KEY
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
@@ -626,6 +638,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
 
     return {
         "connectors.x.entitlements": (_x_entitlements, "connectors"),
+        CAPABILITIES_KEY: (_x_capabilities, "connectors"),
         FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),

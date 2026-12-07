@@ -6,6 +6,10 @@ function xStudioPage() {
     text: '',
     when: '',
     replyToId: '',
+    composeMode: 'reply',
+    quoteOf: '',
+    mediaIds: '',
+    attendedOperation: '',
     proposalId: '',
     _draftText: '',
     _intentKey: '',
@@ -497,10 +501,13 @@ function xStudioPage() {
         }
       };
       window.addEventListener('beforeunload', this._unloadHandler);
-      await Promise.all([this.loadStatus(), this.loadQueue(), this.loadDrafts(), this.loadAudit(), this.loadComposer(), this.loadQualification(), this.loadOperations()]);
+      await Promise.all([this.loadStatus(), this.loadQueue(), this.loadDrafts(), this.loadAudit(), this.loadComposer(), this.loadQualification(), this.loadOperations(), this.loadHealth()]);
       if (this.$watch) {
         this.$watch('when', () => this.queueComposerSave());
         this.$watch('replyToId', () => { this.queueComposerSave(); this.onInput(); });
+        this.$watch('composeMode', () => this.queueComposerSave());
+        this.$watch('quoteOf', () => this.queueComposerSave());
+        this.$watch('mediaIds', () => this.queueComposerSave());
         this.$watch('threadSegments', () => this.queueComposerSave());
       }
       this.onInput();
@@ -526,7 +533,9 @@ function xStudioPage() {
 
     _composerPayload() {
         return { text: this.text || '', reply_to_id: this.replyToId || '', when: this.when || '',
-          proposal_id: this.proposalId || '', draft_text: this._draftText || '', thread_segments: this.threadSegments.slice() };
+          proposal_id: this.proposalId || '', draft_text: this._draftText || '', thread_segments: this.threadSegments.slice(),
+          compose_mode: this.composeMode === 'quote' ? 'quote' : 'reply', quote_of: this.quoteOf || '',
+          media_ids: this._mediaList() };
     },
     _composerSignature() { return JSON.stringify(this._composerPayload()); },
 
@@ -540,6 +549,9 @@ function xStudioPage() {
         const saved = data.content || {};
         this.text = saved.text || '';
         this.replyToId = saved.reply_to_id || '';
+        this.composeMode = saved.compose_mode === 'quote' ? 'quote' : 'reply';
+        this.quoteOf = saved.quote_of || '';
+        this.mediaIds = Array.isArray(saved.media_ids) ? saved.media_ids.join(', ') : '';
         this.when = saved.when || this._defaultWhen();
         this.proposalId = saved.proposal_id || '';
         this._draftText = saved.draft_text || '';
@@ -698,6 +710,30 @@ function xStudioPage() {
       if (!s) return '';
       const m = s.match(/status(?:es)?\/(\d+)/i) || s.match(/^(\d+)$/);
       return m ? m[1] : s;
+    },
+
+    mediaAllowed() {
+      return !!(this.health && this.health.capabilities && this.health.capabilities.media === 'allowed');
+    },
+
+    _mediaList() {
+      return String(this.mediaIds || '').split(/[\s,]+/).map((part) => part.trim()).filter((part) => /^\d+$/.test(part)).slice(0, 4);
+    },
+
+    fillAttended(operationId) {
+      const attended = ['likePost', 'repostPost', 'createUsersBookmark'];
+      if (!attended.includes(operationId)) return;
+      this.attendedOperation = operationId;
+      window.showToast(this.t('x_studio.attended_card'), 'info');
+    },
+
+    _samePost(payload) {
+      const now = this._payload();
+      return payload.text === now.text
+        && payload.reply_to_id === now.reply_to_id
+        && (payload.quote_tweet_id || '') === (now.quote_tweet_id || '')
+        && JSON.stringify(payload.media_ids || []) === JSON.stringify(now.media_ids || [])
+        && (payload.proposal_id || '') === (now.proposal_id || '');
     },
 
     onInput() {
@@ -951,10 +987,16 @@ function xStudioPage() {
     },
 
     _payload() {
+      const quoteMode = this.composeMode === 'quote';
       const body = {
         text: (this.text || '').trim(),
-        reply_to_id: this.parseTweetId(this.replyToId),
+        reply_to_id: quoteMode ? '' : this.parseTweetId(this.replyToId),
+        quote_tweet_id: quoteMode ? this.parseTweetId(this.quoteOf) : '',
       };
+      if (this.mediaAllowed()) {
+        const media = this._mediaList();
+        if (media.length) body.media_ids = media;
+      }
       if (this.proposalId) body.proposal_id = this.proposalId;
       const signature = JSON.stringify(body);
       if (!this._intentKey || this._intentSignature !== signature) {
@@ -971,6 +1013,9 @@ function xStudioPage() {
       this._draftText = '';
       this._intentKey = '';
       this._intentSignature = '';
+      this.composeMode = 'reply';
+      this.quoteOf = '';
+      this.mediaIds = '';
       if (nextReplyId) this.replyToId = String(nextReplyId);
       this.onInput();
     },
@@ -991,13 +1036,12 @@ function xStudioPage() {
         confirmText: this.t('x_studio.post_now'),
       });
       if (!ok) return;
-      if (payload.text !== (this.text || '').trim() || payload.reply_to_id !== this.parseTweetId(this.replyToId)
-          || (payload.proposal_id || '') !== this.proposalId) return;
+      if (!this._samePost(payload)) return;
         const resp = await this._mutating('POST', '/api/x/post', payload);
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.posted'), 'success');
-          if (payload.text === (this.text || "").trim() && payload.reply_to_id === this.parseTweetId(this.replyToId)) this._resetComposer(data.tweet_id || "");
+          if (this._samePost(payload)) this._resetComposer(data.tweet_id || "");
           await Promise.all([this.loadStatus(), this.loadAudit(), this.loadDrafts()]);
         } else {
           window.showToast(data.error || data.reason || this.t('x_studio.post_failed'), 'error');
@@ -1011,6 +1055,14 @@ function xStudioPage() {
 
     async schedule() {
       if (this.busy) return;
+      if (this.composeMode === 'quote') {
+        window.showToast(this.t('x_studio.quote_posts_now'), 'error');
+        return;
+      }
+      if (this.mediaAllowed() && this._mediaList().length) {
+        window.showToast(this.t('x_studio.media_posts_now'), 'error');
+        return;
+      }
       const body = (this.text || '').trim();
       if (!body) {
         window.showToast(this.t('x_studio.text_required'), 'error');
@@ -1024,6 +1076,8 @@ function xStudioPage() {
       try {
         const whenIso = this._scheduleInstant(this.when);
         const payload = this._payload();
+        delete payload.quote_tweet_id;
+        delete payload.media_ids;
         payload.when = whenIso;
         const resp = await this._mutating('POST', '/api/scheduled/x', payload);
         const data = await resp.json().catch(() => ({}));

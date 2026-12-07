@@ -56,7 +56,9 @@ tools:
       Policy denies empty text, over-length, duplicate 30d, too many
       @mentions / $cashtags / hashtags, and over Kazma daily/monthly caps.
       Args: text (required), proposal_id (required — the saved proposal
-      item id), reply_to_id (optional, for a thread reply). All approval
+      item id), reply_to_id (optional, for a thread reply), quote_tweet_id
+      (optional, one post to quote; do not also reply to that same id),
+      media_ids (optional, up to four ids from x_upload_media). All approval
       cards surface immediately on every path — never advise the operator
       to batch or wait between posts. Never ask the operator to paste API
       secrets in chat. Do not use browser/computer_use to tweet — that
@@ -85,7 +87,8 @@ tools:
       enforced at booking. Args: text (required), when (required, once —
       '30m', '2h', or a date and time read in the operator's zone; an X post
       does not repeat), proposal_id (required — the saved proposal item id),
-      reply_to_id (optional). Rebooking a draft already booked at another
+      reply_to_id (optional), quote_tweet_id (optional, one post to quote).
+      Rebooking a draft already booked at another
       time is a conflict. The post fires only while the Kazma server is
       running.
     category: social
@@ -112,7 +115,8 @@ tools:
       official X API and answer its media_id; nothing is posted. Pass the id
       in media_ids to x_post or x_schedule_post (up to four). Args: file_path
       (jpg, png, webp, gif, mp4, mov, webm; srt or vtt subtitles), alt_text
-      (set it for every photo), for_dm (true for a direct message).
+      (required; an empty description is refused before any upload), for_dm
+      (true for a direct message).
     category: social
     prompt_chain:
       - "ارفع هالصورة لإكس وأرفقها بالمنشور"

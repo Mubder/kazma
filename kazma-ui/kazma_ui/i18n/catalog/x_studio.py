@@ -229,6 +229,33 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "رد على (معرّف التغريدة أو الرابط)",
         "en": "Reply to (tweet id or URL)",
     },
+    "x_studio.compose_reply": {"en": "Reply", "ar": "رد"},
+    "x_studio.compose_quote": {"en": "Quote", "ar": "اقتباس"},
+    "x_studio.quote_of": {"en": "Quote this post (id or URL)", "ar": "اقتبس هذه التغريدة (المعرّف أو الرابط)"},
+    "x_studio.media_ids": {"en": "Media ids", "ar": "معرّفات الوسائط"},
+    "x_studio.media_pending": {
+        "en": "Media stays off until a capability check allows it.",
+        "ar": "تبقى الوسائط متوقفة حتى يسمح فحص القدرة بها.",
+    },
+    "x_studio.alt_text_note": {
+        "en": "Upload the file with alt text first. The id from that upload goes here.",
+        "ar": "ارفع الملف مع النص البديل أولاً. معرّف ذلك الرفع يُكتب هنا.",
+    },
+    "x_studio.like": {"en": "Like", "ar": "إعجاب"},
+    "x_studio.repost": {"en": "Repost", "ar": "إعادة النشر"},
+    "x_studio.bookmark": {"en": "Bookmark", "ar": "إشارة مرجعية"},
+    "x_studio.attended_card": {
+        "en": "This fills the operation. The approval card sends it.",
+        "ar": "هذا يملأ العملية. بطاقة الموافقة هي التي ترسلها.",
+    },
+    "x_studio.quote_posts_now": {
+        "en": "A quote posts now. Scheduling here is a reply.",
+        "ar": "الاقتباس يُنشر الآن. الجدولة هنا للرد فقط.",
+    },
+    "x_studio.media_posts_now": {
+        "en": "A photo posts now. Scheduling here is text.",
+        "ar": "الصورة تُنشر الآن. الجدولة هنا للنص فقط.",
+    },
     "x_studio.reschedule": {
         "ar": "إعادة جدولة",
         "en": "Reschedule",

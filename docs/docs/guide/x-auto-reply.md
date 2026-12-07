@@ -87,6 +87,10 @@ space is refused on save and ignored while drafting.
 
 تقرأ مراقبة الإشارات حتى ثلاث صفحات. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
+A quote or a photo is attended. The operator chooses Quote rather than Reply, then approves the post. Harbor may quote a Northwind post that way. A photo needs alt text, and the attach control stays off until a capability check allows media. A like, a repost, or a bookmark only fills the operation id; the approval card is what sends it. Auto mode does not post a quote or a photo.
+
+الاقتباس والصورة يحتاجان حضور المشغّل. يختار المشغّل اقتباسًا بدل الرد، ثم يوافق على المنشور. يستطيع Harbor أن يقتبس منشور Northwind بهذه الطريقة. الصورة تحتاج نصًا بديلًا، ويبقى الإرفاق متوقفًا حتى يسمح فحص القدرة بالوسائط. الإعجاب وإعادة النشر والإشارة المرجعية تملأ معرّف العملية فقط، وبطاقة الموافقة هي التي ترسلها. الوضع التلقائي لا ينشر اقتباسًا ولا صورة.
+
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.
 The preview labels these scopes and shows the actual models and check results.

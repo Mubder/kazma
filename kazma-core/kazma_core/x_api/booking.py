@@ -93,6 +93,7 @@ def book_x_post(
     idempotency_key: str = "",
     proposal_id: str = "",
     media_ids: list[str] | None = None,
+    quote_tweet_id: str = "",
 ) -> tuple[bool, dict[str, Any]]:
     """Validate + store a scheduled X post. Returns ``(ok, payload)``.
 
@@ -135,7 +136,8 @@ def book_x_post(
                     metadata={"thread_id": thread_id, "delivery_target": delivery_target,
                               "tz": zone_name, "proposal_id": proposal_id,
                               **({"booker": booker} if booker else {}),
-                              **({"media_ids": list(media_ids)} if media_ids else {})})
+                              **({"media_ids": list(media_ids)} if media_ids else {}),
+                              **({"quote_tweet_id": str(quote_tweet_id).strip()} if quote_tweet_id else {})})
 
 
 async def publish_x_post(
@@ -145,6 +147,7 @@ async def publish_x_post(
     idempotency_key: str = "",
     origin: str = "immediate",
     metadata: dict[str, Any] | None = None,
+    quote_tweet_id: str = "",
 ) -> tuple[bool, dict[str, Any]]:
     """Validate + POST /2/tweets once. Returns ``(ok, payload)``.
 
@@ -157,7 +160,10 @@ async def publish_x_post(
         return False, {"posted": False, "outcome": "not_sent", **refused}
     from kazma_core.x_api.publication_service import publish
 
-    return await publish(text=text, reply_to_id=reply_to_id, idempotency_key=idempotency_key, origin=origin, metadata=metadata)
+    meta = dict(metadata or {})
+    if quote_tweet_id:
+        meta["quote_tweet_id"] = str(quote_tweet_id).strip()
+    return await publish(text=text, reply_to_id=reply_to_id, idempotency_key=idempotency_key, origin=origin, metadata=meta)
 
 
 async def delete_x_post(*, tweet_id: str) -> tuple[bool, dict[str, Any]]:

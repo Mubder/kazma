@@ -101,6 +101,7 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
         "acquisition.crawl.", "acquisition.crawls", "acquisition.crawls_revision"),
     "kazma-core/kazma_core/x_api/ai_budget.py::reserve_daily": ("connectors.x.ai_usage", "connectors.x.read_usage"),
     "kazma-core/kazma_core/x_api/entitlement.py::_store": ("connectors.x.entitlements",),
+    "kazma-core/kazma_core/x_api/capabilities.py::_store": ("connectors.x.capabilities",),
     "kazma-core/kazma_core/x_api/account_binding.py::record_account": ("connectors.x.",),
     # The whole X API's sign-ins (2026-11-17): the tokens are credentials,
     # the client a setting (settings_restore's connectors.x.oauth2.* rules).
