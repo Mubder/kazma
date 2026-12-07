@@ -1362,6 +1362,8 @@
                     return _k('settings.xt.hold.evaluation_stale', 'The X release evaluation is invalid or stale. Draft held for revalidation and approval.');
                 case 'evaluation_unverifiable':
                     return _k('settings.xt.hold.evaluation_unverifiable', 'Release qualification could not be verified. Draft held for approval.');
+                case 'informative_miss_unproven':
+                    return _k('settings.xt.hold.informative_miss_unproven', 'Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.');
                 default:
                     return '';
             }

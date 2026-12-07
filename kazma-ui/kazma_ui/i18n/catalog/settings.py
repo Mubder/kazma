@@ -33,6 +33,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.hold.evaluation_missing": {"en": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.", "ar": "النشر دون إشراف يحتاج تقييمًا حديثًا ثنائي اللغة راجعه إنسان. حُجزت المسودة للموافقة."},
     "settings.xt.hold.evaluation_stale": {"en": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.", "ar": "تقييم إصدار X غير صالح أو قديم. حُجزت المسودة لإعادة التحقق والموافقة."},
     "settings.xt.hold.evaluation_unverifiable": {"en": "Release qualification could not be verified. Draft held for approval.", "ar": "تعذّر التحقق من تأهيل الإصدار. حُجزت المسودة للموافقة."},
+    "settings.xt.hold.informative_miss_unproven": {"en": "Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.", "ar": "النشر التلقائي للمعلومات يحتاج حالة تقييم ردها السطر الثابت. حُجزت المسودة للموافقة."},
     "settings.xt.mode_name.draft": {"en": "draft", "ar": "المسودة"},
     "settings.xt.mode_name.auto": {"en": "auto", "ar": "النشر التلقائي"},
     "settings.xt.reason.connector_not_ready": {"en": "The X connector is not posting-ready — save and test the credentials above.", "ar": "موصل X غير جاهز للنشر — احفظ بيانات الاعتماد أعلاه واختبرها."},

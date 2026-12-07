@@ -819,19 +819,22 @@ def _knowledge_notes_sync(
             # embeds the query. Fetch only active chunks in authorized libraries.
             from types import SimpleNamespace
 
-            ranked = sorted((pair for ident in ids for pair in store.fts_search(q, ident, limit=cap)), key=lambda pair: pair[1])[:cap]
+            ranked = sorted((pair for ident in ids for pair in store.fts_search(q, ident, limit=cap)), key=lambda pair: pair[1])
             rows = store.get_chunks_by_ids([ident for ident, _ in ranked])
-            hits = [SimpleNamespace(**rows[ident]) for ident, _ in ranked if ident in rows and rows[ident]["library_id"] in ids]
+            # Drop a hit whose library is outside the set before the cap, so
+            # it cannot take a slot from the chunk that answers.
+            hits = [SimpleNamespace(**rows[ident]) for ident, _ in ranked
+                    if ident in rows and rows[ident]["library_id"] in ids][:cap]
         else:
             hits = index.search_all_sync(q, ids, top_k=cap)
             from types import SimpleNamespace
 
             # Rehydrate active provenance at use time; an index hit can race a
             # document retirement or content update after ranking.
-            hit_ids = [str(getattr(hit, "chunk_id", "") or "") for hit in hits[:cap]]
+            hit_ids = [str(getattr(hit, "chunk_id", "") or "") for hit in hits]
             rows = store.get_chunks_by_ids([ident for ident in hit_ids if ident])
             hits = [SimpleNamespace(**rows[ident]) for ident in hit_ids
-                    if ident in rows and rows[ident]["library_id"] in ids]
+                    if ident in rows and rows[ident]["library_id"] in ids][:cap]
         chunks: list[str] = []
         libs_used: list[str] = []
         sources: list[dict[str, Any]] = []
@@ -1216,10 +1219,12 @@ async def _handle_summon_claimed(
             libraries=tuple(libs[:20]),
         )
     pure_miss = bool(informative) and grounding.hit_count == 0 and len(informative) == len(subjects)
+    informative_miss = False
     if pure_miss:
         from kazma_core.x_api.acceptance import informative_miss_line
 
         draft = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
+        informative_miss = True
     else:
         try:
             draft = await draft_reply(
@@ -1243,6 +1248,7 @@ async def _handle_summon_claimed(
             line = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
             if line not in draft:
                 draft = f"{draft}\n{line}".strip()
+            informative_miss = True
     from kazma_core.x_api.capabilities import draft_char_cap
 
     screen = screen_draft(draft, subject, maximum=await asyncio.to_thread(draft_char_cap))
@@ -1263,6 +1269,7 @@ async def _handle_summon_claimed(
         from kazma_core.x_api.acceptance import informative_miss_line
 
         draft = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
+        informative_miss = True
         checks = tuple(check for check in checks if not (check.check == "evidence" and check.verdict == "fail"))
     check_data = tuple(check.to_dict() for check in checks)
     routing = routed.to_dict()
@@ -1270,6 +1277,7 @@ async def _handle_summon_claimed(
                 "summon_context": summon_context or {},
                 "models": list(current_x_models()), "subject_id": shown_id, "subject_revision": subject.revision,
                 "subject_ids": [item.id for item in subjects if item.id != "objective"],
+                "informative_miss": informative_miss,
                 "auto_hold": auto_hold, "approval_basis": approval_basis, "usage": current_x_usage(),
                 "effective_policy": {"side": "" if shown_id == "" else subject.side,
                                      "target": "" if shown_id == "" else (subject.target or subject.id),

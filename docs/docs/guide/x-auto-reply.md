@@ -91,6 +91,10 @@ A quote or a photo is attended. The operator chooses Quote rather than Reply, th
 
 الاقتباس والصورة يحتاجان حضور المشغّل. يختار المشغّل اقتباسًا بدل الرد، ثم يوافق على المنشور. يستطيع Harbor أن يقتبس منشور Northwind بهذه الطريقة. الصورة تحتاج نصًا بديلًا، ويبقى الإرفاق متوقفًا حتى يسمح فحص القدرة بالوسائط. الإعجاب وإعادة النشر والإشارة المرجعية تملأ معرّف العملية فقط، وبطاقة الموافقة هي التي ترسلها. الوضع التلقائي لا ينشر اقتباسًا ولا صورة.
 
+Conversations can filter Informative, a composed reply, and Context incomplete. An Objective row has no subject and was not skipped. Harbor can be Support while Northwind is Against in the same reply. An Informative miss stays the fixed line, in English or Arabic: the answer is not in the selected notes. Auto stays off until a release report is approved. Informative auto also needs that fixed line in the shadow report. Support and Against do not wait for a stack of articles.
+
+يمكن تصفية المحادثات على معلومات، أو رد مركّب، أو سياق غير مكتمل. الصف الموضوعي بلا موضوع ولم يُتخطَّ. قد يكون Harbor مع الموقف بينما Northwind ضد في الرد نفسه. إذا غاب الجواب من الملاحظات فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة. يبقى النشر التلقائي متوقفًا حتى يُعتمد تقرير الإصدار. النشر التلقائي للمعلومات يحتاج ذلك السطر في تقرير التقييم أيضًا. مع وضد لا ينتظران مجموعة مقالات.
+
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.
 The preview labels these scopes and shows the actual models and check results.

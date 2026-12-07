@@ -58,6 +58,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.subjects_suggest": {"en": "Use the target as a matching word", "ar": "استخدم الهدف ككلمة مطابقة"},
     "x_studio.subjects_remove": {"en": "Remove", "ar": "إزالة"},
     "x_studio.side_informative": {"en": "Informative", "ar": "معلومات"},
+    "x_studio.filter_composed": {"en": "Composed", "ar": "مركّب"},
+    "x_studio.filter_incomplete": {"en": "Context incomplete", "ar": "السياق غير مكتمل"},
     "x_studio.subjects_settings_link": {"en": "Connection, caps, and models stay in Settings.", "ar": "الاتصال والحدود والنماذج تبقى في الإعدادات."},
     "x_studio.threads": {"en": "Threads", "ar": "سلاسل المنشورات"},
     "x_studio.thread_description": {

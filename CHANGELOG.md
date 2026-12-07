@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Draft mode holds the four behaviors (2026-12-07)
+
+- **The shadow table records the chips.** Support stays Support when the post attacks that target. Against stays Against when the post praises it. Two targets are one reply. No chip is Objective. Opposite sides of one target are held. An Informative miss does not call the drafter, and the row records that miss.
+- **Notes stay inside the selected libraries.** The chunk that answers outranks a keyword cousin, in English and in Arabic. A chunk from another library cannot take one of the eight slots.
+- **Conversations filter** Informative, a composed reply, and incomplete context. Objective is still an empty subject that was not skipped.
+- **Auto stays off** for a new install. Support and Against are not blocked on a stack of articles. Informative auto also needs a shadow case whose reply is the fixed miss line.
+- **The qualification fingerprint moves** because the reply path and the shadow report changed. An install already in auto drops to draft until a new release report is approved.
+
 ## A quote or a photo is an attended post (2026-12-07)
 
 - **One publish path.** A quote and a photo go through the same post the studio already sends. The same caps, the duplicate window, and the durable row apply. An unknown outcome is not sent again. Posting, deleting, and uploading stay off `x_api_act`.
