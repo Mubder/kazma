@@ -751,15 +751,31 @@ class XReplyStore:
             raise ValueError("Search exceeds 200 characters")
         from kazma_core.x_api.reply_style import TONES
 
-        if side not in ("", "support", "against", "written") or (mood and mood not in TONES):
+        if side not in ("", "support", "against", "written", "informative", "composed", "incomplete") or (mood and mood not in TONES):
             raise ValueError("Unknown stance or tone filter")
         cap = max(1, min(100, int(limit)))
+        decision = "CASE WHEN json_valid(decision_json) THEN decision_json ELSE '{}' END"
+        extra = ""
+        side_args: tuple[Any, ...] = (side, side, side)
+        if side == "informative":
+            extra = (f" AND (json_extract({decision}, '$.effective_policy.side') = 'informative' "
+                     f"OR EXISTS (SELECT 1 FROM json_each(json_extract({decision}, '$.effective_policy.behaviors')) "
+                     "WHERE value = 'informative')) ")
+            side_args = ()
+        elif side == "composed":
+            extra = f" AND json_array_length(json_extract({decision}, '$.subject_ids')) > 1 "
+            side_args = ()
+        elif side == "incomplete":
+            extra = (f" AND (json_extract({decision}, '$.context.pack_complete') = 0 "
+                     f"OR json_extract({decision}, '$.context.complete') = 0) ")
+            side_args = ()
         where = ("tenant_id = ? AND archived_at IS NULL AND (? = '' OR status = ?) "
                  "AND (? = '' OR instr(lower(parent_text || ' ' || draft_text || ' ' || summon_id || ' ' || target_handle), lower(?)) > 0) "
-                 "AND (? = '' OR json_extract(CASE WHEN json_valid(decision_json) THEN decision_json ELSE '{}' END, '$.effective_policy.side') = ? "
-                 "OR (? = 'written' AND json_extract(CASE WHEN json_valid(decision_json) THEN decision_json ELSE '{}' END, '$.effective_policy.side') = '')) "
-                 "AND (? = '' OR json_extract(CASE WHEN json_valid(decision_json) THEN decision_json ELSE '{}' END, '$.effective_policy.mood') = ?)")
-        args = (x_tenant_id(), state, state, query, query, side, side, side, mood, mood)
+                 + ("AND (? = '' OR json_extract(" + decision + ", '$.effective_policy.side') = ? "
+                    "OR (? = 'written' AND json_extract(" + decision + ", '$.effective_policy.side') = '')) " if side_args else "")
+                 + extra
+                 + "AND (? = '' OR json_extract(" + decision + ", '$.effective_policy.mood') = ?)")
+        args = (x_tenant_id(), state, state, query, query, *side_args, mood, mood)
         paging = " AND (created_at < ? OR (created_at = ? AND summon_id < ?))" if boundary else ""
         with self._lock:
             conn = self._connect()

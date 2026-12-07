@@ -1362,6 +1362,8 @@
                     return _k('settings.xt.hold.evaluation_stale', 'The X release evaluation is invalid or stale. Draft held for revalidation and approval.');
                 case 'evaluation_unverifiable':
                     return _k('settings.xt.hold.evaluation_unverifiable', 'Release qualification could not be verified. Draft held for approval.');
+                case 'informative_miss_unproven':
+                    return _k('settings.xt.hold.informative_miss_unproven', 'Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.');
                 default:
                     return '';
             }
@@ -1427,7 +1429,7 @@
             this.xReply.subjects.push({
                 schema_version: 2, revision: 1, target: '', aliases: [], exclusions: [], scope: '',
                 exceptions: [], allowed_moods: [], allow_draft: true, allow_auto: false,
-                evidence_policy: 'required', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
+                evidence_policy: '', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
                 id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20), match: [], view: '', mood: 'professional', side: 'support', register: '',
                 reply_style: {}, _advanced: false, _newCard: true,
                 hard_lines: [], examples: [], _matchText: '', _hardText: '', _exText: '',
@@ -1594,7 +1596,7 @@
                 };
                 ['schema_version', 'revision', 'target', 'aliases', 'exclusions', 'scope', 'exceptions',
                  'allowed_moods', 'allow_draft', 'allow_auto', 'evidence_policy', 'evidence_max_age_days', 'required_checks',
-                 'counterexamples', 'owner', 'change_reason', 'reply_style'].forEach(function (key) {
+                 'counterexamples', 'owner', 'change_reason', 'reply_style', 'libraries'].forEach(function (key) {
                     if (s[key] !== undefined) card[key] = s[key];
                 });
                 return card;

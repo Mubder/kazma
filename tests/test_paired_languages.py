@@ -285,15 +285,15 @@ def _login_page(title: str) -> bool:
 
 
 def _opinion_ask(text: str) -> bool:
-    from kazma_core.x_api.stance import is_opinion_ask
+    from kazma_core.x_api.stance import _is_opinion_ask
 
-    return is_opinion_ask(text)
+    return _is_opinion_ask(text)
 
 
 def _summon_side(text: str) -> str:
-    from kazma_core.x_api.stance import side_from_summon
+    from kazma_core.x_api.stance import _side_from_summon
 
-    return side_from_summon(text)
+    return _side_from_summon(text)
 
 
 def _speech_kept(text: str) -> bool:

@@ -36,6 +36,28 @@ def base_key(key: str) -> str:
     return key
 
 
+def _x_entitlements(value: Any) -> Any:
+    """The entitlement probe record. The probe is the writer; a settings
+    save of another shape is refused."""
+    from kazma_core.x_api.entitlement import normalize_entitlements
+
+    try:
+        return normalize_entitlements(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
+
+
+def _x_capabilities(value: Any) -> Any:
+    """The media and note-write record. A probe is the writer; another
+    shape is refused so a restore cannot invent ``allowed``."""
+    from kazma_core.x_api.capabilities import normalize_capabilities
+
+    try:
+        return normalize_capabilities(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
+
+
 def _timezone(value: Any) -> Any:
     # A cron timezone the scheduler cannot resolve falls back to UTC with only
     # a warn-once, so a typo would silently become "always UTC".
@@ -305,6 +327,16 @@ def _report_url(value: Any) -> Any:
     if not text.startswith("https://") or len(text) > 300 or any(c.isspace() for c in text):
         raise SettingRejected("The inbox is an https:// address (or empty: reports are only saved here).")
     return text
+
+
+def _filtered_stream_off(value: Any) -> bool:
+    """The filtered stream stays off. A true value is refused."""
+    if value is False or value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in ("false", "0", "off", "no", ""):
+        return False
+    raise SettingRejected("Filtered stream stays off.")
 
 
 def _strict_bool(value: Any) -> Any:
@@ -582,6 +614,8 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.checkpoint_retention import RETENTION_KEY
     from kazma_core.cron.settings import FIRE_WITHOUT_HITL_KEY, SETTING_BOUNDS
     from kazma_core.docker_cli import ENGINE_KEY
+    from kazma_core.x_api.capabilities import CAPABILITIES_KEY
+    from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import TENANT_MODE_KEY
@@ -603,6 +637,9 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
 
     return {
+        "connectors.x.entitlements": (_x_entitlements, "connectors"),
+        CAPABILITIES_KEY: (_x_capabilities, "connectors"),
+        FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),
         "cron.timezone": (_timezone, None),

@@ -148,21 +148,53 @@
 
   <details class="card xs-card" style="margin-bottom:12px;" @toggle="if ($event.target.open) loadHealth()">
     <summary>{{ t('x_studio.health') }}</summary>
-    <button class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>
+    <button type="button" class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>
+    <button type="button" class="btn btn-secondary btn-sm" @click="probeEntitlements()" :disabled="healthBusy">{{ t('x_studio.health_probe') }}</button>
     <p x-show="healthError" role="alert" x-text="healthError" translate="no" :dir="textDir(healthError)" x-cloak></p>
     <template x-if="health">
       <div>
         <p>{{ t('x_studio.health_scope') }}</p>
         <template x-for="(loop, name) in health.loops" :key="name">
           <p><strong x-text="t('x_studio.health_' + name)"></strong>: <span x-text="loop.running ? (loop.stale ? t('x_studio.health_stale') : t('x_studio.health_running')) : t('x_studio.health_stopped')"></span>
-            · <span x-text="convWhen(loop.last_success_at)"></span> · <span x-text="loop.failures || 0"></span></p>
+            · <span x-text="convWhen(loop.last_success_at)"></span> · <span x-text="loop.failures || 0"></span>
+            <span x-show="name === 'mentions'" x-cloak> · {{ t('x_studio.health_pages') }} <span x-text="loop.pages_read || 0"></span>
+            · {{ t('x_studio.health_last_429') }} <span x-text="convWhen(loop.last_429_at)"></span>
+            · {{ t('x_studio.health_poll_lag') }} <span x-text="loop.poll_lag_s == null ? t('x_studio.health_absent') : loop.poll_lag_s"></span></span></p>
         </template>
         <p>{{ t('x_studio.health_repairs') }}: <span x-text="health.publication.pending_repairs"></span> · <span x-text="convWhen(health.publication.oldest_repair_at)"></span></p>
         <p>{{ t('x_studio.health_notifications') }}: <span x-text="health.publication.pending_notifications + health.replies.pending_notifications"></span></p>
         <p>{{ t('x_studio.health_unknown') }}: <span x-text="health.publication.states.outcome_unknown || 0"></span></p>
         <p>{{ t('x_studio.health_models') }}: <span x-text="health.replies.model_calls"></span> · <span x-text="health.replies.output_tokens"></span></p>
         <p>{{ t('x_studio.health_usage_missing') }}: <span x-text="health.replies.missing_usage"></span></p>
-        <p>{{ t('x_studio.health_capabilities') }}</p>
+        <p>{{ t('x_studio.health_context_complete') }}: <span x-text="health.replies.context_complete_share == null ? t('x_studio.health_absent') : health.replies.context_complete_share"></span></p>
+        <p>{{ t('x_studio.health_kb_hit_rate') }}: <span x-text="health.replies.kb_hit_rate == null ? t('x_studio.health_absent') : health.replies.kb_hit_rate"></span></p>
+        <p>{{ t('x_studio.health_verification_unknown') }}: <span x-text="health.replies.verification_unknown_rate == null ? t('x_studio.health_absent') : health.replies.verification_unknown_rate"></span></p>
+        <p>{{ t('x_studio.health_local_reads') }}: <span x-text="(health.usage || {}).local_reads"></span> / <span x-text="(health.usage || {}).local_max_daily_reads"></span></p>
+        <p>{{ t('x_studio.health_x_usage') }}: <span x-text="usageWord(health.usage)"></span></p>
+        <p>{{ t('x_studio.health_capabilities') }}: <span x-text="(health.capabilities || {}).media || ''"></span></p>
+        <p x-show="health.capabilities && health.capabilities.media !== 'allowed'" x-cloak>{{ t('x_studio.media_pending') }}</p>
+        <p><strong>{{ t('x_studio.health_entitlements') }}</strong></p>
+        <p>{{ t('x_studio.health_entitlements_note') }}</p>
+        <template x-if="health.entitlements">
+          <div>
+            <p>{{ t('x_studio.entitlement_mentions') }}: <span x-text="entitlementWord(health.entitlements.mentions)"></span></p>
+            <p>{{ t('x_studio.entitlement_recent_search') }}: <span x-text="entitlementWord(health.entitlements.recent_search)"></span></p>
+            <p>{{ t('x_studio.entitlement_stream_rules') }}: <span x-text="entitlementWord(health.entitlements.stream_rules)"></span></p>
+            <p>{{ t('x_studio.health_stream') }}: <span x-text="streamWord(health.stream)"></span></p>
+          </div>
+        </template>
+        <p><strong>{{ t('x_studio.health_skips') }}</strong></p>
+        <template x-if="health.replies && health.replies.skip_histogram">
+          <div>
+            <p>{{ t('x_studio.status_skipped') }}: <span x-text="health.replies.skip_histogram.statuses.skipped"></span></p>
+            <p>{{ t('x_studio.status_failed') }}: <span x-text="health.replies.skip_histogram.statuses.failed"></span></p>
+            <p>{{ t('x_studio.status_awaiting_approval') }}: <span x-text="health.replies.skip_histogram.statuses.awaiting_approval"></span></p>
+            <p>{{ t('x_studio.health_needs_review') }}: <span x-text="health.replies.skip_histogram.needs_review"></span></p>
+            <template x-for="(row, index) in health.replies.skip_histogram.reasons" :key="index">
+              <p translate="no" :dir="textDir(row.reason)"><span x-text="row.reason"></span> · <span x-text="row.count"></span></p>
+            </template>
+          </div>
+        </template>
       </div>
     </template>
   </details>
@@ -253,6 +285,12 @@
                 x-effect="stampAr($el, text)"
                 placeholder="{{ t('x_studio.placeholder') }}"></textarea>
       <div class="xs-thread">
+        <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-secondary' : 'btn btn-primary'"
+                @click="composeMode = 'reply'">{{ t('x_studio.compose_reply') }}</button>
+        <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-primary' : 'btn btn-secondary'"
+                @click="composeMode = 'quote'">{{ t('x_studio.compose_quote') }}</button>
+      </div>
+      <div class="xs-thread" x-show="composeMode !== 'quote'">
         <div class="grow">
           <label for="xs-reply">{{ t('x_studio.reply_to') }}</label>
           <input id="xs-reply" class="form-input" type="text" x-model="replyToId"
@@ -261,6 +299,25 @@
         <button class="btn btn-secondary btn-sm" type="button" x-show="replyToId" x-cloak
                 @click="clearThread()">{{ t('x_studio.clear_thread') }}</button>
       </div>
+      <div class="xs-thread" x-show="composeMode === 'quote'" x-cloak>
+        <div class="grow">
+          <label for="xs-quote">{{ t('x_studio.quote_of') }}</label>
+          <input id="xs-quote" class="form-input" type="text" x-model="quoteOf"
+                 @change="quoteOf = parseTweetId(quoteOf)">
+        </div>
+      </div>
+      <div x-show="mediaAllowed()" x-cloak>
+        <label for="xs-media">{{ t('x_studio.media_ids') }}</label>
+        <input id="xs-media" class="form-input" type="text" x-model="mediaIds">
+        <p class="xs-meta">{{ t('x_studio.alt_text_note') }}</p>
+      </div>
+      <p class="xs-meta" x-show="!mediaAllowed()">{{ t('x_studio.media_pending') }}</p>
+      <div class="xs-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('likePost')">{{ t('x_studio.like') }}</button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('repostPost')">{{ t('x_studio.repost') }}</button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('createUsersBookmark')">{{ t('x_studio.bookmark') }}</button>
+      </div>
+      <p class="xs-meta" x-show="attendedOperation" x-cloak>{{ t('x_studio.attended_card') }} <span translate="no" x-text="attendedOperation"></span></p>
       <div class="xs-counts">
         <span class="badge badge-neutral xs-pill" x-show="replyToId" x-cloak
               x-text="t('x_studio.thread_on') + ' ' + replyToId"></span>
@@ -438,6 +495,66 @@
     <p style="font-size:.76rem;color:var(--text-muted);margin:.4rem 0 0;">
       {{ t('x_studio.conv_refresh_hint') }}
     </p>
+    <section id="xs-subjects" style="margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--border);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;">
+        <h3 style="margin:0;font-size:1rem;">{{ t('x_studio.subjects_title') }}</h3>
+        <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                @click="addSubject()">{{ t('x_studio.subjects_add') }}</button>
+      </div>
+      <p style="font-size:.76rem;color:var(--text-muted);margin:.35rem 0 .6rem;">{{ t('x_studio.subjects_hint') }}
+        <a href="/settings?tab=x">{{ t('x_studio.subjects_settings_link') }}</a></p>
+      <p x-show="!canEditSubjects" x-cloak style="font-size:.8rem;color:var(--text-muted);">{{ t('x_studio.subjects_readonly') }}</p>
+      <p x-show="subjectsError" x-cloak class="xs-error" translate="no" :dir="textDir(subjectsError)" x-text="subjectsError"></p>
+      <template x-for="(card, index) in subjectCards" :key="card.id">
+        <div class="xs-filters" style="align-items:end;">
+          <div class="form-group">
+            <label :for="'xs-subject-side-' + index">{{ t('x_studio.filter_side') }}</label>
+            <select class="form-select" :id="'xs-subject-side-' + index" x-model="card.side" :disabled="!canEditSubjects">
+              <option value="support">{{ t('settings.xt.side_support') }}</option>
+              <option value="against">{{ t('settings.xt.side_against') }}</option>
+              <option value="informative">{{ t('x_studio.side_informative') }}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-target-' + index">{{ t('x_studio.subjects_target') }}</label>
+            <input class="form-input" :id="'xs-subject-target-' + index" type="text" maxlength="200"
+                   x-model="card.target" :disabled="!canEditSubjects">
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-chips-' + index">{{ t('x_studio.subjects_chips') }}</label>
+            <input class="form-input" :id="'xs-subject-chips-' + index" type="text" maxlength="500"
+                   x-model="card.chipsText" :disabled="!canEditSubjects">
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-mood-' + index">{{ t('x_studio.subjects_tone') }}</label>
+            <select class="form-select" :id="'xs-subject-mood-' + index" x-model="card.mood" :disabled="!canEditSubjects">
+              {% for mood in ['professional', 'friendly', 'humorous', 'roast', 'angry', 'dry', 'deadpan', 'supportive'] %}
+              <option value="{{ mood }}">{{ t('settings.xt.mood_' + mood) }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group" x-show="card.side === 'informative'" x-cloak>
+            <span>{{ t('x_studio.subjects_libraries') }}</span>
+            <template x-for="lib in subjectLibraries" :key="lib.id">
+              <label style="display:flex;gap:.4rem;align-items:center;font-size:.84rem;">
+                <input type="checkbox" :value="lib.id" :disabled="!canEditSubjects"
+                       :checked="(card.libraryIds || []).indexOf(lib.id) !== -1"
+                       @change="toggleSubjectLibrary(card, lib.id, $event.target.checked)">
+                <span translate="no" :dir="textDir(lib.name || lib.id)" x-text="lib.name || lib.id"></span>
+              </label>
+            </template>
+          </div>
+          <div class="form-group" style="display:flex;gap:.4rem;">
+            <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                    @click="suggestChip(card)">{{ t('x_studio.subjects_suggest') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                    @click="subjectCards.splice(index, 1)">{{ t('x_studio.subjects_remove') }}</button>
+          </div>
+        </div>
+      </template>
+      <button type="button" class="btn btn-primary btn-sm" x-show="canEditSubjects" x-cloak
+              :disabled="subjectsBusy" @click="saveSubjects()">{{ t('x_studio.subjects_save') }}</button>
+    </section>
     <p x-show="!convLoading && !conversations.length && loadStates.conversations && !loadStates.conversations.error" x-cloak
        style="font-size:.84rem;color:var(--text-muted);margin-top:.75rem;">
       {{ t('x_studio.conv_empty') }}
@@ -464,6 +581,9 @@
           <option value="">{{ t('x_studio.all_sides') }}</option>
           <option value="support">{{ t('settings.xt.side_support') }}</option>
           <option value="against">{{ t('settings.xt.side_against') }}</option>
+          <option value="informative">{{ t('x_studio.side_informative') }}</option>
+          <option value="composed">{{ t('x_studio.filter_composed') }}</option>
+          <option value="incomplete">{{ t('x_studio.filter_incomplete') }}</option>
           <option value="written">{{ t('settings.xt.side_written') }}</option>
         </select>
       </div>
@@ -498,7 +618,8 @@
         </div>
         <div class="foot">
           <span class="xs-meta" x-show="c.reason && c.reply" x-cloak translate="no" :dir="textDir(c.reason)" x-text="c.reason"></span>
-          <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).side !== undefined" x-text="tOr('settings.xt.side_' + ((c.effective_policy || {}).side || 'written'), '')" x-cloak></span>
+          <span class="badge badge-neutral xs-pill" x-show="c.objective" x-cloak>{{ t('x_studio.objective_badge') }}</span>
+          <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).side !== undefined && !c.objective" x-text="tOr('settings.xt.side_' + ((c.effective_policy || {}).side || 'written'), '')" x-cloak></span>
           <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).mood" x-text="tOr('settings.xt.mood_' + ((c.effective_policy || {}).mood || 'professional'), '')" x-cloak></span>
           <span x-show="(c.effective_policy || {}).target" translate="no" dir="auto" x-text="(c.effective_policy || {}).target" x-cloak></span>
           <template x-for="check in (c.checks || [])" :key="check.check">

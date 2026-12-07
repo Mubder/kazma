@@ -57,6 +57,9 @@ _DEFAULT_POLL = 600.0
 #: token should not mean one doomed request every ten minutes forever.
 _MAX_CONSECUTIVE_ERRORS = 5
 _BACKOFF_S = 3600.0
+#: A 429 waits until reset, and not past one poll plus this cushion.
+_RATE_CUSHION_S = 30.0
+_pages_this_poll = 0
 
 
 def get_mentions_task() -> asyncio.Task | None:
@@ -96,12 +99,18 @@ async def ensure_mentions_loop() -> bool:
     owner's space, whole, once Spaces is enforced (``x_work_scope``): the
     poller answers mentions of the owner's X account.
     """
+    from kazma_core.x_api.filtered_stream import filtered_stream_status
     from kazma_core.x_api.ownership import x_work_scope
     from kazma_core.x_api.stance import get_reply_config
 
     owners = await asyncio.to_thread(x_work_scope, "default")
     with owners():
+        # The stream status reads the owner's entitlements. Outside this
+        # scope that read asks for a space and the poller never starts.
         cfg = await asyncio.to_thread(get_reply_config)  # ConfigStore + vault reads
+        stream = await asyncio.to_thread(filtered_stream_status)
+    if stream == "on":
+        logger.error("[x-mentions] filtered stream stays off")
     if cfg.can_draft():
         await start_mentions_loop()
         task = get_mentions_task()
@@ -111,6 +120,7 @@ async def ensure_mentions_loop() -> bool:
 
 
 async def _loop(poll_interval: float | None) -> None:
+    from kazma_core.x_api.client import XApiError
     from kazma_core.x_api.health import record_cycle
 
     errors = 0
@@ -138,28 +148,98 @@ async def _loop(poll_interval: float | None) -> None:
                 if cfg.can_draft():
                     await poll_once(cfg=cfg)
             errors = 0
-            await asyncio.to_thread(record_cycle, "mentions", success=True, interval=wait)
+            await asyncio.to_thread(
+                record_cycle, "mentions", success=True, interval=wait, pages=_pages_this_poll,
+            )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
-            errors += 1
-            await asyncio.to_thread(record_cycle, "mentions", success=False, interval=wait,
-                                    error=_describe_failure(exc))
-            logger.error("[x-mentions] poll error (%d consecutive): %s", errors,
-                         _describe_failure(exc), exc_info=True)
-            if errors >= _MAX_CONSECUTIVE_ERRORS:
-                logger.error(
-                    "[x-mentions] %d consecutive failures — backing off %.0fs. %s",
-                    errors, _BACKOFF_S, _failure_advice(exc),
+        except XApiError as exc:
+            if exc.status == 429:
+                wait = _rate_limit_wait(exc, poll_interval=wait)
+                await asyncio.to_thread(
+                    record_cycle, "mentions", success=False, interval=wait,
+                    error=_describe_failure(exc), rate_limited=True, pages=_pages_this_poll,
                 )
-                wait = _BACKOFF_S
-                errors = 0
+                logger.warning("[x-mentions] rate limited (HTTP 429); waiting %.0fs", wait)
+            else:
+                errors, wait = await _count_hard_failure(exc, errors=errors, wait=wait)
+        except Exception as exc:
+            errors, wait = await _count_hard_failure(exc, errors=errors, wait=wait)
         await asyncio.sleep(wait)
 
 
 #: The statuses X answers when the account may not read mentions: the Free
 #: tier, a revoked or wrong token. Only these get the tier/token advice.
 _REFUSED_STATUSES = frozenset({401, 403})
+
+
+def _remember_pages(count: int) -> None:
+    global _pages_this_poll
+    _pages_this_poll = int(count or 0)
+
+
+async def _read_usage(client: Any) -> None:
+    """One usage read after mentions succeeded. The class, not the instance:
+    a mock invents attributes and would look like a usage call."""
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.health import remember_usage, usage_refused
+
+    if usage_refused():
+        return
+    method = getattr(type(client), "get_usage", None)
+    if method is None:
+        return
+    try:
+        body = await method(client)
+    except XApiError as exc:
+        if exc.status == 403:
+            remember_usage(None, entitled=False)
+        return
+    if isinstance(body, dict):
+        remember_usage(body, entitled=True)
+
+
+def _rate_limit_wait(exc: BaseException, *, poll_interval: float, now: float | None = None) -> float:
+    """Sleep until X's reset, and not past one poll interval plus a cushion."""
+    import math
+    import time
+
+    clock = time.time() if now is None else now
+    cap = max(1.0, float(poll_interval)) + _RATE_CUSHION_S
+    waits: list[float] = []
+    for value, absolute in (
+        (getattr(exc, "retry_after_seconds", None), False),
+        (getattr(exc, "rate_limit_reset", None), True),
+    ):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number >= 0:
+            waits.append(number - clock if absolute else number)
+    if not waits:
+        return max(1.0, min(cap, float(poll_interval)))
+    return max(1.0, min(cap, max(waits)))
+
+
+async def _count_hard_failure(exc: BaseException, *, errors: int, wait: float) -> tuple[int, float]:
+    """401, 403, and transport failures still earn the hour of backoff."""
+    from kazma_core.x_api.health import record_cycle
+
+    errors += 1
+    await asyncio.to_thread(
+        record_cycle, "mentions", success=False, interval=wait, error=_describe_failure(exc),
+        http_status=getattr(exc, "status", None),
+    )
+    logger.error("[x-mentions] poll error (%d consecutive): %s", errors,
+                 _describe_failure(exc), exc_info=True)
+    if errors >= _MAX_CONSECUTIVE_ERRORS:
+        logger.error(
+            "[x-mentions] %d consecutive failures — backing off %.0fs. %s",
+            errors, _BACKOFF_S, _failure_advice(exc),
+        )
+        return 0, _BACKOFF_S
+    return errors, wait
 
 
 def _describe_failure(exc: BaseException) -> str:
@@ -294,19 +374,27 @@ async def _walk_off_ours(
     my_user_id: str,
     *,
     hops: int = 8,
+    seen: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Climb replied_to / quoted until the post is not ours.
 
     Deep-thread follow-ups sit under Kazma's last reply, so the immediate
     parent is us. One extra hop after leaving our tweets prefers the
     original (SpaceX/NVIDIA/…) over the operator's previous @mention.
+    ``seen`` collects the posts this walk already read, for the transcript.
     """
     from kazma_core.x_api.client import XApiError
+
+    def _keep(post: Any) -> None:
+        if seen is not None and isinstance(post, dict) and post.get("id"):
+            seen.append(dict(post))
 
     current = dict(tweet or {})
     inc = dict(includes or {})
     my = str(my_user_id or "")
+    _keep(current)
     for _ in range(max(1, hops)):
+        _keep(current)
         author = str(current.get("author_id") or "")
         if author and my and author != my:
             up = _ref_id(current, "quoted") or _ref_id(current, "replied_to")
@@ -319,6 +407,7 @@ async def _walk_off_ours(
                     except XApiError:
                         nxt = None
                 if nxt and str(nxt.get("author_id") or "") != my:
+                    _keep(nxt)
                     return dict(nxt), dict(ninc or inc)
             return current, inc
         up = _ref_id(current, "quoted") or _ref_id(current, "replied_to")
@@ -405,18 +494,25 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     stored_since = await asyncio.to_thread(store.get_since_id, account_id=uid)
     since_id = "" if ignore_cursor else stored_since
     start_time = _snowflake_start_time(since_id) if since_id else ""
+    pages = 0
     try:
-        # One read per poll. The cursor is the time the last handled mention
-        # was minted (see _snowflake_start_time), never its id.
-        if start_time:
+        # Up to three pages. The cursor is the time the last handled mention
+        # was minted (see _snowflake_start_time), never its id. One read per page.
+        reader = getattr(client, "read_mention_pages", None)
+        if reader is not None:
+            tweets, includes, pages = await reader(uid, start_time=start_time, max_results=100)
+        elif start_time:
             tweets, includes = await client.get_mentions(uid, start_time=start_time)
+            pages = 1
         else:
             tweets, includes = await client.get_mentions(uid)
+            pages = 1
         if since_id:
             # start_time is inclusive and second-grained: drop the boundary
             # mention and anything older in the same second.
             tweets = [t for t in tweets if _id_key(str(t.get("id") or "")) > _id_key(since_id)]
     except XApiError as exc:
+        _remember_pages(pages)
         if exc.status in (401, 403):
             logger.error(
                 "[x-mentions] HTTP %d reading mentions. Check X account access, "
@@ -425,6 +521,8 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 exc.status,
             )
         raise
+    _remember_pages(pages)
+    await _read_usage(client)
 
     if not tweets:
         # The commonest state, and it was invisible. "Polled, nothing new" and
@@ -495,8 +593,39 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         target_followers = None
         p_author: dict[str, Any] | None = author if isinstance(author, dict) else None
         included = _index_tweets(includes)
+        parent = None
+        p_includes = includes
+        packed = None
+        chain: list[dict[str, Any]] = []
 
-        if source_id:
+        from kazma_core.x_api.conversation_pack import local_context, search_pack
+
+        conversation_id = str(tweet.get("conversation_id") or "")
+        found = await search_pack(
+            client, mention=tweet, includes=includes, my_user_id=uid, conversation_id=conversation_id,
+        )
+        if found is not None:
+            parent_text = found.parent_text or text
+            parent_handle = found.parent_handle or summoner
+            parent_id = found.parent_id or tid
+            target_followers = found.followers
+            if isinstance(found.author, dict):
+                p_author = found.author
+            packed = found.context
+            source_id = "" if parent_id == tid else parent_id
+            if (
+                parent_handle == my_handle
+                and replied_id
+                and not quoted_id
+                and not url_id
+                and not cfg.is_trusted_summoner(summoner)
+            ):
+                await _skip(
+                    "reply to our own post — only @mentions summon, "
+                    "not thread replies"
+                )
+                continue
+        elif source_id:
             parent = included.get(source_id)
             p_includes = includes
             if parent is None:
@@ -515,13 +644,15 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 and not quoted_id
                 and not url_id
             )
+            if isinstance(parent, dict):
+                chain.append(dict(parent))
             if own_thread:
                 # Live 2026-09-19: @KazmaAI How would you assess it vs Whisper
                 # sat under our last reply and was skipped. Trusted follow-ups
                 # (and #Open strangers) must keep talking; walk up to the
                 # original post so the draft is not about our own tweet.
                 parent, p_includes = await _walk_off_ours(
-                    client, parent or {}, p_includes, uid,
+                    client, parent or {}, p_includes, uid, seen=chain,
                 )
                 parent_text = str(((parent or {}).get("note_tweet") or {}).get("text") or (parent or {}).get("text") or "") or text
                 p_users = _index_users(p_includes)
@@ -565,9 +696,17 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
         from kazma_core.x_api.context import ContextSnapshot
 
-        source_post = parent if source_id else tweet
-        source_includes = _index_tweets(p_includes) if source_id else included
-        context = ContextSnapshot.from_x(source_post or {}, parent_handle if p_author else "", source_includes)
+        if packed is not None:
+            context = packed
+        else:
+            source_post = parent if source_id else tweet
+            source_includes = _index_tweets(p_includes) if source_id else included
+            context = ContextSnapshot.from_x(source_post or {}, parent_handle if p_author else "", source_includes)
+            chain.append(dict(tweet))
+            context = local_context(
+                context, posts=chain, includes=p_includes if source_id else includes,
+                my_user_id=uid, conversation_id=conversation_id, target_id=str(parent_id),
+            )
         result = await handle_summon(
             summon_id=tid,
             parent_id=parent_id,

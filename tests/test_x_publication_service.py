@@ -19,7 +19,7 @@ def env(tmp_path, monkeypatch):
                   account_id="123", max_posts_per_day=2, max_posts_per_month=10,
                   max_mentions=2, max_cashtags=1, max_hashtags=4, max_chars=280,
                   duplicate_window_days=30, kill_switch=False)
-    state = {"cfg": cfg, "calls": [], "error": None, "wait": None}
+    state = {"cfg": cfg, "calls": [], "error": None, "wait": None, "entered": None}
     posts = ledger.XPostLedger(tmp_path / "posts.db")
     scheduled = schedule.XScheduledStore(tmp_path / "schedule.db")
     monkeypatch.setattr(config, "get_x_config", lambda: state["cfg"])
@@ -29,6 +29,8 @@ def env(tmp_path, monkeypatch):
     class Client:
         async def create_tweet(self, text, *, reply_to_id=""):
             state["calls"].append((text, reply_to_id))
+            if state["entered"] is not None:
+                state["entered"].set()
             if state["wait"]:
                 await state["wait"].wait()
             if state["error"]:
@@ -104,14 +106,36 @@ async def test_account_change_holds_approved_schedule(env):
     assert scheduled.get(result["id"]).status == "held"
 
 
+async def test_a_text_post_does_not_read_media_capability(env, monkeypatch):
+    service, _, _, _, state = env
+
+    def boom(_meta):
+        raise AssertionError("a text post checked media")
+
+    monkeypatch.setattr(service, "_media_hold", boom)
+    ok, result = await service.publish(text="Plain words", idempotency_key="plain")
+    assert ok and result["posted"] is True and state["calls"]
+
+    def hold(meta):
+        state["held"] = list(meta.get("media_ids") or [])
+        return "Media stays off until a capability check allows it."
+
+    monkeypatch.setattr(service, "_media_hold", hold)
+    ok, result = await service.publish(
+        text="A photo", idempotency_key="photo", metadata={"media_ids": ["m1"]},
+    )
+    assert not ok and result["outcome"] == "not_sent"
+    assert state["held"] == ["m1"]
+    assert "Media stays off" in result["error"]
+    assert len(state["calls"]) == 1
+
+
 async def test_cancellation_during_network_stays_unknown(env):
     service, store, _, _, state = env
+    state["entered"] = asyncio.Event()
     state["wait"] = asyncio.Event()
     task = asyncio.create_task(service.publish(text="Interrupted", idempotency_key="cancel"))
-    for _ in range(200):
-        if state["calls"]:
-            break
-        await asyncio.sleep(0.005)
+    await asyncio.wait_for(state["entered"].wait(), timeout=10)
     assert state["calls"]
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

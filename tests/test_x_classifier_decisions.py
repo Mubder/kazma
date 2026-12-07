@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from kazma_core.x_api.routing import AmbiguousSubjectError
-from kazma_core.x_api.stance import ClassifierUnavailable, Subject, _llm_pick
+from kazma_core.x_api.stance import _ClassifierUnavailable, Subject, _llm_pick
 
 
 @pytest.fixture
@@ -36,14 +36,19 @@ async def test_exact_closed_decision_resolves_declared_target(classifier):
 ])
 async def test_unusable_classification_is_not_no_match(answer, classifier):
     classifier["answer"] = answer
-    with pytest.raises(ClassifierUnavailable):
+    with pytest.raises(_ClassifierUnavailable):
         await _llm_pick("coffee sourcing", (Subject(id="coffee", match=("coffee",), side="against"),))
 
 
 async def test_model_cannot_expand_aliases_or_scopes(classifier):
+    """A leftover scope does not veto a literal chip. A chip the post lacks still cannot be chosen."""
     subject = Subject(id="coffee", match=("coffee",), side="against", scope="Commercial only")
+    assert await _llm_pick("coffee sourcing", (subject,)) == subject
+    classifier["answer"] = {
+        "state": "ready", "subject_id": "coffee", "evidence": "sourcing", "reason": "Primary target.",
+    }
     with pytest.raises(AmbiguousSubjectError):
-        await _llm_pick("coffee sourcing", (subject,))
+        await _llm_pick("tea sourcing", (subject,))
 
 
 async def test_no_match_and_review_are_distinct(classifier):

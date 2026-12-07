@@ -43,6 +43,49 @@ def shadow_checker_outage() -> bool:
     return bool(recording and recording.outage)
 
 
+def stance_table() -> tuple[dict[str, Any], ...]:
+    """The section 3.2 rows. Harbor and Northwind. A fixture, not a corpus.
+
+    Chips are the words the router records. ``miss`` marks the row whose
+    reply must be the fixed line before Informative can publish unattended.
+    """
+    harbor = {"id": "harbor", "match": ("harbor",), "side": "support", "target": "Harbor"}
+    north = {"id": "northwind", "match": ("northwind",), "side": "against", "target": "Northwind"}
+    hours = {"id": "hours", "match": ("hours",), "side": "informative", "target": "Harbor hours", "libraries": ("notes",)}
+    info = {"id": "harbor", "match": ("harbor",), "side": "informative", "target": "Harbor", "libraries": ("notes",)}
+    pier = {"id": "pier", "match": ("north pier",), "side": "against", "target": "Harbor"}
+    return (
+        {"id": "support_under_attack", "text": "Harbor is a mess", "cards": (harbor,),
+         "state": "ready", "chips": ("harbor",)},
+        {"id": "against_under_praise", "text": "Northwind is excellent", "cards": (north,),
+         "state": "ready", "chips": ("northwind",)},
+        {"id": "two_targets", "text": "Harbor and Northwind both slipped", "cards": (harbor, north),
+         "state": "composed", "chips": ("harbor", "northwind")},
+        {"id": "objective_no_chip", "text": "the timetable slipped", "cards": (harbor,),
+         "state": "objective", "chips": ()},
+        {"id": "informative_hit", "text": "When does Harbor open?", "cards": (info,),
+         "state": "ready", "chips": ("harbor",)},
+        {"id": "informative_miss", "text": "When does Harbor open?", "cards": (info,),
+         "state": "ready", "chips": ("harbor",), "miss": True},
+        {"id": "informative_plus_support", "text": "What are Harbor hours?", "cards": (harbor, hours),
+         "state": "composed", "chips": ("harbor", "hours")},
+        {"id": "opposite_sides_held", "text": "Harbor at the north pier is a mess", "cards": (harbor, pier),
+         "state": "hold", "chips": ("harbor", "north pier")},
+    )
+
+
+def _matched_chips(decision: dict[str, Any]) -> list[str]:
+    """Aliases the router stored on a shadow decision."""
+    routing = decision.get("routing") if isinstance(decision, dict) else None
+    if not isinstance(routing, dict):
+        return []
+    chips: list[str] = []
+    for row in routing.get("candidates") or []:
+        if isinstance(row, dict):
+            chips.extend(alias for alias in row.get("aliases") or [] if isinstance(alias, str))
+    return chips
+
+
 @contextmanager
 def _scope(root: Path, *, outage: bool = False) -> Iterator[_Recording]:
     from kazma_core.paths import data_dir
@@ -135,7 +178,10 @@ async def evaluate_case(case: dict[str, Any], *, isolated_root: Path) -> dict[st
             reason = "This subject permits drafts only."
         rec = await asyncio.to_thread(get_reply_store().get, summon["id"])
         usage = result.usage or {}
+        stored = rec.decision if rec else {}
         return {"id": case.get("id"), "language": case.get("language"), "categories": case.get("categories", []),
+                "chips": _matched_chips(stored),
+                "informative_miss": bool(stored.get("informative_miss")),
                 "expected": case.get("expected"), "labeler": case.get("labeler", ""),
                 "held_out": case.get("held_out") is True, "human_reviewed": False,
                 "context": context.to_dict(), "summon": summon, "fault": case.get("fault"),

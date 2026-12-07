@@ -512,6 +512,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/reply/model-test$"): "testing the reply model",
     ("POST", "/api/x/reply/policy/validate$"): "checking a reply policy",
     ("PUT", "/api/x/reply$"): "the reply bot's settings",
+    ("PUT", "/api/x/reply/subjects$"): "the reply bot's settings",
     ("PUT", "/api/x/reply/qualification$"): "the reply bot's settings",
     ("PUT", "/api/x/composer$"): "the composer's settings",
     ("POST", "/api/x/operations/{operation_id}/check$"): "checking a post's receipt: a read",
@@ -525,6 +526,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/oauth2/sign-out$"): "disconnecting the X account",
     ("POST", "/api/x/resume$"): "the admin's resume of X after a stop",
     ("POST", "/api/x/test$"): "testing the X connection",
+    ("POST", "/api/x/entitlements$"): "probing what this X account may call",
 }
 
 

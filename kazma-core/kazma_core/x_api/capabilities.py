@@ -1,0 +1,117 @@
+"""What this account may attach, and how long a public post may be.
+
+Separate from the entitlement probe. Media stays off until a check says
+``allowed``. Note-tweet writes stay unverified, so the public ceiling stays
+280 characters. Production does not call X from here.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+CAPABILITIES_KEY = "connectors.x.capabilities"
+MEDIA_PENDING = "disabled_pending_capability_verification"
+_MEDIA_STATES = frozenset({MEDIA_PENDING, "allowed"})
+_NOTE_STATES = frozenset({"unverified", "verified"})
+_LENGTH_280 = "- 280 characters maximum. Shorter lands harder."
+
+
+def _empty() -> dict[str, Any]:
+    return {"measured_at": None, "media": MEDIA_PENDING, "note_writes": "unverified"}
+
+
+def normalize_capabilities(value: Any) -> dict[str, Any]:
+    """The stored shape, or ``ValueError`` when it is not that shape."""
+    if not isinstance(value, dict):
+        raise ValueError("X capabilities are a record of media and note writes.")
+    extra = set(value) - {"measured_at", "media", "note_writes"}
+    if extra:
+        raise ValueError("X capabilities have an unknown field.")
+    measured = value.get("measured_at")
+    if measured is not None and (type(measured) not in (int, float) or measured < 0):
+        raise ValueError("X capabilities need a measured_at time, or none.")
+    media = value.get("media", MEDIA_PENDING)
+    notes = value.get("note_writes", "unverified")
+    if media not in _MEDIA_STATES:
+        raise ValueError("X media capability is disabled_pending_capability_verification or allowed.")
+    if notes not in _NOTE_STATES:
+        raise ValueError("X note writes are unverified or verified.")
+    return {
+        "measured_at": None if measured is None else float(measured),
+        "media": media,
+        "note_writes": notes,
+    }
+
+
+def _load() -> dict[str, Any]:
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
+
+    raw = get_config_store().get(x_config_key(CAPABILITIES_KEY))
+    if raw is None:
+        return _empty()
+    try:
+        return normalize_capabilities(raw)
+    except ValueError:
+        logger.warning("X capabilities record is not usable; media stays off")
+        return _empty()
+
+
+def _store(result: dict[str, Any]) -> None:
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
+
+    get_config_store().set(
+        x_config_key(CAPABILITIES_KEY), normalize_capabilities(result), category="connectors",
+    )
+
+
+def media_capability() -> str:
+    """``allowed`` or ``disabled_pending_capability_verification``."""
+    return str(_load()["media"])
+
+
+def public_char_cap(maximum: int) -> int:
+    """The account ceiling once note writes are verified, otherwise 280."""
+    if _load()["note_writes"] == "verified":
+        return int(maximum)
+    return min(int(maximum), 280)
+
+
+def draft_char_cap() -> int:
+    """The cap a drafter and ``screen_draft`` use. Reads settings.
+
+    A config with no integer ``max_chars`` stays at 280.
+    """
+    from kazma_core.x_api.config import get_x_config
+
+    raw = getattr(get_x_config(), "max_chars", 280)
+    return public_char_cap(raw if type(raw) is int else 280)
+
+
+def prompt_length_rule() -> str:
+    """The length line in a drafting prompt. 280 until note writes are verified."""
+    cap = draft_char_cap()
+    if cap == 280:
+        return _LENGTH_280
+    return f"- {cap} characters maximum. Shorter lands harder."
+
+
+def probe_media(client: Any = None) -> dict[str, Any]:
+    """Record media ``allowed`` only when *client* says so.
+
+    A missing client, or one with no probe, leaves the stored word alone.
+    This does not upload a file and does not call X by itself.
+    """
+    record = _load()
+    probe = getattr(client, "media_capability_probe", None) if client is not None else None
+    if callable(probe) and probe() == "allowed":
+        record["media"] = "allowed"
+        record["measured_at"] = time.time()
+        _store(record)
+        return _load()
+    return record

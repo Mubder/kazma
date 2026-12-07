@@ -19,6 +19,95 @@ built by Gemini, reviewed by Grok and Claude).
   status while it runs no longer trips the stagnation breaker.
 - **Deep research starts through `spawn_background`** (§26 E), not a bare
   task.
+## A thread reply under us stays skipped, and a miss keeps the position (2026-12-07)
+
+- **A stranger under our own post is still not a summon.** That skip holds when recent search is allowed. A refused search keeps the old walk, so a trusted follow-up still reaches the original post.
+- **A composed miss keeps the position.** The miss line is added only when the joined text still fits. An evidence miss on the Informative card does not replace the Support or Against sentences. Verification checks every matched card. A pure Informative miss is the fixed line, with no model call.
+- **Settings keeps an Informative card.** The save sends its libraries. A library from another space is refused on the same save.
+- **The qualification fingerprint moves** because the reply path and publication changed. An install already in auto drops to draft until a new release report is approved.
+
+## Operations health shows the poll and X's usage (2026-12-07)
+
+- **The health block names the poll.** It shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often verification was unknown. The filtered stream stays off.
+- **One alert path.** If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. The three-failure notice stays on the X notice outbox.
+- **X usage, when X allows it.** A successful poll reads tweet usage and the health block shows it beside the local reservation of 500 reads a day. A refusal is remembered and is not read again until the process starts over. Health itself does not call X.
+
+## Draft mode holds the four behaviors (2026-12-07)
+
+- **The shadow table records the chips.** Support stays Support when the post attacks that target. Against stays Against when the post praises it. Two targets are one reply. No chip is Objective. Opposite sides of one target are held. An Informative miss does not call the drafter, and the row records that miss.
+- **Notes stay inside the selected libraries.** The chunk that answers outranks a keyword cousin, in English and in Arabic. A chunk from another library cannot take one of the eight slots.
+- **Conversations filter** Informative, a composed reply, and incomplete context. Objective is still an empty subject that was not skipped.
+- **Auto stays off** for a new install. Support and Against are not blocked on a stack of articles. Informative auto also needs a shadow case whose reply is the fixed miss line.
+- **The qualification fingerprint moves** because the reply path and the shadow report changed. An install already in auto drops to draft until a new release report is approved.
+
+## A quote or a photo is an attended post (2026-12-07)
+
+- **One publish path.** A quote and a photo go through the same post the studio already sends. The same caps, the duplicate window, and the durable row apply. An unknown outcome is not sent again. Posting, deleting, and uploading stay off `x_api_act`.
+- **Media stays off** until a capability check allows it. An upload without alt text is refused before any request. The public length stays 280 characters until note-tweet writes are verified.
+- **A like, a repost, or a bookmark** only fills the operation id. The approval card sends it. Auto mode does not post a quote or a photo.
+- **The qualification fingerprint moves** because the reply prompt, the post policy, and publication changed. An install already in auto drops to draft until a new release report is approved.
+
+## Mention polling keeps up with a burst (2026-12-07)
+
+- **Up to three pages.** A poll reads mentions 100 at a time when X accepts
+  that page size, and once at 25 when it does not. A burst is no longer cut
+  at the first 25. Each page is one read.
+- **A rate limit is not a broken poll.** Kazma waits until the reset, and
+  not longer than one poll interval plus a short cushion. Five rate limits
+  do not turn into an hour of silence. A refusal or a transport failure
+  still does. Health shows the last success, the last rate limit, and how
+  many pages the last poll read.
+- **Filtered stream stays off.** The probe can say stream rules are
+  allowed. The stream is not started. Saving the switch on is refused.
+
+## A summon can see the thread it sits in (2026-12-07)
+
+- **One recent search, or the posts already read.** When the entitlement
+  probe says recent search is allowed, a summon spends one search for that
+  conversation and at most one further read if the target post is not on
+  that page. A refused search is not followed by the ancestor walk. When
+  recent search is not allowed, the transcript is the posts the walk
+  already fetched, and the row says so.
+- **The drafter sees the transcript. The chips do not.** A name that
+  appears only in an earlier reply does not add a card. The transcript,
+  the poll, the media description, and any quote are fenced. A missing
+  sibling is a warning and does not by itself block auto. A truncated
+  target still does. The pack is stored on the reply decision, so a retry
+  does not read X again.
+- **The qualification fingerprint moves** because the reply prompt changed.
+  An install already in auto drops to draft until a new release report is
+  approved.
+
+## Unmatched mentions draft an Objective reply (2026-12-07)
+
+- **No chip is Objective.** The reply has no declared side. Emoji sets the
+  tone only. Support and Against do not search notes. Informative searches
+  only the libraries on that card. When those notes do not contain the
+  answer, the draft is one fixed sentence. Two different targets are one
+  reply that holds every side. Opposite sides of one target are held.
+- **The qualification fingerprint moves.** `reply`, `routing`, `stance`,
+  `subject_policy`, `acceptance`, and the fixed sentence are part of the
+  fingerprint, so an install already in auto drops to draft until a new
+  release report is approved.
+- **Subjects are edited in X Studio → Conversations.** Save is
+  administrator-only. The role list in the platform check does not name
+  this path yet; the handler refuses a non-administrator.
+
+## X Studio reads the current X catalog and can probe three routes (2026-12-07)
+
+- **The vendored X catalog is spec 2.175 with 276 operations.** Comparing
+  the version string alone does not mean the document is unchanged. Chat
+  writes that moved to a new path are classified on that path. A GET whose
+  path ends in `/keys` is refused (it returns a credential);
+  `getChatConversationKeys` is that read. `addConversationKeys` stays a
+  write. X Studio drafts do not call `POST /2/posts/drafts`.
+- **Operations health can check what this account may call.** One button
+  probes mentions, recent search, and stream rules, each through the shared
+  X client and its read budget. The stored word is allowed, 403, 429,
+  error, or not checked. It is not a plan name. The health page only
+  shows the last result. The same page counts skip, failure, and
+  awaiting-approval rows already in `x_replies`. Reply behaviour is
+  unchanged.
 
 ## A long task no longer stops after "deep research" (2026-12-06)
 
