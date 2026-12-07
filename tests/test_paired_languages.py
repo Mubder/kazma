@@ -747,7 +747,35 @@ def _plain_sentence_unchanged(text: str) -> bool:
     return redact_secrets(text) == text and _REDACT.sub("<redacted>", text) == text
 
 
+def _task_check_ro(text: str) -> str:
+    from kazma_core.agent.task_check import apply_read_only_answer
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    led = TaskLedger(
+        thread_id="t-pair-ro",
+        task_id="task-pair",
+        task_state="waiting",
+        steps=[LedgerStep(text="Write", status="running", id="s1", kind="write")],
+    )
+    return apply_read_only_answer(led, text)
+
+
+def _task_check_bounce_matches_lang(text: str) -> bool:
+    from kazma_core.agent.task_check import _no_plan_bounce_note
+
+    note = _no_plan_bounce_note(text)
+    body = note.split("\n", 1)[-1]
+    return detect_user_language(body) == detect_user_language(text)
+
+
 PAIRS: list[Pair] = [
+    Pair("task_check_read_only_yes", (M + "agent/task_check.py",),
+         "yes", "نعم", _task_check_ro, "keep_read_only"),
+    Pair("task_check_read_only_no", (M + "agent/task_check.py",),
+         "no", "لا", _task_check_ro, "clear_read_only"),
+    Pair("task_check_no_plan_bounce_lang", (M + "agent/task_check.py",),
+         "1. Search docs. 2. Save report.", "١. ابحث في المستندات. ٢. احفظ التقرير.",
+         _task_check_bounce_matches_lang, True),
     Pair("lesson_correction", (M + "skills/lesson_signal.py",),
          "No, I meant the config in the other folder.", "لا، قصدي الملف اللي في المجلد الثاني.",
          _lesson_signal, "correction"),
@@ -1678,9 +1706,6 @@ def test_negative_control_a_pair_catches_an_english_only_rule(monkeypatch):
 
 #: Product modules with Arabic in their code that need no pair here, and why.
 DECLARED: dict[str, str] = {
-    "kazma-core/kazma_core/agent/task_check.py":
-        "read-only yes/no confirmation and honest stopped-task status in both EN and AR "
-        "(paired tests in tests/test_long_runs_stage2b_task_check.py and stage2d acceptance)",
     "kazma-gateway/kazma_gateway/adapters/whatsapp.py":
         "two short notes (a file it could not download, an approval only the owner may answer) "
         "written in both languages; WhatsAppAdapter._say passes the pair to "

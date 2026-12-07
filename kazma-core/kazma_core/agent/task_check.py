@@ -405,6 +405,21 @@ def format_stopped_task_summary(ledger: TaskLedger, *, user_text: str = "") -> s
     return "\n".join(lines)
 
 
+def _no_plan_bounce_note(user_text: str) -> str:
+    """Bilingual no-plan bounce note (EN/AR) matching the user's language."""
+    if _is_arabic_text(user_text):
+        return (
+            "[KAZMA:TASK-LEDGER]\n"
+            "يحتوي هذا الطلب على عدة أجزاء ولم تُسجَّل خطة بعد: "
+            "سجّل الخطوات باستخدام task_plan، أو أكّد أن جميع الأجزاء مُجاب عنها أعلاه."
+        )
+    return (
+        "[KAZMA:TASK-LEDGER]\n"
+        "This request has several parts and no plan was recorded: "
+        "record the steps with task_plan, or confirm every part is answered above."
+    )
+
+
 def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) -> list[dict[str, Any]]:
     kept = [m for m in messages if note_kind(m) != "task_ledger"]
     return kept + [{"role": "system", "content": note_text}]
@@ -450,11 +465,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
                 if ledger is not None:
                     ledger.counters["no_plan_bounce"] = 1
                     await asyncio.to_thread(get_ledger_store().save, ledger)
-                note = (
-                    "[KAZMA:TASK-LEDGER]\n"
-                    "This request has several parts and no plan was recorded: "
-                    "record the steps with task_plan, or confirm every part is answered above."
-                )
+                note = _no_plan_bounce_note(user_text)
                 return {
                     "messages": _replace_task_ledger_note(messages, note),
                     "next_node": NodeName.SUPERVISOR,
