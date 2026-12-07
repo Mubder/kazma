@@ -8,6 +8,7 @@ Every SQLite store call runs off the event loop through ``asyncio.to_thread``.
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar, Token
 import json
 import logging
 import time
@@ -29,7 +30,19 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "register_task_plan_tool",
+    "reset_current_task_iteration",
+    "set_current_task_iteration",
 ]
+
+_current_task_iteration: ContextVar[int] = ContextVar("_current_task_iteration", default=0)
+
+
+def set_current_task_iteration(iteration: int) -> Token[int]:
+    return _current_task_iteration.set(int(iteration or 0))
+
+
+def reset_current_task_iteration(token: Token[int]) -> None:
+    _current_task_iteration.reset(token)
 
 _VALID_ACTIONS = frozenset({"create", "add", "split", "done", "block", "read_goal"})
 _PLAN_STEP_KINDS = ("read", "write", "external", "synthesis")
@@ -160,6 +173,7 @@ def _execute_task_plan_sync(
     reason: str = "",
     offset: int = 0,
     preset: str = "standard",
+    current_iter: int = 0,
 ) -> str:
     if not task_runtime_enabled():
         raise RefusedBeforeEffect("Error: task_plan is disabled (agent.task_runtime.enabled is off)")
@@ -225,7 +239,7 @@ def _execute_task_plan_sync(
                     status="running" if idx == 0 else "pending",
                     id=f"s{idx + 1}",
                     kind=kind,
-                    opened_at_iter=0,
+                    opened_at_iter=int(current_iter) if idx == 0 else 0,
                 )
             )
         led.steps = new_steps
@@ -287,13 +301,14 @@ def _execute_task_plan_sync(
         replacements: list[LedgerStep] = []
         for sub_idx, (title, kind) in enumerate(specs):
             sid = _next_step_id(led.steps + replacements)
+            is_running_sub = sub_idx == 0 and target.status == "running"
             replacements.append(
                 LedgerStep(
                     text=title,
-                    status=target.status if sub_idx == 0 else "pending",
+                    status="running" if is_running_sub else "pending",
                     id=sid,
                     kind=kind,
-                    opened_at_iter=target.opened_at_iter if sub_idx == 0 else 0,
+                    opened_at_iter=int(current_iter) if is_running_sub else 0,
                 )
             )
         led.steps[idx : idx + 1] = replacements
@@ -314,6 +329,10 @@ def _execute_task_plan_sync(
         _idx, target = _find_step(led, step_id)
         if target.status == "done":
             raise RefusedBeforeEffect(f"Error: step '{target.id}' is already done")
+        if target.status != "running":
+            raise RefusedBeforeEffect(
+                f"Error: step '{target.id}' is {target.status!r}, not 'running'; only the running step may be closed"
+            )
         cid = str(call_id or "").strip()
         out_text = str(output or "").strip()
         if target.kind == "synthesis":
@@ -356,6 +375,7 @@ def _execute_task_plan_sync(
             for nxt in led.steps:
                 if nxt.status == "pending":
                     nxt.status = "running"
+                    nxt.opened_at_iter = int(current_iter)
                     led.declare_next(nxt.title)
                     break
         led.touch()
@@ -409,6 +429,7 @@ async def _execute_task_plan(
         output=output,
         reason=reason,
         offset=offset,
+        current_iter=_current_task_iteration.get(),
     )
 
 

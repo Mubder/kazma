@@ -12,8 +12,7 @@ def _enable_runtime(tmp_path, monkeypatch, enabled: bool = True):
 
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     cs_mod.reset_config_store()
-    if enabled:
-        cs_mod.get_config_store().set(TASK_RUNTIME_ENABLED_KEY, True, "agent")
+    cs_mod.get_config_store().set(TASK_RUNTIME_ENABLED_KEY, bool(enabled), "agent")
     tl.reset_ledger_store(tmp_path / "task_ledgers.db")
     return cs_mod, tl
 
@@ -34,53 +33,156 @@ async def test_task_check_is_noop_when_runtime_off(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_claim_verification_and_negative_controls(tmp_path, monkeypatch):
+    """High 1: production-shaped ToolResult from tool_worker_node + every planted refusal."""
+    import time as _time
+
+    from kazma_core.agent.graph_tool_worker import tool_worker_node
     from kazma_core.agent.task_check import _verify_pending_claims
     from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    class _FakeExec:
+        async def execute(self, name: str, args: dict):
+            if name == "fail_tool":
+                return {"content": "Error: denied", "is_error": True}
+            return {"content": f"ok from {name}", "is_error": False}
+
+    class _FakeTracer:
+        def trace_tool_call(self, *a, **kw):
+            return None
+
+        def trace_tool_execution(self, *a, **kw):
+            return None
+
+    # Execute a real tool call through tool_worker_node (no hand-added iteration/completed_at).
+    before_task = _time.time() - 5.0
+    tw_pre = await tool_worker_node(
+        {
+            "thread_id": "t-verify",
+            "messages": [{"role": "user", "content": "hi"}],
+            "iteration": 1,
+            "tool_calls_pending": [{"id": "c_pre", "name": "web_search", "arguments": {"q": "old"}}],
+        },
+        tool_executor=_FakeExec(),
+        tracer=_FakeTracer(),
+        allow_interrupt=False,
+    )
+    # Plant timestamp before task creation on c_pre.
+    tw_pre["tool_results"]["c_pre"]["completed_at"] = before_task
+
+    task_start = _time.time()
+    tw1 = await tool_worker_node(
+        {
+            "thread_id": "t-verify",
+            "messages": [{"role": "user", "content": "hi"}],
+            "iteration": 1,
+            "tool_calls_pending": [{"id": "c1", "name": "web_search", "arguments": {"q": "a"}}],
+            "tool_results": tw_pre["tool_results"],
+        },
+        tool_executor=_FakeExec(),
+        tracer=_FakeTracer(),
+        allow_interrupt=False,
+    )
+    assert tw1["tool_results"]["c1"]["iteration"] == 1
+    assert tw1["tool_results"]["c1"]["completed_at"] >= task_start
 
     led = TaskLedger(
         thread_id="t-verify",
         task_id="task-1",
         task_state="running",
+        task_created_at=task_start,
         steps=[
             LedgerStep(
                 text="Search", status="running", id="s1", kind="read", opened_at_iter=1,
                 pending_claim={"kind": "read", "call_id": "c1"},
             ),
             LedgerStep(
-                text="Save", status="pending", id="s2", kind="write", opened_at_iter=2,
-                pending_claim={"kind": "write", "call_id": "c1"},  # reused call_id -> refused
+                text="Save", status="pending", id="s2", kind="write", opened_at_iter=0,
+                pending_claim={"kind": "write", "call_id": "c1"},  # pending step -> refused
             ),
             LedgerStep(
-                text="Write summary", status="pending", id="s3", kind="synthesis",
-                pending_claim={"kind": "synthesis", "output": "S" * 220},
+                text="Write summary", status="pending", id="s3", kind="synthesis", opened_at_iter=0,
             ),
         ],
     )
-    state = {
-        "iteration": 2,
-        "tool_results": {
-            "c1": {"tool_call_id": "c1", "name": "web_search", "content": "found 5 results", "is_error": False, "iteration": 1},
-        },
-    }
+    state = {"iteration": 2, "tool_results": dict(tw1["tool_results"])}
     accepted, refusals = _verify_pending_claims(led, state)
     assert accepted is True
     assert led.steps[0].status == "done"
     assert led.steps[0].evidence["call_id"] == "c1"
-    # Reused call_id for s2 was refused!
-    assert led.steps[1].status == "running"  # advanced to running since s1 closed
-    assert any("already used" in r for r in refusals)
-    # Synthesis s3 closed on >=200-char output with no tool!
-    assert led.steps[2].status == "done"
-
-    # Negative control: errored/refused call_id is refused.
-    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_err"}
-    state["tool_results"]["c_err"] = {
-        "tool_call_id": "c_err", "name": "file_write", "content": "Error: denied", "is_error": True, "iteration": 2,
-    }
-    accepted2, refusals2 = _verify_pending_claims(led, state)
-    assert accepted2 is False
+    # s2 was pending so its claim was refused, AND advancing s2 sets opened_at_iter=2!
     assert led.steps[1].status == "running"
-    assert any("failed or was refused" in r for r in refusals2)
+    assert led.steps[1].opened_at_iter == 2
+    assert any("not 'running'" in r for r in refusals)
+
+    # Planted refusal 1: step 1's call_id (iteration=1) cannot close s2 (opened_at_iter=2).
+    # Also test a fresh call_id from iteration 1 (not reused) so iteration check is what fires.
+    state["tool_results"]["c_old_iter"] = {
+        "tool_call_id": "c_old_iter", "name": "file_write", "content": "ok",
+        "is_error": False, "iteration": 1, "completed_at": task_start + 0.1,
+    }
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_old_iter"}
+    acc_old, ref_old = _verify_pending_claims(led, state)
+    assert acc_old is False and any("before step opened" in r for r in ref_old)
+
+    # Planted refusal 2: missing iteration is refused.
+    state["tool_results"]["c_no_iter"] = {
+        "tool_call_id": "c_no_iter", "name": "file_write", "content": "ok",
+        "is_error": False, "completed_at": task_start + 0.1,
+    }
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_no_iter"}
+    acc_ni, ref_ni = _verify_pending_claims(led, state)
+    assert acc_ni is False and any("missing iteration" in r for r in ref_ni)
+
+    # Planted refusal 3: call from before task_created_at is refused even with high iteration.
+    state["tool_results"]["c_pre"]["iteration"] = 5
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_pre"}
+    acc_pre, ref_pre = _verify_pending_claims(led, state)
+    assert acc_pre is False and any("before this task was created" in r for r in ref_pre)
+
+    # Planted refusal 4: reused call_id is refused.
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c1"}
+    acc_re, ref_re = _verify_pending_claims(led, state)
+    assert acc_re is False and any("already used" in r for r in ref_re)
+
+    # Planted refusal 5: errored call_id from tool_worker_node is refused.
+    tw_err = await tool_worker_node(
+        {
+            "thread_id": "t-verify",
+            "messages": [{"role": "user", "content": "hi"}],
+            "iteration": 2,
+            "tool_calls_pending": [{"id": "c_err", "name": "fail_tool", "arguments": {}}],
+            "tool_results": state["tool_results"],
+        },
+        tool_executor=_FakeExec(),
+        tracer=_FakeTracer(),
+        allow_interrupt=False,
+    )
+    state["tool_results"] = tw_err["tool_results"]
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_err"}
+    acc_err, ref_err = _verify_pending_claims(led, state)
+    assert acc_err is False and any("failed or was refused" in r for r in ref_err)
+
+    # Now close s2 with a real iteration-2 call, advancing s3 (synthesis), then close s3.
+    tw2 = await tool_worker_node(
+        {
+            "thread_id": "t-verify",
+            "messages": [{"role": "user", "content": "hi"}],
+            "iteration": 2,
+            "tool_calls_pending": [{"id": "c2", "name": "file_write", "arguments": {}}],
+            "tool_results": state["tool_results"],
+        },
+        tool_executor=_FakeExec(),
+        tracer=_FakeTracer(),
+        allow_interrupt=False,
+    )
+    state["tool_results"] = tw2["tool_results"]
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c2"}
+    acc2, _ = _verify_pending_claims(led, state)
+    assert acc2 is True and led.steps[1].status == "done" and led.steps[2].status == "running"
+
+    led.steps[2].pending_claim = {"kind": "synthesis", "output": "S" * 220}
+    acc3, _ = _verify_pending_claims(led, state)
+    assert acc3 is True and led.steps[2].status == "done"
 
 
 @pytest.mark.asyncio

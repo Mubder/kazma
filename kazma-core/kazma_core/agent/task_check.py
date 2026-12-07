@@ -170,6 +170,12 @@ def _verify_pending_claims(
         claim = dict(step.pending_claim)
         step.pending_claim = {}
 
+        if step.status != "running":
+            refusals.append(
+                f"Step {step.id} refused: step is {step.status!r}, not 'running'."
+            )
+            continue
+
         if step.kind == "synthesis":
             out_text = str(claim.get("output") or "").strip()
             if synthesis_done >= _MAX_SYNTHESIS_STEPS:
@@ -209,11 +215,21 @@ def _verify_pending_claims(
             refusals.append(f"Step {step.id} refused: call_id '{cid}' failed or was refused.")
             continue
         tr_iter = tr.get("iteration")
-        if tr_iter is not None and int(tr_iter) < int(step.opened_at_iter or 0):
+        if tr_iter is None:
+            refusals.append(f"Step {step.id} refused: call_id '{cid}' is missing iteration metadata.")
+            continue
+        if int(tr_iter) < int(step.opened_at_iter or 0):
             refusals.append(
                 f"Step {step.id} refused: call_id '{cid}' ran at iteration {tr_iter} before step opened at {step.opened_at_iter}."
             )
             continue
+        if ledger.task_created_at > 0:
+            tr_ts = tr.get("completed_at")
+            if tr_ts is None or float(tr_ts) < float(ledger.task_created_at):
+                refusals.append(
+                    f"Step {step.id} refused: call_id '{cid}' ran before this task was created."
+                )
+                continue
 
         tool_name = str(tr.get("name") or "")
         raw_content = " ".join(str(tr.get("content") or "").split())

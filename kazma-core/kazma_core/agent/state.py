@@ -87,6 +87,9 @@ class ToolResult(TypedDict, total=False):
     content: str
     is_error: bool
     duration_ms: float
+    # Stamped by tool_worker_node so TASK_CHECK can enforce the evidence rule.
+    iteration: int
+    completed_at: float
     # Optional structured outcome honored by tool_loop_breaker.classify_tool_result
     # (ok | empty | policy | user_deny | transient | hard | terminal | refused).
     # "terminal" marks a control-plane turn-ender (e.g. unresolved commitment

@@ -263,20 +263,27 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
         assert cur.steps[0].status == "running"
         assert cur.steps[0].pending_claim == {"kind": "read", "call_id": "call_42"}
 
-        # synthesis done requires output, not call_id.
+        # done on a pending step (not running) is refused.
         with pytest.raises(RefusedBeforeEffect):
-            await _execute_task_plan(action="done", step_id="s2")
-        r_synth = json.loads(await _execute_task_plan(action="done", step_id="s2", output="X" * 250))
-        assert r_synth["claim_recorded"] is True
+            await _execute_task_plan(action="done", step_id="s2", output="X" * 250)
 
-        # block marks step blocked with reason.
+        # block marks s1 blocked with reason and advances the next pending step to running.
         with pytest.raises(RefusedBeforeEffect):
             await _execute_task_plan(action="block", step_id="s1", reason="")
         r_block = json.loads(await _execute_task_plan(action="block", step_id="s1", reason="API down"))
         assert r_block["status"] == "blocked"
         cur2 = tl.get_ledger_store().active_for("t-plan-1")
         assert cur2.steps[0].blocked_reason == "API down"
+        # Find the newly running step; test synthesis done once s2 is running.
+        for st in cur2.steps:
+            st.status = "running" if st.id == "s2" else ("blocked" if st.id == "s1" else "pending")
+        tl.get_ledger_store().save(cur2)
+        with pytest.raises(RefusedBeforeEffect):
+            await _execute_task_plan(action="done", step_id="s2")
+        r_synth = json.loads(await _execute_task_plan(action="done", step_id="s2", output="X" * 250))
+        assert r_synth["claim_recorded"] is True
     finally:
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         _current_thread_id.reset(tok)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

@@ -797,8 +797,12 @@ async def tool_worker_node(
             }
             for tr in results
         ]
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr.setdefault("iteration", _iter_now)
+            tr.setdefault("completed_at", _ts_now)
             cumulative[tr["tool_call_id"]] = tr
 
         return {
@@ -819,6 +823,12 @@ async def tool_worker_node(
     # any non-allowlisted tool is blocked here too.
     constraint_blocked_results: list[ToolResult] = []
     _hc_list = list(state.get("hard_constraints") or [])
+    from kazma_core.agent.task_plan_tool import (
+        reset_current_task_iteration,
+        set_current_task_iteration,
+    )
+
+    _iter_tok = set_current_task_iteration(int(state.get("iteration", 0) or 0))
     try:
         from kazma_core.agent.turn_input import (
             is_tool_allowed_under_constraints,
@@ -1996,8 +2006,12 @@ async def tool_worker_node(
         # the thread's whole life (memory + checkpoint bloat on long
         # mission threads). dict order ≈ insertion order, so the tail is
         # the newest entries.
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr["iteration"] = _iter_now
+            tr["completed_at"] = _ts_now
             cumulative[tr["tool_call_id"]] = tr
         if len(cumulative) > 200:
             cumulative = dict(list(cumulative.items())[-200:])
@@ -2054,6 +2068,7 @@ async def tool_worker_node(
         if _delivery_token is not None:
             reset_current_delivery_target(_delivery_token)
         reset_current_platform(_platform_token)
+        reset_current_task_iteration(_iter_tok)
         try:
             if _turn_tok_tw is not None:
                 from kazma_core.agent.turn_input import reset_active_turn_context
