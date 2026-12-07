@@ -582,6 +582,13 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
         pause_long_task(thread_id, reason=reason)
 
     _step("pausing its long task", thread_id, pause_long, None)
+
+    def scrub_ledger() -> int:
+        from kazma_core.agent.task_ledger import get_ledger_store
+
+        return get_ledger_store().scrub_thread(thread_id, reason=reason)
+
+    _step("scrubbing its task ledger", thread_id, scrub_ledger, 0)
     if turn_id and session_id:
         _step("closing its reply row", thread_id, lambda: close_reply_turn(thread_id, session_id, turn_id), None)
     if cut and session_id:

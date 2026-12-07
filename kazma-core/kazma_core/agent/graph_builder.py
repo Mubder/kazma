@@ -202,7 +202,9 @@ def build_supervisor_graph(
 
     async def _task_check(state: SupervisorState) -> dict[str, Any]:
         from kazma_core.agent.task_check import task_check_node
+        from kazma_core.spaces.daily_limits import hold_to_own_keys
 
+        hold_to_own_keys(state)
         return await task_check_node(state)
 
     async def _respond(state: SupervisorState) -> dict[str, Any]:

@@ -54,9 +54,10 @@ def test_task_runtime_settings_defaults_validation_and_registers(tmp_path, monke
             assert classify(key) == SETTING
             assert _scope_of_key(key) == INSTALL
 
-        # Overrides take effect
+        # Overrides take effect (restored in finally for order independence)
         cs_mod.get_config_store().set("agent.task_budget.standard.max_steps", 75, "agent")
         assert trc.get_task_budget("standard")["max_steps"] == 75
+        cs_mod.get_config_store().delete("agent.task_budget.standard.max_steps")
 
         # Negative controls: out-of-range / wrong-type values rejected
         with pytest.raises(SettingRejected):

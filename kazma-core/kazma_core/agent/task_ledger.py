@@ -68,6 +68,7 @@ __all__ = [
     "is_git_write_command",
     "resolve_continuation",
     "reset_ledger_store",
+    "steer_running_task",
 ]
 
 _ACTIVE = "active"
@@ -572,6 +573,28 @@ _store_lock = threading.Lock()
 
 #: How long a finished task ledger is kept (2026-11, FA-141).
 FINISHED_RETENTION_DAYS = 90
+
+
+def steer_running_task(thread_id: str, text: str) -> bool:
+    """Append *text* to a running task's durable ``steer_inbox`` instead of
+    cancelling the turn (Spec section 7, second bullet). Blocking; call off
+    the event loop. Returns True when steered, False otherwise."""
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not task_runtime_enabled():
+        return False
+    tid = str(thread_id or "").strip()
+    msg = str(text or "").strip()
+    if not tid or not msg:
+        return False
+    store = get_ledger_store()
+    led = store.active_for(tid)
+    if led is None or not led.task_id or led.task_state != "running":
+        return False
+    led.steer_inbox.append(msg[:2000])
+    led.touch()
+    store.save(led)
+    return True
 
 
 def _default_path() -> Path:

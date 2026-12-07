@@ -1180,6 +1180,27 @@ def create_sse_chat_router(
 
                 await cancel_and_wait(_stale, what=f"stale turn of {thread_id[:12]}")
         if is_turn_running(thread_id):
+            from kazma_core.agent.task_ledger import steer_running_task
+
+            if await asyncio.to_thread(steer_running_task, thread_id, user_message):
+                logger.info(
+                    "[SSE] Steered running task for thread=%s (mid-task user message)",
+                    thread_id[:12],
+                )
+                _ar = any("\u0600" <= ch <= "\u06FF" for ch in str(user_message or ""))
+                _steered_msg = (
+                    "أُضيفت رسالتك إلى المهمة الجارية."
+                    if _ar
+                    else "Added to the running task."
+                )
+
+                import json as _json
+
+                async def _steered_stream():
+                    yield f"data: {_json.dumps({'type': 'steered', 'message': _steered_msg}, ensure_ascii=False)}\n\n"
+                    yield f"data: {_json.dumps({'type': 'done', 'steered': True}, ensure_ascii=False)}\n\n"
+
+                return StreamingResponse(_steered_stream(), media_type="text/event-stream")
             logger.info(
                 "[SSE] Superseding in-flight turn for thread=%s (new user message)",
                 thread_id[:12],

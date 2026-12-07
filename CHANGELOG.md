@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## Long tasks, stage 2d: mid-task steering, forget/chat-end ledger scrub, and Stage 2 acceptance matrix (2026-12-07)
+
+Fourth part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+sections 7, 8, and 16):
+
+- **Mid-task steering instead of cancel**: added `task_ledger.steer_running_task`
+  and wired Web SSE (`sse_chat/__init__.py`) to append mid-task user messages
+  to durable `steer_inbox` when `agent.task_runtime.enabled` is on instead of
+  cancelling the running turn.
+- **Forget, `/abort`, and chat-end cleanup**: wired `memory/forget.py`
+  (`forget_chat`), `kazma_ui/turn_abort.py`, and `kazma_ui/chat_runs_end.py`
+  to scrub all `task_ledgers.db` content columns (`goal`, `steps`, `findings`,
+  `steer_inbox`, `open_questions`) and stop the task.
+- **Stage 2 acceptance matrix**: `tests/test_long_runs_stage2d_safety_and_acceptance.py`
+  exercises all Stage 2 acceptance cases across every mouth in Section 9 in
+  English and Arabic with planted negative controls.
+
 ## Long tasks, stage 2c: unified `task_driver` across every Kazma mouth (2026-12-07)
 
 Third part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,

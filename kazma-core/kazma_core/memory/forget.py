@@ -2147,6 +2147,13 @@ def forget_chat(
             facts += int(one.get("facts_forgotten") or 0)
             taken_back += int(one.get("days_taken_back") or 0)
             lessons += int(one.get("lessons_removed") or 0)
+        # Scrub task_ledgers.db content columns for every key of this chat
+        # (Spec section 8: forgotten text never leaks back through the ledger).
+        from kazma_core.agent.task_ledger import get_ledger_store
+
+        _tl_store = get_ledger_store()
+        for _k in keys:
+            _tl_store.scrub_thread(_k, reason="forgotten")
         # What the agent noted during the chat in turns that left no memory of
         # their own, and every fact naming the chat whatever its turn.
         # Declared: None follows sees_every_tenant. Before Spaces is enforced the

@@ -1678,6 +1678,9 @@ def test_negative_control_a_pair_catches_an_english_only_rule(monkeypatch):
 
 #: Product modules with Arabic in their code that need no pair here, and why.
 DECLARED: dict[str, str] = {
+    "kazma-core/kazma_core/agent/task_check.py":
+        "read-only yes/no confirmation and honest stopped-task status in both EN and AR "
+        "(paired tests in tests/test_long_runs_stage2b_task_check.py and stage2d acceptance)",
     "kazma-gateway/kazma_gateway/adapters/whatsapp.py":
         "two short notes (a file it could not download, an approval only the owner may answer) "
         "written in both languages; WhatsAppAdapter._say passes the pair to "

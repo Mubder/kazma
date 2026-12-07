@@ -320,6 +320,9 @@ def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) ->
 
 async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     """``TASK_CHECK`` node: verify claims, enforce budgets, nudge or finish."""
+    from kazma_core.spaces.daily_limits import hold_to_own_keys
+
+    hold_to_own_keys(state)
     if not (await asyncio.to_thread(task_runtime_enabled)):
         return {"next_node": NodeName.RESPOND}
 
