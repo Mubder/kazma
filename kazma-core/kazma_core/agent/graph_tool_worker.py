@@ -1249,6 +1249,7 @@ async def tool_worker_node(
             try:
                 from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
                 from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, call_authority
+                from kazma_core.bounded_cancel import wait_for_bounded
 
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
@@ -1258,11 +1259,13 @@ async def tool_worker_node(
                     async with heartbeat_ticker(
                         str(state.get("thread_id") or ""),
                         f"tool:{tc['name']}",
+                        deadline_s=_tool_timeout,
                     ):
                         if _tool_timeout and _tool_timeout > 0:
-                            result = await asyncio.wait_for(
+                            result = await wait_for_bounded(
                                 execute_effect(tool_executor, state, tc, _args),
                                 timeout=_tool_timeout,
+                                what=f"tool {tc['name']}",
                             )
                         else:
                             result = await execute_effect(tool_executor, state, tc, _args)

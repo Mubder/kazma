@@ -145,11 +145,13 @@ async def run_document(decision: TurnDecision, state: dict[str, Any], **ctx: Any
                 f"{fence_untrusted(source_content[:6000], source='document')}"
             )
             from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
+            from kazma_core.bounded_cancel import wait_for_bounded
 
-            async with heartbeat_ticker(str(state.get("thread_id") or ""), "model"):
-                resp = await asyncio.wait_for(
+            async with heartbeat_ticker(str(state.get("thread_id") or ""), "model", deadline_s=180.0):
+                resp = await wait_for_bounded(
                     llm.chat([{"role": "user", "content": prompt}], tools=None),
                     timeout=180.0,
+                    what="intent_document llm.chat",
                 )
             content = (getattr(resp, "content", "") or "").strip()
             if content and not content.startswith("Error"):
@@ -159,13 +161,39 @@ async def run_document(decision: TurnDecision, state: dict[str, Any], **ctx: Any
             logger.debug("[intent_document] LLM structuring failed: %s", exc)
             # Keep basic structuring
 
+    from kazma_core.agent.graph_helpers import _resolve_tool_timeout
     from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
+    from kazma_core.bounded_cancel import wait_for_bounded
 
     _hb_tid = str(state.get("thread_id") or "")
+
+    async def _exec_doc_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        timeout = await asyncio.to_thread(_resolve_tool_timeout, name)
+        async with heartbeat_ticker(_hb_tid, f"tool:{name}", deadline_s=timeout):
+            async def _run_tool() -> dict[str, Any]:
+                return await tool_executor.execute(name, args)
+
+            if timeout and timeout > 0:
+                try:
+                    return await wait_for_bounded(
+                        _run_tool(),
+                        timeout=timeout,
+                        what=f"tool {name}",
+                    )
+                except TimeoutError:
+                    logger.error(
+                        "[intent_document] %s timed out after %.0fs — escalating",
+                        name, timeout,
+                    )
+                    return {
+                        "is_error": True,
+                        "content": f"Error: Tool '{name}' timed out after {timeout:.0f}s",
+                    }
+            return await _run_tool()
+
     # ── Step 3: WRITE markdown (via execute) ─────────────────────────
     md_name = f"document_output_{int(time.time())}.md"
-    async with heartbeat_ticker(_hb_tid, "tool:file_write"):
-        out = await tool_executor.execute("file_write", {"path": md_name, "content": structured_md})
+    out = await _exec_doc_tool("file_write", {"path": md_name, "content": structured_md})
     if out.get("is_error") or str(out.get("content", "")).startswith("Error:"):
         return HandlerResult(ok=False, escalate=True, message=f"file_write failed: {out.get('content', '')[:200]}")
     steps_log.append(f"Wrote markdown: {md_name}")
@@ -181,8 +209,7 @@ async def run_document(decision: TurnDecision, state: dict[str, Any], **ctx: Any
             message="XLSX generation requires structured rows — cannot generate from flat markdown. Use constrain mode.",
         )
     if fmt == "pptx":
-        async with heartbeat_ticker(_hb_tid, "tool:generate_pptx"):
-            pptx_check = await tool_executor.execute("generate_pptx", {"title": title, "markdown_path": md_name})
+        pptx_check = await _exec_doc_tool("generate_pptx", {"title": title, "markdown_path": md_name})
         if pptx_check.get("is_error"):
             return HandlerResult(
                 ok=False,
@@ -191,8 +218,7 @@ async def run_document(decision: TurnDecision, state: dict[str, Any], **ctx: Any
             )
         gen_tool = "generate_pptx"
 
-    async with heartbeat_ticker(_hb_tid, f"tool:{gen_tool}"):
-        out = await tool_executor.execute(gen_tool, {"title": title, "markdown_path": md_name})
+    out = await _exec_doc_tool(gen_tool, {"title": title, "markdown_path": md_name})
     gen_content = str(out.get("content", ""))
     if out.get("is_error") or gen_content.startswith("Error:"):
         return HandlerResult(ok=False, escalate=True, message=f"{gen_tool} failed: {gen_content[:200]}")
@@ -252,11 +278,10 @@ async def run_document(decision: TurnDecision, state: dict[str, Any], **ctx: Any
         target = await asyncio.to_thread(_resolve_delivery_target, deliver_to)  # settings (audit 2026-10-26 AUD-111)
         if target:
             try:
-                async with heartbeat_ticker(_hb_tid, "tool:send_file"):
-                    send_out = await tool_executor.execute(
-                        "send_file",
-                        {"file_path": output_path, "caption": f"📎 {title}"},
-                    )
+                send_out = await _exec_doc_tool(
+                    "send_file",
+                    {"file_path": output_path, "caption": f"📎 {title}"},
+                )
                 if send_out.get("is_error") or str(send_out.get("content", "")).startswith("Error:"):
                     steps_log.append(f"Delivery failed: {str(send_out.get('content', ''))[:120]} — file saved locally")
                 else:

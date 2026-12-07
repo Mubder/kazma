@@ -545,7 +545,11 @@ async def invoke_llm_chat(
     """
     from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
 
-    async with heartbeat_ticker(_resolve_stream_thread(thread_id), "model"):
+    async with heartbeat_ticker(
+        _resolve_stream_thread(thread_id),
+        "model",
+        provider_bounded=True,
+    ):
         if stream_enabled() and _has_chat_stream(client):
             response: Any = None
             # What this call streamed, and whether each token reached the queue:

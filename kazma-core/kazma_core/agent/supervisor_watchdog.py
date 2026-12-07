@@ -39,6 +39,7 @@ from typing import Any
 
 __all__ = [
     "HEARTBEAT_FRESH_S",
+    "HEARTBEAT_GRACE_S",
     "HEARTBEAT_INTERVAL_S",
     "IncidentClass",
     "classify_incident",
@@ -61,6 +62,9 @@ HEARTBEAT_INTERVAL_S = 10.0
 #: A heartbeat younger than this proves the turn is actively working and
 #: must never be cancelled as stalled/detached or shown as stalled.
 HEARTBEAT_FRESH_S = 120.0
+#: Extra grace beyond a call's deadline before :func:`heartbeat_ticker`
+#: stops stamping so bounded cancellation can unwind cleanly.
+HEARTBEAT_GRACE_S = 30.0
 
 _heartbeats: dict[str, float] = {}
 _heartbeat_phases: dict[str, str] = {}
@@ -134,20 +138,44 @@ async def heartbeat_ticker(
     phase: str,
     *,
     interval_s: float = HEARTBEAT_INTERVAL_S,
+    deadline_s: float | None = None,
+    provider_bounded: bool = False,
 ) -> AsyncIterator[None]:
     """Stamp ``record_heartbeat(thread_id, phase=phase)`` every *interval_s*
-    while the wrapped tool or model call is in flight."""
+    while a bounded tool or model call is in flight.
+
+    The ticker only vouches for calls that have a bound:
+
+    - With ``deadline_s > 0``: stamps at entry and every *interval_s* until
+      ``deadline_s + HEARTBEAT_GRACE_S`` seconds have elapsed since entry,
+      then stops stamping so a wedged call can still be reaped.
+    - With ``provider_bounded=True`` (model calls bounded by the provider's
+      read timeout): stamps at entry and every *interval_s* while in flight.
+    - Otherwise (``deadline_s is None`` or ``<= 0``): stamps ONCE at entry
+      (like node entry) and does NOT start a ticker, so the stall rule and
+      detached reaper remain the bound.
+    """
     tid = (thread_id or "").strip()
     if not tid:
         yield
         return
 
+    started = _now()
     record_heartbeat(tid, phase=phase)
+
+    has_deadline = deadline_s is not None and float(deadline_s) > 0.0
+    if not has_deadline and not provider_bounded:
+        yield
+        return
+
+    max_elapsed = (float(deadline_s) + HEARTBEAT_GRACE_S) if has_deadline else None
     step = max(0.01, float(interval_s))
 
     async def _tick() -> None:
         while True:
             await asyncio.sleep(step)
+            if max_elapsed is not None and (_now() - started) >= max_elapsed:
+                return
             record_heartbeat(tid, phase=phase)
 
     task = asyncio.create_task(_tick(), name=f"hb-ticker-{tid[:8]}")
