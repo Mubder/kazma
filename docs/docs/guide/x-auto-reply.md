@@ -16,19 +16,23 @@ same connector credentials and local caps as [X publisher](./x-publisher.md).
 
 ## How a summon is decided
 
-Kazma gathers all matching subject cards before choosing a target. A specific
-card takes precedence over a catch-all, but card order never resolves two
-matching topics. Conflicting matches, exclusions, contextual scope or
-exceptions are held for review. Match evidence contains original passages and
-offsets. Unicode matching preserves distinct Arabic letters, removes
-vocalization/tatweel, and checks token boundaries; configure explicit aliases
-for other spellings.
+Kazma matches the target post and the summon against each subject's chips.
+A legacy catch-all (`*`) is not the fallback. Scope, exceptions, and
+exclusions do not block a chip that is present. No chip means Objective:
+one draft, no declared side, and emoji sets the tone only. Two chips for
+different targets produce one reply that holds every side. Opposite sides
+of one target are held and are not composed. Card order does not pick a
+winner. Unicode matching preserves distinct Arabic letters, removes
+vocalization/tatweel, and checks token boundaries; add an alias only after
+you confirm it.
 
-A matching card declares the target and position. Facts constrain the public
-argument: conceding a supported fact or rejecting violence does not reverse a
-position. Emoji may select a permitted tone. Negated or conflicting summon
-instructions require review. Synthetic voice/summon cards remain draft-only;
-missing or invalid configuration never grants auto-publishing permission.
+Support and Against do not search notes. Informative searches only the
+libraries on that card (at most eight snippets) and, when those notes do
+not contain the answer, stores one fixed sentence. A composed reply keeps
+the positioned draft and appends that sentence only for the missing part.
+
+Changing this decision moves the qualification fingerprint, so an install
+already in auto drops back to draft until a new release report is approved.
 
 ## What counts as a summon
 
@@ -53,11 +57,18 @@ budgets, so model selection and locality still matter.
 
 ## Subjects
 
-Settings → X lets administrators edit targets, aliases, exclusions, positions,
-scope, exceptions, custom hard lines, tone permissions and evidence policy.
-Imported legacy cards preserve their text and side but default to draft-only.
-New cards do not silently default to an against position. Save validates the
-whole policy; malformed entries remain visible errors.
+X Studio → Conversations is where an administrator edits subjects. The fields
+are the target, the stance (Support, Against, or Informative), the matching
+words, the tone, and, for Informative, the libraries. Objective is not a
+card you save. Settings → X keeps connection, caps, and models, and links
+here. A person who is not an administrator can read the cards. Save is
+hidden, and the save request returns 403.
+
+Imported legacy cards keep their text. New Support and Against cards are
+opinion-only unless you set evidence to required. A library from another
+space is refused on save and ignored while drafting.
+
+الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. مع وضد لا يبحثان في الملاحظات. المعلومات تبحث في المكتبات المحددة فقط، وإن لم يكن الجواب هناك فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.
@@ -66,18 +77,16 @@ A preview is never publication approval or auto qualification.
 
 ### Simple setup and advanced policy
 
-Use the Connection, Model, Subjects, Reply style and Publishing links in
-Settings → X. Add a subject, enter its target and choose Support or Against.
-The card generates a stable internal ID and initially matches the exact target
-you entered. Confirm additional matching terms in Advanced before saving;
-Kazma does not guess or silently enable aliases. Changing an existing target
-does not erase its matching terms, exceptions or permissions.
+Add a subject in X Studio, enter its target, and choose Support, Against, or
+Informative. The card generates a stable internal ID. A suggest action can
+place the exact target into the matching words. It does not save, and it
+does not add a word you did not confirm. The examples in this guide use
+Harbor and Northwind, two fictional names.
 
-Support defends the scoped target and challenges unsupported criticism while
-acknowledging substantiated failings. Against challenges the target's actual
-claim or public conduct while conceding supported facts. Neither side permits
-invented claims, denial of evidence or criticism redirected at an incidental
-entity. Quotes, sarcasm, negation and competing targets can produce a hold.
+Support defends that target. Against challenges it. Informative answers only
+from the selected notes. Neither positioned side invents achievements or
+allegations. Different targets in one mention are both answered. Opposite
+sides of one target are held.
 Additional instructions are optional. Explicit commands to reverse the chosen
 side are rejected; contextual verification checks subtler conflicts.
 

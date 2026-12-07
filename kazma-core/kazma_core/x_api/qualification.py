@@ -35,8 +35,11 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     xcfg = get_x_config()
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
                "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
-               "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style")
+               "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
+               "acceptance")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
+    miss = Path(__file__).with_name("informative_miss.json")
+    code["informative_miss.json"] = hashlib.sha256(miss.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     knowledge = None
     if cfg.use_knowledge:
         from kazma_core.memory.embedder import get_embedding_model_name

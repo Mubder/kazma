@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## Unmatched mentions draft an Objective reply (2026-12-07)
+
+- **No chip is Objective.** The reply has no declared side. Emoji sets the
+  tone only. Support and Against do not search notes. Informative searches
+  only the libraries on that card. When those notes do not contain the
+  answer, the draft is one fixed sentence. Two different targets are one
+  reply that holds every side. Opposite sides of one target are held.
+- **The qualification fingerprint moves.** `reply`, `routing`, `stance`,
+  `subject_policy`, `acceptance`, and the fixed sentence are part of the
+  fingerprint, so an install already in auto drops to draft until a new
+  release report is approved.
+- **Subjects are edited in X Studio → Conversations.** Save is
+  administrator-only. The role list in the platform check does not name
+  this path yet; the handler refuses a non-administrator.
+
 ## X Studio reads the current X catalog and can probe three routes (2026-12-07)
 
 - **The vendored X catalog is spec 2.175 with 276 operations.** Comparing

@@ -6205,16 +6205,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "reply anyway, emoji sets the tone",
     },
     "settings.xt.unmatched_hint": {
-        "ar": "الوضع الصارم هو الافتراضي حين تكون لديك مواضيع. ومع ذلك تستطيع الإشارة تحديد الجانب دون بطاقة: 😂/🤬/🙄/👎 = انتقد هذا المنشور، ❤️/👍 = دافع عنه (أو الكلمتان against / support). والكلمة المفتاحية <code>*</code> تجيب على كل شيء.",
-        "en": "Strict is the default once you have subjects. A mention can still set the side without a card: 😂/🤬/🙄/👎 = criticise this post, ❤️/👍 = defend it (or the words against / support). A <code>*</code> keyword still answers everything.",
+        "ar": "الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. الرمز التعبيري يحدد النبرة فقط ولا يختار جانبًا. تحرير المواضيع في <a href=\"/x?tab=conversations\">استوديو إكس</a>.",
+        "en": "A mention that matches no subject is drafted as Objective. Emoji sets the tone only and does not choose a side. Edit subjects in <a href=\"/x?tab=conversations\">X Studio</a>.",
     },
     "settings.xt.use_kb": {
-        "ar": "استند في المسودات إلى المكتبة المعرفية",
-        "en": "Ground drafts in the Knowledge Base",
+        "ar": "الملاحظات تُختار على بطاقة المعلومات",
+        "en": "Notes are chosen on the Informative card",
     },
     "settings.xt.use_kb_hint": {
-        "ar": "يسحب حتى ثلاثة مقتطفات محاطة إلى المسودة كحقائق. لا تتجاوز أبدًا جانب البطاقة (مع/ضد). معطّل افتراضيًا. أدخل مكتبة في <a href=\"/knowledge\">المكتبة المعرفية</a> أولًا، ثم <strong>جرّبه</strong> — تخبرك المعاينة بعدد المقتطفات المستخدمة.",
-        "en": "Pulls up to three fenced snippets into the draft as facts. They never override the card’s against/support side. Off by default. Ingest a library on <a href=\"/knowledge\">Knowledge</a> first, then <strong>Try it</strong> — the preview says how many snippets landed.",
+        "ar": "مع وضد والموضوعي لا يبحثون في الملاحظات. موضوع المعلومات يستخدم مكتبات تلك البطاقة فقط، حتى ثمانية مقتطفات. أدخل مكتبة في <a href=\"/knowledge\">المكتبة المعرفية</a> أولًا.",
+        "en": "Support, Against, and Objective do not search notes. An Informative subject uses only the libraries chosen on that card, up to eight snippets. Ingest a library on <a href=\"/knowledge\">Knowledge</a> first.",
     },
     "settings.xt.library": {
         "ar": "المكتبة",

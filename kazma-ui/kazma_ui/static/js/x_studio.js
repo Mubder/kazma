@@ -77,6 +77,12 @@ function xStudioPage() {
     conversationMood: '',
     convLoading: false,
     convBusy: '',
+    subjectCards: [],
+    subjectLibraries: [],
+    canEditSubjects: false,
+    subjectsRevision: 0,
+    subjectsError: '',
+    subjectsBusy: false,
     // The poller now makes two read calls every cycle, so reads drown the
     // posts in a card titled "Posted". Default to the writes.
     auditWritesOnly: true,
@@ -96,7 +102,10 @@ function xStudioPage() {
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
       window.history.replaceState(null, '', url);
       if (name === 'threads') this.loadThreads();
-      if (name === 'conversations') this.loadConversations();
+      if (name === 'conversations') {
+        this.loadConversations();
+        this.loadSubjects();
+      }
     },
 
     tabsKeydown(event) {
@@ -243,6 +252,134 @@ function xStudioPage() {
       }
     },
 
+    async loadSubjects() {
+      try {
+        const response = await fetch('/api/x/reply', { credentials: 'same-origin' });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || this.t('x_studio.load_failed'));
+        this.canEditSubjects = !!data.can_edit_subjects;
+        this.subjectsRevision = data.settings_revision || 0;
+        this.subjectCards = (data.subjects || []).map(function (subject) {
+          return {
+            id: subject.id,
+            side: subject.side || 'support',
+            target: subject.target || '',
+            mood: subject.mood || 'dry',
+            chipsText: (subject.match || []).join(', '),
+            libraryIds: (subject.libraries || []).slice(),
+            view: subject.view || '',
+            register: subject.register || '',
+            hard_lines: subject.hard_lines || [],
+            examples: subject.examples || [],
+            schema_version: subject.schema_version || 2,
+            revision: subject.revision || 1,
+            aliases: subject.aliases || [],
+            exclusions: subject.exclusions || [],
+            scope: subject.scope || '',
+            exceptions: subject.exceptions || [],
+            allowed_moods: subject.allowed_moods || [],
+            allow_draft: subject.allow_draft !== false,
+            allow_auto: !!subject.allow_auto,
+            evidence_policy: subject.evidence_policy || '',
+            evidence_max_age_days: subject.evidence_max_age_days || 30,
+            required_checks: subject.required_checks || ['context', 'target', 'stance', 'evidence', 'safety'],
+            counterexamples: subject.counterexamples || [],
+            owner: subject.owner || '',
+            change_reason: subject.change_reason || '',
+            reply_style: subject.reply_style || {},
+          };
+        });
+        const libraries = await fetch('/api/kb/libraries', { credentials: 'same-origin' });
+        const listed = await libraries.json();
+        this.subjectLibraries = (listed && listed.libraries) || [];
+        this.subjectsError = '';
+      } catch (error) {
+        this.subjectsError = String(error.message || error);
+      }
+    },
+
+    addSubject() {
+      if (!this.canEditSubjects) return;
+      this.subjectCards.push({
+        id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20),
+        side: 'support', target: '', mood: 'dry', chipsText: '', libraryIds: [],
+        view: '', register: '', hard_lines: [], examples: [], schema_version: 2, revision: 1,
+        aliases: [], exclusions: [], scope: '', exceptions: [], allowed_moods: [],
+        allow_draft: true, allow_auto: false, evidence_policy: '', evidence_max_age_days: 30,
+        required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
+        counterexamples: [], owner: '', change_reason: '', reply_style: {},
+      });
+    },
+
+    suggestChip(card) {
+      const target = String(card.target || '').trim();
+      if (!target) return;
+      const chips = String(card.chipsText || '').split(',').map(function (part) { return part.trim(); }).filter(Boolean);
+      if (chips.indexOf(target) === -1) chips.push(target);
+      card.chipsText = chips.join(', ');
+    },
+
+    toggleSubjectLibrary(card, libraryId, checked) {
+      const current = (card.libraryIds || []).slice();
+      const index = current.indexOf(libraryId);
+      if (checked && index === -1) current.push(libraryId);
+      if (!checked && index !== -1) current.splice(index, 1);
+      card.libraryIds = current;
+    },
+
+    async saveSubjects() {
+      if (!this.canEditSubjects || this.subjectsBusy) return;
+      this.subjectsBusy = true;
+      try {
+        const subjects = this.subjectCards.map(function (card) {
+          return {
+            id: card.id,
+            side: card.side,
+            target: String(card.target || '').trim(),
+            match: String(card.chipsText || '').split(',').map(function (part) { return part.trim(); }).filter(Boolean),
+            mood: card.mood || 'dry',
+            libraries: card.side === 'informative' ? (card.libraryIds || []) : [],
+            view: card.view || '',
+            register: card.register || '',
+            hard_lines: card.hard_lines || [],
+            examples: card.examples || [],
+            schema_version: card.schema_version || 2,
+            revision: card.revision || 1,
+            aliases: card.aliases || [],
+            exclusions: card.exclusions || [],
+            scope: card.scope || '',
+            exceptions: card.exceptions || [],
+            allowed_moods: card.allowed_moods || [],
+            allow_draft: card.allow_draft !== false,
+            allow_auto: !!card.allow_auto,
+            evidence_policy: card.evidence_policy || '',
+            evidence_max_age_days: card.evidence_max_age_days || 30,
+            required_checks: card.required_checks || ['context', 'target', 'stance', 'evidence', 'safety'],
+            counterexamples: card.counterexamples || [],
+            owner: card.owner || '',
+            change_reason: card.change_reason || '',
+            reply_style: card.reply_style || {},
+          };
+        });
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
+        const response = await this._mutating('PUT', '/api/x/reply/subjects', {
+          expected_revision: this.subjectsRevision,
+          subjects: subjects,
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) {
+          throw new Error((data.problems && data.problems.join(' ')) || data.error || this.t('x_studio.load_failed'));
+        }
+        this.subjectsRevision = data.settings_revision || this.subjectsRevision;
+        this.subjectsError = '';
+        if (window.showToast) window.showToast(this.t('x_studio.subjects_save'), 'success');
+      } catch (error) {
+        this.subjectsError = String(error.message || error);
+      } finally {
+        this.subjectsBusy = false;
+      }
+    },
+
     async convAction(kind, row) {
       const id = row && row.summon_id;
       if (!id || this.convBusy) return;
@@ -368,7 +505,10 @@ function xStudioPage() {
       }
       this.onInput();
       if (this.tab === 'threads') await this.loadThreads();
-      if (this.tab === 'conversations') await this.loadConversations();
+      if (this.tab === 'conversations') {
+        await this.loadConversations();
+        await this.loadSubjects();
+      }
     },
 
     destroy() {

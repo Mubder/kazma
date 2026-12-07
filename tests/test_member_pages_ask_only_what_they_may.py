@@ -119,12 +119,14 @@ HANDLER_ADMIN_ONLY: tuple[str, ...] = (
     "/api/swarm/tasks/{task_id}/reject",
     "/api/swarm/tasks/{task_id}/retry",
     "/api/swarm/templates/{name}",
+    "/api/x/reply/subjects",
 )
 
 #: Routes whose handler asks about the admin for some callers only.
 HANDLER_SOMETIMES_ADMIN: dict[str, str] = {
     "/api/memory/graph/clear": "another space's graph needs the admin; the caller's own is theirs",
     "/api/swarm/templates": "GET lists the templates for every role; only POST is the admin's",
+    "/api/x/reply": "GET reports whether this caller may edit subjects; other methods on this path do not ask",
 }
 
 #: Admin-only calls a member's page can still make, each with why and the

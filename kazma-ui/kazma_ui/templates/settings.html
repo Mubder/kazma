@@ -5046,40 +5046,14 @@
                 </p>
 
                 <div class="form-group">
-                    <label for="xr-unmatched">{{ t('settings.xt.unmatched') }}</label>
-                    <select id="xr-unmatched" class="form-input" x-model="xReply.unmatched">
-                        <option value="skip">{{ t('settings.xt.unmatched_skip') }}</option>
-                        <option value="voice">{{ t('settings.xt.unmatched_voice') }}</option>
-                    </select>
-                    <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;">
+                    <p id="xr-unmatched" style="font-size:0.78rem;color:var(--text-tertiary);margin:0;">
                         {{ t('settings.xt.unmatched_hint') | safe }}
                     </p>
                 </div>
 
-                <label class="toggle-row">
-                    <span class="toggle">
-                        <input type="checkbox" x-model="xReply.use_knowledge">
-                        <span class="toggle-slider"></span>
-                    </span>
-                    <span>{{ t('settings.xt.use_kb') }}</span>
-                </label>
                 <p style="font-size:0.78rem;color:var(--text-tertiary);margin:4px 0 8px;">
                     {{ t('settings.xt.use_kb_hint') | safe }}
                 </p>
-                <div class="form-group" x-show="xReply.use_knowledge" x-cloak>
-                    <label for="xr-kblib">{{ t('settings.xt.library') }}</label>
-                    <select id="xr-kblib" class="form-input" x-model="xReply.knowledge_library">
-                        <option value="">{{ t('settings.xt.all_libraries') }}</option>
-                        <template x-for="lib in xReplyLibraries" :key="lib.id">
-                            <option :value="lib.id"
-                                    x-text="kazmaCount('settings.xt.lib_chunks', lib.chunk_count || 0, { name: lib.name || lib.id })"></option>
-                        </template>
-                    </select>
-                    <p x-show="xReplyLibrariesLoaded && !xReplyLibraries.length" x-cloak
-                       style="font-size:0.78rem;color:var(--text-tertiary);margin:4px 0 0;">
-                        {{ t('settings.xt.no_libraries') }}
-                    </p>
-                </div>
 
                 <div class="form-group">
                     <label for="xr-refs">{{ t('settings.xt.references') }}</label>
@@ -5154,7 +5128,8 @@
                 </details>
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;">
                     <h5 style="margin:0;" id="xr-subjects-section">{{ t('settings.xt.subjects') }} <span style="color:var(--text-tertiary);font-weight:400;"
-                        x-text="'(' + (xReply.subjects ? xReply.subjects.length : 0) + ')'"></span></h5>
+                        x-text="'(' + (xReply.subjects ? xReply.subjects.length : 0) + ')'"></span>
+                        <a href="/x?tab=conversations" style="font-weight:400;font-size:0.8rem;margin-inline-start:0.6rem;">{{ t('x_studio.subjects_title') }}</a></h5>
                     <button class="btn btn-sm btn-secondary" @click="xReplyAddSubject()">{{ t('settings.xt.add_subject') }}</button>
                 </div>
 

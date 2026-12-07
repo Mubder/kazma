@@ -449,7 +449,7 @@ _OWN_LEAVES: dict[tuple[str, str], tuple[frozenset[str], str]] = {
     ("kazma-core/kazma_core/tools/research_planner.py", "plan_research_queries"): (
         frozenset({"max(3, min(12, int(max_queries or 8)))"}),
         "a number Kazma clamps to 3..12"),
-    ("kazma-core/kazma_core/x_api/reply.py", "_build_prompt"): (
+    ("kazma-core/kazma_core/x_api/reply.py", "_user_message"): (
         frozenset({"parent_handle"}),
         "the post author's handle from X's API (X allows letters, digits and underscore)"),
     ("kazma-core/kazma_core/x_api/stance.py", "_llm_pick"): (

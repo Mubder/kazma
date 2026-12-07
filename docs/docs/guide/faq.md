@@ -70,7 +70,7 @@ Mutating tools (`email_send`, `email_delete`, `email_categorize`) need HITL appr
 
 Official X API only — [X publisher](x-publisher). Create a Read + Write app at developer.x.com, put the **four OAuth 1.0a keys** in **Settings → X** (not chat). Compose on **X Studio** (`/x`): Post now, Schedule, reschedule, thread hops, delete. Your click on that page is the approval. Chat tools (`x_post`, `x_schedule_post`, `x_delete_post`) still need a HITL card (YOLO cannot skip). **All clocks** on Studio opens `/scheduled` (cron + X together); the Studio planner is X-only. Kill-switch: `KAZMA_X_POST=0`.
 
-**Mentions / auto-reply** is separate: [X auto-reply](x-auto-reply). Start in draft mode, configure explicit subject targets and scoped positions, and review sources and typed checks in Conversations. Multiple/conflicting matches and incomplete evidence are held; stranger `#Open` markers cannot grant authority. Facts constrain the position. Unattended publishing needs a current human-reviewed bilingual qualification report; `KAZMA_X_REPLY=0` disables replies.
+**Mentions / auto-reply** is separate: [X auto-reply](x-auto-reply). Start in draft mode. A mention that matches no subject is drafted as Objective. Different targets are answered together; opposite sides of one target are held. Stranger `#Open` markers cannot grant authority. Unattended publishing needs a current human-reviewed bilingual qualification report; `KAZMA_X_REPLY=0` disables replies.
 
 ### How do I make the agent research the web?
 

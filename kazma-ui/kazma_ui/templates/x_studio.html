@@ -460,6 +460,66 @@
     <p style="font-size:.76rem;color:var(--text-muted);margin:.4rem 0 0;">
       {{ t('x_studio.conv_refresh_hint') }}
     </p>
+    <section id="xs-subjects" style="margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--border);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;">
+        <h3 style="margin:0;font-size:1rem;">{{ t('x_studio.subjects_title') }}</h3>
+        <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                @click="addSubject()">{{ t('x_studio.subjects_add') }}</button>
+      </div>
+      <p style="font-size:.76rem;color:var(--text-muted);margin:.35rem 0 .6rem;">{{ t('x_studio.subjects_hint') }}
+        <a href="/settings?tab=x">{{ t('x_studio.subjects_settings_link') }}</a></p>
+      <p x-show="!canEditSubjects" x-cloak style="font-size:.8rem;color:var(--text-muted);">{{ t('x_studio.subjects_readonly') }}</p>
+      <p x-show="subjectsError" x-cloak class="xs-error" translate="no" :dir="textDir(subjectsError)" x-text="subjectsError"></p>
+      <template x-for="(card, index) in subjectCards" :key="card.id">
+        <div class="xs-filters" style="align-items:end;">
+          <div class="form-group">
+            <label :for="'xs-subject-side-' + index">{{ t('x_studio.filter_side') }}</label>
+            <select class="form-select" :id="'xs-subject-side-' + index" x-model="card.side" :disabled="!canEditSubjects">
+              <option value="support">{{ t('settings.xt.side_support') }}</option>
+              <option value="against">{{ t('settings.xt.side_against') }}</option>
+              <option value="informative">{{ t('x_studio.side_informative') }}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-target-' + index">{{ t('x_studio.subjects_target') }}</label>
+            <input class="form-input" :id="'xs-subject-target-' + index" type="text" maxlength="200"
+                   x-model="card.target" :disabled="!canEditSubjects">
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-chips-' + index">{{ t('x_studio.subjects_chips') }}</label>
+            <input class="form-input" :id="'xs-subject-chips-' + index" type="text" maxlength="500"
+                   x-model="card.chipsText" :disabled="!canEditSubjects">
+          </div>
+          <div class="form-group">
+            <label :for="'xs-subject-mood-' + index">{{ t('x_studio.subjects_tone') }}</label>
+            <select class="form-select" :id="'xs-subject-mood-' + index" x-model="card.mood" :disabled="!canEditSubjects">
+              {% for mood in ['professional', 'friendly', 'humorous', 'roast', 'angry', 'dry', 'deadpan', 'supportive'] %}
+              <option value="{{ mood }}">{{ t('settings.xt.mood_' + mood) }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group" x-show="card.side === 'informative'" x-cloak>
+            <span>{{ t('x_studio.subjects_libraries') }}</span>
+            <template x-for="lib in subjectLibraries" :key="lib.id">
+              <label style="display:flex;gap:.4rem;align-items:center;font-size:.84rem;">
+                <input type="checkbox" :value="lib.id" :disabled="!canEditSubjects"
+                       :checked="(card.libraryIds || []).indexOf(lib.id) !== -1"
+                       @change="toggleSubjectLibrary(card, lib.id, $event.target.checked)">
+                <span translate="no" :dir="textDir(lib.name || lib.id)" x-text="lib.name || lib.id"></span>
+              </label>
+            </template>
+          </div>
+          <div class="form-group" style="display:flex;gap:.4rem;">
+            <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                    @click="suggestChip(card)">{{ t('x_studio.subjects_suggest') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" x-show="canEditSubjects" x-cloak
+                    @click="subjectCards.splice(index, 1)">{{ t('x_studio.subjects_remove') }}</button>
+          </div>
+        </div>
+      </template>
+      <button type="button" class="btn btn-primary btn-sm" x-show="canEditSubjects" x-cloak
+              :disabled="subjectsBusy" @click="saveSubjects()">{{ t('x_studio.subjects_save') }}</button>
+    </section>
     <p x-show="!convLoading && !conversations.length && loadStates.conversations && !loadStates.conversations.error" x-cloak
        style="font-size:.84rem;color:var(--text-muted);margin-top:.75rem;">
       {{ t('x_studio.conv_empty') }}
@@ -520,7 +580,8 @@
         </div>
         <div class="foot">
           <span class="xs-meta" x-show="c.reason && c.reply" x-cloak translate="no" :dir="textDir(c.reason)" x-text="c.reason"></span>
-          <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).side !== undefined" x-text="tOr('settings.xt.side_' + ((c.effective_policy || {}).side || 'written'), '')" x-cloak></span>
+          <span class="badge badge-neutral xs-pill" x-show="c.objective" x-cloak>{{ t('x_studio.objective_badge') }}</span>
+          <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).side !== undefined && !c.objective" x-text="tOr('settings.xt.side_' + ((c.effective_policy || {}).side || 'written'), '')" x-cloak></span>
           <span class="badge badge-neutral xs-pill" x-show="(c.effective_policy || {}).mood" x-text="tOr('settings.xt.mood_' + ((c.effective_policy || {}).mood || 'professional'), '')" x-cloak></span>
           <span x-show="(c.effective_policy || {}).target" translate="no" dir="auto" x-text="(c.effective_policy || {}).target" x-cloak></span>
           <template x-for="check in (c.checks || [])" :key="check.check">

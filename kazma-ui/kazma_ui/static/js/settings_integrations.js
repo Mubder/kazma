@@ -1427,7 +1427,7 @@
             this.xReply.subjects.push({
                 schema_version: 2, revision: 1, target: '', aliases: [], exclusions: [], scope: '',
                 exceptions: [], allowed_moods: [], allow_draft: true, allow_auto: false,
-                evidence_policy: 'required', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
+                evidence_policy: '', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
                 id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20), match: [], view: '', mood: 'professional', side: 'support', register: '',
                 reply_style: {}, _advanced: false, _newCard: true,
                 hard_lines: [], examples: [], _matchText: '', _hardText: '', _exText: '',

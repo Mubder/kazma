@@ -6,7 +6,7 @@ here changes how a mention is drafted.
 
 from __future__ import annotations
 
-__all__ = ["BAR", "BEHAVIORS", "INFORMATIVE_MISS_EN"]
+__all__ = ["BAR", "BEHAVIORS", "INFORMATIVE_MISS_EN", "informative_miss_line"]
 
 #: The four behaviors. Objective is not a stored card.
 BEHAVIORS = ("support", "against", "objective", "informative")
@@ -23,6 +23,21 @@ BAR = (
     "Auto stays behind the qualification fingerprint.",
 )
 
-#: The English miss line. Arabic is the catalog key ``x_studio.informative_miss``
-#: (the same meaning). The reply uses the language of the mention it answers.
+#: The English miss line. Arabic is the same sentence in
+#: ``informative_miss.json`` and the catalog key ``x_studio.informative_miss``.
+#: The reply uses the language of the mention it answers.
 INFORMATIVE_MISS_EN = "The answer is not in the selected notes."
+
+
+def informative_miss_line(text: str) -> str:
+    """The fixed Informative miss, in the language of *text*."""
+    import json
+    from pathlib import Path
+
+    from kazma_core.language_lock import detect_user_language
+
+    lang = "ar" if detect_user_language(text or "") == "ar" else "en"
+    table = json.loads(
+        Path(__file__).with_name("informative_miss.json").read_text(encoding="utf-8")
+    )
+    return str(table[lang])
