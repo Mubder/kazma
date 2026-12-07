@@ -577,6 +577,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
             "hitl",
         }),
         background=_loops(
+            "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick",
             "kazma-core/kazma_core/llm_provider.py::LLMProvider._chat_stream_once",
             "kazma-core/kazma_core/safety/bus_bridge.py::request_approval_via_registry",
             "kazma-gateway/kazma_gateway/agent_handler/graph.py::create_graph_handler._handler_body",
