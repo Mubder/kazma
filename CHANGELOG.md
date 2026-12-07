@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Long tasks, stage 2c: unified `task_driver` across every Kazma mouth (2026-12-07)
+
+Third part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+section 9):
+
+- **Single turn driver (`kazma_core.agent.task_driver`)**: centralizes
+  `drive_turn`, `invoke_graph`, `stream_graph`, `SurfaceProfile`, `TurnSink`,
+  and `TurnOutcome`. Applies task-runtime recursion limits and heartbeat stamps
+  under `turn_segment_budget`.
+- **Every mouth routed through `task_driver`**: `kazma_core.agent.turn`
+  (Telegram, Discord, Slack, WhatsApp, CLI `ask`, ACP, A2A, scheduled tasks,
+  sub-agents, gateway HITL) and `kazma_ui.turn_runtime` (Web SSE and approval
+  resumes, keeping `close_turn` as the sole closer §31) now delegate all graph
+  invocations to `task_driver`.
+- **Single-driver AST gate**: `tests/test_long_runs_stage2c_task_driver.py`
+  forbids any other product module from calling `.ainvoke()`, `.astream_events()`,
+  or `.astream()` on the supervisor graph, with a planted negative control (§28).
+
 ## Long tasks, stage 2b: `TASK_CHECK` node, claim verification, and task budgets (2026-12-07)
 
 Second part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
