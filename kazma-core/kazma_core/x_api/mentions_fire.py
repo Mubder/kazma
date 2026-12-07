@@ -294,19 +294,27 @@ async def _walk_off_ours(
     my_user_id: str,
     *,
     hops: int = 8,
+    seen: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Climb replied_to / quoted until the post is not ours.
 
     Deep-thread follow-ups sit under Kazma's last reply, so the immediate
     parent is us. One extra hop after leaving our tweets prefers the
     original (SpaceX/NVIDIA/…) over the operator's previous @mention.
+    ``seen`` collects the posts this walk already read, for the transcript.
     """
     from kazma_core.x_api.client import XApiError
+
+    def _keep(post: Any) -> None:
+        if seen is not None and isinstance(post, dict) and post.get("id"):
+            seen.append(dict(post))
 
     current = dict(tweet or {})
     inc = dict(includes or {})
     my = str(my_user_id or "")
+    _keep(current)
     for _ in range(max(1, hops)):
+        _keep(current)
         author = str(current.get("author_id") or "")
         if author and my and author != my:
             up = _ref_id(current, "quoted") or _ref_id(current, "replied_to")
@@ -319,6 +327,7 @@ async def _walk_off_ours(
                     except XApiError:
                         nxt = None
                 if nxt and str(nxt.get("author_id") or "") != my:
+                    _keep(nxt)
                     return dict(nxt), dict(ninc or inc)
             return current, inc
         up = _ref_id(current, "quoted") or _ref_id(current, "replied_to")
@@ -495,8 +504,27 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         target_followers = None
         p_author: dict[str, Any] | None = author if isinstance(author, dict) else None
         included = _index_tweets(includes)
+        parent = None
+        p_includes = includes
+        packed = None
+        chain: list[dict[str, Any]] = []
 
-        if source_id:
+        from kazma_core.x_api.conversation_pack import local_context, search_pack
+
+        conversation_id = str(tweet.get("conversation_id") or "")
+        found = await search_pack(
+            client, mention=tweet, includes=includes, my_user_id=uid, conversation_id=conversation_id,
+        )
+        if found is not None:
+            parent_text = found.parent_text or text
+            parent_handle = found.parent_handle or summoner
+            parent_id = found.parent_id or tid
+            target_followers = found.followers
+            if isinstance(found.author, dict):
+                p_author = found.author
+            packed = found.context
+            source_id = "" if parent_id == tid else parent_id
+        elif source_id:
             parent = included.get(source_id)
             p_includes = includes
             if parent is None:
@@ -515,13 +543,15 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 and not quoted_id
                 and not url_id
             )
+            if isinstance(parent, dict):
+                chain.append(dict(parent))
             if own_thread:
                 # Live 2026-09-19: @KazmaAI How would you assess it vs Whisper
                 # sat under our last reply and was skipped. Trusted follow-ups
                 # (and #Open strangers) must keep talking; walk up to the
                 # original post so the draft is not about our own tweet.
                 parent, p_includes = await _walk_off_ours(
-                    client, parent or {}, p_includes, uid,
+                    client, parent or {}, p_includes, uid, seen=chain,
                 )
                 parent_text = str(((parent or {}).get("note_tweet") or {}).get("text") or (parent or {}).get("text") or "") or text
                 p_users = _index_users(p_includes)
@@ -565,9 +595,17 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
         from kazma_core.x_api.context import ContextSnapshot
 
-        source_post = parent if source_id else tweet
-        source_includes = _index_tweets(p_includes) if source_id else included
-        context = ContextSnapshot.from_x(source_post or {}, parent_handle if p_author else "", source_includes)
+        if packed is not None:
+            context = packed
+        else:
+            source_post = parent if source_id else tweet
+            source_includes = _index_tweets(p_includes) if source_id else included
+            context = ContextSnapshot.from_x(source_post or {}, parent_handle if p_author else "", source_includes)
+            chain.append(dict(tweet))
+            context = local_context(
+                context, posts=chain, includes=p_includes if source_id else includes,
+                my_user_id=uid, conversation_id=conversation_id, target_id=str(parent_id),
+            )
         result = await handle_summon(
             summon_id=tid,
             parent_id=parent_id,

@@ -338,9 +338,9 @@ async def check_stance(
 
 # ── Drafting ──────────────────────────────────────────────────────────────
 
-def _fence_tweet(text: str, *, source: str) -> str:
+def _fence_tweet(text: str, *, source: str, limit: int = 1500) -> str:
     """Tweet text is attacker-controlled. Fence it or drop it, never raw."""
-    body = (text or "").strip()[:1500]
+    body = (text or "").strip()[:limit]
     if not body:
         return ""
     try:
@@ -391,6 +391,22 @@ def _composed_lines(subjects: tuple[Subject, ...], tone: str) -> list[str]:
     return lines
 
 
+def _aligned_context(
+    context: ContextSnapshot | None, parent_id: str, parent_text: str, parent_handle: str,
+) -> ContextSnapshot:
+    """Keep the stored pack when the target text is replaced by a fallback."""
+    if context is None:
+        return ContextSnapshot(source_id=parent_id, text=parent_text, author_handle=parent_handle)
+    if context.text == parent_text and context.source_id == parent_id and context.author_handle == parent_handle:
+        return context
+    return ContextSnapshot(
+        source_id=parent_id, text=parent_text, author_handle=parent_handle, fallback_text=True,
+        transcript=context.transcript, transcript_truncated=context.transcript_truncated,
+        poll_summary=context.poll_summary, media_description=context.media_description,
+        pack_warning=context.pack_warning, pack_complete=context.pack_complete,
+    )
+
+
 def _user_message(
     parent_text: str,
     parent_handle: str,
@@ -399,14 +415,24 @@ def _user_message(
 ) -> dict[str, str]:
     """The user turn. Post, quotes and summon are fenced here, where the gate can see it."""
     who = f"@{parent_handle}" if parent_handle else "someone"
-    parts = [f"The post by {who} you are replying to:", _fence_tweet(parent_text, source="x_post")]
+    parts: list[str] = []
+    if source_context and source_context.transcript:
+        parts += ["The conversation, oldest first:",
+                  _fence_tweet(source_context.transcript, source="x_transcript", limit=6000), ""]
+    parts += [f"The post by {who} you are replying to:", _fence_tweet(parent_text, source="x_post")]
     if source_context and source_context.quotes:
         parts += ["Quoted sources (distinguish their authors from the post's author):",
                   _fence_tweet(json.dumps(source_context.quotes, ensure_ascii=False), source="x_quotes")]
+    if source_context and source_context.poll_summary:
+        parts += ["Poll:", _fence_tweet(source_context.poll_summary, source="x_poll")]
+    if source_context and source_context.media_description:
+        parts += ["Media:", _fence_tweet(source_context.media_description, source="x_media")]
     summon = (summon_text or "").strip()
     if summon and summon != (parent_text or "").strip():
         parts += ["", "The mention that summoned you (tone lives in the emoji):",
                   _fence_tweet(summon, source="x_mention")]
+    if source_context and source_context.pack_warning:
+        parts += ["", _fence_tweet(source_context.pack_warning, source="x_pack")]
     return {"role": "user", "content": "\n".join(part for part in parts if part)}
 
 
@@ -1155,9 +1181,7 @@ async def _handle_summon_claimed(
         auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
         if auto_hold:
             mode = MODE_DRAFT
-    context = context or ContextSnapshot(source_id=parent_id, text=parent_text, author_handle=parent_handle)
-    if context.text != parent_text or context.source_id != parent_id or context.author_handle != parent_handle:
-        context = ContextSnapshot(source_id=parent_id, text=parent_text, author_handle=parent_handle, fallback_text=True)
+    context = _aligned_context(context, parent_id, parent_text, parent_handle)
 
     # Emoji is the tone dial. Anyone who made it past is_summoner may set
     # it; `/x roast` (trusted) may set it even with a blank handle.
@@ -1636,6 +1660,12 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
             missing_quote=saved.get("missing_quote") is True,
             fallback_text=saved.get("fallback_text") is True,
             quotes=tuple(saved.get("quotes") or ()),
+            transcript=str(saved.get("transcript") or ""),
+            transcript_truncated=saved.get("transcript_truncated") is True,
+            poll_summary=str(saved.get("poll_summary") or ""),
+            media_description=str(saved.get("media_description") or ""),
+            pack_warning=str(saved.get("pack_warning") or ""),
+            pack_complete=saved.get("pack_complete") is not False,
         )
         if context is None or (candidate.verified_source and candidate.author_resolved):
             context = candidate

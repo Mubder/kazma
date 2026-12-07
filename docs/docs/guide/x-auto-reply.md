@@ -16,6 +16,14 @@ same connector credentials and local caps as [X publisher](./x-publisher.md).
 
 ## How a summon is decided
 
+Kazma reads the conversation before it drafts. When recent search is
+allowed, that read is one search for the conversation, plus one more read
+only if the target post is not in the result. Otherwise the transcript is
+the posts already fetched on the way to the target, and the row says the
+search was not used. A name that appears only in an earlier reply does not
+add a card. The model sees the transcript. The chips see the target and
+the summon.
+
 Kazma matches the target post and the summon against each subject's chips.
 A legacy catch-all (`*`) is not the fallback. Scope, exceptions, and
 exclusions do not block a chip that is present. No chip means Objective:
@@ -69,6 +77,8 @@ opinion-only unless you set evidence to required. A library from another
 space is refused on save and ignored while drafting.
 
 الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. مع وضد لا يبحثان في الملاحظات. المعلومات تبحث في المكتبات المحددة فقط، وإن لم يكن الجواب هناك فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة.
+
+المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.

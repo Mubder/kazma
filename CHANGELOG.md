@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## A summon can see the thread it sits in (2026-12-07)
+
+- **One recent search, or the posts already read.** When the entitlement
+  probe says recent search is allowed, a summon spends one search for that
+  conversation and at most one further read if the target post is not on
+  that page. A refused search is not followed by the ancestor walk. When
+  recent search is not allowed, the transcript is the posts the walk
+  already fetched, and the row says so.
+- **The drafter sees the transcript. The chips do not.** A name that
+  appears only in an earlier reply does not add a card. The transcript,
+  the poll, the media description, and any quote are fenced. A missing
+  sibling is a warning and does not by itself block auto. A truncated
+  target still does. The pack is stored on the reply decision, so a retry
+  does not read X again.
+- **The qualification fingerprint moves** because the reply prompt changed.
+  An install already in auto drops to draft until a new release report is
+  approved.
+
 ## Unmatched mentions draft an Objective reply (2026-12-07)
 
 - **No chip is Objective.** The reply has no declared side. Emoji sets the
