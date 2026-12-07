@@ -393,6 +393,27 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
             summary="no clean final answer could be written",
         )})
 
+    # Spec section 4.2: when the long-task runtime is on and the task is
+    # stopped, the final reply must carry an honest stopped status (done steps,
+    # open steps, stop reason) — never report a stopped task as done.
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _rt_on
+
+    if await asyncio.to_thread(_rt_on):
+        _tid = str(state.get("thread_id") or "").strip()
+        if _tid:
+            from kazma_core.agent.task_check import format_stopped_task_summary
+            from kazma_core.agent.task_ledger import get_ledger_store
+
+            _led = await asyncio.to_thread(get_ledger_store().active_for, _tid)
+            if _led is not None and _led.task_id and _led.task_state == "stopped":
+                _summary = format_stopped_task_summary(_led)
+                if messages and messages[-1].get("role") == "assistant":
+                    _prev = str(messages[-1].get("content") or "").strip()
+                    if _summary not in _prev:
+                        messages[-1] = {**messages[-1], "content": f"{_prev}\n\n{_summary}" if _prev else _summary}
+                else:
+                    messages.append({"role": "assistant", "content": _summary})
+
     # Un-glue ```plan fences on the terminal assistant message so Telegram /
     # SSE / WS / session reload never hide the answer inside an unclosed
     # CommonMark code block (````Saved.`` incident, 2026-08-26).

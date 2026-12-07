@@ -1305,6 +1305,23 @@ async def supervisor_node(
         tool_definitions,
         list(intent_patch.get("hard_constraints") or []),
     )
+    # Spec section 13: when the long-task runtime is on and read-only is pinned,
+    # keep task_plan available so the model can plan all requested steps honestly
+    # with their kinds and TASK_CHECK can ask the read-only conflict question.
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _task_rt_enabled
+
+    _task_runtime_on = await asyncio.to_thread(_task_rt_enabled)
+    if _task_runtime_on and tool_definitions:
+        _offered_names = {
+            str((t.get("function") or {}).get("name") or t.get("name") or "")
+            for t in effective_tool_definitions
+            if isinstance(t, dict)
+        }
+        if "task_plan" not in _offered_names:
+            for _td in tool_definitions:
+                if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
+                    effective_tool_definitions = list(effective_tool_definitions) + [_td]
+                    break
     # The graph holds the list it was built with: a tool or skill switched
     # off since is left out of THIS call (FA-250). In a thread: a store's
     # first read of the switches is a settings read.
@@ -1834,7 +1851,33 @@ async def supervisor_node(
     except Exception:
         logger.exception("[Supervisor] steer gate/drain failed")
 
-    if _token_limit and _turn_tokens_used >= _token_limit:
+    # Long-task runtime: check active task ledger, drain durable steer_inbox,
+    # and apply read-only conflict answer if waiting on it.
+    _active_task_ledger = None
+    if _task_runtime_on and _steer_tid:
+        def _load_and_drain_task():
+            led = _get_ledger_store().active_for(_steer_tid)
+            if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
+                return None, []
+            drained: list[str] = []
+            if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
+                from kazma_core.agent.task_check import apply_read_only_answer
+
+                outcome = apply_read_only_answer(led, last_user_content)
+                if outcome == "clear_read_only":
+                    led.constraints["read_only"] = False
+                _get_ledger_store().save(led)
+            if led.steer_inbox:
+                drained = list(led.steer_inbox)
+                led.steer_inbox = []
+                _get_ledger_store().save(led)
+            return led, drained
+
+        _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
+        for _st in _durable_steers:
+            messages.append({"role": "user", "content": soft_steer_note(_st)})
+
+    if _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None:
         from kazma_core.agent.turn_input import extract_latest_user_text as _latest_text
 
         logger.warning(
@@ -1912,7 +1955,13 @@ async def supervisor_node(
             # truncation-retry loop on content-generation tasks.
             _call_max_tokens = _tool_step_tokens if effective_tool_definitions else None
             # The owner's reasoning level for chat (agent/chat_reasoning.py).
-            _reasoning = await chat_reasoning_kwargs(turn_llm)
+            # Spec 4.2: a TASK_CHECK nudge hop runs with reasoning turned down.
+            if state.get("task_check_nudge"):
+                from kazma_core.agent.chat_reasoning import _reasoning_kwargs_for
+
+                _reasoning = _reasoning_kwargs_for(turn_llm, "low")
+            else:
+                _reasoning = await chat_reasoning_kwargs(turn_llm)
             for attempt in range(1, cfg["max_attempts"] + 1):
                 try:
                     return await invoke_llm_chat(
@@ -2191,9 +2240,31 @@ async def supervisor_node(
         }
 
     duration_ms = (time.monotonic() - start) * 1000
-    cost_breaker.record_cost(response.cost_usd)
+    _prev_tokens = _turn_tokens_used
     _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, response.usage)
-    breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used}
+    _call_tokens = max(0, _turn_tokens_used - _prev_tokens)
+    _call_cost = float(response.cost_usd or 0.0)
+    _cost_known = bool(getattr(response, "cost_known", True))
+    _exempt_cost_breaker = False
+    if _task_runtime_on and _active_task_ledger is not None:
+        def _record_task_spend() -> bool:
+            led = _get_ledger_store().active_for(_steer_tid)
+            if led is None or not led.task_id:
+                return False
+            led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
+            led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
+            led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
+            if not _cost_known:
+                led.spend["unpriced_calls"] = int(led.spend.get("unpriced_calls") or 0) + 1
+            led.touch()
+            _get_ledger_store().save(led)
+            max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
+            return max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
+
+        _exempt_cost_breaker = await asyncio.to_thread(_record_task_spend)
+    if not _exempt_cost_breaker:
+        cost_breaker.record_cost(response.cost_usd)
+    breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used, "task_check_nudge": False}
 
     # Per-call ledger (observability §A): durable record of the success,
     # including failover attribution (failover_from = primary model).

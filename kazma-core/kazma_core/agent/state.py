@@ -44,6 +44,7 @@ class NodeName(StrEnum):
 
     SUPERVISOR = "supervisor"
     TOOL_WORKER = "tool_worker"
+    TASK_CHECK = "task_check"
     RESPOND = "respond"
 
 
@@ -207,6 +208,15 @@ class SupervisorState(TypedDict, total=False):
 
     turn_token_budget_granted: int
     """The limit a continued turn runs under (0: the configured budget)."""
+
+    exit_cause: str
+    """Why the graph is heading to TASK_CHECK / RESPOND (Spec section 4.1)."""
+
+    no_plan_bounce: int
+    """Count of no-plan bounces issued by TASK_CHECK in this turn."""
+
+    task_check_nudge: bool
+    """True when TASK_CHECK routed back to SUPERVISOR for a nudge hop."""
 
     own_keys_only: bool
     """The turn started past its person's daily limit on a model they hold a
@@ -479,6 +489,9 @@ def initial_supervisor_state(
         turn_tokens=0,
         turn_budget_stopped=False,
         turn_token_budget_granted=0,
+        exit_cause="",
+        no_plan_bounce=0,
+        task_check_nudge=False,
         own_keys_only=False,
         thread_id=thread_id or str(uuid.uuid4()),
         # A state made with no tenant is in the space of the work bound now

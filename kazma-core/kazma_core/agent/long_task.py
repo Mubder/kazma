@@ -99,12 +99,18 @@ def clamp_iterations(
     return max(_MIN_ITER, min(cap, n))
 
 
-def derive_recursion_limit(max_iterations: int) -> int:
+def derive_recursion_limit(max_iterations: int, *, preset: str | None = None) -> int:
     """LangGraph node-hop budget aligned with ReAct rounds.
 
-    Roughly 5 hops per tool round (supervisor → tools → …) plus a buffer so
-    Research (40) is not killed by a hard-coded recursion_limit of 100.
+    When ``agent.task_runtime.enabled`` is on (Spec section 4.4), the limit is
+    derived from the task budget's ``max_steps * 3 + 20`` (up to supervisor,
+    tool worker, and TASK_CHECK per step).
     """
+    from kazma_core.agent.task_runtime_config import get_task_budget, task_runtime_enabled
+
+    if task_runtime_enabled():
+        budget = get_task_budget(preset or "standard")
+        return max(_DEFAULT_RECURSION, int(budget["max_steps"]) * 3 + 20)
     mi = clamp_iterations(max_iterations)
     raw = mi * 5 + 20
     # Env absolute cap (ops safety)

@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## Long tasks, stage 2b: `TASK_CHECK` node, claim verification, and task budgets (2026-12-07)
+
+Second part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **`TASK_CHECK` node**: inserted on every edge from `SUPERVISOR` and
+  `TOOL_WORKER` to `RESPOND` (`graph_builder.py`, `task_check.py`). With the
+  runtime off, passes straight through to `RESPOND` with zero side effects.
+- **Evidence verification & honest stops**: verifies `task_plan(action='done')`
+  claims against this task's successful, non-refused `tool_results` (no reused
+  `call_id`, `opened_at_iter` respected; synthesis steps close on >=200-char
+  output or artifact, max 2 per plan), bounces once on multi-ask messages with
+  no plan, stops honestly after 3 no-progress hops or any hard exit/budget cap,
+  and appends an honest stopped status in `respond_node`.
+- **Read-only conflict & budgets**: keeps `task_plan` available under
+  read-only lock so the model plans honestly and `TASK_CHECK` asks EN/AR
+  confirmation; derives `recursion_limit = max_steps * 3 + 20`; tracks task
+  spend on the ledger and exempts within-cap task spend from the global
+  `CostCircuitBreaker`.
+
 ## Long tasks, stage 2a: task record upgrade, `task_plan` tool, and task budgets (2026-12-07)
 
 First part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
