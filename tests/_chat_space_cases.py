@@ -1013,5 +1013,39 @@ def _session_messages_case(tool: str, **arguments: Any) -> Callable[[Matrix], No
     return run
 
 
+@chat_case("tool:read_my_chats")
+def tool_read_my_chats(w: World) -> None:
+    """Reading one's own chats from any surface (2026-12-07): space A's
+    person lists and reads A's chats only; B's chat is never listed or read,
+    by title or by id."""
+    from kazma_ui.session_manager import get_session_manager
+
+    marks = w.matrix.plant("mychats")
+    made: dict[str, tuple[str, str]] = {}
+    for who, mark in (("a", marks.a), ("b", marks.b)):
+        session_id, thread_id = f"s{secrets.token_hex(8)}", f"t{secrets.token_hex(8)}"
+        with w.as_(who):
+            store = get_session_manager()
+            session = store.get_or_create(session_id, thread_id=thread_id)
+            session.add_message("user", f"question {mark}", author=w.account(who))
+            session.add_message("assistant", f"answer {mark}")
+            session.title = f"title {mark}"
+            store.put(session)
+            threads.record_thread(thread_id, w.space_of(who), w.account(who))
+        made[who] = (session_id, f"title {mark}")
+    with _enforced(), w.as_("a"):
+        listed = _call("read_my_chats")
+        by_title = _call("read_my_chats", chat=made["b"][1])
+        by_id = _call("read_my_chats", chat=made["b"][0])
+        own = _call("read_my_chats", chat=made["a"][1])
+    # The list and a read by id carry nothing of B's; a read by B's title
+    # may echo the title asked for ("no chat titled ..."), never B's words.
+    for answer in (listed, by_id):
+        assert marks.b not in answer, answer[:300]
+    assert f"question {marks.b}" not in by_title and f"answer {marks.b}" not in by_title, by_title[:300]
+    # The control: the case can see a chat it is allowed to read.
+    assert f"question {marks.a}" in own, own[:300]
+
+
 case("tool:export_session", ITEM)(_session_messages_case("export_session", format="json"))
 case("tool:context_info", ITEM)(_session_messages_case("context_info", details=True))

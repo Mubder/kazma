@@ -390,7 +390,7 @@ def _fire_turn_state(
     system: str,
     prompt: str,
     outside: dict[str, Any] | None = None,
-    created_at: str = "",
+    created_at: str,
 ) -> dict[str, Any]:
     """The graph state of one fire.
 
@@ -399,7 +399,9 @@ def _fire_turn_state(
     here, every stamped draft was refused as "written in this turn" — the
     daily job listed saved drafts and could not post them (2026-12-07).
     """
-    stamp = created_at or datetime.now(UTC).isoformat()
+    # The engine's own clock gives it (tests/test_cron_clock.py: the engine
+    # reads no clock but its own, so a fake clock drives a fire).
+    stamp = created_at
     state: dict[str, Any] = {
         "thread_id": f"cron-{job_id}",
         "created_at": stamp,
@@ -1324,6 +1326,7 @@ class CronScheduler:
                     capabilities=describe_capabilities(job.kind, job.capabilities)),
                 prompt=job.prompt,
                 outside=_outside_text_state(job.outside_text),
+                created_at=self._clock.now().isoformat(),
             )
             from kazma_core.agent.turn import run_agent_turn
 

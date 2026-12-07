@@ -202,7 +202,8 @@
   "x_cancel_scheduled_post",
   "x_delete_post",
   "x_post",
-  "x_schedule_post"
+  "x_schedule_post",
+  "x_schedule_repost"
  ],
  "skills.auto_discover": true,
  "skills.path": "kazma-skills/manifests/",

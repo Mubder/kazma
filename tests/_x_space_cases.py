@@ -455,6 +455,7 @@ _TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
     "x_schedule_post": [{"text": "", "when": "2h", "proposal_id": "{draft}"}],
     "x_list_scheduled": [{}],
     "x_cancel_scheduled_post": [{"post_id": 1}],
+    "x_schedule_repost": [{"tweet_id": "12345", "when": "2h"}],
     "x_download_media": [{"post": "12345"}],
     "x_upload_media": [{"file_path": "missing.png"}],
     "x_api_operations": [{"search": "followers"}],
