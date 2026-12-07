@@ -1247,20 +1247,28 @@ async def tool_worker_node(
             except Exception:
                 _activity = None
             try:
+                from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
                 from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, call_authority
+                from kazma_core.bounded_cancel import wait_for_bounded
 
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
                 # (safety.outside_text_fetch.delegation_state).
                 with (call_authority(_graph_hitl_gate_ctx, tc["name"]) if _hitl_active
                       else contextlib.nullcontext()), turn_scope(_turn_seen, _user_text):
-                    if _tool_timeout and _tool_timeout > 0:
-                        result = await asyncio.wait_for(
-                            execute_effect(tool_executor, state, tc, _args),
-                            timeout=_tool_timeout,
-                        )
-                    else:
-                        result = await execute_effect(tool_executor, state, tc, _args)
+                    async with heartbeat_ticker(
+                        str(state.get("thread_id") or ""),
+                        f"tool:{tc['name']}",
+                        deadline_s=_tool_timeout,
+                    ):
+                        if _tool_timeout and _tool_timeout > 0:
+                            result = await wait_for_bounded(
+                                execute_effect(tool_executor, state, tc, _args),
+                                timeout=_tool_timeout,
+                                what=f"tool {tc['name']}",
+                            )
+                        else:
+                            result = await execute_effect(tool_executor, state, tc, _args)
             except (EffectUncertain, asyncio.TimeoutError) as exc:
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)

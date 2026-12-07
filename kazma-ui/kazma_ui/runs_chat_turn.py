@@ -119,6 +119,10 @@ def _acting(space: str) -> str:
     return acting_account(space or OWNER_SPACE_ID)
 
 
+def _mono_now() -> float:
+    return time.monotonic()
+
+
 class _ChatTurnAdapter:
     STATE_MAP: dict[str, str] = {
         "running": RunState.RUNNING,
@@ -132,7 +136,7 @@ class _ChatTurnAdapter:
     }
 
     async def list_runs(self, now: float, *, window_s: float) -> list[Run]:
-        from kazma_core.agent.supervisor_watchdog import get_heartbeat
+        from kazma_core.agent.supervisor_watchdog import get_heartbeat, get_heartbeat_phase
 
         from kazma_ui.active_turns import running_turns
         from kazma_ui.reply_sink import open_turns_snapshot
@@ -140,8 +144,9 @@ class _ChatTurnAdapter:
 
         running = running_turns()
         open_turns = open_turns_snapshot()
-        mono_now = time.monotonic()
+        mono_now = _mono_now()
         beats = {tid: get_heartbeat(tid) for tid in set(running) | set(open_turns)}
+        phases = {tid: get_heartbeat_phase(tid) for tid in set(running) | set(open_turns)}
         idle = [tid for tid in open_turns if tid not in running]
         cut = cut_turns()
         waiting, titles, homes = await asyncio.to_thread(
@@ -173,7 +178,7 @@ class _ChatTurnAdapter:
                 run_id=f"chat_turn:{tid}", kind="chat_turn", native_id=tid,
                 title=titles.get(tid) or tid[:12], state=RunState(self.STATE_MAP[native]),
                 native_state=native, started_at=started, progress_at=progress_at,
-                progress_note="", owner_alive=owner,
+                progress_note=phases.get(tid, "") if native == "running" else "", owner_alive=owner,
                 version=str(open_turns.get(tid, "")),
                 actions=("cancel",) if native == "running" else (("close",) if native == "abandoned" else ()),
                 link="/chat", space=homes.get(tid, ("", ""))[0], asker=homes.get(tid, ("", ""))[1],

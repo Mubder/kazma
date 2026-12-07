@@ -276,10 +276,16 @@ async def _refine_acts_llm(
     from kazma_core.agent.chat_reasoning import _reasoning_kwargs_for
 
     try:
-        resp = await asyncio.wait_for(
-            llm.chat([{"role": "user", "content": prompt}], tools=None, **_reasoning_kwargs_for(llm, "off")),
-            timeout=4.0,
-        )
+        from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
+        from kazma_core.bounded_cancel import wait_for_bounded
+        from kazma_core.llm_stream import _resolve_stream_thread
+
+        async with heartbeat_ticker(_resolve_stream_thread(None), "model", deadline_s=4.0):
+            resp = await wait_for_bounded(
+                llm.chat([{"role": "user", "content": prompt}], tools=None, **_reasoning_kwargs_for(llm, "off")),
+                timeout=4.0,
+                what="intent_classify llm.chat",
+            )
         content = (getattr(resp, "content", "") or "").strip()
         # Extract JSON
         start = content.find("{")

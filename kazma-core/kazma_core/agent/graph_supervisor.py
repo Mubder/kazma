@@ -1924,6 +1924,7 @@ async def supervisor_node(
                         # a retry after partial deltas would re-emit from
                         # token 0 and paint the duplicated-prefix incident.
                         emit_deltas=(attempt == 1),
+                        thread_id=str(state.get("thread_id") or ""),
                     )
                 except retryable_exc as exc:
                     last_exc = exc
@@ -2065,6 +2066,7 @@ async def supervisor_node(
                         # partial deltas; the failover must stay quiet — its
                         # answer lands via turn_complete (replace semantics).
                         emit_deltas=False,
+                        thread_id=str(state.get("thread_id") or ""),
                     )
                     logger.warning(
                         "[Failover] model '%s' answered after primary failure",
@@ -2344,6 +2346,7 @@ async def supervisor_node(
                     tools=[],
                     model=routed_model,
                     **(await chat_reasoning_kwargs(turn_llm)),
+                    thread_id=str(state.get("thread_id") or ""),
                 )
                 _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, nudge_response.usage)
                 breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used}

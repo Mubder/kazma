@@ -1028,7 +1028,9 @@ async def start_deep_research(
             with _RUNNING_LOCK:
                 _RUNNING.pop(sess.id, None)
 
-    task = asyncio.create_task(_run())
+    from kazma_core.background import spawn_background
+
+    task = spawn_background(_run(), name=f"research-session:{sess.id}")
     with _RUNNING_LOCK:
         _RUNNING[sess.id] = task
 
@@ -1052,7 +1054,10 @@ async def start_deep_research(
         with _RUNNING_LOCK:
             if _RUNNING.get(sess.id) is completed:
                 _SETTLING.add(sess.id)
-                cleanup = asyncio.create_task(settle_unstarted())
+                cleanup = spawn_background(
+                    settle_unstarted(),
+                    name=f"research-session-settle:{sess.id}",
+                )
                 _RUNNING[sess.id] = cleanup
                 cleanup.add_done_callback(observed)
         observed(completed)

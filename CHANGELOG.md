@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## Long tasks, stage 1: a working turn is never taken for a dead one (2026-12-07)
+
+The first stage of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+built by Gemini, reviewed by Grok and Claude).
+
+- **A heartbeat while a tool runs or a model answers**: every 10 s, with
+  what it is doing (`tool:<name>`, `model`). Before, the heartbeat was
+  stamped only when a graph step began, so a 4-minute research step looked
+  dead: the chat apps' watchdog cancelled it after 3 minutes and ran it
+  again, a closed browser tab had its turn cancelled after 5 minutes, and
+  the Runs page called it stalled.
+- **The heartbeat only vouches for a call that has a deadline**: it stops
+  30 s after the call's own timeout, and a call with no timeout stamps once,
+  so the old stall rule and the closed-tab cleanup still end a call that
+  hangs (the review's fix round). Tool timeouts now use the bounded wait.
+- **Polling a research session is waiting, not a loop**: asking for its
+  status while it runs no longer trips the stagnation breaker.
+- **Deep research starts through `spawn_background`** (§26 E), not a bare
+  task.
+
 ## A long task no longer stops after "deep research" (2026-12-06)
 
 - **A message with several asks goes to the normal loop**: the owner's

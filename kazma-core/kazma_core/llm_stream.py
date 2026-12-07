@@ -520,7 +520,11 @@ def _has_chat_stream(client: Any) -> bool:
 
 
 async def invoke_llm_chat(
-    client: Any, *args: Any, emit_deltas: bool = True, **kwargs: Any
+    client: Any,
+    *args: Any,
+    emit_deltas: bool = True,
+    thread_id: str | None = None,
+    **kwargs: Any,
 ) -> Any:
     """Call ``chat_stream`` when available, else ``chat()``.
 
@@ -539,38 +543,45 @@ async def invoke_llm_chat(
     ``thinking`` once when the call did not stream any. It never reaches
     the response's ``content``.
     """
-    if stream_enabled() and _has_chat_stream(client):
-        response: Any = None
-        # What this call streamed, and whether each token reached the queue:
-        # a retraction takes back only what the consumer was given.
-        pieces: list[tuple[str, bool]] = []
-        thought = _ThinkingBatch()  # thinking text streamed, sent in frames
-        try:
-            async for delta in client.chat_stream(*args, **kwargs):
-                if getattr(delta, "thinking", None) and emit_deltas:
-                    thought.add(str(delta.thinking))
-                if getattr(delta, "content", None) and emit_deltas:
-                    thought.flush()  # what was thought before the words
-                    pieces.append((str(delta.content), emit_token_delta(delta.content)))
-                if getattr(delta, "retract", None) and emit_deltas:
-                    emit_retraction(_queued_tail(pieces, len(str(delta.retract))))
-                if getattr(delta, "response", None) is not None:
-                    response = delta.response
-        except TypeError:
-            # Subclass chat_stream signature mismatch — fall back.
-            logger.debug("[llm_stream] chat_stream TypeError — falling back to chat()")
-            return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
-        finally:
-            thought.flush()
-        if response is None:
-            from kazma_core.llm_provider import LLMError
+    from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
 
-            raise LLMError(
-                "LLM stream ended without a final response",
-                transient=True,
-            )
-        return response if thought.said else _with_thinking_said(response, emit_deltas)
-    return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
+    async with heartbeat_ticker(
+        _resolve_stream_thread(thread_id),
+        "model",
+        provider_bounded=True,
+    ):
+        if stream_enabled() and _has_chat_stream(client):
+            response: Any = None
+            # What this call streamed, and whether each token reached the queue:
+            # a retraction takes back only what the consumer was given.
+            pieces: list[tuple[str, bool]] = []
+            thought = _ThinkingBatch()  # thinking text streamed, sent in frames
+            try:
+                async for delta in client.chat_stream(*args, **kwargs):
+                    if getattr(delta, "thinking", None) and emit_deltas:
+                        thought.add(str(delta.thinking))
+                    if getattr(delta, "content", None) and emit_deltas:
+                        thought.flush()  # what was thought before the words
+                        pieces.append((str(delta.content), emit_token_delta(delta.content)))
+                    if getattr(delta, "retract", None) and emit_deltas:
+                        emit_retraction(_queued_tail(pieces, len(str(delta.retract))))
+                    if getattr(delta, "response", None) is not None:
+                        response = delta.response
+            except TypeError:
+                # Subclass chat_stream signature mismatch — fall back.
+                logger.debug("[llm_stream] chat_stream TypeError — falling back to chat()")
+                return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
+            finally:
+                thought.flush()
+            if response is None:
+                from kazma_core.llm_provider import LLMError
+
+                raise LLMError(
+                    "LLM stream ended without a final response",
+                    transient=True,
+                )
+            return response if thought.said else _with_thinking_said(response, emit_deltas)
+        return _with_thinking_said(await client.chat(*args, **kwargs), emit_deltas)
 
 
 def _with_thinking_said(response: Any, emit: bool) -> Any:

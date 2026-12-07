@@ -33,12 +33,20 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 __all__ = [
+    "HEARTBEAT_FRESH_S",
+    "HEARTBEAT_GRACE_S",
+    "HEARTBEAT_INTERVAL_S",
     "IncidentClass",
     "classify_incident",
     "get_heartbeat",
+    "get_heartbeat_phase",
+    "heartbeat_ticker",
+    "is_heartbeat_fresh",
     "record_heartbeat",
     "reset_heartbeat",
     "supervised_invoke",
@@ -48,25 +56,47 @@ logger = logging.getLogger(__name__)
 
 # ── Heartbeat registry (process-wide, thread-safe) ─────────────────────
 
+#: How often :func:`heartbeat_ticker` stamps liveness during an in-flight
+#: tool or model call.
+HEARTBEAT_INTERVAL_S = 10.0
+#: A heartbeat younger than this proves the turn is actively working and
+#: must never be cancelled as stalled/detached or shown as stalled.
+HEARTBEAT_FRESH_S = 120.0
+#: Extra grace beyond a call's deadline before :func:`heartbeat_ticker`
+#: stops stamping so bounded cancellation can unwind cleanly.
+HEARTBEAT_GRACE_S = 30.0
+
 _heartbeats: dict[str, float] = {}
+_heartbeat_phases: dict[str, str] = {}
 _hb_lock = threading.Lock()
 # Bounded: heartbeats older than this are swept on write (dead threads).
 _HB_TTL_SECONDS = 3600.0
 
 
-def record_heartbeat(thread_id: str) -> None:
-    """Stamp a heartbeat for *thread_id* (called by graph node wrappers)."""
+def _now() -> float:
+    """Monotonic clock read by the heartbeat registry and watchdog (test-steppable)."""
+    return time.monotonic()
+
+
+def record_heartbeat(thread_id: str, phase: str = "") -> None:
+    """Stamp a heartbeat for *thread_id* with an optional *phase*.
+
+    Standard phases: ``"model"``, ``"tool:<name>"``, ``"waiting:<kind>"``,
+    or a graph node name at node entry.
+    """
     if not thread_id:
         return
-    now = time.monotonic()
+    now = _now()
     with _hb_lock:
         _heartbeats[thread_id] = now
+        _heartbeat_phases[thread_id] = str(phase or "")
         # Opportunistic sweep so long-running processes don't accumulate
         # entries for finished threads.
         if len(_heartbeats) > 512:
             cutoff = now - _HB_TTL_SECONDS
             for tid in [t for t, ts in _heartbeats.items() if ts < cutoff]:
                 _heartbeats.pop(tid, None)
+                _heartbeat_phases.pop(tid, None)
 
 
 def get_heartbeat(thread_id: str) -> float | None:
@@ -75,10 +105,86 @@ def get_heartbeat(thread_id: str) -> float | None:
         return _heartbeats.get(thread_id)
 
 
+def get_heartbeat_phase(thread_id: str) -> str:
+    """Return the last recorded phase for *thread_id*, or ``""``."""
+    with _hb_lock:
+        return _heartbeat_phases.get(thread_id, "")
+
+
+def is_heartbeat_fresh(
+    thread_id: str,
+    *,
+    max_age_s: float = HEARTBEAT_FRESH_S,
+    now: float | None = None,
+) -> bool:
+    """True when *thread_id* has a heartbeat strictly younger than *max_age_s*."""
+    hb = get_heartbeat(thread_id)
+    if hb is None:
+        return False
+    _now_val = _now() if now is None else now
+    return (_now_val - hb) < max_age_s
+
+
 def reset_heartbeat(thread_id: str) -> None:
     """Drop a thread's heartbeat (turn end / tests)."""
     with _hb_lock:
         _heartbeats.pop(thread_id, None)
+        _heartbeat_phases.pop(thread_id, None)
+
+
+@asynccontextmanager
+async def heartbeat_ticker(
+    thread_id: str,
+    phase: str,
+    *,
+    interval_s: float = HEARTBEAT_INTERVAL_S,
+    deadline_s: float | None = None,
+    provider_bounded: bool = False,
+) -> AsyncIterator[None]:
+    """Stamp ``record_heartbeat(thread_id, phase=phase)`` every *interval_s*
+    while a bounded tool or model call is in flight.
+
+    The ticker only vouches for calls that have a bound:
+
+    - With ``deadline_s > 0``: stamps at entry and every *interval_s* until
+      ``deadline_s + HEARTBEAT_GRACE_S`` seconds have elapsed since entry,
+      then stops stamping so a wedged call can still be reaped.
+    - With ``provider_bounded=True`` (model calls bounded by the provider's
+      read timeout): stamps at entry and every *interval_s* while in flight.
+    - Otherwise (``deadline_s is None`` or ``<= 0``): stamps ONCE at entry
+      (like node entry) and does NOT start a ticker, so the stall rule and
+      detached reaper remain the bound.
+    """
+    tid = (thread_id or "").strip()
+    if not tid:
+        yield
+        return
+
+    started = _now()
+    record_heartbeat(tid, phase=phase)
+
+    has_deadline = deadline_s is not None and float(deadline_s) > 0.0
+    if not has_deadline and not provider_bounded:
+        yield
+        return
+
+    max_elapsed = (float(deadline_s) + HEARTBEAT_GRACE_S) if has_deadline else None
+    step = max(0.01, float(interval_s))
+
+    async def _tick() -> None:
+        while True:
+            await asyncio.sleep(step)
+            if max_elapsed is not None and (_now() - started) >= max_elapsed:
+                return
+            record_heartbeat(tid, phase=phase)
+
+    task = asyncio.create_task(_tick(), name=f"hb-ticker-{tid[:8]}")
+    try:
+        yield
+    finally:
+        from kazma_core.bounded_cancel import cancel_and_wait
+
+        await cancel_and_wait(task, what=f"heartbeat ticker of {tid[:12]}")
 
 
 # ── Incident classification ────────────────────────────────────────────
@@ -173,8 +279,8 @@ async def supervised_invoke(
             )
             await asyncio.sleep(wait)
 
-        record_heartbeat(thread_id)
-        started = time.monotonic()
+        record_heartbeat(thread_id, phase="starting")
+        started = _now()
         # Poll granularity: fine enough to catch stalls near the threshold,
         # coarse enough to stay cheap on healthy turns.
         poll_s = 5.0 if stall_s <= 0 else max(0.1, min(5.0, stall_s / 2.0))
@@ -189,19 +295,28 @@ async def supervised_invoke(
                     # propagate result or exception
                     return invoke_task.result()
                 # Wall-clock ceiling per attempt
-                if turn_timeout > 0 and (time.monotonic() - started) > turn_timeout:
+                if turn_timeout > 0 and (_now() - started) > turn_timeout:
                     invoke_task.cancel()
                     await _settle(invoke_task)
                     raise TimeoutError(
                         f"turn exceeded wall-clock budget ({turn_timeout:.0f}s)"
                     )
-                # Stall check (only meaningful once heartbeats exist)
+                # Stall check (only meaningful once heartbeats exist).
+                # A fresh heartbeat (under HEARTBEAT_FRESH_S) proves a tool or
+                # model call is actively ticking and is never cancelled as stalled.
+                now_mono = _now()
                 hb = get_heartbeat(thread_id)
-                if stall_s > 0 and hb is not None and (time.monotonic() - hb) > stall_s:
+                if (
+                    stall_s > 0
+                    and hb is not None
+                    and not (stall_s >= 10.0 and is_heartbeat_fresh(thread_id, now=now_mono))
+                    and (now_mono - hb) > stall_s
+                ):
                     logger.error(
-                        "[Watchdog] thread=%s stalled (no heartbeat for %.0fs) — cancelling invoke",
+                        "[Watchdog] thread=%s stalled (no heartbeat for %.0fs, phase=%s) — cancelling invoke",
                         thread_id,
-                        time.monotonic() - hb,
+                        now_mono - hb,
+                        get_heartbeat_phase(thread_id) or "unknown",
                     )
                     invoke_task.cancel()
                     await _settle(invoke_task)
