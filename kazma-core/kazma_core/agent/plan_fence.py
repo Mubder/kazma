@@ -266,6 +266,27 @@ def is_graph_nudge(text: str) -> bool:
     return t.startswith("[KAZMA_") or t == AUTO_CONTINUE_PROMPT
 
 
+def latest_person_text(messages: list[dict[str, Any]] | None) -> str:
+    """The person's latest message text, past the graph's own prompts.
+
+    The one reader of "what the person last said": the commitment gate
+    anchors to it, the task check reads its asks and its language from it.
+    A graph prompt after the model's answer (the task check's continue, the
+    plan-only execute) was read as the person's words: an Arabic task
+    stopped with an English summary (live burn-in, 2026-12-08).
+    """
+    for m in reversed(messages or []):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):  # multimodal parts
+            c = " ".join(str(p.get("text", "")) for p in c if isinstance(p, dict) and p.get("type") == "text")
+        if not isinstance(c, str) or is_graph_nudge(c):
+            continue
+        return c
+    return ""
+
+
 def running_turn(messages: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """The messages after the user's last real message: the running turn.
 

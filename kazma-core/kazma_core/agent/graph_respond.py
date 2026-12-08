@@ -173,11 +173,9 @@ async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[
     led = await asyncio.to_thread(_load_latest_task_ledger)
     if led is None or not led.task_id:
         return
-    user_txt = ""
-    for m in reversed(messages):
-        if isinstance(m, dict) and m.get("role") == "user":
-            user_txt = str(m.get("content") or "")
-            break
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    user_txt = latest_person_text(messages)
     if led.task_state == "stopped":
         summary = format_stopped_task_summary(led, user_text=user_txt)
         if messages and messages[-1].get("role") == "assistant":

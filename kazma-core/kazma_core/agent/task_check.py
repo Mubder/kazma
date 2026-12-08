@@ -55,16 +55,10 @@ def _is_arabic_text(text: str) -> bool:
 
 
 def _latest_user_message(messages: list[dict[str, Any]]) -> str:
-    for msg in reversed(messages or []):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content", "")
-            if isinstance(content, str):
-                return content.strip()
-            if isinstance(content, list):
-                return " ".join(
-                    str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text"
-                ).strip()
-    return ""
+    """The person's latest message (``plan_fence.latest_person_text``)."""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(messages).strip()
 
 
 def _latest_assistant_message(messages: list[dict[str, Any]]) -> str:
@@ -444,6 +438,29 @@ def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) ->
     return kept + [{"role": "system", "content": note_text}]
 
 
+#: The graph's own prompt (``plan_fence.is_graph_nudge``: a user-role message
+#: that opens with ``[KAZMA_``, never the person's words) after the model's
+#: answer when the check sends the model back.
+TASK_CHECK_CONTINUE = "[KAZMA_TASK_CHECK] Continue the task as the task note says."
+
+
+def _back_to_supervisor(messages: list[dict[str, Any]], **patch: Any) -> dict[str, Any]:
+    """Route back to the supervisor; every such route of the check comes here.
+
+    When the model's own answer is the last message, the graph's prompt
+    follows it. The task note is a system note, and the provider moves system
+    notes to the head (``hoist_system_messages``), so the request ended with
+    the assistant's answer: for DeepSeek's thinking mode a continuation that
+    needs that answer's reasoning sent back, which Kazma does not keep. It
+    refused the call (HTTP 400) and the turn failed (live burn-in, 2026-12-08).
+    """
+    out = list(messages)
+    tail = next((m for m in reversed(out) if isinstance(m, dict) and m.get("role") != "system"), None)
+    if tail is not None and tail.get("role") == "assistant" and not tail.get("tool_calls"):
+        out.append({"role": "user", "content": TASK_CHECK_CONTINUE})
+    return {"messages": out, "next_node": NodeName.SUPERVISOR, **patch}
+
+
 async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     """``TASK_CHECK`` node: verify claims, enforce budgets, nudge or finish."""
     from kazma_core.spaces.daily_limits import hold_to_own_keys
@@ -479,13 +496,12 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
                     ledger.counters["no_plan_bounce"] = 1
                     await asyncio.to_thread(get_ledger_store().save, ledger)
                 note = _no_plan_bounce_note(user_text)
-                return {
-                    "messages": _replace_task_ledger_note(messages, note),
-                    "next_node": NodeName.SUPERVISOR,
-                    "no_plan_bounce": 1,
-                    "task_check_nudge": True,
-                    "exit_cause": "",
-                }
+                return _back_to_supervisor(
+                    _replace_task_ledger_note(messages, note),
+                    no_plan_bounce=1,
+                    task_check_nudge=True,
+                    exit_cause="",
+                )
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Verify any pending completion claims.
@@ -503,7 +519,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         await asyncio.to_thread(get_ledger_store().save, ledger)
         if exit_cause == "claim_check":
             # Let the supervisor write the final user-facing answer now that all steps are verified done.
-            return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+            return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Immediate claim verification from TOOL_WORKER (task_plan(action='done')):
@@ -512,7 +528,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     if exit_cause == "claim_check" and any_accepted:
         ledger.counters["no_progress"] = 0
         await asyncio.to_thread(get_ledger_store().save, ledger)
-        return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+        return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
     # Hard exit causes stop the task honestly.
     if exit_cause in _STOP_CAUSES:
@@ -591,9 +607,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             "Continue executing this step and close it via task_plan(action='done', ...)."
         )
     note_text = (block + "\n" + "\n".join(extra)).strip() if block else ("[KAZMA:TASK-LEDGER]\n" + "\n".join(extra))
-    return {
-        "messages": _replace_task_ledger_note(messages, note_text),
-        "next_node": NodeName.SUPERVISOR,
-        "task_check_nudge": True,
-        "exit_cause": "",
-    }
+    return _back_to_supervisor(
+        _replace_task_ledger_note(messages, note_text),
+        task_check_nudge=True,
+        exit_cause="",
+    )

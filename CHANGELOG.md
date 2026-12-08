@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
+
+- When the task check sends the model back (to plan, to finish a step, after a verified step), the request now ends with the graph's own prompt. Before, the check's note was a system note, the provider moved it to the head, and the request ended with the model's own answer: DeepSeek's thinking mode read that as a continuation that needs the answer's hidden reasoning, refused the call with HTTP 400, and the turn failed. Found in the live burn-in.
+- One reader of "what the person last said" (`plan_fence.latest_person_text`) skips the graph's own prompts. The task check, the stop summary, the commitment gate and the research policy read through it, so an Arabic task stops with an Arabic summary and the commitment gate anchors to the person's words, not a graph prompt.
+
 ## Long tasks: the nudge hop never turns the model's reasoning up (2026-12-08)
 
 - When a long task sends the model back (to plan, or to finish a step), that call used reasoning "low". In a chat whose reasoning is off, that turned DeepSeek's thinking on mid-turn, and DeepSeek refused the call because the turn's earlier answers had no reasoning to pass back: the turn failed with "HTTP 400". Found in the live burn-in. The hop now uses the chat's own level turned down: off stays off, the provider's default stays default, high and max go to low.

@@ -1,0 +1,160 @@
+"""Findings of the live burn-in of the long-task runtime (2026-12-08).
+
+A multi-step request that skipped the plan was sent back by TASK_CHECK (the
+no-plan bounce), and the next model call failed with HTTP 400: DeepSeek's
+thinking mode refused "The `reasoning_content` in the thinking mode must be
+passed back to the API". The bounce added its note as a system note after the
+model's answer; the provider moves system notes to the head
+(``hoist_system_messages``), so the request ended with the assistant's own
+answer -- a continuation, which needs that answer's reasoning, and Kazma does
+not keep it. Every route of the check back to the supervisor now ends the
+request with the graph's own prompt (a user-role ``[KAZMA_`` message,
+``plan_fence.is_graph_nudge``) when the answer would be last.
+
+The class gate: every route of ``task_check`` back to the supervisor goes
+through ``_back_to_supervisor``.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_SEVERAL = (
+    "1. Find today's date in Kuwait.\n"
+    "2. Search the web for the latest Python release.\n"
+    "3. Write a short summary."
+)
+
+
+@pytest.fixture
+def runtime_on(tmp_path, monkeypatch):
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        yield
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+def _as_sent(messages: list[dict]) -> list[dict]:
+    """The request as the provider sends it (system notes hoisted)."""
+    from kazma_core.llm_provider import hoist_system_messages
+
+    return hoist_system_messages([dict(m) for m in messages])
+
+
+@pytest.mark.asyncio
+async def test_the_bounce_never_ends_the_request_with_the_answer(runtime_on):
+    from kazma_core.agent.plan_fence import is_graph_nudge
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+
+    res = await task_check_node({
+        "thread_id": "t-burnin-bounce",
+        "messages": [
+            {"role": "system", "content": "base"},
+            {"role": "user", "content": _SEVERAL},
+            {"role": "assistant", "content": "Kuwait is UTC+3; Python 3.15.3 is current."},
+        ],
+        "iteration": 2,
+        "max_iterations": 15,
+    })
+    assert res["next_node"] == NodeName.SUPERVISOR and res["no_plan_bounce"] == 1
+    sent = _as_sent(res["messages"])
+    assert sent[-1]["role"] == "user", [m["role"] for m in sent]
+    assert is_graph_nudge(sent[-1]["content"])
+
+
+def test_a_route_back_after_a_tool_result_adds_no_prompt():
+    """The control: a request that already ends with a tool result (the
+    model's next step) gets nothing added."""
+    from kazma_core.agent.task_check import _back_to_supervisor
+
+    messages = [
+        {"role": "user", "content": _SEVERAL},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                                                             "function": {"name": "task_plan", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "step s1 done"},
+    ]
+    assert _back_to_supervisor(messages)["messages"] == messages
+
+
+def _supervisor_routes_outside_the_helper(source: str) -> list[int]:
+    """Lines of dict literals that route to the supervisor outside ``_back_to_supervisor``."""
+    tree = ast.parse(source)
+    inside: set[int] = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, ast.FunctionDef) and fn.name == "_back_to_supervisor":
+            inside.update(id(n) for n in ast.walk(fn))
+    found: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict) or id(node) in inside:
+            continue
+        for key, value in zip(node.keys, node.values):
+            if (isinstance(key, ast.Constant) and key.value == "next_node"
+                    and "SUPERVISOR" in ast.unparse(value)):
+                found.append(node.lineno)
+    return found
+
+
+def test_every_route_back_goes_through_the_helper():
+    from kazma_core.agent import task_check
+
+    source = Path(task_check.__file__).read_text(encoding="utf-8")
+    assert _supervisor_routes_outside_the_helper(source) == []
+    planted = (
+        "def node(messages):\n"
+        "    return {'messages': messages, 'next_node': NodeName.SUPERVISOR}\n"
+    )
+    assert _supervisor_routes_outside_the_helper(planted) == [2]
+
+
+def test_the_persons_language_is_read_past_the_graphs_prompt():
+    """The continue prompt is English; an Arabic task's words stay Arabic."""
+    from kazma_core.agent.task_check import TASK_CHECK_CONTINUE, _latest_user_message
+
+    arabic = "نفذ 3 خطوات وأبلغني"
+    assert _latest_user_message([
+        {"role": "user", "content": arabic},
+        {"role": "assistant", "content": "تم."},
+        {"role": "user", "content": TASK_CHECK_CONTINUE},
+    ]) == arabic
+
+
+#: Every reader of "what the person last said" in the turn's graph.
+_PERSON_READERS = {
+    "kazma-core/kazma_core/agent/task_check.py": "_latest_user_message",
+    "kazma-core/kazma_core/agent/graph_tool_worker.py": "_last_user_text",
+    "kazma-core/kazma_core/agent/research_policy.py": "_last_user_text",
+}
+
+
+def _reads_through_the_helper(source: str, name: str) -> bool:
+    fn = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == name)
+    return "latest_person_text(" in ast.unparse(fn)
+
+
+def test_every_person_reader_skips_the_graphs_prompts():
+    from kazma_core.agent.graph_tool_worker import _last_user_text
+    from kazma_core.agent.task_check import TASK_CHECK_CONTINUE
+
+    for rel, name in _PERSON_READERS.items():
+        assert _reads_through_the_helper((ROOT / rel).read_text(encoding="utf-8"), name), rel
+    respond = (ROOT / "kazma-core/kazma_core/agent/graph_respond.py").read_text(encoding="utf-8")
+    assert "latest_person_text(messages)" in respond
+    state = {"messages": [{"role": "user", "content": "delete the draft"},
+                          {"role": "user", "content": TASK_CHECK_CONTINUE}]}
+    assert _last_user_text(state) == "delete the draft"
+    planted = "def _last_user_text(messages):\n    return messages[-1]['content']\n"
+    assert not _reads_through_the_helper(planted, "_last_user_text")
