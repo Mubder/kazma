@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks run in a chat kept out of memory (2026-12-08)
+
+- "Don't remember this chat" keeps Kazma's memory out of the chat; it no longer stops the chat's long tasks. The task record is the chat's own working state, like its history: it stays while the chat exists, and forgetting the chat (or its past, when it is kept out) clears it and stops the task. Before, the record was cleared every turn, so no long task could run in such a chat (owner's decision after the live burn-in).
+
 ## Long tasks: a read-only task can plan (2026-12-08)
 
 - Under the read-only lock the model keeps the plan tool. Its tier is "write" (it writes Kazma's own task record), so the lock's strict list dropped it and a read-only long task never started; found in the live burn-in. Real writes stay out.

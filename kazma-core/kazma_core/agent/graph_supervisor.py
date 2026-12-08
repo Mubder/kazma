@@ -1067,23 +1067,14 @@ async def supervisor_node(
         if iteration == 0:
             try:
                 _thread_id = str(state.get("thread_id", "") or "")
-                _led_tenant = space_of_state(state)
                 if _thread_id:
                     def _prepare_ledger_block() -> tuple[str, bool, bool, int]:
-                        from kazma_core.agent.task_ledger import (
-                            MAX_GOAL_STORAGE_CHARS,
-                            scrub_ledger_for_forget,
-                        )
-                        from kazma_core.memory.forget import chat_remembered
+                        # The task record is the chat's own working state, like
+                        # its history: a chat kept out of memory still runs its
+                        # tasks (owner, 2026-12-08). Forgetting the chat (or its
+                        # past, when it is kept out) clears the record.
+                        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS
 
-                        if not chat_remembered(_thread_id, tenant_id=_led_tenant):
-                            scrub_ledger_for_forget(
-                                thread_ids=[_thread_id],
-                                reason="forgotten",
-                                runtime_only=not _task_runtime_on,
-                            )
-                            _sg_after = _get_ledger_store().latest_stop_gen(_thread_id)
-                            return "", False, True, _sg_after
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
                         if _is_shift and _ledger is not None:
@@ -1919,15 +1910,8 @@ async def supervisor_node(
         # and apply read-only conflict answer if waiting on it.
         _active_task_ledger = None
         if _task_runtime_on and _steer_tid:
-            _steer_tenant = space_of_state(state)
 
             def _load_and_drain_task():
-                from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-                from kazma_core.memory.forget import chat_remembered
-
-                if not chat_remembered(_steer_tid, tenant_id=_steer_tenant):
-                    scrub_ledger_for_forget(thread_ids=[_steer_tid], reason="forgotten")
-                    return None, []
                 led = _get_ledger_store().active_for(_steer_tid)
                 if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
                     return None, []
