@@ -51,3 +51,23 @@ def test_the_audit_pattern_stays_linear() -> None:
         80,
         4,
     )
+
+
+def test_a_read_only_turn_keeps_the_plan_tool_and_drops_writes() -> None:
+    """Spec section 13: under the read-only lock the model gets the read tools
+    plus ``task_plan``. Its "write" tier made the strict allowlist drop it, so
+    a read-only long task never started (live burn-in, 2026-12-08). The
+    control: a real write stays out."""
+    from kazma_core.agent.turn_input import filter_tools_for_constraints
+
+    def _tool(name: str) -> dict:
+        return {"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
+
+    locked = parse_hard_constraints("Read only: change nothing.")
+    assert "read_only" in locked
+    kept = filter_tools_for_constraints(
+        [_tool("task_plan"), _tool("file_write"), _tool("web_search")], locked
+    )
+    names = [t["function"]["name"] for t in kept]
+    assert "task_plan" in names and "web_search" in names
+    assert "file_write" not in names

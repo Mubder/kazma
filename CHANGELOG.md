@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a read-only task can plan (2026-12-08)
+
+- Under the read-only lock the model keeps the plan tool. Its tier is "write" (it writes Kazma's own task record), so the lock's strict list dropped it and a read-only long task never started; found in the live burn-in. Real writes stay out.
+
 ## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
 
 - The plan card's chat-app sends and edits, its listener and the gateway's card updates catch the errors they expect, not every exception (the debt ratchet). The last card update that fails is a warning now.
