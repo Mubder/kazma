@@ -106,7 +106,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
     from kazma_core import config_store as cs_mod
     from kazma_core.agent import task_ledger as tl
     from kazma_core.agent.graph_builder import build_supervisor_graph
-    from kazma_core.agent.long_task import derive_recursion_limit
+    from kazma_core.agent.task_runtime_config import baseline_recursion_limit
     from kazma_core.agent.state import NodeName
     from kazma_core.agent.task_driver import SurfaceProfile, drive_turn
     from kazma_core.agent.task_plan_tool import _execute_task_plan
@@ -151,7 +151,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
 
         node_path: list[str] = []
         written_keys: set[str] = set()
-        rec_limit = derive_recursion_limit(15)
+        rec_limit = baseline_recursion_limit(15)
         cfg = {"configurable": {"thread_id": thread_id}, "recursion_limit": rec_limit}
         async for chunk in graph.astream(
             {
@@ -206,7 +206,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         assert res_mentions.get("ok") is True
         after_forget_mentions = store.active_for(thread_id)
 
-        # Actual recursion_limit passed through drive_turn matches derive_recursion_limit(15) == 100.
+        # Actual recursion_limit passed through drive_turn matches baseline_recursion_limit(15) == 100.
         seen_cfg: dict[str, Any] = {}
 
         class _CfgProbeGraph:

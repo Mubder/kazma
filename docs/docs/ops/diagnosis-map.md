@@ -91,7 +91,7 @@ TUI / CLI              active_thread.*          agent_runner             MCP + n
 | `/replay` empty on one channel | `snapshot_recorder` at **all** graph build sites | Capture in supervisor node | §3 Time travel |
 | Session in sidebar only after F5 | WS must refresh/upsert sessions like SSE | SessionManager shared? | §2 Sessions |
 | Telegram: **approval expired after final answer** | Duplicate/late `approve_task` callback after resume | Soft message / debounce in `hitl.py` — work usually already ran | §4 HITL A |
-| **Tool loop / recursion limit** (bilingual stop card) | `recursion_limit` vs `agent.max_iterations` misaligned | `/long on` or Settings long-task; `resolve_turn_budgets()` | §11 Long-task |
+| **Tool loop / recursion limit** (bilingual stop card) | `recursion_limit` vs `agent.max_iterations` misaligned | Settings `agent.max_iterations`; `resolve_turn_budgets()` | §11 Long-task |
 | **Proceed** redoes same work after budget hit | A Partial used to inject a "do not re-do" directive | Nothing stores that directive. A new command is not a continuation (`is_short_continuation`). An old copy in a checkpoint is stripped | §11 Long-task |
 | Long audit dies with YOLO on | YOLO only skips HITL; still needs capacity | Enable **both** `/long on` and `/yolo` | §4, §11 |
 | Bot acks **"Saved. Ready…"** instead of executing commands | Stale mission after a **Partial**: a "do not re-do" directive ahead of a NEW command | Since stage 6 nothing stores that directive and a Partial does not pause the preset. A new command is not a continuation. An older checkpoint's copy is stripped | §11 Long-task |
@@ -477,19 +477,17 @@ When you **merge** two paths into one, add a test that would have failed under t
 
 | Matter | SoT |
 |--------|-----|
-| Per-chat **budget** | ConfigStore `long_task.{thread_id}` via `/long on` (soft Research ~40 — may PARTIAL) |
-| Per-chat **mission** | `/long mission` or `/mission on` — hard wall default **500** rounds / ~2500 steps |
-| Baseline tool rounds | `agent.max_iterations` (Settings → Agent) |
-| LangGraph step cap | **Derived** `resolve_turn_budgets()` → `recursion_limit` (mission uses `mission_recursion_limit()`) |
-| Mission env knobs | `KAZMA_MISSION_MAX_ROUNDS`, `KAZMA_MISSION_RECURSION` |
+| Per-chat **preset** | ConfigStore `long_task.{holder}` via `/long` — preset, actor, since. It does not raise the turn |
+| Baseline tool rounds | `agent.max_iterations` (Settings → Agent), clamped 5–100 |
+| LangGraph step cap | `resolve_turn_budgets()` → `baseline_recursion_limit` (iterations × 5 + 20, from 100 to 500). A task turn uses `task_recursion_limit` |
 | Continue after a budget stop | The next message is a new turn. A short "continue" / "كمّل" is a continuation of the open task (`turn_input.is_short_continuation`), not a stored directive |
 | Partial behavior | A recursion Partial says the turn stopped, with the salvaged text in the reply. It does not store a continue blob and does not pause the chat's preset |
 | Metrics | Prometheus `kazma_long_task_events_total{kind=…}` |
-| HITL vs capacity | `/yolo` = danger bypass; `/long` = budgets only; mission ≠ infinite |
+| HITL vs capacity | `/yolo` = danger bypass; `/long` chooses the next task's preset, not the turn's tool rounds |
 
-**Invariant:** raising Max tool rounds without deriving `recursion_limit` reintroduces `GraphRecursionError` on Research-depth tasks. Always go through `kazma_core.agent.long_task`. Budget mode is **not** “no limits”; use mission for run-until-done with a safety wall.
+**Invariant:** raising Max tool rounds without the hop count reintroduces `GraphRecursionError`. A turn that is not a task turn goes through `resolve_turn_budgets`. A task turn uses `task_recursion_limit`.
 
-**Verify:** `/long` status; `/long mission` shows hard wall ≥100; Settings agent response includes `recursion_limit`; log `long_task` + `budget_recursion` / `mission_*` events.
+**Verify:** `/long status` names the preset and the task budget; Settings agent response includes `recursion_limit`.
 
 ---
 

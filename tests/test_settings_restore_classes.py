@@ -53,9 +53,6 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     # enforced, a person's in it (S2-06, the review's fixes): the key is
     # built by _record_key / the window's key from safety.grant_holder.
     "kazma-core/kazma_core/agent/task_preset.py::set_chat_preset": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::disable_long_task": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::enable_long_task": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::long_task_status": ("long_task.",),
     "kazma-core/kazma_core/safety/yolo.py::disable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::enable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::slide_yolo_expiry": ("yolo.",),

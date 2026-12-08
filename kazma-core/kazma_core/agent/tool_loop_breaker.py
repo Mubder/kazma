@@ -23,6 +23,8 @@ __all__ = [
     "detect_stagnation",
     "recovery_honest_message",
     "collapse_paging_digits",
+    "detect_tool_loop",
+    "normalized_tool_signature",
     "tool_signature",
     "update_breaker",
     "HARD_FAILURE_THRESHOLD",
@@ -343,6 +345,64 @@ def collapse_paging_digits(blob: str) -> str:
         return match.group(0) if len(match.group(0)) >= 15 else "#"
 
     return re.sub(r"\d{4,}", _keep_ids, blob)
+
+
+def normalized_tool_signature(name: str, arguments: Any) -> str:
+    """Digit-normalized signature — repetition detector for PAGING loops.
+
+    Exact arg hashing allows a model that pages through
+    a blob in slices (``substr(hex(checkpoint), 40001, 40000)`` → ``80001``
+    → ``120001`` …) to never repeat. Collapsing digits to ``#`` makes every
+    page of the same query shape identical, which is exactly the pathology
+    the loop breaker must catch (2026-08-27 live incident: 26+ iterations
+    of one-python_exec-per-page on checkpoints.db, no final answer).
+    """
+    import json as _json
+    import re as _re
+
+    try:
+        blob = _json.dumps(arguments, sort_keys=True, default=str, ensure_ascii=False)
+    except Exception:
+        blob = str(arguments)
+    # Long digit runs only. Collapsing EVERY digit also collapses
+    # "/src/module_0.py" and "/src/module_8.py" into one signature, so
+    # reading nine numbered files tripped the breaker as a paging loop --
+    # while the call site's own comment promised "distinct real work
+    # (different files, different tweet bodies) does not" count. A breaker
+    # that stops legitimate numbered iteration is worse than no breaker,
+    # because it fails exactly the long multi-step tasks it exists to
+    # protect, and it does so silently.
+    #
+    # Paging offsets are large by nature (40001 -> 80001 -> 120001); index
+    # numbers in real work are small. Four digits separates them cleanly.
+    # The residual gap is a paging loop with small offsets, which produces
+    # distinct signatures and is left to the iteration-budget divert.
+    #
+    # A platform id is longer than a paging offset (an X post id is 17-19
+    # digits). Those stay, or four deletes of four posts are one loop and
+    # the next call is refused (2026-12-07). The rule lives in
+    # collapse_paging_digits.
+    blob = collapse_paging_digits(blob)
+    blob = _re.sub(r"\s+", " ", blob).strip()
+    return f"{name}:{blob[:140]}"
+
+
+def detect_tool_loop(
+    signatures: list[str],
+    *,
+    window: int = 12,
+    max_repeats: int = 3,
+) -> str | None:
+    """If the same tool+args signature repeats too often, return that signature."""
+    if not signatures:
+        return None
+    recent = signatures[-window:]
+    counts: dict[str, int] = {}
+    for sig in recent:
+        counts[sig] = counts.get(sig, 0) + 1
+        if counts[sig] >= max_repeats:
+            return sig
+    return None
 
 
 def tool_signature(name: str, arguments: Any) -> str:

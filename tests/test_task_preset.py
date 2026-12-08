@@ -8,8 +8,8 @@ numbers. A second chat is the negative control.
 from __future__ import annotations
 
 from kazma_core.agent.capacity_commands import apply_capacity_command
-from kazma_core.agent.long_task import disable_long_task, resolve_turn_budgets
-from kazma_core.agent.task_preset import chat_preset, preset_record, preset_status_reply
+from kazma_core.agent.long_task import resolve_turn_budgets
+from kazma_core.agent.task_preset import chat_preset, clear_chat_preset, preset_record, preset_status_reply
 from kazma_core.agent.task_runtime_config import get_task_budget
 from kazma_core.safety.yolo import disable_yolo
 
@@ -20,7 +20,7 @@ def _tid(name: str) -> str:
 
 def setup_function() -> None:
     for name in ("a", "b"):
-        disable_long_task(_tid(name))
+        clear_chat_preset(_tid(name), actor="test")
         disable_yolo(_tid(name), actor="test")
 
 
@@ -35,7 +35,7 @@ def test_long_stores_only_the_preset() -> None:
     assert chat_preset(tid) == "long"
     assert chat_preset(_tid("b")) == "standard"
     assert resolve_turn_budgets(tid)["mode"] == "budget"
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_mission_is_long_and_off_is_standard() -> None:
@@ -61,4 +61,4 @@ def test_status_names_the_budget_in_english_and_arabic() -> None:
     assert english != arabic
     # Negative control: the step count is Long's, not Standard's.
     assert f"Steps: {get_task_budget('standard')['max_steps']}." not in english
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")

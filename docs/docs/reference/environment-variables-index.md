@@ -11,7 +11,7 @@ description: Every KAZMA_* variable the code reads, where, and its default. Gene
 > `python scripts/generate_env_reference.py` after adding or removing a variable;
 > `tests/test_env_reference.py` fails while this page is stale.
 
-**299** variables are read by the product code; **299** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
+**293** variables are read by the product code; **293** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
 the undocumented count is on a ratchet that may only go down.
 
 | Variable | Default in code | Read in | Described |
@@ -156,9 +156,6 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_LOG_FORMAT` | (none) | `kazma_core.logging_config` | yes |
 | `KAZMA_LOG_LEVEL` | (none) | `kazma_core.logging_config` | yes |
 | `KAZMA_LOG_RETENTION_DAYS` | (none) | `kazma_core.logging_config` | yes |
-| `KAZMA_LONG_TASK_MAX_ITER` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_LONG_TASK_MAX_RECURSION` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_LONG_TASK_TTL_SECONDS` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_LOOPBACK_AUTOLOGIN` | (none) | `kazma_core.security.boot_guard`, `kazma_ui.auth` | yes |
 | `KAZMA_LOOP_STALL_WATCHDOG` | (none) | `kazma_core.observability.loop_stall` | yes |
 | `KAZMA_MAX_COST` | (none) | `kazma_core.cost_breaker` | yes |
@@ -180,8 +177,6 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_MEMORY_STATE_REGION` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MEMORY_STATE_ROLE` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MIGRATE_CHECK_PORT` | (none) | `kazma_core.migration.importer` | yes |
-| `KAZMA_MISSION_MAX_ROUNDS` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_MISSION_RECURSION` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_MODEL` | `""` | `kazma_core.model_registry`, `kazma_core.web_acquire.research_pipeline_job`, `kazma_ui.app` | yes |
 | `KAZMA_MULTI_USER` | (none) | `kazma_core.security.platform_rbac`, `kazma_ui.auth` | yes |
 | `KAZMA_NEO4J_DEFAULT` | (none) | `kazma_core.container_services`, `kazma_core.guard_dependencies`, `kazma_core.memory.backends` | yes |
@@ -293,7 +288,6 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_TURN_LIVENESS_HEAL` | (none) | `kazma_ui.turn_liveness` | yes |
 | `KAZMA_TURN_TIMEOUT_SECONDS` | (none) | `kazma_core.agent.turn_budget` | yes |
 | `KAZMA_TZ` | `""` | `kazma_core.cron.scheduler` | yes |
-| `KAZMA_UNRESTRICTED_TTL_SECONDS` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_UPDATE_REMOTE_ALLOWLIST` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_UPDATE_VERIFY_SIGNATURES` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_USER_HOME` | (none) | `kazma_core.paths`, `kazma_core.store_registry` | yes |

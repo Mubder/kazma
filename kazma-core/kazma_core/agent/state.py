@@ -449,21 +449,15 @@ def initial_supervisor_state(
         thread_id: Stable conversation thread ID.  Auto-generated if omitted.
         max_iterations: ReAct loop ceiling. If None, reads from ConfigStore
             key ``agent.max_iterations`` (default 15). Settable via the
-            Web UI Settings page. Mission mode may go well above 100.
+            Web UI Settings page. Clamped to 5-100.
     """
-    # Budgets: long-task mode (thread) or Settings max_iterations, with
-    # recursion aligned via long_task.derive_recursion_limit (callers also
-    # use resolve_turn_budgets for LangGraph config).
-    _mission_hard = 0
-    _mode = "budget"
+    # Settings baseline. A preset does not raise it. Callers also use
+    # resolve_turn_budgets for the LangGraph hop count.
     if max_iterations is None:
         try:
             from kazma_core.agent.long_task import resolve_turn_budgets
 
-            _budgets = resolve_turn_budgets(thread_id)
-            max_iterations = _budgets["max_iterations"]
-            _mode = str(_budgets.get("mode") or "budget")
-            _mission_hard = int(_budgets.get("mission_hard_rounds") or 0)
+            max_iterations = resolve_turn_budgets(thread_id)["max_iterations"]
         except Exception:
             try:
                 from kazma_core.config_store import get_config_store
@@ -472,8 +466,7 @@ def initial_supervisor_state(
             except Exception:
                 max_iterations = 15
     try:
-        _cap = 2000 if _mode == "mission" else 100
-        max_iterations = max(5, min(_cap, int(max_iterations)))
+        max_iterations = max(5, min(100, int(max_iterations)))
     except (TypeError, ValueError):
         max_iterations = 15
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
@@ -535,7 +528,7 @@ def initial_supervisor_state(
         turn_failed=False,
         error_message="",
         mission_rounds_used=0,
-        mission_hard_rounds=_mission_hard if _mode == "mission" else 0,
+        mission_hard_rounds=0,
         recovery_probes=0,
         context_compacted={},
         _gateway={},

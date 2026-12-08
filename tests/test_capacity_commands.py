@@ -7,13 +7,8 @@ from kazma_core.agent.capacity_commands import (
     is_capacity_command,
     snapshot_capacity,
 )
-from kazma_core.agent.long_task import (
-    _is_long_task_active,
-    disable_long_task,
-    enable_long_task,
-    resolve_turn_budgets,
-)
-from kazma_core.agent.task_preset import chat_preset
+from kazma_core.agent.long_task import resolve_turn_budgets
+from kazma_core.agent.task_preset import chat_preset, clear_chat_preset
 from kazma_core.safety.yolo import disable_yolo, is_yolo_active
 
 
@@ -23,7 +18,7 @@ def _tid(name: str) -> str:
 
 def setup_function() -> None:
     for name in ("combo", "long-only", "consume", "off-both", "help"):
-        disable_long_task(_tid(name))
+        clear_chat_preset(_tid(name), actor="test")
         disable_yolo(_tid(name), actor="test")
 
 
@@ -42,7 +37,7 @@ def test_long_does_not_enable_yolo() -> None:
     assert r.long_active is True
     assert r.yolo_active is False
     assert is_yolo_active(tid) is False
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_yolo_enables_both() -> None:
@@ -57,7 +52,7 @@ def test_long_yolo_enables_both() -> None:
     assert snap["yolo_active"] is True
     assert snap["max_iterations"] >= 15
     disable_yolo(tid, actor="t")
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_unrestricted_chooses_the_unrestricted_preset() -> None:
@@ -77,7 +72,7 @@ def test_unrestricted_chooses_the_unrestricted_preset() -> None:
     assert budgets["mode"] == "budget"
     assert budgets["max_iterations"] < 100
     disable_yolo(tid, actor="t")
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_yolo_off_does_not_kill_budget() -> None:
@@ -86,7 +81,7 @@ def test_yolo_off_does_not_kill_budget() -> None:
     disable_yolo(tid, actor="t")
     assert chat_preset(tid) == "long"
     assert is_yolo_active(tid) is False
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_off_does_not_clear_yolo() -> None:
@@ -108,15 +103,29 @@ def test_unrestricted_off_clears_both() -> None:
 
 
 def test_an_old_long_record_does_not_raise_the_turn_rounds() -> None:
-    """The turn counter is gone. An enabled record does not raise tool rounds.
+    """An old enabled payload (iterations, mission, turn count) does not raise the turn.
 
     Negative control: the baseline with no thread is the same number.
     """
+    from kazma_core.agent.task_preset import record_key
+    from kazma_core.config_store import get_config_store
+
     tid = _tid("consume")
-    enable_long_task(tid, actor="t", preset="research", remaining_turns=1)
-    assert _is_long_task_active(tid) is True
+    get_config_store().set(
+        record_key(tid),
+        {
+            "enabled": True,
+            "preset": "research",
+            "mode": "mission",
+            "max_iterations": 40,
+            "remaining_turns": 1,
+        },
+        category="agent",
+    )
     assert resolve_turn_budgets(tid)["max_iterations"] == resolve_turn_budgets(None)["max_iterations"]
-    disable_long_task(tid)
+    assert resolve_turn_budgets(tid)["mode"] == "budget"
+    assert resolve_turn_budgets(tid)["mission_hard_rounds"] == 0
+    clear_chat_preset(tid, actor="t")
 
 
 def test_unknown_sub_returns_help() -> None:
@@ -125,7 +134,7 @@ def test_unknown_sub_returns_help() -> None:
     assert r.handled is True
     assert "Usage" in r.reply
     assert r.rewrite_user_text is None
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_mission_with_pasted_body_falls_through() -> None:
@@ -136,7 +145,7 @@ def test_long_mission_with_pasted_body_falls_through() -> None:
     assert r.handled is True
     assert r.long_active is True
     assert r.rewrite_user_text == body
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_mission_alone_has_no_rewrite() -> None:
@@ -145,4 +154,4 @@ def test_long_mission_alone_has_no_rewrite() -> None:
     assert r.handled is True
     assert r.long_active is True
     assert r.rewrite_user_text is None
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")

@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from kazma_core.agent.capacity_commands import apply_capacity_command
-from kazma_core.agent.long_task import disable_long_task
-from kazma_core.agent.task_preset import chat_preset, preset_record
+from kazma_core.agent.task_preset import chat_preset, clear_chat_preset, preset_record
 from kazma_core.config_store import get_config_store, reset_config_store
 from kazma_core.safety.yolo import disable_yolo, slide_yolo_expiry, yolo_status
-
-import pytest
 
 
 def _tid(name: str) -> str:
@@ -33,7 +31,7 @@ def _isolated_store(monkeypatch):
 
 
 def _cleanup(tid: str) -> None:
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="test")
     disable_yolo(tid, actor="test")
 
 
@@ -99,7 +97,7 @@ def test_long_does_not_store_a_turn_count() -> None:
     assert raw is not None
     assert "remaining_turns" not in raw
     assert chat_preset(tid) == "long"
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="test")
 
 
 def test_standalone_yolo_is_not_slid() -> None:

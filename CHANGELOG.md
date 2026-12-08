@@ -1,6 +1,10 @@
 # CHANGELOG
 
-## Long tasks, stage 6: a mission wave no longer extends the turn (2026-12-09)
+## Long tasks, stage 6: a turn's budgets no longer come from the old waves (2026-12-09)
+
+- The chat, deep and research presets, the mission hard wall, and the old `/long` writer are gone. A turn that is not a task turn uses Settings `agent.max_iterations` (5–100) and the hop count from that number. A preset does not raise or lower it. The repetition detector lives with the other loop checks.
+
+
 
 - The supervisor and the router stop at the turn's iteration cap. They do not reset the counter for another mission wave. A task turn's graph hop count is its budget's steps times 3, plus 20, at least 100. A turn that is not a task turn keeps the Settings formula (iterations times 5, plus 20, from 100 to 500).
 

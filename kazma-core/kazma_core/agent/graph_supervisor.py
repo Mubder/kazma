@@ -2645,7 +2645,7 @@ async def supervisor_node(
 
     _loop_sig = None
     try:
-        from kazma_core.agent.long_task import (
+        from kazma_core.agent.tool_loop_breaker import (
             detect_tool_loop,
             normalized_tool_signature,
         )
