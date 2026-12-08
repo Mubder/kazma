@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
+
+- The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
+
 ## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
 
 - When the task check sends the model back (to plan, to finish a step, after a verified step), the request now ends with the graph's own prompt. Before, the check's note was a system note, the provider moved it to the head, and the request ended with the model's own answer: DeepSeek's thinking mode read that as a continuation that needs the answer's hidden reasoning, refused the call with HTTP 400, and the turn failed. Found in the live burn-in.

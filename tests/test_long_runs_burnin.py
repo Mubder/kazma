@@ -158,3 +158,55 @@ def test_every_person_reader_skips_the_graphs_prompts():
     assert _last_user_text(state) == "delete the draft"
     planted = "def _last_user_text(messages):\n    return messages[-1]['content']\n"
     assert not _reads_through_the_helper(planted, "_last_user_text")
+
+
+class _ToolRecorderLLM:
+    def __init__(self) -> None:
+        self.offered: list[list[str]] = []
+
+    async def chat(self, messages, tools=None, **kwargs):
+        from tests.test_long_runs_stage2_forget import _FakeResp
+
+        self.offered.append([str((t.get("function") or {}).get("name") or "") for t in (tools or [])])
+        return _FakeResp()
+
+    async def ainvoke(self, messages, tools=None, **kwargs):
+        return await self.chat(messages, tools=tools, **kwargs)
+
+
+def _tool(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "description": name,
+                                             "parameters": {"type": "object", "properties": {}}}}
+
+
+async def _offered_tools(monkeypatch, *, runtime_on: bool) -> list[str]:
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+    from tests.test_long_runs_stage2_forget import _NoopControls
+
+    keep_models_out(monkeypatch)
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", runtime_on, "agent")
+    llm = _ToolRecorderLLM()
+    graph = build_supervisor_graph(
+        llm=llm, system_prompt="base",  # type: ignore[arg-type]
+        tool_definitions=[_tool("task_plan"), _tool("task_ledger_update"), _tool("web_search")],
+        tool_executor=None, cost_breaker=_NoopControls(), authority=_NoopControls(), tracer=_NoopControls(),
+        task_runtime_on=runtime_on,
+    )
+    await graph.ainvoke({"messages": [{"role": "user", "content": "Hi"}], "thread_id": f"t-tools-{runtime_on}",
+                         "max_iterations": 3},
+                        config={"configurable": {"thread_id": f"t-tools-{runtime_on}"}, "recursion_limit": 15})
+    assert llm.offered
+    return llm.offered[0]
+
+
+@pytest.mark.asyncio
+async def test_with_the_runtime_on_the_old_ledger_tool_is_not_offered(runtime_on, monkeypatch):
+    """After the no-plan bounce the model picked ``task_ledger_update`` over
+    ``task_plan`` and its write asked for an approval (live burn-in,
+    2026-12-09). With the switch off the old tool stays (the control)."""
+    on = await _offered_tools(monkeypatch, runtime_on=True)
+    assert "task_plan" in on and "task_ledger_update" not in on
+    off = await _offered_tools(monkeypatch, runtime_on=False)
+    assert "task_ledger_update" in off and "task_plan" not in off

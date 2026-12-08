@@ -1375,6 +1375,18 @@ async def supervisor_node(
                 if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
                     effective_tool_definitions = list(effective_tool_definitions) + [_td]
                     break
+        # The runtime's plan is task_plan. The old ledger tool stays only for
+        # the switch off (stage 6 removes it): offered beside task_plan, the
+        # model picked it after the no-plan bounce, and its write asked for an
+        # approval in every long task (live burn-in, 2026-12-09).
+        effective_tool_definitions = [
+            _td
+            for _td in effective_tool_definitions
+            if not (
+                isinstance(_td, dict)
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_ledger_update"
+            )
+        ]
     elif not _task_runtime_on and effective_tool_definitions:
         effective_tool_definitions = [
             _td
