@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: stage 3 and 4 cases run on every mouth that can reach them (2026-12-08)
+
+- Stop at step 3, an approval answered on another mouth, the approval window, a restart during a send, a restart during research, and a research child that is waited on now run in English and Arabic through each mouth whose code actually starts that case. A mouth with no such call is named and not pretended. Web abort stops the long task before the memory rewind. Before, the rewind scrubbed the ledger first, Stop found no active row, and the child research run kept going.
+
 ## Long tasks: park and end notes come from the catalog (2026-12-08)
 
 - The paused-approval notice, the unknown-outcome question, and the child-run ending note are catalog sentences in English and Arabic. The goal still picks which language is sent. A notice is marked sent only after the chat takes it. Before, the sentences were fixed in the code, and a failed or web-only send was marked sent, so it was never tried again.
