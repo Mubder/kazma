@@ -57,6 +57,7 @@ TOOLS = (
     # read_my_chats: one's own chats from any surface (2026-12-07).
     "tool:read_my_chats",
     "tool:save_proposal", "tool:task_ledger_update", "tool:task_plan", "tool:update_scratchpad",
+    "tool:wait_for_child_run",
 )
 
 

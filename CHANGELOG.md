@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks, stage 3b: Child runs and wait_for_child_run (2026-12-08)
+
+- **New read-tier tool `wait_for_child_run(kind, id, timeout_s)`** (`kazma-core/kazma_core/agent/child_run_tool.py`): waits for `research`, `crawl`, or `swarm` child runs without `interrupt()`, stamps the supervisor heartbeat (`waiting:<kind>`), returns early when `stop_gen` advances, records children in `task_ledgers.child_runs`, and fences untrusted outputs.
+- **Registers and loop breaker**: declared `wait_for_child_run` in `TOOL_TIERS`, `side_effects.py`, `store_registry.py` (`TOOL_WRITES`), `spaces/features.py`, `spaces/tools.py`, `tool_loop_breaker.WAITING_TOOLS`, and `tests/_chat_space_cases.py`.
+- **End-of-job note to origin chat**: `deliver_child_run_end_note` notifies the task's origin chat (EN/AR) when a tracked child run finishes and no active waiter holds it, dropping stale completions whose `stop_gen` is behind the task.
+
 ## Long tasks, stage 3a: Stage 2 merge review fixes (2026-12-08)
 
 - **Checkpoint strip runs with switch off**: `graph_supervisor.py` strips forgotten `[KAZMA:TASK-LEDGER]` notes and `[KAZMA STEER]` messages whenever `latest_stop_gen` advances past `ledger_stop_gen`, even if `agent.task_runtime.enabled` was turned off after the forget.

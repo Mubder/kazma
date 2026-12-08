@@ -992,6 +992,17 @@ async def start_deep_research(
                     "status": final.status if final else "error",
                     "session": final.to_dict() if final else None,
                 })
+                try:
+                    from kazma_core.agent.child_run_tool import deliver_child_run_end_note
+
+                    await deliver_child_run_end_note(
+                        "research",
+                        sess.id,
+                        final.status if final else "error",
+                        summary=(final.summary if final else "")[:240],
+                    )
+                except Exception:
+                    logger.debug("[research_session] child-run end note skipped", exc_info=True)
         except asyncio.CancelledError:
             # Pipeline/native workers have joined before control reaches here.
             # call() also joins this terminal commit under repeated cancellation.

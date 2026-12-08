@@ -330,6 +330,33 @@ class TaskLedger:
         self.next_action = ""
         self.touch()
 
+    def upsert_child_run(
+        self,
+        kind: str,
+        child_id: str,
+        state: str,
+        *,
+        stop_gen: int | None = None,
+    ) -> None:
+        """Record or update a child run entry on ``self.child_runs``."""
+        k = str(kind or "").strip().lower()
+        cid = str(child_id or "").strip()
+        st = str(state or "").strip().lower()
+        if not k or not cid:
+            return
+        for entry in self.child_runs:
+            if isinstance(entry, dict) and entry.get("kind") == k and entry.get("id") == cid:
+                entry["state"] = st
+                if stop_gen is not None:
+                    entry["stop_gen"] = int(stop_gen)
+                self.touch()
+                return
+        item: dict[str, Any] = {"kind": k, "id": cid, "state": st}
+        if stop_gen is not None:
+            item["stop_gen"] = int(stop_gen)
+        self.child_runs.append(item)
+        self.touch()
+
     def touch(self) -> None:
         self.updated_at = time.time()
 
@@ -644,6 +671,56 @@ class TaskLedgerStore:
         led = TaskLedger(thread_id=str(thread_id), tenant_id=tenant_id or require_space_id())
         self.save(led)
         return led
+
+    def list_runtime_tasks(
+        self,
+        *,
+        states: tuple[str, ...] = ("running", "waiting"),
+        tenant_id: str | None = None,
+        limit: int = 200,
+    ) -> list[TaskLedger]:
+        """List runtime task rows (``task_id != ''``) in the given *states*."""
+        if not states:
+            return []
+        placeholders = ",".join("?" for _ in states)
+        params: list[Any] = list(states)
+        sql = f"SELECT * FROM task_ledgers WHERE task_id != '' AND task_state IN ({placeholders})"
+        if tenant_id is not None:
+            sql += " AND tenant_id = ?"
+            params.append(tenant_id)
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        return [TaskLedger.from_row(r) for r in rows]
+
+    def find_by_child_run(self, kind: str, child_id: str) -> list[TaskLedger]:
+        """Return runtime task ledgers whose ``child_runs`` contains *(kind, child_id)*."""
+        k = str(kind or "").strip().lower()
+        cid = str(child_id or "").strip()
+        if not k or not cid:
+            return []
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM task_ledgers WHERE task_id != '' AND child_runs LIKE ?",
+                    (f"%{cid}%",),
+                ).fetchall()
+            finally:
+                conn.close()
+        matched: list[TaskLedger] = []
+        for r in rows:
+            led = TaskLedger.from_row(r)
+            for item in led.child_runs:
+                if isinstance(item, dict) and item.get("kind") == k and item.get("id") == cid:
+                    matched.append(led)
+                    break
+        return matched
 
     def history(self, thread_id: str, limit: int = 10) -> list[TaskLedger]:
         try:

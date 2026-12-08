@@ -768,7 +768,18 @@ def _task_check_bounce_matches_lang(text: str) -> bool:
     return detect_user_language(body) == detect_user_language(text)
 
 
+def _child_end_note_matches_lang(text: str) -> bool:
+    from kazma_core.agent.child_run_tool import _format_child_end_note
+
+    note = _format_child_end_note(text, "research", "rs-1", "done", "")
+    is_ar = any("\u0600" <= ch <= "\u06ff" for ch in text)
+    return ("انتهت" in note) if is_ar else ("finished" in note)
+
+
 PAIRS: list[Pair] = [
+    Pair("child_run_end_note_lang", (M + "agent/child_run_tool.py",),
+         "Research climate policy", "ابحث في سياسات المناخ",
+         _child_end_note_matches_lang, True),
     Pair("task_check_read_only_yes", (M + "agent/task_check.py",),
          "yes", "نعم", _task_check_ro, "keep_read_only"),
     Pair("task_check_read_only_no", (M + "agent/task_check.py",),

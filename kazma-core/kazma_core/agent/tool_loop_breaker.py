@@ -135,7 +135,7 @@ STILL_RUNNING_PREFIX = "[still running]"
 #: ``research_session_status``, a JSON session payload whose ``status`` is
 #: still active). Only their answers count: another tool's text (a fetched
 #: page) that happens to begin the same way is not a wait.
-WAITING_TOOLS = frozenset({"check_swarm_task", "research_session_status"})
+WAITING_TOOLS = frozenset({"check_swarm_task", "research_session_status", "wait_for_child_run"})
 _ACTIVE_RESEARCH_STATUSES = frozenset({"pending", "running", "cancelling"})
 
 

@@ -1038,6 +1038,7 @@ TOOL_WRITES: dict[str, Write] = {
     "update_scratchpad": Write(("agent_artifacts.db",), ("context:scratchpad",)),
     "task_ledger_update": Write(("task_ledgers.db",), ("context:task_ledger",)),
     "task_plan": Write(("task_ledgers.db",), ("context:task_ledger",)),
+    "wait_for_child_run": Write(("task_ledgers.db",), ("context:task_ledger",)),
     "memory_store": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_link_entities": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_admin": Write(("memory_state.db",), _MEMORY_READERS),

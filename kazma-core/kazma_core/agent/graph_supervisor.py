@@ -1377,7 +1377,8 @@ async def supervisor_node(
             for _td in effective_tool_definitions
             if not (
                 isinstance(_td, dict)
-                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan"
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "")
+                in ("task_plan", "wait_for_child_run")
             )
         ]
     # The graph holds the list it was built with: a tool or skill switched
