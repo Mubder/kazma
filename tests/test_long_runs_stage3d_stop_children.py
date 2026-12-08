@@ -113,3 +113,92 @@ async def test_stop_task_and_children_noop_when_switch_off(tmp_path, monkeypatch
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+def _plant(store, tid: str, kind: str, cid: str):
+    from kazma_core.agent import task_ledger as tl
+
+    led = store.get_or_create(tid)
+    led.task_id = f"task-{tid}"
+    led.task_state = "running"
+    led.upsert_child_run(kind, cid, "running", stop_gen=0)
+    store.save(led)
+    return tl
+
+
+@pytest.mark.asyncio
+async def test_a_failed_child_cancel_is_not_reported_as_cancelled(tmp_path, monkeypatch):
+    """A research cancel that is refused, with no task in this process, must not
+    mark the child cancelled. The same rule covers a swarm cancel that raises.
+    A cancel that is accepted, and a refused cancel whose task is awaited to
+    its end, do mark the child cancelled (the control).
+    """
+    import inspect
+
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_stop as ts
+    from kazma_core.tools import research_session as rs
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    def _busy(_cid: str):
+        raise rs.ResearchSessionBusyError("owned by another live process")
+
+    monkeypatch.setattr(rs, "cancel_session", _busy)
+    try:
+        _plant(store, "t-busy", "research", "rs-busy")
+        res = await ts.stop_task_and_children("t-busy", wait_timeout_s=1.0)
+        assert res["stopped"] is True
+        assert res["children_cancelled"] == []
+        busy = store.active_for("t-busy")
+        assert busy.child_runs[0]["state"] == "running"
+
+        async def _dies() -> None:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                raise
+
+        ending = asyncio.create_task(_dies())
+        with rs._RUNNING_LOCK:
+            rs._RUNNING["rs-ending"] = ending
+        _plant(store, "t-ending", "research", "rs-ending")
+        res_end = await ts.stop_task_and_children("t-ending", wait_timeout_s=2.0)
+        assert {"kind": "research", "id": "rs-ending"} in res_end["children_cancelled"]
+        assert ending.cancelled() or ending.done()
+        assert store.active_for("t-ending").child_runs[0]["state"] == "cancelled"
+
+        class _Engine:
+            def cancel_task(self, _cid: str) -> None:
+                raise RuntimeError("swarm busy")
+
+        import kazma_core.swarm as swarm_pkg
+
+        monkeypatch.setattr(swarm_pkg, "get_swarm_engine", lambda: _Engine())
+        _plant(store, "t-swarm", "swarm", "sw-busy")
+        res_sw = await ts.stop_task_and_children("t-swarm", wait_timeout_s=1.0)
+        assert res_sw["children_cancelled"] == []
+        assert store.active_for("t-swarm").child_runs[0]["state"] == "running"
+
+        accepted = rs.create_session("Accepted cancel")
+        monkeypatch.setattr(rs, "cancel_session", lambda cid: rs.get_session(cid))
+        _plant(store, "t-ok", "research", accepted.id)
+        res_ok = await ts.stop_task_and_children("t-ok", wait_timeout_s=1.0)
+        assert {"kind": "research", "id": accepted.id} in res_ok["children_cancelled"]
+        assert store.active_for("t-ok").child_runs[0]["state"] == "cancelled"
+
+        # The plant: research used to end with an unconditional ``return True``.
+        assert "return True" not in inspect.getsource(ts._cancel_research_child)
+        assert "return False" in inspect.getsource(ts._cancel_swarm_child)
+        assert "return False" in inspect.getsource(ts._cancel_crawl_child)
+    finally:
+        with rs._RUNNING_LOCK:
+            task = rs._RUNNING.pop("rs-ending", None)
+        if task is not None and not task.done():
+            task.cancel()
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

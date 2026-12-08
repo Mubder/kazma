@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a refused research cancel is not reported as done (2026-12-08)
+
+- Stop marks a research child cancelled only when `cancel_session` was accepted, or when this process's task was awaited until it ended. Before, a busy session owned by another process was marked cancelled while it kept running.
+
 ## Long tasks: a wait attaches a child only to a running task (2026-12-08)
 
 - `wait_for_child_run` refuses, before it looks up or records a child, unless the chat has an active long task (`task_id` set). Before, it recorded the child on a plan row with an empty `task_id`, and Stop returned without cancelling that child.

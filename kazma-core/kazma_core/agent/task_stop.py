@@ -43,16 +43,25 @@ def _is_stale_stop_gen(thread_id: str, recorded_stop_gen: int) -> bool:
 
 
 async def _cancel_research_child(child_id: str, *, wait_s: float) -> bool:
+    """Cancel one research child. True only when the cancel was accepted, or
+    a still-running task was awaited until it ended.
+
+    A failed ``cancel_session`` (another process owns the session:
+    ``ResearchSessionBusyError``) with no task in this process used to return
+    True, and Stop then marked the child cancelled while it kept running.
+    """
     from kazma_core.tools import research_session as rs
 
+    accepted = False
     try:
         await asyncio.wait_for(asyncio.to_thread(rs.cancel_session, child_id), timeout=wait_s)
+        accepted = True
     except _STOP_ERRORS:
         logger.warning("[task_stop] research cancel_session(%s) failed", child_id, exc_info=True)
     task = rs._running_task(child_id)
     if task is not None and not task.done():
-        await cancel_and_wait(task, timeout=wait_s, what=f"research child {child_id}")
-    return True
+        return await cancel_and_wait(task, timeout=wait_s, what=f"research child {child_id}")
+    return accepted
 
 
 async def _cancel_swarm_child(child_id: str, *, wait_s: float) -> bool:
