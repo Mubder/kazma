@@ -397,3 +397,29 @@ def test_a_short_summary_closes_its_step_and_a_bare_done_does_not():
     accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": {}})
     assert accepted is True and led.steps[0].status == "done"
     assert led.steps[1].status != "done" and any("synthesis output" in r for r in refusals)
+
+
+def test_a_claim_may_name_the_tool_with_a_label_after_it():
+    """deepseek-flash wrote call ids like "web_search:latest_stable_Python_release"
+    and "functions.web_search:0" (live burn-in, 2026-12-09). The leading tool
+    name resolves to a real unused call; a name no call carries is refused."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {cid: {"tool_call_id": cid, "name": "web_search", "content": "ok", "is_error": False,
+                   "iteration": 1, "completed_at": now - n}
+             for n, cid in ((2, "call_00_b"), (1, "call_00_c"))}
+    led = TaskLedger(thread_id="t-label", task_id="task-label", task_state="running", steps=[
+        LedgerStep(text="Python", status="running", id="s1", kind="read",
+                   pending_claim={"kind": "read", "call_id": "web_search:latest_stable_Python_release"}),
+        LedgerStep(text="Node", status="pending", id="s2", kind="read",
+                   pending_claim={"kind": "read", "call_id": "functions.web_search:0"}),
+        LedgerStep(text="Mail", status="pending", id="s3", kind="read",
+                   pending_claim={"kind": "read", "call_id": "email_list:inbox"}),
+    ])
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
+    assert accepted is True and [s.status for s in led.steps[:2]] == ["done", "done"]
+    assert led.steps[2].status != "done" and any("email_list" in r for r in refusals)

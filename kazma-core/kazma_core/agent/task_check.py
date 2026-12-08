@@ -143,6 +143,9 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
     return True
 
 
+_LEADING_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+
+
 def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
     """The earliest successful call of tool *name* this turn that no step used.
 
@@ -154,6 +157,12 @@ def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[st
     want = str(name or "").strip().lower()
     if not want:
         return ""
+    # Models also write the name with a label after it, as in
+    # "web_search:latest_python_release" or "functions.web_search:0" (live
+    # burn-in, 2026-12-09): the leading tool name is what names the call.
+    want = want.removeprefix("functions.")
+    lead = _LEADING_NAME.match(want)
+    want = lead.group(0) if lead else want
     found = [
         (float(tr.get("completed_at") or 0.0), cid)
         for cid, tr in tool_results.items()
