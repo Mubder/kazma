@@ -969,23 +969,14 @@ async def supervisor_node(
         if iteration == 0:
             try:
                 _thread_id = str(state.get("thread_id", "") or "")
-                _led_tenant = space_of_state(state)
                 if _thread_id:
                     def _prepare_ledger_block() -> tuple[str, bool, bool, int]:
-                        from kazma_core.agent.task_ledger import (
-                            MAX_GOAL_STORAGE_CHARS,
-                            scrub_ledger_for_forget,
-                        )
-                        from kazma_core.memory.forget import chat_remembered
+                        # The task record is the chat's own working state, like
+                        # its history: a chat kept out of memory still runs its
+                        # tasks (owner, 2026-12-08). Forgetting the chat (or its
+                        # past, when it is kept out) clears the record.
+                        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS
 
-                        if not chat_remembered(_thread_id, tenant_id=_led_tenant):
-                            scrub_ledger_for_forget(
-                                thread_ids=[_thread_id],
-                                reason="forgotten",
-                                runtime_only=not _task_runtime_on,
-                            )
-                            _sg_after = _get_ledger_store().latest_stop_gen(_thread_id)
-                            return "", False, True, _sg_after
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
                         if _is_shift and _ledger is not None:
@@ -1286,6 +1277,18 @@ async def supervisor_node(
                 if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
                     effective_tool_definitions = list(effective_tool_definitions) + [_td]
                     break
+        # The runtime's plan is task_plan. The old ledger tool stays only for
+        # the switch off (stage 6 removes it): offered beside task_plan, the
+        # model picked it after the no-plan bounce, and its write asked for an
+        # approval in every long task (live burn-in, 2026-12-09).
+        effective_tool_definitions = [
+            _td
+            for _td in effective_tool_definitions
+            if not (
+                isinstance(_td, dict)
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_ledger_update"
+            )
+        ]
     elif not _task_runtime_on and effective_tool_definitions:
         effective_tool_definitions = [
             _td
@@ -1821,15 +1824,8 @@ async def supervisor_node(
         # and apply read-only conflict answer if waiting on it.
         _active_task_ledger = None
         if _task_runtime_on and _steer_tid:
-            _steer_tenant = space_of_state(state)
 
             def _load_and_drain_task():
-                from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-                from kazma_core.memory.forget import chat_remembered
-
-                if not chat_remembered(_steer_tid, tenant_id=_steer_tenant):
-                    scrub_ledger_for_forget(thread_ids=[_steer_tid], reason="forgotten")
-                    return None, []
                 led = _get_ledger_store().active_for(_steer_tid)
                 if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
                     return None, []
@@ -1867,6 +1863,18 @@ async def supervisor_node(
     except Exception:
         _active_task_ledger = None
         logger.exception("[Supervisor] steer gate/drain failed")
+
+    # Long-task runtime: a request with several parts and no task yet is told
+    # on the turn's first call to record its steps with task_plan before any
+    # other work (the plan card and the step checks need them).
+    if _task_runtime_on and _active_task_ledger is None and iteration == 0:
+        from kazma_core.agent.intent.heuristics import has_several_asks
+        from kazma_core.agent.plan_fence import latest_person_text
+        from kazma_core.agent.task_check import plan_first_note
+
+        _person_text = latest_person_text(messages)
+        if has_several_asks(_person_text):
+            messages.append({"role": "system", "content": plan_first_note(_person_text)})
 
     if _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None:
         from kazma_core.agent.turn_input import extract_latest_user_text as _latest_text
@@ -1948,9 +1956,9 @@ async def supervisor_node(
             # The owner's reasoning level for chat (agent/chat_reasoning.py).
             # Spec 4.2: a TASK_CHECK nudge hop runs with reasoning turned down.
             if state.get("task_check_nudge"):
-                from kazma_core.agent.chat_reasoning import _reasoning_kwargs_for
+                from kazma_core.agent.chat_reasoning import nudge_reasoning_kwargs
 
-                _reasoning = _reasoning_kwargs_for(turn_llm, "low")
+                _reasoning = await nudge_reasoning_kwargs(turn_llm)
             else:
                 _reasoning = await chat_reasoning_kwargs(turn_llm)
             for attempt in range(1, cfg["max_attempts"] + 1):

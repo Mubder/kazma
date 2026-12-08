@@ -350,6 +350,13 @@ def _shows_outside_memory(content: Any) -> bool:
 #: its card takes a one-time approval only, as an always-ask tool's does.
 MEMORY_TAINT_RULE = "effect_or_write_tier_or_unnamed_fetch"
 
+#: Tools that write only the long task's own record: no effect in the world
+#: (effect NONE), and every action a step then takes is asked about as any
+#: other. Asked about, every long task in a turn whose memory quoted outside
+#: text stopped at an approval for its own plan (live burn-in, 2026-12-09).
+#: Drafts and the scratchpad keep asking: they hold content that leaves.
+TASK_BOOKKEEPING = frozenset({"task_plan"})
+
 
 def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | None) -> bool:
     """Whether this call must ask on the human's channel because the turn
@@ -361,7 +368,7 @@ def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | 
     a recall note or a memory tool's result quoted outside text
     (``OutsideText.memory``), nothing with an effect runs unasked
     (:data:`MEMORY_TAINT_RULE`), YOLO included."""
-    if not seen.memory:
+    if not seen.memory or tool in TASK_BOOKKEEPING:
         return False
     from kazma_core.safety.hitl import TOOL_TIERS
     from kazma_core.safety.side_effects import is_read_only

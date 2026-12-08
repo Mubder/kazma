@@ -142,8 +142,12 @@ async def test_item1_forgotten_steer_stripped_even_after_switch_turned_off(tmp_p
 
 @pytest.mark.asyncio
 async def test_item2_dont_remember_chat_strips_restored_steer_same_turn(tmp_path, monkeypatch):
-    """High 2: set_chat_remembered(False) without bumping stop_gen must still drop
-    restored steer and task_ledger notes from messages before the same turn's LLM call."""
+    """High 2, re-pointed by the owner's decision of 2026-12-08: a chat kept out
+    of memory keeps its task record like its history and runs its tasks, so
+    ``set_chat_remembered(False)`` alone no longer scrubs it. Forgetting the
+    chat (``forget_chat``, the memory switch's forget_past) scrubs the record
+    and bumps stop_gen, and the restored steer and task_ledger notes are then
+    dropped before the same turn's LLM call: forgotten text never returns."""
     from kazma_core import config_store as cs_mod
     from kazma_core.agent import task_ledger as tl
     from kazma_core.agent.graph_builder import build_supervisor_graph
@@ -166,9 +170,13 @@ async def test_item2_dont_remember_chat_strips_restored_steer_same_turn(tmp_path
         led.goal = f"Draft {secret}"
         store.save(led)
 
-        # Mark chat not remembered without forgetting past (stop_gen still 0).
+        # Kept out of memory without forgetting the past: the record stays.
         forget_mod.set_chat_remembered(tid, False, tenant_id="default")
         assert store.latest_stop_gen(tid) == 0
+        assert store.active_for(tid) is not None
+        # Forgetting the chat (as forget_chat does) scrubs it and bumps stop_gen.
+        tl.scrub_ledger_for_forget(thread_ids=[tid], reason="forgotten")
+        assert store.latest_stop_gen(tid) == 1
 
         llm = _PromptRecorderLLM()
         controls = _NoopControls()

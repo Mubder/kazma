@@ -132,10 +132,27 @@ async def test_the_setting_becomes_the_keyword_only_where_it_is_a_switch():
     assert await chat_reasoning_kwargs(_provider([])) == {}
 
 
+@pytest.mark.asyncio
+async def test_a_nudge_hop_turns_the_level_down_never_up():
+    """The long-task nudge hop (spec 4.2) sent a fixed "low": in a turn that
+    ran with DeepSeek's thinking off, that turned it ON, and DeepSeek refused
+    the call -- the turn's answers had no reasoning to pass back (live
+    burn-in, 2026-12-08). Off stays off, default stays the provider's own."""
+    from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY, nudge_reasoning_kwargs
+    from kazma_core.config_store import get_config_store
+
+    store = get_config_store()
+    for level, sent in (("off", {"reasoning": "off"}), ("low", {"reasoning": "low"}),
+                        ("high", {"reasoning": "low"}), ("max", {"reasoning": "low"}),
+                        ("default", {})):
+        store.set(CHAT_REASONING_KEY, level, category="agent")
+        assert await nudge_reasoning_kwargs(_provider([])) == sent, level
+
+
 # ── a real chat turn ───────────────────────────────────────────────────────
 
 
-async def _turn_payloads(monkeypatch, level: str) -> list[dict]:
+async def _turn_payloads(monkeypatch, level: str, *, nudge: bool = False) -> list[dict]:
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
     from kazma_core.agent.graph_builder import build_supervisor_graph
     from kazma_core.agent.tool_registry import LocalToolRegistry
@@ -161,10 +178,20 @@ async def _turn_payloads(monkeypatch, level: str) -> list[dict]:
         cost_breaker=create_cost_breaker(), authority=create_authority(model="test", window=128000),
         tracer=KazmaTracer(backend="console"),
     )
-    await graph.ainvoke({"messages": [{"role": "user", "content": "What is 2 + 2?"}]},
-                        {"configurable": {"thread_id": f"t-{level}"}})
+    start: dict = {"messages": [{"role": "user", "content": "What is 2 + 2?"}]}
+    if nudge:
+        start["task_check_nudge"] = True
+    await graph.ainvoke(start, {"configurable": {"thread_id": f"t-{level}-{nudge}"}})
     assert seen, "the model was not called"
     return seen
+
+
+@pytest.mark.asyncio
+async def test_a_nudge_hop_in_a_turn_with_thinking_off_keeps_it_off(monkeypatch):
+    """The supervisor's nudge hop sends what the turn sends when the chat level
+    is off: thinking disabled, never an effort that turns it on."""
+    seen = await _turn_payloads(monkeypatch, "off", nudge=True)
+    assert all(_sent(p) == ({"type": "disabled"}, None) for p in seen), [_sent(p) for p in seen]
 
 
 @pytest.mark.asyncio

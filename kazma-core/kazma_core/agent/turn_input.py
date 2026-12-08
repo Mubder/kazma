@@ -724,6 +724,11 @@ AUDIT_ONLY_ALLOWLIST = frozenset(
         "update_scratchpad",  # typed findings only — does not mutate files
         "web_search",  # optional; still no writes
         "read_url",
+        # The long-task plan: it writes only Kazma's own task record, and a
+        # read-only task must still plan its steps (spec section 13). Its
+        # "write" tier dropped it here, so a read-only task never started
+        # (live burn-in, 2026-12-08).
+        "task_plan",
     }
 )
 

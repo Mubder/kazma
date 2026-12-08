@@ -284,19 +284,9 @@ def should_prefer_pipeline(
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    for m in reversed(messages or []):
-        if m.get("role") == "user":
-            c = m.get("content")
-            if isinstance(c, str):
-                return c
-            if isinstance(c, list):
-                parts = [
-                    str(p.get("text", ""))
-                    for p in c
-                    if isinstance(p, dict) and p.get("type") == "text"
-                ]
-                return " ".join(parts)
-    return ""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(messages)
 
 
 def should_nudge_more_sources(

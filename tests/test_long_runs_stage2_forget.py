@@ -157,7 +157,11 @@ async def test_forget_one_turn_and_chat_remembered_leave_secret_out_of_next_prom
         assert llm_after.prompts
         assert all(secret not in p for p in llm_after.prompts)
 
-        # 3. chat_remembered == False -> supervisor scrubs and injects neither ledger block nor steer_inbox.
+        # 3. A chat kept out of memory keeps its task record like its history and
+        #    runs its tasks (owner, 2026-12-08): "Don't remember this chat" no
+        #    longer scrubs the record; forgetting the chat does (forget_chat,
+        #    the forget_past of the memory switch). Before, the record was
+        #    scrubbed every turn and no long task could run in such a chat.
         led3 = store.get_or_create("t-not-remembered")
         led3.task_id = "task-f3"
         led3.task_state = "running"
@@ -182,7 +186,11 @@ async def test_forget_one_turn_and_chat_remembered_leave_secret_out_of_next_prom
             config={"configurable": {"thread_id": "t-not-remembered"}, "recursion_limit": 25},
         )
         assert llm_nr.prompts
-        assert all(secret not in p for p in llm_nr.prompts)
+        kept = store.active_for("t-not-remembered")
+        assert kept is not None and kept.status != "forgotten"
+        assert secret in kept.goal
+        # Forgetting the chat still clears it: the forget path, not the flag.
+        tl.scrub_ledger_for_forget(thread_ids=["t-not-remembered"], reason="forgotten")
         assert store.active_for("t-not-remembered") is None
     finally:
         cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")

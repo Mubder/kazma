@@ -90,19 +90,9 @@ _PROPOSAL_PUBLISH_FALLBACK = frozenset(
 def _last_user_text(state: SupervisorState) -> str:
     """Most recent user message text (the commitment gate anchors relative
     phrases to it). Returns '' if none — the gate then degrades to audit-only."""
-    msgs = state.get("messages") or []
-    for m in reversed(msgs):
-        if not isinstance(m, dict) or m.get("role") != "user":
-            continue
-        c = m.get("content")
-        if isinstance(c, str):
-            return c
-        if isinstance(c, list):  # multimodal parts
-            return " ".join(
-                str(p.get("text", "")) for p in c
-                if isinstance(p, dict) and p.get("type") == "text"
-            )
-    return ""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(state.get("messages") or [])
 
 
 def _severed_by_truncation(tc: PendingToolCall, truncated: bool) -> bool:

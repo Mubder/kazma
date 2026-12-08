@@ -13,6 +13,7 @@ import re
 import time
 from typing import Any
 
+from kazma_core.agent import task_runtime_config
 from kazma_core.agent.state import NodeName, SupervisorState
 from kazma_core.agent.task_ledger import (
     MAX_EVIDENCE_SUMMARY_CHARS,
@@ -21,7 +22,6 @@ from kazma_core.agent.task_ledger import (
     format_ledger_block,
     get_ledger_store,
 )
-from kazma_core.agent import task_runtime_config
 from kazma_core.turn_notes import note_kind
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,10 @@ __all__ = [
 
 _STOP_CAUSES = frozenset({"max_iter", "breaker", "budget", "failed", "terminal", "cancelled"})
 _MAX_SYNTHESIS_STEPS = 2
-_MIN_SYNTHESIS_CHARS = 200
+#: A synthesis claim's least output. 200 refused a real three-sentence
+#: summary (105 characters) and the task stopped (live burn-in, 2026-12-09);
+#: a bare "done" is still refused.
+_MIN_SYNTHESIS_CHARS = 60
 _MAX_NO_PROGRESS = 3
 
 _YES_RE = re.compile(
@@ -55,16 +58,10 @@ def _is_arabic_text(text: str) -> bool:
 
 
 def _latest_user_message(messages: list[dict[str, Any]]) -> str:
-    for msg in reversed(messages or []):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content", "")
-            if isinstance(content, str):
-                return content.strip()
-            if isinstance(content, list):
-                return " ".join(
-                    str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text"
-                ).strip()
-    return ""
+    """The person's latest message (``plan_fence.latest_person_text``)."""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(messages).strip()
 
 
 def _latest_assistant_message(messages: list[dict[str, Any]]) -> str:
@@ -146,6 +143,26 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
     return True
 
 
+def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
+    """The earliest successful call of tool *name* this turn that no step used.
+
+    Models name the tool, not the provider's call id: deepseek-flash closed
+    its steps with ``call_id="web_search"``, every claim was "not found" and
+    the task stopped with nothing done (live burn-in, 2026-12-09). Each call
+    still closes one step.
+    """
+    want = str(name or "").strip().lower()
+    if not want:
+        return ""
+    found = [
+        (float(tr.get("completed_at") or 0.0), cid)
+        for cid, tr in tool_results.items()
+        if isinstance(tr, dict) and str(tr.get("name") or "").lower() == want
+        and cid not in used and _is_successful_tool_result(tr)
+    ]
+    return min(found)[1] if found else ""
+
+
 def _verify_pending_claims(
     ledger: TaskLedger,
     state: dict[str, Any],
@@ -171,9 +188,9 @@ def _verify_pending_claims(
         claim = dict(step.pending_claim)
         step.pending_claim = {}
 
-        if step.status != "running":
+        if step.status not in ("running", "pending"):
             refusals.append(
-                f"Step {step.id} refused: step is {step.status!r}, not 'running'."
+                f"Step {step.id} refused: step is {step.status!r}."
             )
             continue
 
@@ -225,6 +242,8 @@ def _verify_pending_claims(
         if not cid:
             refusals.append(f"Step {step.id} refused: missing tool call_id.")
             continue
+        if cid not in tool_results:
+            cid = _call_named(cid, tool_results, used_call_ids) or cid
         if cid in used_call_ids:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' was already used by another step.")
             continue
@@ -239,18 +258,11 @@ def _verify_pending_claims(
         if tr_iter is None:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' is missing iteration metadata.")
             continue
-        if int(tr_iter) < int(step.opened_at_iter or 0):
-            refusals.append(
-                f"Step {step.id} refused: call_id '{cid}' ran at iteration {tr_iter} before step opened at {step.opened_at_iter}."
-            )
-            continue
-        if ledger.task_created_at > 0:
-            tr_ts = tr.get("completed_at")
-            if tr_ts is None or float(tr_ts) < float(ledger.task_created_at):
-                refusals.append(
-                    f"Step {step.id} refused: call_id '{cid}' ran before this task was created."
-                )
-                continue
+        # The evidence is a call of THIS turn (the turn's tool results start
+        # empty), used once. When it ran does not matter: a model that searched
+        # first and planned after, or ran its steps side by side, had every
+        # claim refused as "before the step opened" or "before this task was
+        # created", and the breaker stopped the task (live burn-in, 2026-12-09).
 
         tool_name = str(tr.get("name") or "tool")
         # Spec 4.3: never store raw tool output as evidence summary.
@@ -439,9 +451,52 @@ def _no_plan_bounce_note(user_text: str) -> str:
     )
 
 
+def plan_first_note(user_text: str) -> str:
+    """The turn's first note for a request with several parts and no task yet,
+    in the person's language: record the steps with task_plan before any
+    other work. Told only after the answer (the no-plan bounce), the model
+    answered, then sent a second answer saying it was all done (live burn-in,
+    2026-12-09)."""
+    if _is_arabic_text(user_text):
+        return (
+            "[KAZMA:TASK-LEDGER]\n"
+            "يتكوّن هذا الطلب من عدة أجزاء. قبل أي عمل آخر سجّلها خطواتٍ باستخدام task_plan "
+            "(action \"create\")، ثم نفّذها بالترتيب وأغلق كل خطوة باستخدام task_plan (action \"done\")."
+        )
+    return (
+        "[KAZMA:TASK-LEDGER]\n"
+        "This request has several parts. Before any other work, record them as steps with "
+        "task_plan (action \"create\"), then work through them in order and close each step "
+        "with task_plan (action \"done\")."
+    )
+
+
 def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) -> list[dict[str, Any]]:
     kept = [m for m in messages if note_kind(m) != "task_ledger"]
     return kept + [{"role": "system", "content": note_text}]
+
+
+#: The graph's own prompt (``plan_fence.is_graph_nudge``: a user-role message
+#: that opens with ``[KAZMA_``, never the person's words) after the model's
+#: answer when the check sends the model back.
+TASK_CHECK_CONTINUE = "[KAZMA_TASK_CHECK] Continue the task as the task note says."
+
+
+def _back_to_supervisor(messages: list[dict[str, Any]], **patch: Any) -> dict[str, Any]:
+    """Route back to the supervisor; every such route of the check comes here.
+
+    When the model's own answer is the last message, the graph's prompt
+    follows it. The task note is a system note, and the provider moves system
+    notes to the head (``hoist_system_messages``), so the request ended with
+    the assistant's answer: for DeepSeek's thinking mode a continuation that
+    needs that answer's reasoning sent back, which Kazma does not keep. It
+    refused the call (HTTP 400) and the turn failed (live burn-in, 2026-12-08).
+    """
+    out = list(messages)
+    tail = next((m for m in reversed(out) if isinstance(m, dict) and m.get("role") != "system"), None)
+    if tail is not None and tail.get("role") == "assistant" and not tail.get("tool_calls"):
+        out.append({"role": "user", "content": TASK_CHECK_CONTINUE})
+    return {"messages": out, "next_node": NodeName.SUPERVISOR, **patch}
 
 
 async def task_check_node(state: SupervisorState) -> dict[str, Any]:
@@ -458,15 +513,9 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     user_text = _latest_user_message(messages)
     assistant_text = _latest_assistant_message(messages)
 
-    if thread_id:
-        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-        from kazma_core.memory.forget import chat_remembered
-        from kazma_core.spaces.scope import space_of_state
-
-        _tc_tenant = space_of_state(state)
-        if not (await asyncio.to_thread(chat_remembered, thread_id, tenant_id=_tc_tenant)):
-            await asyncio.to_thread(scrub_ledger_for_forget, thread_ids=[thread_id], reason="forgotten")
-            return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+    # A chat kept out of memory still runs its tasks: the record is the chat's
+    # working state, cleared when the chat (or its past) is forgotten (owner,
+    # 2026-12-08). Only memory writes check "Don't remember this chat".
 
     def _load() -> TaskLedger | None:
         return get_ledger_store().active_for(thread_id) if thread_id else None
@@ -485,17 +534,21 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
                     ledger.counters["no_plan_bounce"] = 1
                     await asyncio.to_thread(get_ledger_store().save, ledger)
                 note = _no_plan_bounce_note(user_text)
-                return {
-                    "messages": _replace_task_ledger_note(messages, note),
-                    "next_node": NodeName.SUPERVISOR,
-                    "no_plan_bounce": 1,
-                    "task_check_nudge": True,
-                    "exit_cause": "",
-                }
+                return _back_to_supervisor(
+                    _replace_task_ledger_note(messages, note),
+                    no_plan_bounce=1,
+                    task_check_nudge=True,
+                    exit_cause="",
+                )
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    for _note in refusal_notes:
+        # What the model is told, in the log too: a task that stops with
+        # nothing done says why (live burn-in, 2026-12-09).
+        logger.info("[task_check] thread=%s task=%s claim refused: %s",
+                    thread_id[:12], str(ledger.task_id)[:8], _note[:300])
 
     # Active time accounting: accumulate only while running; freeze while waiting.
     _accrue_active_time(ledger)
@@ -509,7 +562,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         await asyncio.to_thread(get_ledger_store().save, ledger)
         if exit_cause == "claim_check":
             # Let the supervisor write the final user-facing answer now that all steps are verified done.
-            return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+            return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Immediate claim verification from TOOL_WORKER (task_plan(action='done')):
@@ -518,7 +571,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     if exit_cause == "claim_check" and any_accepted:
         ledger.counters["no_progress"] = 0
         await asyncio.to_thread(get_ledger_store().save, ledger)
-        return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+        return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
     # Hard exit causes stop the task honestly.
     if exit_cause in _STOP_CAUSES:
@@ -597,9 +650,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             "Continue executing this step and close it via task_plan(action='done', ...)."
         )
     note_text = (block + "\n" + "\n".join(extra)).strip() if block else ("[KAZMA:TASK-LEDGER]\n" + "\n".join(extra))
-    return {
-        "messages": _replace_task_ledger_note(messages, note_text),
-        "next_node": NodeName.SUPERVISOR,
-        "task_check_nudge": True,
-        "exit_cause": "",
-    }
+    return _back_to_supervisor(
+        _replace_task_ledger_note(messages, note_text),
+        task_check_nudge=True,
+        exit_cause="",
+    )

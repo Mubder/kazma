@@ -108,7 +108,7 @@ async def test_claim_verification_and_negative_controls(tmp_path, monkeypatch):
             ),
             LedgerStep(
                 text="Save", status="pending", id="s2", kind="write", opened_at_iter=0,
-                pending_claim={"kind": "write", "call_id": "c1"},  # pending step -> refused
+                pending_claim={"kind": "write", "call_id": "c1"},  # s1's call -> refused
             ),
             LedgerStep(
                 text="Write summary", status="pending", id="s3", kind="synthesis", opened_at_iter=0,
@@ -120,20 +120,25 @@ async def test_claim_verification_and_negative_controls(tmp_path, monkeypatch):
     assert accepted is True
     assert led.steps[0].status == "done"
     assert led.steps[0].evidence["call_id"] == "c1"
-    # s2 was pending so its claim was refused, AND advancing s2 sets opened_at_iter=2!
+    # s2's claim named s1's call: refused (each call closes one step), and s2
+    # becomes the running step.
     assert led.steps[1].status == "running"
     assert led.steps[1].opened_at_iter == 2
-    assert any("not 'running'" in r for r in refusals)
+    assert any("already used" in r for r in refusals)
 
-    # Planted refusal 1: step 1's call_id (iteration=1) cannot close s2 (opened_at_iter=2).
-    # Also test a fresh call_id from iteration 1 (not reused) so iteration check is what fires.
+    # Side-by-side work (live burn-in, 2026-12-09): a call of this turn closes
+    # the step it served, whether it ran before the step opened or before the
+    # task was created (the model searched first and planned after). The old
+    # rules refused both and the breaker stopped the task.
     state["tool_results"]["c_old_iter"] = {
         "tool_call_id": "c_old_iter", "name": "file_write", "content": "ok",
-        "is_error": False, "iteration": 1, "completed_at": task_start + 0.1,
+        "is_error": False, "iteration": 1, "completed_at": task_start - 5.0,
     }
     led.steps[1].pending_claim = {"kind": "write", "call_id": "c_old_iter"}
     acc_old, ref_old = _verify_pending_claims(led, state)
-    assert acc_old is False and any("before step opened" in r for r in ref_old)
+    assert acc_old is True and ref_old == [] and led.steps[1].status == "done"
+    led.steps[1].status = "running"
+    led.steps[1].evidence = {}
 
     # Planted refusal 2: missing iteration is refused.
     state["tool_results"]["c_no_iter"] = {
@@ -144,11 +149,10 @@ async def test_claim_verification_and_negative_controls(tmp_path, monkeypatch):
     acc_ni, ref_ni = _verify_pending_claims(led, state)
     assert acc_ni is False and any("missing iteration" in r for r in ref_ni)
 
-    # Planted refusal 3: call from before task_created_at is refused even with high iteration.
-    state["tool_results"]["c_pre"]["iteration"] = 5
-    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_pre"}
-    acc_pre, ref_pre = _verify_pending_claims(led, state)
-    assert acc_pre is False and any("before this task was created" in r for r in ref_pre)
+    # Planted refusal 3: a call this turn does not hold is refused.
+    led.steps[1].pending_claim = {"kind": "write", "call_id": "c_not_here"}
+    acc_nh, ref_nh = _verify_pending_claims(led, state)
+    assert acc_nh is False and any("not found" in r for r in ref_nh)
 
     # Planted refusal 4: reused call_id is refused.
     led.steps[1].pending_claim = {"kind": "write", "call_id": "c1"}

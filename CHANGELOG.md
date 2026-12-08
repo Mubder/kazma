@@ -19,6 +19,51 @@
 ## Long tasks, stage 6: the task runtime is on by default (2026-12-08)
 
 - `agent.task_runtime.enabled` defaults to on (the reader, `kazma.yaml`, Settings in English and Arabic). Off is the escape hatch: plain turns, no task runtime. On, a task turn is unchanged. A stored off stays off. A value that is not on or off stays off.
+## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
+
+- The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).
+- A summary step closes on at least 60 characters of output (was 200): a real three-sentence summary of 105 characters was refused and the task stopped. A bare "done" is still refused.
+
+## Long tasks: a refused step claim is logged (2026-12-09)
+
+- Each claim the task check refuses is logged (the step, the reason), as the model is told. A task that stopped with nothing done said why only to the model (live burn-in).
+
+## Long tasks: a step may be closed by naming its tool (2026-12-09)
+
+- A step's evidence may name the tool instead of the provider's call id: it resolves to the earliest successful call of that tool this turn that no other step used. deepseek-flash closed its steps with `call_id="web_search"`, every claim was "not found", and the task stopped with nothing done (live burn-in). Each call still closes one step.
+
+## Long tasks: steps done side by side, or before the plan, close (2026-12-09)
+
+- A long task's steps close on evidence from this turn's own successful tool calls, each call closing one step, in any order. The model read the clock and ran two searches at once, then made the plan and closed three steps together: only the running step could be closed, and calls that ran before the step opened or before the plan was made were refused, so the breaker stopped the task with nothing done (live burn-in). A blocked step still cannot be closed, a call is still used once, and every claim is still verified.
+
+## Long tasks: a turn whose memory quotes outside text can still plan (2026-12-09)
+
+- The memory-poisoning rule asks before every effect once recalled memory quotes a page, a file or a forward. The long task's own plan tool writes only the task's record, so every long task in such a turn stopped at an approval for its own plan (live burn-in). `task_plan` alone is exempt; every action a step takes still asks, and drafts, the scratchpad and real writes still ask.
+
+## Long tasks: a request with several parts is told to plan first (2026-12-09)
+
+- With the runtime on, a request with several parts and no task yet gets a note on the turn's first call, in the person's language: record the steps with task_plan before any other work. Told only after its answer (the no-plan bounce), the model answered all the parts, then sent a second answer saying everything was done, and that second answer was the one shown (live burn-in). The bounce stays as the fallback.
+
+## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
+
+- The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
+
+## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
+
+- When the task check sends the model back (to plan, to finish a step, after a verified step), the request now ends with the graph's own prompt. Before, the check's note was a system note, the provider moved it to the head, and the request ended with the model's own answer: DeepSeek's thinking mode read that as a continuation that needs the answer's hidden reasoning, refused the call with HTTP 400, and the turn failed. Found in the live burn-in.
+- One reader of "what the person last said" (`plan_fence.latest_person_text`) skips the graph's own prompts. The task check, the stop summary, the commitment gate and the research policy read through it, so an Arabic task stops with an Arabic summary and the commitment gate anchors to the person's words, not a graph prompt.
+
+## Long tasks: the nudge hop never turns the model's reasoning up (2026-12-08)
+
+- When a long task sends the model back (to plan, or to finish a step), that call used reasoning "low". In a chat whose reasoning is off, that turned DeepSeek's thinking on mid-turn, and DeepSeek refused the call because the turn's earlier answers had no reasoning to pass back: the turn failed with "HTTP 400". Found in the live burn-in. The hop now uses the chat's own level turned down: off stays off, the provider's default stays default, high and max go to low.
+
+## Long tasks run in a chat kept out of memory (2026-12-08)
+
+- "Don't remember this chat" keeps Kazma's memory out of the chat; it no longer stops the chat's long tasks. The task record is the chat's own working state, like its history: it stays while the chat exists, and forgetting the chat (or its past, when it is kept out) clears it and stops the task. Before, the record was cleared every turn, so no long task could run in such a chat (owner's decision after the live burn-in).
+
+## Long tasks: a read-only task can plan (2026-12-08)
+
+- Under the read-only lock the model keeps the plan tool. Its tier is "write" (it writes Kazma's own task record), so the lock's strict list dropped it and a read-only long task never started; found in the live burn-in. Real writes stay out.
 
 ## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
 
