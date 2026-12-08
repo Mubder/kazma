@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: a mission wave no longer extends the turn (2026-12-09)
+
+- The supervisor and the router stop at the turn's iteration cap. They do not reset the counter for another mission wave. A task turn's graph hop count is its budget's steps times 3, plus 20, at least 100. A turn that is not a task turn keeps the Settings formula (iterations times 5, plus 20, from 100 to 500).
+
 ## Long tasks, stage 6: a Partial does not store a continue directive (2026-12-09)
 
 - A recursion Partial says the turn stopped. It does not store a "do not re-do" blob and it does not pause the chat's preset. Abort and the end of a chat stop a running task; they do not pause the preset. A short "continue", including "كمّل", is still a continuation of the open task, and vowel marks do not change the word. The next message after a token-budget stop is a new turn with a fresh budget. An older checkpoint's continue directive and "unrestricted expired" notice are stripped.

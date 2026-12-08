@@ -388,14 +388,12 @@ class SettingsManager:
         ).lower()
         if default_preset not in ("chat", "deep", "research"):
             default_preset = "research"
-        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+        from kazma_core.agent.task_runtime_config import (
+            baseline_recursion_limit,
+            task_runtime_enabled,
+        )
 
-        try:
-            from kazma_core.agent.long_task import derive_recursion_limit
-
-            recursion = derive_recursion_limit(max_iter)
-        except Exception:
-            recursion = max(100, max_iter * 5 + 20)
+        recursion = baseline_recursion_limit(max_iter)
         return {
             "name": self._cs.get("agent.name", "kazma"),
             "language": self._cs.get("agent.language", "ar"),

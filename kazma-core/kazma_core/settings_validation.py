@@ -457,11 +457,9 @@ def _container_engine(value: Any) -> str:
 def _max_iterations(value: Any) -> int:
     """``agent.max_iterations``: the range the runtime clamps to (FA-251:
     -7 and 999999 were stored, and the turn silently used 5 or 100)."""
-    from kazma_core.agent.long_task import _MAX_ITER, _MIN_ITER
-
     number = _shipped_type_value("agent.max_iterations", value, int)
-    if not _MIN_ITER <= number <= _MAX_ITER:
-        raise SettingRejected(f"agent.max_iterations must be {_MIN_ITER}-{_MAX_ITER}")
+    if not 5 <= number <= 100:
+        raise SettingRejected("agent.max_iterations must be 5-100")
     return number
 
 

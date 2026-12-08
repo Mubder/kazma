@@ -370,94 +370,8 @@ async def supervisor_node(
             iteration,
         )
 
-    # ── Mission mode: auto-extend past soft max_iterations ─────────
-    # Budget /long still force-stops. Mission mode resets the wave counter
-    # and continues until mission_hard_rounds (safety wall), without asking
-    # the user to "Proceed" after every 40 rounds.
-    _mission_patch: dict[str, Any] = {}
-    try:
-        from kazma_core.agent.long_task import (
-            is_mission_mode,
-            mission_hard_rounds,
-            record_long_task_event,
-        )
-
-        _tid = str(state.get("thread_id") or "") or None
-        _max_iter = int(state.get("max_iterations") or 15)
-        _rounds_used = int(state.get("mission_rounds_used") or 0)
-        if (
-            _tid
-            and iteration >= _max_iter
-            and await asyncio.to_thread(is_mission_mode, _tid)  # settings (audit 2026-10-26 AUD-111)
-        ):
-            _hard = int(state.get("mission_hard_rounds") or mission_hard_rounds())
-            _next_used = _rounds_used + max(iteration, _max_iter)
-            if _next_used < _hard:
-                logger.warning(
-                    "[Supervisor] MISSION wave extend: used≈%d hard=%d "
-                    "(reset iteration %d→0)",
-                    _next_used,
-                    _hard,
-                    iteration,
-                )
-                record_long_task_event("mission_wave")
-                messages = list(messages) + [
-                    {
-                        "role": "system",
-                        "content": (
-                            f"[MISSION AUTO-CONTINUE — wave complete, "
-                            f"~{_next_used}/{_hard} rounds used]\n"
-                            "Do **not** stop for user confirmation. "
-                            "Continue remaining work only; avoid re-doing "
-                            "completed steps. When the full user goal is "
-                            "satisfied, write the final report with "
-                            "no further tool calls."
-                        ),
-                    }
-                ]
-                iteration = 0
-                _mission_patch = {
-                    "mission_rounds_used": _next_used,
-                    "mission_hard_rounds": _hard,
-                    "messages": messages,
-                    "auto_continue": True,
-                }
-            else:
-                logger.warning(
-                    "[Supervisor] MISSION hard wall reached used≈%d hard=%d — "
-                    "forcing final synthesis",
-                    _next_used,
-                    _hard,
-                )
-                record_long_task_event("mission_hard_wall")
-                _mission_patch = {
-                    "mission_rounds_used": _next_used,
-                    "force_synthesis": True,
-                    "next_node": NodeName.RESPOND,
-                    **_ec("max_iter"),
-                }
-    except Exception:
-        logger.debug("[Supervisor] mission extend skipped", exc_info=True)
-
-    if _mission_patch.get("next_node") == NodeName.RESPOND:
-        return {
-            **_mission_patch,
-            "iteration": iteration,
-            "messages": messages,
-        }
-    if _mission_patch.get("messages") is not None:
-        messages = _mission_patch["messages"]
-
-    # Carry mission counters on every later return from this supervisor visit
-    _mission_carry: dict[str, Any] = {}
-    for _mk in ("mission_rounds_used", "mission_hard_rounds", "auto_continue"):
-        if _mk in _mission_patch:
-            _mission_carry[_mk] = _mission_patch[_mk]
-    if not _mission_carry and int(state.get("mission_hard_rounds") or 0) > 0:
-        _mission_carry = {
-            "mission_rounds_used": int(state.get("mission_rounds_used") or 0),
-            "mission_hard_rounds": int(state.get("mission_hard_rounds") or 0),
-        }
+    # A task turn's cap is the frozen ledger budget. There is no mission
+    # wave that resets the iteration counter past Settings max_iterations.
 
     # Long-task progress heartbeat (Telegram/gateway when progress sender set)
     try:
@@ -468,21 +382,12 @@ async def supervisor_node(
             for t in (state.get("tool_calls_done") or [])[:6]
             if isinstance(t, dict)
         ]
-        _wave = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
         await maybe_heartbeat(
             thread_id=str(state.get("thread_id") or "") or None,
-            iteration=int(iteration or 0) if not _mission_patch else max(1, int(iteration or 0) or 5),
+            iteration=int(iteration or 0),
             max_iterations=int(state.get("max_iterations") or 15),
             last_tools=_recent_tools,
         )
-        # Extra heartbeat on mission wave boundaries
-        if _mission_patch.get("mission_rounds_used"):
-            await maybe_heartbeat(
-                thread_id=str(state.get("thread_id") or "") or None,
-                iteration=5,  # force send
-                max_iterations=int(state.get("max_iterations") or 15),
-                last_tools=[f"mission_wave≈{_mission_patch['mission_rounds_used']}"],
-            )
     except Exception:
         logger.debug("[Supervisor] long-task heartbeat skipped", exc_info=True)
 
@@ -514,7 +419,7 @@ async def supervisor_node(
             # holds are counted below, once the call's messages are final.
             "outside_text": outside_text_at_turn_start(
                 state.get("outside_text"), (),
-                continuing=bool(_mission_patch.get("auto_continue")),
+                continuing=False,
             ),
         }
         if cost_breaker and hasattr(cost_breaker, "record_user_interaction"):
@@ -528,7 +433,6 @@ async def supervisor_node(
 
         return {
             **breaker_reset,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
             **_ec("budget"),
             "messages": messages
@@ -575,8 +479,7 @@ async def supervisor_node(
             )
             return {
                 **breaker_reset,
-                **_mission_carry,
-                "next_node": NodeName.RESPOND,
+                    "next_node": NodeName.RESPOND,
                 **_ec("budget"),
                 "messages": messages + [{
                     "role": "assistant",
@@ -615,8 +518,7 @@ async def supervisor_node(
                 logger.warning("[Supervisor] a person's daily limit is reached -- turn refused")
                 return {
                     **breaker_reset,
-                    **_mission_carry,
-                    "next_node": NodeName.RESPOND,
+                            "next_node": NodeName.RESPOND,
                     **_ec("budget"),
                     "messages": messages + [{
                         "role": "assistant",
@@ -1976,7 +1878,6 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **intent_patch,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
             **_ec("budget"),
             "turn_budget_stopped": True,
@@ -2315,7 +2216,6 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **intent_patch,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
             **_ec("failed"),
             "turn_failed": True,
@@ -2464,8 +2364,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                # Retry the original conversation with call-local guidance.
+                    # Retry the original conversation with call-local guidance.
                 # Replaying this discarded candidate as an assistant turn
                 # loses provider-specific thinking metadata and can make
                 # strict providers reject the continuation with HTTP 400.
@@ -2583,8 +2482,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                "messages": messages + [assistant_msg, continuation_msg],
+                    "messages": messages + [assistant_msg, continuation_msg],
                 "next_node": NodeName.SUPERVISOR,
                 "iteration": iteration + 1,
                 "plan_only_continues": _prior + 1,
@@ -2614,8 +2512,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                "messages": messages + [assistant_msg, continuation_msg],
+                    "messages": messages + [assistant_msg, continuation_msg],
                 "next_node": NodeName.SUPERVISOR,
                 "iteration": iteration + 1,
                 "last_model": response.model,
@@ -2633,8 +2530,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                "messages": messages,
+                    "messages": messages,
                 "next_node": NodeName.RESPOND,
                 **_ec("model_done"),
                 "force_synthesis": True,
@@ -2660,8 +2556,7 @@ async def supervisor_node(
                 return {
                     **breaker_reset,
                     **intent_patch,
-                    **_mission_carry,
-                    "messages": messages + [assistant_msg, note],
+                            "messages": messages + [assistant_msg, note],
                     "next_node": NodeName.SUPERVISOR,
                     "iteration": iteration + 1,
                     "test_fail_retries": retries + 1,
@@ -2686,7 +2581,6 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_done_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg],
             "next_node": NodeName.RESPOND,
             **_ec("model_done"),
@@ -2809,7 +2703,6 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_tool_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg] + _loop_synth,
             "tool_calls_pending": [],
             "tool_calls_done": [],
@@ -2828,23 +2721,8 @@ async def supervisor_node(
     # Instead, answer every pending call here with an explicit synthetic
     # tool result and route to RESPOND ourselves, so the chain stays valid
     # AND the model is told its calls were discarded by budget, not lost.
-    # Mission-mode extension mirrors the router's own hard-wall predicate so
-    # legit mission hops past a soft cap are untouched.
     _soft_max = int(state.get("max_iterations") or 15)
     _budget_divert = _next_iter >= _soft_max
-    if _budget_divert:
-        try:
-            from kazma_core.agent.long_task import is_mission_mode, mission_hard_rounds
-
-            _tid = str(state.get("thread_id") or "") or None
-            if _tid and await asyncio.to_thread(is_mission_mode, _tid):
-                _used = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
-                _hard = int(state.get("mission_hard_rounds") or mission_hard_rounds())
-                if _used < _hard:
-                    _budget_divert = False
-        except Exception:
-            logger.debug("[Supervisor] mission check failed", exc_info=True)
-
     if _budget_divert:
         logger.warning(
             "[Supervisor] Iteration %d == max_iterations — answering %d tool "
@@ -2865,7 +2743,6 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_tool_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg] + _synth,
             "tool_calls_pending": [],
             "tool_calls_done": [],
@@ -2894,7 +2771,6 @@ async def supervisor_node(
     return {
         **breaker_reset,
         **_tool_patch,
-        **_mission_carry,
         "messages": messages + [assistant_msg],
         "tool_calls_pending": pending,
         "tool_calls_done": [],  # reset for this iteration

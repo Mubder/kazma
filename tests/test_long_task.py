@@ -23,6 +23,39 @@ def test_derive_recursion_aligns_with_research() -> None:
     assert derive_recursion_limit(30) > derive_recursion_limit(15)
 
 
+def test_a_task_budget_sets_the_hop_count_and_a_preset_does_not_lower_settings() -> None:
+    """The runtime hop count is max_steps * 3 + 20, at least 100.
+
+    Live 2026-11-15: turning a budget on must not lower Settings
+    ``agent.max_iterations``. The baseline hop count is that setting's
+    own formula, not the task budget.
+    """
+    from kazma_core.agent.task_runtime_config import (
+        baseline_recursion_limit,
+        get_task_budget,
+        task_recursion_limit,
+    )
+
+    steps = int(get_task_budget("long")["max_steps"])
+    assert task_recursion_limit(preset="long") == max(100, steps * 3 + 20)
+    assert task_recursion_limit(preset="mission") == task_recursion_limit(preset="long")
+    assert task_recursion_limit(max_steps=10) == 100
+    assert baseline_recursion_limit(100) == 500
+    assert baseline_recursion_limit(15) == 100
+    # A long preset's hop count is not what a non-task turn uses.
+    assert baseline_recursion_limit(15) != task_recursion_limit(preset="long")
+
+
+def test_the_router_does_not_extend_a_mission_wave() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    builder = (root / "kazma-core/kazma_core/agent/graph_builder.py").read_text(encoding="utf-8")
+    supervisor = (root / "kazma-core/kazma_core/agent/graph_supervisor.py").read_text(encoding="utf-8")
+    assert "is_mission_mode" not in builder
+    assert "is_mission_mode" not in supervisor
+
+
 def test_clamp_iterations() -> None:
     assert clamp_iterations(3) == 5
     assert clamp_iterations(200) == 100

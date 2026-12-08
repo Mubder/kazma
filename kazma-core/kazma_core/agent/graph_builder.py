@@ -242,40 +242,13 @@ def build_supervisor_graph(
         iteration = state.get("iteration", 0)
         max_iter = state.get("max_iterations", 15)
 
-        # Force respond on max iterations — unless mission mode still has
-        # hard-wall budget left (wave extend / high mission ceiling).
+        # Force respond on max iterations. A task turn's cap is its frozen
+        # ledger budget, not a mission wave past this count.
         if iteration >= max_iter:
-            _allow_mission_continue = False
-            try:
-                from kazma_core.agent.long_task import (
-                    is_mission_mode,
-                    mission_hard_rounds,
-                )
-
-                _tid = str(state.get("thread_id") or "") or None
-                if _tid and is_mission_mode(_tid):
-                    _used = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
-                    _hard = int(
-                        state.get("mission_hard_rounds") or mission_hard_rounds()
-                    )
-                    # Mission max_iterations is normally the hard wall; if a
-                    # soft wave is smaller, still allow tool_worker under wall.
-                    # Supervisor will wave-extend on the next entry.
-                    if _used < _hard and next_node == NodeName.TOOL_WORKER:
-                        _allow_mission_continue = True
-            except Exception:
-                logger.debug("[Router] mission check failed", exc_info=True)
-
-            if not _allow_mission_continue:
-                logger.warning(
-                    "[Router] Max iterations (%d) hit — forcing respond", max_iter
-                )
-                return _active_exit_target()
-            logger.info(
-                "[Router] Mission under hard wall — allowing %s past soft max %d",
-                next_node,
-                max_iter,
+            logger.warning(
+                "[Router] Max iterations (%d) hit — forcing respond", max_iter
             )
+            return _active_exit_target()
 
         if next_node == NodeName.SUPERVISOR:
             # Auto-continue path: supervisor returned a continuation message
