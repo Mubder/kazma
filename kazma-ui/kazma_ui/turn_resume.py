@@ -320,6 +320,167 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
     return True, "The turn continues."
 
 
+async def _reattach_and_continue(
+    graph: Any,
+    turn: CutTurn,
+    children: list[dict[str, Any]],
+    *,
+    drive: Any = None,
+) -> None:
+    """Wait on active child runs via ``wait_for_child_run_impl``, then continue *turn*."""
+    from kazma_core.agent.child_run_tool import wait_for_child_run_impl
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.safety.hitl import _current_thread_id
+
+    tok = _current_thread_id.set(turn.thread_id)
+    try:
+        for child in children:
+            kind = str(child.get("kind") or "").strip().lower()
+            cid = str(child.get("id") or "").strip()
+            if not kind or not cid:
+                continue
+            try:
+                await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.warning(
+                    "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
+                    kind,
+                    cid,
+                    turn.thread_id[:12],
+                    exc_info=True,
+                )
+        # Re-check task state before continuing (Stop may have fired while waiting).
+        led = await asyncio.to_thread(get_ledger_store().active_for, turn.thread_id)
+        if led is None or led.task_state != "running":
+            return
+        await continue_turn(graph, turn, drive=drive)
+    finally:
+        _current_thread_id.reset(tok)
+
+
+async def _resume_runtime_tasks(
+    graph: Any,
+    *,
+    already_seen: set[str],
+    drive: Any = None,
+) -> int:
+    """Resume ``running`` runtime ledger tasks after a restart (Spec §12).
+
+    - No 30-minute window: the task's own ``budget.max_active_s`` applies.
+    - Any ``started`` receipt in ``tool_effects.db`` parks the task with
+      ``effect_uncertain`` and NEVER re-runs it (§30 G).
+    - Runs as the asker in the asker's space; if the asker left, stops the task
+      with ``asker_left`` (no fallback to owner).
+    - Active ``child_runs`` re-attach through ``wait_for_child_run_impl``.
+    """
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not await asyncio.to_thread(task_runtime_enabled):
+        return 0
+
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.task_parking import _park_task_effect_uncertain
+    from kazma_core.background import spawn_background
+
+    store = get_ledger_store()
+    with install_statements("every space's running long tasks, listed at a start"):
+        running_tasks = await asyncio.to_thread(store.list_runtime_tasks, states=("running",))
+
+    continued = 0
+    for led in running_tasks:
+        tid = led.thread_id
+        if not tid or tid in already_seen:
+            continue
+        # Check active-time budget (no 30-minute window for runtime tasks).
+        max_active_s = float((led.budget or {}).get("max_active_s") or 0)
+        spent_active_s = float((led.spend or {}).get("active_s") or 0)
+        if max_active_s > 0 and spent_active_s >= max_active_s:
+            def _stop_budget(l=led) -> None:
+                l.task_state = "stopped"
+                l.stop_reason = "budget"
+                l.waiting_on = {}
+                l.touch()
+                store.save(l)
+
+            await asyncio.to_thread(_stop_budget)
+            continue
+
+        cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+        snapshot = await graph.aget_state(cfg)
+        values = getattr(snapshot, "values", None) or {}
+        if not snapshot or not values:
+            continue
+        if any(getattr(task, "interrupts", None) for task in getattr(snapshot, "tasks", ()) or ()):
+            continue
+        if str(values.get("task_status") or "") == "abandoned":
+            continue
+
+        # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
+        since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
+        unknown = await asyncio.to_thread(_open_effects, tid, since)
+        origin = led.origin if isinstance(led.origin, dict) else {}
+        routing = values.get("_gateway") or {}
+        platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
+        target = str(routing.get("delivery_target") or "")
+        if not target and platform in _CHAT_APPS and origin.get("chat"):
+            chat_val = str(origin.get("chat"))
+            target = chat_val if chat_val.startswith(f"{platform}:") else f"{platform}:{chat_val}"
+
+        turn = CutTurn(
+            thread_id=tid,
+            at=float(led.updated_at or time.time()),
+            next=tuple(getattr(snapshot, "next", ()) or ()),
+            platform=platform,
+            target=target,
+            user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
+            unknown=unknown,
+        )
+        if unknown:
+            await asyncio.to_thread(
+                _park_task_effect_uncertain,
+                tid,
+                unknown[0],
+                tool_name=unknown[0],
+            )
+            _left[tid] = turn
+            logger.warning(
+                "[turn_resume] runtime task thread=%s has uncertain effect (%s); parked without retry",
+                tid[:12],
+                ", ".join(unknown),
+            )
+            continue
+
+        # Verify asker is still in space before resuming or re-attaching.
+        _, refusal = await _whose_turn_goes_on(tid)
+        if refusal:
+            if "no longer in its space" in refusal:
+                def _stop_left(l=led) -> None:
+                    l.task_state = "stopped"
+                    l.stop_reason = "asker_left"
+                    l.waiting_on = {}
+                    l.touch()
+                    store.save(l)
+
+                await asyncio.to_thread(_stop_left)
+            continue
+
+        active_children = [
+            c for c in (led.child_runs or [])
+            if isinstance(c, dict)
+            and str(c.get("state") or "").lower() in ("pending", "running", "queued", "resuming")
+        ]
+        if active_children:
+            spawn_background(
+                _reattach_and_continue(graph, turn, active_children, drive=drive),
+                name=f"reattach-{tid[:12]}",
+            )
+            continued += 1
+        else:
+            started, _ = await continue_turn(graph, turn, drive=drive)
+            continued += int(bool(started))
+    return continued
+
+
 async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay_s: float = START_DELAY_S) -> int:
     """At start: continue the safe cut turns, leave the rest to the owner.
     Returns how many were continued."""
@@ -332,7 +493,9 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
         return 0
     continued = 0
     archived: list[CutTurn] = []
+    seen_threads: set[str] = set()
     for turn in await _find_cut_turns(checkpointer, graph, archived=archived):
+        seen_threads.add(turn.thread_id)
         if turn.safe:
             started, _ = await continue_turn(graph, turn)
             continued += started
@@ -342,5 +505,7 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
                            "unknown, so it waits for the owner (Continue or Close)",
                            turn.thread_id[:12], ", ".join(turn.unknown))
     for turn in archived:
+        seen_threads.add(turn.thread_id)
         await _end_archived_cut_turn(graph, turn)
+    continued += await _resume_runtime_tasks(graph, already_seen=seen_threads)
     return continued

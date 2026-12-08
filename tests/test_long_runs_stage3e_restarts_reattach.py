@@ -1,0 +1,199 @@
+"""Stage 3e: Restarts (guard reload model), EffectUncertain park, and child-run re-attach (Spec §12, §16)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+
+@dataclass
+class _FakeSnap:
+    values: dict[str, Any]
+    next: tuple[str, ...] = ("supervisor",)
+    tasks: tuple[Any, ...] = ()
+
+
+class _FakeGraph:
+    def __init__(self, snaps: dict[str, _FakeSnap]) -> None:
+        self._snaps = snaps
+
+    async def aget_state(self, cfg: dict[str, Any]) -> _FakeSnap | None:
+        tid = str((cfg.get("configurable") or {}).get("thread_id") or "")
+        return self._snaps.get(tid)
+
+
+class _EmptyCheckpointer:
+    async def alist(self, *_a: Any, **_kw: Any):
+        if False:
+            yield None
+
+
+@pytest.mark.asyncio
+async def test_restart_mid_sending_tool_parks_effect_uncertain_never_retries(tmp_path, monkeypatch):
+    """Spec §12 & §16 (stage 3): a restart in the middle of a sending tool (started
+    receipt in tool_effects.db) parks with effect_uncertain and NEVER re-runs it."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import effect_journal as ej
+    from kazma_core.agent import task_ledger as tl
+    from kazma_ui import turn_resume as tr
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    tid = "t-restart-sending"
+    led = store.get_or_create(tid)
+    led.task_id = "task-rs-1"
+    led.task_state = "running"
+    led.goal = "Send quarterly report email"
+    led.task_created_at = 100.0
+    led.budget = {"preset": "standard", "max_active_s": 3600}
+    led.spend = {"steps": 1, "tokens": 100, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 12.0}
+    store.save(led)
+
+    try:
+        # Plant a 'started' (incomplete) receipt in tool_effects.db as left by a mid-tool reload.
+        journal = ej._EffectJournal(tmp_path / "tool_effects.db")
+        journal.begin("eff-send-1", "hash-1", tid, "email_send")
+
+        resumed: list[str] = []
+
+        async def _fake_continue(graph: Any, turn: Any, *, drive: Any = None):
+            resumed.append(turn.thread_id)
+            return True, "continued"
+
+        monkeypatch.setattr(tr, "continue_turn", _fake_continue)
+        tr._left.clear()
+        graph = _FakeGraph({tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})})
+        count = await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert count == 0
+        assert resumed == []
+        assert tid in tr.cut_turns()
+
+        parked = store.active_for(tid)
+        assert parked is not None
+        assert parked.task_state == "waiting"
+        assert parked.waiting_on.get("kind") == "effect_uncertain"
+        assert parked.waiting_on.get("tool") == "email_send"
+    finally:
+        tr._left.clear()
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_restart_while_research_runs_reattaches_and_continues(tmp_path, monkeypatch):
+    """Spec §12 & §16 (stage 4): a restart while research runs re-attaches through
+    wait_for_child_run_impl, waits for research to finish, then continues the task."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.tools import research_session as rs
+    from kazma_ui import turn_resume as tr
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(crt, "_POLL_INTERVAL_S", 0.01)
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    sess = rs.create_session("Solar storage 2026")
+    rs.update_session(sess.id, status="done", stage="done", summary="LFP dominates.", sources=4)
+
+    tid = "t-restart-research"
+    led = store.get_or_create(tid)
+    led.task_id = "task-rs-2"
+    led.task_state = "running"
+    led.goal = "Research solar storage and summarize"
+    led.budget = {"preset": "standard", "max_active_s": 3600}
+    led.spend = {"steps": 2, "tokens": 500, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 25.0}
+    led.upsert_child_run("research", sess.id, "running", stop_gen=0)
+    store.save(led)
+
+    continued_event = asyncio.Event()
+    resumed: list[str] = []
+
+    async def _fake_continue(graph: Any, turn: Any, *, drive: Any = None):
+        resumed.append(turn.thread_id)
+        continued_event.set()
+        return True, "continued"
+
+    monkeypatch.setattr(tr, "continue_turn", _fake_continue)
+    tr._left.clear()
+    try:
+        graph = _FakeGraph({tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})})
+        count = await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert count == 1
+        await asyncio.wait_for(continued_event.wait(), timeout=3.0)
+        assert resumed == [tid]
+
+        cur = store.active_for(tid)
+        assert cur is not None
+        assert any(c.get("id") == sess.id and c.get("state") == "done" for c in cur.child_runs)
+    finally:
+        tr._left.clear()
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_restart_respects_budget_asker_left_and_switch_off(tmp_path, monkeypatch):
+    """Spec §12: exhausted active_s budget stops task; asker_left stops task;
+    switch OFF skips runtime ledger scan."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_ui import turn_resume as tr
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    # 1. Exhausted active_s -> stopped with budget.
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    led_b = store.get_or_create("t-restart-budget")
+    led_b.task_id = "task-b"
+    led_b.task_state = "running"
+    led_b.budget = {"preset": "standard", "max_active_s": 60}
+    led_b.spend = {"steps": 1, "tokens": 10, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 61.0}
+    store.save(led_b)
+
+    # 2. Asker left space -> stopped with asker_left.
+    led_l = store.get_or_create("t-restart-left")
+    led_l.task_id = "task-l"
+    led_l.task_state = "running"
+    led_l.budget = {"preset": "standard", "max_active_s": 3600}
+    store.save(led_l)
+
+    async def _fake_whose(tid: str):
+        if tid == "t-restart-left":
+            return None, "The person who started this turn is no longer in its space, so it does not go on."
+        return None, ""
+
+    monkeypatch.setattr(tr, "_whose_turn_goes_on", _fake_whose)
+    try:
+        graph = _FakeGraph({
+            "t-restart-budget": _FakeSnap(values={"messages": []}),
+            "t-restart-left": _FakeSnap(values={"messages": []}),
+        })
+        count = await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert count == 0
+        assert store.active_for("t-restart-budget").task_state == "stopped"
+        assert store.active_for("t-restart-budget").stop_reason == "budget"
+        assert store.active_for("t-restart-left").task_state == "stopped"
+        assert store.active_for("t-restart-left").stop_reason == "asker_left"
+
+        # 3. Switch OFF -> runtime tasks are not scanned.
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        led_off = store.get_or_create("t-restart-off")
+        led_off.task_id = "task-off"
+        led_off.task_state = "running"
+        store.save(led_off)
+        count_off = await tr.resume_cut_turns(lambda: _FakeGraph({"t-restart-off": _FakeSnap(values={"messages": []})}), lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert count_off == 0
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

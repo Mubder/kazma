@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 3e: Restarts and child-run re-attach (2026-12-08)
+
+- **Boot resume for runtime tasks (`kazma-ui/kazma_ui/turn_resume.py`)**: `turn_resume.py` remains the sole owner of boot resume; when `agent.task_runtime.enabled` is on, `_resume_runtime_tasks` resumes `running` ledger tasks with a checkpoint (governed by the task's `budget.max_active_s`, no 30-minute window), checks `tool_effects.db` first (`started` receipt parks as `effect_uncertain` and never re-runs), verifies the asker is still in the space (`asker_left` stops the task), and re-attaches active `child_runs` through `wait_for_child_run_impl`.
+
 ## Long tasks, stage 3d: Stop with child runs and stop_gen fencing (2026-12-08)
 
 - **Unified task stop (`kazma-core/kazma_core/agent/task_stop.py`)**: `stop_task_and_children` bumps `stop_gen`, sets `task_state = stopped`, cancels every tracked child run (`research`, `swarm`, `crawl`) with `bounded_cancel` / bounded wait, and settles open gates. Late completions carrying an older `stop_gen` are dropped.
