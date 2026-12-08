@@ -717,6 +717,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "خطة",
         "en": "plan",
     },
+    "chat.plan_card": {
+        "ar": "الخطة",
+        "en": "Plan",
+    },
+    "chat.plan_pending": {
+        "ar": "بانتظار",
+        "en": "Pending",
+    },
+    "chat.plan_running": {
+        "ar": "جارٍ",
+        "en": "Running",
+    },
+    "chat.plan_done": {
+        "ar": "تم",
+        "en": "Done",
+    },
+    "chat.plan_blocked": {
+        "ar": "موقوف",
+        "en": "Blocked",
+    },
+    "chat.plan_failed": {
+        "ar": "فشل",
+        "en": "Failed",
+    },
+    "chat.plan_waiting": {
+        "ar": "بانتظارك",
+        "en": "Waiting",
+    },
     "chat.task_resuming": {
         "ar": "استئناف بعد الموافقة",
         "en": "Resuming after approval",

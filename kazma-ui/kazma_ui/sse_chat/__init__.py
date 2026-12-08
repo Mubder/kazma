@@ -18,6 +18,8 @@ code to one another).
   token              content (a piece of the answer, appended)
   thinking           content, segment (a piece of the model's thinking text,
                      appended; only with agent.show_thinking on)
+  task_plan          steps, waiting (the runtime task's plan; only while
+                     agent.task_runtime.enabled is on)
   tool_call          tool_name, tool_call_id, inputs
   tool_result        tool_name, tool_call_id, result, state
   memory_explain     query, empty, detail, beliefs, episodes,

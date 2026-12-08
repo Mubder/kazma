@@ -270,6 +270,8 @@
     if (kind === 'status') return 'status:' + String(part.title || '');
     // One per turn: the memory the turn was shown.
     if (kind === 'memory') return 'memory';
+    // One plan card per turn. A later task_plan frame replaces it.
+    if (kind === 'plan') return 'plan';
     // One per running stretch of the turn (a turn that pauses for approval
     // thinks again after it): the model's thinking text, shown apart from
     // the answer when the owner asks (agent.show_thinking). Mirrors
@@ -622,6 +624,11 @@
           // The latest record of the turn's memory wins.
           for (var rm = 0; rm < out.length; rm++) {
             if (partKey(out[rm]) === key) { out[rm] = Object.assign({}, part); return; }
+          }
+        }
+        if (replace && part.type === 'plan') {
+          for (var rp = 0; rp < out.length; rp++) {
+            if (partKey(out[rp]) === key) { out[rp] = Object.assign({}, part); return; }
           }
         }
         if (replace && part.type === 'thinking') {
@@ -1030,6 +1037,33 @@
       next.status = 'streaming';
       return next;
     }
+    if (type === 'task_plan') {
+      // The runtime task's plan. One part; a later frame replaces it.
+      // Absent when the runtime switch is off: the server sends no frame.
+      var rawSteps = Array.isArray(ev.steps) ? ev.steps : [];
+      var planSteps = [];
+      for (var ps = 0; ps < rawSteps.length; ps++) {
+        var src = rawSteps[ps];
+        if (!src || typeof src !== 'object') continue;
+        var st = String(src.status || 'pending');
+        if (st !== 'pending' && st !== 'running' && st !== 'done' && st !== 'blocked' && st !== 'failed') {
+          st = 'pending';
+        }
+        planSteps.push({
+          n: Number(src.n) || (ps + 1),
+          id: String(src.id || ''),
+          title: String(src.title || ''),
+          status: st,
+          kind: String(src.kind || ''),
+        });
+      }
+      next.parts = mergeParts(next.parts, [{
+        type: 'plan',
+        steps: planSteps,
+        waiting: !!ev.waiting,
+      }]);
+      return next;
+    }
     if (type === 'thinking') {
       // The model's thinking text (the `thinking` frame): its own part,
       // never the answer -- `stream` and the text part are untouched.
@@ -1221,6 +1255,43 @@
     });
   }
 
+  function _esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /** The plan card. *words* supplies the catalog strings (title, status, waiting).
+   *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction. */
+  function planCardHtml(part, words, blockDir) {
+    words = words || {};
+    var steps = (part && part.steps) || [];
+    var html = '<h3 class="task-plan-title" translate="yes">' + _esc(words.title || '') + '</h3><ul class="task-plan-steps">';
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i] || {};
+      var title = String(s.title || '');
+      var dir = 'auto';
+      if (typeof blockDir === 'function') {
+        var d = String(blockDir(title) || '');
+        if (d === 'ltr' || d === 'rtl') dir = d;
+      }
+      var status = String(s.status || '');
+      var word = typeof words.status === 'function' ? words.status(status) : '';
+      var n = s.n;
+      if (root.KazmaFormat && typeof root.KazmaFormat.number === 'function') {
+        try { n = root.KazmaFormat.number(s.n); } catch (eN) { n = s.n; }
+      }
+      html += '<li class="task-plan-step" data-status="' + _esc(status) + '">'
+        + '<span class="task-plan-n">' + _esc(n) + '.</span> '
+        + '<bdi dir="' + dir + '">' + _esc(title) + '</bdi>'
+        + ' <span class="task-plan-status" translate="yes">' + _esc(word) + '</span></li>';
+    }
+    html += '</ul>';
+    if (part && part.waiting) {
+      html += '<p class="task-plan-wait" translate="yes">' + _esc(words.waiting || '') + '</p>';
+    }
+    return html;
+  }
+
   root.KazmaTurnDocument = {
     textOf: textOf,
     activityOf: activityOf,
@@ -1253,5 +1324,6 @@
     fromMessage: fromMessage,
     hydrateMessage: hydrateMessage,
     replaceToolPart: replaceToolPart,
+    planCardHtml: planCardHtml,
   };
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

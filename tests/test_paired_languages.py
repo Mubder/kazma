@@ -790,7 +790,20 @@ def _parking_effect_answer(text: str) -> str:
     return _apply_effect_uncertain_answer(led, text) or "none"
 
 
+def _plan_status_in_its_language(text: str) -> bool:
+    from kazma_core.agent.plan_card import STATUS_WORD, format_lines
+
+    lang = "ar" if detect_user_language(text) == "ar" else "en"
+    line = format_lines(
+        [{"n": 1, "id": "s1", "title": "Read", "status": "running", "kind": "read"}],
+        lang=lang,
+    )
+    return STATUS_WORD["running"][lang] in line
+
+
 PAIRS: list[Pair] = [
+    Pair("plan_card_status", (M + "agent/plan_card.py",),
+         "Check the date.", "تحقق من التاريخ.", _plan_status_in_its_language, True),
     Pair("task_parking_effect_retry", (M + "agent/task_parking.py",),
          "retry", "أعد المحاولة", _parking_effect_answer, "retry"),
     Pair("task_parking_effect_done", (M + "agent/task_parking.py",),

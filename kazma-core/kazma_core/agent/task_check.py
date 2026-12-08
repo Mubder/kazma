@@ -537,6 +537,9 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
             await asyncio.to_thread(get_ledger_store().save, ledger)
+            from kazma_core.agent.plan_card import notify_plan
+
+            notify_plan(ledger.thread_id)
             q_text = _read_only_question(user_text, write_steps)
             return {
                 "messages": messages + [{"role": "assistant", "content": q_text}],

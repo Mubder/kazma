@@ -788,6 +788,16 @@
       case 'thinking':
         _applyThinkingFrame(data, 'ws');
         return true;
+      case 'task_plan':
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: data.steps,
+          waiting: data.waiting,
+          seq: data.seq,
+          turn_id: data.turn_id || _liveTurnId,
+          source: 'ws',
+        });
+        return true;
       case 'hitl': {
         var st = String(data.state || 'pending');
         if (st === 'pending' && data.replay) return true;
@@ -822,6 +832,18 @@
         if (!_mine()) return;
         _noteSeq();
         _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
+          source: 'sse',
+        });
       },
       onToolCall: function(data) {
         if (!_mine()) return;
@@ -3350,6 +3372,19 @@
         noteTurnActivity();
         _noteSeq();
         _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        noteTurnActivity();
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
+          source: 'sse',
+        });
       },
 
       // SSE CoT parity with WS agentStore — routing / synthesizing / heartbeats
@@ -9248,6 +9283,59 @@
    * hydrate that stops mentioning one of them must leave it on screen —
    * a stale node is visible and reportable, a removed one is silence.
    */
+  function _planOfDoc(doc) {
+    var parts = (doc && doc.parts) || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
+  function _planStatusWord(status) {
+    if (status === 'pending') return ti('plan_pending', 'Pending');
+    if (status === 'running') return ti('plan_running', 'Running');
+    if (status === 'done') return ti('plan_done', 'Done');
+    if (status === 'blocked') return ti('plan_blocked', 'Blocked');
+    if (status === 'failed') return ti('plan_failed', 'Failed');
+    return '';
+  }
+
+  function _planWords() {
+    return {
+      title: ti('plan_card', 'Plan'),
+      waiting: ti('plan_waiting', 'Waiting'),
+      status: _planStatusWord,
+    };
+  }
+
+  function _planDir(text) {
+    try {
+      if (window.KazmaBidi && typeof window.KazmaBidi.blockDir === 'function') {
+        return window.KazmaBidi.blockDir(text);
+      }
+    } catch (e) { /* the title still sits in a bdi */ }
+    return 'auto';
+  }
+
+  function _buildPlanCard(doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!TD || typeof TD.planCardHtml !== 'function' || !part) return null;
+    var el = document.createElement('section');
+    el.className = 'task-plan-card';
+    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir);
+    return el;
+  }
+
+  function _paintPlanCard(el, doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
+    var html = TD.planCardHtml(part, _planWords(), _planDir);
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
   var _turnRenderers = {
     // The ONE answer to "what state is this gate in". TurnView orders by it
     // and hands it back on the entry for the painter to label with, so a
@@ -9258,6 +9346,7 @@
       if (kind === 'workbench') return _activityOfDoc(doc).length > 0;
       // Only when the setting is on and the model sent some.
       if (kind === 'thinking') return !!_thinkingOfDoc(doc);
+      if (kind === 'plan') return !!_planOfDoc(doc);
       // The header is unconditional once a turn exists — it is the thing
       // that says "this turn is starting" before there is anything else
       // to show (plan §3).
@@ -9276,6 +9365,7 @@
         try { t.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
         return t;
       }
+      if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
         var turnId = String((ctx.doc && ctx.doc.turnId) || '');
         var panel = _buildRestoredWorkbench(_activityOfDoc(ctx.doc), turnId);
@@ -9299,6 +9389,7 @@
       if (entry.kind === 'approvals') return _paintApprovalGroup(el, entry, ctx);
       if (entry.kind === 'text') return _paintTextSlot(el, ctx.doc, ctx.meta);
       if (entry.kind === 'thinking') return _paintThinkingBlock(el, ctx.doc);
+      if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);
       if (entry.kind === 'workbench') return _paintWorkbenchSlot(el, ctx.doc);
       if (entry.kind === 'hitl') return _paintHitlSlotCard(el, entry.part, ctx, entry.state);
     },

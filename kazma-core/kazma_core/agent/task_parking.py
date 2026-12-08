@@ -140,6 +140,9 @@ def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedg
     }
     led.touch()
     store.save(led)
+    from kazma_core.agent.plan_card import notify_plan
+
+    notify_plan(led.thread_id)
     return True, led, not already
 
 
@@ -234,6 +237,9 @@ def _park_task_effect_uncertain(
     }
     led.touch()
     store.save(led)
+    from kazma_core.agent.plan_card import notify_plan
+
+    notify_plan(led.thread_id)
     return led, _format_effect_uncertain_question(led, tool_name=tool_name, effect_id=effect_id)
 
 

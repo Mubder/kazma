@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the plan card (2026-12-08)
+
+- While the long-task runtime is on, a turn that records a plan shows that plan as one card: each step with its status, and each title in its own direction. Chat apps edit one message, at most every 12 seconds, and only when a step changes or the task waits. WhatsApp, which cannot edit, sends at a wait and at the end. The CLI prints the step lines. A2A includes the steps in the task status. With the runtime off, none of this is sent.
+
 ## Long tasks: a turn's narration stays in one place (2026-12-08)
 
 - After a turn calls its first tool, each later stretch of streamed text is the last row of the progress panel and stays there. The final stretch becomes the answer when the turn ends, and the panel closes to its one-line summary unless the reader opened it. Before, each stretch appeared in the answer, then vanished into the panel when the next tool started. A reply that calls no tool still streams in the answer. The Thinking block is unchanged: its frames do not say which step a paragraph belongs to.

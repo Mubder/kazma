@@ -1,0 +1,146 @@
+"""The plan card: one message, edited on a step change or a wait.
+
+WhatsApp cannot edit, so it sends at a wait and at the end. With the
+runtime switch off, no frame is produced. The catalog's status words and
+these lines are the same words.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from kazma_core.agent.plan_card import (
+    STATUS_WORD,
+    WAITING_WORD,
+    PlanMouth,
+    apply_plan,
+    cli_event,
+    format_lines,
+    frame_for,
+)
+
+
+def _step(sid: str, status: str, title: str = "Read the date") -> dict:
+    return {"n": 1, "id": sid, "title": title, "status": status, "kind": "read"}
+
+
+def test_an_edit_inside_the_interval_is_refused() -> None:
+    mouth = PlanMouth(edits=True, interval_s=12)
+    first = [_step("s1", "running")]
+    assert mouth.consider(first, waiting=False, now=0) == "send"
+    mouth.note("m1", 0, waiting=False, steps=first)
+    later = [_step("s1", "done"), {**_step("s2", "running", "Read the time"), "n": 2}]
+    assert mouth.consider(later, waiting=False, now=5) == "skip"
+    assert mouth.consider(later, waiting=False, now=12) == "edit"
+
+
+def test_negative_control_a_zero_interval_may_edit() -> None:
+    """The skip above is the interval. With no interval the same change edits."""
+    mouth = PlanMouth(edits=True, interval_s=0)
+    first = [_step("s1", "running")]
+    mouth.note("m1", 0, waiting=False, steps=first)
+    later = [_step("s1", "done")]
+    assert mouth.consider(later, waiting=False, now=0) == "edit"
+
+
+def test_whatsapp_sends_at_a_wait_and_at_the_end_and_never_edits() -> None:
+    mouth = PlanMouth(edits=False)
+    steps = [_step("s1", "running")]
+    assert mouth.consider(steps, waiting=False, now=0) == "skip"
+    assert mouth.consider(steps, waiting=True, now=1) == "send"
+    mouth.note("m1", 1, waiting=True, steps=steps)
+    assert mouth.consider(steps, waiting=True, now=2, finished=True) == "skip"
+    done = [_step("s1", "done")]
+    assert mouth.consider(done, waiting=False, now=3, finished=True) == "send"
+    assert mouth.consider(done, waiting=False, now=4) == "skip"
+
+
+def test_the_end_publishes_a_change_the_interval_held_back() -> None:
+    mouth = PlanMouth(edits=True, interval_s=12)
+    first = [_step("s1", "running")]
+    mouth.note("m1", 0, waiting=False, steps=first)
+    later = [_step("s1", "done")]
+    assert mouth.consider(later, waiting=False, now=2) == "skip"
+    assert mouth.consider(later, waiting=False, now=2, finished=True) == "edit"
+
+
+def test_a_wait_is_a_reason_to_edit_once_the_interval_has_passed() -> None:
+    mouth = PlanMouth(edits=True, interval_s=12)
+    steps = [_step("s1", "running")]
+    mouth.note("m1", 0, waiting=False, steps=steps)
+    assert mouth.consider(steps, waiting=True, now=3) == "skip"
+    assert mouth.consider(steps, waiting=True, now=12) == "edit"
+
+
+def test_lines_follow_the_language() -> None:
+    steps = [_step("s1", "running", "تحقق من التاريخ")]
+    en = format_lines(steps, lang="en")
+    ar = format_lines(steps, lang="ar", waiting=True)
+    assert "Running" in en and "بانتظار" not in en
+    assert "جارٍ" in ar and "بانتظارك" in ar
+
+
+def test_status_words_match_the_catalog() -> None:
+    from kazma_ui.i18n.catalog.chat import TRANSLATIONS
+
+    for status, words in STATUS_WORD.items():
+        entry = TRANSLATIONS[f"chat.plan_{status}"]
+        assert entry["en"] == words["en"]
+        assert entry["ar"] == words["ar"]
+    waiting = TRANSLATIONS["chat.plan_waiting"]
+    assert waiting["en"] == WAITING_WORD["en"]
+    assert waiting["ar"] == WAITING_WORD["ar"]
+
+
+def test_runtime_off_sends_no_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "kazma_core.agent.plan_card.task_runtime_enabled",
+        lambda: False,
+        raising=False,
+    )
+    # frame_for imports the function inside the call.
+    monkeypatch.setattr(
+        "kazma_core.agent.task_runtime_config.task_runtime_enabled",
+        lambda: False,
+    )
+    assert frame_for("any-thread") is None
+    assert cli_event("any-thread", "en") is None
+
+
+class _Box:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.edits: list[tuple[str, str]] = []
+
+    async def send(self, text: str) -> str:
+        self.sent.append(text)
+        return "m1"
+
+    async def edit(self, message_id: str, text: str) -> bool:
+        self.edits.append((message_id, text))
+        return True
+
+
+@pytest.mark.asyncio
+async def test_apply_plan_edits_the_same_message() -> None:
+    mouth = PlanMouth(edits=True, interval_s=12)
+    box = _Box()
+    first = [_step("s1", "running", "Check the date")]
+    assert await apply_plan(mouth, box, first, waiting=False, now=0, lang="en") == "send"
+    later = [_step("s1", "done", "Check the date")]
+    assert await apply_plan(mouth, box, later, waiting=False, now=12, lang="en") == "edit"
+    assert box.sent and "Running" in box.sent[0]
+    assert box.edits and box.edits[0][0] == "m1" and "Done" in box.edits[0][1]
+    assert await apply_plan(mouth, box, later, waiting=False, now=13, lang="en") == "skip"
+
+
+def test_a2a_status_carries_steps_only_when_a_plan_exists() -> None:
+    from kazma_ui.a2a_api import _Task
+
+    task = _Task(id="t1", context="c1", request="hello")
+    shown = task.view({"steps": [_step("s1", "running")], "waiting": True})
+    assert shown["status"]["steps"][0]["status"] == "running"
+    assert shown["status"]["waiting"] is True
+    # No plan (the runtime is off, or the task has none): the status is unchanged.
+    assert "steps" not in task.view()["status"]
+    assert "steps" not in task.view(None)["status"]

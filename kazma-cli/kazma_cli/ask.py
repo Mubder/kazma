@@ -113,6 +113,8 @@ def run(argv: list[str]) -> int:
             printed_tokens = True
         elif kind in ("tool_start", "tool_end"):
             _print_tool_line(ev)
+        elif kind == "plan" and ev.get("text"):
+            print(str(ev["text"]), flush=True)
         elif kind == "error" and ev.get("text"):
             print(str(ev["text"]), file=sys.stderr)
 
@@ -191,6 +193,8 @@ def _run_repl(opts: Any) -> int:
                 sys.stdout.flush()
             elif kind in ("tool_start", "tool_end"):
                 _print_tool_line(ev)
+            elif kind == "plan" and ev.get("text"):
+                print(str(ev["text"]), flush=True)
             elif kind == "error" and ev.get("text"):
                 print(str(ev["text"]), file=sys.stderr)
 

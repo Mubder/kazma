@@ -561,6 +561,9 @@ def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "memory":
         # One per turn: the memory the turn was shown.
         return ("memory",)
+    if kind == "plan":
+        # One plan card per turn. A later frame replaces it.
+        return ("plan",)
     if kind == "thinking":
         # One per running stretch of the turn (a turn that pauses for
         # approval thinks again after it): the model's thinking text
@@ -748,6 +751,11 @@ def merge_parts(
                         return
             if replace and part.get("type") == "memory":
                 # The latest record of the turn's memory wins.
+                for i, x in enumerate(out):
+                    if _part_key(x) == key:
+                        out[i] = dict(part)
+                        return
+            if replace and part.get("type") == "plan":
                 for i, x in enumerate(out):
                     if _part_key(x) == key:
                         out[i] = dict(part)
