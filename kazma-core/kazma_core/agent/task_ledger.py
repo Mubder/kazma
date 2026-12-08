@@ -526,6 +526,22 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
+    def latest_stop_gen(self, thread_id: str) -> int:
+        """Return the highest ``stop_gen`` recorded for *thread_id* (0 if none)."""
+        tid = str(thread_id or "").strip()
+        if not tid:
+            return 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(stop_gen), 0) FROM task_ledgers WHERE thread_id = ?",
+                    (tid,),
+                ).fetchone()
+                return int(row[0] or 0) if row else 0
+            finally:
+                conn.close()
+
     def scrub_matching(
         self,
         matcher: Any,

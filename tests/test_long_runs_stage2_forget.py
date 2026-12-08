@@ -188,3 +188,100 @@ async def test_forget_one_turn_and_chat_remembered_leave_secret_out_of_next_prom
         cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_forget_turn_scrubs_drained_steer_and_ledger_note_from_restored_checkpoint(tmp_path, monkeypatch):
+    """High 6 (review 2): a running task drains a steer containing a secret into the checkpoint;
+    forget_episode (real _forget_turn path) runs; the next turn restored from the SAME checkpoint
+    has the secret in NO message and NO LLM prompt."""
+    import sqlite3
+    import time
+
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from kazma_core.memory import forget as forget_mod
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    secret = "ZEPHYR_CHECKPOINT_SECRET_7731"
+    tid = "t-cp-forget-1"
+    controls = _NoopControls()
+    saver = MemorySaver()
+    llm = _PromptRecorderLLM()
+    graph = build_supervisor_graph(
+        llm=llm,  # type: ignore[arg-type]
+        system_prompt="You are a test assistant.",
+        tool_definitions=[],
+        tool_executor=None,
+        cost_breaker=controls,
+        authority=controls,
+        tracer=controls,
+        checkpointer=saver,
+        task_runtime_on=True,
+    )
+    cfg = {"configurable": {"thread_id": tid}, "recursion_limit": 25}
+
+    try:
+        # 1. Seed a running task with the secret in both goal and steer_inbox, then run Turn 1
+        # so the ledger block AND drained steer land in the checkpoint.
+        store = tl.get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id = "task-cp-1"
+        led.task_state = "running"
+        led.goal = f"Task goal with {secret}"
+        led.steps = [tl.LedgerStep(text="Do step 1", status="done", id="s1", kind="read")]
+        led.steer_inbox = [f"Steer with {secret}"]
+        store.save(led)
+
+        await graph.ainvoke(
+            {"messages": [{"role": "user", "content": "Run turn 1"}], "thread_id": tid, "max_iterations": 5},
+            config=cfg,
+        )
+        # Negative control: secret IS in Turn 1's prompt AND in the saved checkpoint messages!
+        assert any(secret in p for p in llm.prompts)
+        snap1 = await graph.aget_state(cfg)
+        cp_msgs1 = list((snap1.values or {}).get("messages") or [])
+        assert any(secret in str(m.get("content") or "") for m in cp_msgs1 if isinstance(m, dict))
+
+        # 2. Record Turn 1 as an episode in memory_state.db and call REAL forget_episode (_forget_turn).
+        conn = forget_mod._open()
+        conn.execute(
+            "INSERT INTO episodes (id, tenant_id, session_id, turn_number, user_text, assistant_text, "
+            "summary_text, tier, created_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("ep-1", "default", tid, 1, "Run turn 1", "Understood.", "", "active", time.time(), "{}"),
+        )
+        conn.commit()
+        conn.close()
+
+        res = forget_mod.forget_episode("ep-1", tenant_id="default")
+        assert res["ok"] is True
+        assert store.latest_stop_gen(tid) >= 1
+
+        # 3. Run Turn 2 restoring from the SAME checkpoint -> secret must be in NO prompt and NO checkpoint message!
+        llm.prompts.clear()
+        await graph.ainvoke(
+            {
+                "messages": cp_msgs1 + [{"role": "user", "content": "Follow-up after forget"}],
+                "thread_id": tid,
+                "max_iterations": 5,
+            },
+            config=cfg,
+        )
+        assert llm.prompts
+        assert all(secret not in p for p in llm.prompts), f"secret leaked into Turn 2 prompt: {llm.prompts}"
+        snap2 = await graph.aget_state(cfg)
+        cp_msgs2 = list((snap2.values or {}).get("messages") or [])
+        assert all(secret not in str(m.get("content") or "") for m in cp_msgs2 if isinstance(m, dict))
+    finally:
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

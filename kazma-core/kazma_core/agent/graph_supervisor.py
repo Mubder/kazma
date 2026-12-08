@@ -309,6 +309,26 @@ async def supervisor_node(
     def _ec(cause: str) -> dict[str, Any]:
         return {"exit_cause": cause} if _task_runtime_on else {}
 
+    # Spec section 8 (High 6): when a forget/abort/rewind scrubbed this thread's
+    # ledger (bumping stop_gen), strip any previously injected ledger blocks and
+    # drained steer notes from the checkpoint-restored messages before the LLM
+    # sees them, and record the new generation so the cleaned list persists.
+    _stop_gen_patch: dict[str, Any] = {}
+    if _task_runtime_on:
+        _sg_tid = str(state.get("thread_id") or "").strip()
+        if _sg_tid:
+            _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
+            if _cur_sg > int(state.get("ledger_stop_gen") or 0):
+                from kazma_core.agent.steer import is_steer_note
+                from kazma_core.turn_notes import note_kind as _note_kind
+
+                messages = [
+                    m
+                    for m in messages
+                    if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
+                ]
+                _stop_gen_patch = {"ledger_stop_gen": _cur_sg}
+
     # ── Iteration-efficiency nudges (audit 2026-08-15) ──────────────
     # Long tasks burn iterations on one-tool-per-turn patterns (71 of 117
     # calls were python_exec on a calendar reproduction task). Inject a
@@ -457,7 +477,7 @@ async def supervisor_node(
     # The breaker trips after 2 consecutive empty/failed tool results.
     # Without this reset, the breaker stays tripped permanently across
     # all subsequent turns (state persists in the checkpointer).
-    breaker_reset = {}
+    breaker_reset = dict(_stop_gen_patch)
     if iteration == 0:
         from kazma_core.safety.outside_text_fetch import outside_text_at_turn_start
 
@@ -468,6 +488,7 @@ async def supervisor_node(
         ):
             logger.info("[Supervisor] Resetting tool circuit breaker for new turn")
         breaker_reset = {
+            **_stop_gen_patch,
             "circuit_breaker_tripped": False,
             "consecutive_tool_failures": 0,
             "consecutive_refusals": 0,

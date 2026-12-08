@@ -213,6 +213,7 @@ class SupervisorState(TypedDict, total=False):
     """The limit a continued turn runs under (0: the configured budget)."""
 
     exit_cause: str
+    ledger_stop_gen: int
     """Why the graph is heading to TASK_CHECK / RESPOND (Spec section 4.1)."""
 
     no_plan_bounce: int
