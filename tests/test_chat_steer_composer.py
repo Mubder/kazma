@@ -195,14 +195,13 @@ def test_chained_hitl_card_appends_below_previous() -> None:
     # position: every gate is a row in one region above the answer, so a
     # decision changes a label rather than moving the reply across it.
     tail = plan.split("var plan = [];", 1)[1]
-    i_head = tail.index("has.header")
-    i_work = tail.index("has.workbench")
-    i_appr = tail.index("kind: 'approvals'")
-    i_text = tail.index("has.text")
-    assert i_head < i_work < i_appr < i_text, (
-        "the declared region order changed — the approval group must sit "
-        "above the answer, and the answer must stay a sibling of it"
-    )
+    # Header, then the flow. Approvals are spliced immediately above the
+    # answer. There is no folded workbench. Gate state does not decide
+    # position (docs/plans/UNIFIED_TURN_BLOCK.md §3).
+    assert "has.header" in tail
+    assert "kind: 'workbench'" not in tail
+    assert "flow.splice(answerAt, 0" in tail
+    assert "kind: 'approvals'" in tail
     assert "settled[i]" not in tail and "pending[i]" not in tail, (
         "gates are being placed by state again; that is what moved the "
         "answer every time a gate was decided"
@@ -1815,4 +1814,7 @@ def test_post_approve_attach_and_card_below_text() -> None:
     # A new pending gate is a row in the region above the answer, not a
     # slot below it. Declared, not computed — which is what this line was
     # really about; compareDocumentPosition is still banned above.
-    assert tail.index("kind: 'approvals'") < tail.index("has.text")
+    assert "flow.splice(answerAt, 0" in tail, (
+        "the approval group is no longer placed immediately above the answer"
+    )
+    assert "kind: 'approvals'" in tail

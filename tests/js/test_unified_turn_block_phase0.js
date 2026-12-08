@@ -134,13 +134,18 @@ const CHECKS = {
       const plan = planOf(doc);
       const iApprovals = plan.findIndex((e) => e.kind === "approvals");
       const iText = plan.findIndex((e) => e.kind === "text");
+      const iWords = plan.findIndex((e) => e.kind === "text" || e.kind === "narration");
       assert.ok(iApprovals >= 0, "no approvals region");
-      assert.ok(iText >= 0, "no answer region");
+      assert.ok(iWords >= 0, "no text in the flow");
       assert.ok(
-        iApprovals < iText,
-        "approvals must precede the answer in every phase (got " +
+        iApprovals < iWords,
+        "approvals must precede the turn's text (got " +
           kinds(plan).join(", ") + ")"
       );
+      if (doc.status === "done" || doc.status === "error") {
+        assert.ok(iText >= 0, "a finished turn has no answer region");
+        assert.ok(iApprovals < iText, "approvals must precede the answer");
+      }
     }
   },
 

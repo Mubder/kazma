@@ -8217,8 +8217,8 @@ html.kazma-soft-nav #main-content {
   white-space: nowrap;
   color: var(--text-muted);
 }
-.turn-tool-state { flex: none; width: 16px; text-align: center; color: var(--success, #4ade80); }
-.turn-tool.is-failed .turn-tool-state { color: var(--danger, #f87171); }
+.turn-tool-state { flex: none; width: 16px; text-align: center; color: var(--success); }
+.turn-tool.is-failed .turn-tool-state { color: var(--danger); }
 .turn-tool-spin {
   display: inline-block;
   width: 12px;

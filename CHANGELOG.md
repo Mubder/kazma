@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Chat turn: the checks follow the flow (2026-12-09)
+
+- A paused turn's narration stays a text stretch, so a refresh does not file it as the answer. A finished thinking block closes. A plan fence inside an answer does not paint a second header.
+
 ## Chat turn: the work shows where it happens (2026-12-09)
 
 - The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.

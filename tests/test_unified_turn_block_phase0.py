@@ -352,7 +352,8 @@ def test_the_turn_header_is_inside_the_turn() -> None:
     ).read_text(encoding="utf-8")
     plan = view.split("function slotPlan(", 1)[1].split("function create(", 1)[0]
     assert "kind: 'header'" in plan, "the renderer plans no header slot"
-    assert plan.index("kind: 'header'") < plan.index("kind: 'workbench'"), (
+    assert "kind: 'workbench'" not in plan, "the folded activity panel is back"
+    assert plan.index("kind: 'header'") < plan.index("The flow"), (
         "the header is not the first slot"
     )
     assert "'header'" in view.split("function adopt(", 1)[1][:1200], (

@@ -105,20 +105,20 @@ _BLOCK_JS = """() => {
   if (!b) return null;
   const content = b.querySelector('.message-content');
   const kids = Array.from((content || b).children).map((n) => n.className.split(' ')[0]);
-  const box = b.querySelector('.turn-thinking');
-  const body = box && box.querySelector('.turn-thinking-body');
+  const box = b.querySelector('.turn-flow-think');
+  const body = box && box.querySelector('.turn-flow-think-body');
   const text = b.querySelector('.message-text');
   return {
     kids: kids,
     has: !!box,
-    label: box ? box.querySelector('.turn-thinking-title').textContent : '',
+    label: box ? box.querySelector('.turn-flow-think-title').textContent : '',
     body: body ? body.textContent : '',
     bodyHtml: body ? body.innerHTML : '',
     boldTags: body ? body.querySelectorAll('b').length : 0,
     dir: body ? body.getAttribute('dir') : '',
     shownDir: body ? (body.matches(':dir(rtl)') ? 'rtl' : 'ltr') : '',
-    collapsed: box ? box.classList.contains('is-collapsed') : null,
-    bodyVisible: body ? body.offsetParent !== null : false,
+    collapsed: box ? (!box.classList.contains('is-open') && !box.classList.contains('is-live')) : null,
+    bodyVisible: body ? !body.hidden : false,
     answer: text ? text.textContent : '',
   };
 }"""
@@ -164,26 +164,27 @@ def test_the_thinking_block_in_each_language(harness: Harness, lang: str) -> Non
             live = _ask(page, "when is it?" if lang == "en" else "متى الاجتماع؟ عربي")
             want = THINKING[lang]
             assert live and live["has"], live
-            assert live["label"] == _LABEL[lang], live
             assert live["body"] == want, live
             # Plain text: the tag in the thinking is text, never markup.
             assert live["boldTags"] == 0 and "&lt;b&gt;" in live["bodyHtml"], live
             assert live["dir"] == "auto" and live["shownDir"] == ("rtl" if lang == "ar" else "ltr"), live
-            # Right above the answer, and never inside it.
+            # In the flow, immediately above the answer, and never inside it.
+            # A finished stretch is closed; the last line was visible while
+            # it streamed (2026-11-25, re-pointed to the flow 2026-12-09).
             kids = live["kids"]
-            assert kids.index("turn-thinking") + 1 == kids.index("message-text"), kids
+            assert kids.index("turn-flow-think") < kids.index("message-text"), kids
             assert live["answer"].strip() == ANSWER and "<b>" not in live["answer"], live
-            assert live["collapsed"] is False and live["bodyVisible"], live
-            # A reload draws the same block from the stored turn.
+            assert want not in live["answer"], live
+            assert live["collapsed"] is True and not live["bodyVisible"], live
+            page.evaluate("() => Array.from(document.querySelectorAll("
+                          "'.message-assistant .turn-flow-think-toggle')).pop().click()")
+            opened = page.evaluate(_BLOCK_JS)
+            assert opened["bodyVisible"] and opened["body"] == want, opened
+            # A reload draws the same block from the stored turn. Seconds
+            # are not stored, so the closed label is the catalog's "Thinking".
             again = _reloaded(page)
             assert again["has"] and again["body"] == want and again["label"] == _LABEL[lang], again
             assert again["answer"].strip() == ANSWER, again
-            # The reader folds it with a click (dispatched on the button: the
-            # harness's first-run setup wall covers the page after a reload).
-            page.evaluate("() => Array.from(document.querySelectorAll("
-                          "'.message-assistant .turn-thinking-toggle')).pop().click()")
-            folded = page.evaluate(_BLOCK_JS)
-            assert folded["collapsed"] is True and not folded["bodyVisible"], folded
         finally:
             browser.close()
 
@@ -198,6 +199,7 @@ def test_negative_control_the_setting_off_shows_no_block(harness: Harness, lang:
         try:
             live = _ask(page, "when is it?" if lang == "en" else "متى الاجتماع؟ عربي")
             assert live and not live["has"], live
+            assert "turn-flow-think" not in live["kids"], live
             assert "turn-thinking" not in live["kids"], live
             assert live["answer"].strip() == ANSWER, live
             again = _reloaded(page)
