@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a ledger error does not fail the turn (2026-12-08)
+
+- The supervisor's opening read of a chat's stop generation is caught. A database error is logged and the turn goes on. Before, that read sat outside the ledger's try, so a database error failed the turn even with the long-task switch off.
+
 ## Long tasks: the Runs page hides chat tasks when the switch is off (2026-12-08)
 
 - Chat tasks appear on the Runs page only while `agent.task_runtime.enabled` is on. A bound space sees only its own rows. Before, the page listed them with the switch off.

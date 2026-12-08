@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
+
+_SUPERVISOR = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-core"
+    / "kazma_core"
+    / "agent"
+    / "graph_supervisor.py"
+)
 
 
 def _enable_runtime(tmp_path, monkeypatch, enabled: bool = True):
@@ -746,3 +757,128 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    found: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            found[child] = node
+    return found
+
+
+def _swallows_store_errors(node: ast.Try) -> bool:
+    """True when a handler catches the errors a ledger read raises."""
+    for handler in node.handlers:
+        kind = handler.type
+        names: list[str] = []
+        if kind is None:
+            return True
+        if isinstance(kind, ast.Name):
+            names = [kind.id]
+        elif isinstance(kind, ast.Tuple):
+            names = [elt.id for elt in kind.elts if isinstance(elt, ast.Name)]
+        if {"Exception", "BaseException", "OSError"} & set(names):
+            return True
+    return False
+
+
+def _is_stop_gen_read(node: ast.AST) -> bool:
+    """A call, or the method object handed to ``asyncio.to_thread``."""
+    if isinstance(node, ast.Attribute) and node.attr == "latest_stop_gen":
+        return True
+    if isinstance(node, ast.Name) and node.id == "latest_stop_gen":
+        return True
+    return False
+
+
+def stop_gen_reads_outside_a_try(tree: ast.AST) -> list[int]:
+    """Lines where ``latest_stop_gen`` is read and no handler swallows a store error.
+
+    The opening read passes the method to ``asyncio.to_thread``; it is not a
+    call of its own. A planted bare read is the control.
+    """
+    parents = _parents(tree)
+    exposed: set[int] = set()
+    for node in ast.walk(tree):
+        if not _is_stop_gen_read(node):
+            continue
+        cur: ast.AST | None = parents.get(node)
+        covered = False
+        while cur is not None:
+            if isinstance(cur, ast.Try) and _swallows_store_errors(cur):
+                covered = True
+                break
+            cur = parents.get(cur)
+        if not covered:
+            exposed.add(node.lineno)
+    return sorted(exposed)
+
+
+_PLANTED_STOP_GEN = (
+    "async def supervisor_node():\n"
+    "    await asyncio.to_thread(store.latest_stop_gen, tid)\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_gen_read_error_does_not_fail_the_turn(tmp_path, monkeypatch, caplog):
+    """A ledger database error on the opening stop-generation read does not
+    fail the turn, with the switch off or on. The read is logged and the
+    turn goes on."""
+    import sqlite3
+
+    from kazma_core.agent.graph_supervisor import supervisor_node
+    from kazma_core.agent.state import NodeName
+
+    class _TrippedBreaker:
+        def should_halt(self) -> bool:
+            return True
+
+    class _DummyAuthority:
+        def check_context(self, *a, **kw):
+            return {"action": "ok"}
+
+    class _DummyTracer:
+        def record_event(self, *a, **kw):
+            return None
+
+    def _boom(self, thread_id: str) -> int:
+        raise sqlite3.OperationalError("planted ledger down")
+
+    for enabled in (False, True):
+        cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=enabled)
+        monkeypatch.setattr(tl.TaskLedgerStore, "latest_stop_gen", _boom)
+        try:
+            caplog.clear()
+            with caplog.at_level("WARNING"):
+                out = await supervisor_node(
+                    {
+                        "thread_id": "t-ledger-down",
+                        "messages": [{"role": "user", "content": "Go"}],
+                        "iteration": 0,
+                    },
+                    llm=None,  # type: ignore[arg-type]
+                    system_prompt="sys",
+                    tool_definitions=[],
+                    tool_executor=None,
+                    cost_breaker=_TrippedBreaker(),
+                    authority=_DummyAuthority(),
+                    tracer=_DummyTracer(),
+                )
+            assert out["next_node"] == NodeName.RESPOND
+            assert any(
+                rec.levelname == "WARNING" and "stop generation could not be read" in rec.message
+                for rec in caplog.records
+            )
+        finally:
+            tl.reset_ledger_store()
+            cs_mod.reset_config_store()
+
+
+def test_every_stop_gen_read_sits_inside_a_try():
+    """Both supervisor reads of the stop generation are inside a try. A planted
+    bare read is the control."""
+    assert stop_gen_reads_outside_a_try(ast.parse(_PLANTED_STOP_GEN)) == [2]
+    tree = ast.parse(_SUPERVISOR.read_text(encoding="utf-8"), filename=str(_SUPERVISOR))
+    assert stop_gen_reads_outside_a_try(tree) == []

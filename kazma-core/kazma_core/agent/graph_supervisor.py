@@ -317,7 +317,16 @@ async def supervisor_node(
     _stop_gen_patch: dict[str, Any] = {}
     _sg_tid = str(state.get("thread_id") or "").strip()
     if _sg_tid:
-        _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
+        try:
+            _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
+        except Exception:
+            # Main does not read this with the switch off, so a database error
+            # there is not fatal. The turn goes on without a scrub.
+            logger.warning(
+                "[Supervisor] stop generation could not be read; the turn goes on",
+                exc_info=True,
+            )
+            _cur_sg = 0
         if _cur_sg > int(state.get("ledger_stop_gen") or 0):
             from kazma_core.agent.steer import is_steer_note
             from kazma_core.turn_notes import note_kind as _note_kind
