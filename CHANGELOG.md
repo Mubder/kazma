@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Long tasks, stage 3a: Stage 2 merge review fixes (2026-12-08)
+
+- **Checkpoint strip runs with switch off**: `graph_supervisor.py` strips forgotten `[KAZMA:TASK-LEDGER]` notes and `[KAZMA STEER]` messages whenever `latest_stop_gen` advances past `ledger_stop_gen`, even if `agent.task_runtime.enabled` was turned off after the forget.
+- **Same-turn keep-out scrub**: when `chat_remembered` is `False`, `graph_supervisor.py` drops restored ledger and steer notes from `messages` before the same turn's model call and persists `ledger_stop_gen`.
+- **Switch-off initial state parity**: `initial_supervisor_state` omits `exit_cause`, `no_plan_bounce`, and `task_check_nudge` when `agent.task_runtime.enabled` is off.
+- **Mid-node switch refresh**: `graph_builder.py` refreshes `cached_task_runtime_enabled` at the end of `_supervisor` and `_tool_worker` so turning the switch off mid-node skips `TASK_CHECK`.
+- **Real forget calls in parity test**: `tests/test_long_runs_stage2_switch_off_parity.py` now calls `forget_episode` and `forget_mentions` directly (keeping the `runtime_only=False` negative control).
+
 ## Prepush once per branch, a light check per commit (2026-12-08)
 
 - **`prepush.py --commit`** is the check of a commit in the middle of a branch: the near tests here (5 measured minutes of them), ruff and the readme part, a few minutes. The whole prepush runs once, on the branch's last commit. A branch of six commits no longer waits for six whole runs.

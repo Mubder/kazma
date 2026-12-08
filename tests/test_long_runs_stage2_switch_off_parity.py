@@ -179,13 +179,31 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         forget_mod.forget_chat(thread_id, tenant_id="default")
         after_forget_chat = store.active_for(thread_id)
 
-        # forget_mentions matcher leaves legacy continuation ledger untouched when switch is off.
-        tl.scrub_ledger_for_forget(
-            text_matcher="PPPP",
-            tenant_id="default",
-            reason="forgotten",
-            runtime_only=not cs_mod.get_config_store().get("agent.task_runtime.enabled", False),
-        )
+        # Real forget_episode (forget a turn) and forget_mentions leave legacy
+        # continuation ledger untouched when switch is off (Stage 3a, item 4).
+        _mem_conn = forget_mod._open()
+        try:
+            _mem_conn.execute(
+                "INSERT OR REPLACE INTO episodes "
+                "(id, tenant_id, session_id, turn_number, user_text, assistant_text, summary_text, tier, created_at, metadata_json) "
+                "VALUES (?, 'default', ?, 1, 'PPPP turn one', 'ok', '', 'active', 1000.0, '{}')",
+                (f"ep-turn-{thread_id}", thread_id),
+            )
+            _mem_conn.execute(
+                "INSERT OR REPLACE INTO episodes "
+                "(id, tenant_id, session_id, turn_number, user_text, assistant_text, summary_text, tier, created_at, metadata_json) "
+                "VALUES (?, 'default', ?, 2, 'PPPP mention two', 'ok', '', 'active', 1001.0, '{}')",
+                (f"ep-ment-{thread_id}", f"{thread_id}-other"),
+            )
+            _mem_conn.commit()
+        finally:
+            _mem_conn.close()
+
+        forget_mod.forget_episode(f"ep-turn-{thread_id}", tenant_id="default")
+        after_forget_turn = store.active_for(thread_id)
+
+        res_mentions = forget_mod.forget_mentions("PPPP", tenant_id="default")
+        assert res_mentions.get("ok") is True
         after_forget_mentions = store.active_for(thread_id)
 
         # Actual recursion_limit passed through drive_turn matches derive_recursion_limit(15) == 100.
@@ -214,6 +232,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
             "fence_steps": fence_steps,
             "legacy_survives_abort": after_abort is not None and len(after_abort.goal) == 240,
             "legacy_survives_forget_chat": after_forget_chat is not None and len(after_forget_chat.goal) == 240,
+            "legacy_survives_forget_turn": after_forget_turn is not None and len(after_forget_turn.goal) == 240,
             "legacy_survives_forget_mentions": after_forget_mentions is not None and len(after_forget_mentions.goal) == 240,
             "actual_recursion_limit": seen_cfg.get("recursion_limit"),
         }
@@ -229,6 +248,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         assert snap["fence_steps"] == [("Step Alpha", "pending"), ("Step Beta", "pending")]
         assert snap["legacy_survives_abort"] is True
         assert snap["legacy_survives_forget_chat"] is True
+        assert snap["legacy_survives_forget_turn"] is True
         assert snap["legacy_survives_forget_mentions"] is True
         assert snap["actual_recursion_limit"] == 100
 

@@ -165,7 +165,14 @@ def build_supervisor_graph(
         # long turn, and stamping nothing when the write failed (TT-11).
         from kazma_core.time_travel import capture_after_supervisor
 
-        return await capture_after_supervisor(snapshot_recorder, state, result)
+        out = await capture_after_supervisor(snapshot_recorder, state, result)
+        if _use_task_check:
+            import asyncio as _asyncio
+
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _refresh_rt
+
+            await _asyncio.to_thread(_refresh_rt)
+        return out
 
     async def _tool_worker(state: SupervisorState) -> dict[str, Any]:
         try:
@@ -186,20 +193,28 @@ def build_supervisor_graph(
             )
             _hitl_cfg = dict(hitl_config)
             _hitl_cfg["auto_deny"] = True
-            return await tool_worker_node(
+            out = await tool_worker_node(
                 state,
                 tool_executor=tool_executor,
                 tracer=tracer,
                 hitl_config=_hitl_cfg,
                 allow_interrupt=False,
             )
-        return await tool_worker_node(
-            state,
-            tool_executor=tool_executor,
-            tracer=tracer,
-            hitl_config=hitl_config,
-            allow_interrupt=allow_interrupt,
-        )
+        else:
+            out = await tool_worker_node(
+                state,
+                tool_executor=tool_executor,
+                tracer=tracer,
+                hitl_config=hitl_config,
+                allow_interrupt=allow_interrupt,
+            )
+        if _use_task_check:
+            import asyncio as _asyncio
+
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _refresh_rt
+
+            await _asyncio.to_thread(_refresh_rt)
+        return out
 
     async def _task_check(state: SupervisorState) -> dict[str, Any]:
         from kazma_core.agent.task_check import task_check_node
