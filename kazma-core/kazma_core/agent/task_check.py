@@ -541,6 +541,11 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    for _note in refusal_notes:
+        # What the model is told, in the log too: a task that stops with
+        # nothing done says why (live burn-in, 2026-12-09).
+        logger.info("[task_check] thread=%s task=%s claim refused: %s",
+                    thread_id[:12], str(ledger.task_id)[:8], _note[:300])
 
     # Active time accounting: accumulate only while running; freeze while waiting.
     _accrue_active_time(ledger)

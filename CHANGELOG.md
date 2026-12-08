@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a refused step claim is logged (2026-12-09)
+
+- Each claim the task check refuses is logged (the step, the reason), as the model is told. A task that stopped with nothing done said why only to the model (live burn-in).
+
 ## Long tasks: a step may be closed by naming its tool (2026-12-09)
 
 - A step's evidence may name the tool instead of the provider's call id: it resolves to the earliest successful call of that tool this turn that no other step used. deepseek-flash closed its steps with `call_id="web_search"`, every claim was "not found", and the task stopped with nothing done (live burn-in). Each call still closes one step.
