@@ -553,6 +553,62 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
+    def set_child_run_state(self, thread_id: str, kind: str, child_id: str, state: str, *, stop_gen: int) -> bool:
+        """Set one child run's state, reading the row inside the write.
+
+        Only ``child_runs`` is written, and nothing when the row's ``stop_gen``
+        is no longer *stop_gen* (a forget or a Stop since the caller read it):
+        a whole-row save of a stale copy wrote forgotten text back (the 3a-3f
+        review). True when the state was written."""
+        tid = str(thread_id or "").strip()
+        k, cid = str(kind or "").strip().lower(), str(child_id or "").strip()
+        if not tid or not k or not cid or thread_refusal(tid):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    row = conn.execute(
+                        "SELECT child_runs, stop_gen FROM task_ledgers WHERE thread_id = ? AND status = 'active'",
+                        (tid,),
+                    ).fetchone()
+                    if row is None or int(row[1] or 0) != int(stop_gen):
+                        return False
+                    loaded = json.loads(row[0] or "[]")
+                    runs = [x for x in loaded if isinstance(x, dict)] if isinstance(loaded, list) else []
+                    entry = next((x for x in runs if x.get("kind") == k and x.get("id") == cid), None)
+                    if entry is None:
+                        return False
+                    entry["state"] = str(state or "").strip().lower()
+                    conn.execute(
+                        "UPDATE task_ledgers SET child_runs = ?, updated_at = ? "
+                        "WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
+                        (json.dumps(runs, ensure_ascii=False), time.time(), tid, int(stop_gen)),
+                    )
+                return True
+            finally:
+                conn.close()
+
+    def set_stopped(self, thread_id: str, reason: str, *, stop_gen: int) -> bool:
+        """Mark the active row stopped with *reason*, writing only the stop
+        fields, and nothing when ``stop_gen`` moved since *stop_gen* (a stale
+        whole-row save brought forgotten text back: the 3a-3f review)."""
+        tid = str(thread_id or "").strip()
+        if not tid or thread_refusal(tid):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE task_ledgers SET task_state = 'stopped', stop_reason = ?, waiting_on = '{}', "
+                        "updated_at = ? WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
+                        (str(reason or "stopped"), time.time(), tid, int(stop_gen)),
+                    )
+                return cur.rowcount == 1
+            finally:
+                conn.close()
+
     def latest_stop_gen(self, thread_id: str) -> int:
         """Return the highest ``stop_gen`` recorded for *thread_id* (0 if none)."""
         tid = str(thread_id or "").strip()

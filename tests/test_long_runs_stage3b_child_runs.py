@@ -216,3 +216,37 @@ def test_wait_for_child_run_registers_and_no_interrupt():
         if isinstance(n, ast.Call)
     ]
     assert "interrupt" not in calls
+
+
+@pytest.mark.asyncio
+async def test_an_end_note_after_a_forget_writes_nothing_back(tmp_path, monkeypatch):
+    """The 3a-3f review (2026-12-08): the end note saved the whole stale row it
+    had read, so a forget between the read and the save put the forgotten goal
+    back (and the note quoted it). Now only ``child_runs`` is written, and
+    nothing when ``stop_gen`` moved; the control is the same note with no
+    forget in between, which records the state."""
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        for tid in ("t-note-forgot", "t-note-kept"):
+            led = store.get_or_create(tid)
+            led.task_id, led.task_state, led.goal = f"task-{tid}", "running", "SECRET-GOAL-ZEPHYR"
+            led.upsert_child_run("research", f"rs-{tid}", "running", stop_gen=0)
+            store.save(led)
+        stale = store.active_for("t-note-forgot")
+        store.scrub_thread("t-note-forgot", reason="forgotten")
+        real_find = store.find_by_child_run
+        monkeypatch.setattr(store, "find_by_child_run",
+                            lambda kind, cid: [stale] if cid == "rs-t-note-forgot" else real_find(kind, cid))
+        await crt.deliver_child_run_end_note("research", "rs-t-note-forgot", "done")
+        cur = store.active_for("t-note-forgot")  # the forget closed the row
+        assert cur is None or "ZEPHYR" not in (cur.goal or "")
+
+        await crt.deliver_child_run_end_note("research", "rs-t-note-kept", "done")
+        kept = store.active_for("t-note-kept")
+        assert [c.get("state") for c in kept.child_runs] == ["done"]
+    finally:
+        tl.reset_ledger_store()

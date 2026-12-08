@@ -413,14 +413,7 @@ async def _resume_runtime_tasks(
         if max_active_s > 0 and spent_active_s >= max_active_s:
             if handled is not None:
                 handled.add(tid)
-            def _stop_budget(l=led) -> None:
-                l.task_state = "stopped"
-                l.stop_reason = "budget"
-                l.waiting_on = {}
-                l.touch()
-                store.save(l)
-
-            await asyncio.to_thread(_stop_budget)
+            await asyncio.to_thread(store.set_stopped, tid, "budget", stop_gen=int(led.stop_gen or 0))
             continue
 
         cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
@@ -474,14 +467,7 @@ async def _resume_runtime_tasks(
         _, refusal = await _whose_turn_goes_on(tid)
         if refusal:
             if "no longer in its space" in refusal:
-                def _stop_left(l=led) -> None:
-                    l.task_state = "stopped"
-                    l.stop_reason = "asker_left"
-                    l.waiting_on = {}
-                    l.touch()
-                    store.save(l)
-
-                await asyncio.to_thread(_stop_left)
+                await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
             continue
 
         active_children = [

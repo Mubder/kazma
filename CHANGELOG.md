@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: an end note or a restart stop never writes forgotten text back (2026-12-08)
+
+- The end-of-job note and the restart's budget and asker-left stops write only their own fields, read inside the write, and nothing when a forget or a Stop moved the task since. Before, they saved a whole stale copy, which could put a forgotten goal back; the note is also skipped then, so it never quotes forgotten text.
+
 ## Long tasks: a quick restart still parks an unknown send (2026-12-08)
 
 - At start, running long tasks are resumed before the older cut-turn pass, and that pass leaves their threads alone. Before, a restart within 30 minutes let the older pass offer Continue first, and a send of unknown outcome was never parked.

@@ -390,12 +390,13 @@ async def deliver_child_run_end_note(
         if entry_sg is not None and int(led.stop_gen or 0) > entry_sg:
             continue
 
-        # Update child_runs state durably.
-        def _update_state(l: TaskLedger = led) -> None:
-            l.upsert_child_run(norm_kind, cid, state)
-            store.save(l)
-
-        await asyncio.to_thread(_update_state)
+        # Update child_runs state durably: only that column, read inside the
+        # write, and no note at all when a forget or Stop moved stop_gen since
+        # this copy was read (the copy's goal may be forgotten text).
+        if not await asyncio.to_thread(
+            store.set_child_run_state, led.thread_id, norm_kind, cid, state, stop_gen=int(led.stop_gen or 0)
+        ):
+            continue
 
         origin = led.origin if isinstance(led.origin, dict) else {}
         platform = str(origin.get("platform") or "").strip().lower()
