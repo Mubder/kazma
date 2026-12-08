@@ -69,7 +69,12 @@ class _ChatTaskAdapter:
 
     async def list_runs(self, now: float, *, window_s: float) -> list[Run]:
         from kazma_core.agent.task_ledger import get_ledger_store
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
         from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+        # Main has no chat_task kind. With the switch off the page stays empty.
+        if not await asyncio.to_thread(task_runtime_enabled):
+            return []
 
         tenant_filter: str | None = None
         if spaces_enforced():

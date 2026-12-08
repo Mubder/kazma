@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the Runs page hides chat tasks when the switch is off (2026-12-08)
+
+- Chat tasks appear on the Runs page only while `agent.task_runtime.enabled` is on. A bound space sees only its own rows. Before, the page listed them with the switch off.
+
 ## Long tasks: a restart does not start the approval wait again (2026-12-08)
 
 - The hours a parked task waits for approval are counted from the time stored on the task when it was parked, or from the approval's own time when that stamp is missing. Before, the wait was an in-memory clock cleared at every start, so a restart gave the card another full day.
