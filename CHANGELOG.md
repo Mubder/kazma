@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the supervisor applies the parked answers (2026-12-08)
+
+- The supervisor node itself is tested: "mark done" finishes the step of a task waiting on an unknown outcome and clears the wait, and "no" clears a read-only wait. Before, only the helper functions were tested.
+
 ## Long tasks: a ledger error does not fail the turn (2026-12-08)
 
 - The supervisor's opening read of a chat's stop generation is caught. A database error is logged and the turn goes on. Before, that read sat outside the ledger's try, so a database error failed the turn even with the long-task switch off.

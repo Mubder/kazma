@@ -380,3 +380,192 @@ def test_an_approval_answer_never_resumes_an_unknown_outcome_park(tmp_path, monk
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+_SUPERVISOR = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-core"
+    / "kazma_core"
+    / "agent"
+    / "graph_supervisor.py"
+)
+_DRAIN_ANSWERS = frozenset({"_apply_effect_uncertain_answer", "apply_read_only_answer"})
+
+
+def drain_answers_missing(tree: ast.AST) -> list[str]:
+    """Answer helpers ``_load_and_drain_task`` does not call.
+
+    A planted drain that applies only the unknown-outcome answer is the control.
+    """
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name != "_load_and_drain_task":
+            continue
+        called: set[str] = set()
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call):
+                continue
+            func = child.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name in _DRAIN_ANSWERS:
+                called.add(name)
+        return sorted(_DRAIN_ANSWERS - called)
+    return sorted(_DRAIN_ANSWERS)
+
+
+_PLANTED_DRAIN = (
+    "def _load_and_drain_task():\n"
+    "    _apply_effect_uncertain_answer(led, text)\n"
+)
+
+
+class _Reply:
+    def __init__(self, content: str) -> None:
+        self.content = content
+        self.tool_calls: list[Any] = []
+        self.model = "fake"
+        self.usage = {"total_tokens": 4, "prompt_tokens": 2, "completion_tokens": 2}
+        self.cost_usd = 0.0
+        self.cost_known = True
+
+
+class _QuietLLM:
+    async def chat(self, *args: Any, **kwargs: Any) -> _Reply:
+        return _Reply("Noted.")
+
+
+class _QuietAuthority:
+    def __init__(self) -> None:
+        self.compactor = self
+
+    async def retrieve_memories(self, query: str, limit: int = 5) -> list[Any]:
+        return []
+
+    async def check_and_enforce(self, state: dict[str, Any]) -> dict[str, Any]:
+        return state
+
+    def check_context(self, *args: Any, **kwargs: Any) -> dict[str, str]:
+        return {"action": "ok"}
+
+
+class _OpenBreaker:
+    def should_halt(self) -> bool:
+        return False
+
+    def record_cost(self, cost: float) -> None:
+        return None
+
+    def record_user_interaction(self) -> None:
+        return None
+
+
+class _QuietTracer:
+    def record_event(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    def trace_llm_call(self, **kwargs: Any) -> None:
+        return None
+
+
+async def _drive_supervisor(thread_id: str, text: str) -> None:
+    from kazma_core.agent.graph_supervisor import supervisor_node
+
+    await supervisor_node(
+        {
+            "thread_id": thread_id,
+            "messages": [{"role": "user", "content": text}],
+            "iteration": 0,
+            "max_iterations": 5,
+        },
+        llm=_QuietLLM(),  # type: ignore[arg-type]
+        system_prompt="sys",
+        tool_definitions=[],
+        tool_executor=None,
+        cost_breaker=_OpenBreaker(),
+        authority=_QuietAuthority(),
+        tracer=_QuietTracer(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_supervisor_mark_done_finishes_the_step_and_clears_the_wait(tmp_path, monkeypatch):
+    """The supervisor node, not only the helper, applies "mark done" to a task
+    waiting on an unknown outcome."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_parking as tp
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        led = store.get_or_create("t-sup-done")
+        led.task_id = "task-sup-done"
+        led.task_state = "running"
+        led.goal = "Send the summary"
+        led.steps = [
+            tl.LedgerStep(text="Send email", status="running", id="s1", kind="external"),
+            tl.LedgerStep(text="Report back", status="pending", id="s2", kind="synthesis"),
+        ]
+        store.save(led)
+        parked, _q = tp._park_task_effect_uncertain(
+            "t-sup-done", "eff-1", tool_name="email_send", step_id="s1",
+        )
+        assert parked is not None and parked.waiting_on.get("kind") == "effect_uncertain"
+
+        await _drive_supervisor("t-sup-done", "mark done")
+
+        after = store.active_for("t-sup-done")
+        assert after is not None
+        assert after.steps[0].status == "done"
+        assert after.waiting_on == {}
+        assert after.task_state == "running"
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_supervisor_no_clears_the_read_only_wait(tmp_path, monkeypatch):
+    """The supervisor node applies the read-only answer "no" and the wait is gone."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        led = store.get_or_create("t-sup-no")
+        led.task_id = "task-sup-no"
+        led.task_state = "waiting"
+        led.goal = "Edit the report"
+        led.waiting_on = {"kind": "answer", "ref": "read_only"}
+        led.constraints = {"read_only": True}
+        led.steps = [tl.LedgerStep(text="Write the report", status="pending", id="s1", kind="write")]
+        store.save(led)
+
+        await _drive_supervisor("t-sup-no", "no")
+
+        after = store.active_for("t-sup-no")
+        assert after is not None
+        assert after.waiting_on == {}
+        assert after.constraints.get("read_only") is False
+        assert after.task_state == "running"
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+def test_the_supervisor_drain_applies_both_answers():
+    """Both answers are applied in the supervisor drain. A drain that applies
+    only one is the control."""
+    assert drain_answers_missing(ast.parse(_PLANTED_DRAIN)) == ["apply_read_only_answer"]
+    tree = ast.parse(_SUPERVISOR.read_text(encoding="utf-8"), filename=str(_SUPERVISOR))
+    assert drain_answers_missing(tree) == []
