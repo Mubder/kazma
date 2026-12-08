@@ -136,6 +136,16 @@ async def test_gateway_plain_message_and_slash_steer_write_durable_inbox(tmp_pat
         )
         await asyncio.wait_for(handler(steer_msg), timeout=3.0)
         assert "Focus on EMEA region" in store.active_for(tid).steer_inbox
+
+        # Short greeting while a task runs also steers instead of Majlis fast-path.
+        greet_msg = IncomingMessage(
+            platform="telegram",
+            sender_id="telegram:user-1",
+            text="hello",
+            context_metadata={"chat_id": "chat-77"},
+        )
+        await asyncio.wait_for(handler(greet_msg), timeout=3.0)
+        assert "hello" in store.active_for(tid).steer_inbox
     finally:
         cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         tl.reset_ledger_store()

@@ -245,21 +245,42 @@ async def test_stage2_acceptance_7_of_7_across_real_mouths_en_and_ar(tmp_path, m
 
     try:
         if mouth == "web_sse":
+            import asyncio
+            import uuid
+
             from fastapi import FastAPI
             from fastapi.testclient import TestClient
 
+            from kazma_ui.active_turns import get_active_turn, reset_active_turns
+            from kazma_ui.delivery import reset_turn_broker
+            from kazma_ui.session_manager import reset_session_manager
             from kazma_ui.sse_chat import create_sse_chat_router
 
-            graph = _build_real_graph(llm, runtime_on=True, checkpointer=MemorySaver())
-            app = FastAPI()
-            app.include_router(create_sse_chat_router(graph=graph, system_prompt="You are Kazma."))
-            sess_id = f"m13-web-{lang}"
-            with TestClient(app) as client:
-                resp = client.post("/api/chat/stream", json={"message": prompt, "session_id": sess_id})
-                assert resp.status_code == 200
-            tid = f"web-{sess_id}"
-            if not tl.get_ledger_store().history(tid, limit=1):
-                tid = sess_id
+            reset_active_turns()
+            reset_turn_broker()
+            reset_session_manager()
+            try:
+                graph = _build_real_graph(llm, runtime_on=True, checkpointer=MemorySaver())
+                app = FastAPI()
+                app.include_router(create_sse_chat_router(graph=graph, system_prompt="You are Kazma."))
+                sess_id = f"m13-web-{lang}-{uuid.uuid4().hex[:8]}"
+                with TestClient(app) as client:
+                    resp = client.post("/api/chat/stream", json={"message": prompt, "session_id": sess_id})
+                    assert resp.status_code == 200
+                    body = resp.text
+                    assert '"status": "resync"' not in body and '"status":"resync"' not in body, f"resync returned: {body[:300]}"
+                    assert "not running" not in body.lower(), f"not-running returned: {body[:300]}"
+                    assert ("event: done" in body or "event: turn_complete" in body), f"no terminal frame: {body[-300:]}"
+                tid = f"web-{sess_id}"
+                if not tl.get_ledger_store().history(tid, limit=1):
+                    tid = sess_id
+                drv = get_active_turn(tid)
+                if drv is not None and not drv.done():
+                    await asyncio.wait_for(drv, timeout=15.0)
+            finally:
+                reset_active_turns()
+                reset_turn_broker()
+                reset_session_manager()
         elif mouth.startswith("gateway_"):
             from kazma_gateway.agent_handler.graph import _resolve_thread_in_place, create_graph_handler
             from kazma_gateway.gateway import IncomingMessage

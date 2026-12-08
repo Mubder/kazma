@@ -112,7 +112,7 @@ def _resolve_exit_cause(state: dict[str, Any]) -> str:
         if last.get("role") == "assistant" and not last.get("tool_calls"):
             return "model_done"
         if last.get("role") == "assistant" and last.get("tool_calls"):
-            return "terminal"
+            return "max_iter"
         if last.get("role") == "tool":
             return "terminal"
     return "model_done"
