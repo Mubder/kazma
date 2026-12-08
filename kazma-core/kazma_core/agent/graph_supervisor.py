@@ -1375,6 +1375,18 @@ async def supervisor_node(
                 if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
                     effective_tool_definitions = list(effective_tool_definitions) + [_td]
                     break
+        # The runtime's plan is task_plan. The old ledger tool stays only for
+        # the switch off (stage 6 removes it): offered beside task_plan, the
+        # model picked it after the no-plan bounce, and its write asked for an
+        # approval in every long task (live burn-in, 2026-12-09).
+        effective_tool_definitions = [
+            _td
+            for _td in effective_tool_definitions
+            if not (
+                isinstance(_td, dict)
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_ledger_update"
+            )
+        ]
     elif not _task_runtime_on and effective_tool_definitions:
         effective_tool_definitions = [
             _td
@@ -1949,6 +1961,18 @@ async def supervisor_node(
     except Exception:
         _active_task_ledger = None
         logger.exception("[Supervisor] steer gate/drain failed")
+
+    # Long-task runtime: a request with several parts and no task yet is told
+    # on the turn's first call to record its steps with task_plan before any
+    # other work (the plan card and the step checks need them).
+    if _task_runtime_on and _active_task_ledger is None and iteration == 0:
+        from kazma_core.agent.intent.heuristics import has_several_asks
+        from kazma_core.agent.plan_fence import latest_person_text
+        from kazma_core.agent.task_check import plan_first_note
+
+        _person_text = latest_person_text(messages)
+        if has_several_asks(_person_text):
+            messages.append({"role": "system", "content": plan_first_note(_person_text)})
 
     if _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None:
         from kazma_core.agent.turn_input import extract_latest_user_text as _latest_text

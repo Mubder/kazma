@@ -158,3 +158,336 @@ def test_every_person_reader_skips_the_graphs_prompts():
     assert _last_user_text(state) == "delete the draft"
     planted = "def _last_user_text(messages):\n    return messages[-1]['content']\n"
     assert not _reads_through_the_helper(planted, "_last_user_text")
+
+
+class _ToolRecorderLLM:
+    def __init__(self) -> None:
+        self.offered: list[list[str]] = []
+
+    async def chat(self, messages, tools=None, **kwargs):
+        from tests.test_long_runs_stage2_forget import _FakeResp
+
+        self.offered.append([str((t.get("function") or {}).get("name") or "") for t in (tools or [])])
+        return _FakeResp()
+
+    async def ainvoke(self, messages, tools=None, **kwargs):
+        return await self.chat(messages, tools=tools, **kwargs)
+
+
+def _tool(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "description": name,
+                                             "parameters": {"type": "object", "properties": {}}}}
+
+
+async def _offered_tools(monkeypatch, *, runtime_on: bool) -> list[str]:
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+    from tests.test_long_runs_stage2_forget import _NoopControls
+
+    keep_models_out(monkeypatch)
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", runtime_on, "agent")
+    llm = _ToolRecorderLLM()
+    graph = build_supervisor_graph(
+        llm=llm, system_prompt="base",  # type: ignore[arg-type]
+        tool_definitions=[_tool("task_plan"), _tool("task_ledger_update"), _tool("web_search")],
+        tool_executor=None, cost_breaker=_NoopControls(), authority=_NoopControls(), tracer=_NoopControls(),
+        task_runtime_on=runtime_on,
+    )
+    await graph.ainvoke({"messages": [{"role": "user", "content": "Hi"}], "thread_id": f"t-tools-{runtime_on}",
+                         "max_iterations": 3},
+                        config={"configurable": {"thread_id": f"t-tools-{runtime_on}"}, "recursion_limit": 15})
+    assert llm.offered
+    return llm.offered[0]
+
+
+@pytest.mark.asyncio
+async def test_with_the_runtime_on_the_old_ledger_tool_is_not_offered(runtime_on, monkeypatch):
+    """After the no-plan bounce the model picked ``task_ledger_update`` over
+    ``task_plan`` and its write asked for an approval (live burn-in,
+    2026-12-09). With the switch off the old tool stays (the control)."""
+    on = await _offered_tools(monkeypatch, runtime_on=True)
+    assert "task_plan" in on and "task_ledger_update" not in on
+    off = await _offered_tools(monkeypatch, runtime_on=False)
+    assert "task_ledger_update" in off and "task_plan" not in off
+
+
+async def _first_prompt(monkeypatch, text: str, *, runtime_on: bool) -> str:
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+    from tests.test_long_runs_stage2_forget import _NoopControls, _PromptRecorderLLM
+
+    keep_models_out(monkeypatch)
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", runtime_on, "agent")
+    llm = _PromptRecorderLLM()
+    graph = build_supervisor_graph(
+        llm=llm, system_prompt="base",  # type: ignore[arg-type]
+        tool_definitions=[], tool_executor=None,
+        cost_breaker=_NoopControls(), authority=_NoopControls(), tracer=_NoopControls(),
+        task_runtime_on=runtime_on,
+    )
+    tid = f"t-plan-first-{runtime_on}-{abs(hash(text)) % 10000}"
+    await graph.ainvoke({"messages": [{"role": "user", "content": text}], "thread_id": tid, "max_iterations": 3},
+                        config={"configurable": {"thread_id": tid}, "recursion_limit": 15})
+    assert llm.prompts
+    return llm.prompts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("text", "words"), [
+    (_SEVERAL, "record them as steps with task_plan"),
+    ("1. ابحث عن آخر إصدار من بايثون.\n2. اكتب ملخصاً قصيراً.", "سجّلها خطواتٍ باستخدام task_plan"),
+])
+async def test_a_request_with_several_parts_is_told_to_plan_first(runtime_on, monkeypatch, text, words):
+    """Told only after its answer (the no-plan bounce), deepseek-flash answered
+    and then sent a second answer saying all was done (live burn-in,
+    2026-12-09). The first call now says to plan first, in the person's
+    language. A one-part request, and the switch off, get no note (controls)."""
+    assert words in await _first_prompt(monkeypatch, text, runtime_on=True)
+    assert "task_plan" not in await _first_prompt(monkeypatch, "What is 2 + 2?", runtime_on=True)
+    assert words not in await _first_prompt(monkeypatch, text, runtime_on=False)
+
+
+def test_a_tainted_turn_lets_the_task_plan_itself_and_still_asks_for_effects():
+    """The memory-poisoning rule asks before every effect once recalled memory
+    quotes outside text. ``task_plan`` writes only the task's own record, and
+    every long task in such a turn stopped at an approval for its own plan
+    (live burn-in, 2026-12-09). Drafts, the scratchpad and real writes still
+    ask (the controls), and the exemption stays this one tool."""
+    from kazma_core.safety.outside_text_fetch import TASK_BOOKKEEPING, OutsideText, memory_taint_asks
+
+    seen = OutsideText(read=True, memory=True)
+    assert TASK_BOOKKEEPING == frozenset({"task_plan"})
+    assert memory_taint_asks("task_plan", {"action": "create", "steps": []}, seen, "plan it") is False
+    for tool in ("update_scratchpad", "x_draft_posts", "file_write", "task_ledger_update"):
+        assert memory_taint_asks(tool, {}, seen, "plan it") is True, tool
+    assert memory_taint_asks("task_plan", {}, OutsideText(), "plan it") is False
+
+
+def test_steps_run_side_by_side_and_planned_after_all_close():
+    """The live burn-in task (2026-12-09): the model read the clock and ran two
+    searches at once, then created the plan, then closed steps 1-3 together.
+    Every claim names a different successful call of this turn: all three
+    close, and the summary step becomes the running one."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {
+        cid: {"tool_call_id": cid, "name": name, "content": "ok", "is_error": False,
+              "iteration": 0, "completed_at": now - 3.0}
+        for cid, name in (("c-clock", "current_datetime"), ("c-py", "web_search"), ("c-node", "web_search"))
+    }
+    led = TaskLedger(
+        thread_id="t-side", task_id="task-side", task_state="running", task_created_at=now,
+        steps=[
+            LedgerStep(text="Clock", status="running", id="s1", kind="read", opened_at_iter=1,
+                       pending_claim={"kind": "read", "call_id": "c-clock"}),
+            LedgerStep(text="Python", status="pending", id="s2", kind="read",
+                       pending_claim={"kind": "read", "call_id": "c-py"}),
+            LedgerStep(text="Node", status="pending", id="s3", kind="read",
+                       pending_claim={"kind": "read", "call_id": "c-node"}),
+            LedgerStep(text="Summary", status="pending", id="s4", kind="synthesis"),
+        ],
+    )
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": calls})
+    assert accepted is True and refusals == []
+    assert [s.status for s in led.steps] == ["done", "done", "done", "running"]
+
+
+def test_a_claim_may_name_the_tool_and_each_call_closes_one_step():
+    """deepseek-flash closed its steps with ``call_id="web_search"``: every
+    claim was "not found" and the task stopped with nothing done (live
+    burn-in, 2026-12-09). A tool name resolves to the earliest unused
+    successful call of that tool this turn; a third claim on two searches
+    is refused (the control)."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {
+        "call_00_a": {"tool_call_id": "call_00_a", "name": "current_datetime", "content": "ok",
+                      "is_error": False, "iteration": 0, "completed_at": now - 3},
+        "call_00_b": {"tool_call_id": "call_00_b", "name": "web_search", "content": "ok",
+                      "is_error": False, "iteration": 1, "completed_at": now - 2},
+        "call_00_c": {"tool_call_id": "call_00_c", "name": "web_search", "content": "ok",
+                      "is_error": False, "iteration": 1, "completed_at": now - 1},
+    }
+    led = TaskLedger(
+        thread_id="t-names", task_id="task-names", task_state="running", task_created_at=now,
+        steps=[
+            LedgerStep(text="Clock", status="running", id="s1", kind="read",
+                       pending_claim={"kind": "read", "call_id": "current_datetime"}),
+            LedgerStep(text="Python", status="pending", id="s2", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+            LedgerStep(text="Node", status="pending", id="s3", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+            LedgerStep(text="More", status="pending", id="s4", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+        ],
+    )
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
+    assert accepted is True
+    assert [s.status for s in led.steps[:3]] == ["done", "done", "done"]
+    assert {led.steps[1].evidence["call_id"], led.steps[2].evidence["call_id"]} == {"call_00_b", "call_00_c"}
+    assert led.steps[3].status != "done" and any("web_search" in r for r in refusals)
+
+
+def test_two_claims_in_one_hop_both_survive(runtime_on, monkeypatch):
+    """The model closed steps 2 and 3 in one hop. Both calls read the same
+    record and the second save dropped the first claim (live burn-in,
+    2026-12-09). The read is forced to interleave: both claims survive."""
+    import threading
+    import time
+
+    from kazma_core.agent import task_plan_tool as tpt
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-two-claims")
+    led.task_id, led.task_state = "task-two", "running"
+    led.steps = [LedgerStep(text=t, status=st, id=i, kind="read")
+                 for i, t, st in (("s1", "Clock", "running"), ("s2", "Python", "pending"), ("s3", "Node", "pending"))]
+    store.save(led)
+    real_get = store.get_or_create
+
+    def _slow_read(thread_id, tenant_id=None):
+        copy = real_get(thread_id, tenant_id)
+        time.sleep(0.2)  # the other call reads the same record meanwhile
+        return copy
+
+    monkeypatch.setattr(store, "get_or_create", _slow_read)
+    errors: list[BaseException] = []
+
+    def _claim(step: str, call: str) -> None:
+        try:
+            tpt._execute_task_plan_sync(thread_id="t-two-claims", action="done", step_id=step, call_id=call)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_claim, args=a) for a in (("s2", "c-py"), ("s3", "c-node"))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert errors == []
+    claims = {s.id: s.pending_claim.get("call_id") for s in real_get("t-two-claims").steps}
+    assert claims["s2"] == "c-py" and claims["s3"] == "c-node"
+
+
+def test_a_short_summary_closes_its_step_and_a_bare_done_does_not():
+    """200 characters refused a real three-sentence summary (105) and the task
+    stopped (live burn-in, 2026-12-09)."""
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    summary = ("It is 01:08 on 9 December in Kuwait. Python 3.15.3 is the latest stable release. "
+               "Node.js 26 is LTS.")
+    led = TaskLedger(thread_id="t-synth", task_id="task-synth", task_state="running", steps=[
+        LedgerStep(text="Summary", status="running", id="s1", kind="synthesis",
+                   pending_claim={"kind": "synthesis", "output": summary}),
+        LedgerStep(text="Again", status="pending", id="s2", kind="synthesis",
+                   pending_claim={"kind": "synthesis", "output": "done"}),
+    ])
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": {}})
+    assert accepted is True and led.steps[0].status == "done"
+    assert led.steps[1].status != "done" and any("synthesis output" in r for r in refusals)
+
+
+def test_a_claim_may_name_the_tool_with_a_label_after_it():
+    """deepseek-flash wrote call ids like "web_search:latest_stable_Python_release"
+    and "functions.web_search:0" (live burn-in, 2026-12-09). The leading tool
+    name resolves to a real unused call; a name no call carries is refused."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {cid: {"tool_call_id": cid, "name": "web_search", "content": "ok", "is_error": False,
+                   "iteration": 1, "completed_at": now - n}
+             for n, cid in ((2, "call_00_b"), (1, "call_00_c"))}
+    led = TaskLedger(thread_id="t-label", task_id="task-label", task_state="running", steps=[
+        LedgerStep(text="Python", status="running", id="s1", kind="read",
+                   pending_claim={"kind": "read", "call_id": "web_search:latest_stable_Python_release"}),
+        LedgerStep(text="Node", status="pending", id="s2", kind="read",
+                   pending_claim={"kind": "read", "call_id": "functions.web_search:0"}),
+        LedgerStep(text="Mail", status="pending", id="s3", kind="read",
+                   pending_claim={"kind": "read", "call_id": "email_list:inbox"}),
+    ])
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
+    assert accepted is True and [s.status for s in led.steps[:2]] == ["done", "done"]
+    assert led.steps[2].status != "done" and any("email_list" in r for r in refusals)
+
+
+@pytest.mark.asyncio
+async def test_the_answer_closes_the_summary_step_and_ends_the_task(runtime_on):
+    """The model wrote the summary as its answer and left the summary step
+    open; asked to close it, it sent a second answer saying the summary was
+    "in the previous reply" (live burn-in, 2026-12-09). Its answer now closes
+    the step and the task ends with that answer. A too-short answer does not
+    close it (the control)."""
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    summary = ("It is 02:09 on Wednesday 9 December in Kuwait. Python 3.15.2 is the latest stable "
+               "release, and Node.js 26.14.0 is the current LTS.")
+    for tid, answer, closes in (("t-sum-ok", summary, True), ("t-sum-short", "Done.", False)):
+        store = get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = f"task-{tid}", "running"
+        led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                     LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+        store.save(led)
+        res = await task_check_node({
+            "thread_id": tid, "iteration": 3, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL}, {"role": "assistant", "content": answer}],
+        })
+        after = store.active_for(tid) or store.history(tid, limit=1)[0]
+        if closes:
+            assert res["next_node"] == NodeName.RESPOND
+            assert after.steps[1].status == "done" and after.task_state == "done"
+        else:
+            assert after.steps[1].status != "done"
+
+
+@pytest.mark.asyncio
+async def test_the_check_redraws_the_plan_card_when_it_closes_steps(runtime_on):
+    """The check closed every step, but only the plan tool's own saves redrew
+    the card: a finished task showed step 1 running (live burn-in,
+    2026-12-09). Every save of the check now redraws it; the gate keeps every
+    save of the check behind the one helper."""
+    import asyncio
+
+    from kazma_core.agent import task_check
+    from kazma_core.agent.plan_card import reset_plan_listener, set_plan_listener
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-redraw")
+    led.task_id, led.task_state = "task-redraw", "running"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                 LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+    store.save(led)
+    seen: list[str] = []
+    tokens = set_plan_listener(seen.append)
+    try:
+        await task_check.task_check_node({
+            "thread_id": "t-redraw", "iteration": 2, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL},
+                         {"role": "assistant", "content": "It is 02:36 in Kuwait; Python 3.15.3 and Node 26.14.0 are current."}],
+        })
+        await asyncio.sleep(0.05)
+    finally:
+        reset_plan_listener(tokens)
+    assert "t-redraw" in seen
+    src = Path(task_check.__file__).read_text(encoding="utf-8")
+    body = src[src.index("async def _save_ledger("):]
+    body = body[: body.index("\ndef ")]
+    assert src.count("get_ledger_store().save") == body.count("get_ledger_store().save") == 1

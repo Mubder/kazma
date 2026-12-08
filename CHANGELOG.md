@@ -1,5 +1,6 @@
 # CHANGELOG
 
+<<<<<<< HEAD
 ## Chat turn: the checks follow the flow (2026-12-09)
 
 - A paused turn's narration stays a text stretch, so a refresh does not file it as the answer. A finished thinking block closes. A plan fence inside an answer does not paint a second header.
@@ -8,6 +9,48 @@
 
 - The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.
 - The stored turn keeps those parts in event order, so a reload and a session switch draw the same flow. English and Arabic labels come from the catalog.
+=======
+## Long tasks: the plan card shows the steps the check closed (2026-12-09)
+
+- Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).
+
+## Long tasks: the model's answer closes the summary step it writes (2026-12-09)
+
+- When the model ends with a plain answer while the running step is the summary step, that answer is the step's output, verified like any summary claim, and the task ends with it. The model wrote the summary as its answer and left the step open; asked to close it, it sent a second answer saying the summary was "in the previous reply", and that was what was shown (live burn-in).
+
+## Long tasks: a step claim that names its tool with a label still counts (2026-12-09)
+
+- Models write a step's evidence as the tool name with a label after it ("web_search:latest_python_release", "functions.web_search:0"). The leading tool name now resolves to a real unused call of that tool this turn, and the plan tool says the tool's name is enough (live burn-in).
+
+## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
+
+- The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).
+- A summary step closes on at least 60 characters of output (was 200): a real three-sentence summary of 105 characters was refused and the task stopped. A bare "done" is still refused.
+
+## Long tasks: a refused step claim is logged (2026-12-09)
+
+- Each claim the task check refuses is logged (the step, the reason), as the model is told. A task that stopped with nothing done said why only to the model (live burn-in).
+
+## Long tasks: a step may be closed by naming its tool (2026-12-09)
+
+- A step's evidence may name the tool instead of the provider's call id: it resolves to the earliest successful call of that tool this turn that no other step used. deepseek-flash closed its steps with `call_id="web_search"`, every claim was "not found", and the task stopped with nothing done (live burn-in). Each call still closes one step.
+
+## Long tasks: steps done side by side, or before the plan, close (2026-12-09)
+
+- A long task's steps close on evidence from this turn's own successful tool calls, each call closing one step, in any order. The model read the clock and ran two searches at once, then made the plan and closed three steps together: only the running step could be closed, and calls that ran before the step opened or before the plan was made were refused, so the breaker stopped the task with nothing done (live burn-in). A blocked step still cannot be closed, a call is still used once, and every claim is still verified.
+
+## Long tasks: a turn whose memory quotes outside text can still plan (2026-12-09)
+
+- The memory-poisoning rule asks before every effect once recalled memory quotes a page, a file or a forward. The long task's own plan tool writes only the task's record, so every long task in such a turn stopped at an approval for its own plan (live burn-in). `task_plan` alone is exempt; every action a step takes still asks, and drafts, the scratchpad and real writes still ask.
+
+## Long tasks: a request with several parts is told to plan first (2026-12-09)
+
+- With the runtime on, a request with several parts and no task yet gets a note on the turn's first call, in the person's language: record the steps with task_plan before any other work. Told only after its answer (the no-plan bounce), the model answered all the parts, then sent a second answer saying everything was done, and that second answer was the one shown (live burn-in). The bounce stays as the fallback.
+
+## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
+
+- The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
+>>>>>>> origin/main
 
 ## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
 

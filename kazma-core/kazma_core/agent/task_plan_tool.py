@@ -11,6 +11,7 @@ import asyncio
 from contextvars import ContextVar, Token
 import json
 import logging
+import threading
 import time
 import uuid
 from typing import Any
@@ -36,6 +37,12 @@ __all__ = [
 ]
 
 _current_task_iteration: ContextVar[int] = ContextVar("_current_task_iteration", default=0)
+
+#: One plan write at a time: each reads the task's record, changes it and
+#: saves it, and two of the model's calls in one hop (closing steps 2 and 3
+#: together) read the same record, so the second save dropped the first
+#: claim (live burn-in, 2026-12-09). A write takes milliseconds.
+_PLAN_WRITE = threading.Lock()
 
 
 def _persist(store: Any, led: TaskLedger) -> None:
@@ -99,7 +106,10 @@ _TASK_PLAN_SCHEMA: dict[str, Any] = {
         },
         "call_id": {
             "type": "string",
-            "description": "Tool call id proving completion of read/write/external step (for action=done).",
+            "description": (
+                "The tool call that proved a read/write/external step (for action=done): "
+                "its id, or simply that tool's name, e.g. \"web_search\"."
+            ),
         },
         "output": {
             "type": "string",
@@ -350,10 +360,12 @@ def _act_done(store: Any, led: TaskLedger, *, step_id: str, call_id: str, output
     _idx, target = _find_step(led, step_id)
     if target.status == "done":
         raise RefusedBeforeEffect(f"Error: step '{target.id}' is already done")
-    if target.status != "running":
-        raise RefusedBeforeEffect(
-            f"Error: step '{target.id}' is {target.status!r}, not 'running'; only the running step may be closed"
-        )
+    if target.status == "blocked":
+        raise RefusedBeforeEffect(f"Error: step '{target.id}' is blocked; it cannot be closed")
+    # Any open step may be claimed: a model that ran its steps' tools side by
+    # side closes them together, and only the running one could be closed, so
+    # the rest were refused until the breaker stopped the task (live burn-in,
+    # 2026-12-09). TASK_CHECK still verifies every claim.
     cid = str(call_id or "").strip()
     out_text = str(output or "").strip()
     if target.kind == "synthesis":
@@ -437,6 +449,30 @@ def _execute_task_plan_sync(
             f"Error: unknown action {action!r}; expected one of {sorted(_VALID_ACTIONS)}"
         )
 
+    with _PLAN_WRITE:
+        return _apply_task_plan(
+            thread_id, act, steps=steps, after=after, step_id=step_id, into=into,
+            call_id=call_id, output=output, reason=reason, offset=offset, preset=preset,
+            current_iter=current_iter,
+        )
+
+
+def _apply_task_plan(
+    thread_id: str,
+    act: str,
+    *,
+    steps: list[dict[str, Any]] | None,
+    after: str,
+    step_id: str,
+    into: list[dict[str, Any]] | None,
+    call_id: str,
+    output: str,
+    reason: str,
+    offset: int,
+    preset: str | None,
+    current_iter: int,
+) -> str:
+    """One action on the task's record, read and saved under ``_PLAN_WRITE``."""
     store = get_ledger_store()
     try:
         led = store.get_or_create(thread_id)
