@@ -202,3 +202,69 @@ async def test_a_failed_child_cancel_is_not_reported_as_cancelled(tmp_path, monk
             task.cancel()
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_a_background_crawl_and_it_never_resumes_by_itself(tmp_path, monkeypatch):
+    """The 3a-3f review (2026-12-08): Stop looked up crawl functions that did
+    not exist, so a crawl child kept running and was never marked. Now the
+    crawl's task (``kb-crawl:<id>``, as the Knowledge route names it) is
+    cancelled within its bound, and the row is ``interrupted_by: stopped``, so
+    the next start does not resume it (a reload's ``process_ended`` would).
+    The control: a crawl running with no task here (another process owns it)
+    is not reported stopped."""
+    from kazma_core import config_store
+    from kazma_core.background import spawn_background
+    from kazma_core.web_acquire import crawl_jobs
+
+    store = config_store.ConfigStore(str(tmp_path / "settings.db"))
+    monkeypatch.setattr(config_store, "get_config_store", lambda: store)
+    monkeypatch.setenv("KAZMA_ACQUISITION_MODE", "local_only")
+    policy = dict(mode="local_only", providers=[], robots=False, max_pages=2, scope="tree", delay_ms=0)
+    try:
+        job = crawl_jobs.start("stop-lib", "https://docs.example/", policy, kind="site")
+
+        async def _crawl() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await crawl_jobs.call(job.finish, "interrupted")
+
+        task = spawn_background(_crawl(), name=f"kb-crawl:{job.job_id}")
+        await asyncio.sleep(0)
+        assert await crawl_jobs.stop(job.job_id, wait_s=2.0) is True
+        assert task.done()
+        row = crawl_jobs.inspect_jobs(job.job_id)
+        assert row["status"] == "interrupted" and row.get("interrupted_by") == "stopped"
+        assert crawl_jobs.auto_resume_due(row) is False
+
+        other = crawl_jobs.start("stop-lib-2", "https://docs2.example/", policy, kind="site")
+        assert await crawl_jobs.stop(other.job_id, wait_s=0.5) is False
+        assert crawl_jobs.inspect_jobs(other.job_id)["status"] == "running"
+        await crawl_jobs.call(other.finish, "interrupted")
+    finally:
+        store.close()
+
+
+def test_a_crawl_child_is_found_with_its_state(tmp_path, monkeypatch):
+    """The crawl-stop takeover (2026-12-08): ``_query_crawl`` read the job's own
+    row as a mapping of rows, so every crawl child was "not found" and a wait on
+    one ended at once. The control is a job id that does not exist."""
+    from kazma_core import config_store
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.web_acquire import crawl_jobs
+
+    store = config_store.ConfigStore(str(tmp_path / "settings.db"))
+    monkeypatch.setattr(config_store, "get_config_store", lambda: store)
+    monkeypatch.setenv("KAZMA_ACQUISITION_MODE", "local_only")
+    policy = dict(mode="local_only", providers=[], robots=False, max_pages=2, scope="tree", delay_ms=0)
+    try:
+        job = crawl_jobs.start("query-lib", "https://docs.example/", policy, kind="site")
+        found, state, terminal, details = crt._query_crawl(job.job_id)
+        assert (found, state, terminal) == (True, "running", False)
+        assert details["library"] == "query-lib"
+        job.finish("completed")
+        assert crt._query_crawl(job.job_id)[:3] == (True, "completed", True)
+        assert crt._query_crawl("no-such-job")[:2] == (False, "not_found")
+    finally:
+        store.close()

@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: Stop ends a crawl, and a wait on one sees it (2026-12-08)
+
+- Stop ends a long task's background crawl within its time limit. The crawl is recorded as stopped by its owner, so it never resumes on its own at the next start. Before, Stop looked for crawl functions that did not exist, and the crawl kept running.
+- `wait_for_child_run` finds a crawl and its state. Before, it read the crawl's row the wrong way, so every crawl read "not found" and a wait on one ended at once.
+
 ## Long tasks: a child-run note stays in its own space (2026-12-08)
 
 - Finding the task that owns a child run matches the exact child id, and, once Spaces is enforced, only a ledger in the bound space. With nothing bound it matches nothing. Before, a substring match with no space filter could hand the note to another space's task.

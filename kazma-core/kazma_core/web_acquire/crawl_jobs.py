@@ -838,6 +838,39 @@ class _CrawlJob:
                 _ACTIVE.discard(self.token)
 
 
+async def stop(job_id, *, wait_s=5.0):
+    """Stop a crawl as its owner's Stop (long tasks, part 3d).
+
+    A background crawl runs in this process as the task ``kb-crawl:<id>``
+    (the Knowledge route). That task is cancelled and waited for at most
+    *wait_s* (``cancel_and_wait``); its own clean-up ends the row
+    ``interrupted``, and the row is then marked ``interrupted_by: stopped``,
+    never ``process_ended``, so it does not resume on its own at the next
+    start (:func:`auto_resume_due`). True when the crawl no longer runs;
+    False when its task did not end in time, or the row still runs with no
+    task here (another process owns it: nothing was stopped)."""
+    from kazma_core.background import background_tasks
+    from kazma_core.bounded_cancel import cancel_and_wait
+
+    name = f"kb-crawl:{job_id}"
+    ended = True
+    for task in [t for t in background_tasks() if t.get_name() == name and not t.done()]:
+        ended = await cancel_and_wait(task, what=f"crawl {job_id}", timeout=wait_s) and ended
+    if not ended:
+        return False
+
+    def change(row):
+        if row is None:
+            return True
+        if row['status'] == 'running':
+            return False
+        if row['status'] == 'interrupted':
+            row['interrupted_by'] = 'stopped'
+        return True
+
+    return bool(await call(_mutate_job, job_id, change))
+
+
 def _process_is_ending():
     """True once the server began its shutdown (``kazma_core.shutdown``)."""
     from kazma_core.shutdown import is_shutting_down

@@ -116,12 +116,14 @@ def _query_crawl(child_id: str) -> tuple[bool, str, bool, dict[str, Any]]:
     from kazma_core.spaces.scope import current_scope, spaces_enforced
     from kazma_core.web_acquire import crawl_jobs
 
-    rows = crawl_jobs.inspect_jobs(child_id)
-    row = rows.get(child_id) if isinstance(rows, dict) else None
+    # ``inspect_jobs(job_id)`` is that job's row (None when there is none);
+    # reading it as a mapping of rows made every crawl child "not found"
+    # (the crawl-stop takeover, 2026-12-08).
+    row = crawl_jobs.inspect_jobs(child_id)
     if not isinstance(row, dict):
         return False, "not_found", True, {}
     if spaces_enforced():
-        row_space = str(row.get("space_id") or row.get("tenant_id") or "").strip()
+        row_space = str(row.get("space") or "").strip()
         bound = current_scope()
         cur_space = str(bound.space_id if bound is not None else "").strip()
         if row_space and cur_space and row_space != cur_space:
@@ -129,7 +131,7 @@ def _query_crawl(child_id: str) -> tuple[bool, str, bool, dict[str, Any]]:
     state = str(row.get("status") or "pending").lower()
     is_term = state in _CRAWL_TERMINAL
     details: dict[str, Any] = {
-        "library": str(row.get("library") or ""),
+        "library": str(row.get("library_id") or ""),
         "seed": str(row.get("seed") or "")[:200],
         "pages_stored": int(row.get("pages_stored") or 0),
         "error": str(crawl_jobs.failure_reason(row) or "")[:500],
