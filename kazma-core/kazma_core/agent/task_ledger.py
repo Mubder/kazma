@@ -532,6 +532,7 @@ class TaskLedgerStore:
         *,
         tenant_id: str | None = None,
         reason: str = "forgotten",
+        runtime_only: bool = False,
     ) -> int:
         """Scrub every ledger row whose content columns match *matcher*.
 
@@ -551,19 +552,21 @@ class TaskLedgerStore:
             return 0
 
         matched_tids: list[str] = []
+        rt_filter = " AND task_id <> ''" if runtime_only else ""
         with self._lock:
             conn = self._connect()
             try:
                 if tenant_id and tenant_id not in ("*", "all"):
                     rows = conn.execute(
                         "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
-                        "FROM task_ledgers WHERE tenant_id = ? OR tenant_id = ''",
+                        "FROM task_ledgers WHERE (tenant_id = ? OR tenant_id = '')" + rt_filter,
                         (tenant_id,),
                     ).fetchall()
                 else:
+                    where = " WHERE task_id <> ''" if runtime_only else ""
                     rows = conn.execute(
                         "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
-                        "FROM task_ledgers"
+                        "FROM task_ledgers" + where
                     ).fetchall()
                 for r in rows:
                     blob = "\n".join(str(r[i] or "") for i in range(1, 7))
@@ -574,7 +577,7 @@ class TaskLedgerStore:
 
         total = 0
         for tid in matched_tids:
-            total += self.scrub_thread(tid, reason=reason)
+            total += self.scrub_thread(tid, reason=reason, runtime_only=runtime_only)
         return total
 
     def prune_finished(self, *, days: int, now: float | None = None) -> int:
@@ -678,7 +681,12 @@ def scrub_ledger_for_forget(
         if t:
             count += store.scrub_thread(t, reason=reason, runtime_only=runtime_only)
     if text_matcher is not None:
-        count += store.scrub_matching(text_matcher, tenant_id=tenant_id, reason=reason)
+        count += store.scrub_matching(
+            text_matcher,
+            tenant_id=tenant_id,
+            reason=reason,
+            runtime_only=runtime_only,
+        )
     return count
 
 

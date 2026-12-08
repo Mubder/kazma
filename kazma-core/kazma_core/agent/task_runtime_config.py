@@ -22,12 +22,14 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "BUDGET_KEYS",
     "TASK_RUNTIME_ENABLED_KEY",
+    "cached_task_runtime_enabled",
     "get_task_budget",
     "parse_budget_value",
     "task_runtime_enabled",
 ]
 
 TASK_RUNTIME_ENABLED_KEY = "agent.task_runtime.enabled"
+_last_known_enabled: bool = False
 
 _BUDGET_PRESETS: tuple[str, ...] = ("standard", "long", "unrestricted")
 
@@ -120,8 +122,14 @@ def parse_budget_value(key: str, raw: Any) -> int | float:
     return val
 
 
+def cached_task_runtime_enabled() -> bool:
+    """In-memory last observed value of ``agent.task_runtime.enabled`` (zero I/O)."""
+    return _last_known_enabled
+
+
 def task_runtime_enabled() -> bool:
     """True when ``agent.task_runtime.enabled`` is on (settings read: off the loop)."""
+    global _last_known_enabled
     from kazma_core.config_store import get_config_store
 
     raw = get_config_store().get(TASK_RUNTIME_ENABLED_KEY, False)
@@ -135,7 +143,9 @@ def task_runtime_enabled() -> bool:
                 TASK_RUNTIME_ENABLED_KEY,
                 key,
             )
+        _last_known_enabled = False
         return False
+    _last_known_enabled = parsed
     return parsed
 
 

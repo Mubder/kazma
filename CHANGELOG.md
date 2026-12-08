@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 2 second review fixes (2026-12-08)
+
+- **Exact switch-off parity (High 4)**: gated `forget_turn`, `forget_mentions`, `forget_chat`, and supervisor `chat_remembered` ledger scrubs on `runtime_only=not task_runtime_enabled()`; kept 240-char goal cap and omitted `exit_cause` when off (`graph_supervisor.py`, `graph_tool_worker.py`); added zero-I/O `cached_task_runtime_enabled()` live bypass in `graph_builder.py` so graphs compiled while on take zero `TASK_CHECK` hops once toggled off; replaced parity test with explicit main-behavior assertions and a code-level negative control (`tests/test_long_runs_stage2_switch_off_parity.py`).
+
 ## Long tasks, stage 2 fix round (2026-12-07)
 
 Review fixes on `gemini/long-runs` (Settings -> Agent -> Task budgets UI page remains deferred to stage 5):

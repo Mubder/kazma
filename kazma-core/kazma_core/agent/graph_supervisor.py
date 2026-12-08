@@ -302,6 +302,13 @@ async def supervisor_node(
 
     logger.info("[Supervisor] iteration=%d messages=%d", iteration, len(messages))
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _task_rt_enabled
+
+    _task_runtime_on = await asyncio.to_thread(_task_rt_enabled)
+
+    def _ec(cause: str) -> dict[str, Any]:
+        return {"exit_cause": cause} if _task_runtime_on else {}
+
     # ── Iteration-efficiency nudges (audit 2026-08-15) ──────────────
     # Long tasks burn iterations on one-tool-per-turn patterns (71 of 117
     # calls were python_exec on a calendar reproduction task). Inject a
@@ -394,7 +401,7 @@ async def supervisor_node(
                     "mission_rounds_used": _next_used,
                     "force_synthesis": True,
                     "next_node": NodeName.RESPOND,
-                    "exit_cause": "max_iter",
+                    **_ec("max_iter"),
                 }
     except Exception:
         logger.debug("[Supervisor] mission extend skipped", exc_info=True)
@@ -489,7 +496,7 @@ async def supervisor_node(
             **breaker_reset,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
-            "exit_cause": "budget",
+            **_ec("budget"),
             "messages": messages
             + [
                 {
@@ -536,7 +543,7 @@ async def supervisor_node(
                 **breaker_reset,
                 **_mission_carry,
                 "next_node": NodeName.RESPOND,
-                "exit_cause": "budget",
+                **_ec("budget"),
                 "messages": messages + [{
                     "role": "assistant",
                     "content": _ttb.daily_refusal_text(
@@ -576,7 +583,7 @@ async def supervisor_node(
                     **breaker_reset,
                     **_mission_carry,
                     "next_node": NodeName.RESPOND,
-                    "exit_cause": "budget",
+                    **_ec("budget"),
                     "messages": messages + [{
                         "role": "assistant",
                         "content": _person_limits.refusal_text(_turn_user_text, _mine),
@@ -872,7 +879,7 @@ async def supervisor_node(
                     **intent_patch,
                     "messages": messages + [{"role": "assistant", "content": _res.message}],
                     "next_node": NodeName.RESPOND,
-                    "exit_cause": "terminal",
+                    **_ec("terminal"),
                     "iteration": iteration + 1,
                 }
             # else fall through to loop
@@ -1036,7 +1043,11 @@ async def supervisor_node(
                         from kazma_core.memory.forget import chat_remembered
 
                         if not chat_remembered(_thread_id, tenant_id=_led_tenant):
-                            scrub_ledger_for_forget(thread_ids=[_thread_id], reason="forgotten")
+                            scrub_ledger_for_forget(
+                                thread_ids=[_thread_id],
+                                reason="forgotten",
+                                runtime_only=not _task_runtime_on,
+                            )
                             return "", False
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
@@ -1050,7 +1061,8 @@ async def supervisor_node(
                             and len(last_user_content.strip()) >= 40
                         ):
                             _ledger = _led_store.get_or_create(_thread_id)
-                            _ledger.goal = last_user_content.strip()[:MAX_GOAL_STORAGE_CHARS]
+                            _goal_cap = MAX_GOAL_STORAGE_CHARS if _task_runtime_on else 240
+                            _ledger.goal = last_user_content.strip()[:_goal_cap]
                             _led_store.save(_ledger)
                         _led_res = _resolve_ledger_continuation(
                             last_user_content, _ledger, is_continuation=_is_continue,
@@ -1313,9 +1325,6 @@ async def supervisor_node(
     # Spec section 13: when the long-task runtime is on and read-only is pinned,
     # keep task_plan available so the model can plan all requested steps honestly
     # with their kinds and TASK_CHECK can ask the read-only conflict question.
-    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _task_rt_enabled
-
-    _task_runtime_on = await asyncio.to_thread(_task_rt_enabled)
     if _task_runtime_on and tool_definitions:
         _offered_names = {
             str((t.get("function") or {}).get("name") or t.get("name") or "")
@@ -1912,7 +1921,7 @@ async def supervisor_node(
             **intent_patch,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
-            "exit_cause": "budget",
+            **_ec("budget"),
             "turn_budget_stopped": True,
             "turn_tokens": _turn_tokens_used,
             "turn_token_budget_granted": _token_limit,
@@ -2251,7 +2260,7 @@ async def supervisor_node(
             **intent_patch,
             **_mission_carry,
             "next_node": NodeName.RESPOND,
-            "exit_cause": "failed",
+            **_ec("failed"),
             "turn_failed": True,
             "error_message": error_content,
             "last_model": str(routed_model or state.get("last_model") or ""),
@@ -2570,7 +2579,7 @@ async def supervisor_node(
                 **_mission_carry,
                 "messages": messages,
                 "next_node": NodeName.RESPOND,
-                "exit_cause": "model_done",
+                **_ec("model_done"),
                 "force_synthesis": True,
                 "last_model": response.model,
                 "last_tokens": response.usage.get("total_tokens", 0),
@@ -2623,7 +2632,7 @@ async def supervisor_node(
             **_mission_carry,
             "messages": messages + [assistant_msg],
             "next_node": NodeName.RESPOND,
-            "exit_cause": "model_done",
+            **_ec("model_done"),
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
             "last_cost_usd": response.cost_usd,
@@ -2748,7 +2757,7 @@ async def supervisor_node(
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
-            "exit_cause": "breaker",
+            **_ec("breaker"),
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
@@ -2804,7 +2813,7 @@ async def supervisor_node(
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
-            "exit_cause": "max_iter",
+            **_ec("max_iter"),
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),

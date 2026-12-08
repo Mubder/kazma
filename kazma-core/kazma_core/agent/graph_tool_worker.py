@@ -768,6 +768,9 @@ async def tool_worker_node(
     hold_to_own_keys(state)
     from kazma_core.safety.unasked import BY_YOLO, note_ran_without_asking
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _tw_rt_fn
+
+    _tw_rt_on = await asyncio.to_thread(_tw_rt_fn)
     pending = state.get("tool_calls_pending", [])
     if not pending:
         logger.warning("[ToolWorker] No pending tool calls — routing back")
@@ -813,7 +816,7 @@ async def tool_worker_node(
             "consecutive_tool_failures": state.get("consecutive_tool_failures", 3),
             "circuit_breaker_tripped": True,
             "next_node": NodeName.RESPOND,
-            "exit_cause": "breaker",
+            **({"exit_cause": "breaker"} if _tw_rt_on else {}),
         }
 
     logger.info("[ToolWorker] Executing %d tool calls", len(pending))
@@ -859,10 +862,8 @@ async def tool_worker_node(
 
     if _hc_list:
         try:
-            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _tw_rt_enabled
             from kazma_core.agent.turn_input import is_tool_allowed_under_constraints
 
-            _tw_rt_on = await asyncio.to_thread(_tw_rt_enabled)
             allowed: list[PendingToolCall] = []
             for tc in pending:
                 name = str(tc.get("name") or "")
@@ -2048,10 +2049,16 @@ async def tool_worker_node(
             "outside_text": _seen.as_state(),
             # If the breaker just tripped or max consecutive failures hit, force RESPOND
             "next_node": NodeName.RESPOND if (breaker_tripped_now or consecutive_failures >= 3 or _terminal_now) else NodeName.SUPERVISOR,
-            "exit_cause": (
-                "breaker"
-                if (breaker_tripped_now or consecutive_failures >= 3)
-                else ("terminal" if _terminal_now else ("claim_check" if _claim_recorded_now else ""))
+            **(
+                {
+                    "exit_cause": (
+                        "breaker"
+                        if (breaker_tripped_now or consecutive_failures >= 3)
+                        else ("terminal" if _terminal_now else ("claim_check" if _claim_recorded_now else ""))
+                    )
+                }
+                if _tw_rt_on
+                else {}
             ),
         }
         if state.get("turn_failed"):
@@ -2059,7 +2066,8 @@ async def tool_worker_node(
             out["error_message"] = state.get("error_message") or "⚠️ A tool effect needs reconciliation."
             out["messages"].append({"role": "assistant", "content": out["error_message"]})
             out["next_node"] = NodeName.RESPOND
-            out["exit_cause"] = "failed"
+            if _tw_rt_on:
+                out["exit_cause"] = "failed"
         if state.get("_research_depth_nudged"):
             out["_research_depth_nudged"] = True
         if state.get("_research_pipeline_nudged"):
