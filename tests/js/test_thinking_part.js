@@ -66,9 +66,11 @@ ok("an empty frame changes nothing",
 // ── the region ──────────────────────────────────────────────────────────
 const shown = { header: true, workbench: true, text: true, thinking: true };
 const plan = TV.slotPlan(doc, shown, TD).map((e) => e.key);
-ok("the thinking region sits right above the answer", plan.join(",") === "header,workbench,thinking,text", plan);
+ok("thinking sits where it happened, the answer in its own slot",
+  plan.join(",") === "header,thinking:s1,text,thinking:s2", plan);
 const off = TV.slotPlan(doc, { header: true, workbench: true, text: true, thinking: false }, TD).map((e) => e.key);
-ok("negative control: the host shows none, no region", off.indexOf("thinking") === -1, off);
+ok("negative control: the host shows none, no region",
+  off.every(function (k) { return k.indexOf("thinking") !== 0; }), off);
 const none = TD.applyEvent(TD.empty("t2"), { type: "token", content: "Hi.", seq: 1 });
 const nonePlan = TV.slotPlan(none, shown, TD).map((e) => e.key);
 ok("a model that sent no thinking has no region", nonePlan.indexOf("thinking") === -1, nonePlan);

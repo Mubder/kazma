@@ -99,10 +99,11 @@ def test_activity_is_durable_immediately(session) -> None:
 
 
 def test_a_running_tool_keeps_later_text_out_of_the_answer(session, monkeypatch) -> None:
-    """After the first tool, a checkpoint's text is the live stretch.
+    """After the first tool, a checkpoint keeps each stretch once.
 
-    The narration folds into thoughts. A reload mid-answer was painting
-    the whole stream in the answer region and again in the live row.
+    A reload mid-answer was painting the whole stream in the answer and
+    again beside it. The narration stays the text part in front of the
+    tool; the later stretch is its own part.
     """
     from kazma_ui.sse_chat import _streaming
     from kazma_ui.turn_document import text_of
@@ -117,14 +118,17 @@ def test_a_running_tool_keeps_later_text_out_of_the_answer(session, monkeypatch)
              "result": "", "state": "running"})
     assert asyncio.run(dp.commit(narr, force=True))
     parts = _row(sid, turn).get("parts") or []
-    assert any(p.get("type") == "reasoning" and p.get("text") == narr for p in parts)
+    texts = [p.get("text") for p in parts if p.get("type") == "text"]
+    assert texts == [narr]
+    assert [p.get("type") for p in parts] == ["text", "tool"]
 
     stretch = "sentence1 of the final answer."
     assert asyncio.run(dp.commit(narr + "\n\n" + stretch, force=True))
     parts = _row(sid, turn).get("parts") or []
+    texts = [p.get("text") for p in parts if p.get("type") == "text"]
+    assert texts == [narr, stretch]
     assert text_of(parts) == stretch
-    thoughts = [p.get("text") for p in parts if p.get("type") == "reasoning"]
-    assert thoughts == [narr]
+    assert not [p for p in parts if p.get("type") == "reasoning"]
 
 
 def test_a_tool_row_advances_rather_than_duplicating(session) -> None:

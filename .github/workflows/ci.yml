@@ -1096,7 +1096,11 @@ jobs:
             tests/e2e/test_plan_card_browser.py \
             # The Read-only switch under the message box (2026-12-08): the
             # accessible name is the visible label, in English and Arabic.
-            tests/e2e/test_read_only_switch_browser.py
+            tests/e2e/test_read_only_switch_browser.py \
+            # The turn flow (2026-12-09): narration, tool, narration, tool,
+            # answer. Shown text never shrinks or changes container.
+            # English and Arabic. A planted fold and a planted overlap fail.
+            tests/e2e/test_turn_flow_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"

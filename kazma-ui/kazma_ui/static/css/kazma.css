@@ -8175,6 +8175,101 @@ html.kazma-soft-nav #main-content {
   display: none;
 }
 
+/* The turn flow: narration, a tool row, thinking, then the answer.
+   Shown work stays where it appeared. Colours are the theme's. */
+.turn-narration {
+  margin: 2px 0;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-tool {
+  margin: 4px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+}
+.turn-tool-toggle {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-tool-label { font-weight: 600; color: var(--text-primary); flex: none; }
+.turn-tool-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.turn-tool-state { flex: none; width: 16px; text-align: center; color: var(--success, #4ade80); }
+.turn-tool.is-failed .turn-tool-state { color: var(--danger, #f87171); }
+.turn-tool-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-tool-spin { animation: none; border-top-color: var(--accent); }
+}
+.turn-tool-chev { flex: none; color: var(--text-muted); }
+.turn-tool-detail {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 12px 12px 38px;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-flow-think { margin: 2px 0; }
+.turn-flow-think-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-style: italic;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-flow-think-body {
+  padding-inline-start: 18px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-memory { margin: 2px 0; font-size: 0.85rem; color: var(--text-muted); }
+
 /* ── Each person's colour (Spaces, the owner's design of 5 Dec 2026) ──
    person_colours.js sets html[data-person-colours="on"] only once Spaces is
    enforced; every rule here is under it, so an install that does not

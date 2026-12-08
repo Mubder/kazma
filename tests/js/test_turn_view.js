@@ -53,6 +53,8 @@ function shape(bubble) {
   return content.children.map((c) => {
     const cls = c.className.split(/\s+/);
     if (cls.indexOf("message-text") >= 0) return "text";
+    if (cls.indexOf("turn-narration") >= 0) return "narration";
+    if (cls.indexOf("turn-tool") >= 0) return "tool";
     if (cls.indexOf("turn-header") >= 0) return "header";
     if (cls.indexOf("agent-progress") >= 0) return "workbench";
     if (cls.indexOf("turn-approvals") >= 0) return "approvals(" + rows(bubble).join(",") + ")";
@@ -97,6 +99,8 @@ function makeRenderers(env, opts) {
     build(entry) {
       const el = env.document.createElement("div");
       if (entry.kind === "text") el.className = "message-text";
+      else if (entry.kind === "narration") el.className = "turn-narration";
+      else if (entry.kind === "tool") el.className = "turn-tool";
       else if (entry.kind === "header") el.className = "turn-header";
       else if (entry.kind === "workbench") el.className = "agent-progress";
       else if (entry.kind === "approvals") {
@@ -114,8 +118,11 @@ function makeRenderers(env, opts) {
       return el;
     },
     paint(entry, el, ctx) {
-      if (entry.kind === "text") {
-        const t = TD.textOf(ctx.doc.parts);
+      if (entry.kind === "text" || entry.kind === "narration") {
+        el.className = entry.kind === "text" ? "message-text" : "turn-narration";
+        const t = entry.kind === "narration"
+          ? String((entry.part && entry.part.text) || "")
+          : TD.textOf(ctx.doc.parts);
         el.setAttribute("data-md", t);
         el.textContent = t;
       } else if (entry.kind === "approvals") {
@@ -278,7 +285,8 @@ function feed(events, turnId) {
   assert("the pending gate is a row in the one region",
     rows(bubble).join(",") === "g1:pending", rows(bubble));
   assert("the region sits above the answer",
-    s.findIndex((x) => x.indexOf("approvals(") === 0) < s.indexOf("text"), s);
+    s.findIndex((x) => x.indexOf("approvals(") === 0) <
+      Math.max(s.indexOf("text"), s.indexOf("narration")), s);
   assert("turn is paused", doc.status === "paused", doc.status);
 }
 
@@ -393,11 +401,11 @@ function feed(events, turnId) {
   // "First" now means "first of the CONTENT slots": the header is slot 0
   // of every turn (UNIFIED_TURN_BLOCK.md §3). What this line protects is
   // that activity precedes the answer, which is unchanged.
-  assert("workbench renders before the answer",
-    shape(bubble).indexOf("workbench") < shape(bubble).indexOf("text")
-      && shape(bubble)[1] === "workbench", shape(bubble));
-  assert("no text node is nested in the workbench",
-    content.querySelector(".agent-progress").querySelectorAll(".message-text").length === 0);
+  assert("the tool row renders before the answer",
+    shape(bubble).indexOf("tool") < shape(bubble).indexOf("text")
+      && shape(bubble).indexOf("workbench") < 0, shape(bubble));
+  assert("no text node is nested in a tool row",
+    content.querySelectorAll(".turn-tool .message-text").length === 0);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -416,7 +424,7 @@ function feed(events, turnId) {
   doc = TD.applyEvent(doc, { type: "done", content: "The public answer." });
   env.view.render(bubble, doc, makeRenderers(env));
   const s = shape(bubble);
-  assert("workbench still there after done", s.indexOf("workbench") >= 0, s);
+  assert("the thought stays on screen after done", s.indexOf("narration") >= 0, s);
   assert("answer is not the thought",
     bubble.querySelector(".message-text").getAttribute("data-md") === "The public answer.",
     bubble.querySelector(".message-text") &&
@@ -954,8 +962,8 @@ function feed(events, turnId) {
     ] },
     { workbench: true, text: true }, TD,
   );
-  assert("plan order is workbench, approvals, text",
-    plan.map((p) => p.key).join(",") === "workbench,approvals,text",
+  assert("plan order is approvals, then the answer",
+    plan.map((p) => p.key).join(",") === "approvals,text",
     plan.map((p) => p.key));
   assert("...with both gates as rows in ask order",
     plan.find((e) => e.kind === "approvals").rows.map((r) => r.key).join(",")
@@ -978,7 +986,7 @@ function feed(events, turnId) {
         { type: "text", text: "x" },
       ] },
       { header: true, workbench: true, text: true }, TD,
-    ).map((p) => p.key).join(",") === "header,workbench,approvals,text");
+    ).map((p) => p.key).join(",") === "header,approvals,text");
 
   assert("a turn with nothing in it still has a header",
     TV.slotPlan({ parts: [] }, { header: true }, TD)
@@ -1057,7 +1065,7 @@ function feed(events, turnId) {
     env.invariants.filter((r) => r.code === "orphaned-gate").length === 0,
     JSON.stringify(env.invariants));
 }
-
+
 // ══════════════════════════════════════════════════════════
 // Keys name only themselves (CodeQL js/prototype-polluting-assignment,
 // 2026-11-14). Turn ids and slot keys arrive in server frames; on a plain

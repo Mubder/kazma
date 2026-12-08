@@ -195,7 +195,7 @@ def page(harness: Harness, evidence: dict):
 
 
 #: A step drawn as running (a spinner).
-_SPINNING = ".agent-progress-step.state-running, .agent-progress-step .step-icon.is-animated"
+_SPINNING = ".turn-tool.is-running, .agent-progress-step.state-running, .agent-progress-step .step-icon.is-animated"
 _SPINNING_JS = """(sel) => Array.from(document.querySelectorAll(sel)).map(
   (e) => ((e.closest('.agent-progress-step') || e).textContent || '').trim().slice(0, 60))"""
 
@@ -286,8 +286,8 @@ def test_stream_stays_visible_during_action_updates(page, evidence: dict) -> Non
       // steps design, 2026-12-08). The lock is the same: the text never
       // leaves the screen while the action's card changes state.
       const turn = document.querySelector('[data-turn-id="stream-continuity-test"]');
-      const panel = turn && turn.querySelector('.agent-progress');
-      if (!panel) return {error: 'initial progress panel missing'};
+      const panel = turn && turn.querySelector('.turn-narration');
+      if (!panel) return {error: 'initial narration missing'};
       let running = true, frames = 0, blankFrames = 0, removals = 0;
       const observer = new MutationObserver(records => {
         for (const record of records) for (const node of record.removedNodes) {
@@ -318,7 +318,7 @@ def test_stream_stays_visible_during_action_updates(page, evidence: dict) -> Non
       await tick();
       const text = (turn.innerText || '').split(String.fromCharCode(10)).join(' ')
         .split(' ').filter(Boolean).join(' ');
-      const sameNode = turn.querySelector('.agent-progress') === panel;
+      const sameNode = turn.querySelector('.turn-narration') === panel;
       running = false;
       observer.disconnect();
       return {frames, blankFrames, removals, sameNode, text};
@@ -415,7 +415,10 @@ def test_sequential_allow_tool_in_one_bubble(page, harness: Harness) -> None:
 
     # The plan's layout sketch, in order, with the answer a SIBLING of the
     # group rather than inside it.
-    assert end["shape"][: len(EXPECTED_SHAPE)] == EXPECTED_SHAPE, end["shape"]
+    shape = end["shape"]
+    assert shape[0] == "turn-header", shape
+    assert "agent-progress" not in shape, shape
+    assert shape.index("turn-approvals") < shape.index("message-text"), shape
     assert not end["bottomBar"], "the separate status bar is back"
 
     # Nothing spins on a finished turn. The gate rows ("Approved", "Approval
@@ -580,14 +583,26 @@ def test_the_fold_starts_collapsed_and_stays_where_the_reader_puts_it(
     pg.wait_for_timeout(800)
 
     _send(pg, PROMPT)
-    pg.wait_for_selector(".message-assistant .agent-progress", timeout=60000)
-
-    assert _shape(pg)["foldCollapsed"] is True, (
-        "a live turn opened with its thoughts already unfolded"
+    # The first step asks before it runs. The tool row exists once it runs.
+    pg.wait_for_selector(
+        ".turn-approvals-rows .hitl-approval-card button:not([disabled])",
+        timeout=60000,
     )
+    pg.click(".turn-approvals-rows .hitl-approval-card button:not([disabled])")
+    pg.wait_for_selector(".message-assistant .turn-tool", timeout=60000)
 
-    pg.click(".message-assistant .agent-progress .agent-progress-header")
-    assert _shape(pg)["foldCollapsed"] is False
+    # A tool row's details start closed. Opening one is the reader's
+    # choice; a later paint must not shut it or open the others.
+    assert pg.evaluate(
+        "() => document.querySelector('.message-assistant .turn-tool')"
+        ".classList.contains('is-open')"
+    ) is False
+
+    pg.click(".message-assistant .turn-tool .turn-tool-toggle")
+    assert pg.evaluate(
+        "() => document.querySelector('.message-assistant .turn-tool')"
+        ".classList.contains('is-open')"
+    ) is True
 
     # Repaint the way a token stream does, across the turn-id promotion.
     pg.evaluate(
@@ -597,11 +612,12 @@ def test_the_fold_starts_collapsed_and_stays_where_the_reader_puts_it(
         "} }"
     )
     pg.wait_for_timeout(600)
-    assert _shape(pg)["foldCollapsed"] is False, (
-        "repaints closed a fold the reader opened (U08)"
-    )
+    assert pg.evaluate(
+        "() => document.querySelector('.message-assistant .turn-tool')"
+        ".classList.contains('is-open')"
+    ) is True, "repaints closed a row the reader opened (U08)"
 
-    pg.click(".message-assistant .agent-progress .agent-progress-header")
+    pg.click(".message-assistant .turn-tool .turn-tool-toggle")
     pg.evaluate(
         "() => { for (let i = 0; i < 25; i++) {"
         " window.KazmaChat.applyTurnEvent("
@@ -609,9 +625,10 @@ def test_the_fold_starts_collapsed_and_stays_where_the_reader_puts_it(
         "} }"
     )
     pg.wait_for_timeout(600)
-    assert _shape(pg)["foldCollapsed"] is True, (
-        "repaints reopened a fold the reader closed (U08)"
-    )
+    assert pg.evaluate(
+        "() => document.querySelector('.message-assistant .turn-tool')"
+        ".classList.contains('is-open')"
+    ) is False, "repaints reopened a row the reader closed (U08)"
 
 # ══════════════════════════════════════════════════════════════════════
 # Session switch during updates
@@ -828,8 +845,13 @@ def test_the_answer_region_is_empty_while_the_turn_is_asking(
         "the turn is paused for approval and the answer region already "
         f"has text in it: {facts['answer'][:120]!r}"
     )
-    assert facts["foldCollapsed"], (
-        "the thoughts fold is open at a pause; it is collapsed by default"
+    # The narration stays in the flow, where it streamed. The folded
+    # panel that used to hold it is gone (2026-09-20, re-pointed 2026-12-09).
+    assert page.locator(".message-assistant .turn-narration").count() >= 1, (
+        "the narration left the screen while the turn is asking"
+    )
+    assert page.locator(".message-assistant .agent-progress").count() == 0, (
+        "the folded activity panel is back"
     )
 
 

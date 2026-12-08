@@ -476,11 +476,17 @@ assert("...while still delivering its own",
 // retroactively, when a differing final arrived, which on a resume leg
 // is the backfill frame. Hence the swap the moment Approve was clicked.
 //
-// The rule now: when the model asks to ACT, whatever it said first was
-// thinking out loud.
+// The rule now: when the model asks to ACT, what it already wrote stays
+// where it was written. It is not moved into a thoughts fold, and it is
+// not copied into a second place.
 
 function narrated(turnId, text) {
   return TD.applyEvent(TD.empty(turnId), { type: "token", content: text });
+}
+
+function textParts(doc) {
+  return (doc.parts || []).filter(function (p) { return p && p.type === "text"; })
+    .map(function (p) { return String(p.text || "").trim(); });
 }
 
 var narrating = narrated("t-fold", "Reading the layout first.");
@@ -490,22 +496,17 @@ assert("narration is visible while it streams",
 var atGate = TD.applyEvent(narrating, {
   type: "hitl", interrupt_id: "g1", tool: "file_write", state: "pending",
 });
-assert("a gate empties the answer region",
-  TD.textOf(atGate.parts) === "");
-assert("...and the narration is in the thoughts region",
-  atGate.parts.filter(function (p) {
-    return p.type === "reasoning" && p.text === "Reading the layout first.";
-  }).length === 1);
+assert("a gate leaves the narration where it streamed",
+  textParts(atGate).join("|") === "Reading the layout first.");
+assert("...and does not also file it as a thought",
+  atGate.parts.filter(function (p) { return p.type === "reasoning"; }).length === 0);
 
-// Idempotent (U04): a replayed gate frame must not fold anything twice
-// or resurrect what it folded.
+// Idempotent (U04): a replayed gate frame must not copy the narration.
 var gateAgain = TD.applyEvent(atGate, {
   type: "hitl", interrupt_id: "g1", tool: "file_write", state: "pending",
 });
 assert("a replayed gate frame changes nothing",
-  TD.textOf(gateAgain.parts) === "" &&
-  gateAgain.parts.filter(function (p) { return p.type === "reasoning"; })
-    .length === 1);
+  textParts(gateAgain).join("|") === "Reading the layout first.");
 
 // The PAUSE FRAME carries the narration too.
 //
@@ -519,7 +520,7 @@ var paused = TD.applyEvent(atGate, {
   content: "Reading the layout first.",
 });
 assert("the pause frame does not put the narration back",
-  TD.textOf(paused.parts) === "");
+  textParts(paused).join("|") === "Reading the layout first.");
 assert("...and the turn is marked paused", paused.status === "paused");
 
 // A turn that finishes normally still gets its answer from the frame.
@@ -533,8 +534,9 @@ assert("a completed turn keeps its answer",
 var atTool = TD.applyEvent(narrated("t-fold2", "Let me look that up."), {
   type: "tool_call", tool_name: "web_search", tool_call_id: "c1",
 });
-assert("a tool start folds the narration too",
-  TD.textOf(atTool.parts) === "");
+assert("a tool start leaves the narration in front of the tool",
+  textParts(atTool).join("|") === "Let me look that up." &&
+  atTool.parts.some(function (p) { return p.type === "tool"; }));
 
 // ...but a tool RESULT must not: by then the next leg may already be
 // streaming, and folding would hide text the reader is watching appear.
@@ -545,18 +547,16 @@ var afterResult = TD.applyEvent(midNext, {
   result: "ok",
 });
 assert("a tool result does not fold the next leg's text",
-  afterResult.narrationLive === "Found it." && TD.textOf(afterResult.parts) === "");
+  textParts(afterResult).join("|") === "Let me look that up.|Found it.");
 
 // Across legs the thoughts ACCUMULATE — leg one's narration is not lost
 // when leg two narrates something else.
 var leg2 = TD.applyEvent(afterResult, {
   type: "hitl", interrupt_id: "g2", tool: "shell_exec", state: "pending",
 });
-var thoughts = leg2.parts.filter(function (p) { return p.type === "reasoning"; });
-assert("both legs' narration survives in one thoughts part",
-  thoughts.length === 1 &&
-  thoughts[0].text.indexOf("Let me look that up.") === 0 &&
-  thoughts[0].text.indexOf("Found it.") > 0);
+assert("both legs' narration survives, in order",
+  textParts(leg2)[0] === "Let me look that up." &&
+  textParts(leg2)[1] === "Found it.");
 
 // And the real answer still lands in the answer region.
 var answered = TD.applyEvent(leg2, {
@@ -564,8 +564,9 @@ var answered = TD.applyEvent(leg2, {
 });
 assert("the final answer is the answer",
   TD.textOf(answered.parts) === "All done.");
-assert("...and it did not eat the thoughts",
-  answered.parts.filter(function (p) { return p.type === "reasoning"; }).length === 1);
+assert("...and it did not eat the earlier narration",
+  textParts(answered)[0] === "Let me look that up." &&
+  textParts(answered)[1] === "Found it.");
 
 // A finished turn is not re-folded: a late gate frame on a done turn
 // must not hide the answer that is already on screen.
@@ -598,7 +599,8 @@ for (const type of ['tool_start', 'tool_call', 'tool_lifecycle']) {
     type, tool_name: 'web_search', tool_call_id: 'c1', seq: 104,
   });
   assert('repeated ' + type + ' does not fold the next leg',
-    live.narrationLive === 'Found it.' && TD.textOf(live.parts) === '');
+    textParts(live).indexOf('Found it.') >= 0 &&
+    textParts(live).filter(function (t) { return t === 'Found it.'; }).length === 1);
 }
 for (const status of ['tool_completed', 'tool_failed']) {
   const live = TD.applyEvent(narrated('late-tool', 'Response in progress'), {
@@ -627,39 +629,49 @@ for (const event of [
 var stepped = TD.applyEvent(narrated("t-step", "First I check the date."), {
   type: "tool_call", tool_name: "current_datetime", tool_call_id: "s1", seq: 1,
 });
-assert("the first fold still moves the answer into thoughts",
-  TD.textOf(stepped.parts) === "" &&
-  stepped.parts.some(function (p) {
-    return p.type === "reasoning" && p.text === "First I check the date.";
-  }));
+assert("the first narration stays in front of the tool",
+  textParts(stepped).join("|") === "First I check the date." &&
+  stepped.parts.map(function (p) { return p.type; }).join(",") === "text,tool");
 stepped = TD.applyEvent(stepped, {
   type: "token", content: "Now I check the time again.", seq: 2,
 });
-assert("the next narration is the live row, not the answer",
-  stepped.narrationLive === "Now I check the time again." &&
-  TD.textOf(stepped.parts) === "");
+assert("the next narration is its own stretch",
+  textParts(stepped).join("|") === "First I check the date.|Now I check the time again.");
 stepped = TD.applyEvent(stepped, {
   type: "tool_call", tool_name: "current_datetime", tool_call_id: "s2", seq: 3,
 });
-assert("the next tool settles that narration and keeps the first",
-  stepped.narrationLive === "" && TD.textOf(stepped.parts) === "" &&
-  stepped.parts.filter(function (p) { return p.type === "reasoning"; })
-    .some(function (p) {
-      return p.text.indexOf("First I check the date.") >= 0 &&
-        p.text.indexOf("Now I check the time again.") >= 0;
-    }));
+assert("the next tool keeps both narrations, in order",
+  textParts(stepped).join("|") === "First I check the date.|Now I check the time again." &&
+  stepped.parts.map(function (p) { return p.type; }).join(",") === "text,tool,text,tool");
 stepped = TD.applyEvent(stepped, { type: "token", content: "It is Tuesday.", seq: 4 });
-assert("the final stretch stays out of the answer while the turn runs",
-  stepped.narrationLive === "It is Tuesday." && TD.textOf(stepped.parts) === "");
+assert("the final stretch is the last part while the turn runs",
+  textParts(stepped).join("|") === "First I check the date.|Now I check the time again.|It is Tuesday.");
 var steppedDone = TD.applyEvent(stepped, {
   type: "turn_complete", content: "It is Tuesday.", seq: 5,
 });
 assert("the end puts the final stretch in the answer once",
   TD.textOf(steppedDone.parts) === "It is Tuesday." &&
-  steppedDone.narrationLive === "");
-assert("...and does not copy it into the thoughts",
-  steppedDone.parts.filter(function (p) { return p.type === "reasoning"; })
-    .every(function (p) { return p.text.indexOf("It is Tuesday.") < 0; }));
+  textParts(steppedDone).filter(function (t) { return t === "It is Tuesday."; }).length === 1);
+assert("...and does not copy it into the earlier stretches",
+  textParts(steppedDone).slice(0, -1).every(function (t) { return t.indexOf("It is Tuesday.") < 0; }));
+
+// The checkpoint's answer is shorter than the stream. Merging it must not
+// rewrite the narration the last tool already follows.
+var storedFlow = [
+  { type: "text", text: "First I check the date.", stretch: 0 },
+  { type: "tool", name: "current_datetime", call_id: "s1", state: "done", result: "ok" },
+  { type: "text", text: "Now I check the time again.", stretch: 1 },
+  { type: "tool", name: "current_datetime", call_id: "s2", state: "done", result: "ok" },
+];
+var reloadedFlow = TD.mergeParts(storedFlow, TD.partsFromStream(
+  "First I check the date.\n\nNow I check the time again.\n\nIt is Tuesday.",
+  "It is Tuesday."
+));
+assert("reload keeps the answer after the last tool",
+  reloadedFlow.map(function (p) { return p.type; }).join(",") === "text,tool,text,tool,text" &&
+  reloadedFlow.filter(function (p) { return p.type === "text"; }).map(function (p) {
+    return String(p.text || "").trim();
+  }).join("|") === "First I check the date.|Now I check the time again.|It is Tuesday.");
 
 // ── Reattach of a running stepped turn ──────────────────────────────
 //
@@ -682,10 +694,10 @@ var reattach = TD.applyEvent(TD.empty("t-re"), {
     { type: "text", text: stretch },
   ],
 });
-assert("an open stepped snapshot keeps the answer empty",
-  TD.textOf(reattach.parts) === "");
-assert("...and the checkpoint text is the live stretch",
-  reattach.narrationLive === stretch);
+assert("an open stepped snapshot shows the stretch once",
+  textParts(reattach).join("|") === stretch);
+assert("...and not also in a side buffer",
+  reattach.narrationLive === "");
 assert("...and the turn is still streaming", reattach.status === "streaming");
 assert("...and the narration stays in the thoughts",
   reattach.parts.some(function (p) {
@@ -706,19 +718,19 @@ var peeled = TD.applyEvent(TD.empty("t-peel"), {
   ],
 });
 assert("a glued checkpoint peels the narration off the live stretch",
-  peeled.narrationLive === stretch && TD.textOf(peeled.parts) === "");
+  textParts(peeled).join("|") === stretch && peeled.narrationLive === "");
 
 var replayed = TD.applyEvent(reattach, {
   type: "token", content: "sentence1 of the final answer. ", seq: 20,
 });
 assert("a replayed chunk already in the stretch is not appended",
-  replayed.narrationLive === stretch && TD.textOf(replayed.parts) === "");
+  textParts(replayed).join("|") === stretch && replayed.narrationLive === "");
 var continued = TD.applyEvent(replayed, {
   type: "token", content: " sentence3 of the final answer.", seq: 21,
 });
 assert("a new chunk extends the live stretch only",
-  continued.narrationLive === stretch + " sentence3 of the final answer."
-  && TD.textOf(continued.parts) === "");
+  textParts(continued).join("|") === stretch + " sentence3 of the final answer."
+  && continued.narrationLive === "");
 
 var behind = TD.applyEvent(continued, {
   type: "hydrate",
@@ -733,8 +745,7 @@ var behind = TD.applyEvent(continued, {
   ],
 });
 assert("a later shorter snapshot does not shrink the live stretch",
-  behind.narrationLive === continued.narrationLive
-  && TD.textOf(behind.parts) === "");
+  textParts(behind).join("|") === textParts(continued).join("|"));
 
 var plainOpen = TD.applyEvent(TD.empty("t-plain"), {
   type: "hydrate",

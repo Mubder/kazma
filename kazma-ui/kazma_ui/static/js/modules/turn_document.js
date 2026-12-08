@@ -250,7 +250,14 @@
 
   function partKey(part) {
     var kind = String((part && part.type) || '');
-    if (kind === 'text') return 'text';
+    if (kind === 'text') {
+      // Stretch 0 keeps the legacy answer key, so the node appendMessage
+      // already built stays that stretch. Later stretches are their own keys.
+      if (part.stretch != null && part.stretch !== '' && String(part.stretch) !== '0') {
+        return 'text#' + String(part.stretch);
+      }
+      return 'text';
+    }
     if (kind === 'reasoning') return 'reasoning';
     if (kind === 'tool') {
       // One slot PER CALL, keyed by the graph's own run id when the
@@ -336,6 +343,10 @@
     out.type = 'tool';
     if (!String(incoming.result || '').trim() && String(existing.result || '').trim()) {
       out.result = existing.result;
+    }
+    // The one-line summary (the call's arguments) survives the result.
+    if (!String(incoming.summary || '').trim() && String(existing.summary || '').trim()) {
+      out.summary = existing.summary;
     }
     return out;
   }
@@ -589,9 +600,202 @@
     return out;
   }
 
+  function stretchOf(part) {
+    if (!part || part.type !== 'text' || part.stretch == null || part.stretch === '') return null;
+    var n = Number(part.stretch);
+    return isFinite(n) ? n : null;
+  }
+
+  function anyStretch(list) {
+    for (var i = 0; i < (list || []).length; i++) {
+      if (stretchOf(list[i]) != null) return true;
+    }
+    return false;
+  }
+
+  /** Unkeyed text only. Stretched parts are not the single legacy answer. */
+  function unkeyedText(parts) {
+    var text = '';
+    for (var i = 0; i < (parts || []).length; i++) {
+      var p = parts[i];
+      if (p && p.type === 'text' && stretchOf(p) == null && String(p.text || '').trim()) {
+        text = String(p.text).trim();
+      }
+    }
+    return text;
+  }
+
+  function reasoningAlreadyShown(part, out) {
+    var body = String((part && part.text) || '').trim();
+    if (!body) return true;
+    var chunks = [];
+    for (var i = 0; i < out.length; i++) {
+      if (out[i] && out[i].type === 'text' && String(out[i].text || '').trim()) {
+        chunks.push(String(out[i].text).trim());
+      }
+    }
+    if (!chunks.length) return false;
+    var joined = chunks.join('\n\n');
+    if (joined.indexOf(body) >= 0 || body.indexOf(joined) === 0) return true;
+    var paras = body.split(/\n\n+/);
+    for (var p = 0; p < paras.length; p++) {
+      var para = paras[p].trim();
+      if (!para) continue;
+      var hit = false;
+      for (var c = 0; c < chunks.length; c++) {
+        if (chunks[c] === para || chunks[c].indexOf(para) >= 0 || para.indexOf(chunks[c]) >= 0) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Parts in event order: each text stretch keeps its place. An unkeyed
+   * text (a legacy final, or the content column) updates the last stretch
+   * instead of becoming a second answer. A reasoning blob already present
+   * as those stretches is not copied again.
+   */
+  function mergeOrdered(existing, incoming) {
+    var out = [];
+    var seen = {};
+    function atKey(key) {
+      for (var i = 0; i < out.length; i++) {
+        if (partKey(out[i]) === key) return i;
+      }
+      return -1;
+    }
+    function add(part, replace) {
+      if (!part) return;
+      if (part.type === 'text' && stretchOf(part) == null) return;
+      // A terminal activity row often has no call id. The keyed row is
+      // that call; appending the keyless copy put a tool after the answer.
+      if (part.type === 'tool' && !toolCallIdOf(part)) {
+        var name = String(part.name || part.title || '');
+        for (var ti = 0; ti < out.length; ti++) {
+          if (out[ti] && out[ti].type === 'tool' && toolCallIdOf(out[ti])
+              && String(out[ti].name || out[ti].title || '') === name) return;
+        }
+      }
+      var key = partKey(part);
+      var at = seen[key] ? atKey(key) : -1;
+      if (at >= 0) {
+        if (!replace) return;
+        if (part.type === 'text') {
+          var copy = {};
+          var k;
+          for (k in out[at]) {
+            if (Object.prototype.hasOwnProperty.call(out[at], k)) copy[k] = out[at][k];
+          }
+          copy.text = mergeLiveStretch(String(out[at].text || ''), 0, String(part.text || '')).live;
+          copy.type = 'text';
+          copy.stretch = stretchOf(part);
+          out[at] = copy;
+        } else if (part.type === 'tool') out[at] = mergeToolPart(out[at], part);
+        else if (part.type === 'hitl') out[at] = mergeHitlPart(out[at], part);
+        else if (part.type === 'reasoning') out[at] = mergeReasoningPart(out[at], part);
+        else if (part.type === 'thinking') out[at] = mergeThinkingPart(out[at], part);
+        else if (part.type === 'plan' || part.type === 'memory') {
+          var repl = {};
+          for (k in part) {
+            if (Object.prototype.hasOwnProperty.call(part, k)) repl[k] = part[k];
+          }
+          out[at] = repl;
+        }
+        return;
+      }
+      if (part.type === 'reasoning' && reasoningAlreadyShown(part, out)) return;
+      seen[key] = 1;
+      out.push(part);
+    }
+    var i;
+    for (i = 0; i < existing.length; i++) add(existing[i], false);
+    for (i = 0; i < incoming.length; i++) add(incoming[i], true);
+    var bare = unkeyedText(incoming) || unkeyedText(existing);
+    if (!bare) return out;
+    var stretches = [];
+    var last = -1;
+    for (i = 0; i < out.length; i++) {
+      if (stretchOf(out[i]) != null) { stretches.push(i); last = i; }
+    }
+    if (last < 0) {
+      out.push({ type: 'text', text: bare });
+      return out;
+    }
+    for (i = 0; i < stretches.length - 1; i++) {
+      if (String(out[stretches[i]].text || '').trim() === bare) return out;
+    }
+    var earlier = [];
+    for (i = 0; i < stretches.length - 1; i++) {
+      var bit = String(out[stretches[i]].text || '').trim();
+      if (bit) earlier.push(bit);
+    }
+    var prefix = earlier.join('\n\n');
+    var use = bare;
+    if (prefix && bare.indexOf(prefix) === 0) use = bare.slice(prefix.length).trim();
+    if (!use) return out;
+    var cur = String(out[last].text || '');
+    // A tool already sits after this narration. The checkpoint's answer is
+    // the next stretch, after that tool. Writing it into the narration left
+    // the tool after the answer on reload (2026-12-09).
+    if (last < out.length - 1) {
+      if (cur && use.indexOf(cur) === 0) {
+        var rest = use.slice(cur.length);
+        if (!rest.trim()) return out;
+        if (rest.indexOf('\n\n') < 0) {
+          var grown = {};
+          var gk;
+          for (gk in out[last]) {
+            if (Object.prototype.hasOwnProperty.call(out[last], gk)) grown[gk] = out[last][gk];
+          }
+          grown.text = mergeLiveStretch(cur, 0, use).live;
+          grown.type = 'text';
+          out[last] = grown;
+          return out;
+        }
+        use = rest.trim();
+      } else if (cur.indexOf(use) === 0) return out;
+      var nxtStretch = 0;
+      for (i = 0; i < out.length; i++) {
+        var got = stretchOf(out[i]);
+        if (got != null && got + 1 > nxtStretch) nxtStretch = got + 1;
+      }
+      out.push({ type: 'text', text: use, stretch: nxtStretch });
+      return out;
+    }
+    var doubled = use && cur.indexOf(use) === 0 && cur.slice(-use.length) === use
+      && cur.length > use.length && cur.slice(0, cur.length - use.length).trim() === use;
+    var sameStretch = use.indexOf(cur) === 0 || cur.indexOf(use) === 0;
+    if (!doubled && !sameStretch && stretches.length > 1) {
+      var more = 0;
+      for (i = 0; i < out.length; i++) {
+        var gotMore = stretchOf(out[i]);
+        if (gotMore != null && gotMore + 1 > more) more = gotMore + 1;
+      }
+      out.push({ type: 'text', text: use, stretch: more });
+      return out;
+    }
+    var nextText = doubled
+      ? use
+      : (sameStretch ? mergeLiveStretch(cur, 0, use).live : use);
+    var updated = {};
+    var uk;
+    for (uk in out[last]) {
+      if (Object.prototype.hasOwnProperty.call(out[last], uk)) updated[uk] = out[last][uk];
+    }
+    updated.text = nextText;
+    updated.type = 'text';
+    out[last] = updated;
+    return out;
+  }
+
   function mergeParts(existing, incoming) {
     existing = (existing || []).filter(function (p) { return p && typeof p === 'object'; });
     incoming = (incoming || []).filter(function (p) { return p && typeof p === 'object'; });
+    if (anyStretch(existing) || anyStretch(incoming)) return mergeOrdered(existing, incoming);
     var oldText = textOf(existing);
     var newText = textOf(incoming);
     var out = [];
@@ -852,10 +1056,12 @@
     if (type === 'tool_start' || type === 'tool_call' || type === 'tool_lifecycle') {
       var toolState = ev.status === 'tool_completed' ? 'done'
         : (ev.status === 'tool_failed' ? 'failed' : 'running');
+      var inputs = String(ev.inputs || ev.args || ev.detail || step.detail || '');
       var startPart = {
         type: 'tool',
         name: String(ev.tool_name || ev.name || step.title || 'tool'),
-        result: String(ev.result || ev.error || ev.inputs || ev.args || ev.detail || step.detail || ''),
+        result: String(ev.result || ev.error || inputs),
+        summary: inputs.slice(0, 240),
         state: toolState,
       };
       if (ev.tool_call_id) startPart.call_id = String(ev.tool_call_id);
@@ -954,40 +1160,171 @@
   }
 
   /**
-   * An open stepped turn's checkpoint text is the stream, not the answer.
+   * An open turn's checkpoint text stays the text part it already is.
    *
-   * The answer region stays empty. The stretch (the text after the folded
-   * narration) is the live row. A pending gate is a real pause and keeps
-   * the text where the gate fold put it.
+   * Moving it into a side buffer painted it twice (the answer and the
+   * live row) or hid it. A replay must not append the seed again, so the
+   * next chunk is aligned (`liveAck` -1) instead of concatenated.
+   * A text part that starts with the folded narration is the glued
+   * checkpoint: the prefix is already a reasoning part, and only the
+   * suffix is this stretch.
    */
-  function liftOpenStretch(next, ev) {
-    if (!(ev.open || ev.pending) || !turnIsStepped(next)) return next;
-    var hitl = hitlPartOf(next.parts);
-    if (hitl && String(hitl.state || 'pending') === 'pending') return next;
+  function peelGluedText(next) {
     var reasoning = reasoningText(next.parts);
-    var text = '';
-    var kept = [];
-    for (var i = 0; i < next.parts.length; i++) {
-      var p = next.parts[i];
-      if (!p) continue;
-      if (p.type === 'text') {
-        var t = String(p.text || '').trim();
-        if (t) text = t;
-        continue;
+    if (!reasoning) return;
+    var parts = next.parts || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (!p || p.type !== 'text') continue;
+      var t = String(p.text || '').trim();
+      if (t.indexOf(reasoning) === 0 && t !== reasoning) {
+        var copy = {};
+        var k;
+        for (k in p) {
+          if (Object.prototype.hasOwnProperty.call(p, k)) copy[k] = p[k];
+        }
+        copy.text = t.slice(reasoning.length).trim();
+        parts[i] = copy;
       }
-      kept.push(p);
+      break;
     }
-    var stretch = text;
-    if (reasoning && stretch.indexOf(reasoning) === 0) {
-      stretch = stretch.slice(reasoning.length).trim();
+  }
+
+  function liftOpenStretch(next, ev) {
+    if (!(ev.open || ev.pending)) return next;
+    peelGluedText(next);
+    var parts = next.parts || [];
+    var last = parts.length ? parts[parts.length - 1] : null;
+    if (last && last.type === 'text') next.liveAck = -1;
+    next.narrationLive = '';
+    // A stepped turn that is still open is streaming, unless a gate is
+    // waiting. A plain reply keeps the status hydrate already chose.
+    if (turnIsStepped(next)) {
+      var hitl = hitlPartOf(next.parts);
+      if (!(hitl && String(hitl.state || 'pending') === 'pending')) {
+        next.status = 'streaming';
+      }
     }
-    var merged = mergeLiveStretch(String(next.narrationLive || ''), next.liveAck, stretch);
-    next.parts = kept;
-    next.stream = '';
-    next.narrationLive = merged.live;
-    next.liveAck = merged.ack;
-    next.status = 'streaming';
     return next;
+  }
+
+  /** The stretch still being written: the trailing text part. */
+  function openTextIndex(parts) {
+    if (!parts || !parts.length) return -1;
+    var last = parts[parts.length - 1];
+    return (last && last.type === 'text') ? parts.length - 1 : -1;
+  }
+
+  function nextStretch(parts) {
+    var n = 0;
+    for (var i = 0; i < (parts || []).length; i++) {
+      var s = stretchOf(parts[i]);
+      if (s != null && s + 1 > n) n = s + 1;
+    }
+    return n;
+  }
+
+  /**
+   * Write *chunk* into the open text stretch. A tool, a thought or a gate
+   * closes the stretch: the next chunk starts a new part after it, and
+   * the earlier part stays where it was.
+   */
+  function writeChunk(next, chunk, full) {
+    chunk = String(chunk || '');
+    if (!chunk) return;
+    var parts = (next.parts || []).slice();
+    var at = openTextIndex(parts);
+    var part;
+    if (at < 0) {
+      part = { type: 'text', text: '', stretch: nextStretch(parts) };
+      parts.push(part);
+      at = parts.length - 1;
+      next.liveAck = 0;
+    } else {
+      part = {};
+      var k;
+      for (k in parts[at]) {
+        if (Object.prototype.hasOwnProperty.call(parts[at], k)) part[k] = parts[at][k];
+      }
+      if (part.stretch == null || part.stretch === '') part.stretch = nextStretch(parts.slice(0, at));
+      parts[at] = part;
+    }
+    var absorbed = full
+      ? mergeLiveStretch(String(part.text || ''), next.liveAck, chunk)
+      : absorbLive(String(part.text || ''), next.liveAck, chunk);
+    part.text = absorbed.live;
+    next.liveAck = absorbed.ack;
+    next.parts = parts;
+    next.narrationLive = '';
+    next.stream = String(part.text || '');
+    next.status = 'streaming';
+  }
+
+  /** The turn's end: the last stretch is the answer. Earlier stretches stay. */
+  function settleAnswer(next, finalText) {
+    finalText = String(finalText || '').trim();
+    if (!finalText) return;
+    var parts = (next.parts || []).slice();
+    var stretches = [];
+    var i;
+    for (i = 0; i < parts.length; i++) {
+      if (parts[i] && parts[i].type === 'text') stretches.push(i);
+    }
+    if (!stretches.length) {
+      parts.push({ type: 'text', text: finalText, stretch: 0 });
+      next.parts = parts;
+      next.stream = finalText;
+      return;
+    }
+    var last = stretches[stretches.length - 1];
+    // A plain reply has one stretch. When the terminal text is a different
+    // sentence, the stream was not the answer: keep it as reasoning, the
+    // same rule partsFromStream has always used. A stepped turn does not
+    // do this — its earlier stretches are already their own parts.
+    if (stretches.length === 1 && !turnIsStepped(next)) {
+      var only = String(parts[last].text || '').trim();
+      if (only && only !== finalText && finalText.indexOf(only) !== 0 && only.indexOf(finalText) !== 0) {
+        var kept = [];
+        for (i = 0; i < parts.length; i++) {
+          if (i !== last) kept.push(parts[i]);
+        }
+        next.parts = mergeParts(kept, partsFromStream(only, finalText));
+        next.stream = finalText;
+        return;
+      }
+    }
+    for (i = 0; i < stretches.length - 1; i++) {
+      if (String(parts[stretches[i]].text || '').trim() === finalText) return;
+    }
+    var earlier = [];
+    for (i = 0; i < stretches.length - 1; i++) {
+      var bit = String(parts[stretches[i]].text || '').trim();
+      if (bit) earlier.push(bit);
+    }
+    var prefix = earlier.join('\n\n');
+    var use = finalText;
+    if (prefix && finalText.indexOf(prefix) === 0) use = finalText.slice(prefix.length).trim();
+    if (!use) return;
+    var cur = String(parts[last].text || '');
+    if (!(use.indexOf(cur) === 0 || cur.indexOf(use) === 0)) {
+      // A different sentence is the next stretch, not a rewrite of the
+      // narration already on screen.
+      parts.push({ type: 'text', text: use, stretch: nextStretch(parts) });
+      next.parts = parts;
+      next.stream = use;
+      return;
+    }
+    var nextText = mergeLiveStretch(cur, 0, use).live;
+    var copy = {};
+    var k;
+    for (k in parts[last]) {
+      if (Object.prototype.hasOwnProperty.call(parts[last], k)) copy[k] = parts[last][k];
+    }
+    if (copy.stretch == null || copy.stretch === '') copy.stretch = stretches.length - 1;
+    copy.text = nextText;
+    parts[last] = copy;
+    next.parts = parts;
+    next.stream = nextText;
   }
 
   function applyEvent(doc, ev) {
@@ -1122,26 +1459,14 @@
       else if ((hState === 'approved' || hState === 'denied' || hState === 'inflight')
           && (ev.open || ev.pending)) next.status = 'streaming';
       else next.status = (ev.open || ev.pending) ? 'paused' : 'done';
+      peelGluedText(next);
       return liftOpenStretch(next, ev);
     }
     if (type === 'token' || type === 'llm_delta') {
-      var chunk = String(ev.content || '');
-      // Before the first tool, the stretch is the answer, as a plain reply
-      // is. After it, the stretch is the live last row of the panel: it
-      // must not pass through the answer region again.
-      if (turnIsStepped(next)) {
-        var absorbed = ev.full
-          ? mergeLiveStretch(next.narrationLive, next.liveAck, chunk)
-          : absorbLive(next.narrationLive, next.liveAck, chunk);
-        next.narrationLive = absorbed.live;
-        next.liveAck = absorbed.ack;
-        next.status = 'streaming';
-        return next;
-      }
-      if (ev.full) next.stream = chunk;
-      else next.stream += chunk;
-      next.parts = mergeParts(next.parts, partsFromStream(next.stream, next.stream));
-      next.status = 'streaming';
+      // Every stretch is a text part, in the order it was written. A tool
+      // below it does not move it. Before the first tool this part is the
+      // answer; after it, a later stretch is, and only once the turn ends.
+      writeChunk(next, String(ev.content || ''), !!ev.full);
       return next;
     }
     if (type === 'task_plan') {
@@ -1204,26 +1529,21 @@
         if (doneS >= next.elapsedS) next.elapsedS = doneS;
         next.elapsedAtMs = nowMs();
       }
-      // A pause has not answered: the live stretch is narration and folds
-      // with the text part. A finished turn's live stretch is the answer,
-      // so it leaves the panel and does not also stay there.
-      var liveNow = String(next.narrationLive || '');
-      if (!ev.interrupted) {
-        next.narrationLive = '';
+      // A pause has not answered. The narration is already the text
+      // stretches; the frame's content must not be copied in again.
+      // A finished turn's last stretch is the answer and stays where it
+      // streamed. Earlier stretches stay above it.
+      next.narrationLive = '';
+      if (ev.interrupted) {
+        var said = String(ev.content || '').trim();
+        if (said && textOf(next.parts).indexOf(said) < 0) writeChunk(next, said, true);
+        next.status = 'paused';
         next.liveAck = 0;
+        return next;
       }
-      var finalText = String(ev.content || next.stream || liveNow || '');
-      next.parts = mergeParts(next.parts, partsFromStream(next.stream, finalText));
-      next.stream = finalText || next.stream;
-      next.status = ev.interrupted ? 'paused' : 'done';
-      // A PAUSED turn has not answered yet.
-      //
-      // The pause frame carries `content: content_acc` — the narration so
-      // far — and without this it lands as a `text` part, putting back
-      // under the CoT block exactly what the gate just folded away. The
-      // server agrees at the other end (`_hitl_persist_parts`), so live
-      // and hydrated say the same thing about a paused turn.
-      if (ev.interrupted) next = foldNarration(next);
+      settleAnswer(next, String(ev.content || next.stream || ''));
+      next.liveAck = 0;
+      next.status = 'done';
       return next;
     }
     if (type === 'capacity') {
@@ -1262,8 +1582,10 @@
       // announcements describe the earlier request, potentially while the
       // next response is already streaming. Folding on those erased both
       // the answer region and its token prefix until another token arrived.
+      // A new request does not move the text already on screen. The
+      // stretch stays; the gate is a row above the answer, not a fold.
       if (hitlState === 'pending' && iid && !hasPart(next, hitlPart)) {
-        next = foldNarration(next);
+        next.narrationLive = '';
       }
       next.parts = mergeParts(next.parts, [hitlPart]);
       // Any pending gate pauses the turn — not just the newest one. With one
@@ -1290,9 +1612,12 @@
       // something and then asked to act, so what it said was thinking.
       // Only on start -- a tool_result arriving must not fold whatever
       // the next leg has already begun streaming.
+      // A tool starting closes the open stretch. The text stays where it
+      // streamed; the tool is the next part. A result must not move it.
       if (toolish && String(extra[0].state || '') === 'running'
           && toolCallIdOf(extra[0]) && !hasPart(next, extra[0])) {
-        next = foldNarration(next);
+        next.narrationLive = '';
+        next.liveAck = 0;
       }
       next.parts = toolish
         ? replaceToolPart(next.parts, extra[0])

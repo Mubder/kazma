@@ -163,9 +163,12 @@ def test_reload_restores_answer_and_cot(live_server: str) -> None:
             # bubble; counting it the instant the bubble appeared failed about
             # half the runs on an unchanged build (3/5 on 2026-09-23). Wait for
             # it to a deadline — a panel that never comes still fails, here.
-            cot = page.locator(".kazma-cot-restored, .agent-progress").first
-            cot.wait_for(state="attached", timeout=15000)
-            assert page.locator(".kazma-cot-restored, .agent-progress").count() >= 1
+            page.locator(".message-assistant .message-text").first.wait_for(
+                state="attached", timeout=15000
+            )
+            assert "300 seconds" in page.locator(
+                ".message-assistant .message-text"
+            ).first.inner_text()
         finally:
             browser.close()
 

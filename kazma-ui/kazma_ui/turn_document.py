@@ -532,6 +532,18 @@ def split_stream_and_final(streamed: str, final: str) -> tuple[str, str]:
 def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     kind = str(part.get("type") or "")
     if kind == "text":
+        # One part per stretch, in event order. A legacy row has no stretch
+        # index and keeps the single answer key. Mirrors turn_document.js.
+        stretch = part.get("stretch")
+        if stretch is not None and stretch != "":
+            try:
+                n = int(stretch)
+            except (TypeError, ValueError):
+                return ("text",)
+            # Stretch 0 keeps the legacy answer key. Later stretches are
+            # their own keys. Mirrors turn_document.js:partKey.
+            if n != 0:
+                return (f"text#{n}",)
         return ("text",)
     if kind == "reasoning":
         # One thoughts fold per turn. Keying on text[:240] minted a new
@@ -675,6 +687,11 @@ def merge_tool_part(
         existing.get("result") or ""
     ).strip():
         out["result"] = existing["result"]
+    # The one-line summary (the call's arguments) survives the result.
+    if not str(incoming.get("summary") or "").strip() and str(
+        existing.get("summary") or ""
+    ).strip():
+        out["summary"] = existing["summary"]
     return out
 
 
@@ -712,13 +729,228 @@ def _thinking_of(parts: list[dict[str, Any]] | None) -> str:
     return "\n\n".join(t for t in texts if t)
 
 
+def _stretch_of(part: dict[str, Any] | None) -> int | None:
+    if not isinstance(part, dict) or part.get("type") != "text":
+        return None
+    stretch = part.get("stretch")
+    if stretch is None or stretch == "":
+        return None
+    try:
+        return int(stretch)
+    except (TypeError, ValueError):
+        return None
+
+
+def _any_stretch(parts: list[dict[str, Any]]) -> bool:
+    return any(_stretch_of(p) is not None for p in parts)
+
+
+def _unkeyed_text(parts: list[dict[str, Any]]) -> str:
+    text = ""
+    for part in parts:
+        if (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and _stretch_of(part) is None
+            and str(part.get("text") or "").strip()
+        ):
+            text = str(part.get("text") or "").strip()
+    return text
+
+
+def _reasoning_already_shown(part: dict[str, Any], out: list[dict[str, Any]]) -> bool:
+    body = str(part.get("text") or "").strip()
+    if not body:
+        return True
+    chunks = [
+        str(p.get("text") or "").strip()
+        for p in out
+        if isinstance(p, dict) and p.get("type") == "text" and str(p.get("text") or "").strip()
+    ]
+    if not chunks:
+        return False
+    joined = "\n\n".join(chunks)
+    if body in joined or joined.startswith(body):
+        return True
+    for para in (bit.strip() for bit in body.split("\n\n")):
+        if not para:
+            continue
+        if not any(chunk == para or para in chunk or chunk in para for chunk in chunks):
+            return False
+    return True
+
+
+def _longer_text(current: str, incoming: str) -> str:
+    """The longer of two copies of one stretch. Never shrink."""
+    current, incoming = str(current or ""), str(incoming or "")
+    if not current or incoming.startswith(current):
+        return current if len(current) >= len(incoming) else incoming
+    if current.startswith(incoming) or current.endswith(incoming):
+        return current
+    if incoming.endswith(current) or len(incoming) > len(current):
+        return incoming
+    return current
+
+
+def _merge_ordered(
+    existing: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Parts in event order. Each text stretch keeps its place.
+
+    An unkeyed text (a legacy final, or the content column) updates the
+    last stretch instead of becoming a second answer. A reasoning blob
+    already present as those stretches is not copied again. Mirrors
+    ``turn_document.js:mergeOrdered``.
+    """
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def _at(key: tuple[Any, ...]) -> int:
+        for i, part in enumerate(out):
+            if _part_key(part) == key:
+                return i
+        return -1
+
+    def _add(part: dict[str, Any], *, replace: bool) -> None:
+        if part.get("type") == "text" and _stretch_of(part) is None:
+            return
+        # A terminal activity row often has no call id. The keyed row from
+        # the live checkpoint is that same call; appending the keyless copy
+        # put a second tool after the answer on reload.
+        if part.get("type") == "tool" and not tool_call_id_of(part):
+            name = str(part.get("name") or part.get("title") or "")
+            if any(
+                p.get("type") == "tool"
+                and tool_call_id_of(p)
+                and str(p.get("name") or p.get("title") or "") == name
+                for p in out
+            ):
+                return
+        key = _part_key(part)
+        at = _at(key) if key in seen else -1
+        if at >= 0:
+            if not replace:
+                return
+            kind = part.get("type")
+            if kind == "text":
+                merged = dict(out[at])
+                merged["text"] = _longer_text(str(out[at].get("text") or ""), str(part.get("text") or ""))
+                merged["type"] = "text"
+                merged["stretch"] = _stretch_of(part)
+                out[at] = merged
+            elif kind == "tool":
+                out[at] = merge_tool_part(out[at], part)
+            elif kind == "hitl":
+                out[at] = merge_hitl_part(out[at], part)
+            elif kind == "reasoning":
+                out[at] = merge_reasoning_part(out[at], part)
+            elif kind == "thinking":
+                out[at] = _merge_thinking_part(out[at], part)
+            elif kind in ("plan", "memory"):
+                out[at] = dict(part)
+            return
+        if part.get("type") == "reasoning" and _reasoning_already_shown(part, out):
+            return
+        seen.add(key)
+        out.append(dict(part))
+
+    for part in existing:
+        _add(part, replace=False)
+    for part in incoming:
+        _add(part, replace=True)
+
+    bare = _unkeyed_text(incoming) or _unkeyed_text(existing)
+    if not bare:
+        return out
+    stretches = [i for i, part in enumerate(out) if _stretch_of(part) is not None]
+    if not stretches:
+        out.append({"type": "text", "text": bare})
+        return out
+    last = stretches[-1]
+    for index in stretches[:-1]:
+        if str(out[index].get("text") or "").strip() == bare:
+            return out
+    earlier = [
+        str(out[index].get("text") or "").strip()
+        for index in stretches[:-1]
+        if str(out[index].get("text") or "").strip()
+    ]
+    prefix = "\n\n".join(earlier)
+    use = bare[len(prefix):].strip() if prefix and bare.startswith(prefix) else bare
+    if not use:
+        return out
+    current = str(out[last].get("text") or "")
+    # A tool already sits after this narration. The checkpoint's answer is
+    # the next stretch, after that tool. Writing it into the narration left
+    # the tool after the answer on reload (2026-12-09).
+    if last < len(out) - 1:
+        if current and use.startswith(current):
+            rest = use[len(current):]
+            if not rest.strip():
+                return out
+            if "\n\n" not in rest:
+                updated = dict(out[last])
+                updated["text"] = _longer_text(current, use)
+                updated["type"] = "text"
+                out[last] = updated
+                return out
+            use = rest.strip()
+        elif current.startswith(use):
+            return out
+        nxt_i = 0
+        for part in out:
+            got = _stretch_of(part)
+            if got is not None and got + 1 > nxt_i:
+                nxt_i = got + 1
+        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        return out
+    # The stream is the answer twice (a model hop repeated the JSON). The
+    # terminal text is the one copy. A longer continuation of the same
+    # stretch does not end with that shorter text as its whole tail.
+    if (
+        use
+        and current.startswith(use)
+        and current.endswith(use)
+        and len(current) > len(use)
+        and current[: -len(use)].strip() == use
+    ):
+        nxt = use
+    elif use.startswith(current) or current.startswith(use):
+        nxt = _longer_text(current, use)
+    elif len(stretches) > 1:
+        # A different sentence on a stepped turn is the next stretch.
+        # Replacing the last narration with it hid that narration.
+        nxt_i = 0
+        for part in out:
+            got = _stretch_of(part)
+            if got is not None and got + 1 > nxt_i:
+                nxt_i = got + 1
+        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        return out
+    else:
+        nxt = use
+    updated = dict(out[last])
+    updated["text"] = nxt
+    updated["type"] = "text"
+    out[last] = updated
+    return out
+
+
 def merge_parts(
     existing: list[dict[str, Any]] | None,
     incoming: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Union of non-text parts; ``text`` last-write-wins; displaced text → reasoning."""
+    """Union of non-text parts; ``text`` last-write-wins; displaced text → reasoning.
+
+    A document that already names text stretches (``stretch``) keeps those
+    parts in event order instead. Legacy rows, which have no stretch, take
+    the path below.
+    """
     existing = [p for p in (existing or []) if isinstance(p, dict)]
     incoming = [p for p in (incoming or []) if isinstance(p, dict)]
+    if _any_stretch(existing) or _any_stretch(incoming):
+        return _merge_ordered(existing, incoming)
     old_text = text_of(existing)
     new_text = text_of(incoming)
 

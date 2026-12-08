@@ -3791,24 +3791,25 @@
   // A step's tool, named in the reader's language: [catalog key, English].
   // These were English literals, so an Arabic page read "Read file".
   var _TOOL_FRIENDLY = {
-    web_search: ['tool_search', 'Search'],
-    read_url: ['tool_read_page', 'Read page'],
-    read_url_to_file: ['tool_save_page', 'Save page'],
-    crawl_site: ['tool_crawl_site', 'Crawl site'],
-    crawl_page: ['tool_crawl_page', 'Crawl page'],
-    knowledge_ingest_url: ['tool_kb_ingest', 'KB ingest'],
-    knowledge_ingest_site: ['tool_kb_crawl', 'KB crawl'],
-    knowledge_search: ['tool_kb_search', 'KB search'],
-    knowledge_create_library: ['tool_kb_create', 'KB create'],
-    knowledge_list_libraries: ['tool_kb_list', 'KB list'],
-    file_read: ['tool_read_file', 'Read file'],
-    file_write: ['tool_write_file', 'Write file'],
-    file_delete: ['tool_delete_file', 'Delete file'],
-    file_list: ['tool_list_files', 'List files'],
-    file_search: ['tool_find_files', 'Find files'],
-    shell_exec: ['tool_shell', 'Shell'],
-    code_exec: ['tool_code', 'Code'],
-    python_exec: ['tool_python', 'Python'],
+    web_search: ['tool_search', 'Searched the web'],
+    read_url: ['tool_read_page', 'Read a page'],
+    read_url_to_file: ['tool_save_page', 'Saved a page'],
+    crawl_site: ['tool_crawl_site', 'Crawled a site'],
+    crawl_page: ['tool_crawl_page', 'Crawled a page'],
+    knowledge_ingest_url: ['tool_kb_ingest', 'Added to the library'],
+    knowledge_ingest_site: ['tool_kb_crawl', 'Crawled into the library'],
+    knowledge_search: ['tool_kb_search', 'Searched the library'],
+    knowledge_create_library: ['tool_kb_create', 'Created a library'],
+    knowledge_list_libraries: ['tool_kb_list', 'Listed libraries'],
+    file_read: ['tool_read_file', 'Read a file'],
+    file_write: ['tool_write_file', 'Wrote a file'],
+    file_delete: ['tool_delete_file', 'Deleted a file'],
+    file_list: ['tool_list_files', 'Listed files'],
+    file_search: ['tool_find_files', 'Found files'],
+    shell_exec: ['tool_shell', 'Ran a command'],
+    code_exec: ['tool_code', 'Ran code'],
+    python_exec: ['tool_python', 'Ran Python'],
+    current_datetime: ['tool_clock', 'Checked the clock'],
     digest_research_file: ['tool_digest', 'Digest'],
     list_research_chunks: ['tool_chunks', 'Chunks'],
     read_research_chunk: ['tool_chunk', 'Chunk'],
@@ -5409,29 +5410,8 @@
       try { KazmaBidi.apply(msgTextEl, content || ''); } catch (e) { /* ignore */ }
     }
 
-    // Restore the persisted CoT workbench (activity log / TurnDocument
-    // parts) for assistant messages when returning to a session.
-    var restoredActivity = (opts && opts.activity) || [];
-    if ((!restoredActivity || !restoredActivity.length) && opts && opts.parts
-        && window.KazmaTurnDocument && KazmaTurnDocument.activityOf) {
-      restoredActivity = KazmaTurnDocument.activityOf(opts.parts);
-    }
-    if (role === 'assistant' && restoredActivity && restoredActivity.length) {
-      restoredActivity = _withoutAnswerCopy(restoredActivity, content);
-      // Same turn id the renderer will bind this bubble under, so a fold
-      // the reader opened before a refresh comes back open rather than
-      // being a different turn as far as the preference store is
-      // concerned.
-      var cotPanel = _buildRestoredWorkbench(
-        restoredActivity, String((opts && (opts.turnId || opts.turn_id)) || '')
-      );
-
-      if (cotPanel) {
-        var textWrap = wrapper.querySelector('.message-text');
-        if (textWrap) textWrap.parentNode.insertBefore(cotPanel, textWrap);
-        else wrapper.querySelector('.message-content').appendChild(cotPanel);
-      }
-    }
+    // The flow is painted by renderTurn from the turn's parts. A folded
+    // workbench is not inserted here.
 
     if (role === 'user') {
       // Add message actions
@@ -8721,24 +8701,11 @@
     // record never said it ended, and "Kazma is thinking…" with a check read
     // as a step that finished (resilience plan I). It is drawn plain.
     rows = _endedRows(rows, doc);
-    // The stretch streaming after the first tool call: the live last row,
-    // under the steps already settled. It is not a text part, so the answer
-    // region stays empty until the turn ends and this row is cleared.
-    var live = String((doc && doc.narrationLive) || '').trim();
-    var st = String((doc && doc.status) || '');
-    if (live && st !== 'done' && st !== 'error' && st !== 'paused') {
-      rows = rows.concat([{
-        id: 'narration-live',
-        kind: 'thought',
-        title: 'Thoughts',
-        detail: live,
-        state: 'running',
-      }]);
-    }
     // A stored turn's reasoning can still end with the answer (the checkpoint
     // glued every hop, then the final text replaced it). The answer has its
     // own region: drop that copy so a reload does not show it twice.
-    if ((st === 'done' || st === 'error') && TD && typeof TD.textOf === 'function') {
+    var status = String((doc && doc.status) || '');
+    if ((status === 'done' || status === 'error') && TD && typeof TD.textOf === 'function') {
       var answer = String(TD.textOf((doc && doc.parts) || []) || '').trim();
       if (answer) {
         var kept = [];
@@ -9060,11 +9027,13 @@
     var TD = window.KazmaTurnDocument;
     var text = _answerFromDoc(TD, doc);
     if (!text) return;
-    // A plan feeds the RUNNING turn's workbench. This painter paints every
-    // turn -- each finished one on every reload -- and ingesting from those
-    // logged "Plan locked" as progress on the live turn, which painted a
-    // "Kazma is thinking…" header under a finished answer (2026-09-26).
-    if (_isRunningDoc(doc)) tryIngestPlanFromText(text);
+    // A plan feeds the RUNNING turn's narration, not the answer. This
+    // painter paints every turn, including each finished one on reload.
+    // Ingesting from the answer logged "Plan locked" and left a working
+    // header under a finished reply (2026-09-26).
+    if (_isRunningDoc(doc) && textEl.classList.contains('turn-narration')) {
+      tryIngestPlanFromText(text);
+    }
     var display = _scrubDsml(stripPlanFenceForDisplay(text));
     // A slot is never hidden by its own painter. (_rescueTurnDom used to
     // sweep the whole bubble for a text node left display:none by an
@@ -9098,42 +9067,6 @@
     if (String(doc.turnId || '') === _liveTurnId) _turnPainted = true;
   }
 
-  /**
-   * A stepped turn's live stretch, where a folded panel still shows it.
-   *
-   * After the first tool call the streamed text is the panel's live last
-   * row. The fold follows the reader (U08) and a new turn's panel is
-   * folded, so that row was hidden and the person saw nothing stream until
-   * the answer (2026-12-08). The same text is drawn under the header,
-   * outside the body; an open panel shows the row itself, so the stylesheet
-   * hides this line then. It goes when the turn ends, and the answer region
-   * takes the text.
-   */
-  function _paintLiveLine(panel, doc) {
-    var st = String((doc && doc.status) || '');
-    var live = (st === 'done' || st === 'error' || st === 'paused')
-      ? '' : String((doc && doc.narrationLive) || '').trim();
-    var line = null;
-    for (var i = 0; i < panel.children.length; i++) {
-      if (panel.children[i].classList.contains('agent-progress-live')) { line = panel.children[i]; break; }
-    }
-    if (!live) {
-      if (line) line.remove();
-      return;
-    }
-    if (!line) {
-      line = document.createElement('div');
-      line.className = 'agent-progress-live';
-      // The model's own words, in their own direction, never translated.
-      line.setAttribute('dir', 'auto');
-      line.setAttribute('translate', 'no');
-      var header = panel.querySelector('.agent-progress-header');
-      if (header && header.parentNode === panel) panel.insertBefore(line, header.nextSibling);
-      else panel.insertBefore(line, panel.firstChild);
-    }
-    if (line.textContent !== live) line.textContent = live;
-  }
-
   function _paintWorkbenchSlot(panel, doc) {
     var activity = _activityOfDoc(doc);
     if (!activity.length) return;
@@ -9151,7 +9084,6 @@
     // answer out of view. Both were the same mistake — execution state
     // deciding a presentation preference (invariant U08).
     _applyActivityFold(panel, (doc && doc.turnId) || '');
-    _paintLiveLine(panel, doc);
     panel.classList.remove('kazma-cot-restored');
     var titleEl = panel.querySelector('.agent-progress-title');
     if (titleEl) {
@@ -9375,6 +9307,190 @@
     if (el.innerHTML !== html) el.innerHTML = html;
   }
 
+  function _paintNarration(el, part) {
+    var text = String((part && part.text) || '').trim();
+    if (el.className !== 'turn-narration') el.className = 'turn-narration';
+    try { el.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
+    try { el.setAttribute('translate', 'no'); } catch (e2) { /* ignore */ }
+    if (el.textContent !== text) el.textContent = text;
+    try { el.setAttribute('data-md', text); } catch (e3) { /* ignore */ }
+    if (window.KazmaBidi) {
+      try { KazmaBidi.apply(el, text); } catch (eB) { /* ignore */ }
+    }
+  }
+
+  function _toolSummary(part) {
+    var summary = String((part && part.summary) || '').trim();
+    if (!summary) summary = String((part && (part.result || part.detail)) || '').trim();
+    var line = summary.split('\n')[0];
+    if (line.length > 96) line = line.slice(0, 96) + '\u2026';
+    return line;
+  }
+
+  function _buildToolRow() {
+    var el = document.createElement('div');
+    el.className = 'turn-tool';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-tool-toggle';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML =
+      '<span class="turn-tool-icon" aria-hidden="true"></span>' +
+      '<span class="turn-tool-label" translate="no"></span>' +
+      '<span class="turn-tool-summary" dir="auto" translate="no"></span>' +
+      '<span class="turn-tool-state" aria-hidden="true"></span>' +
+      '<span class="turn-tool-chev" aria-hidden="true">\u25B8</span>';
+    var detail = document.createElement('div');
+    detail.className = 'turn-tool-detail';
+    detail.setAttribute('dir', 'auto');
+    detail.setAttribute('translate', 'no');
+    detail.hidden = true;
+    el.appendChild(btn);
+    el.appendChild(detail);
+    btn.addEventListener('click', function () {
+      var open = !el.classList.contains('is-open');
+      el.classList.toggle('is-open', open);
+      detail.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var chev = el.querySelector('.turn-tool-chev');
+      if (chev) chev.textContent = open ? '\u25BE' : '\u25B8';
+    });
+    return el;
+  }
+
+  function _paintToolRow(el, part) {
+    var name = String((part && (part.name || part.title)) || '');
+    var label = _friendlyToolName(name);
+    var summary = _toolSummary(part);
+    var state = String((part && part.state) || 'done');
+    var failed = state === 'failed' || state === 'error';
+    var running = state === 'running' || state === 'pending';
+    var labelEl = el.querySelector('.turn-tool-label');
+    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    var sumEl = el.querySelector('.turn-tool-summary');
+    if (sumEl && sumEl.textContent !== summary) sumEl.textContent = summary;
+    var iconEl = el.querySelector('.turn-tool-icon');
+    if (iconEl) {
+      var glyph = _stepGlyph('tool', _toolFamily(name));
+      if (iconEl._kzGlyph !== glyph) { iconEl._kzGlyph = glyph; iconEl.innerHTML = glyph; }
+    }
+    var stateEl = el.querySelector('.turn-tool-state');
+    if (stateEl) {
+      var mark = running ? 'run' : (failed ? 'bad' : 'ok');
+      if (stateEl.getAttribute('data-mark') !== mark) {
+        stateEl.setAttribute('data-mark', mark);
+        if (running) stateEl.innerHTML = '<span class="turn-tool-spin"></span>';
+        else stateEl.textContent = failed ? '\u2715' : '\u2713';
+      }
+    }
+    var detail = el.querySelector('.turn-tool-detail');
+    var full = String((part && (part.result || part.detail)) || '').trim();
+    if (detail && detail.textContent !== full) detail.textContent = full;
+    var cls = 'turn-tool' + (el.classList.contains('is-open') ? ' is-open' : '')
+      + (running ? ' is-running' : (failed ? ' is-failed' : ' is-done'));
+    if (el.className !== cls) el.className = cls;
+  }
+
+  function _thinkingIsLive(doc, part) {
+    var status = String((doc && doc.status) || '');
+    if (status === 'done' || status === 'error' || status === 'paused') return false;
+    var parts = (doc && doc.parts) || [];
+    var segment = String((part && part.segment) || '');
+    var seen = false;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p) continue;
+      if (p.type === 'thinking' && String(p.segment || '') === segment) { seen = true; continue; }
+      if (seen && (p.type === 'text' || p.type === 'tool' || p.type === 'hitl')) return false;
+    }
+    return seen;
+  }
+
+  function _lastThinkLine(text) {
+    var lines = String(text || '').split('\n');
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].trim()) return lines[i].trim();
+    }
+    return '';
+  }
+
+  function _buildFlowThinking() {
+    var el = document.createElement('div');
+    el.className = 'turn-flow-think';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-flow-think-toggle';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML =
+      '<span class="turn-flow-think-chev" aria-hidden="true">\u25B8</span>' +
+      '<span class="turn-flow-think-title"></span>';
+    var body = document.createElement('div');
+    body.className = 'turn-flow-think-body';
+    body.setAttribute('dir', 'auto');
+    body.setAttribute('translate', 'no');
+    body.hidden = true;
+    el.appendChild(btn);
+    el.appendChild(body);
+    btn.addEventListener('click', function () {
+      if (el.classList.contains('is-live')) return;
+      var open = !el.classList.contains('is-open');
+      el.classList.toggle('is-open', open);
+      body.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var chev = el.querySelector('.turn-flow-think-chev');
+      if (chev) chev.textContent = open ? '\u25BE' : '\u25B8';
+    });
+    return el;
+  }
+
+  function _paintFlowThinking(el, part, doc) {
+    var text = String((part && part.text) || '').trim();
+    var live = _thinkingIsLive(doc, part);
+    if (live && !el.getAttribute('data-think-start')) {
+      el.setAttribute('data-think-start', String(Date.now()));
+    }
+    if (!live && el.getAttribute('data-think-start') && !el.getAttribute('data-think-secs')) {
+      var started = Number(el.getAttribute('data-think-start'));
+      var secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+      el.setAttribute('data-think-secs', String(secs));
+    }
+    var secsN = Number(el.getAttribute('data-think-secs') || '');
+    var title = live
+      ? ti('thinking_now', 'Thinking\u2026')
+      : (secsN ? tiFmt('thought_for', 'Thought for {n} s', { n: secsN })
+        : ti('thinking_block', 'Thinking'));
+    var titleEl = el.querySelector('.turn-flow-think-title');
+    if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+    var body = el.querySelector('.turn-flow-think-body');
+    var shown = live ? _lastThinkLine(text) : text;
+    if (body && body.textContent !== shown) body.textContent = shown;
+    var open = live || el.classList.contains('is-open');
+    if (body) body.hidden = !open;
+    var btn = el.querySelector('.turn-flow-think-toggle');
+    if (btn && btn.getAttribute('aria-expanded') !== String(open)) {
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    var chev = el.querySelector('.turn-flow-think-chev');
+    var chevText = open ? '\u25BE' : '\u25B8';
+    if (chev && chev.textContent !== chevText) chev.textContent = chevText;
+    var cls = 'turn-flow-think' + (live ? ' is-live' : '') + (el.classList.contains('is-open') ? ' is-open' : '');
+    if (el.className !== cls) el.className = cls;
+  }
+
+  function _buildMemoryRow() {
+    var el = document.createElement('div');
+    el.className = 'turn-memory';
+    return el;
+  }
+
+  function _paintMemoryRow(el, part) {
+    var TD = window.KazmaTurnDocument;
+    var row = (TD && TD.activityOf) ? TD.activityOf([part])[0] : null;
+    if (!row) return;
+    var html = _memoryRowHtml(row);
+    if (el._kzHtml !== html) { el._kzHtml = html; el.innerHTML = html; }
+  }
+
   var _turnRenderers = {
     // The ONE answer to "what state is this gate in". TurnView orders by it
     // and hands it back on the entry for the painter to label with, so a
@@ -9382,7 +9498,7 @@
     gateState: _hitlDisplayState,
     has: function(kind, doc) {
       if (kind === 'text') return !!_answerFromDoc(window.KazmaTurnDocument, doc);
-      if (kind === 'workbench') return _activityOfDoc(doc).length > 0;
+      if (kind === 'workbench') return false;
       // Only when the setting is on and the model sent some.
       if (kind === 'thinking') return !!_thinkingOfDoc(doc);
       if (kind === 'plan') return !!_planOfDoc(doc);
@@ -9397,13 +9513,16 @@
         return _buildTurnHeader(String((ctx.doc && ctx.doc.turnId) || ''));
       }
       if (entry.kind === 'approvals') return _buildApprovalGroup();
-      if (entry.kind === 'thinking') return _buildThinkingBlock();
-      if (entry.kind === 'text') {
+      if (entry.kind === 'thinking') return _buildFlowThinking();
+      if (entry.kind === 'narration' || entry.kind === 'text') {
         var t = document.createElement('div');
-        t.className = 'message-text';
+        t.className = entry.kind === 'text' ? 'message-text' : 'turn-narration';
         try { t.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
+        try { t.setAttribute('translate', 'no'); } catch (e2) { /* ignore */ }
         return t;
       }
+      if (entry.kind === 'tool') return _buildToolRow();
+      if (entry.kind === 'memory') return _buildMemoryRow();
       if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
         var turnId = String((ctx.doc && ctx.doc.turnId) || '');
@@ -9426,8 +9545,14 @@
     paint: function(entry, el, ctx) {
       if (entry.kind === 'header') return _paintTurnHeader(el, ctx.doc);
       if (entry.kind === 'approvals') return _paintApprovalGroup(el, entry, ctx);
-      if (entry.kind === 'text') return _paintTextSlot(el, ctx.doc, ctx.meta);
-      if (entry.kind === 'thinking') return _paintThinkingBlock(el, ctx.doc);
+      if (entry.kind === 'narration') return _paintNarration(el, entry.part);
+      if (entry.kind === 'text') {
+        if (el.className !== 'message-text') el.className = 'message-text';
+        return _paintTextSlot(el, ctx.doc, ctx.meta);
+      }
+      if (entry.kind === 'tool') return _paintToolRow(el, entry.part);
+      if (entry.kind === 'thinking') return _paintFlowThinking(el, entry.part, ctx.doc);
+      if (entry.kind === 'memory') return _paintMemoryRow(el, entry.part);
       if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);
       if (entry.kind === 'workbench') return _paintWorkbenchSlot(el, ctx.doc);
       if (entry.kind === 'hitl') return _paintHitlSlotCard(el, entry.part, ctx, entry.state);
@@ -9444,20 +9569,20 @@
       return false;
     },
     discard: function(key, node, ctx) {
-      // Contract 4 is "ambiguity never deletes", and it stands: a
-      // truncated resync or a partial hydrate that stops mentioning a
-      // region must leave it on screen.
-      //
-      // An EMPTY answer is not ambiguity. `mergeParts` never removes, so
-      // the only way the answer text disappears from a document is
-      // `foldNarration` deciding the text was narration after all — a
-      // deliberate reclassification, not a gap in a snapshot.
-      //
-      // Without this the region keeps whatever was last painted into it:
-      // `paint` only runs for PLANNED slots, so once the plan stops
-      // asking for `text` the stale sentence sits there for the rest of
-      // the turn. Measured in the live page at a pause, 2026-09-20.
+      // The folded panel is gone. A node left from an older paint is not
+      // the flow, and keeping it shows the narration twice.
+      if (key === 'workbench') return true;
       if (key !== 'text') return false;
+      var parts = (ctx && ctx.doc && ctx.doc.parts) || [];
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        // Stretches own the words. The adopted `.message-text` is the
+        // placeholder appendMessage built before the flow existed.
+        if (p && p.type === 'text' && p.stretch != null && p.stretch !== '') return true;
+      }
+      // An empty answer is not ambiguity. Without this the region keeps
+      // whatever was last painted into it once the plan stops asking for
+      // it. Measured in the live page at a pause, 2026-09-20.
       return !_answerFromDoc(window.KazmaTurnDocument, ctx && ctx.doc);
     },
   };

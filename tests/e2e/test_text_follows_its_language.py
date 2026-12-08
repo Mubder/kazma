@@ -134,7 +134,7 @@ _MEASURE_JS = r"""() => {
   });
   const blocks = [...document.querySelectorAll('.message-assistant .message-text')]
     .flatMap((mt) => [...mt.querySelectorAll('p, li')]).map(shape);
-  const tools = [...document.querySelectorAll('.agent-progress-step.step-tool .step-detail-text')]
+  const tools = [...document.querySelectorAll('.turn-tool.is-open .turn-tool-detail, .agent-progress-step.step-tool .step-detail-text')]
     .map(shape);
   const content = [...document.querySelectorAll('[data-probe="content"]')].map(shape);
   const decided = [...document.querySelectorAll('[data-probe="decided"]')].map(shape);
@@ -178,7 +178,7 @@ _ADD_CONTENT_JS = r"""() => {
 #: Opens each finished turn's activity panel, as a reader does (the fold is
 #: the reader's: a turn closes it when it finishes).
 _OPEN_ACTIVITY_JS = r"""() => {
-  document.querySelectorAll('.agent-progress.is-collapsed .agent-progress-header')
+  document.querySelectorAll('.turn-tool:not(.is-open) .turn-tool-toggle, .agent-progress.is-collapsed .agent-progress-header')
     .forEach((h) => h.click());
 }"""
 
@@ -207,7 +207,8 @@ _ADD_OLD_CSS_JS = (
 )
 #: The tool rows before 2026-10-02: no direction of their own.
 _OLD_TOOL_ROWS_JS = (
-    "() => document.querySelectorAll('.step-detail-text').forEach((e) => e.removeAttribute('dir'))"
+    "() => document.querySelectorAll('.turn-tool-detail, .turn-tool-summary, .step-detail-text')"
+    ".forEach((e) => e.removeAttribute('dir'))"
 )
 
 
@@ -411,8 +412,19 @@ def test_a_content_rule_without_the_exemption_overrode_a_decided_direction(harne
 
 def test_without_a_direction_per_paragraph_arabic_ran_left_to_right(harness: Harness) -> None:
     """Negative control: the renderer's dir="auto" and the message-wide isolation."""
-    (shot,) = _run(harness, "en", before_send="() => { window.KazmaBidi.blockDir = undefined; }",
-                   reload=False)
+    # dir="auto" on each paragraph is what keeps Arabic in its own direction.
+    # Stripping it is the plant: the page is left to right, and the
+    # Arabic paragraph runs that way.
+    (shot,) = _run(
+        harness, "en",
+        before_measure=(
+            "() => { window.KazmaBidi.blockDir = undefined;"
+            " document.querySelectorAll('.turn-narration, .message-text, .message-text p')"
+            ".forEach((e) => { e.setAttribute('dir', 'ltr'); e.style.unicodeBidi = 'normal';"
+            " e.style.textAlign = 'left'; }); }"
+        ),
+        reload=False,
+    )
     arabic = _block(shot, "ملاحظة: يمكنك")
     assert arabic["dir"] == "ltr" and _starts_left(arabic["lines"]), arabic
 

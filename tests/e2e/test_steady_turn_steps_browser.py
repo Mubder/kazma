@@ -156,13 +156,14 @@ def _record(first: str) -> str:
     const all = Array.from(document.querySelectorAll('.message-assistant'));
     const b = all[all.length - 1];
     if (b) {
-      const think = b.querySelector('.turn-thinking');
-      if (think && !think.__id) think.__id = Math.random().toString(36).slice(2, 8);
+      const thinks = Array.from(b.querySelectorAll('.turn-flow-think'));
+      thinks.forEach((n) => { if (!n.__id) n.__id = Math.random().toString(36).slice(2, 8); });
+      const think = {__id: thinks.map((n) => n.__id).join(',') || '-'};
       const text = b.querySelector('.message-text');
-      const panel = b.querySelector('.agent-progress');
+      const narrs = b.querySelectorAll('.turn-narration');
       const answer = text ? (text.textContent || '').trim() : '';
-      const panelText = panel ? (panel.textContent || '') : '';
-      const tools = panel ? panel.querySelectorAll('.step-tool').length : 0;
+      const panelText = Array.from(narrs).map((n) => n.textContent || '').join('\\n');
+      const tools = b.querySelectorAll('.turn-tool').length;
       const done = !!b.querySelector('.turn-header.is-completed');
       const s = JSON.stringify({
         think: think ? think.__id : '-',
@@ -196,12 +197,12 @@ def _snap(page) -> dict:
       const b = all[all.length - 1];
       if (!b) return null;
       const text = b.querySelector('.message-text');
-      const panel = b.querySelector('.agent-progress');
-      const think = b.querySelector('.turn-thinking');
+      const narrs = b.querySelectorAll('.turn-narration');
+      const think = b.querySelector('.turn-flow-think, .turn-thinking');
       return {
         answer: text ? (text.textContent || '').trim() : '',
-        panel: panel ? (panel.textContent || '') : '',
-        collapsed: panel ? panel.classList.contains('is-collapsed') : null,
+        panel: Array.from(narrs).map((n) => n.textContent || '').join('\\n'),
+        collapsed: b.querySelector('.agent-progress') ? true : false,
         think: think ? 1 : 0,
       };
     }"""
@@ -257,9 +258,7 @@ def test_two_step_narration_stays_in_the_panel(harness: Harness, lang: str) -> N
             prompt = "what day is it?" if lang == "en" else "ما اليوم؟ عربي"
             _send(page, prompt)
             page.wait_for_function("() => window.__mid === true", timeout=60000)
-            _reveal_panel(page)
             page.screenshot(path=str(_SHOTS / f"{lang}-mid.png"))
-            _hide_reveal(page)
             _finish(page)
             page.screenshot(path=str(_SHOTS / f"{lang}-done.png"))
             states = _states(page)
@@ -275,8 +274,12 @@ def test_two_step_narration_stays_in_the_panel(harness: Harness, lang: str) -> N
                 assert seen, f"{narr!r} never appeared in the panel"
                 for s in states[seen[0]:]:
                     assert narr in s["panel"], s
-            mounts = {s["think"] for s in states if s["think"] != "-"}
-            assert mounts == set(list(mounts)[:1]) and len(mounts) == 1, mounts
+            seen_ids = []
+            for s in states:
+                if s["think"] and s["think"] != "-":
+                    seen_ids.extend(s["think"].split(","))
+            last_ids = set((states[-1]["think"] or "").split(",")) - {""}
+            assert set(seen_ids) <= last_ids, (seen_ids, last_ids)
             last = states[-1]
             assert final in last["answer"], last
             assert final not in last["panel"], last
@@ -293,7 +296,7 @@ def test_two_step_narration_stays_in_the_panel(harness: Harness, lang: str) -> N
             assert first in again["panel"] and second in again["panel"], again
             assert first in again["panel"] and second in again["panel"], again
             assert final not in again["panel"], again
-            assert again["collapsed"] is True, again
+            assert again["collapsed"] is False, again
         finally:
             browser.close()
 
@@ -339,7 +342,7 @@ def test_planted_remount_fails_the_mount_count(harness: Harness) -> None:
             assert len(mounts) == 1, mounts
             planted = page.evaluate(
                 """() => {
-              const b = document.querySelector('.message-assistant .turn-thinking');
+              const b = document.querySelector('.message-assistant .turn-flow-think');
               if (!b) return null;
               const old = b.__id || '';
               const neu = b.cloneNode(true);

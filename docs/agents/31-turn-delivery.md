@@ -69,8 +69,9 @@ browser net is `test_a_watching_tab_shows_each_turn_in_its_own_block
 **E. Presentation is governed by one plan.**
 `docs/plans/UNIFIED_TURN_BLOCK.md` is the binding contract for how a Web
 chat turn is presented: one persistent block per turn, an integrated status
-header, one collapsed thoughts disclosure whose expansion events never
-touch, ONE approval group with a keyed row per gate, and one answer region.
+header, one flow in event order (narration, tool rows, thinking, the answer
+last — no folded activity panel), ONE approval group with a keyed row per
+gate above the answer, and one answer (the last stretch of text).
 It supersedes in part `COT_AND_THOUGHTS.md` (separate live bar, auto-open
 thoughts), `TURN_RENDER_V2_KEYED_SLOTS.md` (flat per-gate top-level slots)
 and `HITL_VIEW_MODEL.md` (layouts that require separate cards). Delivery

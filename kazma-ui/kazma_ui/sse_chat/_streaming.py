@@ -258,8 +258,10 @@ def _hitl_persist_parts(
 
     narration = (streamed or content or "").strip()
     if interrupted:
+        # The narration stays a text stretch. A refresh draws it where it
+        # was written; it is not an answer until the turn ends.
         parts = (
-            [{"type": "reasoning", "text": narration}] if narration else []
+            [{"type": "text", "text": narration, "stretch": 0}] if narration else []
         )
     else:
         parts = parts_from_stream(
@@ -337,7 +339,6 @@ class DurablePresentation:
         self.session_id = str(session_id or "")
         self.reply_turn_id = str(reply_turn_id or "")
         self.thread_id = str(thread_id or "")
-        self._parts: list[dict[str, Any]] = []
         # Seeded with "now", not 0.0. Against a monotonic clock, 0.0 means
         # "infinitely long ago", so the very first token of every turn
         # tripped the time trigger and the interval bounded nothing.
@@ -352,10 +353,13 @@ class DurablePresentation:
         self._thinking: dict[str, Any] | None = None
         self._thinking_at = time.monotonic()
         self._thinking_len = 0
-        # Text streamed before the latest tool start. Later text is the live
-        # stretch, not the answer, until the turn ends.
-        self._folded = ""
-        self._arm_fold = False
+        # Closed text stretches, in order, and how much of the accumulator
+        # they cover. The open stretch is the suffix. A tool start closes
+        # the stretch so the tool lands after it, not instead of it.
+        self._flow: list[dict[str, Any]] = []
+        self._pending: list[dict[str, Any]] = []
+        self._closed_len = 0
+        self._arm_close = False
 
     @property
     def enabled(self) -> bool:
@@ -364,29 +368,28 @@ class DurablePresentation:
     def note(self, part: dict[str, Any]) -> None:
         """Queue one presentation part for the next commit."""
         if isinstance(part, dict) and part.get("type"):
-            self._parts.append(part)
+            self._pending.append(part)
             if part.get("type") == "tool" and str(part.get("state") or "") == "running":
-                self._arm_fold = True
+                self._arm_close = True
 
-    def _folded_parts(self, body: str, *, write_text: bool) -> list[dict[str, Any]]:
-        """Narration before the tool, and the live stretch after it.
+    def _place(self, flow: list[dict[str, Any]], part: dict[str, Any]) -> None:
+        """Put *part* in *flow*: a tool call updates its own row."""
+        from kazma_ui.turn_document import merge_tool_part, tool_call_id_of
 
-        A body that does not start with the folded narration is the terminal
-        answer (the pump replaces the accumulator before the last commit).
-        It is stored whole.
-        """
-        out: list[dict[str, Any]] = []
-        folded = self._folded
-        if folded.strip():
-            out.append({"type": "reasoning", "text": folded.strip()})
-        if write_text and body:
-            if body.startswith(folded):
-                stretch = body[len(folded):]
-                if stretch.strip():
-                    out.append({"type": "text", "text": stretch})
-            else:
-                out.append({"type": "text", "text": body})
-        return out
+        if part.get("type") == "tool":
+            call_id = tool_call_id_of(part)
+            if call_id:
+                for i, old in enumerate(flow):
+                    if old.get("type") == "tool" and tool_call_id_of(old) == call_id:
+                        flow[i] = merge_tool_part(old, part)
+                        return
+        if part.get("type") == "thinking":
+            segment = str(part.get("segment") or "")
+            for i, old in enumerate(flow):
+                if old.get("type") == "thinking" and str(old.get("segment") or "") == segment:
+                    flow[i] = dict(part)
+                    return
+        flow.append(dict(part))
 
     def note_thinking(self, segment: str, text: str, now: float) -> bool:
         """Record this stretch's thinking text so far; True when it is due a
@@ -415,24 +418,28 @@ class DurablePresentation:
             return False
         now = time.monotonic()
         wants_text = force or self.text_is_due(text, now)
-        thinking, self._thinking = self._thinking, None
-        if not self._parts and not wants_text and thinking is None:
+        thinking = self._thinking
+        if not self._pending and not wants_text and thinking is None and not self._arm_close:
             return False
-        parts = list(self._parts)
-        self._parts = []
-        if thinking is not None:
-            parts.append(thinking)
-            self._thinking_at = now
-            self._thinking_len = len(str(thinking.get("text") or ""))
         body = str(text or "")
-        if self._arm_fold:
-            self._folded = body
-            self._arm_fold = False
-        activity = list(parts)
-        if self._folded:
-            parts.extend(self._folded_parts(body, write_text=bool(body) and wants_text))
-        elif body and wants_text:
-            parts.append({"type": "text", "text": body})
+        flow = [dict(p) for p in self._flow]
+        closed_len = self._closed_len
+        if self._arm_close:
+            stretch = body[closed_len:].strip()
+            if stretch:
+                n = sum(1 for p in flow if p.get("type") == "text")
+                flow.append({"type": "text", "text": stretch, "stretch": n})
+            closed_len = len(body)
+        for part in self._pending:
+            self._place(flow, part)
+        if thinking is not None:
+            self._place(flow, thinking)
+        parts = [dict(p) for p in flow]
+        if wants_text and body:
+            open_text = body[closed_len:].strip()
+            if open_text:
+                n = sum(1 for p in parts if p.get("type") == "text")
+                parts.append({"type": "text", "text": open_text, "stretch": n})
         if not parts:
             return False
         try:
@@ -457,6 +464,14 @@ class DurablePresentation:
                 thread_id=self.thread_id,
                 parts=parts,
             )
+            self._flow = flow
+            self._pending = []
+            self._closed_len = closed_len
+            self._arm_close = False
+            if thinking is not None:
+                self._thinking = None
+                self._thinking_at = now
+                self._thinking_len = len(str(thinking.get("text") or ""))
             self.writes += 1
             if wants_text:
                 self._last_at = now
@@ -470,14 +485,8 @@ class DurablePresentation:
                 self.reply_turn_id[:12],
                 exc_info=True,
             )
-            # Put the parts back: the next checkpoint or the terminal write
-            # carries them. Dropping them here would lose exactly the
-            # activity this class exists to keep.
-            if thinking is not None:
-                activity = [p for p in activity if p is not thinking]
-                if self._thinking is None:
-                    self._thinking = thinking
-            self._parts = activity + self._parts
+            # Pending parts stay queued: the next checkpoint carries them.
+            # `_flow` is unchanged, so a failed write is not applied twice.
             return False
 
 
@@ -1000,6 +1009,7 @@ async def _stream_langgraph_events(
                                     "type": "tool",
                                     "name": str(_ev.get("name") or "tool"),
                                     "call_id": str(_ev.get("run_id") or ""),
+                                    "summary": hb_arg_summary(_d.get("input")) or "",
                                     "result": hb_arg_summary(_d.get("input")) or "",
                                     "state": "running",
                                 })
@@ -1356,6 +1366,7 @@ async def _stream_langgraph_events(
                                 "type": "tool",
                                 "name": str(name),
                                 "call_id": str(event.get("run_id") or ""),
+                                "summary": hb_arg_summary(inputs) or "",
                                 "result": hb_arg_summary(inputs) or "",
                                 "state": "running",
                             })

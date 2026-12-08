@@ -1,12 +1,13 @@
 """Switching chat sessions mid-stream and back keeps the live turn whole.
 
 Seen once on 2026-09-24 while probing another report: after a sidebar
-session switch and back, the live reply briefly had no Thoughts/Activity
-fold until the turn finished. It did not recur in four further runs, and
-the resume path was traced end to end (journal re-attach from the cursor,
-tokens reaching the document from the bus and the re-attached stream), so
-this locks the behaviour rather than a guessed fix: if the fold drops or
-the stream stops after a switch again, this fails with the evidence.
+session switch and back, the live reply briefly lost the work that was
+already on screen until the turn finished. It did not recur in four
+further runs, and the resume path was traced end to end (journal re-attach
+from the cursor, tokens reaching the document from the bus and the
+re-attached stream). The same promise in the flow (2026-12-09): the
+narration and the tool row are still there, the text is not copied into
+a second place, and the stream keeps growing.
 
 Runs the real app with a scripted, deliberately slow model: narration, one
 tool, then a long answer streamed over ~20 seconds.
@@ -36,8 +37,8 @@ BUBBLE_JS = """() => {
   // both; a folded panel's hidden rows are not counted.
   var all = (b.innerText || '').trim();
   var t = ((b.querySelector('.message-text') || {}).textContent || '').trim();
-  return {fold: !!b.querySelector('.agent-progress'),
-          rows: b.querySelectorAll('.agent-progress-step').length,
+  return {fold: b.querySelectorAll('.turn-narration, .turn-tool').length > 0,
+          rows: b.querySelectorAll('.turn-tool').length,
           chars: all.length, done: all.indexOf('sentence59') >= 0,
           answered: t.indexOf('sentence59') >= 0};
 }"""
@@ -84,13 +85,10 @@ RUNNING_JS = """() => {
   var b = bs[bs.length - 1];
   if (!b) return null;
   var t = b.querySelector('.message-text');
-  var line = b.querySelector('.agent-progress-live');
+  var narrs = b.querySelectorAll('.turn-narration');
+  var line = narrs.length ? narrs[narrs.length - 1] : null;
   var ans = t ? (t.textContent || '').trim() : '';
   var live = line ? (line.textContent || '').trim() : '';
-  if (!live) {
-    var steps = b.querySelectorAll('.agent-progress-step.step-thought.state-running');
-    if (steps.length) live = (steps[steps.length - 1].textContent || '').trim();
-  }
   return {ans: ans.length, live: live.length,
           vis: (b.innerText || '').trim().length,
           done: !!b.querySelector('.turn-header.is-completed')};

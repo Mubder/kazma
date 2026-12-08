@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Chat turn: the work shows where it happens (2026-12-09)
+
+- The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.
+- The stored turn keeps those parts in event order, so a reload and a session switch draw the same flow. English and Arabic labels come from the catalog.
+
 ## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
 
 - When the task check sends the model back (to plan, to finish a step, after a verified step), the request now ends with the graph's own prompt. Before, the check's note was a system note, the provider moved it to the head, and the request ended with the model's own answer: DeepSeek's thinking mode read that as a continuation that needs the answer's hidden reasoning, refused the call with HTTP 400, and the turn failed. Found in the live burn-in.
