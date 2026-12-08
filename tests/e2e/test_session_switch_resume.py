@@ -30,10 +30,16 @@ BUBBLE_JS = """() => {
     .filter(n => !n.parentElement.closest('.message-assistant'));
   var b = bs[bs.length - 1];
   if (!b) return null;
+  // The streamed text, wherever it is: after the first tool call it is the
+  // live last row of the progress panel until the turn ends, then the answer
+  // (the steady-steps design, 2026-12-08). The bubble's visible text holds
+  // both; a folded panel's hidden rows are not counted.
+  var all = (b.innerText || '').trim();
   var t = ((b.querySelector('.message-text') || {}).textContent || '').trim();
   return {fold: !!b.querySelector('.agent-progress'),
           rows: b.querySelectorAll('.agent-progress-step').length,
-          chars: t.length, done: t.indexOf('sentence59') >= 0};
+          chars: all.length, done: all.indexOf('sentence59') >= 0,
+          answered: t.indexOf('sentence59') >= 0};
 }"""
 
 
@@ -117,13 +123,14 @@ def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_s
             assert second["chars"] > first["chars"] or second["done"], (
                 f"the reply stopped streaming after the switch: {first} -> {second}")
 
+            # The turn has ended when the answer region holds the last words.
             pg.wait_for_function(
-                "() => { var bs = document.querySelectorAll('.message-assistant');"
+                "() => { var bs = document.querySelectorAll('.message-assistant .message-text');"
                 " var t = bs.length ? bs[bs.length - 1].textContent : '';"
                 " return t.indexOf('sentence59') >= 0; }",
                 timeout=60000,
             )
             final = pg.evaluate(BUBBLE_JS)
-            assert final["fold"] and final["done"], final
+            assert final["fold"] and final["answered"], final
         finally:
             browser.close()

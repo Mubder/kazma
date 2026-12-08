@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
+
+- After a turn's first tool call its streamed text lives in the progress panel, and a new turn's panel is folded (the fold follows the reader), so the person saw nothing stream until the answer. The live text now also shows under the folded panel's header; an open panel shows it as its last row instead. When the turn ends the answer region takes it.
+- A chat app's plan card that the platform refused is logged as not delivered, not dropped. The Arabic read-only phrases have their pair, so the turn-input file is no longer listed as needing none.
+- Two browser tests follow the streamed text where it now lives: the continuity test reads the turn's visible text while an action's card changes state, and the session-switch test counts the visible text of the bubble.
+
 ## Long tasks: a forget or a Stop is never undone by a stale copy; end notes find their task (2026-12-08)
 
 - A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.

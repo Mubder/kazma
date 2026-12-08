@@ -3735,6 +3735,20 @@ details.kazma-working > summary {
 .agent-progress.is-collapsed .agent-progress-body {
   display: none;
 }
+/* A stepped turn's live stretch under a folded panel's header (chat.js
+   _paintLiveLine). An open panel shows the same text as its last row. */
+.agent-progress-live {
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--sp-2) var(--sp-4);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  color: var(--text-primary);
+  unicode-bidi: plaintext;
+}
+.agent-progress:not(.is-collapsed) > .agent-progress-live {
+  display: none;
+}
 /* The answer is a sibling of the workbench, never a child of the
    collapsible body. Keep it visible when CoT is a one-line summary.
    Assistant-only: the unscoped rule also hit .message-user and could

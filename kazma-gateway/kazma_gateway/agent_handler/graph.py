@@ -2314,11 +2314,18 @@ def create_graph_handler(
                                     sent = str(await adapter.plan_send(_plan_target, text) or "")
                                     if sent:
                                         return sent
-                                await manager.send(OutboundMessage(
+                                delivered = await manager.send(OutboundMessage(
                                     target_id=_build_target_id(msg.platform, _plan_ctx),
                                     text=text,
                                     context_metadata=dict(_plan_ctx),
                                 ))
+                                if not delivered:
+                                    # The card is the person's view of the plan:
+                                    # a refused send is said, not dropped.
+                                    logger.warning(
+                                        "[agent-handler] the plan card was not delivered on %s",
+                                        msg.platform,
+                                    )
                                 return ""
 
                             async def edit(self, message_id: str, text: str) -> bool:

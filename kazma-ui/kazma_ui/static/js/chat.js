@@ -9098,6 +9098,42 @@
     if (String(doc.turnId || '') === _liveTurnId) _turnPainted = true;
   }
 
+  /**
+   * A stepped turn's live stretch, where a folded panel still shows it.
+   *
+   * After the first tool call the streamed text is the panel's live last
+   * row. The fold follows the reader (U08) and a new turn's panel is
+   * folded, so that row was hidden and the person saw nothing stream until
+   * the answer (2026-12-08). The same text is drawn under the header,
+   * outside the body; an open panel shows the row itself, so the stylesheet
+   * hides this line then. It goes when the turn ends, and the answer region
+   * takes the text.
+   */
+  function _paintLiveLine(panel, doc) {
+    var st = String((doc && doc.status) || '');
+    var live = (st === 'done' || st === 'error' || st === 'paused')
+      ? '' : String((doc && doc.narrationLive) || '').trim();
+    var line = null;
+    for (var i = 0; i < panel.children.length; i++) {
+      if (panel.children[i].classList.contains('agent-progress-live')) { line = panel.children[i]; break; }
+    }
+    if (!live) {
+      if (line) line.remove();
+      return;
+    }
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'agent-progress-live';
+      // The model's own words, in their own direction, never translated.
+      line.setAttribute('dir', 'auto');
+      line.setAttribute('translate', 'no');
+      var header = panel.querySelector('.agent-progress-header');
+      if (header && header.parentNode === panel) panel.insertBefore(line, header.nextSibling);
+      else panel.insertBefore(line, panel.firstChild);
+    }
+    if (line.textContent !== live) line.textContent = live;
+  }
+
   function _paintWorkbenchSlot(panel, doc) {
     var activity = _activityOfDoc(doc);
     if (!activity.length) return;
@@ -9115,6 +9151,7 @@
     // answer out of view. Both were the same mistake — execution state
     // deciding a presentation preference (invariant U08).
     _applyActivityFold(panel, (doc && doc.turnId) || '');
+    _paintLiveLine(panel, doc);
     panel.classList.remove('kazma-cot-restored');
     var titleEl = panel.querySelector('.agent-progress-title');
     if (titleEl) {

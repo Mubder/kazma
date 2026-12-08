@@ -1791,8 +1791,6 @@ DECLARED: dict[str, str] = {
                                 "(\"الآن\", \"سأقوم ب\"), beside the English forms",
     M + "agent/tool_loop_breaker.py": "a word list naming the assistant's own earlier output in both "
                                       "languages (\"draft\"/\"مسودة\"); tests/test_context_integrity.py",
-    M + "agent/turn_input.py": "the short follow-up words of both languages (\"continue\"/\"أكمل\"), "
-                               "one list; the continuation pairs above hold the same words",
     M + "agent_runner.py": "the product's Arabic name in the system prompt (كاظمه, never كازما)",
     M + "arabic/kuwaiti_lexicon.py": "an Arabic-only lexicon (Kuwaiti to MSA): no English counterpart exists",
     M + "config_defaults.py": "the product's Arabic name in a retired default prompt",
