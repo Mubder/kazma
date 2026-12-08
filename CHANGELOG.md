@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 3f: Durable progress and Runs page `chat_task` kind (2026-12-08)
+
+- **Read-only `chat_task` runs adapter (`kazma-core/kazma_core/runs/adapters/chat_task.py`)**: registered `chat_task` in `kazma_core.runs.kinds.KINDS` (moving `task_ledgers` out of `NOT_RUNS`), reporting step `k of N`, what the task is waiting on (`approval`, `answer`, `effect_uncertain`, `child_run`), and durable budget spend (`active_s`, `tokens`, `cost_usd`) directly from SQLite so Runs page progress survives restarts.
+
 ## Long tasks, stage 3e: Restarts and child-run re-attach (2026-12-08)
 
 - **Boot resume for runtime tasks (`kazma-ui/kazma_ui/turn_resume.py`)**: `turn_resume.py` remains the sole owner of boot resume; when `agent.task_runtime.enabled` is on, `_resume_runtime_tasks` resumes `running` ledger tasks with a checkpoint (governed by the task's `budget.max_active_s`, no 30-minute window), checks `tool_effects.db` first (`started` receipt parks as `effect_uncertain` and never re-runs), verifies the asker is still in the space (`asker_left` stops the task), and re-attaches active `child_runs` through `wait_for_child_run_impl`.
