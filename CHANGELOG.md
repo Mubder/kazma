@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a restart re-attaches as the asker (2026-12-08)
+
+- After a restart, a running task waits on its child runs as the person who asked, in their space. Before, the wait ran with no space bound, so with Spaces enforced it saw nothing. A task whose asker left the space is not re-attached.
+
 ## Long tasks, stage 3f: Durable progress and Runs page `chat_task` kind (2026-12-08)
 
 - **Read-only `chat_task` runs adapter (`kazma-core/kazma_core/runs/adapters/chat_task.py`)**: registered `chat_task` in `kazma_core.runs.kinds.KINDS` (moving `task_ledgers` out of `NOT_RUNS`), reporting step `k of N`, what the task is waiting on (`approval`, `answer`, `effect_uncertain`, `child_run`), and durable budget spend (`active_s`, `tokens`, `cost_usd`) directly from SQLite so Runs page progress survives restarts.

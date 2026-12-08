@@ -197,3 +197,41 @@ async def test_restart_respects_budget_asker_left_and_switch_off(tmp_path, monke
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_reattach_waits_as_the_asker_and_not_for_one_who_left(monkeypatch):
+    """Takeover review (2026-12-08): the re-attach after a restart waited on
+    the child run with nothing bound, so with Spaces enforced its reads saw
+    nothing. It now waits as the turn's asker; an asker who left the space
+    is not re-attached (the control)."""
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.spaces import scope as scope_mod
+    from kazma_ui import turn_resume as tr
+    from kazma_ui.hitl_answerers import GateWhose
+
+    seen: list[tuple[str, str] | None] = []
+
+    async def _fake_wait(kind: str, cid: str, *, timeout_s: float = 0.0) -> str:
+        bound = scope_mod.current_scope()
+        seen.append((bound.space_id, bound.asker) if bound is not None else None)
+        return "done"
+
+    monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: True)
+    monkeypatch.setattr(crt, "wait_for_child_run_impl", _fake_wait)
+    turn = tr.CutTurn(thread_id="t-reattach-asker", at=0.0, next=(), platform="web", target="", user_text="x")
+    child = [{"kind": "research", "id": "rs-1"}]
+
+    async def _whose(thread_id: str):
+        return GateWhose(space_id="space-b", asker="bob", tools=()), ""
+
+    monkeypatch.setattr(tr, "_whose_turn_goes_on", _whose)
+    await tr._reattach_and_continue(object(), turn, child)
+    assert seen == [("space-b", "bob")]
+
+    async def _left(thread_id: str):
+        return None, "the asker left this space"
+
+    monkeypatch.setattr(tr, "_whose_turn_goes_on", _left)
+    await tr._reattach_and_continue(object(), turn, child)
+    assert seen == [("space-b", "bob")], "an asker who left must not be re-attached"

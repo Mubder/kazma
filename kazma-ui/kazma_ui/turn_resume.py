@@ -327,30 +327,41 @@ async def _reattach_and_continue(
     *,
     drive: Any = None,
 ) -> None:
-    """Wait on active child runs via ``wait_for_child_run_impl``, then continue *turn*."""
+    """Wait on active child runs via ``wait_for_child_run_impl``, then continue *turn*.
+
+    The waits and the ledger read run as the turn's asker in the asker's
+    space (Spaces S2-05, the 3a-3f takeover review): at a start nothing is
+    bound, and with Spaces enforced an unbound read sees nothing. A turn
+    whose asker left its space is not re-attached."""
     from kazma_core.agent.child_run_tool import wait_for_child_run_impl
     from kazma_core.agent.task_ledger import get_ledger_store
     from kazma_core.safety.hitl import _current_thread_id
+    from kazma_ui.hitl_answerers import as_the_asker
 
+    whose, refusal = await _whose_turn_goes_on(turn.thread_id)
+    if refusal:
+        logger.warning("[turn_resume] not re-attached thread=%s: %s", turn.thread_id[:12], refusal)
+        return
     tok = _current_thread_id.set(turn.thread_id)
     try:
-        for child in children:
-            kind = str(child.get("kind") or "").strip().lower()
-            cid = str(child.get("id") or "").strip()
-            if not kind or not cid:
-                continue
-            try:
-                await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
-            except (RuntimeError, ValueError, OSError, LookupError):
-                logger.warning(
-                    "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
-                    kind,
-                    cid,
-                    turn.thread_id[:12],
-                    exc_info=True,
-                )
-        # Re-check task state before continuing (Stop may have fired while waiting).
-        led = await asyncio.to_thread(get_ledger_store().active_for, turn.thread_id)
+        with as_the_asker(whose):
+            for child in children:
+                kind = str(child.get("kind") or "").strip().lower()
+                cid = str(child.get("id") or "").strip()
+                if not kind or not cid:
+                    continue
+                try:
+                    await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
+                except (RuntimeError, ValueError, OSError, LookupError):
+                    logger.warning(
+                        "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
+                        kind,
+                        cid,
+                        turn.thread_id[:12],
+                        exc_info=True,
+                    )
+            # Re-check task state before continuing (Stop may have fired while waiting).
+            led = await asyncio.to_thread(get_ledger_store().active_for, turn.thread_id)
         if led is None or led.task_state != "running":
             return
         await continue_turn(graph, turn, drive=drive)
