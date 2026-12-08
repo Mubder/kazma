@@ -412,4 +412,17 @@ Protected files: `chat.js` (`_paintApprovalGroup`, `_paintHitlSlotCard`,
 `turn_document.js`,
 `turn_runtime.py` (`close_turn`), `hitl_gates.py`, `hitl_status.py`.
 
+**J. Long-task approval wait TTL (2026-12-08, Spec §6).** When
+`agent.task_runtime.enabled` is on and a gate is registered for a thread with
+an active runtime task (`task_ledgers.task_id != ''`, `task_state` in
+`running`/`waiting`), `register_gate` sets the gate's TTL to
+`agent.task_runtime.approval_wait_hours` (default 24 hours) instead of the
+30-minute default. When `safety.hitl.approval_timeout_seconds` elapses,
+`hitl_timeout.py` parks the task (`task_state = waiting`,
+`waiting_on = {kind: approval, ref: gate_id}`) and sends one paused notice to
+the origin chat without denying the card. Only after `approval_wait_hours`
+does today's auto-deny expiry run and stop the task (`approval_expired`). With
+`agent.task_runtime.enabled` off, the 30-minute TTL and immediate auto-deny
+behaviour are unchanged. Gate: `tests/test_long_runs_stage3c_approvals_parking.py`.
+
 

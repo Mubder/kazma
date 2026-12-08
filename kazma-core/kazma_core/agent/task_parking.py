@@ -1,0 +1,310 @@
+"""Approval parking, unknown-outcome (EffectUncertain) parking, and active_s clock (Spec §6).
+
+When the long-task runtime is enabled:
+- An approval pause parks the task (``task_state="waiting"``,
+  ``waiting_on={"kind": "approval", "ref": gate_id}``) and stops ``active_s``.
+- Passing ``safety.hitl.approval_timeout_seconds`` does NOT auto-deny a runtime
+  task; the gate stays pending until ``agent.task_runtime.approval_wait_hours``
+  (default 24h), and one EN/AR paused message is sent to the origin chat.
+- After ``approval_wait_hours``, the gate expires and the task stops with
+  ``stop_reason="approval_expired"``.
+- An unknown outcome (``started`` receipt in the effect journal after a restart
+  or timeout) is NEVER retried (§30 G): the task parks with
+  ``waiting_on={"kind": "effect_uncertain", "ref": effect_id}`` and asks the
+  person to retry, mark done, or skip.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Any, Awaitable, Callable
+
+from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
+from kazma_core.language_lock import in_their_language
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "apply_effect_uncertain_answer",
+    "format_approval_paused_note",
+    "format_effect_uncertain_question",
+    "mark_approval_expired",
+    "park_task_effect_uncertain",
+    "park_task_for_approval",
+    "record_active_seconds",
+    "register_parking_notifier",
+    "resume_parked_task",
+]
+
+_Notifier = Callable[[str, str, str], Awaitable[bool] | bool]
+_parking_notifier: _Notifier | None = None
+
+_RETRY_RE = re.compile(
+    r"^\s*(?:retry|try\s+again|re-?run|run\s+again|أعد|اعادة|إعادة|كرر|أعد\s+المحاولة|حاول\s+مجدداً|حاول\s+مرة\s+أخرى)\s*[.!?؟]*\s*$",
+    re.IGNORECASE,
+)
+_DONE_RE = re.compile(
+    r"^\s*(?:mark\s+done|done|already\s+done|it\s+succeeded|succeeded|تم|منجز|اكتمل|تمت|اعتبرها\s+منجزة)\s*[.!?؟]*\s*$",
+    re.IGNORECASE,
+)
+_SKIP_RE = re.compile(
+    r"^\s*(?:skip|ignore|block|تخطى|تجاوز|تجاهل|اتركها)\s*[.!?؟]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def register_parking_notifier(notifier: _Notifier | None) -> None:
+    """Register (or clear) the origin-chat notifier used when a task parks."""
+    global _parking_notifier
+    _parking_notifier = notifier
+
+
+def _step_progress(ledger: TaskLedger) -> tuple[int, int]:
+    total = len(ledger.steps)
+    if total == 0:
+        return 0, 0
+    for idx, s in enumerate(ledger.steps, start=1):
+        if s.status == "running":
+            return idx, total
+    done_cnt = sum(1 for s in ledger.steps if s.status == "done")
+    return min(done_cnt + 1, total), total
+
+
+def format_approval_paused_note(ledger: TaskLedger) -> str:
+    """One-line EN/AR notice when a task parks waiting for approval."""
+    k, n = _step_progress(ledger)
+    if n > 0:
+        en = f"Paused at step {k} of {n}: waiting for your approval."
+        ar = f"توقفت المهمة عند الخطوة {k} من {n}: بانتظار موافقتك."
+    else:
+        en = "Paused: waiting for your approval."
+        ar = "توقفت المهمة: بانتظار موافقتك."
+    return in_their_language(ledger.goal or "", en, ar)
+
+
+def format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "", effect_id: str = "") -> str:
+    """EN/AR question when a side-effecting call has an unknown outcome (§30 G)."""
+    label = tool_name or effect_id or "the previous action"
+    en = (
+        f"The outcome of {label} is unknown (interrupted before confirmation), "
+        "so I did not retry it automatically. Reply: retry, mark done, or skip."
+    )
+    ar = (
+        f"نتيجة {label} غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
+        "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
+    )
+    return in_their_language(ledger.goal or "", en, ar)
+
+
+def record_active_seconds(thread_id: str, elapsed_s: float) -> float:
+    """Add *elapsed_s* to ``ledger.spend['active_s']`` for an active runtime task."""
+    if not thread_id or elapsed_s <= 0:
+        return 0.0
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not led.task_id:
+        return 0.0
+    if not isinstance(led.spend, dict):
+        led.spend = {"steps": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 0.0}
+    new_val = round(float(led.spend.get("active_s") or 0.0) + float(elapsed_s), 3)
+    led.spend["active_s"] = new_val
+    led.touch()
+    store.save(led)
+    return new_val
+
+
+def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedger | None, bool]:
+    """Park *thread_id*'s runtime task on *gate_id*.
+
+    Returns ``(is_runtime_task, ledger, newly_parked)``.
+    ``newly_parked`` is True only on the first transition into waiting for this
+    *gate_id* (so the origin chat gets at most ONE paused message).
+    """
+    if not thread_id:
+        return False, None, False
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
+        return False, None, False
+    ref = str(gate_id or "").strip()
+    already = (
+        led.task_state == "waiting"
+        and isinstance(led.waiting_on, dict)
+        and led.waiting_on.get("kind") == "approval"
+        and (not ref or str(led.waiting_on.get("ref") or "") == ref)
+        and bool(led.waiting_on.get("notified"))
+    )
+    led.task_state = "waiting"
+    led.waiting_on = {
+        "kind": "approval",
+        "ref": ref,
+        "notified": True if already else False,
+    }
+    led.touch()
+    store.save(led)
+    return True, led, not already
+
+
+async def notify_approval_parked(ledger: TaskLedger) -> bool:
+    """Send ONE paused notice to *ledger*'s origin chat and mark it notified."""
+    if not ledger.task_id:
+        return False
+    origin = ledger.origin if isinstance(ledger.origin, dict) else {}
+    platform = str(origin.get("platform") or "").strip().lower()
+    chat = str(origin.get("chat") or "").strip()
+    text = format_approval_paused_note(ledger)
+    sent = False
+    if platform and chat:
+        if _parking_notifier is not None:
+            res = _parking_notifier(platform, chat, text)
+            if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
+                sent = bool(await res)
+            else:
+                sent = bool(res)
+        elif platform in ("telegram", "discord", "slack", "whatsapp"):
+            try:
+                from kazma_core.tools.send_message import send_failed, send_message
+
+                target = chat if ":" in chat else f"{platform}:{chat}"
+                ans = await send_message(target, text, backend=platform)
+                sent = not send_failed(ans)
+            except Exception:
+                logger.warning("[task_parking] failed to notify %s:%s", platform, chat, exc_info=True)
+    # Mark notified even if web-only so we never spam on every watchdog tick.
+    def _mark() -> None:
+        store = get_ledger_store()
+        cur = store.active_for(ledger.thread_id)
+        if cur is not None and isinstance(cur.waiting_on, dict) and cur.waiting_on.get("kind") == "approval":
+            cur.waiting_on["notified"] = True
+            cur.touch()
+            store.save(cur)
+
+    await asyncio.to_thread(_mark)
+    return sent
+
+
+def mark_approval_expired(thread_id: str) -> bool:
+    """Mark *thread_id*'s runtime task stopped due to ``approval_expired``."""
+    if not thread_id:
+        return False
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
+        return False
+    led.task_state = "stopped"
+    led.stop_reason = "approval_expired"
+    led.waiting_on = {}
+    led.touch()
+    store.save(led)
+    return True
+
+
+def resume_parked_task(thread_id: str) -> bool:
+    """Return a parked runtime task to ``running`` when the human answers."""
+    if not thread_id:
+        return False
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not led.task_id or led.task_state != "waiting":
+        return False
+    led.task_state = "running"
+    led.waiting_on = {}
+    led.touch()
+    store.save(led)
+    return True
+
+
+def park_task_effect_uncertain(
+    thread_id: str,
+    effect_id: str,
+    *,
+    tool_name: str = "",
+    step_id: str = "",
+) -> tuple[TaskLedger | None, str]:
+    """Park *thread_id*'s runtime task with ``waiting_on.kind == 'effect_uncertain'`` (§30 G).
+
+    Never retries the uncertain effect. Returns ``(ledger, question_text)``.
+    """
+    if not thread_id:
+        return None, ""
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not led.task_id:
+        return None, ""
+    led.task_state = "waiting"
+    led.waiting_on = {
+        "kind": "effect_uncertain",
+        "ref": str(effect_id or ""),
+        "tool": str(tool_name or ""),
+        "step_id": str(step_id or ""),
+    }
+    led.touch()
+    store.save(led)
+    return led, format_effect_uncertain_question(led, tool_name=tool_name, effect_id=effect_id)
+
+
+def apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str) -> str | None:
+    """Interpret the human's answer to an ``effect_uncertain`` park.
+
+    Returns ``"retry"``, ``"done"``, or ``"skip"`` when *user_text* answers the
+    question (mutating *ledger* in place), or ``None`` when *user_text* is
+    unrelated steering (leaving the wait in place).
+    """
+    if not isinstance(ledger.waiting_on, dict) or ledger.waiting_on.get("kind") != "effect_uncertain":
+        return None
+    text = str(user_text or "").strip()
+    if not text:
+        return None
+    decision: str | None = None
+    if _RETRY_RE.match(text):
+        decision = "retry"
+    elif _DONE_RE.match(text):
+        decision = "done"
+    elif _SKIP_RE.match(text):
+        decision = "skip"
+    if decision is None:
+        return None
+
+    target_step_id = str(ledger.waiting_on.get("step_id") or "").strip()
+    target_step = None
+    if target_step_id:
+        for s in ledger.steps:
+            if s.id == target_step_id:
+                target_step = s
+                break
+    if target_step is None:
+        for s in ledger.steps:
+            if s.status == "running":
+                target_step = s
+                break
+
+    effect_ref = str(ledger.waiting_on.get("ref") or "")
+    tool_name = str(ledger.waiting_on.get("tool") or "")
+    if target_step is not None:
+        if decision == "done":
+            target_step.status = "done"
+            target_step.evidence = {
+                "call_id": effect_ref or "human_confirmed",
+                "tool": tool_name or "human_confirmed",
+                "summary": "Marked done by user after uncertain effect.",
+            }
+            for nxt in ledger.steps:
+                if nxt.status == "pending":
+                    nxt.status = "running"
+                    break
+        elif decision == "skip":
+            target_step.status = "blocked"
+            target_step.blocked_reason = "Skipped by user after uncertain effect."
+            for nxt in ledger.steps:
+                if nxt.status == "pending":
+                    nxt.status = "running"
+                    break
+        elif decision == "retry":
+            target_step.status = "running"
+
+    ledger.task_state = "running"
+    ledger.waiting_on = {}
+    ledger.touch()
+    return decision

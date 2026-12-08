@@ -453,6 +453,41 @@ async def _close_the_turn(graph: Any, config: dict[str, Any], thread_id: str, wh
     })
 
 
+async def _handle_task_approval_window(
+    thread_id: str,
+    item: dict[str, Any],
+    *,
+    age_s: float,
+) -> str:
+    """Decide whether *thread_id*'s approval timeout should park, expire, or fall through.
+
+    Returns:
+    - ``"legacy"``: runtime off or not an active runtime task (use today's auto-deny).
+    - ``"parked"``: active runtime task still inside ``approval_wait_hours`` (do NOT deny).
+    - ``"expired"``: active runtime task exceeded ``approval_wait_hours`` (auto-deny + stop).
+    """
+    from kazma_core.agent.task_runtime_config import approval_wait_hours, task_runtime_enabled
+
+    if not await asyncio.to_thread(task_runtime_enabled):
+        return "legacy"
+    wait_hours = await asyncio.to_thread(approval_wait_hours)
+    task_ttl_s = float(wait_hours) * 3600.0
+    gate_id = str(item.get("gate_id") or item.get("interrupt_id") or "")
+
+    from kazma_core.agent.task_parking import notify_approval_parked, park_task_for_approval
+
+    is_task, ledger, newly_parked = await asyncio.to_thread(
+        park_task_for_approval, thread_id, gate_id
+    )
+    if not is_task or ledger is None:
+        return "legacy"
+    if age_s >= task_ttl_s:
+        return "expired"
+    if newly_parked:
+        await notify_approval_parked(ledger)
+    return "parked"
+
+
 async def _watchdog_loop(
     graph_getter: Callable[[], Any],
     checkpointer_getter: Callable[[], Any],
@@ -532,6 +567,12 @@ async def _watchdog_loop(
                 age = now - first
                 if age < timeout_s:
                     continue
+                # Spec §6: for an active runtime task, passing approval_timeout_seconds
+                # parks the task (gate stays pending, one notice to origin chat) rather
+                # than auto-denying, until agent.task_runtime.approval_wait_hours elapses.
+                _task_action = await _handle_task_approval_window(tid, item, age_s=age)
+                if _task_action == "parked":
+                    continue
                 # Expired
                 _first_seen.pop(tid, None)
                 if auto_deny:
@@ -594,6 +635,10 @@ async def _watchdog_loop(
                             )
                         continue
                     await _auto_deny(graph, tid, timeout_s)
+                    if _task_action == "expired":
+                        from kazma_core.agent.task_parking import mark_approval_expired
+
+                        await asyncio.to_thread(mark_approval_expired, tid)
                 else:
                     logger.warning(
                         "[HITL-WD] Approval for thread=%s is %.0fs past the %.0fs "

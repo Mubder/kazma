@@ -776,7 +776,27 @@ def _child_end_note_matches_lang(text: str) -> bool:
     return ("انتهت" in note) if is_ar else ("finished" in note)
 
 
+def _parking_effect_answer(text: str) -> str:
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+    from kazma_core.agent.task_parking import apply_effect_uncertain_answer
+
+    led = TaskLedger(
+        thread_id="t-pair-eff",
+        task_id="task-eff",
+        task_state="waiting",
+        waiting_on={"kind": "effect_uncertain", "ref": "eff-1", "tool": "email_send", "step_id": "s1"},
+        steps=[LedgerStep(text="Send email", status="running", id="s1", kind="external")],
+    )
+    return apply_effect_uncertain_answer(led, text) or "none"
+
+
 PAIRS: list[Pair] = [
+    Pair("task_parking_effect_retry", (M + "agent/task_parking.py",),
+         "retry", "أعد المحاولة", _parking_effect_answer, "retry"),
+    Pair("task_parking_effect_done", (M + "agent/task_parking.py",),
+         "mark done", "تم", _parking_effect_answer, "done"),
+    Pair("task_parking_effect_skip", (M + "agent/task_parking.py",),
+         "skip", "تخطى", _parking_effect_answer, "skip"),
     Pair("child_run_end_note_lang", (M + "agent/child_run_tool.py",),
          "Research climate policy", "ابحث في سياسات المناخ",
          _child_end_note_matches_lang, True),

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks, stage 3c: Approvals, unknown outcomes, and parking (2026-12-08)
+
+- **Task approval wait TTL (`agent.task_runtime.approval_wait_hours`, default 24h)**: declared setting in `task_runtime_config.py`, `settings_restore.py`, and `settings_validation.py`; `hitl_gates.register_gate` applies it to active runtime task threads (§30 J rule added to `docs/agents/30-gate-registry.md`).
+- **Approval window parks instead of auto-denying**: `hitl_timeout.py` keeps the gate pending for active runtime tasks past `approval_timeout_seconds`, parks the task (`waiting_on = {kind: approval, ref: gate_id}`), and sends one EN/AR paused notice to the origin chat; after `approval_wait_hours`, normal expiry stops the task with `approval_expired`.
+- **Parking and `active_s` clock (`task_parking.py`, `task_driver.py`)**: `drive_turn` records elapsed `active_s` on exit and parks on interrupt so waiting time does not burn active budget; `park_task_effect_uncertain` / `apply_effect_uncertain_answer` park unknown outcomes (§30 G) without retrying and accept EN/AR `retry` / `mark done` / `skip` answers.
+
 ## Long tasks, stage 3b: Child runs and wait_for_child_run (2026-12-08)
 
 - **New read-tier tool `wait_for_child_run(kind, id, timeout_s)`** (`kazma-core/kazma_core/agent/child_run_tool.py`): waits for `research`, `crawl`, or `swarm` child runs without `interrupt()`, stamps the supervisor heartbeat (`waiting:<kind>`), returns early when `stop_gen` advances, records children in `task_ledgers.child_runs`, and fences untrusted outputs.

@@ -177,46 +177,77 @@ async def drive_turn(
     This is the ONLY function in product code that invokes ``graph.ainvoke`` or
     ``graph.astream_events``.
     """
+    runtime_on = await asyncio.to_thread(task_runtime_enabled)
     cfg = await asyncio.to_thread(
         _apply_runtime_config,
         config,
         thread_id=thread_id,
         preset=preset,
-        runtime_on=await asyncio.to_thread(task_runtime_enabled),
+        runtime_on=runtime_on,
     )
     if thread_id:
         record_heartbeat(thread_id, phase="driver")
+    if runtime_on and thread_id:
+        from langgraph.types import Command as _LGCommand
+
+        if isinstance(graph_input, _LGCommand):
+            from kazma_core.agent.task_parking import resume_parked_task
+
+            await asyncio.to_thread(resume_parked_task, thread_id)
 
     events_seen = 0
     raw: Any = {}
     skw = dict(stream_kwargs or {})
     skw.setdefault("version", "v2")
 
-    async with turn_segment_budget(
-        graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
-    ) as segment:
-        if segment.refused:
-            return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
-        from contextlib import nullcontext
+    import time as _time
 
-        ws_ctx = turn_workspace(graph, graph_input, cfg) if wrap_workspace else nullcontext(graph_input)
-        async with ws_ctx as prepared:
-            if surface.streams and sink is not None and hasattr(graph, "astream_events"):
-                async for ev in graph.astream_events(prepared, config=cfg, **skw):
-                    events_seen += 1
-                    await sink.on_event(ev)
-                    if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
-                        out = (ev.get("data") or {}).get("output")
-                        if isinstance(out, dict):
-                            raw = out
-            else:
-                raw = await graph.ainvoke(prepared, cfg)
+    _t_start = _time.monotonic()
+    try:
+        async with turn_segment_budget(
+            graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
+        ) as segment:
+            if segment.refused:
+                return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
+            from contextlib import nullcontext
+
+            ws_ctx = turn_workspace(graph, graph_input, cfg) if wrap_workspace else nullcontext(graph_input)
+            async with ws_ctx as prepared:
+                if surface.streams and sink is not None and hasattr(graph, "astream_events"):
+                    async for ev in graph.astream_events(prepared, config=cfg, **skw):
+                        events_seen += 1
+                        await sink.on_event(ev)
+                        if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
+                            out = (ev.get("data") or {}).get("output")
+                            if isinstance(out, dict):
+                                raw = out
+                else:
+                    raw = await graph.ainvoke(prepared, cfg)
+    finally:
+        if runtime_on and thread_id:
+            _elapsed_s = max(0.0, _time.monotonic() - _t_start)
+            if _elapsed_s > 0:
+                try:
+                    from kazma_core.agent.task_parking import record_active_seconds
+
+                    await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
+                except Exception:
+                    logger.debug("[task_driver] active_s update skipped", exc_info=True)
 
     intr = _extract_interrupt_from_result(raw)
     if intr is None and hasattr(graph, "aget_state"):
         from kazma_core.agent.turn import peek_interrupt
 
         intr = await peek_interrupt(graph, cfg)
+
+    if runtime_on and thread_id and intr is not None:
+        try:
+            from kazma_core.agent.task_parking import park_task_for_approval
+
+            _gate_ref = str(intr.get("interrupt_id") or intr.get("gate_id") or "")
+            await asyncio.to_thread(park_task_for_approval, thread_id, _gate_ref)
+        except Exception:
+            logger.debug("[task_driver] task parking skipped", exc_info=True)
 
     state = dict(raw) if isinstance(raw, dict) else {}
     if origin and "_origin" not in state:

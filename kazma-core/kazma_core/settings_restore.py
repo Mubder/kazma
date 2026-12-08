@@ -247,6 +247,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "(0: no limit)"),
     KeyRule("agent.show_thinking", SETTING, "whether the web chat shows the model's thinking text"),
     KeyRule("agent.task_runtime.enabled", SETTING, "whether the long-task runtime (TASK_CHECK, task_plan, budgets) is on"),
+    KeyRule("agent.task_runtime.approval_wait_hours", SETTING, "hours a parked long task waits for approval before expiring"),
     KeyRule("agent.task_budget.", SETTING, "per-preset step, active-time, token, and USD budgets for long tasks"),
     KeyRule("agent_skills.enabled.", SETTING, "Agent Skills switched on or off"),
     KeyRule("appearance.", SETTING, "the interface's look"),
