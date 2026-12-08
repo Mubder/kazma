@@ -1,15 +1,5 @@
 # CHANGELOG
 
-<<<<<<< HEAD
-## Chat turn: the checks follow the flow (2026-12-09)
-
-- A paused turn's narration stays a text stretch, so a refresh does not file it as the answer. A finished thinking block closes. A plan fence inside an answer does not paint a second header.
-
-## Chat turn: the work shows where it happens (2026-12-09)
-
-- The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.
-- The stored turn keeps those parts in event order, so a reload and a session switch draw the same flow. English and Arabic labels come from the catalog.
-=======
 ## Long tasks: the plan card shows the steps the check closed (2026-12-09)
 
 - Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).
@@ -50,7 +40,15 @@
 ## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
 
 - The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
->>>>>>> origin/main
+
+## Chat turn: the checks follow the flow (2026-12-09)
+
+- A paused turn's narration stays a text stretch, so a refresh does not file it as the answer. A finished thinking block closes. A plan fence inside an answer does not paint a second header.
+
+## Chat turn: the work shows where it happens (2026-12-09)
+
+- The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.
+- The stored turn keeps those parts in event order, so a reload and a session switch draw the same flow. English and Arabic labels come from the catalog.
 
 ## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
 
