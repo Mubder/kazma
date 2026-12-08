@@ -321,14 +321,12 @@ def test_save_is_the_fenced_writer():
     the row inside the same transaction."""
     from kazma_core.agent import task_ledger as tl
 
-    src = ast.get_source_segment(
-        Path(tl.__file__).read_text(encoding="utf-8"),
-        next(
-            n for n in ast.walk(ast.parse(Path(tl.__file__).read_text(encoding="utf-8")))
-            if isinstance(n, ast.FunctionDef) and n.name == "save"
-        ),
-    )
-    assert "BEGIN IMMEDIATE" in src and "_moved_since_read" in src
+    text = Path(tl.__file__).read_text(encoding="utf-8")
+    body = text[text.index("    def save(self, ledger: TaskLedger)"):]
+    body = body[: body.index("    def scrub_thread(")]
+    assert "BEGIN IMMEDIATE" in body and "_moved_since_read" in body
+    old = "    def save(self, ledger):\n        conn.execute('INSERT OR REPLACE INTO task_ledgers ...')\n"
+    assert "BEGIN IMMEDIATE" not in old and "_moved_since_read" not in old
 
 
 @pytest.mark.asyncio

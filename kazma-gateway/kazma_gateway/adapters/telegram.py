@@ -1710,7 +1710,7 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                 "/sendMessage",
                 json=outbound_flags.telegram({"chat_id": chat_id, "text": text[:4000]}),
             )
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[telegram] plan send failed", exc_info=True)
             return ""
         if resp.status_code >= 400:
@@ -1718,7 +1718,7 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             return ""
         try:
             data = resp.json()
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             return ""
         return str((data.get("result") or {}).get("message_id") or "")
 
@@ -1741,7 +1741,7 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                     "chat_id": chat_id, "message_id": mid, "text": text[:4000],
                 }, "editMessageText"),
             )
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[telegram] plan edit failed", exc_info=True)
             return False
         if resp.status_code >= 400:

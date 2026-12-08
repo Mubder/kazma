@@ -35,16 +35,14 @@ __all__ = [
     "PlanMouth",
     "apply_plan",
     "cli_event",
-    "format_lines",
     "frame_for",
     "notify_plan",
     "reset_plan_listener",
     "set_plan_listener",
-    "steps_of",
 ]
 
 
-def steps_of(ledger: Any) -> list[dict[str, Any]]:
+def _steps_of(ledger: Any) -> list[dict[str, Any]]:
     """The card's steps: number, id, title, status, kind. Titles stay as written."""
     out: list[dict[str, Any]] = []
     for i, step in enumerate(getattr(ledger, "steps", None) or []):
@@ -81,7 +79,7 @@ def frame_for(thread_id: str) -> dict[str, Any] | None:
     led = get_ledger_store().active_for(thread_id)
     if led is None or not led.task_id:
         return None
-    steps = steps_of(led)
+    steps = _steps_of(led)
     if not steps:
         return None
     return {"steps": steps, "waiting": _waiting(led)}
@@ -94,7 +92,7 @@ def _plan_word(key: str, lang: str) -> str:
     return t(key, "ar" if lang == "ar" else "en")
 
 
-def format_lines(steps: list[dict[str, Any]], *, lang: str, waiting: bool = False) -> str:
+def _format_lines(steps: list[dict[str, Any]], *, lang: str, waiting: bool = False) -> str:
     """One line per step, in *lang* (``en`` or ``ar``)."""
     lines: list[str] = []
     for step in steps:
@@ -114,7 +112,7 @@ def cli_event(thread_id: str, lang: str) -> dict[str, str] | None:
     frame = frame_for(thread_id)
     if frame is None:
         return None
-    text = format_lines(frame["steps"], lang=lang, waiting=bool(frame["waiting"]))
+    text = _format_lines(frame["steps"], lang=lang, waiting=bool(frame["waiting"]))
     if not text:
         return None
     return {"event": "plan", "text": text}
@@ -206,7 +204,7 @@ async def apply_plan(
     action = mouth.consider(steps, waiting=waiting, now=now, finished=finished)
     if action == "skip":
         return "skip"
-    text = format_lines(steps, lang=lang, waiting=waiting)
+    text = _format_lines(steps, lang=lang, waiting=waiting)
     if not text:
         return "skip"
     if action == "edit" and mouth.message_id:
@@ -246,7 +244,7 @@ def notify_plan(thread_id: str) -> None:
     def _run() -> None:
         try:
             fn(thread_id)
-        except Exception:
+        except (RuntimeError, ValueError, TypeError, LookupError, OSError):
             logger.warning("[plan] the plan listener failed", exc_info=True)
 
     loop = _LOOP.get()

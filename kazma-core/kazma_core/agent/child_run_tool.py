@@ -20,7 +20,7 @@ from typing import Any, Callable, Awaitable
 
 from kazma_core.agent.supervisor_watchdog import record_heartbeat
 from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
-from kazma_core.agent.task_runtime_config import task_runtime_enabled
+from kazma_core.agent import task_runtime_config
 from kazma_core.agent.tool_loop_breaker import STILL_RUNNING_PREFIX
 from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 from kazma_core.spaces.threads import ThreadInAnotherSpace
@@ -227,7 +227,7 @@ async def wait_for_child_run_impl(
     timeout_s: float = 60.0,
 ) -> str:
     """Core implementation of ``wait_for_child_run(kind, id, timeout_s)``."""
-    if not await asyncio.to_thread(task_runtime_enabled):
+    if not await asyncio.to_thread(task_runtime_config.task_runtime_enabled):
         raise RefusedBeforeEffect(
             "Error: wait_for_child_run is only available when the long-task runtime is enabled."
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -2343,7 +2344,7 @@ def create_graph_handler(
                     spawn_background(_push_plan(), name=f"plan-card:{thread_id[:12]}")
 
                 _plan_tokens = set_plan_listener(_on_plan)
-            except Exception:
+            except (ImportError, RuntimeError, ValueError, LookupError):
                 logger.debug("[agent-handler] plan card listener skipped", exc_info=True)
                 _plan_tokens = None
 
@@ -2574,8 +2575,8 @@ def create_graph_handler(
                 if _plan_tokens is not None:
                     try:
                         await _push_plan(True)
-                    except Exception:
-                        logger.debug("[agent-handler] plan card at the end skipped", exc_info=True)
+                    except (RuntimeError, ValueError, LookupError, TypeError, OSError, sqlite3.Error):
+                        logger.warning("[agent-handler] the plan card's last update failed", exc_info=True)
                 tg_text, tg_ctx = _prepare_tg_outbound(msg, assistant_text, ctx)
                 delivered = await manager.send(
                     OutboundMessage(
@@ -2734,7 +2735,7 @@ def create_graph_handler(
                 if _plan_tokens is not None:
                     try:
                         reset_plan_listener(_plan_tokens)
-                    except Exception:
+                    except (ValueError, RuntimeError):
                         logger.debug("[agent-handler] plan listener reset skipped", exc_info=True)
                 if _lt_progress_token is not None:
                     try:

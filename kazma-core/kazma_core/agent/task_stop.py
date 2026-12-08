@@ -23,7 +23,7 @@ import logging
 from typing import Any
 
 from kazma_core.agent.task_ledger import get_ledger_store
-from kazma_core.agent.task_runtime_config import task_runtime_enabled
+from kazma_core.agent import task_runtime_config
 from kazma_core.bounded_cancel import cancel_and_wait, wait_for_bounded
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,7 @@ async def stop_task_and_children(
     """Stop *thread_id*'s runtime task, bump ``stop_gen``, cancel every child run,
     and settle open gates. Safe no-op when the runtime switch is off."""
     tid = str(thread_id or "").strip()
-    if not tid or not await asyncio.to_thread(task_runtime_enabled):
+    if not tid or not await asyncio.to_thread(task_runtime_config.task_runtime_enabled):
         return {"stopped": False, "stop_gen": 0, "children_cancelled": []}
 
     def _mark_stopped() -> tuple[bool, int, list[dict[str, Any]]]:

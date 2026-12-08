@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator, Protocol
 
 from kazma_core.agent.long_task import derive_recursion_limit
 from kazma_core.agent.supervisor_watchdog import record_heartbeat
-from kazma_core.agent.task_runtime_config import task_runtime_enabled
+from kazma_core.agent import task_runtime_config
 from kazma_core.agent.turn_budget import turn_segment_budget
 from kazma_core.agent.turn_workspace import turn_workspace
 
@@ -177,7 +177,7 @@ async def drive_turn(
     This is the ONLY function in product code that invokes ``graph.ainvoke`` or
     ``graph.astream_events``.
     """
-    runtime_on = await asyncio.to_thread(task_runtime_enabled)
+    runtime_on = await asyncio.to_thread(task_runtime_config.task_runtime_enabled)
     cfg = await asyncio.to_thread(
         _apply_runtime_config,
         config,

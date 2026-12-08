@@ -17,7 +17,7 @@ from kazma_core.agent.plan_card import (
     PlanMouth,
     apply_plan,
     cli_event,
-    format_lines,
+    _format_lines,
     frame_for,
 )
 
@@ -84,7 +84,7 @@ def test_lines_come_from_the_catalog_in_both_languages() -> None:
         for i, status in enumerate(statuses)
     ]
     for lang in ("en", "ar"):
-        text = format_lines(steps, lang=lang, waiting=True)
+        text = _format_lines(steps, lang=lang, waiting=True)
         for status in statuses:
             word = t(f"chat.plan_{status}", lang)
             assert word in text
@@ -100,7 +100,7 @@ def test_negative_control_a_private_word_list_is_not_the_catalog() -> None:
 
     second_copy = {"running": {"en": "Running", "ar": "Running"}}
     assert second_copy["running"]["ar"] != t("chat.plan_running", "ar")
-    assert t("chat.plan_running", "ar") in format_lines(
+    assert t("chat.plan_running", "ar") in _format_lines(
         [_step("s1", "running", "تحقق")], lang="ar"
     )
 
@@ -210,23 +210,23 @@ def _calls(fn: ast.AST, name: str) -> bool:
 
 
 def test_plan_lines_read_the_catalog_not_a_second_copy() -> None:
-    """``format_lines`` asks the catalog. A private ``STATUS_WORD`` is the old copy."""
+    """``_format_lines`` asks the catalog. A private ``STATUS_WORD`` is the old copy."""
     planted = ast.parse(
         "STATUS_WORD = {'running': {'en': 'Running', 'ar': 'Running'}}\n"
-        "def format_lines(steps, *, lang, waiting=False):\n"
+        "def _format_lines(steps, *, lang, waiting=False):\n"
         "    return STATUS_WORD['running'][lang]\n"
         "def _plan_word(key, lang):\n"
         "    return STATUS_WORD['running'][lang]\n"
     )
     assert _assigns(planted, "STATUS_WORD")
-    planted_lines = next(node for node in planted.body if isinstance(node, ast.FunctionDef) and node.name == "format_lines")
+    planted_lines = next(node for node in planted.body if isinstance(node, ast.FunctionDef) and node.name == "_format_lines")
     assert not _calls(planted_lines, "_plan_word")
 
     source = (_ROOT / "kazma-core" / "kazma_core" / "agent" / "plan_card.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     assert not _assigns(tree, "STATUS_WORD")
     assert not _assigns(tree, "WAITING_WORD")
-    lines = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "format_lines")
+    lines = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_format_lines")
     word = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_plan_word")
     assert _calls(lines, "_plan_word")
     assert _calls(word, "t")

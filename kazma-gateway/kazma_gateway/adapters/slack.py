@@ -413,7 +413,7 @@ class SlackAdapter(SenderGate, BaseAdapter):
                 headers=self._headers(),
             )
             data = resp.json()
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[Slack] plan send failed", exc_info=True)
             return ""
         if resp.status_code >= 400 or not data.get("ok"):
@@ -440,7 +440,7 @@ class SlackAdapter(SenderGate, BaseAdapter):
                 headers=self._headers(),
             )
             data = resp.json()
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[Slack] plan edit failed", exc_info=True)
             return False
         if resp.status_code >= 400 or not data.get("ok"):

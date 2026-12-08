@@ -7,7 +7,7 @@ does not lock the whole turn.
 
 from __future__ import annotations
 
-from kazma_core.agent.task_check import read_only_question_due
+from kazma_core.agent.task_check import _read_only_question_due
 from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
 from kazma_core.agent.turn_input import parse_hard_constraints, pin_read_only
 from tests._growth import stays_linear
@@ -36,10 +36,10 @@ def test_the_switch_pins_the_lock_and_does_not_ask() -> None:
         thread_id="t",
         steps=[LedgerStep(text="Write the file", status="pending", id="s1", kind="write")],
     )
-    assert read_only_question_due(state, ledger) is False
+    assert _read_only_question_due(state, ledger) is False
     # The phrase lock, with no switch, still asks.
     asked = {"hard_constraints": ["read_only"]}
-    assert read_only_question_due(asked, ledger) is True
+    assert _read_only_question_due(asked, ledger) is True
 
 
 def test_the_audit_pattern_stays_linear() -> None:

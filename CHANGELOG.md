@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
+
+- The plan card's chat-app sends and edits, its listener and the gateway's card updates catch the errors they expect, not every exception (the debt ratchet). The last card update that fails is a warning now.
+- Five long-task modules read the runtime switch through its module, so a test that turns the switch reaches them. Three helpers used only inside their module are private.
+- The task record's one whole-row write ends its transaction when the write fails (the explicit-BEGIN gate).
+
 ## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
 
 - The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.

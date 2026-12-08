@@ -563,6 +563,10 @@ class TaskLedgerStore:
                     row,
                 )
                 conn.commit()
+            except (sqlite3.Error, TypeError, ValueError):
+                # The write failed: end the transaction, then say so.
+                conn.rollback()
+                raise
             finally:
                 conn.close()
         # The copy now matches its row, so it may be written again.

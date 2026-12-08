@@ -879,7 +879,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                 f"/channels/{target}/messages",
                 json=outbound_flags.discord({"content": text[:2000]}),
             )
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[discord] plan send failed", exc_info=True)
             return ""
         if resp.status_code >= 400:
@@ -887,7 +887,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             return ""
         try:
             return str((resp.json() or {}).get("id") or "")
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             return ""
 
     async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
@@ -901,7 +901,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                 f"/channels/{target}/messages/{message_id}",
                 json=outbound_flags.discord({"content": text[:2000]}),
             )
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             logger.warning("[discord] plan edit failed", exc_info=True)
             return False
         if resp.status_code >= 400:
