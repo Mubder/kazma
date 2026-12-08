@@ -218,13 +218,10 @@ def mission_recursion_limit() -> int:
 
 
 def _record_key(thread_id: str | None) -> str:
-    """The settings key of *thread_id*'s long-task record for the person
-    bound now (``safety.grant_holder.holder``); ``""`` for none (no chat, or
-    Spaces enforced and nobody bound: no record is made or read)."""
-    from kazma_core.safety.grant_holder import holder
+    """The settings key of *thread_id*'s preset (``task_preset.record_key``)."""
+    from kazma_core.agent.task_preset import record_key
 
-    key_holder = holder(thread_id)
-    return f"long_task.{key_holder}" if key_holder else ""
+    return record_key(thread_id)
 
 
 def enable_long_task(

@@ -8091,7 +8091,9 @@
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));
         if (snap.long_active) {
-          bits.push(snap.mode === 'mission' ? ti('mode_mission', 'Mission') : ti('mode_long', 'Long'));
+          bits.push(snap.preset === 'unrestricted'
+            ? ti('cap_unrestricted', 'Unrestricted')
+            : ti('mode_long', 'Long'));
         }
         if (!bits.length) bits.push(ti('mode_chat', 'Chat'));
         var modeLabel = bits.join(' · ');
@@ -8110,11 +8112,10 @@
       bar.querySelectorAll('.capacity-pill[data-cap]').forEach(function(btn) {
         var cap = btn.getAttribute('data-cap') || '';
         var on = false;
-        if (cap === '/long on') on = !!snap.long_active && snap.mode !== 'mission';
-        if (cap === '/long mission') on = snap.mode === 'mission' && !!snap.long_active;
+        if (cap === '/long on' || cap === '/long mission') on = snap.preset === 'long';
         if (cap === '/plan on') on = !!snap.plan_active;
         if (cap === '/yolo') on = !!snap.yolo_active;
-        if (cap === '/unrestricted') on = !!snap.long_active && snap.mode === 'mission' && !!snap.yolo_active;
+        if (cap === '/unrestricted') on = snap.preset === 'unrestricted';
         btn.classList.toggle('is-on', on);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       });

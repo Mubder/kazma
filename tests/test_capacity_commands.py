@@ -14,6 +14,7 @@ from kazma_core.agent.long_task import (
     is_long_task_active,
     resolve_turn_budgets,
 )
+from kazma_core.agent.task_preset import chat_preset
 from kazma_core.safety.yolo import disable_yolo, is_yolo_active
 
 
@@ -60,15 +61,22 @@ def test_long_yolo_enables_both() -> None:
     disable_long_task(tid)
 
 
-def test_unrestricted_is_mission_plus_yolo() -> None:
+def test_unrestricted_chooses_the_unrestricted_preset() -> None:
+    """Stage 6: /unrestricted picks the Unrestricted task preset and YOLO.
+
+    It does not raise the turn's tool-round budget. The negative control is
+    another chat, which stays on Standard.
+    """
     tid = _tid("combo")
     r = apply_capacity_command(tid, "/unrestricted", actor="t")
     assert r.handled is True
     assert r.long_active is True
     assert r.yolo_active is True
+    assert chat_preset(tid) == "unrestricted"
+    assert chat_preset(_tid("long-only")) == "standard"
     budgets = resolve_turn_budgets(tid)
-    assert budgets["mode"] == "mission"
-    assert budgets["max_iterations"] >= 100
+    assert budgets["mode"] == "budget"
+    assert budgets["max_iterations"] < 100
     disable_yolo(tid, actor="t")
     disable_long_task(tid)
 
@@ -77,7 +85,7 @@ def test_yolo_off_does_not_kill_budget() -> None:
     tid = _tid("combo")
     apply_capacity_command(tid, "/long yolo", actor="t")
     disable_yolo(tid, actor="t")
-    assert is_long_task_active(tid) is True
+    assert chat_preset(tid) == "long"
     assert is_yolo_active(tid) is False
     disable_long_task(tid)
 
@@ -86,7 +94,7 @@ def test_long_off_does_not_clear_yolo() -> None:
     tid = _tid("combo")
     apply_capacity_command(tid, "/long yolo", actor="t")
     apply_capacity_command(tid, "/long off", actor="t")
-    assert is_long_task_active(tid) is False
+    assert chat_preset(tid) == "standard"
     assert is_yolo_active(tid) is True
     disable_yolo(tid, actor="t")
 
@@ -96,7 +104,7 @@ def test_unrestricted_off_clears_both() -> None:
     apply_capacity_command(tid, "/unrestricted", actor="t")
     r = apply_capacity_command(tid, "/unrestricted off", actor="t")
     assert r.handled is True
-    assert is_long_task_active(tid) is False
+    assert chat_preset(tid) == "standard"
     assert is_yolo_active(tid) is False
 
 

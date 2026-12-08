@@ -998,12 +998,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Budget",
     },
     "chat.cap_long_hint": {
-        "ar": "ميزانية بحث أكبر، وتبقى الموافقات مفعّلة",
-        "en": "Research budget, HITL stays on",
+        "ar": "ميزانية مطوّلة للمهمة التالية. الموافقات تبقى مفعّلة",
+        "en": "Long budget for the next task. Approvals stay on",
     },
     "chat.cap_mission_hint": {
-        "ar": "يعمل حتى ينتهي (نحو 500 جولة)",
-        "en": "Run until done (~500 rounds)",
+        "ar": "مثل مطوّل: ميزانية المهمة التالية المطوّلة",
+        "en": "Same as Long: the Long budget for the next task",
     },
     "chat.cap_plan_hint": {
         "ar": "افحص واقترح — الكتابة والتنفيذ ممنوعان حتى /plan go",
@@ -1800,32 +1800,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Show YOLO / grant status for this session",
     },
     "chat.slash.long": {
-        "ar": "اعرض ميزانية الجولات وحالة الموافقات",
-        "en": "Show iteration budget + HITL status",
+        "ar": "ميزانية مطوّلة للمهمة التالية",
+        "en": "Long budget for the next task",
     },
     "chat.slash.long_on": {
-        "ar": "ميزانية بحث (40 جولة) — الموافقات تبقى مفعّلة",
-        "en": "Research budget (40 rounds) — HITL still on",
+        "ar": "ميزانية مطوّلة — الموافقات تبقى مفعّلة",
+        "en": "Long budget — approvals stay on",
     },
     "chat.slash.long_mission": {
-        "ar": "اعمل حتى الإنجاز (حد أقصى نحو 500 جولة)",
-        "en": "Run until done (hard wall ~500 rounds)",
+        "ar": "مثل مطوّل: ميزانية المهمة التالية المطوّلة",
+        "en": "Same as Long: the Long budget for the next task",
     },
     "chat.slash.long_yolo": {
-        "ar": "ميزانية بحث مع تخطي موافقات الأدوات الخطرة",
-        "en": "Research budget AND skip danger-tool approvals",
+        "ar": "ميزانية مطوّلة مع تخطي موافقات الأدوات الخطرة",
+        "en": "Long budget and skip danger-tool approvals",
     },
     "chat.slash.unrestricted": {
-        "ar": "مهمة + YOLO — أنجز هذا العمل دون أن تسأل",
-        "en": "Mission + YOLO — finish this job, don’t ask",
+        "ar": "ميزانية بلا قيود، مع YOLO",
+        "en": "Unrestricted budget, and YOLO",
     },
     "chat.slash.unrestricted_off": {
-        "ar": "أعد ميزانية الإعدادات والموافقات",
-        "en": "Restore Settings budget + HITL",
+        "ar": "ارجع إلى الميزانية العادية وأعد الموافقات",
+        "en": "Back to Standard, and restore approvals",
     },
     "chat.slash.long_off": {
-        "ar": "أوقف الميزانية فقط (الموافقات كما هي)",
-        "en": "Budget only off (HITL unchanged)",
+        "ar": "ارجع إلى الميزانية العادية (الموافقات كما هي)",
+        "en": "Back to Standard (approvals unchanged)",
     },
     "chat.slash.plan": {
         "ar": "اعرض حالة وضع التخطيط (افحص ثم اقترح)",

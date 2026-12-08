@@ -2208,8 +2208,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Use long-task budgets for all chats (not just after /long on)",
     },
     "settings.long_task_help": {
-        "ar": "وضع الميزانية /long يرفع سقف الجولات الناعم (قد يتوقف جزئيًا). للتشغيل حتى الانتهاء: /long mission (جدار أمان ~500 جولة). لا يتجاوز HITL — استخدم /yolo. لكل محادثة: /long on · /long mission · /long off.",
-        "en": "Budget /long raises soft tool-round ceilings (may still PARTIAL). For real run-until-done use /long mission (hard wall ~500 rounds, env-tunable). Does not skip HITL — use /yolo. Per-chat: /long on · /long mission · /long off.",
+        "ar": "هذا الإعداد القديم لسقف الجولات لم يعد يغيّر مهمة. ميزانية المهمة التالية تُختار في المحادثة: /long للمطوّل، /unrestricted لبلا قيود، /long off للعادي.",
+        "en": "This old round-ceiling setting no longer changes a task. The next task's budget is chosen in the chat: /long for Long, /unrestricted for Unrestricted, /long off for Standard.",
     },
     "settings.long_task_mode": {
         "ar": "وضع المهام الطويلة (افتراضي)",

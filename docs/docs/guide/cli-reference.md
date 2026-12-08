@@ -770,7 +770,7 @@ same commands as Telegram's "/" menu.
 | `/undo` · `/edit <text>` | Remove the last reply, or replace it with corrected text. |
 | `/replay list \| <iter> \| compare <a> <b> \| clear` · `/fork <iter>` | Time travel: snapshots, rewind in place, compare, clear, branch. |
 | `/steer <text>` · `/steer! <text>` · `/abort` (`/stop`) | Add to, interrupt or abandon the running task. |
-| `/long` · `/mission` · `/yolo` · `/unrestricted` | Tool-round budget and approval bypass for this chat. |
+| `/long` · `/mission` · `/unrestricted` | The next task's budget: Long, Long (mission is the same), or Unrestricted. `/long off` returns to Standard. `/yolo` and the YOLO half of `/unrestricted` are the approval bypass, with its own expiry. |
 | `/plan` | Plan mode: inspect and propose, execute on approval. |
 | `/hitl approve \| deny \| approve_task` | Answer a pending approval from the chat. |
 | `/model` (`/models`) | Show and switch the model (a picker on Telegram). |
