@@ -31,6 +31,22 @@
 ## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
 
 - The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.
+## Long tasks: a Read-only switch (2026-12-08)
+
+- A Read-only switch under the message box sets that turn's read-only lock, and does not ask a question about it. "Review only, don't change anything" now locks a turn in Arabic as well as English, with the same exemption when the change names what is outside.
+
+## Long tasks: the plan card (2026-12-08)
+
+- While the long-task runtime is on, a turn that records a plan shows that plan as one card: each step with its status, and each title in its own direction. Chat apps edit one message, at most every 12 seconds, and only when a step changes or the task waits. WhatsApp, which cannot edit, sends at a wait and at the end. The CLI prints the step lines. A2A includes the steps in the task status. With the runtime off, none of this is sent.
+
+## Long tasks: a turn's narration stays in one place (2026-12-08)
+
+- After a turn calls its first tool, each later stretch of streamed text is the last row of the progress panel and stays there. The final stretch becomes the answer when the turn ends, and the panel closes to its one-line summary unless the reader opened it. Before, each stretch appeared in the answer, then vanished into the panel when the next tool started. A reply that calls no tool still streams in the answer. The Thinking block is unchanged: its frames do not say which step a paragraph belongs to.
+
+## Long tasks: Stop ends a crawl, and a wait on one sees it (2026-12-08)
+
+- Stop ends a long task's background crawl within its time limit. The crawl is recorded as stopped by its owner, so it never resumes on its own at the next start. Before, Stop looked for crawl functions that did not exist, and the crawl kept running.
+- `wait_for_child_run` finds a crawl and its state. Before, it read the crawl's row the wrong way, so every crawl read "not found" and a wait on one ended at once.
 
 ## Long tasks: a child-run note stays in its own space (2026-12-08)
 

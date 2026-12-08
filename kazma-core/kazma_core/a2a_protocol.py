@@ -134,13 +134,19 @@ def _message(role: str, text: str, *, context_id: str, task_id: str) -> dict[str
 
 
 def task_object(*, task_id: str, context_id: str, state: str, request: str, answer: str = "",
-                reason: str = "", at: float | None = None) -> dict[str, Any]:
+                reason: str = "", at: float | None = None,
+                steps: list[dict[str, Any]] | None = None,
+                waiting: bool = False) -> dict[str, Any]:
     """An A2A Task: its state (``submitted``, ``working``, ``completed``,
     ``failed``, ``canceled``), the answer as an artifact, the exchange as history."""
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at if at is not None else time.time()))
     status: dict[str, Any] = {"state": state, "timestamp": stamp}
     if reason:
         status["message"] = _message("agent", reason, context_id=context_id, task_id=task_id)
+    if steps:
+        status["steps"] = [dict(s) for s in steps]
+        if waiting:
+            status["waiting"] = True
     history = [_message("user", request, context_id=context_id, task_id=task_id)]
     task: dict[str, Any] = {"kind": "task", "id": task_id, "contextId": context_id, "status": status,
                             "history": history}

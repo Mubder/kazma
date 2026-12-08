@@ -84,16 +84,16 @@ async def _cancel_swarm_child(child_id: str, *, wait_s: float) -> bool:
 
 
 async def _cancel_crawl_child(child_id: str, *, wait_s: float) -> bool:
+    """Stop a crawl child through ``crawl_jobs.stop`` (the 3a-3f review: the
+    old lookup asked for functions that did not exist, so a crawl kept
+    running and was never marked)."""
     from kazma_core.web_acquire import crawl_jobs
+    from kazma_core.web_acquire.result import AcquisitionError
 
-    cancel_fn = getattr(crawl_jobs, "cancel_job", None) or getattr(crawl_jobs, "stop_job", None)
-    if cancel_fn is None:
-        return False
     try:
-        await asyncio.wait_for(asyncio.to_thread(cancel_fn, child_id), timeout=wait_s)
-        return True
-    except _STOP_ERRORS:
-        logger.warning("[task_stop] crawl cancel(%s) failed", child_id, exc_info=True)
+        return await crawl_jobs.stop(child_id, wait_s=wait_s)
+    except (*_STOP_ERRORS, AcquisitionError):
+        logger.warning("[task_stop] crawl stop(%s) failed", child_id, exc_info=True)
         return False
 
 

@@ -272,6 +272,11 @@ var KazmaStream = (function() {
             if (callbacks.onThinking) callbacks.onThinking(data || {});
             else if (callbacks.onEvent) callbacks.onEvent(type, data);
             break;
+          case 'task_plan':
+            // The runtime task's plan. Sent only while the runtime is on.
+            if (callbacks.onTaskPlan) callbacks.onTaskPlan(data || {});
+            else if (callbacks.onEvent) callbacks.onEvent(type, data);
+            break;
           case 'context_compacted':
             // Context-integrity S3-1: earlier turns were trimmed/stubbed —
             // surface a chip so the user knows why the agent forgot.

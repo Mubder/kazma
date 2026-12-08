@@ -522,6 +522,10 @@ def split_stream_and_final(streamed: str, final: str) -> tuple[str, str]:
         # remains authoritative even when the accumulated stream starts
         # with it and is longer; otherwise valid JSON becomes two objects.
         return "", final_s
+    # The stream is the narrations and then the answer. The answer is the
+    # suffix, not a second copy inside the thoughts.
+    if streamed_s.endswith(final_s):
+        return streamed_s[: -len(final_s)].strip(), final_s
     return streamed_s, final_s
 
 
@@ -557,6 +561,9 @@ def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "memory":
         # One per turn: the memory the turn was shown.
         return ("memory",)
+    if kind == "plan":
+        # One plan card per turn. A later frame replaces it.
+        return ("plan",)
     if kind == "thinking":
         # One per running stretch of the turn (a turn that pauses for
         # approval thinks again after it): the model's thinking text
@@ -748,6 +755,11 @@ def merge_parts(
                     if _part_key(x) == key:
                         out[i] = dict(part)
                         return
+            if replace and part.get("type") == "plan":
+                for i, x in enumerate(out):
+                    if _part_key(x) == key:
+                        out[i] = dict(part)
+                        return
             if replace and part.get("type") == "thinking":
                 for i, x in enumerate(out):
                     if _part_key(x) == key:
@@ -768,14 +780,20 @@ def merge_parts(
         and old_text.strip() != new_text.strip()
         and not new_text.startswith(old_text[:80] if len(old_text) > 80 else old_text)
     ):
-        incoming_r = {"type": "reasoning", "text": old_text}
-        key = _part_key(incoming_r)
-        if key in seen:
+        # A checkpoint stored every hop, and the final text is its ending.
+        # The displaced copy is the hops, not the answer again.
+        displaced_text = old_text
+        old_s, new_s = old_text.strip(), new_text.strip()
+        if new_s and old_s.endswith(new_s):
+            displaced_text = old_s[: -len(new_s)].strip()
+        incoming_r = {"type": "reasoning", "text": displaced_text} if displaced_text else None
+        key = _part_key(incoming_r) if incoming_r else None
+        if incoming_r and key in seen:
             for i, x in enumerate(out):
                 if _part_key(x) == key:
                     out[i] = merge_reasoning_part(x, incoming_r)
                     break
-        else:
+        elif incoming_r:
             out.insert(0, incoming_r)
             seen.add(key)
 

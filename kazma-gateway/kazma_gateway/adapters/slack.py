@@ -396,6 +396,58 @@ class SlackAdapter(SenderGate, BaseAdapter):
         except Exception as exc:
             logger.debug("Slack typing indicator failed: %s", exc)
 
+    async def plan_send(self, target: str, text: str) -> str:
+        """Send the plan card. Slack's ``ts``, or ""."""
+        if not target or not text:
+            return ""
+        from kazma_gateway import outbound_flags
+
+        if not self._http:
+            self._http = httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0, connect=5.0), verify=shared_ssl_context(),
+            )
+        try:
+            resp = await self._http.post(
+                f"{_SLACK_API}/chat.postMessage",
+                json=outbound_flags.slack({"channel": target, "text": text[:4000], "mrkdwn": True}),
+                headers=self._headers(),
+            )
+            data = resp.json()
+        except Exception:
+            logger.warning("[Slack] plan send failed", exc_info=True)
+            return ""
+        if resp.status_code >= 400 or not data.get("ok"):
+            logger.warning("[Slack] plan send %s", data.get("error") or resp.status_code)
+            return ""
+        return str(data.get("ts") or "")
+
+    async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
+        """Edit the one plan message (``chat.update``)."""
+        if not target or not message_id or not text:
+            return False
+        from kazma_gateway import outbound_flags
+
+        if not self._http:
+            self._http = httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0, connect=5.0), verify=shared_ssl_context(),
+            )
+        try:
+            resp = await self._http.post(
+                f"{_SLACK_API}/chat.update",
+                json=outbound_flags.slack({
+                    "channel": target, "ts": message_id, "text": text[:4000], "mrkdwn": True,
+                }, "chat.update"),
+                headers=self._headers(),
+            )
+            data = resp.json()
+        except Exception:
+            logger.warning("[Slack] plan edit failed", exc_info=True)
+            return False
+        if resp.status_code >= 400 or not data.get("ok"):
+            logger.warning("[Slack] plan edit %s", data.get("error") or resp.status_code)
+            return False
+        return True
+
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message to a Slack channel via chat.postMessage.
 

@@ -240,6 +240,11 @@
       // even when the accumulated stream starts with it and is longer.
       return { reasoning: '', text: finalS };
     }
+    // The stream is the narrations and then the answer. The answer is the
+    // suffix, not a second copy inside the thoughts.
+    if (finalS && streamedS.slice(streamedS.length - finalS.length) === finalS) {
+      return { reasoning: streamedS.slice(0, streamedS.length - finalS.length).trim(), text: finalS };
+    }
     return { reasoning: streamedS, text: finalS };
   }
 
@@ -265,6 +270,8 @@
     if (kind === 'status') return 'status:' + String(part.title || '');
     // One per turn: the memory the turn was shown.
     if (kind === 'memory') return 'memory';
+    // One plan card per turn. A later task_plan frame replaces it.
+    if (kind === 'plan') return 'plan';
     // One per running stretch of the turn (a turn that pauses for approval
     // thinks again after it): the model's thinking text, shown apart from
     // the answer when the owner asks (agent.show_thinking). Mirrors
@@ -619,6 +626,11 @@
             if (partKey(out[rm]) === key) { out[rm] = Object.assign({}, part); return; }
           }
         }
+        if (replace && part.type === 'plan') {
+          for (var rp = 0; rp < out.length; rp++) {
+            if (partKey(out[rp]) === key) { out[rp] = Object.assign({}, part); return; }
+          }
+        }
         if (replace && part.type === 'thinking') {
           for (var rk = 0; rk < out.length; rk++) {
             if (partKey(out[rk]) === key) { out[rk] = mergeThinkingPart(out[rk], part); return; }
@@ -636,7 +648,18 @@
       oldText && newText && oldText.trim() !== newText.trim() &&
       newText.indexOf(oldText.length > 80 ? oldText.slice(0, 80) : oldText) !== 0
     ) {
-      var displaced = { type: 'reasoning', text: oldText };
+      var displacedText = oldText;
+      var oldS = oldText.trim();
+      var newS = newText.trim();
+      if (newS && oldS.slice(oldS.length - newS.length) === newS && oldS !== newS) {
+        displacedText = oldS.slice(0, oldS.length - newS.length).trim();
+      }
+      var displaced = displacedText ? { type: 'reasoning', text: displacedText } : null;
+      if (!displaced) {
+        var chosenEarly = newText || oldText;
+        if (chosenEarly) out.push({ type: 'text', text: chosenEarly });
+        return out;
+      }
       var rkey = partKey(displaced);
       if (seen[rkey]) {
         for (var di = 0; di < out.length; di++) {
@@ -693,6 +716,10 @@
       status: 'streaming',
       model: '',
       stream: '',
+      // The stretch streaming after the turn's first tool call. It is the
+      // live last row of the progress panel, never a text part, until the
+      // next tool settles it or the turn's end makes it the answer.
+      narrationLive: '',
       parts: [],
     };
   }
@@ -787,10 +814,28 @@
       }
       kept.push(p);
     }
+    // A stretch that streamed straight into the panel (the turn is already
+    // stepped) settles here too, so it stays in the panel and leaves the
+    // live row. Skip it when the text part already holds the same words.
+    var live = String(doc.narrationLive || '').trim();
+    if (live && narration.indexOf(live) === -1) {
+      narration = narration ? narration.replace(/\s+$/, '') + '\n\n' + live : live;
+    }
+    doc.narrationLive = '';
     if (!narration) return doc;
     doc.parts = mergeParts(kept, [{ type: 'reasoning', text: narration }]);
     doc.stream = '';
     return doc;
+  }
+
+  /** True once this turn has called a tool. Later streamed text is a step,
+   *  not the answer, until the turn ends. */
+  function turnIsStepped(doc) {
+    var parts = (doc && doc.parts) || [];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] && parts[i].type === 'tool') return true;
+    }
+    return false;
   }
 
   function eventToParts(ev) {
@@ -858,6 +903,7 @@
       status: doc.status || 'streaming',
       model: doc.model || '',
       stream: doc.stream || '',
+      narrationLive: String(doc.narrationLive || ''),
       parts: (doc.parts || []).slice(),
     };
     var sk;
@@ -976,10 +1022,46 @@
     }
     if (type === 'token' || type === 'llm_delta') {
       var chunk = String(ev.content || '');
+      // Before the first tool, the stretch is the answer, as a plain reply
+      // is. After it, the stretch is the live last row of the panel: it
+      // must not pass through the answer region again.
+      if (turnIsStepped(next)) {
+        if (ev.full) next.narrationLive = chunk;
+        else next.narrationLive = String(next.narrationLive || '') + chunk;
+        next.status = 'streaming';
+        return next;
+      }
       if (ev.full) next.stream = chunk;
       else next.stream += chunk;
       next.parts = mergeParts(next.parts, partsFromStream(next.stream, next.stream));
       next.status = 'streaming';
+      return next;
+    }
+    if (type === 'task_plan') {
+      // The runtime task's plan. One part; a later frame replaces it.
+      // Absent when the runtime switch is off: the server sends no frame.
+      var rawSteps = Array.isArray(ev.steps) ? ev.steps : [];
+      var planSteps = [];
+      for (var ps = 0; ps < rawSteps.length; ps++) {
+        var src = rawSteps[ps];
+        if (!src || typeof src !== 'object') continue;
+        var st = String(src.status || 'pending');
+        if (st !== 'pending' && st !== 'running' && st !== 'done' && st !== 'blocked' && st !== 'failed') {
+          st = 'pending';
+        }
+        planSteps.push({
+          n: Number(src.n) || (ps + 1),
+          id: String(src.id || ''),
+          title: String(src.title || ''),
+          status: st,
+          kind: String(src.kind || ''),
+        });
+      }
+      next.parts = mergeParts(next.parts, [{
+        type: 'plan',
+        steps: planSteps,
+        waiting: !!ev.waiting,
+      }]);
       return next;
     }
     if (type === 'thinking') {
@@ -1015,7 +1097,12 @@
         if (doneS >= next.elapsedS) next.elapsedS = doneS;
         next.elapsedAtMs = nowMs();
       }
-      var finalText = String(ev.content || next.stream || '');
+      // A pause has not answered: the live stretch is narration and folds
+      // with the text part. A finished turn's live stretch is the answer,
+      // so it leaves the panel and does not also stay there.
+      var liveNow = String(next.narrationLive || '');
+      if (!ev.interrupted) next.narrationLive = '';
+      var finalText = String(ev.content || next.stream || liveNow || '');
       next.parts = mergeParts(next.parts, partsFromStream(next.stream, finalText));
       next.stream = finalText || next.stream;
       next.status = ev.interrupted ? 'paused' : 'done';
@@ -1035,6 +1122,7 @@
         next.parts = mergeParts(next.parts, partsFromStream(next.stream, reply));
         next.stream = reply;
       }
+      next.narrationLive = '';
       next.status = 'done';
       return next;
     }
@@ -1167,6 +1255,43 @@
     });
   }
 
+  function _esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /** The plan card. *words* supplies the catalog strings (title, status, waiting).
+   *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction. */
+  function planCardHtml(part, words, blockDir) {
+    words = words || {};
+    var steps = (part && part.steps) || [];
+    var html = '<h3 class="task-plan-title" translate="yes">' + _esc(words.title || '') + '</h3><ul class="task-plan-steps">';
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i] || {};
+      var title = String(s.title || '');
+      var dir = 'auto';
+      if (typeof blockDir === 'function') {
+        var d = String(blockDir(title) || '');
+        if (d === 'ltr' || d === 'rtl') dir = d;
+      }
+      var status = String(s.status || '');
+      var word = typeof words.status === 'function' ? words.status(status) : '';
+      var n = s.n;
+      if (root.KazmaFormat && typeof root.KazmaFormat.number === 'function') {
+        try { n = root.KazmaFormat.number(s.n); } catch (eN) { n = s.n; }
+      }
+      html += '<li class="task-plan-step" data-status="' + _esc(status) + '">'
+        + '<span class="task-plan-n">' + _esc(n) + '.</span> '
+        + '<bdi dir="' + dir + '">' + _esc(title) + '</bdi>'
+        + ' <span class="task-plan-status" translate="yes">' + _esc(word) + '</span></li>';
+    }
+    html += '</ul>';
+    if (part && part.waiting) {
+      html += '<p class="task-plan-wait" translate="yes">' + _esc(words.waiting || '') + '</p>';
+    }
+    return html;
+  }
+
   root.KazmaTurnDocument = {
     textOf: textOf,
     activityOf: activityOf,
@@ -1199,5 +1324,6 @@
     fromMessage: fromMessage,
     hydrateMessage: hydrateMessage,
     replaceToolPart: replaceToolPart,
+    planCardHtml: planCardHtml,
   };
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

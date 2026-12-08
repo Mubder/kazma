@@ -83,11 +83,13 @@ class _Task:
     at: float = field(default_factory=time.time)
     handle: asyncio.Task[Any] | None = None
 
-    def view(self) -> dict[str, Any]:
+    def view(self, frame: dict[str, Any] | None = None) -> dict[str, Any]:
         from kazma_core.a2a_protocol import task_object
 
+        steps = list(frame["steps"]) if frame and frame.get("steps") else None
+        waiting = bool(frame and frame.get("waiting"))
         return task_object(task_id=self.id, context_id=self.context, state=self.state, request=self.request,
-                           answer=self.answer, reason=self.reason, at=self.at)
+                           answer=self.answer, reason=self.reason, at=self.at, steps=steps, waiting=waiting)
 
 
 class _Store:
@@ -155,6 +157,14 @@ def _endpoint_url(request: Request) -> str:
     public = (os.environ.get("KAZMA_PUBLIC_URL") or "").strip().rstrip("/")
     base = public or str(request.base_url).rstrip("/")
     return f"{base}/api/a2a"
+
+
+async def _shown(task: _Task) -> dict[str, Any]:
+    """The task object, its plan read off the loop."""
+    from kazma_core.agent.plan_card import frame_for
+
+    frame = await asyncio.to_thread(frame_for, f"a2a-{task.id}")
+    return task.view(frame if isinstance(frame, dict) else None)
 
 
 def _thread_of(task_id: str) -> str:
@@ -263,12 +273,12 @@ def create_a2a_router(agent_getter: Callable[[], Any]) -> APIRouter:
                 blocking = (params.get("configuration") or {}).get("blocking", True) is not False
                 if blocking:
                     await asyncio.wait({task.handle}, timeout=TURN_BUDGET_S + 10)
-                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": task.view()})
+                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": await _shown(task)})
             if method == "tasks/get":
                 found = _STORE.task_of(str((params or {}).get("id") or ""), require_space_id())
                 if found is None:
                     raise A2AError("task_not_found", "no such task")
-                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": found.view()})
+                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": await _shown(found)})
             if method == "tasks/cancel":
                 found = _STORE.task_of(str((params or {}).get("id") or ""), require_space_id())
                 if found is None:
@@ -281,7 +291,7 @@ def create_a2a_router(agent_getter: Callable[[], Any]) -> APIRouter:
                 await cancel_and_wait(found.handle, what=f"a2a task {found.id}")
                 await stop_task_and_children(_thread_of(found.id), reason="cancelled")
                 found.state, found.reason, found.at = "canceled", "The task was canceled.", time.time()
-                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": found.view()})
+                return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": await _shown(found)})
             raise A2AError("method_not_found", f"Kazma does not answer {method}")
         except A2AError as exc:
             return JSONResponse(error_response(rid, exc.code, validation_error(exc)))

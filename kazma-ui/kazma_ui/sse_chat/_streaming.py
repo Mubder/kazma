@@ -21,6 +21,18 @@ from kazma_core.shutdown import SHUTDOWN_WAKE, is_shutting_down
 
 logger = logging.getLogger(__name__)
 
+
+async def _task_plan_frame(thread_id: str) -> dict[str, Any] | None:
+    """The plan card's frame, or None when the runtime is off or there is no plan.
+
+    The ledger read stays off the event loop.
+    """
+    if not thread_id:
+        return None
+    from kazma_core.agent.plan_card import frame_for
+
+    return await asyncio.to_thread(frame_for, thread_id)
+
 # ══════════════════════════════════════════════════════════════════════════
 # Turn Delivery V2 — SSE cursor attach (replay + live reattach)
 # ══════════════════════════════════════════════════════════════════════════
@@ -983,6 +995,19 @@ async def _stream_langgraph_events(
                                     "result": _out,
                                     "state": _end_state,
                                 })
+                                if str(_ev.get("name") or "") == "task_plan":
+                                    _pp = await _task_plan_frame(thread_id)
+                                    if _pp:
+                                        _durable.note({
+                                            "type": "plan",
+                                            "steps": list(_pp["steps"]),
+                                            "waiting": bool(_pp["waiting"]),
+                                        })
+                                        await _durable.commit(content_acc)
+                                        yield await emit_j("task_plan", {
+                                            "steps": _pp["steps"],
+                                            "waiting": _pp["waiting"],
+                                        })
                         if _resume_task.done():
                             break
                         try:
@@ -1348,6 +1373,19 @@ async def _stream_langgraph_events(
                                     "state": _tool_state,
                                 },
                             )
+                            if str(name or "") == "task_plan":
+                                _pp = await _task_plan_frame(thread_id)
+                                if _pp:
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": bool(_pp["waiting"]),
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": _pp["waiting"],
+                                    })
 
                         # ── supervisor node end: memory explain panel ──────────
                         elif kind == "on_chain_end" and (
@@ -1613,6 +1651,20 @@ async def _stream_langgraph_events(
                                     "approval_required",
                                     _hitl_payload_saved,
                                 )
+                                _pp = await _task_plan_frame(thread_id)
+                                if _pp:
+                                    _pp = dict(_pp)
+                                    _pp["waiting"] = True
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": True,
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": True,
+                                    })
                                 logger.info(
                                     "[SSE] HITL interrupt: thread=%s tool=%s — awaiting approval",
                                     thread_id,
@@ -1835,6 +1887,18 @@ async def _stream_langgraph_events(
                 await settle_thread_gates(thread_id)
             except Exception:
                 logger.debug("[SSE] gate settle skipped", exc_info=True)
+            _pp = await _task_plan_frame(thread_id)
+            if _pp:
+                _durable.note({
+                    "type": "plan",
+                    "steps": list(_pp["steps"]),
+                    "waiting": bool(_pp["waiting"]),
+                })
+                await _durable.commit(content_acc)
+                yield await emit_j("task_plan", {
+                    "steps": _pp["steps"],
+                    "waiting": _pp["waiting"],
+                })
             yield await emit_j("done", _done_payload)
             yield await emit_j("turn_complete", _done_payload)
             logger.info(

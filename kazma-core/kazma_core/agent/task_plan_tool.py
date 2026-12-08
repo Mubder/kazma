@@ -37,6 +37,14 @@ __all__ = [
 _current_task_iteration: ContextVar[int] = ContextVar("_current_task_iteration", default=0)
 
 
+def _persist(store: Any, led: TaskLedger) -> None:
+    """Save the ledger, then tell the mouth that is showing the plan."""
+    store.save(led)
+    from kazma_core.agent.plan_card import notify_plan
+
+    notify_plan(led.thread_id)
+
+
 def set_current_task_iteration(iteration: int) -> Token[int]:
     return _current_task_iteration.set(int(iteration or 0))
 
@@ -242,7 +250,7 @@ def _act_create(
     led.steps = new_steps
     led.declare_next(new_steps[0].title)
     led.touch()
-    store.save(led)
+    _persist(store, led)
     return json.dumps(
         {
             "ok": True,
@@ -273,7 +281,7 @@ def _act_add(store: Any, led: TaskLedger, *, after: str, steps: list[dict[str, A
         inserted.append(LedgerStep(text=title, status="pending", id=sid, kind=kind))
     led.steps[idx + 1 : idx + 1] = inserted
     led.touch()
-    store.save(led)
+    _persist(store, led)
     return json.dumps(
         {
             "ok": True,
@@ -324,7 +332,7 @@ def _act_split(
         )
     led.steps[idx : idx + 1] = replacements
     led.touch()
-    store.save(led)
+    _persist(store, led)
     return json.dumps(
         {
             "ok": True,
@@ -360,7 +368,7 @@ def _act_done(store: Any, led: TaskLedger, *, step_id: str, call_id: str, output
             )
         target.pending_claim = {"kind": target.kind, "call_id": cid}
     led.touch()
-    store.save(led)
+    _persist(store, led)
     return json.dumps(
         {
             "ok": True,
@@ -391,7 +399,7 @@ def _act_block(store: Any, led: TaskLedger, *, step_id: str, reason: str, curren
                 led.declare_next(nxt.title)
                 break
     led.touch()
-    store.save(led)
+    _persist(store, led)
     return json.dumps(
         {
             "ok": True,

@@ -1084,7 +1084,19 @@ jobs:
             tests/e2e/test_person_colours_browser.py \
             tests/e2e/test_account_language_browser.py \
             tests/e2e/test_header_order_browser.py \
-            tests/e2e/test_x_informative_settings_browser.py
+            tests/e2e/test_x_informative_settings_browser.py \
+            # A stepped turn's narration stays in the progress panel (2026-12-08)
+            #   From the first tool call the answer region never holds narration;
+            #   each narration stays in the panel; a plain reply still streams
+            #   in the answer; a planted Thinking remount fails the mount count.
+            #   English and Arabic, reached by the sidebar.
+            tests/e2e/test_steady_turn_steps_browser.py \
+            # The runtime plan card (2026-12-08): steps, status, each title's
+            # own direction; English and Arabic; no card when the runtime is off.
+            tests/e2e/test_plan_card_browser.py \
+            # The Read-only switch under the message box (2026-12-08): the
+            # accessible name is the visible label, in English and Arabic.
+            tests/e2e/test_read_only_switch_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"

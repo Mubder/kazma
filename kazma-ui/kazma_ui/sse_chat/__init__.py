@@ -18,6 +18,8 @@ code to one another).
   token              content (a piece of the answer, appended)
   thinking           content, segment (a piece of the model's thinking text,
                      appended; only with agent.show_thinking on)
+  task_plan          steps, waiting (the runtime task's plan; only while
+                     agent.task_runtime.enabled is on)
   tool_call          tool_name, tool_call_id, inputs
   tool_result        tool_name, tool_call_id, result, state
   memory_explain     query, empty, detail, beliefs, episodes,
@@ -1444,6 +1446,11 @@ def create_sse_chat_router(
                 )
         except Exception:
             logger.debug("[SSE] working-memory pin skipped", exc_info=True)
+        # The Read-only switch sets the lock with no question.
+        if body.get("read_only") is True:
+            from kazma_core.agent.turn_input import pin_read_only
+
+            pin_read_only(input_state)
 
         # ── Trace the request ──────────────────────────────────────
         if tracer:

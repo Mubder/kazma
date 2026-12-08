@@ -788,6 +788,16 @@
       case 'thinking':
         _applyThinkingFrame(data, 'ws');
         return true;
+      case 'task_plan':
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: data.steps,
+          waiting: data.waiting,
+          seq: data.seq,
+          turn_id: data.turn_id || _liveTurnId,
+          source: 'ws',
+        });
+        return true;
       case 'hitl': {
         var st = String(data.state || 'pending');
         if (st === 'pending' && data.replay) return true;
@@ -822,6 +832,18 @@
         if (!_mine()) return;
         _noteSeq();
         _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
+          source: 'sse',
+        });
       },
       onToolCall: function(data) {
         if (!_mine()) return;
@@ -3242,6 +3264,8 @@
         // dropped by it (beginObservedTurn).
         client_msg_id: _newClientMsgId(),
       };
+      var readOnlyBox = document.getElementById('read-only-switch');
+      if (readOnlyBox && readOnlyBox.checked) body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
@@ -3350,6 +3374,19 @@
         noteTurnActivity();
         _noteSeq();
         _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        noteTurnActivity();
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
+          source: 'sse',
+        });
       },
 
       // SSE CoT parity with WS agentStore — routing / synthesizing / heartbeats
@@ -4879,6 +4916,42 @@
   // per-row timestamps (row.ts, persisted server-side), file-diff chips,
   // source chips, clamped details with show-more, localized titles, and
   // heartbeat coalescing for servers that persisted repeated status rows.
+  /** A stored thought can still end with the answer: the checkpoint glued
+   *  every hop, then the final text replaced it. The answer has its own
+   *  region, so that copy does not stay in the panel. */
+  function _withoutAnswerCopy(activity, answer) {
+    var a = String(answer || '').trim();
+    if (!a || !Array.isArray(activity)) return activity || [];
+    var out = [];
+    for (var i = 0; i < activity.length; i++) {
+      var row = activity[i];
+      if (!row || row.kind !== 'thought') { out.push(row); continue; }
+      var detail = String(row.detail || '').trim();
+      var rest = '';
+      if (detail === a) rest = '';
+      else if (detail.length > a.length && detail.slice(detail.length - a.length) === a) {
+        rest = detail.slice(0, detail.length - a.length).trim();
+      } else {
+        var paras = detail.split(/\n\n+/);
+        if (paras.length > 1 && paras[paras.length - 1].trim() === a) {
+          rest = paras.slice(0, -1).join('\n\n').trim();
+        } else {
+          out.push(row);
+          continue;
+        }
+      }
+      if (!rest) continue;
+      var copy = {};
+      var k;
+      for (k in row) {
+        if (Object.prototype.hasOwnProperty.call(row, k)) copy[k] = row[k];
+      }
+      copy.detail = rest;
+      out.push(copy);
+    }
+    return out;
+  }
+
   function _activityRowsHtml(activity) {
     if (!Array.isArray(activity)) return '';
     var html = '';
@@ -5344,6 +5417,7 @@
       restoredActivity = KazmaTurnDocument.activityOf(opts.parts);
     }
     if (role === 'assistant' && restoredActivity && restoredActivity.length) {
+      restoredActivity = _withoutAnswerCopy(restoredActivity, content);
       // Same turn id the renderer will bind this bubble under, so a fold
       // the reader opened before a refresh comes back open rather than
       // being a different turn as far as the preference store is
@@ -5351,6 +5425,7 @@
       var cotPanel = _buildRestoredWorkbench(
         restoredActivity, String((opts && (opts.turnId || opts.turn_id)) || '')
       );
+
       if (cotPanel) {
         var textWrap = wrapper.querySelector('.message-text');
         if (textWrap) textWrap.parentNode.insertBefore(cotPanel, textWrap);
@@ -8645,7 +8720,50 @@
     // turn, live and after every reload (2026-09-26). Nor is it done: its
     // record never said it ended, and "Kazma is thinking…" with a check read
     // as a step that finished (resilience plan I). It is drawn plain.
-    return _endedRows(rows, doc);
+    rows = _endedRows(rows, doc);
+    // The stretch streaming after the first tool call: the live last row,
+    // under the steps already settled. It is not a text part, so the answer
+    // region stays empty until the turn ends and this row is cleared.
+    var live = String((doc && doc.narrationLive) || '').trim();
+    var st = String((doc && doc.status) || '');
+    if (live && st !== 'done' && st !== 'error' && st !== 'paused') {
+      rows = rows.concat([{
+        id: 'narration-live',
+        kind: 'thought',
+        title: 'Thoughts',
+        detail: live,
+        state: 'running',
+      }]);
+    }
+    // A stored turn's reasoning can still end with the answer (the checkpoint
+    // glued every hop, then the final text replaced it). The answer has its
+    // own region: drop that copy so a reload does not show it twice.
+    if ((st === 'done' || st === 'error') && TD && typeof TD.textOf === 'function') {
+      var answer = String(TD.textOf((doc && doc.parts) || []) || '').trim();
+      if (answer) {
+        var kept = [];
+        for (var ri = 0; ri < rows.length; ri++) {
+          var row = rows[ri];
+          if (!row || row.kind !== 'thought') { kept.push(row); continue; }
+          var detail = String(row.detail || '').trim();
+          if (detail === answer) continue;
+          if (detail.length > answer.length && detail.slice(detail.length - answer.length) === answer) {
+            var copy = {};
+            var rk;
+            for (rk in row) {
+              if (Object.prototype.hasOwnProperty.call(row, rk)) copy[rk] = row[rk];
+            }
+            copy.detail = detail.slice(0, detail.length - answer.length).trim();
+            if (!copy.detail) continue;
+            kept.push(copy);
+            continue;
+          }
+          kept.push(row);
+        }
+        rows = kept;
+      }
+    }
+    return rows;
   }
 
   /** On a finished turn, a row still "running" is plain (`info`): no spinner,
@@ -9167,6 +9285,59 @@
    * hydrate that stops mentioning one of them must leave it on screen —
    * a stale node is visible and reportable, a removed one is silence.
    */
+  function _planOfDoc(doc) {
+    var parts = (doc && doc.parts) || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
+  function _planStatusWord(status) {
+    if (status === 'pending') return ti('plan_pending', 'Pending');
+    if (status === 'running') return ti('plan_running', 'Running');
+    if (status === 'done') return ti('plan_done', 'Done');
+    if (status === 'blocked') return ti('plan_blocked', 'Blocked');
+    if (status === 'failed') return ti('plan_failed', 'Failed');
+    return '';
+  }
+
+  function _planWords() {
+    return {
+      title: ti('plan_card', 'Plan'),
+      waiting: ti('plan_waiting', 'Waiting'),
+      status: _planStatusWord,
+    };
+  }
+
+  function _planDir(text) {
+    try {
+      if (window.KazmaBidi && typeof window.KazmaBidi.blockDir === 'function') {
+        return window.KazmaBidi.blockDir(text);
+      }
+    } catch (e) { /* the title still sits in a bdi */ }
+    return 'auto';
+  }
+
+  function _buildPlanCard(doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!TD || typeof TD.planCardHtml !== 'function' || !part) return null;
+    var el = document.createElement('section');
+    el.className = 'task-plan-card';
+    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir);
+    return el;
+  }
+
+  function _paintPlanCard(el, doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
+    var html = TD.planCardHtml(part, _planWords(), _planDir);
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
   var _turnRenderers = {
     // The ONE answer to "what state is this gate in". TurnView orders by it
     // and hands it back on the entry for the painter to label with, so a
@@ -9177,6 +9348,7 @@
       if (kind === 'workbench') return _activityOfDoc(doc).length > 0;
       // Only when the setting is on and the model sent some.
       if (kind === 'thinking') return !!_thinkingOfDoc(doc);
+      if (kind === 'plan') return !!_planOfDoc(doc);
       // The header is unconditional once a turn exists — it is the thing
       // that says "this turn is starting" before there is anything else
       // to show (plan §3).
@@ -9195,6 +9367,7 @@
         try { t.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
         return t;
       }
+      if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
         var turnId = String((ctx.doc && ctx.doc.turnId) || '');
         var panel = _buildRestoredWorkbench(_activityOfDoc(ctx.doc), turnId);
@@ -9218,6 +9391,7 @@
       if (entry.kind === 'approvals') return _paintApprovalGroup(el, entry, ctx);
       if (entry.kind === 'text') return _paintTextSlot(el, ctx.doc, ctx.meta);
       if (entry.kind === 'thinking') return _paintThinkingBlock(el, ctx.doc);
+      if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);
       if (entry.kind === 'workbench') return _paintWorkbenchSlot(el, ctx.doc);
       if (entry.kind === 'hitl') return _paintHitlSlotCard(el, entry.part, ctx, entry.state);
     },
