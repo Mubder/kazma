@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the plan card shows the steps the check closed (2026-12-09)
+
+- Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).
+
 ## Long tasks: the model's answer closes the summary step it writes (2026-12-09)
 
 - When the model ends with a plain answer while the running step is the summary step, that answer is the step's output, verified like any summary claim, and the task ends with it. The model wrote the summary as its answer and left the step open; asked to close it, it sent a second answer saying the summary was "in the previous reply", and that was what was shown (live burn-in).

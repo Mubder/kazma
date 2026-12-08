@@ -146,6 +146,17 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
 _LEADING_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 
 
+async def _save_ledger(ledger: TaskLedger) -> None:
+    """Save the task's record and redraw its plan card. Every save of the
+    check comes here: it marks steps done when it verifies them, and only the
+    plan tool's own saves redrew the card, so a finished task showed its
+    first step still running (live burn-in, 2026-12-09)."""
+    await asyncio.to_thread(get_ledger_store().save, ledger)
+    from kazma_core.agent.plan_card import notify_plan
+
+    notify_plan(ledger.thread_id)
+
+
 def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
     """The earliest successful call of tool *name* this turn that no step used.
 
@@ -541,7 +552,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             if bounced == 0 and has_several_asks(user_text):
                 if ledger is not None:
                     ledger.counters["no_plan_bounce"] = 1
-                    await asyncio.to_thread(get_ledger_store().save, ledger)
+                    await _save_ledger(ledger)
                 note = _no_plan_bounce_note(user_text)
                 return _back_to_supervisor(
                     _replace_task_ledger_note(messages, note),
@@ -581,7 +592,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "done"
         ledger.stop_reason = ""
         ledger.complete()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         if exit_cause == "claim_check":
             # Let the supervisor write the final user-facing answer now that all steps are verified done.
             return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
@@ -592,7 +603,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     # so the model can continue without counting a no_progress hop.
     if exit_cause == "claim_check" and any_accepted:
         ledger.counters["no_progress"] = 0
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
     # Hard exit causes stop the task honestly.
@@ -601,7 +612,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = exit_cause
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Task budget caps stop the task honestly.
@@ -611,7 +622,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = budget_hit
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Read-only conflict question (Spec section 4.2 & 13).
@@ -634,7 +645,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.spend["running_since"] = 0.0
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
-            await asyncio.to_thread(get_ledger_store().save, ledger)
+            await _save_ledger(ledger)
             from kazma_core.agent.plan_card import notify_plan
 
             notify_plan(ledger.thread_id)
@@ -653,10 +664,10 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = "no_progress"
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
-    await asyncio.to_thread(get_ledger_store().save, ledger)
+    await _save_ledger(ledger)
 
     # Nudge back to SUPERVISOR naming the open step (never stack notes).
     open_step = next((s for s in ledger.steps if s.status == "running"), None) or next(

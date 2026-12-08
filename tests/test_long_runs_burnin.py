@@ -455,3 +455,39 @@ async def test_the_answer_closes_the_summary_step_and_ends_the_task(runtime_on):
             assert after.steps[1].status == "done" and after.task_state == "done"
         else:
             assert after.steps[1].status != "done"
+
+
+@pytest.mark.asyncio
+async def test_the_check_redraws_the_plan_card_when_it_closes_steps(runtime_on):
+    """The check closed every step, but only the plan tool's own saves redrew
+    the card: a finished task showed step 1 running (live burn-in,
+    2026-12-09). Every save of the check now redraws it; the gate keeps every
+    save of the check behind the one helper."""
+    import asyncio
+
+    from kazma_core.agent import task_check
+    from kazma_core.agent.plan_card import reset_plan_listener, set_plan_listener
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-redraw")
+    led.task_id, led.task_state = "task-redraw", "running"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                 LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+    store.save(led)
+    seen: list[str] = []
+    tokens = set_plan_listener(seen.append)
+    try:
+        await task_check.task_check_node({
+            "thread_id": "t-redraw", "iteration": 2, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL},
+                         {"role": "assistant", "content": "It is 02:36 in Kuwait; Python 3.15.3 and Node 26.14.0 are current."}],
+        })
+        await asyncio.sleep(0.05)
+    finally:
+        reset_plan_listener(tokens)
+    assert "t-redraw" in seen
+    src = Path(task_check.__file__).read_text(encoding="utf-8")
+    body = src[src.index("async def _save_ledger("):]
+    body = body[: body.index("\ndef ")]
+    assert src.count("get_ledger_store().save") == body.count("get_ledger_store().save") == 1
