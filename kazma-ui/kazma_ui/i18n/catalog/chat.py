@@ -745,6 +745,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "بانتظارك",
         "en": "Waiting",
     },
+    "chat.read_only_switch": {
+        "ar": "للقراءة فقط",
+        "en": "Read-only",
+    },
     "chat.task_resuming": {
         "ar": "استئناف بعد الموافقة",
         "en": "Resuming after approval",

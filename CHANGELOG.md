@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a Read-only switch (2026-12-08)
+
+- A Read-only switch under the message box sets that turn's read-only lock, and does not ask a question about it. "Review only, don't change anything" now locks a turn in Arabic as well as English, with the same exemption when the change names what is outside.
+
 ## Long tasks: the plan card (2026-12-08)
 
 - While the long-task runtime is on, a turn that records a plan shows that plan as one card: each step with its status, and each title in its own direction. Chat apps edit one message, at most every 12 seconds, and only when a step changes or the task waits. WhatsApp, which cannot edit, sends at a wait and at the end. The CLI prints the step lines. A2A includes the steps in the task status. With the runtime off, none of this is sent.

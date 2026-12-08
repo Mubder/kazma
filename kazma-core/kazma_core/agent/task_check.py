@@ -30,6 +30,7 @@ __all__ = [
     "apply_read_only_answer",
     "format_stopped_task_summary",
     "format_unpriced_calls_note",
+    "read_only_question_due",
     "task_check_node",
 ]
 
@@ -332,6 +333,25 @@ def _accrue_active_time(
     ledger.spend["running_since"] = 0.0 if freeze else t
 
 
+def read_only_question_due(state: dict[str, Any], ledger: TaskLedger) -> bool:
+    """True when TASK_CHECK should ask about write steps under a read-only lock.
+
+    The Read-only switch sets ``read_only_pinned`` and does not ask.
+    """
+    constraints = ledger.constraints or {}
+    read_only = bool(
+        constraints.get("read_only")
+        or state.get("read_only")
+        or "read_only" in (state.get("hard_constraints") or [])
+    )
+    if not read_only or constraints.get("asked") or state.get("read_only_pinned"):
+        return False
+    return any(
+        s.kind in ("write", "external") and s.status not in ("done", "blocked")
+        for s in ledger.steps
+    )
+
+
 def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
     """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
 
@@ -521,13 +541,17 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Read-only conflict question (Spec section 4.2 & 13).
+    # The switch pins the lock and does not ask.
     constraints = ledger.constraints or {}
     read_only = bool(
         constraints.get("read_only")
         or state.get("read_only")
         or "read_only" in (state.get("hard_constraints") or [])
     )
-    if read_only and not constraints.get("asked"):
+    if state.get("read_only_pinned") and read_only and not constraints.get("asked"):
+        ledger.constraints["read_only"] = True
+        ledger.constraints["asked"] = True
+    elif read_only_question_due(state, ledger):
         write_steps = [s for s in ledger.steps if s.kind in ("write", "external") and s.status not in ("done", "blocked")]
         if write_steps:
             ledger.constraints["read_only"] = True

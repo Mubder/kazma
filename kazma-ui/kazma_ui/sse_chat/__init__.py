@@ -1446,6 +1446,11 @@ def create_sse_chat_router(
                 )
         except Exception:
             logger.debug("[SSE] working-memory pin skipped", exc_info=True)
+        # The Read-only switch sets the lock with no question.
+        if body.get("read_only") is True:
+            from kazma_core.agent.turn_input import pin_read_only
+
+            pin_read_only(input_state)
 
         # ── Trace the request ──────────────────────────────────────
         if tracer:

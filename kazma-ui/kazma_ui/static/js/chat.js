@@ -3264,6 +3264,8 @@
         // dropped by it (beginObservedTurn).
         client_msg_id: _newClientMsgId(),
       };
+      var readOnlyBox = document.getElementById('read-only-switch');
+      if (readOnlyBox && readOnlyBox.checked) body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];

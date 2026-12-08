@@ -790,6 +790,12 @@ def _parking_effect_answer(text: str) -> str:
     return _apply_effect_uncertain_answer(led, text) or "none"
 
 
+def _locks_read_only(text: str) -> bool:
+    from kazma_core.agent.turn_input import parse_hard_constraints
+
+    return "read_only" in parse_hard_constraints(text)
+
+
 def _plan_status_in_its_language(text: str) -> bool:
     from kazma_core.agent.plan_card import STATUS_WORD, format_lines
 
@@ -802,6 +808,12 @@ def _plan_status_in_its_language(text: str) -> bool:
 
 
 PAIRS: list[Pair] = [
+    Pair("audit_only_review", (M + "agent/turn_input.py",),
+         "review only, don't change anything", "مراجعة فقط، لا تغيّر أي شيء",
+         _locks_read_only, True),
+    Pair("audit_only_outside", (M + "agent/turn_input.py",),
+         "don't change anything outside this folder", "لا تغيّر أي شيء خارج هذا المجلد",
+         _locks_read_only, False),
     Pair("plan_card_status", (M + "agent/plan_card.py",),
          "Check the date.", "تحقق من التاريخ.", _plan_status_in_its_language, True),
     Pair("task_parking_effect_retry", (M + "agent/task_parking.py",),
