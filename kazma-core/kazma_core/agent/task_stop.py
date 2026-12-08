@@ -76,8 +76,15 @@ async def _cancel_swarm_child(child_id: str, *, wait_s: float) -> bool:
     try:
         res = cancel_fn(child_id)
         if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
-            await wait_for_bounded(res, wait_s, what=f"swarm child {child_id}")
-        return True
+            # ``cancel_task`` waits its own grace for the run to end and
+            # answers whether it did; wait past that grace for the answer.
+            from kazma_core.swarm import engine as swarm_engine
+
+            grace = float(getattr(swarm_engine, "_STOP_GRACE_S", 10.0))
+            res = await wait_for_bounded(res, wait_s + grace, what=f"swarm child {child_id}")
+        # True only when the run ended: a run that ignored the cancel is
+        # still going and is not marked cancelled (the 2026-12-08 review).
+        return res is True
     except _STOP_ERRORS:
         logger.warning("[task_stop] swarm cancel_task(%s) failed", child_id, exc_info=True)
         return False

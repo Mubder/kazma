@@ -329,3 +329,26 @@ def test_save_is_the_fenced_writer():
         ),
     )
     assert "BEGIN IMMEDIATE" in src and "_moved_since_read" in src
+
+
+@pytest.mark.asyncio
+async def test_stop_marks_a_swarm_child_cancelled_only_when_its_run_ended(store, monkeypatch):
+    """``cancel_task`` answers whether the run ended (a run that ignores the
+    cancel past the engine's grace is still going). Stop used to mark the
+    child cancelled whenever the call did not raise (the 2026-12-08 review)."""
+    import kazma_core.swarm as swarm_pkg
+    from kazma_core.agent import task_stop as ts
+
+    class _Engine:
+        async def cancel_task(self, child_id: str) -> bool:
+            return child_id == "sw-ended"
+
+    monkeypatch.setattr(swarm_pkg, "get_swarm_engine", lambda: _Engine())
+    _plant_task(store, "t-sw-ended", child=("swarm", "sw-ended"))
+    _plant_task(store, "t-sw-going", child=("swarm", "sw-going"))
+
+    ended = await ts.stop_task_and_children("t-sw-ended", wait_timeout_s=0.5)
+    assert ended["children_cancelled"] == [{"kind": "swarm", "id": "sw-ended"}]
+    going = await ts.stop_task_and_children("t-sw-going", wait_timeout_s=0.5)
+    assert going["children_cancelled"] == []
+    assert store.active_for("t-sw-going").child_runs[0]["state"] == "running"

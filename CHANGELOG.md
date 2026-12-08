@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
+
+- The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.
+
 ## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
 
 - After a turn's first tool call its streamed text lives in the progress panel, and a new turn's panel is folded (the fold follows the reader), so the person saw nothing stream until the answer. The live text now also shows under the folded panel's header; an open panel shows it as its last row instead. When the turn ends the answer region takes it.
