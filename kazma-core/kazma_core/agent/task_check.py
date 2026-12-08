@@ -553,6 +553,19 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    # The model's own answer closes the summary step it writes. It ended with
+    # no tool call while that step was the running one; asked to close the
+    # step, it sent a second answer saying the summary was "in the previous
+    # reply" (live burn-in, 2026-12-09). The answer is the step's output, and
+    # is verified as any synthesis claim is.
+    if exit_cause == "model_done":
+        _open = next((s for s in ledger.steps if s.status == "running"), None)
+        _answer = (assistant_text or "").strip()
+        if _open is not None and _open.kind == "synthesis" and not _open.pending_claim and _answer:
+            _open.pending_claim = {"kind": "synthesis", "output": _answer[:4000]}
+            _accepted, _notes = _verify_pending_claims(ledger, state)
+            any_accepted = any_accepted or _accepted
+            refusal_notes = [*refusal_notes, *_notes]
     for _note in refusal_notes:
         # What the model is told, in the log too: a task that stops with
         # nothing done says why (live burn-in, 2026-12-09).

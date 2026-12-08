@@ -423,3 +423,35 @@ def test_a_claim_may_name_the_tool_with_a_label_after_it():
     accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
     assert accepted is True and [s.status for s in led.steps[:2]] == ["done", "done"]
     assert led.steps[2].status != "done" and any("email_list" in r for r in refusals)
+
+
+@pytest.mark.asyncio
+async def test_the_answer_closes_the_summary_step_and_ends_the_task(runtime_on):
+    """The model wrote the summary as its answer and left the summary step
+    open; asked to close it, it sent a second answer saying the summary was
+    "in the previous reply" (live burn-in, 2026-12-09). Its answer now closes
+    the step and the task ends with that answer. A too-short answer does not
+    close it (the control)."""
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    summary = ("It is 02:09 on Wednesday 9 December in Kuwait. Python 3.15.2 is the latest stable "
+               "release, and Node.js 26.14.0 is the current LTS.")
+    for tid, answer, closes in (("t-sum-ok", summary, True), ("t-sum-short", "Done.", False)):
+        store = get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = f"task-{tid}", "running"
+        led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                     LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+        store.save(led)
+        res = await task_check_node({
+            "thread_id": tid, "iteration": 3, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL}, {"role": "assistant", "content": answer}],
+        })
+        after = store.active_for(tid) or store.history(tid, limit=1)[0]
+        if closes:
+            assert res["next_node"] == NodeName.RESPOND
+            assert after.steps[1].status == "done" and after.task_state == "done"
+        else:
+            assert after.steps[1].status != "done"

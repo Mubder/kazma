@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the model's answer closes the summary step it writes (2026-12-09)
+
+- When the model ends with a plain answer while the running step is the summary step, that answer is the step's output, verified like any summary claim, and the task ends with it. The model wrote the summary as its answer and left the step open; asked to close it, it sent a second answer saying the summary was "in the previous reply", and that was what was shown (live burn-in).
+
 ## Long tasks: a step claim that names its tool with a label still counts (2026-12-09)
 
 - Models write a step's evidence as the tool name with a label after it ("web_search:latest_python_release", "functions.web_search:0"). The leading tool name now resolves to a real unused call of that tool this turn, and the plan tool says the tool's name is enough (live burn-in).
