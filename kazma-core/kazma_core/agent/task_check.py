@@ -39,13 +39,13 @@ _MIN_SYNTHESIS_CHARS = 200
 _MAX_NO_PROGRESS = 3
 
 _YES_RE = re.compile(
-    r"^\s*(?:yes|y|yeah|yep|keep(?:\s+it)?(?:\s+read[\s-]?only)?|read[\s-]?only|stay\s+read[\s-]?only|"
-    r"نعم|أجل|اي|إي|ايه|خله|خليه|للقراءة\s+فقط)\s*[.!؟?]*\s*$",
+    r"^(?:yes|y|yeah|yep|keep(?: it)?(?: read[ -]?only)?|read[ -]?only|stay read[ -]?only|"
+    r"نعم|أجل|اي|إي|ايه|خله|خليه|للقراءة فقط)[.!؟?]*$",
     re.IGNORECASE,
 )
 _NO_RE = re.compile(
-    r"^\s*(?:no|n|nope|allow(?:\s+writes?)?|unlock|go\s+ahead|write|do\s+it|"
-    r"لا|اسمح|عدّل|عدل|اكتب|نفذ|نفّذ)\s*[.!؟?]*\s*$",
+    r"^(?:no|n|nope|allow(?: writes?)?|unlock|go ahead|write|do it|"
+    r"لا|اسمح|عدّل|عدل|اكتب|نفذ|نفّذ)[.!؟?]*$",
     re.IGNORECASE,
 )
 

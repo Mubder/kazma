@@ -26,7 +26,6 @@ __all__ = [
     "TurnOutcome",
     "TurnSink",
     "drive_turn",
-    "invoke_graph",
     "stream_graph",
 ]
 
@@ -110,28 +109,6 @@ def _extract_interrupt_from_result(raw: Any) -> dict[str, Any] | None:
     return None
 
 
-async def invoke_graph(
-    graph: Any,
-    prepared: Any,
-    config: dict[str, Any],
-    *,
-    thread_id: str = "",
-    enforce_budget: bool = False,
-) -> Any:
-    """Non-streaming entrypoint — delegates to :func:`drive_turn`."""
-    tid = thread_id or str((config.get("configurable") or {}).get("thread_id") or "")
-    outcome = await drive_turn(
-        graph=graph,
-        thread_id=tid,
-        graph_input=prepared,
-        config=config,
-        surface=SurfaceProfile(name="invoke", streams=False),
-        enforce_budget=enforce_budget,
-        wrap_workspace=False,
-    )
-    return outcome.raw if outcome.raw is not None else outcome.state
-
-
 async def stream_graph(
     graph: Any,
     prepared: Any,
@@ -162,8 +139,6 @@ async def stream_graph(
                 wrap_workspace=False,
                 stream_kwargs=kwargs,
             )
-        except BaseException as exc:
-            await q.put(("err", exc))
         finally:
             await q.put(("end", None))
 
@@ -173,17 +148,14 @@ async def stream_graph(
             kind, payload = await q.get()
             if kind == "ev":
                 yield payload
-            elif kind == "err":
-                raise payload
             else:
                 break
+        await task
     finally:
         if not task.done():
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+            from kazma_core.bounded_cancel import cancel_and_wait
+
+            await cancel_and_wait(task, what=f"task_driver stream {tid[:12]}")
 
 
 async def drive_turn(
@@ -220,30 +192,25 @@ async def drive_turn(
     skw = dict(stream_kwargs or {})
     skw.setdefault("version", "v2")
 
-    async def _run_prepared(prepared: Any) -> Any:
-        nonlocal events_seen
-        local_raw: Any = {}
-        if surface.streams and sink is not None and hasattr(graph, "astream_events"):
-            async for ev in graph.astream_events(prepared, config=cfg, **skw):
-                events_seen += 1
-                await sink.on_event(ev)
-                if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
-                    out = (ev.get("data") or {}).get("output")
-                    if isinstance(out, dict):
-                        local_raw = out
-            return local_raw
-        return await graph.ainvoke(prepared, cfg)
-
     async with turn_segment_budget(
         graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
     ) as segment:
         if segment.refused:
             return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
-        if wrap_workspace:
-            async with turn_workspace(graph, graph_input, cfg) as prepared:
-                raw = await _run_prepared(prepared)
-        else:
-            raw = await _run_prepared(graph_input)
+        from contextlib import nullcontext
+
+        ws_ctx = turn_workspace(graph, graph_input, cfg) if wrap_workspace else nullcontext(graph_input)
+        async with ws_ctx as prepared:
+            if surface.streams and sink is not None and hasattr(graph, "astream_events"):
+                async for ev in graph.astream_events(prepared, config=cfg, **skw):
+                    events_seen += 1
+                    await sink.on_event(ev)
+                    if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
+                        out = (ev.get("data") or {}).get("output")
+                        if isinstance(out, dict):
+                            raw = out
+            else:
+                raw = await graph.ainvoke(prepared, cfg)
 
     intr = _extract_interrupt_from_result(raw)
     if intr is None and hasattr(graph, "aget_state"):

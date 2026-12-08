@@ -2024,13 +2024,16 @@ async def tool_worker_node(
         if len(cumulative) > 200:
             cumulative = dict(list(cumulative.items())[-200:])
 
-        _claim_recorded_now = any(
-            isinstance(tr, dict)
-            and tr.get("name") == "task_plan"
-            and not tr.get("is_error")
-            and '"claim_recorded": true' in str(tr.get("content") or "")
-            for tr in results
-        )
+        def _is_task_plan_claim(tr_obj: Any) -> bool:
+            if not isinstance(tr_obj, dict) or tr_obj.get("name") != "task_plan" or tr_obj.get("is_error"):
+                return False
+            try:
+                parsed = json.loads(str(tr_obj.get("content") or ""))
+                return isinstance(parsed, dict) and parsed.get("claim_recorded") is True
+            except (TypeError, ValueError):
+                return False
+
+        _claim_recorded_now = any(_is_task_plan_claim(tr) for tr in results)
         out: dict[str, Any] = {
             "messages": messages + tool_messages,
             "tool_calls_pending": [],  # all consumed

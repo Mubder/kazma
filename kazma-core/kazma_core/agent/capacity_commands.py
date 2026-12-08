@@ -190,21 +190,23 @@ def apply_capacity_command(
             from kazma_core.spaces.identity import owns_space
             from kazma_core.spaces.scope import current_scope, spaces_enforced
 
-            if spaces_enforced():
-                _scope = current_scope()
-                if _scope is None or not owns_space(_scope.account_id, _scope.space_id):
-                    return CapacityCommandResult(
-                        handled=True,
-                        action="error",
-                        reply="🛡️ /unrestricted is only available to space owners.",
-                    )
-
             refused = standing_grant_refusal()
             if refused:
                 return CapacityCommandResult(
                     handled=True, action="error",
                     reply=f"🛡️ /unrestricted is not available: {standing_grant_reason(refused)}.",
                 )
+
+            if spaces_enforced():
+                _scope = current_scope()
+                _acc = str(getattr(_scope, "account", None) or getattr(_scope, "account_id", "") or "")
+                _sp = str(getattr(_scope, "space", None) or getattr(_scope, "space_id", "") or "")
+                if _scope is None or not owns_space(_acc, _sp):
+                    return CapacityCommandResult(
+                        handled=True,
+                        action="error",
+                        reply="🛡️ /unrestricted is only available to space owners.",
+                    )
         if action == "on":
             return _out(_enable(
                 thread_id,

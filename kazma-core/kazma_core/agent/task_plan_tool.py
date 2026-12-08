@@ -161,6 +161,249 @@ def _current_asker() -> str:
     return str(getattr(scope, "account_id", "") or "") if scope is not None else ""
 
 
+def _act_read_goal(led: TaskLedger, offset: int) -> str:
+    off = int(offset or 0)
+    if off < 0:
+        raise RefusedBeforeEffect("Error: offset must be >= 0")
+    goal = led.goal or ""
+    chunk = goal[off : off + MAX_GOAL_PROMPT_CHARS]
+    remaining = max(0, len(goal) - (off + len(chunk)))
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "read_goal",
+            "offset": off,
+            "length": len(chunk),
+            "total_length": len(goal),
+            "remaining": remaining,
+            "text": chunk,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _act_create(
+    store: Any,
+    led: TaskLedger,
+    *,
+    thread_id: str,
+    steps: list[dict[str, Any]] | None,
+    preset: str | None,
+    current_iter: int,
+) -> str:
+    if _has_active_task(led):
+        raise RefusedBeforeEffect(
+            f"Error: an active task ({led.task_id[:8]}) already exists on this chat; "
+            "use action='add' or 'split' instead of 'create'"
+        )
+    specs = _parse_step_specs(steps, field_name="steps", min_items=1)
+    if len(specs) > MAX_STEPS:
+        raise RefusedBeforeEffect(f"Error: at most {MAX_STEPS} steps are allowed per task")
+    if sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+        raise RefusedBeforeEffect(
+            f"Error: at most {_MAX_SYNTHESIS_STEPS} synthesis steps are allowed per plan"
+        )
+    now = time.time()
+    led.task_id = uuid.uuid4().hex
+    led.task_state = "running"
+    led.stop_reason = ""
+    led.waiting_on = {}
+    effective_preset = str(preset or "").strip().lower()
+    if not effective_preset:
+        from kazma_core.agent.long_task import long_task_status
+
+        lt_st = long_task_status(thread_id)
+        if lt_st.get("active"):
+            effective_preset = "unrestricted" if lt_st.get("unified") else "long"
+        else:
+            effective_preset = "standard"
+    led.budget = get_task_budget(effective_preset)
+    led.spend = {
+        "steps": 0,
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "unpriced_calls": 0,
+        "active_s": 0.0,
+        "running_since": now,
+    }
+    led.counters = {"no_progress": 0, "no_plan_bounce": 0, "refused": {}, "severed": {}}
+    led.asker = led.asker or _current_asker()
+    led.task_created_at = now
+    new_steps = [
+        LedgerStep(
+            text=title,
+            status="running" if idx == 0 else "pending",
+            id=f"s{idx + 1}",
+            kind=kind,
+            opened_at_iter=int(current_iter) if idx == 0 else 0,
+        )
+        for idx, (title, kind) in enumerate(specs)
+    ]
+    led.steps = new_steps
+    led.declare_next(new_steps[0].title)
+    led.touch()
+    store.save(led)
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "create",
+            "task_id": led.task_id,
+            "step_count": len(led.steps),
+            "steps": [{"id": s.id, "title": s.title, "kind": s.kind, "status": s.status} for s in led.steps],
+        },
+        ensure_ascii=False,
+    )
+
+
+def _act_add(store: Any, led: TaskLedger, *, after: str, steps: list[dict[str, Any]] | None) -> str:
+    idx, _anchor = _find_step(led, after)
+    specs = _parse_step_specs(steps, field_name="steps", min_items=1)
+    if len(led.steps) + len(specs) > MAX_STEPS:
+        raise RefusedBeforeEffect(
+            f"Error: adding {len(specs)} step(s) would exceed the {MAX_STEPS}-step limit"
+        )
+    cur_synth = sum(1 for s in led.steps if s.kind == "synthesis")
+    if cur_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+        raise RefusedBeforeEffect(
+            f"Error: adding synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
+        )
+    inserted: list[LedgerStep] = []
+    for title, kind in specs:
+        sid = _next_step_id(led.steps + inserted)
+        inserted.append(LedgerStep(text=title, status="pending", id=sid, kind=kind))
+    led.steps[idx + 1 : idx + 1] = inserted
+    led.touch()
+    store.save(led)
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "add",
+            "added": [{"id": s.id, "title": s.title, "kind": s.kind} for s in inserted],
+            "step_count": len(led.steps),
+        },
+        ensure_ascii=False,
+    )
+
+
+def _act_split(
+    store: Any,
+    led: TaskLedger,
+    *,
+    step_id: str,
+    into: list[dict[str, Any]] | None,
+    current_iter: int,
+) -> str:
+    idx, target = _find_step(led, step_id)
+    if target.status not in ("pending", "running"):
+        raise RefusedBeforeEffect(
+            f"Error: cannot split step '{target.id}' with status={target.status!r}; "
+            "only pending or running steps may be split"
+        )
+    specs = _parse_step_specs(into, field_name="into", min_items=2)
+    if len(led.steps) - 1 + len(specs) > MAX_STEPS:
+        raise RefusedBeforeEffect(
+            f"Error: splitting into {len(specs)} steps would exceed the {MAX_STEPS}-step limit"
+        )
+    rem_synth = sum(1 for i, s in enumerate(led.steps) if i != idx and s.kind == "synthesis")
+    if rem_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
+        raise RefusedBeforeEffect(
+            f"Error: splitting into synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
+        )
+    replacements: list[LedgerStep] = []
+    for sub_idx, (title, kind) in enumerate(specs):
+        sid = _next_step_id(led.steps + replacements)
+        is_running_sub = sub_idx == 0 and target.status == "running"
+        replacements.append(
+            LedgerStep(
+                text=title,
+                status="running" if is_running_sub else "pending",
+                id=sid,
+                kind=kind,
+                opened_at_iter=int(current_iter) if is_running_sub else 0,
+            )
+        )
+    led.steps[idx : idx + 1] = replacements
+    led.touch()
+    store.save(led)
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "split",
+            "replaced": target.id,
+            "into": [{"id": s.id, "title": s.title, "kind": s.kind, "status": s.status} for s in replacements],
+            "step_count": len(led.steps),
+        },
+        ensure_ascii=False,
+    )
+
+
+def _act_done(store: Any, led: TaskLedger, *, step_id: str, call_id: str, output: str) -> str:
+    _idx, target = _find_step(led, step_id)
+    if target.status == "done":
+        raise RefusedBeforeEffect(f"Error: step '{target.id}' is already done")
+    if target.status != "running":
+        raise RefusedBeforeEffect(
+            f"Error: step '{target.id}' is {target.status!r}, not 'running'; only the running step may be closed"
+        )
+    cid = str(call_id or "").strip()
+    out_text = str(output or "").strip()
+    if target.kind == "synthesis":
+        if not out_text:
+            raise RefusedBeforeEffect(
+                f"Error: synthesis step '{target.id}' requires non-empty 'output' for action='done'"
+            )
+        target.pending_claim = {"kind": "synthesis", "output": out_text[:4000]}
+    else:
+        if not cid:
+            raise RefusedBeforeEffect(
+                f"Error: {target.kind} step '{target.id}' requires 'call_id' for action='done'"
+            )
+        target.pending_claim = {"kind": target.kind, "call_id": cid}
+    led.touch()
+    store.save(led)
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "done",
+            "step_id": target.id,
+            "claim_recorded": True,
+            "note": "Completion claim recorded; TASK_CHECK will verify it.",
+        },
+        ensure_ascii=False,
+    )
+
+
+def _act_block(store: Any, led: TaskLedger, *, step_id: str, reason: str, current_iter: int) -> str:
+    _idx, target = _find_step(led, step_id)
+    if target.status == "done":
+        raise RefusedBeforeEffect(f"Error: cannot block step '{target.id}' because it is already done")
+    why = str(reason or "").strip()
+    if not why:
+        raise RefusedBeforeEffect("Error: 'reason' is required for action='block'")
+    target.status = "blocked"
+    target.blocked_reason = why[:240]
+    target.pending_claim = {}
+    if not any(s.status == "running" for s in led.steps):
+        for nxt in led.steps:
+            if nxt.status == "pending":
+                nxt.status = "running"
+                nxt.opened_at_iter = int(current_iter)
+                led.declare_next(nxt.title)
+                break
+    led.touch()
+    store.save(led)
+    return json.dumps(
+        {
+            "ok": True,
+            "action": "block",
+            "step_id": target.id,
+            "status": "blocked",
+            "reason": target.blocked_reason,
+        },
+        ensure_ascii=False,
+    )
+
+
 def _execute_task_plan_sync(
     *,
     thread_id: str,
@@ -194,234 +437,21 @@ def _execute_task_plan_sync(
         ) from None
 
     if act == "read_goal":
-        off = int(offset or 0)
-        if off < 0:
-            raise RefusedBeforeEffect("Error: offset must be >= 0")
-        goal = led.goal or ""
-        chunk = goal[off : off + MAX_GOAL_PROMPT_CHARS]
-        remaining = max(0, len(goal) - (off + len(chunk)))
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "read_goal",
-                "offset": off,
-                "length": len(chunk),
-                "total_length": len(goal),
-                "remaining": remaining,
-                "text": chunk,
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_read_goal(led, offset)
     if act == "create":
-        if _has_active_task(led):
-            raise RefusedBeforeEffect(
-                f"Error: an active task ({led.task_id[:8]}) already exists on this chat; "
-                "use action='add' or 'split' instead of 'create'"
-            )
-        specs = _parse_step_specs(steps, field_name="steps", min_items=1)
-        if len(specs) > MAX_STEPS:
-            raise RefusedBeforeEffect(f"Error: at most {MAX_STEPS} steps are allowed per task")
-        if sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
-            raise RefusedBeforeEffect(
-                f"Error: at most {_MAX_SYNTHESIS_STEPS} synthesis steps are allowed per plan"
-            )
-        now = time.time()
-        led.task_id = uuid.uuid4().hex
-        led.task_state = "running"
-        led.stop_reason = ""
-        led.waiting_on = {}
-        effective_preset = str(preset or "").strip().lower()
-        if not effective_preset:
-            from kazma_core.agent.long_task import long_task_status
-
-            lt_st = long_task_status(thread_id)
-            if lt_st.get("active"):
-                effective_preset = "unrestricted" if lt_st.get("unified") else "long"
-            else:
-                effective_preset = "standard"
-        led.budget = get_task_budget(effective_preset)
-        led.spend = {
-            "steps": 0,
-            "tokens": 0,
-            "cost_usd": 0.0,
-            "unpriced_calls": 0,
-            "active_s": 0.0,
-            "running_since": now,
-        }
-        led.counters = {"no_progress": 0, "no_plan_bounce": 0, "refused": {}, "severed": {}}
-        led.asker = led.asker or _current_asker()
-        led.task_created_at = now
-        new_steps: list[LedgerStep] = []
-        for idx, (title, kind) in enumerate(specs):
-            new_steps.append(
-                LedgerStep(
-                    text=title,
-                    status="running" if idx == 0 else "pending",
-                    id=f"s{idx + 1}",
-                    kind=kind,
-                    opened_at_iter=int(current_iter) if idx == 0 else 0,
-                )
-            )
-        led.steps = new_steps
-        led.declare_next(new_steps[0].title)
-        led.touch()
-        store.save(led)
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "create",
-                "task_id": led.task_id,
-                "step_count": len(led.steps),
-                "steps": [{"id": s.id, "title": s.title, "kind": s.kind, "status": s.status} for s in led.steps],
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_create(store, led, thread_id=thread_id, steps=steps, preset=preset, current_iter=current_iter)
     if not _has_active_task(led):
         raise RefusedBeforeEffect(
             f"Error: no active task on this chat for action={act!r}; call action='create' first"
         )
-
     if act == "add":
-        idx, _anchor = _find_step(led, after)
-        specs = _parse_step_specs(steps, field_name="steps", min_items=1)
-        if len(led.steps) + len(specs) > MAX_STEPS:
-            raise RefusedBeforeEffect(
-                f"Error: adding {len(specs)} step(s) would exceed the {MAX_STEPS}-step limit"
-            )
-        cur_synth = sum(1 for s in led.steps if s.kind == "synthesis")
-        if cur_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
-            raise RefusedBeforeEffect(
-                f"Error: adding synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
-            )
-        inserted: list[LedgerStep] = []
-        for title, kind in specs:
-            sid = _next_step_id(led.steps + inserted)
-            inserted.append(LedgerStep(text=title, status="pending", id=sid, kind=kind))
-        led.steps[idx + 1 : idx + 1] = inserted
-        led.touch()
-        store.save(led)
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "add",
-                "added": [{"id": s.id, "title": s.title, "kind": s.kind} for s in inserted],
-                "step_count": len(led.steps),
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_add(store, led, after=after, steps=steps)
     if act == "split":
-        idx, target = _find_step(led, step_id)
-        if target.status not in ("pending", "running"):
-            raise RefusedBeforeEffect(
-                f"Error: cannot split step '{target.id}' with status={target.status!r}; "
-                "only pending or running steps may be split"
-            )
-        specs = _parse_step_specs(into, field_name="into", min_items=2)
-        if len(led.steps) - 1 + len(specs) > MAX_STEPS:
-            raise RefusedBeforeEffect(
-                f"Error: splitting into {len(specs)} steps would exceed the {MAX_STEPS}-step limit"
-            )
-        rem_synth = sum(1 for i, s in enumerate(led.steps) if i != idx and s.kind == "synthesis")
-        if rem_synth + sum(1 for _, k in specs if k == "synthesis") > _MAX_SYNTHESIS_STEPS:
-            raise RefusedBeforeEffect(
-                f"Error: splitting into synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
-            )
-        replacements: list[LedgerStep] = []
-        for sub_idx, (title, kind) in enumerate(specs):
-            sid = _next_step_id(led.steps + replacements)
-            is_running_sub = sub_idx == 0 and target.status == "running"
-            replacements.append(
-                LedgerStep(
-                    text=title,
-                    status="running" if is_running_sub else "pending",
-                    id=sid,
-                    kind=kind,
-                    opened_at_iter=int(current_iter) if is_running_sub else 0,
-                )
-            )
-        led.steps[idx : idx + 1] = replacements
-        led.touch()
-        store.save(led)
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "split",
-                "replaced": target.id,
-                "into": [{"id": s.id, "title": s.title, "kind": s.kind, "status": s.status} for s in replacements],
-                "step_count": len(led.steps),
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_split(store, led, step_id=step_id, into=into, current_iter=current_iter)
     if act == "done":
-        _idx, target = _find_step(led, step_id)
-        if target.status == "done":
-            raise RefusedBeforeEffect(f"Error: step '{target.id}' is already done")
-        if target.status != "running":
-            raise RefusedBeforeEffect(
-                f"Error: step '{target.id}' is {target.status!r}, not 'running'; only the running step may be closed"
-            )
-        cid = str(call_id or "").strip()
-        out_text = str(output or "").strip()
-        if target.kind == "synthesis":
-            if not out_text:
-                raise RefusedBeforeEffect(
-                    f"Error: synthesis step '{target.id}' requires non-empty 'output' for action='done'"
-                )
-            target.pending_claim = {"kind": "synthesis", "output": out_text[:4000]}
-        else:
-            if not cid:
-                raise RefusedBeforeEffect(
-                    f"Error: {target.kind} step '{target.id}' requires 'call_id' for action='done'"
-                )
-            target.pending_claim = {"kind": target.kind, "call_id": cid}
-        led.touch()
-        store.save(led)
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "done",
-                "step_id": target.id,
-                "claim_recorded": True,
-                "note": "Completion claim recorded; TASK_CHECK will verify it.",
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_done(store, led, step_id=step_id, call_id=call_id, output=output)
     if act == "block":
-        _idx, target = _find_step(led, step_id)
-        if target.status == "done":
-            raise RefusedBeforeEffect(f"Error: cannot block step '{target.id}' because it is already done")
-        why = str(reason or "").strip()
-        if not why:
-            raise RefusedBeforeEffect("Error: 'reason' is required for action='block'")
-        target.status = "blocked"
-        target.blocked_reason = why[:240]
-        target.pending_claim = {}
-        # Advance the next pending step to running if any remains.
-        if not any(s.status == "running" for s in led.steps):
-            for nxt in led.steps:
-                if nxt.status == "pending":
-                    nxt.status = "running"
-                    nxt.opened_at_iter = int(current_iter)
-                    led.declare_next(nxt.title)
-                    break
-        led.touch()
-        store.save(led)
-        return json.dumps(
-            {
-                "ok": True,
-                "action": "block",
-                "step_id": target.id,
-                "status": "blocked",
-                "reason": target.blocked_reason,
-            },
-            ensure_ascii=False,
-        )
-
+        return _act_block(store, led, step_id=step_id, reason=reason, current_iter=current_iter)
     raise RefusedBeforeEffect(f"Error: unhandled action {act!r}")
 
 
