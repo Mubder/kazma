@@ -1166,7 +1166,7 @@ PAIRS: list[Pair] = [
          _research_shortcut_reply, (True, True, False)),
     Pair("one_ask_takes_the_shortcut", (M + "agent/intent/policy.py",),
          "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
-         _deep_research_shortcut_route, ("execute", "checklist_passed")),
+         _deep_research_shortcut_route, ("constrain", "no_shortcut")),
     Pair("document_pdf", (M + "agent/intent/heuristics.py",),
          "Make a PDF report about the history of Kuwait", "سو لي تقرير PDF عن تاريخ الكويت",
          _document_request, [("document_generate", "pdf")]),

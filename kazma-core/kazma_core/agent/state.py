@@ -400,7 +400,7 @@ class SupervisorState(TypedDict, total=False):
     """
 
     intent_route: str
-    """Intent engine route for this turn: execute | constrain | loop | ""."""
+    """Intent engine route for this turn: constrain | loop | ""."""
 
     intent_acts: list[dict]
     """Serialized IntentAct dicts from the intent engine."""

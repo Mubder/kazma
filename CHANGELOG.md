@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: a clear ask no longer skips the turn (2026-12-09)
+
+- The intent engine does not run a document or research handler in place of the turn. A clear ask gets its plan note and the turn runs. A message with several asks still names every step.
+
 ## Long tasks, stage 6: a turn no longer posts the old progress line (2026-12-09)
 
 - The gateway no longer asks the supervisor to send a "still working" line every five rounds. A running task still shows its plan card.

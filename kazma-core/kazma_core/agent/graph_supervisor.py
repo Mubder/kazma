@@ -704,9 +704,9 @@ async def supervisor_node(
 
         # ── Intent Engine (§14 of KAZMA_INTENT_ENGINE.md) ─────────────
         # Classify every turn (focus + acts + entities) and write the
-        # decision onto SupervisorState. Route is execute/constrain/loop.
-        # Phase 2+: execute allowlist = {document_generate, research_deep};
-        # multi-act research+document dispatches the composer.
+        # decision onto SupervisorState. Route is constrain or loop.
+        # A clear ask gets a plan note. Nothing runs a handler in place of
+        # the turn.
         _decision = None
         if iteration == 0:
             try:
@@ -774,33 +774,6 @@ async def supervisor_node(
                                 _decision.handler, _lacking)
                     intent_patch["intent_route"] = "loop"
                     _decision = None
-
-        # Execute (Phase 2+: document_generate / research_deep / composer)
-        if _decision is not None and _decision.route.value == "execute" and _decision.handler:
-            try:
-                from kazma_core.agent.intent.registry import get_registry as _get_intent_registry
-
-                _h = _get_intent_registry().resolve(_decision.handler)
-                if _h is not None:
-                    _res = await asyncio.wait_for(
-                        _h.run(_decision, {**state, "messages": messages}, llm=llm, tool_executor=tool_executor),
-                        timeout=_h.timeout_seconds,
-                    )
-                else:
-                    _res = None
-            except Exception as exc:
-                logger.warning("[Supervisor] handler %s failed: %s — loop", _decision.handler, exc)
-                _res = None
-            if _res is not None and _res.ok and not _res.escalate:
-                return {
-                    **breaker_reset,
-                    **intent_patch,
-                    "messages": messages + [{"role": "assistant", "content": _res.message}],
-                    "next_node": NodeName.RESPOND,
-                    **_ec("terminal"),
-                    "iteration": iteration + 1,
-                }
-            # else fall through to loop
 
         # Constrain: inject plan_note once
         if (
