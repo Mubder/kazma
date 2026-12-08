@@ -2,7 +2,9 @@
 
 When the long-task runtime is enabled:
 - An approval pause parks the task (``task_state="waiting"``,
-  ``waiting_on={"kind": "approval", "ref": gate_id}``) and stops ``active_s``.
+  ``waiting_on={"kind": "approval", "ref": gate_id, "parked_at": ...}``)
+  and stops ``active_s``. ``parked_at`` is the wall time of the first park
+  and is kept across later ticks, so a restart does not start the wait again.
 - Passing ``safety.hitl.approval_timeout_seconds`` does NOT auto-deny a runtime
   task; the gate stays pending until ``agent.task_runtime.approval_wait_hours``
   (default 24h), and one EN/AR paused message is sent to the origin chat.
@@ -19,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any, Awaitable, Callable
 
 from kazma_core import language_lock
@@ -111,12 +114,29 @@ def record_active_seconds(thread_id: str, elapsed_s: float) -> float:
     return new_val
 
 
+def _finite_stamp(value: object) -> float | None:
+    """A positive wall-clock time, or None when *value* is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return None
+    if stamp != stamp or stamp <= 0:
+        return None
+    return stamp
+
+
 def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedger | None, bool]:
     """Park *thread_id*'s runtime task on *gate_id*.
 
     Returns ``(is_runtime_task, ledger, newly_parked)``.
     ``newly_parked`` is True only on the first transition into waiting for this
     *gate_id* (so the origin chat gets at most ONE paused message).
+
+    A new park stores ``waiting_on['parked_at']``. The same approval keeps
+    that time. A row already waiting without one is left without one, so the
+    caller can use the gate's own time instead of starting the wait now.
     """
     if not thread_id:
         return False, None, False
@@ -125,22 +145,46 @@ def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedg
     if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
         return False, None, False
     ref = str(gate_id or "").strip()
-    already = (
+    prior = led.waiting_on if isinstance(led.waiting_on, dict) else {}
+    same = (
         led.task_state == "waiting"
-        and isinstance(led.waiting_on, dict)
-        and led.waiting_on.get("kind") == "approval"
-        and (not ref or str(led.waiting_on.get("ref") or "") == ref)
-        and bool(led.waiting_on.get("notified"))
+        and prior.get("kind") == "approval"
+        and (not ref or str(prior.get("ref") or "") == ref)
     )
-    led.task_state = "waiting"
-    led.waiting_on = {
+    already = same and bool(prior.get("notified"))
+    waiting: dict[str, Any] = {
         "kind": "approval",
         "ref": ref,
         "notified": True if already else False,
     }
+    parked_at = _finite_stamp(prior.get("parked_at")) if same else None
+    if parked_at is not None:
+        waiting["parked_at"] = parked_at
+    elif not same:
+        waiting["parked_at"] = time.time()
+    led.task_state = "waiting"
+    led.waiting_on = waiting
     led.touch()
     store.save(led)
     return True, led, not already
+
+
+def remember_parked_at(thread_id: str, parked_at: float) -> None:
+    """Store *parked_at* on an approval wait that does not have one yet."""
+    stamp = _finite_stamp(parked_at)
+    if not thread_id or stamp is None:
+        return
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None or not isinstance(led.waiting_on, dict) or led.waiting_on.get("kind") != "approval":
+        return
+    if _finite_stamp(led.waiting_on.get("parked_at")) is not None:
+        return
+    waiting = dict(led.waiting_on)
+    waiting["parked_at"] = stamp
+    led.waiting_on = waiting
+    led.touch()
+    store.save(led)
 
 
 async def notify_origin(ledger: TaskLedger, text: str) -> bool:

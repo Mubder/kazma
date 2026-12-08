@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a restart does not start the approval wait again (2026-12-08)
+
+- The hours a parked task waits for approval are counted from the time stored on the task when it was parked, or from the approval's own time when that stamp is missing. Before, the wait was an in-memory clock cleared at every start, so a restart gave the card another full day.
+
 ## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
 
 - The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.

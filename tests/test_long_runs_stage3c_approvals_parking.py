@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import sqlite3
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -109,8 +112,11 @@ async def test_approval_past_window_parks_sends_one_notice_and_expires_after_wai
             act2 = await ht._handle_task_approval_window(tid, {"gate_id": f"gate-{tid}"}, age_s=1800.0)
             assert act2 == "parked"
 
-            # After 2h (7200s) -> expired.
-            act3 = await ht._handle_task_approval_window(tid, {"gate_id": f"gate-{tid}"}, age_s=7201.0)
+            # The 24h wait is the time stored at park. A small in-memory age
+            # with an old parked_at still expires: a restart cleared _first_seen.
+            cur.waiting_on["parked_at"] = time.time() - 8000
+            store.save(cur)
+            act3 = await ht._handle_task_approval_window(tid, {"gate_id": f"gate-{tid}"}, age_s=1.0)
             assert act3 == "expired"
             denied: list[str] = []
             async def _deny(graph, thread_id, timeout_s):
@@ -133,6 +139,103 @@ async def test_approval_past_window_parks_sends_one_notice_and_expires_after_wai
         assert "توقفت المهمة عند الخطوة 2 من 3" in notices[1][2]
     finally:
         tp._register_parking_notifier(None)
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+def _in_memory_age_uses(source: str) -> list[str]:
+    """Body references to the watchdog's in-memory ``age_s``. The wait is a wall time."""
+    found: list[str] = []
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.AsyncFunctionDef) or node.name != "_handle_task_approval_window":
+            continue
+        for stmt in node.body:
+            for child in ast.walk(stmt):
+                if isinstance(child, ast.Name) and child.id == "age_s":
+                    found.append("age_s")
+    return found
+
+
+_PLANTED_IN_MEMORY_WINDOW = """
+async def _handle_task_approval_window(thread_id, item, *, age_s):
+    if age_s >= task_ttl_s:
+        return "expired"
+    return "parked"
+"""
+
+
+def test_the_approval_window_does_not_read_the_in_memory_clock():
+    """The 24-hour decision does not read ``age_s``. A planted copy that does is the control."""
+    from kazma_ui import hitl_timeout as ht
+
+    source = Path(ht.__file__).read_text(encoding="utf-8")
+    assert _in_memory_age_uses(source) == []
+    assert _in_memory_age_uses(_PLANTED_IN_MEMORY_WINDOW) == ["age_s"]
+
+
+@pytest.mark.asyncio
+async def test_an_old_park_expires_from_the_gate_clock_not_a_restarted_timer(tmp_path, monkeypatch):
+    """A row parked before ``parked_at`` existed uses the gate's created_at.
+
+    With no wall time at all, a huge in-memory age does not expire the task.
+    """
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.safety import hitl_gates as hg
+    from kazma_ui import hitl_timeout as ht
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    hg.set_db_path_for_tests(str(tmp_path / "hitl_gates.db"))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    cs_mod.get_config_store().set("agent.task_runtime.approval_wait_hours", 2, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        # No parked_at and no gate time: the restarted in-memory clock is ignored.
+        bare = store.get_or_create("t-no-clock")
+        bare.task_id = "task-no-clock"
+        bare.task_state = "waiting"
+        bare.waiting_on = {"kind": "approval", "ref": "gate-no-clock", "notified": True}
+        store.save(bare)
+        act = await ht._handle_task_approval_window(
+            "t-no-clock", {"gate_id": "gate-no-clock"}, age_s=100_000.0,
+        )
+        assert act == "parked"
+        assert "parked_at" not in (store.active_for("t-no-clock").waiting_on or {})
+
+        # The card's own created_at, carried on the item, is the wait.
+        carried = store.get_or_create("t-carried")
+        carried.task_id = "task-carried"
+        carried.task_state = "waiting"
+        carried.waiting_on = {"kind": "approval", "ref": "gate-carried", "notified": True}
+        store.save(carried)
+        act = await ht._handle_task_approval_window(
+            "t-carried",
+            {"gate_id": "gate-carried", "created_at": time.time() - 9000},
+            age_s=1.0,
+        )
+        assert act == "expired"
+        remembered = store.active_for("t-carried").waiting_on.get("parked_at")
+        assert remembered is not None and time.time() - float(remembered) > 8000
+
+        # The same clock read from the gate row when the item does not carry it.
+        opened = time.time() - 9000
+        hg.register_gate(hg.GateRow(
+            gate_id="gate-row", thread_id="t-row", tool="shell_exec", args_json="{}",
+        ))
+        with sqlite3.connect(tmp_path / "hitl_gates.db") as conn:
+            conn.execute("UPDATE hitl_gates SET created_at = ? WHERE gate_id = ?", (opened, "gate-row"))
+        row_led = store.get_or_create("t-row")
+        row_led.task_id = "task-row"
+        row_led.task_state = "waiting"
+        row_led.waiting_on = {"kind": "approval", "ref": "gate-row", "notified": True}
+        store.save(row_led)
+        act = await ht._handle_task_approval_window("t-row", {"gate_id": "gate-row"}, age_s=1.0)
+        assert act == "expired"
+        assert time.time() - float(store.active_for("t-row").waiting_on["parked_at"]) > 8000
+    finally:
+        hg.set_db_path_for_tests(None)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
