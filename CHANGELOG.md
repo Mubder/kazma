@@ -11,6 +11,21 @@
 - A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.
 - An end note reaches its task when the job ends after a restart. Research, swarm and crawl jobs pass their own space, so with Spaces on a job that ends with no one signed in still tells the chat that started it, and never a task in another space. A Knowledge crawl now sends an end note too, and a wait on a crawl that ended partial ends.
 - Tests: `tests/test_long_runs_write_fence.py` (the forget and Stop races, the generation, research, swarm and crawl notes with nothing bound, a crawl child stopped through Stop, and the gate that only the fenced writer writes a whole record).
+## Long tasks: the Runs page lists no chat task when no space is bound (2026-12-08)
+
+- With Spaces enforced and nothing bound, the chat-task list on the Runs page is empty. Bound to one space, it shows only that space. With Spaces off, it shows every task, as before. Before, an unbound request listed every space's tasks, and the titles included their goals.
+
+## Long tasks: plan step words come from the catalog (2026-12-08)
+
+- The CLI and the chat apps take each plan step's word from the `chat.plan_*` catalog keys, in the asker's language, English and Arabic. Before, those words were a second copy that could drift from the card the web shows.
+
+## Long tasks: the CLI plan card is read off the event loop (2026-12-08)
+
+- The CLI plan listener reads the plan in a worker thread before it prints. Before, that read of settings and the task ledger ran on the event loop.
+
+## Long tasks: a swarm cancel is not reported done while the run goes on (2026-12-08)
+
+- Cancelling a swarm task returns false when the run is still going after the grace wait. The unknown ending is still recorded. Before, the cancel returned true, so the task was reported cancelled while the work continued.
 
 ## Long tasks: the linux check's gates (2026-12-08)
 

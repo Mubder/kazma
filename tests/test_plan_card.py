@@ -7,11 +7,13 @@ these lines are the same words.
 
 from __future__ import annotations
 
+import ast
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from kazma_core.agent.plan_card import (
-    STATUS_WORD,
-    WAITING_WORD,
     PlanMouth,
     apply_plan,
     cli_event,
@@ -72,24 +74,35 @@ def test_a_wait_is_a_reason_to_edit_once_the_interval_has_passed() -> None:
     assert mouth.consider(steps, waiting=True, now=12) == "edit"
 
 
-def test_lines_follow_the_language() -> None:
-    steps = [_step("s1", "running", "تحقق من التاريخ")]
-    en = format_lines(steps, lang="en")
-    ar = format_lines(steps, lang="ar", waiting=True)
-    assert "Running" in en and "بانتظار" not in en
-    assert "جارٍ" in ar and "بانتظارك" in ar
+def test_lines_come_from_the_catalog_in_both_languages() -> None:
+    """CLI and chat-app lines use ``chat.plan_*`` through ``t``, in en and ar."""
+    from kazma_ui.i18n import t
+
+    statuses = ("pending", "running", "done", "blocked", "failed")
+    steps = [
+        {"n": i + 1, "id": f"s{i}", "title": "Check", "status": status, "kind": "read"}
+        for i, status in enumerate(statuses)
+    ]
+    for lang in ("en", "ar"):
+        text = format_lines(steps, lang=lang, waiting=True)
+        for status in statuses:
+            word = t(f"chat.plan_{status}", lang)
+            assert word in text
+            other = "ar" if lang == "en" else "en"
+            if t(f"chat.plan_{status}", other) != word:
+                assert t(f"chat.plan_{status}", other) not in text
+        assert t("chat.plan_waiting", lang) in text
 
 
-def test_status_words_match_the_catalog() -> None:
-    from kazma_ui.i18n.catalog.chat import TRANSLATIONS
+def test_negative_control_a_private_word_list_is_not_the_catalog() -> None:
+    """The old second copy can say the English word in Arabic. ``t`` does not."""
+    from kazma_ui.i18n import t
 
-    for status, words in STATUS_WORD.items():
-        entry = TRANSLATIONS[f"chat.plan_{status}"]
-        assert entry["en"] == words["en"]
-        assert entry["ar"] == words["ar"]
-    waiting = TRANSLATIONS["chat.plan_waiting"]
-    assert waiting["en"] == WAITING_WORD["en"]
-    assert waiting["ar"] == WAITING_WORD["ar"]
+    second_copy = {"running": {"en": "Running", "ar": "Running"}}
+    assert second_copy["running"]["ar"] != t("chat.plan_running", "ar")
+    assert t("chat.plan_running", "ar") in format_lines(
+        [_step("s1", "running", "تحقق")], lang="ar"
+    )
 
 
 def test_runtime_off_sends_no_frame(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,6 +145,108 @@ async def test_apply_plan_edits_the_same_message() -> None:
     assert box.sent and "Running" in box.sent[0]
     assert box.edits and box.edits[0][0] == "m1" and "Done" in box.edits[0][1]
     assert await apply_plan(mouth, box, later, waiting=False, now=13, lang="en") == "skip"
+
+
+_PLAN_READS = frozenset({"frame_for", "cli_event"})
+_PRODUCT = ("kazma-core/", "kazma-gateway/", "kazma-ui/", "kazma-cli/", "kazma-tui/")
+_ROOT = Path(__file__).resolve().parents[1]
+
+# The CLI listener before this fix: it called the ledger read on the loop.
+_OLD_LISTENER = "def _on_plan(tid):\n    ev = cli_event(tid, 'en')\n    print(ev)\n"
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    found: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            found[child] = node
+    return found
+
+
+def plan_reads_on_the_caller(tree: ast.AST) -> list[str]:
+    """Calls of ``frame_for`` or ``cli_event``.
+
+    The call inside ``cli_event`` is that function. Every other call runs
+    on the caller's thread. A plan listener runs on the event loop, so the
+    read belongs in ``asyncio.to_thread`` (the name is passed, not called).
+    """
+    parents = _parents(tree)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _call_name(node.func) not in _PLAN_READS:
+            continue
+        owner: ast.AST | None = node
+        name = ""
+        while owner is not None:
+            owner = parents.get(owner)
+            if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = owner.name
+                break
+        if name == "cli_event":
+            continue
+        found.append(f"{name or '<module>'}:{node.lineno}")
+    return found
+
+
+def _assigns(tree: ast.AST, name: str) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    return True
+    return False
+
+
+def _calls(fn: ast.AST, name: str) -> bool:
+    return any(isinstance(node, ast.Call) and _call_name(node.func) == name for node in ast.walk(fn))
+
+
+def test_plan_lines_read_the_catalog_not_a_second_copy() -> None:
+    """``format_lines`` asks the catalog. A private ``STATUS_WORD`` is the old copy."""
+    planted = ast.parse(
+        "STATUS_WORD = {'running': {'en': 'Running', 'ar': 'Running'}}\n"
+        "def format_lines(steps, *, lang, waiting=False):\n"
+        "    return STATUS_WORD['running'][lang]\n"
+        "def _plan_word(key, lang):\n"
+        "    return STATUS_WORD['running'][lang]\n"
+    )
+    assert _assigns(planted, "STATUS_WORD")
+    planted_lines = next(node for node in planted.body if isinstance(node, ast.FunctionDef) and node.name == "format_lines")
+    assert not _calls(planted_lines, "_plan_word")
+
+    source = (_ROOT / "kazma-core" / "kazma_core" / "agent" / "plan_card.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    assert not _assigns(tree, "STATUS_WORD")
+    assert not _assigns(tree, "WAITING_WORD")
+    lines = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "format_lines")
+    word = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_plan_word")
+    assert _calls(lines, "_plan_word")
+    assert _calls(word, "t")
+
+
+def test_a_plan_read_is_not_handed_to_the_caller() -> None:
+    """No product code calls the plan frame itself, except ``cli_event``.
+
+    The old CLI listener did, on the event loop. That planted body is caught.
+    """
+    assert plan_reads_on_the_caller(ast.parse(_OLD_LISTENER)) == ["_on_plan:2"]
+
+    raw = subprocess.check_output(["git", "ls-files", "-z", *_PRODUCT], cwd=_ROOT)
+    bad: list[str] = []
+    for name in raw.decode().split("\0"):
+        if not name.endswith(".py"):
+            continue
+        tree = ast.parse((_ROOT / name).read_text(encoding="utf-8"), filename=name)
+        bad.extend(f"{name}:{spot}" for spot in plan_reads_on_the_caller(tree))
+    assert bad == []
 
 
 def test_a2a_status_carries_steps_only_when_a_plan_exists() -> None:

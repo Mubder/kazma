@@ -76,11 +76,15 @@ class _ChatTaskAdapter:
         if not await asyncio.to_thread(task_runtime_enabled):
             return []
 
-        tenant_filter: str | None = None
         if spaces_enforced():
             bound = current_scope()
-            if bound is not None and bound.space_id:
-                tenant_filter = bound.space_id
+            # Nothing bound reads nothing. A missing filter listed every
+            # space's tasks, and the titles carry the goals (§70).
+            if bound is None or not bound.space_id:
+                return []
+            tenant_filter = bound.space_id
+        else:
+            tenant_filter = None
 
         def _load() -> list[Any]:
             store = get_ledger_store()

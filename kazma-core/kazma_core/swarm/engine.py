@@ -1519,11 +1519,13 @@ class SwarmEngine:
         """Cancel a running task by task_id.
 
         Cancels the asyncio task handle if one is stored, then finalizes
-        the SwarmTask with CANCELLED status.
+        the SwarmTask with CANCELLED status once that run has ended.
 
-        Returns True if the task was found and cancelled, False if not
-        found or already terminal. A paused pipeline restored after a
-        restart is in history only, and cancels too.
+        Returns True only when the run has ended. False when the task is
+        missing, already terminal, or still running after the grace wait.
+        A run that does not end is recorded as an unknown ending, and the
+        caller must not say it was cancelled. A paused pipeline restored
+        after a restart is in history only, and cancels too.
         """
         task = self._active_tasks.get(task_id)
         if task is not None and self._task_has_ended(task):
@@ -1538,7 +1540,11 @@ class SwarmEngine:
             run.cancel()
             await asyncio.wait({run}, timeout=_STOP_GRACE_S)
             if not run.done():
+                # The run ignored the cancel. Returning true here told Stop
+                # the child was cancelled while the work went on (2026-12-08).
                 self._record_unstoppable(task_id)
+                await self._flush_writes(task_id)
+                return False
             await self._flush_writes(task_id)
             logger.info("[SwarmEngine] task '%s' cancelled", task_id)
             return True
