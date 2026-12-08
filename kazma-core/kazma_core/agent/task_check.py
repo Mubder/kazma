@@ -433,6 +433,26 @@ def _no_plan_bounce_note(user_text: str) -> str:
     )
 
 
+def plan_first_note(user_text: str) -> str:
+    """The turn's first note for a request with several parts and no task yet,
+    in the person's language: record the steps with task_plan before any
+    other work. Told only after the answer (the no-plan bounce), the model
+    answered, then sent a second answer saying it was all done (live burn-in,
+    2026-12-09)."""
+    if _is_arabic_text(user_text):
+        return (
+            "[KAZMA:TASK-LEDGER]\n"
+            "يتكوّن هذا الطلب من عدة أجزاء. قبل أي عمل آخر سجّلها خطواتٍ باستخدام task_plan "
+            "(action \"create\")، ثم نفّذها بالترتيب وأغلق كل خطوة باستخدام task_plan (action \"done\")."
+        )
+    return (
+        "[KAZMA:TASK-LEDGER]\n"
+        "This request has several parts. Before any other work, record them as steps with "
+        "task_plan (action \"create\"), then work through them in order and close each step "
+        "with task_plan (action \"done\")."
+    )
+
+
 def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) -> list[dict[str, Any]]:
     kept = [m for m in messages if note_kind(m) != "task_ledger"]
     return kept + [{"role": "system", "content": note_text}]

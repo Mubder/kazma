@@ -210,3 +210,40 @@ async def test_with_the_runtime_on_the_old_ledger_tool_is_not_offered(runtime_on
     assert "task_plan" in on and "task_ledger_update" not in on
     off = await _offered_tools(monkeypatch, runtime_on=False)
     assert "task_ledger_update" in off and "task_plan" not in off
+
+
+async def _first_prompt(monkeypatch, text: str, *, runtime_on: bool) -> str:
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+    from tests.test_long_runs_stage2_forget import _NoopControls, _PromptRecorderLLM
+
+    keep_models_out(monkeypatch)
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", runtime_on, "agent")
+    llm = _PromptRecorderLLM()
+    graph = build_supervisor_graph(
+        llm=llm, system_prompt="base",  # type: ignore[arg-type]
+        tool_definitions=[], tool_executor=None,
+        cost_breaker=_NoopControls(), authority=_NoopControls(), tracer=_NoopControls(),
+        task_runtime_on=runtime_on,
+    )
+    tid = f"t-plan-first-{runtime_on}-{abs(hash(text)) % 10000}"
+    await graph.ainvoke({"messages": [{"role": "user", "content": text}], "thread_id": tid, "max_iterations": 3},
+                        config={"configurable": {"thread_id": tid}, "recursion_limit": 15})
+    assert llm.prompts
+    return llm.prompts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("text", "words"), [
+    (_SEVERAL, "record them as steps with task_plan"),
+    ("1. ابحث عن آخر إصدار من بايثون.\n2. اكتب ملخصاً قصيراً.", "سجّلها خطواتٍ باستخدام task_plan"),
+])
+async def test_a_request_with_several_parts_is_told_to_plan_first(runtime_on, monkeypatch, text, words):
+    """Told only after its answer (the no-plan bounce), deepseek-flash answered
+    and then sent a second answer saying all was done (live burn-in,
+    2026-12-09). The first call now says to plan first, in the person's
+    language. A one-part request, and the switch off, get no note (controls)."""
+    assert words in await _first_prompt(monkeypatch, text, runtime_on=True)
+    assert "task_plan" not in await _first_prompt(monkeypatch, "What is 2 + 2?", runtime_on=True)
+    assert words not in await _first_prompt(monkeypatch, text, runtime_on=False)

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a request with several parts is told to plan first (2026-12-09)
+
+- With the runtime on, a request with several parts and no task yet gets a note on the turn's first call, in the person's language: record the steps with task_plan before any other work. Told only after its answer (the no-plan bounce), the model answered all the parts, then sent a second answer saying everything was done, and that second answer was the one shown (live burn-in). The bounce stays as the fallback.
+
 ## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
 
 - The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
