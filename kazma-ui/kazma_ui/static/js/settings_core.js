@@ -94,6 +94,7 @@
             personality: 'default',
             max_iterations: 15,
             recursion_limit: 100,
+            task_runtime_enabled: true,
             long_task_default_enabled: false,
             long_task_default_preset: 'research',
         },

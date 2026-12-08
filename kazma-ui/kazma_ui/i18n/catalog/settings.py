@@ -2215,6 +2215,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "وضع المهام الطويلة (افتراضي)",
         "en": "Long-task mode (default)",
     },
+    "settings.task_runtime_on": {
+        "ar": "وقت تشغيل المهام (مفعّل افتراضيًا)",
+        "en": "Task runtime (on by default)",
+    },
+    "settings.task_runtime_help": {
+        "ar": "مفعّل افتراضيًا. المحادثة تشغّل مهمة بخطة وميزانيات خطوات وبطاقة خطة. عند الإيقاف، كل دورة عادية بلا وقت تشغيل للمهام.",
+        "en": "On by default. A chat runs a task with a plan, step budgets and a plan card. Off, every turn is a plain turn, with no task runtime.",
+    },
     "settings.masked_placeholder_hint": {
         "ar": "اترك الحقل فارغًا للإبقاء على المفتاح الحالي. الصق المفتاح كاملًا فقط عند استبداله.",
         "en": "Leave blank to keep the current key. Paste a full key only when replacing it.",

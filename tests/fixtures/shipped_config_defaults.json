@@ -5,6 +5,7 @@
  "agent.language": "en",
  "agent.name": "kazma",
  "agent.rtl": false,
+ "agent.task_runtime.enabled": true,
  "agent.version": "0.22.0",
  "backups.extra_paths": "research",
  "backups.offsite.enabled": true,

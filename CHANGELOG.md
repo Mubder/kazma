@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: the task runtime is on by default (2026-12-08)
+
+- `agent.task_runtime.enabled` defaults to on (the reader, `kazma.yaml`, Settings in English and Arabic). Off is the escape hatch: plain turns, no task runtime. On, a task turn is unchanged. A stored off stays off. A value that is not on or off stays off.
+
 ## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
 
 - The plan card's chat-app sends and edits, its listener and the gateway's card updates catch the errors they expect, not every exception (the debt ratchet). The last card update that fails is a warning now.

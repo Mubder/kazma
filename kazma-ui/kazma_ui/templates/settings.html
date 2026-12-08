@@ -1418,6 +1418,15 @@
                    x-text="t('settings.graph_budget_auto').replace('{n}', agent.recursion_limit || 100)" x-cloak></p>
             </div>
             <fieldset class="form-group" style="margin-top:1rem;border:0;padding:0;margin-inline:0;min-width:0">
+                <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.task_runtime_on') }}</legend>
+                <label class="toggle-row" style="margin-bottom:4px">
+                    <span class="toggle"><input type="checkbox" x-model="agent.task_runtime_enabled" aria-label="{{ t('settings.task_runtime_on') }}"><span class="toggle-slider"></span></span>
+                </label>
+                <p class="form-help" style="margin-top:6px;font-size:0.78rem;color:var(--text-muted);line-height:1.45;">
+                    {{ t('settings.task_runtime_help') }}
+                </p>
+            </fieldset>
+            <fieldset class="form-group" style="margin-top:1rem;border:0;padding:0;margin-inline:0;min-width:0">
                 <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.long_task_mode') }}</legend>
                 <label class="toggle-row" style="margin-bottom:4px">
                     <span class="toggle"><input type="checkbox" x-model="agent.long_task_default_enabled"><span class="toggle-slider"></span></span>

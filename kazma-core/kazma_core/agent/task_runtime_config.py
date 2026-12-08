@@ -2,8 +2,9 @@
 
 Settings (all install-wide, admin-managed):
 
-- ``agent.task_runtime.enabled`` (bool, default ``False``): when off, every
-  turn behaves identically to pre-runtime Kazma.
+- ``agent.task_runtime.enabled`` (bool, default ``True``): the task runtime
+  (task plan, step budgets, plan card). Off is the escape hatch: plain
+  turns, with no task runtime. On, a task turn is unchanged.
 - ``agent.task_budget.<preset>.max_steps``
 - ``agent.task_budget.<preset>.max_active_seconds``
 - ``agent.task_budget.<preset>.max_tokens``
@@ -36,7 +37,7 @@ TASK_RUNTIME_ENABLED_KEY = "agent.task_runtime.enabled"
 APPROVAL_WAIT_HOURS_KEY = "agent.task_runtime.approval_wait_hours"
 DEFAULT_APPROVAL_WAIT_HOURS = 24.0
 _APPROVAL_WAIT_HOURS_BOUNDS = (0.1, 168.0)
-_last_known_enabled: bool = False
+_last_known_enabled: bool = True
 
 _BUDGET_PRESETS: tuple[str, ...] = ("standard", "long", "unrestricted")
 
@@ -93,7 +94,7 @@ def _parse_enabled(raw: Any) -> bool | None:
     if isinstance(raw, bool):
         return raw
     if raw is None:
-        return False
+        return True
     text = str(raw).strip().lower()
     if text in ("true", "1", "on", "yes"):
         return True
@@ -139,7 +140,7 @@ def task_runtime_enabled() -> bool:
     global _last_known_enabled
     from kazma_core.config_store import get_config_store
 
-    raw = get_config_store().get(TASK_RUNTIME_ENABLED_KEY, False)
+    raw = get_config_store().get(TASK_RUNTIME_ENABLED_KEY, True)
     parsed = _parse_enabled(raw)
     if parsed is None:
         key = repr(raw)

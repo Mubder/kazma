@@ -9,6 +9,24 @@ import time
 import pytest
 
 
+def test_task_runtime_words_say_on_in_english_and_arabic():
+    """Stage 6: the Settings words say the runtime is on, in both languages."""
+    from pathlib import Path
+
+    from kazma_ui.i18n.catalog.settings import TRANSLATIONS
+
+    en = TRANSLATIONS["settings.task_runtime_help"]["en"]
+    ar = TRANSLATIONS["settings.task_runtime_help"]["ar"]
+    assert "On by default" in en
+    assert "plain turn" in en
+    assert "افتراضي" in ar
+    assert "عادية" in ar
+    assert en != ar
+    page = (Path(__file__).resolve().parents[1] / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
+    assert "settings.task_runtime_help" in page
+    assert "agent.task_runtime_enabled" in page
+
+
 def test_task_runtime_settings_defaults_validation_and_registers(tmp_path, monkeypatch):
     from kazma_core import config_store as cs_mod
     from kazma_core.agent import task_runtime_config as trc
@@ -19,8 +37,16 @@ def test_task_runtime_settings_defaults_validation_and_registers(tmp_path, monke
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     cs_mod.reset_config_store()
     try:
-        # Default off
+        # Default on (stage 6). Off is the escape hatch. A value that is
+        # not on or off stays off.
+        assert trc.task_runtime_enabled() is True
+        cs_mod.get_config_store().set(trc.TASK_RUNTIME_ENABLED_KEY, False, "agent")
         assert trc.task_runtime_enabled() is False
+        cs_mod.get_config_store().delete(trc.TASK_RUNTIME_ENABLED_KEY)
+        assert trc.task_runtime_enabled() is True
+        cs_mod.get_config_store().set(trc.TASK_RUNTIME_ENABLED_KEY, "maybe", "agent")
+        assert trc.task_runtime_enabled() is False
+        cs_mod.get_config_store().delete(trc.TASK_RUNTIME_ENABLED_KEY)
         assert classify(trc.TASK_RUNTIME_ENABLED_KEY) == SETTING
         assert _scope_of_key(trc.TASK_RUNTIME_ENABLED_KEY) == INSTALL
         assert validate_setting(trc.TASK_RUNTIME_ENABLED_KEY, True) == (True, "agent")

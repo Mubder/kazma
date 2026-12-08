@@ -388,6 +388,8 @@ class SettingsManager:
         ).lower()
         if default_preset not in ("chat", "deep", "research"):
             default_preset = "research"
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
         try:
             from kazma_core.agent.long_task import derive_recursion_limit
 
@@ -403,6 +405,7 @@ class SettingsManager:
             "max_iterations": max_iter,
             # Effective graph step budget (derived; shown in UI for honesty)
             "recursion_limit": recursion,
+            "task_runtime_enabled": task_runtime_enabled(),
             "long_task_default_enabled": default_on,
             "long_task_default_preset": default_preset,
         }
@@ -410,6 +413,15 @@ class SettingsManager:
     def save_agent_config(self, data: dict[str, Any]) -> None:
         """Save agent configuration."""
         # Nested long-task defaults (not agent.* flat keys for every field)
+        if "task_runtime_enabled" in data:
+            from kazma_core.agent.task_runtime_config import TASK_RUNTIME_ENABLED_KEY
+
+            en = data.pop("task_runtime_enabled")
+            on = (
+                bool(en) if not isinstance(en, str)
+                else en.strip().lower() in ("1", "true", "yes", "on")
+            )
+            self._cs.set(TASK_RUNTIME_ENABLED_KEY, on, category="agent")
         if "long_task_default_enabled" in data:
             en = data.pop("long_task_default_enabled")
             self._cs.set(
