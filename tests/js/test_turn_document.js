@@ -661,5 +661,93 @@ assert("...and does not copy it into the thoughts",
   steppedDone.parts.filter(function (p) { return p.type === "reasoning"; })
     .every(function (p) { return p.text.indexOf("It is Tuesday.") < 0; }));
 
+// ── Reattach of a running stepped turn ──────────────────────────────
+//
+// A session switch hydrates the open row, then the journal replays from
+// the cursor. The checkpoint's text is the stream so far, not the answer.
+// Landing it in the answer region showed the stretch twice (the answer
+// copy grew in jumps; sometimes the live row vanished instead).
+
+var narr = "Let me look at the workspace first, then I will answer.";
+var stretch = "sentence1 of the final answer. sentence2 of the final answer.";
+var reattach = TD.applyEvent(TD.empty("t-re"), {
+  type: "hydrate",
+  turn_id: "t-re",
+  open: true,
+  rev: 4,
+  content: stretch,
+  parts: [
+    { type: "reasoning", text: narr },
+    { type: "tool", name: "file_list", call_id: "c1", state: "done", result: "ok" },
+    { type: "text", text: stretch },
+  ],
+});
+assert("an open stepped snapshot keeps the answer empty",
+  TD.textOf(reattach.parts) === "");
+assert("...and the checkpoint text is the live stretch",
+  reattach.narrationLive === stretch);
+assert("...and the turn is still streaming", reattach.status === "streaming");
+assert("...and the narration stays in the thoughts",
+  reattach.parts.some(function (p) {
+    return p.type === "reasoning" && p.text === narr;
+  }));
+
+var glued = narr + "\n\n" + stretch;
+var peeled = TD.applyEvent(TD.empty("t-peel"), {
+  type: "hydrate",
+  turn_id: "t-peel",
+  open: true,
+  rev: 4,
+  content: glued,
+  parts: [
+    { type: "reasoning", text: narr },
+    { type: "tool", name: "file_list", call_id: "c1", state: "done", result: "ok" },
+    { type: "text", text: glued },
+  ],
+});
+assert("a glued checkpoint peels the narration off the live stretch",
+  peeled.narrationLive === stretch && TD.textOf(peeled.parts) === "");
+
+var replayed = TD.applyEvent(reattach, {
+  type: "token", content: "sentence1 of the final answer. ", seq: 20,
+});
+assert("a replayed chunk already in the stretch is not appended",
+  replayed.narrationLive === stretch && TD.textOf(replayed.parts) === "");
+var continued = TD.applyEvent(replayed, {
+  type: "token", content: " sentence3 of the final answer.", seq: 21,
+});
+assert("a new chunk extends the live stretch only",
+  continued.narrationLive === stretch + " sentence3 of the final answer."
+  && TD.textOf(continued.parts) === "");
+
+var behind = TD.applyEvent(continued, {
+  type: "hydrate",
+  turn_id: "t-re",
+  open: true,
+  rev: 5,
+  content: stretch,
+  parts: [
+    { type: "reasoning", text: narr },
+    { type: "tool", name: "file_list", call_id: "c1", state: "done", result: "ok" },
+    { type: "text", text: stretch },
+  ],
+});
+assert("a later shorter snapshot does not shrink the live stretch",
+  behind.narrationLive === continued.narrationLive
+  && TD.textOf(behind.parts) === "");
+
+var plainOpen = TD.applyEvent(TD.empty("t-plain"), {
+  type: "hydrate",
+  turn_id: "t-plain",
+  open: true,
+  rev: 1,
+  content: "a plain reply still streaming",
+  parts: [{ type: "text", text: "a plain reply still streaming" }],
+});
+assert("a plain open reply stays in the answer",
+  TD.textOf(plainOpen.parts) === "a plain reply still streaming"
+  && plainOpen.status === "paused"
+  && plainOpen.narrationLive === "");
+
 if (fail) process.exit(1);
 console.log("all ok");

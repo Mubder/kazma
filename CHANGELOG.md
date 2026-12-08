@@ -3,6 +3,10 @@
 ## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
 
 - The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.
+## Long tasks: a stepped turn stays one text after a session switch (2026-12-08)
+
+- Switching away and back while a turn is still streaming, after its first tool call, put the checkpoint text in the answer region and kept streaming into the live row, so the same words showed twice and grew in jumps. Sometimes the live row vanished instead. An open checkpoint is the live stretch, not the answer: the narration stays in the thoughts, the stretch stays in the live row, and the answer region fills once when the turn ends.
+- A replayed journal chunk that the checkpoint already holds is not appended again.
 
 ## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
 
