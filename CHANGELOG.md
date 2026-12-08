@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the Runs page lists no chat task when no space is bound (2026-12-08)
+
+- With Spaces enforced and nothing bound, the chat-task list on the Runs page is empty. Bound to one space, it shows only that space. With Spaces off, it shows every task, as before. Before, an unbound request listed every space's tasks, and the titles included their goals.
+
 ## Long tasks: plan step words come from the catalog (2026-12-08)
 
 - The CLI and the chat apps take each plan step's word from the `chat.plan_*` catalog keys, in the asker's language, English and Arabic. Before, those words were a second copy that could drift from the card the web shows.

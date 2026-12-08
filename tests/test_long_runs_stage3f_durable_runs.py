@@ -203,3 +203,52 @@ def test_every_ledger_run_list_checks_the_switch_off_the_loop():
         gaps.extend(f"{name}:{fn}" for fn in missing)
     assert found, "no runs adapter reads the task ledger, so the gate sees nothing"
     assert gaps == []
+
+
+@pytest.mark.asyncio
+async def test_chat_task_lists_nothing_when_spaces_are_enforced_and_nothing_is_bound(
+    tmp_path, monkeypatch,
+):
+    """Spaces enforced and nothing bound lists no chat task. Bound to one
+    space, only that space. Spaces off, both, as before. The store with no
+    tenant filter still returns both: that was the old list."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.runs.adapters.chat_task import ADAPTER
+    from kazma_core.spaces import scope as scope_mod
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    def _plant(thread_id: str, space: str, task_id: str) -> None:
+        led = store.get_or_create(thread_id)
+        led.task_id = task_id
+        led.task_state = "running"
+        led.tenant_id = space
+        led.goal = f"Work in {space}"
+        store.save(led)
+
+    try:
+        _plant("t-space-a", "space-a", "task-a")
+        _plant("t-space-b", "space-b", "task-b")
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+
+        # The old list: no tenant filter, so both spaces come back.
+        old = {row.task_id for row in store.list_runtime_tasks(states=("running", "waiting"))}
+        assert old == {"task-a", "task-b"}
+
+        monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: False)
+        off = {run.run_id for run in await ADAPTER.list_runs(time.time(), window_s=3600.0)}
+        assert off == {"chat_task:task-a", "chat_task:task-b"}
+
+        monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: True)
+        assert scope_mod.current_scope() is None
+        assert await ADAPTER.list_runs(time.time(), window_s=3600.0) == []
+
+        with scope_mod.bind_scope("space-a", "alice"):
+            only_a = {run.run_id for run in await ADAPTER.list_runs(time.time(), window_s=3600.0)}
+        assert only_a == {"chat_task:task-a"}
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
