@@ -282,12 +282,13 @@ choice: 500,000 tokens, no daily limit). `agent.turn_token_budget` (Settings
 turn -- the supervisor's, its failover, the empty-answer nudge -- into
 `SupervisorState.turn_tokens`; from 70 % each call carries a call-local note
 (turn-note kind `budget_check`, never in the checkpoint), and at the limit the
-supervisor goes to RESPOND with `turn_budget_stopped` and says what it has and
-how to go on, in the user's language; `respond_node` skips its synthesis then,
-as on `turn_failed`. A continuation reply (`long_task.is_continuation_reply`,
-which reads Arabic without its vowel marks: the stop asks for "كمل" and only
-the shadda spelling matched) grants half the budget again
-(`turn_token_budget_granted`); any other message starts a fresh budget.
+supervisor goes to RESPOND with `turn_budget_stopped` and says what it has,
+in the user's language; `respond_node` skips its synthesis then, as on
+`turn_failed`. The next message is a new turn with the whole budget. A
+short "continue", including "كمّل" (2026-11-05, read without vowel marks by
+`turn_input.is_short_continuation`), does not keep the stopped turn's tokens
+or raise its limit. An older checkpoint may still hold
+`turn_token_budget_granted`; a new message clears it.
 `agent.daily_cost_limit_usd` (off by default) refuses a turn before any model
 call once today's ledger spend (`llm_ledger.usage_since`, from the operator's
 local midnight) reaches it, and raises `cost.daily_limit` once a day at 80 %;

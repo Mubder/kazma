@@ -202,15 +202,16 @@ class SupervisorState(TypedDict, total=False):
 
     turn_tokens: int
     """Tokens every model call of this turn spent so far (prompt + completion),
-    against ``agent.turn_token_budget`` (``agent/turn_token_budget.py``). A
-    continuation of a turn the budget stopped keeps counting."""
+    against ``agent.turn_token_budget`` (``agent/turn_token_budget.py``).
+    A new message starts them at zero."""
 
     turn_budget_stopped: bool
-    """The turn ended because it reached its token budget; a reply that
-    continues it grants ``CONTINUE_FACTOR`` times the limit."""
+    """The turn ended because it reached its token budget. The next message
+    is a new turn."""
 
     turn_token_budget_granted: int
-    """The limit a continued turn runs under (0: the configured budget)."""
+    """A limit an older checkpoint stored for a continued turn (0: the
+    configured budget). A new message clears it."""
 
     exit_cause: str
     ledger_stop_gen: int

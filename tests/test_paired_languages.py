@@ -266,9 +266,9 @@ def _footer_in_question_language(text: str) -> bool:
 
 
 def _continuation(text: str) -> bool:
-    from kazma_core.agent.long_task import is_continuation_reply
+    from kazma_core.agent.turn_input import is_short_continuation
 
-    return is_continuation_reply(text)
+    return is_short_continuation(text)
 
 
 def _plan_approval(text: str) -> bool:
@@ -1204,8 +1204,8 @@ PAIRS: list[Pair] = [
     Pair("knowledge_footer", (M + "stores/knowledge_index.py",),
          "What was Kuwait's population in 1957?", "كم كان عدد سكان الكويت في 1957؟",
          _footer_in_question_language, True),
-    Pair("continuation", (M + "agent/long_task.py",), "keep going", "كمّل", _continuation, True),
-    Pair("not_continuation", (M + "agent/long_task.py",),
+    Pair("continuation", (M + "agent/turn_input.py",), "keep going", "كمّل", _continuation, True),
+    Pair("not_continuation", (M + "agent/turn_input.py",),
          "write me a poem", "اكتب لي قصيدة", _continuation, False),
     Pair("plan_approved", (M + "agent/plan_mode.py",), "approved", "موافق", _plan_approval, True),
     Pair("plan_proceed", (M + "agent/plan_mode.py",), "proceed", "كمّل", _plan_approval, True),
@@ -1763,6 +1763,14 @@ def test_negative_control_a_pair_catches_an_english_only_rule(monkeypatch):
 
 #: Product modules with Arabic in their code that need no pair here, and why.
 DECLARED: dict[str, str] = {
+    "kazma-core/kazma_core/agent/task_preset.py":
+        "the /long status lines, one English string and one Arabic string; "
+        "language_lock.in_their_language picks by what the person wrote; nothing is decided "
+        "by Arabic text; tests/test_task_preset.py",
+    "kazma-core/kazma_core/agent/capacity_commands.py":
+        "the /long and /yolo replies, fixed strings in both languages; "
+        "language_lock.in_their_language picks by what the person wrote; nothing is decided "
+        "by Arabic text; tests/test_capacity_commands.py",
     "kazma-gateway/kazma_gateway/adapters/whatsapp.py":
         "two short notes (a file it could not download, an approval only the owner may answer) "
         "written in both languages; WhatsAppAdapter._say passes the pair to "

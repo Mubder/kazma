@@ -108,11 +108,18 @@ _CONTINUATION_PHRASES = frozenset(
         # Arabic short-continuations (exact phrases only — NOT أنجز which
         # is a generate verb). "أكمل هذا المستند PDF" is too long and has
         # substance → focus=normal, acts=document_generate (§16).
+        # "كمل" with or without its shadda: a budget stop asked for "كمل"
+        # and only "كمّل" was recognised (2026-11-05). Marks are stripped
+        # before this set is read.
+        "كمل",
         "أكمل",
         "استمر",
         "تابع",
     }
 )
+
+# Vowel marks (harakat, shadda, sukun, superscript alef) and the tatweel.
+_ARABIC_MARKS_RE = re.compile("[\u064b-\u065f\u0670\u0640]")
 
 # User wants the agent to *write* this turn into memory (not answer from memory).
 _STORE_INTENT_RE = re.compile(
@@ -151,8 +158,12 @@ _BULK_STORE_HEAD_RE = re.compile(
 
 
 def is_short_continuation(text: str) -> bool:
-    """True for short same-session continuations like 'Proceed' / 'try now'."""
-    s = " ".join((text or "").strip().lower().split())
+    """True for short same-session continuations like 'Proceed' / 'try now'.
+
+    Arabic is read without vowel marks, so "كمّل" and "كمل" are the same
+    word (2026-11-05).
+    """
+    s = " ".join(_ARABIC_MARKS_RE.sub("", (text or "")).strip().lower().split())
     if not s or len(s) > 48:
         return False
     if s in _CONTINUATION_PHRASES:
@@ -300,7 +311,7 @@ def classify_turn_intent(
         # If the prior task was already completed/superseded, treat bare
         # "ok"/"yes" as normal chat unless history still has an open ask —
         # still allow "proceed"/"continue"/"retry" heads as continue.
-        s = " ".join(t.lower().split())
+        s = " ".join(_ARABIC_MARKS_RE.sub("", t.lower()).split())
         hard_continue = s in {
             "proceed",
             "continue",
@@ -314,7 +325,11 @@ def classify_turn_intent(
             "go ahead",
             "do it",
             "pick up",
-        } or s.split()[0] in ("proceed", "continue", "resume", "retry")
+            "كمل",
+            "أكمل",
+            "استمر",
+            "تابع",
+        } or s.split()[0] in ("proceed", "continue", "resume", "retry", "كمل")
         if hard_continue or status in ("", "idle", "in_progress"):
             return "continue"
         if status in ("completed", "superseded", "abandoned") and not hard_continue:

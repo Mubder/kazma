@@ -14,10 +14,9 @@ What happens
 At :data:`WARN_FRACTION` (70 %) the next model call carries a call-local
 "SYSTEM BUDGET CHECK" note (a turn note kind, ``budget_check``): finish
 with what you have. At the limit the turn stops before its next model call
-with what it has, and the answer says the budget stopped it and how to go
-on: a reply that continues ("continue", "كمل") grants the same turn half
-its limit again past what it had used (:data:`CONTINUE_FACTOR`), its tokens
-so far kept. Any other message starts a new turn with the whole budget.
+with what it has, and the answer says the budget stopped it, in the
+user's language. The next message is a new turn with the whole budget.
+A short "continue" does not keep this turn's tokens or raise its limit.
 
 Live 2026-11-04 a research turn read 1.9 million tokens of pages in one
 turn and cost more than the rest of the day together; nothing in Kazma
@@ -46,7 +45,6 @@ from kazma_core.db.pg_helpers import store_errors
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "CONTINUE_FACTOR",
     "DAILY_ALERT_FRACTION",
     "DAILY_ALERT_STAMP",
     "DAILY_COST_LIMIT_KEY",
@@ -75,8 +73,6 @@ DEFAULT_TURN_TOKEN_BUDGET = 500_000
 MAX_TURN_TOKEN_BUDGET = 100_000_000
 DAILY_COST_LIMIT_KEY = "agent.daily_cost_limit_usd"
 MAX_DAILY_COST_LIMIT_USD = 1_000_000.0
-#: A continued turn gets this many times the limit it stopped at.
-CONTINUE_FACTOR = 1.5
 WARN_FRACTION = 0.7
 DAILY_ALERT_FRACTION = 0.8
 #: The local date the 80 % alert was last raised (runtime state).
@@ -194,32 +190,19 @@ def resolve_turn_token_budget(thread_id: str | None = None) -> int | None:
 
 
 def start_of_turn(state: Any, user_text: str | None, base: int | None) -> dict[str, Any]:
-    """The state patch for a new user turn.
+    """The state patch for a new user turn: tokens start at zero.
 
-    A reply that continues a turn the budget stopped keeps that turn's tokens
-    and grants the "more" its stop message promised: the tokens it had used
-    plus (:data:`CONTINUE_FACTOR` - 1) times the limit it had -- never less
-    than :data:`CONTINUE_FACTOR` times that limit. Measured from the limit
-    alone, a turn whose last call ran far past it (one call can read a whole
-    page set) would stop again before a single call. Anything else starts at
-    zero with the base budget.
+    A turn the budget stopped does not keep its tokens or grow its limit.
+    The next message, including a short "continue", is a new turn with the
+    whole budget. ``user_text`` and ``base`` stay in the signature so every
+    caller passes the same three arguments.
     """
-    from kazma_core.agent.long_task import is_continuation_reply
-
-    text = str(user_text or "").strip()
-    if base and state.get("turn_budget_stopped") and text and is_continuation_reply(text):
-        had = int(state.get("turn_token_budget_granted") or 0) or int(base)
-        used = int(state.get("turn_tokens") or 0)
-        more = math.ceil(had * CONTINUE_FACTOR) - had
-        granted = max(had + more, used + more)
-        logger.info("[turn-tokens] continuing a stopped turn: %d of %d tokens used, %d granted",
-                    used, had, granted)
-        return {"turn_budget_stopped": False, "turn_token_budget_granted": granted}
+    del state, user_text, base
     return {"turn_tokens": 0, "turn_budget_stopped": False, "turn_token_budget_granted": 0}
 
 
 def effective_limit(state: Any, base: int | None) -> int | None:
-    """The limit this turn runs under: a continuation's grant, else *base*."""
+    """The limit this turn runs under: a grant an older checkpoint stored, else *base*."""
     if not base:
         return None
     return int(state.get("turn_token_budget_granted") or 0) or int(base)
@@ -259,19 +242,17 @@ def stop_text(user_text: str | None, used: int, limit: int) -> str:
     """The answer of a turn the budget stopped, in the user's language."""
     from kazma_core.language_lock import in_their_language
 
-    more = math.ceil(limit * CONTINUE_FACTOR) - limit
     return in_their_language(
         user_text,
         (
             f"⚠️ I stopped before finishing: this turn used {used:,} tokens and its budget "
             f"is {limit:,} (Settings → System). The steps it took are kept in this chat. "
-            f"Reply **continue** to give this turn {more:,} more tokens and pick up where "
-            f"it stopped, or send a new request."
+            f"Your next message starts a new turn with a fresh budget."
         ),
         (
             f"⚠️ توقفت قبل أن أنتهي: استهلك هذا الطلب {used:,} رمزًا وميزانيته {limit:,} "
-            f"(الإعدادات ← النظام). الخطوات التي نفذها محفوظة في هذه المحادثة. اكتب **كمل** "
-            f"لأمنحه {more:,} رمزًا إضافيًا وأكمل من حيث توقف، أو أرسل طلبًا جديدًا."
+            f"(الإعدادات ← النظام). الخطوات التي نفذها محفوظة في هذه المحادثة. "
+            f"رسالتك التالية تبدأ طلبًا جديدًا بميزانية جديدة."
         ),
     )
 

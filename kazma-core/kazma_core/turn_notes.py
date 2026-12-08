@@ -90,10 +90,6 @@ TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     "ui_workbench": ("UI WORKBENCH:",),
     # gateway: an armed /skill for this turn.
     "active_skill": ("[ACTIVE AGENT SKILL:",),
-    # long_task.consume_continue_context (§25): one turn only.
-    "continue_context": ("[LONG-TASK CONTINUE CONTEXT",),
-    # long_task.consume_long_task_turn: said once, never again.
-    "unrestricted_notice": ("⚠️ **Unrestricted expired**",),
     # graph_supervisor iteration budget nudge.
     "budget_check": ("SYSTEM BUDGET CHECK",),
     # intent engine plan notes.
@@ -123,6 +119,13 @@ RETIRED_TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     # added before every reply until 2026-11 (the memory framework audit's
     # F13, decision 13): a tally is not a procedure.
     "procedural_hints": ('<kazma:data source="memory_v2_procedural"',),
+    # long_task.consume_continue_context, removed in stage 6: a Partial no
+    # longer stores a "do not re-do" directive. An older checkpoint's copy
+    # is still stripped.
+    "continue_context": ("[LONG-TASK CONTINUE CONTEXT",),
+    # long_task.consume_long_task_turn, removed in stage 6: nothing counts
+    # down an unrestricted clock, so the expiry notice is not sent.
+    "unrestricted_notice": ("⚠️ **Unrestricted expired**",),
 }
 
 

@@ -24,7 +24,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
@@ -33,27 +32,21 @@ from typing import Any
 __all__ = [
     "PRESETS",
     "clamp_iterations",
-    "consume_continue_context",
     "derive_recursion_limit",
     "detect_tool_loop",
     "disable_long_task",
     "enable_long_task",
     "format_status_message",
     "get_progress_sender",
-    "is_continuation_reply",
-    "is_long_task_active",
     "is_mission_mode",
     "long_task_status",
     "maybe_heartbeat",
     "mission_hard_rounds",
     "mission_recursion_limit",
-    "pause_long_task",
-    "pause_long_task_for_abort",
     "record_long_task_event",
     "reset_progress_sender",
     "resolve_turn_budgets",
     "set_progress_sender",
-    "store_continue_context",
 ]
 
 _ProgressSender = Callable[[str], Awaitable[None] | None]
@@ -367,7 +360,7 @@ def disable_long_task(thread_id: str, *, actor: str = "unknown") -> None:
 
 
 
-def is_long_task_active(thread_id: str | None) -> bool:
+def _is_long_task_active(thread_id: str | None) -> bool:
     if not thread_id:
         return False
     return bool(long_task_status(thread_id).get("active"))
@@ -603,7 +596,7 @@ async def maybe_heartbeat(
     if not thread_id or iteration <= 0 or iteration % 5 != 0:
         return
     # The chat's long-task record is settings state (audit 2026-10-26 AUD-111).
-    if not await asyncio.to_thread(is_long_task_active, thread_id):
+    if not await asyncio.to_thread(_is_long_task_active, thread_id):
         # Still heartbeat when default long-task or deep budgets
         budgets = await asyncio.to_thread(resolve_turn_budgets, thread_id)
         if budgets["max_iterations"] < 25:
@@ -623,179 +616,6 @@ async def maybe_heartbeat(
         record_long_task_event("heartbeat")
     except Exception:
         logger.debug("[long_task] heartbeat send failed", exc_info=True)
-
-
-# ── Continue protocol (partial summary for "Proceed") ────────────────────
-
-# A reply that means "keep going on the prior (budget-exhausted) task".
-# STRICT on purpose: a false positive reframes a brand-new command as the
-# continuation of a stale mission (the 2026-08-19 Telegram desync —
-# "Sweep for social media accounts" got "Saved." instead of executing),
-# while a false negative only costs context that is already visible in the
-# conversation history (the user saw the Partial reply).
-_CONTINUATION_RE = re.compile(
-    r"\b(?:proceed|continue|cont|go\s*on|keep\s*going|carry\s*on|"
-    r"yes|yeah|yep|ok|okay|finish|wrap\s*up|wrapup|"
-    r"كمل|كممل|اكمل|أكمل|إكمل|تابع|نعم|يلا|زين)\b",
-    re.IGNORECASE,
-)
-# Vowel marks (harakat, shadda, sukun, superscript alef) and the tatweel: a
-# reply is read with or without them. The budget stop asks for "كمل", and
-# only "كمّل" (with its shadda) was recognised (2026-11-05).
-_ARABIC_MARKS_RE = re.compile("[\u064b-\u065f\u0670\u0640]")
-
-
-def is_continuation_reply(text: str | None) -> bool:
-    """Whether *text* reads as 'continue the prior task' (vs a new command).
-
-    Short replies only (≤ 8 words): anything longer is overwhelmingly a
-    new instruction or a preference statement and MUST NOT trigger the
-    continuation directive. Empty text (voice with no transcript, media
-    captions) defaults to continuation — matching the pre-gating behavior.
-    Arabic is compared without its vowel marks.
-    """
-    t = (text or "").strip()
-    if not t:
-        return True
-    if len(t.split()) > 8:
-        return False
-    return bool(_CONTINUATION_RE.search(_ARABIC_MARKS_RE.sub("", t)))
-
-
-async def pause_long_task_for_abort(thread_id: str | None) -> None:
-    """Pause the chat's long task when its turn is aborted (2026-11, FA-148).
-
-    Both abort paths (the web chat's and the chat apps' ``/abort``) left an
-    active ``/long`` -- budget, mission or ``/unrestricted`` -- running, so
-    the next message ran without a time limit under mission framing; AGENTS
-    25B said ``/abort`` cleared it. A settings read and write: in a thread.
-    Never raises: the abort itself has already happened.
-    """
-    import asyncio
-
-    try:
-        await asyncio.to_thread(pause_long_task, thread_id, reason="aborted")
-    except Exception:  # noqa: BLE001 - the abort stands; the pause is said
-        logger.warning("[long_task] the long task of %s was not paused at abort",
-                       str(thread_id or "")[:12], exc_info=True)
-
-
-def pause_long_task(thread_id: str | None, *, reason: str = "budget_exhausted") -> None:
-    """Pause an active long task after a Partial (budget-exhausted) result.
-
-    A Partial used to leave the mission silently ACTIVE: every subsequent
-    user message ran under mission budgets + mission framing, so fresh
-    commands kept being interpreted as notes for the stale mission (the
-    2026-08-19 Telegram desync). Paused returns the thread to baseline
-    budgets and normal (non-mission) framing; the record survives for
-    ``/long status`` until TTL expiry, and a later ``/long`` re-enable
-    always works.
-    """
-    if not thread_id:
-        return
-    from kazma_core.config_store import get_config_store
-
-    key = _record_key(thread_id)
-    if not key:
-        return
-    cs = get_config_store()
-    raw = cs.get(key)
-    if not isinstance(raw, dict) or not raw.get("enabled") or raw.get("paused"):
-        return
-    raw["paused"] = True
-    raw["paused_reason"] = reason
-    raw["paused_at"] = time.time()
-    cs.set(key, raw, category="agent")
-    record_long_task_event("task_paused")
-    logger.info(
-        "[long_task] PAUSED thread=%s reason=%s", thread_id[:12], reason
-    )
-
-
-def store_continue_context(
-    thread_id: str,
-    *,
-    summary: str,
-    reason: str = "budget_exhausted",
-) -> None:
-    """Persist salvaged progress so the next 'Proceed' turn can continue cleanly."""
-    if not thread_id or not (summary or "").strip():
-        return
-    from kazma_core.config_store import get_config_store
-
-    payload = {
-        "summary": summary.strip()[:6000],
-        "reason": reason,
-        "stored_at": time.time(),
-    }
-    get_config_store().set(
-        f"long_task.continue.{thread_id}", payload, category="agent"
-    )
-    record_long_task_event("continue_stored")
-    logger.info(
-        "[long_task] continue context stored thread=%s chars=%d reason=%s",
-        thread_id,
-        len(payload["summary"]),
-        reason,
-    )
-
-
-def consume_continue_context(
-    thread_id: str | None,
-    *,
-    user_text: str | None = None,
-) -> str | None:
-    """Return and clear stored continue context, or None.
-
-    When *user_text* is provided, the salvage is ONLY returned when the
-    reply reads as a continuation ("Proceed", "yes", …). A brand-new
-    command must NOT be prefixed with the budget-exhausted continuation
-    directive — that reframed fresh commands as notes for a stale mission
-    (the 2026-08-19 Telegram desync: "Sweep for social media accounts"
-    got "Saved." instead of executing). The stored context is cleared
-    either way: the salvage summary is already in the conversation
-    history (the user saw the Partial reply), so a stale directive must
-    never leak into a later turn.
-    """
-    if not thread_id:
-        return None
-    from kazma_core.config_store import get_config_store
-
-    cs = get_config_store()
-    key = f"long_task.continue.{thread_id}"
-    raw = cs.get(key)
-    if not isinstance(raw, dict):
-        return None
-    summary = str(raw.get("summary") or "").strip()
-    try:
-        cs.delete(key)
-    except Exception:
-        # Left in place, the stale directive is offered again on a later
-        # "proceed" -- the leak this clear exists to stop (AGENTS.md §25 A).
-        logger.warning(
-            "[long_task] could not clear the continue context for thread %s",
-            thread_id, exc_info=True,
-        )
-    if not summary:
-        return None
-    if user_text is not None and not is_continuation_reply(user_text):
-        logger.info(
-            "[long_task] continue context dropped — new command (not a "
-            "continuation reply) thread=%s",
-            thread_id[:12],
-        )
-        return None
-    record_long_task_event("continue_consumed")
-    return (
-        "[LONG-TASK CONTINUE CONTEXT — prior turn hit a budget limit]\n"
-        "You already gathered the following. Do **not** re-do this work. "
-        "Only pursue remaining gaps and produce a final report. "
-        "IMPORTANT: if the user's latest message is a NEW task rather than "
-        "a continuation, treat it as a fresh instruction and ignore this "
-        "directive entirely.\n\n"
-        f"{summary}\n"
-        "[/LONG-TASK CONTINUE CONTEXT]"
-    )
 
 
 # ── Anti-loop detection ──────────────────────────────────────────────────

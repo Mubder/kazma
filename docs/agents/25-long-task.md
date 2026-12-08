@@ -1,49 +1,35 @@
 <!-- AGENTS.md, piece 25-long-task. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
-### 25. Long-Task Continue Protocol & Partial Pause (`agent/long_task.py`)
+### 25. A Partial stops the turn; it does not store a continue directive (`agent/long_task.py`)
 
 Born from the 2026-08-19 Telegram desync ("Saved. Ready…" acks instead of
 executing commands after a mission ended Partial) — full diagnosis in
 `docs/audits/AUDIT_DEEP_STRUCTURE_2026-08-19.md` §20.
 
-**A. The continue-context injection is GATED by reply shape.**
-- `consume_continue_context(thread_id, user_text=…)` returns the stored
-  salvage ONLY when `is_continuation_reply(user_text)` is true: ≤8-word
-  replies matching proceed/continue/yes/ok/go-on/keep-going/wrap-up
-  (Arabic كمّل/اكمل/تابع/نعم/يلا/زين included).
-- The stored `long_task.continue.{thread}` context is cleared on EVERY
-  consume call — gated or not — so a stale "do not re-do / final report"
-  directive can never leak into a later turn. The salvage itself is
-  already in the conversation history (the user saw the Partial reply).
-- The injection header carries an explicit escape clause ("if the user's
-  latest message is a NEW task, ignore this directive") as defense in
-  depth. Only injection site: gateway `agent_handler/store.py` — keep the
-  `user_text=` argument if a second site is ever added. It reaches the model
-  through `agent_handler/graph.py:_rebuild_turn_messages` (§43); until
-  2026-09-29 the history rebuild replaced the state and dropped it whenever
-  the chat had history.
+The old continue blob and the Partial pause are gone (stage 6). Nothing
+writes `long_task.continue.{thread}`, and nothing pauses a chat's preset.
+A preset chooses the next task's budget (`agent/task_preset.py`). It does
+not lift a turn's wall clock or token budget (§31).
 
-**B. A Partial PAUSES the long task.**
-- The gateway's recursion-Partial handler calls `pause_long_task()`:
-  `long_task_status()` then reports `active: False` with baseline budgets
-  (no mission framing/ceilings), `is_mission_mode()` defuses, and
-  `consume_long_task_turn()` stops eating follow-up turns while paused.
-- The paused record survives for `/long status` until TTL expiry; a fresh
-  `/long` re-enable always works. The Partial reply tells the user the
-  state machine ("reply **Proceed** to wrap up, or send a new task and it
-  runs fresh").
-- `/long off` (or `/abort`) remains the immediate manual clear on any
-  build.
-- An active `/long` (budget, mission or `/unrestricted`) lifts the turn's
-  wall-clock limit for its chat on every surface; a paused one does not
-  (§31, `agent/turn_budget.py`).
+- A recursion Partial still says the turn stopped, in the person's language,
+  with the salvaged text in the reply itself. It does not store a "do not
+  re-do" directive and it does not pause the preset. A failure on that path
+  is a warning, never `except Exception: pass`: a missing import sat in that
+  swallow from 2026-09-04 until 2026-09-26
+  (`tests/test_gateway_recursion_partial.py`).
+- A copy of the old directive that an older checkpoint still holds is a
+  retired turn note (`continue_context`) and is stripped on the next turn
+  (§43). A new command is not a continuation
+  (`turn_input.is_short_continuation` / `classify_turn_intent`).
+- "كمل" is read with or without its shadda (2026-11-05). The same strip
+  covers "كمّل". Gate: `tests/test_paired_languages.py`.
+- Abort and the end of a chat stop a running runtime task
+  (`task_stop.stop_task_and_children`, then the ledger scrub). They do not
+  pause the preset. Both abort paths do this (2026-11, FA-148). Gate:
+  `tests/test_abort_pauses_the_long_task.py`.
+- A turn the token budget stopped does not grant more tokens for a continue
+  word. The next message is a new turn (`agent/turn_token_budget.py`).
 - **A budget preset never lowers the Settings baseline** (2026-11-15):
-  `/long on` set the research preset's 40 tool rounds where the live chat had
-  100 (`agent.max_iterations`); `enable_long_task` and the "long task by
-  default" setting now take the higher of the two (an explicit number stays).
-  Gate: `tests/test_long_task.py` (`test_long_on_never_lowers_the_installs_baseline`).
-- **The gateway does both through `_settle_recursion_partial`**
-  (`agent_handler/graph.py`), and a failure there is a WARNING. Inline, it
-  imported a name removed 2026-09-04 inside `except Exception: pass`, so
-  from then until 2026-09-26 no Partial was stored and no long task paused
-  on Telegram/Discord/Slack. `tests/test_gateway_recursion_partial.py`.
+  `/long on` set 40 tool rounds where the live chat had 100
+  (`agent.max_iterations`). Gate: `tests/test_long_task.py`
+  (`test_long_on_never_lowers_the_installs_baseline`).
 

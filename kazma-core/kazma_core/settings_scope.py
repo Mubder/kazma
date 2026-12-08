@@ -98,7 +98,7 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     # the thread's record (S1-08).
     _ScopeRule("active_thread.", SPACE, "the chat each chat-app sender is on"),
     _ScopeRule("session.", SPACE, "who owns each chat, and where it was last used"),
-    _ScopeRule("long_task.", SPACE, "a chat's long-task budget and continue context"),
+    _ScopeRule("long_task.", SPACE, "a chat's next-task preset"),
     _ScopeRule("yolo.", SPACE, "a chat's YOLO window"),
     _ScopeRule("plan_mode.", SPACE, "a chat's plan mode"),
     _ScopeRule("hitl_grant.", SPACE, "approvals given for a chat's tools"),

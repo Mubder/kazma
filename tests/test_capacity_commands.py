@@ -8,9 +8,9 @@ from kazma_core.agent.capacity_commands import (
     snapshot_capacity,
 )
 from kazma_core.agent.long_task import (
+    _is_long_task_active,
     disable_long_task,
     enable_long_task,
-    is_long_task_active,
     resolve_turn_budgets,
 )
 from kazma_core.agent.task_preset import chat_preset
@@ -114,7 +114,7 @@ def test_an_old_long_record_does_not_raise_the_turn_rounds() -> None:
     """
     tid = _tid("consume")
     enable_long_task(tid, actor="t", preset="research", remaining_turns=1)
-    assert is_long_task_active(tid) is True
+    assert _is_long_task_active(tid) is True
     assert resolve_turn_budgets(tid)["max_iterations"] == resolve_turn_budgets(None)["max_iterations"]
     disable_long_task(tid)
 

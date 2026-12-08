@@ -132,7 +132,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "the last restore's undo record"),
     KeyRule("active_thread.", RUNTIME, "the chat each chat-app sender is on"),
     KeyRule("session.", RUNTIME, "who owns each chat, and where it was last used"),
-    KeyRule("long_task.", RUNTIME, "a chat's long-task budget and continue context"),
+    KeyRule("long_task.", RUNTIME, "a chat's next-task preset"),
     KeyRule("yolo.", RUNTIME, "a chat's YOLO window"),
     KeyRule("plan_mode.", RUNTIME, "a chat's plan mode"),
     KeyRule("hitl_grant.", RUNTIME, "approvals given for a chat's tools"),

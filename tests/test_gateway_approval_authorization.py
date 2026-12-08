@@ -176,7 +176,7 @@ async def test_approval_command_cannot_mint_its_own_owner(monkeypatch):
     "/long yolo on", "long yolo research\nRun a task",
 ])
 async def test_non_admin_cannot_enable_yolo_through_early_handler(monkeypatch, text):
-    from kazma_core.agent.long_task import is_long_task_active
+    from kazma_core.agent.long_task import _is_long_task_active
     from kazma_core.safety.yolo import is_yolo_active
     from kazma_gateway.agent_handler.graph import create_graph_handler
     from kazma_gateway.agent_handler.store import _InMemoryStore
@@ -189,7 +189,7 @@ async def test_non_admin_cannot_enable_yolo_through_early_handler(monkeypatch, t
     msg = _message("telegram:42", text)
     await create_graph_handler(graph=graph, manager=manager, store=_InMemoryStore())(msg)
     assert not is_yolo_active("gw-telegram-42")
-    assert not is_long_task_active("gw-telegram-42")
+    assert not _is_long_task_active("gw-telegram-42")
     graph.ainvoke.assert_not_awaited()
     assert "admin" in manager.send.call_args.args[0].text.lower()
 

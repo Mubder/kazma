@@ -56,7 +56,6 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     "kazma-core/kazma_core/agent/long_task.py::disable_long_task": ("long_task.",),
     "kazma-core/kazma_core/agent/long_task.py::enable_long_task": ("long_task.",),
     "kazma-core/kazma_core/agent/long_task.py::long_task_status": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::pause_long_task": ("long_task.",),
     "kazma-core/kazma_core/safety/yolo.py::disable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::enable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::slide_yolo_expiry": ("yolo.",),
