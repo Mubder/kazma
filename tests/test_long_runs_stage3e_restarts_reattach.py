@@ -289,3 +289,73 @@ async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, 
         tr._left.clear()
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_reattach_keeps_waiting_while_the_child_runs(tmp_path, monkeypatch):
+    """A 600 s wait that is still running is not the end. Re-attach loops until
+    every child kind is terminal, and does not continue when ``stop_gen`` moves
+    while a child is still running (the control)."""
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent.tool_loop_breaker import STILL_RUNNING_PREFIX
+    from kazma_ui import turn_resume as tr
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    continued: list[str] = []
+
+    async def _continue(graph, turn, *, drive=None):
+        continued.append(turn.thread_id)
+        return True, "continued"
+
+    async def _whose(_tid: str):
+        return None, ""
+
+    monkeypatch.setattr(tr, "continue_turn", _continue)
+    monkeypatch.setattr(tr, "_whose_turn_goes_on", _whose)
+
+    still_left = {kind: 1 for kind in crt.CHILD_RUN_KINDS}
+    waits: list[tuple[str, float]] = []
+
+    async def _wait(kind: str, cid: str, timeout_s: float = 60.0) -> str:
+        waits.append((kind, timeout_s))
+        if still_left[kind] > 0:
+            still_left[kind] -= 1
+            return f"{STILL_RUNNING_PREFIX} {kind} {cid} is still running."
+        return '{"kind":"%s","state":"done"}' % kind
+
+    monkeypatch.setattr(crt, "wait_for_child_run_impl", _wait)
+    tid = "t-reattach-loop"
+    led = store.get_or_create(tid)
+    led.task_id, led.task_state, led.stop_gen = "task-loop", "running", 4
+    store.save(led)
+    turn = tr.CutTurn(thread_id=tid, at=0.0, next=(), platform="web", target="", user_text="go")
+    children = [{"kind": kind, "id": f"c-{kind}"} for kind in crt.CHILD_RUN_KINDS]
+    try:
+        await tr._reattach_and_continue(object(), turn, children)
+        assert continued == [tid]
+        assert waits == [(kind, 600.0) for kind in crt.CHILD_RUN_KINDS for _once in (0, 1)]
+
+        continued.clear()
+        waits.clear()
+
+        async def _still_then_stopped(kind: str, cid: str, timeout_s: float = 60.0) -> str:
+            waits.append((kind, timeout_s))
+            cur = store.active_for("t-reattach-moved")
+            cur.stop_gen = int(cur.stop_gen or 0) + 1
+            store.save(cur)
+            return f"{STILL_RUNNING_PREFIX} {kind} {cid} is still running."
+
+        monkeypatch.setattr(crt, "wait_for_child_run_impl", _still_then_stopped)
+        moved = store.get_or_create("t-reattach-moved")
+        moved.task_id, moved.task_state, moved.stop_gen = "task-moved", "running", 1
+        store.save(moved)
+        turn_moved = tr.CutTurn(
+            thread_id="t-reattach-moved", at=0.0, next=(), platform="web", target="", user_text="go"
+        )
+        await tr._reattach_and_continue(object(), turn_moved, [{"kind": "research", "id": "rs-moved"}])
+        assert continued == []
+        assert len(waits) == 1
+    finally:
+        tl.reset_ledger_store()

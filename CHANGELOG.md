@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a restart keeps waiting while a child still runs (2026-12-08)
+
+- After a restart, re-attach waits again, each wait still bounded at 600 seconds, until every child run is finished or the task's `stop_gen` moves. Before, one 600-second wait that was still running fell through and the graph continued while the child kept running.
+
 ## Long tasks: a refused research cancel is not reported as done (2026-12-08)
 
 - Stop marks a research child cancelled only when `cancel_session` was accepted, or when this process's task was awaited until it ended. Before, a busy session owned by another process was marked cancelled while it kept running.
